@@ -727,7 +727,7 @@ function AgentComposerModelAccessory({
   const currentTabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const localView = useLocalAgentSessionInfo(sessionId, agent?.type === 'local' && (!currentTabId || isActiveTab))
-  const localEffort = localView?.info?.thoughtLevel
+  const localEffort = (localView?.info ?? localView?.cachedInfo)?.thoughtLevel
   const localThoughtControl = useMemo(
     () =>
       agent?.type === 'local' && !isEditing && localEffort && localEffort.options.length > 1
@@ -937,7 +937,7 @@ const AgentComposerInner = ({
     agent?.type === 'local' && (!currentTabId || isActiveTab),
     (view) => {
       if (!view) return undefined
-      const info = view.info ?? null
+      const info = view.info ?? view.cachedInfo ?? null
       const effortId = info?.thoughtLevel?.id
       return {
         providerId: view.providerId,
@@ -1758,7 +1758,7 @@ const AgentComposerInner = ({
             presetId: localPresetId,
             connecting: localToolbarState?.connecting,
             unavailable: localToolbarState?.permissionUnavailable,
-            disabled: isStreaming || localToolbarState?.connecting === true
+            disabled: isStreaming
           }
         : undefined,
     [

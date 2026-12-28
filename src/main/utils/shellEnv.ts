@@ -365,10 +365,29 @@ function stripNullBytes(env: Record<string, string>): Record<string, string> {
  * `removeEnvProxy`, merging per-spawn overrides), and handing out the cached
  * object itself would let one such mutation silently poison every later reader.
  */
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
+}
+
 export async function getRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
   signal?.throwIfAborted()
-  // A cancellable cold query owns its shell; aborting it must not poison the shared app cache.
-  const env = cachedEnv ?? (await (signal ? getLoginShellEnvironment(signal).then(stripNullBytes) : loadShellEnv()))
+  // Share a single in-flight login-shell capture across concurrent callers while honoring per-caller abort.
+  const env = cachedEnv ?? (await awaitWithAbort(loadShellEnv(), signal))
   signal?.throwIfAborted()
   cachedEnv ??= env
   return { ...env }

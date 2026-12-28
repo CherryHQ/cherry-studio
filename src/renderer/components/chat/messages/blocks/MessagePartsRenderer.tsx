@@ -1893,9 +1893,10 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     () => (hideProcessDetails ? 'preparing' : (liveLayout?.status ?? getProcessingPlaceholderStatus(partEntries))),
     [hideProcessDetails, liveLayout?.status, partEntries]
   )
-  const promptProgress = useMemo(() => {
-    if (liveLayout) return undefined
+  const { promptProgress, runtimeStatus } = useMemo(() => {
+    if (liveLayout) return { promptProgress: undefined, runtimeStatus: undefined }
     const progressPart = messageParts.findLast((part) => part.type === 'data-prompt-progress')
+    const runtimeStatusPart = messageParts.findLast((part) => part.type === 'data-runtime-status')
     const hasSemanticOutput = messageParts.some((part) => {
       if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim())
       return (
@@ -1905,9 +1906,16 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
         part.type === 'dynamic-tool'
       )
     })
-    return !hasSemanticOutput && progressPart?.type === 'data-prompt-progress'
-      ? (progressPart.data ?? undefined)
-      : undefined
+    return {
+      promptProgress:
+        !hasSemanticOutput && progressPart?.type === 'data-prompt-progress'
+          ? (progressPart.data ?? undefined)
+          : undefined,
+      runtimeStatus:
+        !hasSemanticOutput && runtimeStatusPart?.type === 'data-runtime-status'
+          ? (runtimeStatusPart.data ?? undefined)
+          : undefined
+    }
   }, [liveLayout, messageParts])
   const nextReportArtifactToolResponses = useMemo(
     () => getReportArtifactToolViews(partEntries, message.id),
@@ -2126,6 +2134,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
           createdAt={message.createdAt}
           status={placeholderStatus}
           progress={promptProgress}
+          runtimeStatus={runtimeStatus}
         />
       )}
     </AnimatedBlockWrapper>

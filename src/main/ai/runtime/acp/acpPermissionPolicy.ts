@@ -10,6 +10,7 @@ import {
   type LocalAgentConfiguration,
   type LocalAgentRuntime,
   type LocalAgentSelection,
+  type LocalAgentSessionInfo,
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -113,14 +114,14 @@ export function isAcpHostPermissionMode(value: string): value is AcpHostPermissi
 
 export function buildAcpIdleSessionView(
   config: LocalAgentRuntime,
-  context: { isOrdinaryConversation: boolean; isConnecting: boolean }
+  context: { isOrdinaryConversation: boolean; isConnecting: boolean; cachedInfo?: LocalAgentSessionInfo }
 ): Pick<
   Extract<LocalAgentSessionView, { info: null }>,
-  'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
+  'cachedInfo' | 'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
 > {
-  if (context.isOrdinaryConversation) {
+  if (context.cachedInfo) {
     return {
-      permissionUnavailable: true,
+      cachedInfo: context.cachedInfo,
       ...(context.isConnecting && { connecting: true as const })
     }
   }

@@ -22,11 +22,14 @@ import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { MB } from '@shared/utils/constants'
 
+import { clearAcpCapabilitiesCache } from '../acp/AcpCapabilityCache'
 import { AcpConnection } from '../acp/AcpConnection'
 import {
+  closeWarmPools as closeAcpWarmPools,
   connect as connectAcp,
   listModels as listAcpModels,
   logoutLocalAcp,
+  prewarm as prewarmAcp,
   resolveAcpTerminalAuth,
   resolveTerminalAuth
 } from '../acp/acpDriver'
@@ -489,6 +492,93 @@ describe('local protocol processes', () => {
     const args = JSON.parse(await readFile(path.join(cwd, 'wire.jsonl.argv.json'), 'utf8'))
     expect(args).toContain('--dangerously-skip-permissions')
     expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(2)
+  })
+
+  it('skips the second ACP initialize when cached capabilities already confirm launch-only bypass', async () => {
+    const cacheStore = new Map<string, unknown>()
+    MockApplicationUtils.setService('CacheService', {
+      get: (key: string) => cacheStore.get(key),
+      set: (key: string, value: unknown) => cacheStore.set(key, value)
+    })
+    onTestFinished(() => {
+      clearAcpCapabilitiesCache()
+    })
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'antigravity-native-permissions'),
+      presetId: 'antigravity-acp',
+      args: ['acp']
+    })
+    await writeFile(
+      path.join(cwd, 'acp'),
+      `process.argv.splice(2, 0, 'acp', 'antigravity-native-permissions'); import(${JSON.stringify(pathToFileURL(fixture).href)})`
+    )
+    const first = await connectAcp(
+      {
+        sessionId: 'session-1',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: target,
+        localPermissionMode: 'bypassPermissions'
+      },
+      config,
+      cwd
+    )
+    await first.close()
+    await truncate(path.join(cwd, 'wire.jsonl'), 0)
+
+    const second = await connectAcp(
+      {
+        sessionId: 'session-2',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: target,
+        localPermissionMode: 'bypassPermissions'
+      },
+      config,
+      cwd
+    )
+    connections.push(second)
+    expect(second.localSessionInfo.launchPermission?.currentValue).toBe(ACP_LAUNCH_BYPASS_VALUE)
+    expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(1)
+  })
+
+  it('claims a prewarmed ACP process without a second spawn/initialize and reports connection stages', async () => {
+    onTestFinished(async () => {
+      await closeAcpWarmPools()
+    })
+    const { config, target } = localLaunch(fixtureConfig('acp', 'normal'))
+    await prewarmAcp(
+      {
+        sessionId: 'prewarm-session',
+        agentId: 'agent-warm',
+        localTarget: target
+      },
+      config,
+      cwd
+    )
+    const afterPrewarm = await readWire()
+    expect(afterPrewarm.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+    expect(afterPrewarm.filter(({ method }) => method === 'session/new')).toHaveLength(0)
+
+    const stages: string[] = []
+    const connection = await connectAcp(
+      {
+        sessionId: 'warm-session',
+        agentId: 'agent-warm',
+        modelId: 'runtime:agent-warm',
+        localTarget: target,
+        onConnectionStage: (stage) => stages.push(stage.phase)
+      },
+      config,
+      cwd
+    )
+    connections.push(connection)
+    const afterConnect = await readWire()
+    expect(afterConnect.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+    expect(afterConnect.filter(({ method }) => method === 'session/new')).toHaveLength(1)
+    expect(stages).toContain('launching')
+    expect(stages).toContain('creating')
+    expect(stages).not.toContain('handshaking')
   })
 
   it('releases the OpenClaw Gateway after closing its ACP bridge', async () => {

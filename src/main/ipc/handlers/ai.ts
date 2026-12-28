@@ -19,6 +19,7 @@ import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSuppor
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
+import { invalidateWarmAgent } from '@main/ai/runtime/acp/acpDriver'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
@@ -325,9 +326,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AgentSessionRuntimeService').setLocalThoughtLevel(sessionId, configId, value, modelId),
   'ai.local_agents.session_info': async ({ sessionId }) =>
     application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId),
-  'ai.local_agents.set_session_interactive': async ({ sessionId, active }, { senderId }) => {
+  'ai.local_agents.set_session_interactive': async ({ sessionId, active, prewarmOnly }, { senderId }) => {
     if (senderId)
-      await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
+      await application
+        .get('AgentSessionRuntimeService')
+        .setLocalSessionInteractive(senderId, sessionId, active, { prewarmOnly })
   },
   'ai.local_agents.detect': detectLocalAgents,
   'ai.local_agents.web_start': ({ agentId, ...config }) =>
@@ -369,6 +372,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
     const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
     if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
+    void invalidateWarmAgent(agentId).catch(() => {})
     const authService = application.get('LocalAgentAuthService')
     if (agent.localRuntime?.enabled === false) {
       authService.onLocalAgentDisabled(agentId)

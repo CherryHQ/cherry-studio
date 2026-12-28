@@ -566,21 +566,68 @@ export class BinaryManager extends BaseService {
     return found
   }
 
+  private miseInstallsCache: {
+    miseBin: string
+    value: Record<string, MiseInstallEntry[]>
+    expiresAt: number
+  } | null = null
+  private miseInstallsInflight: {
+    miseBin: string
+    promise: Promise<Record<string, MiseInstallEntry[]>>
+  } | null = null
+
   private async listMiseInstalls(signal?: AbortSignal): Promise<Record<string, MiseInstallEntry[]>> {
-    const { stdout } = await this.runMise(['ls', '--json'], { signal })
-    const parsed: unknown = JSON.parse(stdout)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('mise ls --json returned a non-object shape')
+    signal?.throwIfAborted()
+    const miseBin = this.miseBin ?? ''
+    if (
+      this.miseInstallsCache &&
+      this.miseInstallsCache.miseBin === miseBin &&
+      this.miseInstallsCache.expiresAt > Date.now()
+    ) {
+      return { ...this.miseInstallsCache.value }
     }
-    for (const [spec, entries] of Object.entries(parsed)) {
-      if (!Array.isArray(entries)) throw new Error(`mise ls --json returned invalid entries for ${spec}`)
-      for (const entry of entries) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-          throw new Error(`mise ls --json returned an invalid install for ${spec}`)
+    const fetchFresh = async (): Promise<Record<string, MiseInstallEntry[]>> => {
+      const { stdout } = await this.runMise(['ls', '--json'])
+      const parsed: unknown = JSON.parse(stdout)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('mise ls --json returned a non-object shape')
+      }
+      for (const [spec, entries] of Object.entries(parsed)) {
+        if (!Array.isArray(entries)) throw new Error(`mise ls --json returned invalid entries for ${spec}`)
+        for (const entry of entries) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new Error(`mise ls --json returned an invalid install for ${spec}`)
+          }
         }
       }
+      const value = parsed as Record<string, MiseInstallEntry[]>
+      this.miseInstallsCache = { miseBin, value, expiresAt: Date.now() + 30_000 }
+      return value
     }
-    return parsed as Record<string, MiseInstallEntry[]>
+
+    if (!this.miseInstallsInflight || this.miseInstallsInflight.miseBin !== miseBin) {
+      const promise = fetchFresh().finally(() => {
+        if (this.miseInstallsInflight?.promise === promise) this.miseInstallsInflight = null
+      })
+      this.miseInstallsInflight = { miseBin, promise }
+    }
+    const shared = this.miseInstallsInflight.promise
+    if (!signal) return { ...(await shared) }
+    const result = await new Promise<Record<string, MiseInstallEntry[]>>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      shared.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        }
+      )
+    })
+    return { ...result }
   }
 
   /**
@@ -1956,6 +2003,8 @@ export class BinaryManager extends BaseService {
    */
   private bumpMutationRevision() {
     this.mutationRevision++
+    this.miseInstallsCache = null
+    this.miseInstallsInflight = null
     try {
       application.get('CacheService').deleteShared('feature.binary.latest_versions')
     } catch (err) {

@@ -141,6 +141,7 @@ import {
 import {
   type AgentTaskEventPartData,
   getKnowledgeBaseIdsFromParts,
+  type RuntimeStatusPartData,
   stripContextHandoffPart
 } from '@shared/data/types/uiParts'
 import { stripEditDraftMetadata } from '@shared/data/types/uiParts'
@@ -160,6 +161,7 @@ import {
   findProviderExchangeAttempt,
   finishProviderExchangeAttempt
 } from '../observability'
+import { closeWarmPools as closeAcpWarmPools, prewarm as prewarmAcp } from '../runtime/acp/acpDriver'
 import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
@@ -229,7 +231,7 @@ import {
 import { AgentSessionUsageAttribution } from './AgentSessionUsageAttribution'
 import { childTimelines } from './childTimelines'
 import { validateEditedInput } from './editInput'
-import { resolveLocalContext, resolveLocalSessionBinding } from './localContext'
+import { resolveLocalContext, resolveLocalLaunch, resolveLocalSessionBinding } from './localContext'
 import {
   bindNativeInput,
   markLocalInput,
@@ -729,7 +731,11 @@ export class AgentSessionRuntimeService extends BaseService {
   /** Async connection resources live outside the pure state; attempt ids reject stale completions. */
   private readonly connectionAttempts = new Map<
     AgentSessionRuntimeEntry,
-    { id: string; promise: Promise<boolean>; interrupt?: boolean }
+    { id: string; promise: Promise<boolean>; interrupt?: boolean; stage?: NonNullable<RuntimeStatusPartData> }
+  >()
+  private readonly connectionStageListeners = new Map<
+    AgentSessionRuntimeEntry,
+    Set<(stage: NonNullable<RuntimeStatusPartData>) => void>
   >()
   /** Promise resources for a rebuild-blocked connection; the state only owns the blocked phase. */
   private readonly backgroundWorkWaiters = new Map<
@@ -1852,7 +1858,12 @@ export class AgentSessionRuntimeService extends BaseService {
     return [...live, ...offline.filter(({ name }) => !liveNames.has(name))]
   }
 
-  async setLocalSessionInteractive(windowId: WindowId, sessionId: string, active: boolean): Promise<void> {
+  async setLocalSessionInteractive(
+    windowId: WindowId,
+    sessionId: string,
+    active: boolean,
+    options?: { prewarmOnly?: boolean }
+  ): Promise<void> {
     if (!active) {
       if (this.interactiveLocalSessions.get(windowId) === sessionId) this.releaseLocalSessionInterest(windowId)
       return
@@ -1869,7 +1880,32 @@ export class AgentSessionRuntimeService extends BaseService {
     const entry = this.entries.get(sessionId)
     if (entry) this.clearIdleTimer(entry)
     await this.closingSessions.get(sessionId)?.promise
-    if (this.interactiveLocalSessions.get(windowId) === sessionId) await this.refreshSessionCommands(sessionId)
+    if (this.interactiveLocalSessions.get(windowId) !== sessionId) return
+    if (options?.prewarmOnly) {
+      const currentEntry = this.entries.get(sessionId)
+      if (currentEntry && this.currentConnection(currentEntry)) return
+      await this.prewarmLocalAcpSession(sessionId)
+      return
+    }
+    await this.refreshSessionCommands(sessionId)
+  }
+
+  private async prewarmLocalAcpSession(sessionId: string): Promise<void> {
+    const session = agentSessionService.getById(sessionId)
+    if (!session?.agentId || session.deletedAt || !session.workspace?.path) return
+    const launch = resolveLocalLaunch(sessionId, session.agentId, this.entries.get(sessionId)?.branchHead)
+    if (!launch?.config.enabled || !isAcpLocalAgentProtocol(launch.config.presetId)) return
+    const agent = agentService.getAgent(session.agentId)
+    await prewarmAcp(
+      {
+        sessionId,
+        agentId: session.agentId,
+        localTarget: launch.target,
+        ...(agent?.configuration?.permission_mode ? { localPermissionMode: agent.configuration.permission_mode } : {})
+      },
+      launch.config,
+      getSessionWorkingDirectory(session)
+    )
   }
 
   private releaseLocalSessionInterest(windowId: WindowId): void {
@@ -2084,8 +2120,28 @@ export class AgentSessionRuntimeService extends BaseService {
         // state transition atomically transfers that buffer to this exact turn before admission.
         this.applyRuntimeStateEvent(entry, { type: 'flush-transition', turn })
         if (!this.isTurnLive(entry, turn)) return
-        const connected = await this.ensureConnection(entry)
+        const onStage = (stage: NonNullable<RuntimeStatusPartData>) => {
+          if (this.isTurnLive(entry, turn)) {
+            controller.enqueue({ type: 'data-runtime-status', id: 'runtime-status', data: stage })
+          }
+        }
+        let listeners = this.connectionStageListeners.get(entry)
+        if (!listeners) {
+          listeners = new Set()
+          this.connectionStageListeners.set(entry, listeners)
+        }
+        listeners.add(onStage)
+        const existingStage = this.connectionAttempts.get(entry)?.stage
+        if (existingStage) onStage(existingStage)
+        let connected = false
+        try {
+          connected = await this.ensureConnection(entry)
+        } finally {
+          listeners.delete(onStage)
+          if (listeners.size === 0) this.connectionStageListeners.delete(entry)
+        }
         if (!connected || !this.isCurrentEntry(entry) || !this.isTurnLive(entry, turn)) return
+        controller.enqueue({ type: 'data-runtime-status', id: 'runtime-status', data: null })
         await this.admitTurn(entry, turn)
       } catch (error) {
         controller.error(error)
@@ -3469,6 +3525,13 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
+      onConnectionStage: (stage) => {
+        const currentAttempt = this.connectionAttempts.get(entry)
+        if (currentAttempt?.id === attemptId) currentAttempt.stage = stage
+        const listeners = this.connectionStageListeners.get(entry)
+        if (!listeners) return
+        for (const listener of listeners) listener(stage)
+      },
       retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
     }
     const session = agentSessionService.getById(entry.sessionId)
@@ -6173,35 +6236,98 @@ export class AgentSessionRuntimeService extends BaseService {
 
   async selectLocalSessionModel(sessionId: string, modelId: string) {
     const connection = this.localOptionConnection(sessionId)
-    if (!connection?.selectModel || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
+    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
       throw new Error('Local agent session is unavailable or busy')
-    return connection.selectModel(modelId)
+    }
+    if (connection?.selectModel) return connection.selectModel(modelId)
+    const session = agentSessionService.getById(sessionId)
+    const idleView = this.localIdleView(sessionId, session?.agentId)
+    const cached = idleView.info === null ? idleView.cachedInfo : undefined
+    if (!cached || cached.modelSelection !== 'selectable' || !cached.models.some((model) => model.id === modelId)) {
+      throw new Error('Local agent session is unavailable or busy')
+    }
+    agentSessionService.setLocalModel(sessionId, { kind: 'native', modelId })
+    const updatedView = this.localIdleView(sessionId, session?.agentId)
+    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
+    return (updatedView.info === null ? updatedView.cachedInfo : updatedView.info) ?? cached
   }
 
   async setLocalConfigOption(sessionId: string, configId: string, value: string | boolean) {
     const connection = this.localOptionConnection(sessionId)
-    if (!connection?.setConfigOption || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
+    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
       throw new Error('Local agent session is unavailable or busy')
-    const info = await connection.setConfigOption(configId, value)
-    const option = info.configOptions?.find((item) => item.id === configId)
-    if (option?.application === 'session' && this.localOptionConnection(sessionId) === connection) {
-      this.saveLocalSessionOverride(sessionId, { configOption: { configId, value } })
     }
-    return info
+    if (connection?.setConfigOption) {
+      const info = await connection.setConfigOption(configId, value)
+      const option = info.configOptions?.find((item) => item.id === configId)
+      if (option?.application === 'session' && this.localOptionConnection(sessionId) === connection) {
+        this.saveLocalSessionOverride(sessionId, { configOption: { configId, value } })
+      }
+      return info
+    }
+    const session = agentSessionService.getById(sessionId)
+    const idleView = this.localIdleView(sessionId, session?.agentId)
+    const cached = idleView.info === null ? idleView.cachedInfo : undefined
+    const option = cached?.configOptions?.find((item) => item.id === configId && !item.liveOnly)
+    if (!cached || !option) throw new Error('Local agent session is unavailable or busy')
+    this.saveLocalSessionOverride(sessionId, { configOption: { configId, value } })
+    const updatedView = this.localIdleView(sessionId, session?.agentId)
+    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
+    return (updatedView.info === null ? updatedView.cachedInfo : updatedView.info) ?? cached
   }
 
   private localIdleView(sessionId: string, agentId?: string | null): LocalAgentSessionView {
     const config = this.localConfigForSession(sessionId, agentId)
     if (!config?.enabled) return { info: null }
     const metadata = this.localViewMetadata(config)
+    const sessionModel = agentSessionService.getLocalModel(sessionId)
+    const preferredModelId =
+      sessionModel?.kind === 'native'
+        ? sessionModel.modelId
+        : !config.sourceModelViaGateway
+          ? config.nativeModel
+          : undefined
     const idleView = buildLocalIdleSessionView(config, {
       isOrdinaryConversation: agentSessionService.isOrdinaryConversation(sessionId),
-      isConnecting: this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting'
+      isConnecting: this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting',
+      preferredModelId
     })
+    const overrides = this.getLocalSessionOverrides(sessionId)
+    let cachedInfo = idleView.cachedInfo
+    if (cachedInfo && overrides) {
+      const nextThought =
+        overrides.thoughtLevel &&
+        cachedInfo.thoughtLevel &&
+        cachedInfo.thoughtLevel.id === overrides.thoughtLevel.configId &&
+        cachedInfo.thoughtLevel.modelId === overrides.thoughtLevel.modelId &&
+        cachedInfo.thoughtLevel.options.some((option) => option.value === overrides.thoughtLevel!.value)
+          ? { ...cachedInfo.thoughtLevel, currentValue: overrides.thoughtLevel.value }
+          : cachedInfo.thoughtLevel
+      const nextConfigOptions =
+        overrides.configOptions && cachedInfo.configOptions
+          ? cachedInfo.configOptions.map((option) => {
+              const savedValue = overrides.configOptions?.[option.id]
+              if (savedValue === undefined || option.liveOnly) return option
+              if (option.type === 'boolean' && typeof savedValue === 'boolean') {
+                return { ...option, currentValue: savedValue }
+              }
+              if (option.type === 'select' && typeof savedValue === 'string') {
+                return { ...option, currentValue: savedValue }
+              }
+              return option
+            })
+          : cachedInfo.configOptions
+      cachedInfo = {
+        ...cachedInfo,
+        ...(nextThought ? { thoughtLevel: nextThought } : {}),
+        ...(nextConfigOptions ? { configOptions: nextConfigOptions } : {})
+      }
+    }
     return {
       ...metadata,
       info: null,
-      ...idleView
+      ...idleView,
+      ...(cachedInfo ? { cachedInfo } : {})
     }
   }
 
@@ -6290,26 +6416,44 @@ export class AgentSessionRuntimeService extends BaseService {
 
   async setLocalThoughtLevel(sessionId: string, configId: string, value: string, modelId?: string) {
     const connection = this.localOptionConnection(sessionId)
-    if (!connection?.setThoughtLevel || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
+    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
       throw new Error('Local agent session is unavailable or busy')
-    const effort = connection.localSessionInfo?.thoughtLevel
+    if (connection?.setThoughtLevel) {
+      const effort = connection.localSessionInfo?.thoughtLevel
+      if (
+        !effort ||
+        effort.id !== configId ||
+        effort.modelId !== modelId ||
+        !effort.options.some((option) => option.value === value)
+      )
+        throw new Error('This session option is no longer available')
+      const info = await connection.setThoughtLevel(configId, value)
+      if (
+        this.localOptionConnection(sessionId) !== connection ||
+        info.thoughtLevel?.id !== configId ||
+        info.thoughtLevel.modelId !== modelId
+      )
+        throw new Error('This session option is no longer available')
+      if (info.thoughtLevel.currentValue === value)
+        this.saveLocalSessionOverride(sessionId, { thoughtLevel: { configId, value, modelId } })
+      return info
+    }
+    const session = agentSessionService.getById(sessionId)
+    const idleView = this.localIdleView(sessionId, session?.agentId)
+    const cached = idleView.info === null ? idleView.cachedInfo : undefined
+    const effort = cached?.thoughtLevel
     if (
+      !cached ||
       !effort ||
       effort.id !== configId ||
       effort.modelId !== modelId ||
       !effort.options.some((option) => option.value === value)
     )
-      throw new Error('This session option is no longer available')
-    const info = await connection.setThoughtLevel(configId, value)
-    if (
-      this.localOptionConnection(sessionId) !== connection ||
-      info.thoughtLevel?.id !== configId ||
-      info.thoughtLevel.modelId !== modelId
-    )
-      throw new Error('This session option is no longer available')
-    if (info.thoughtLevel.currentValue === value)
-      this.saveLocalSessionOverride(sessionId, { thoughtLevel: { configId, value, modelId } })
-    return info
+      throw new Error('Local agent session is unavailable or busy')
+    this.saveLocalSessionOverride(sessionId, { thoughtLevel: { configId, value, modelId } })
+    const updatedView = this.localIdleView(sessionId, session?.agentId)
+    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
+    return (updatedView.info === null ? updatedView.cachedInfo : updatedView.info) ?? cached
   }
 
   getLocalSessionView(sessionId: string): LocalAgentSessionView {
@@ -6394,6 +6538,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const sessionIds = new Set([...this.entries.keys(), ...this.closingSessions.keys()])
     const closings = [...sessionIds].map((sessionId) => this.closeSession(sessionId))
     for (const entry of this.secondaryRoots.values()) closings.push(this.closeSecondary(entry))
+    closings.push(closeAcpWarmPools())
     return Promise.allSettled(closings).then(() => undefined)
   }
 

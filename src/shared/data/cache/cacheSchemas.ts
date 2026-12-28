@@ -3,7 +3,7 @@ import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
-import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
+import type { CachedAcpCapabilities, LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type {
   AiUsageRecordListSortBy,
   AiUsageRecordScope,
@@ -759,6 +759,8 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Persistent ACP capability snapshots keyed by non-secret launch fingerprint digest.
+  'local_agent.acp_capabilities': Record<string, CachedAcpCapabilities>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
   // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
@@ -778,6 +780,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'internal.persist_probe': 0,
   'window.bounds': {},
   'local_agent.session_overrides': {},
+  'local_agent.acp_capabilities': {},
   'local_agent.subscription_usage.prewarm_agents': {},
   'agent.workbench.tab_groups': {}
 }

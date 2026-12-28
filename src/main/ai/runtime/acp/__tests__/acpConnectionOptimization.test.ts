@@ -1,0 +1,254 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { isPartDone } from '@main/ai/agentSession/ReplyLedger'
+import { desktopRuntimePool } from '@main/ai/runtime/desktopRuntimePool'
+import { stripTransientStatusParts } from '@main/ai/streamManager/persistence/PersistenceBackend'
+import type { CachedAcpCapabilities, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { CherryMessagePart } from '@shared/data/types/message'
+
+import {
+  acpCapabilityCacheKey,
+  buildCachedAcpSessionInfo,
+  clearAcpCapabilitiesCache,
+  getCachedAcpCapabilities,
+  hasCachedAcpLaunchBypassOnly,
+  invalidateAcpCapabilities,
+  recordAcpCapabilities
+} from '../AcpCapabilityCache'
+import { ACP_LAUNCH_BYPASS_VALUE, ACP_LAUNCH_PERMISSION_ID, buildAcpIdleSessionView } from '../acpPermissionPolicy'
+import { AcpRuntimeCoordinator } from '../AcpRuntimeCoordinator'
+import { AcpWarmProcessPool, type WarmAcpProcessResource, type WarmAcpProcessScope } from '../AcpWarmProcessPool'
+
+describe('ACP connection speed & capability cache optimizations', () => {
+  const store = new Map<string, unknown>()
+  const setSpy = vi.fn((key: string, value: unknown) => {
+    store.set(key, value)
+  })
+  const getSpy = vi.fn((key: string) => store.get(key))
+
+  beforeEach(() => {
+    store.clear()
+    setSpy.mockClear()
+    getSpy.mockClear()
+    vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
+      name === 'CacheService' ? { get: getSpy, set: setSpy } : undefined) as typeof application.getExisting)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('hashes env secrets in cache keys, deduplicates unchanged writes, strips liveOnly options, and restores per-model thoughtLevel', () => {
+    const config = {
+      providerId: 'prov-1',
+      presetId: 'opencode' as const,
+      args: ['acp'],
+      env: { API_KEY: 'super-secret-value' }
+    }
+    const key = acpCapabilityCacheKey(config)
+    expect(key).not.toContain('super-secret-value')
+    expect(key).toMatch(/^[a-f0-9]{64}$/)
+
+    const infoModelA: LocalAgentSessionInfo = {
+      models: [
+        { id: 'model-a', name: 'Model A' },
+        { id: 'model-b', name: 'Model B' }
+      ],
+      activeModel: { id: 'model-a', name: 'Model A' },
+      modelSelection: 'selectable',
+      thoughtLevel: {
+        id: 'effort',
+        application: 'session',
+        modelId: 'model-a',
+        currentValue: 'high',
+        options: [
+          { value: 'low', name: 'Low' },
+          { value: 'high', name: 'High' }
+        ]
+      },
+      launchPermission: {
+        id: ACP_LAUNCH_PERMISSION_ID,
+        currentValue: 'default',
+        options: [
+          { value: 'default', name: 'Ask Before Acting', permissionMode: 'default' },
+          { value: ACP_LAUNCH_BYPASS_VALUE, name: 'Full Access', permissionMode: 'bypassPermissions' }
+        ]
+      },
+      configOptions: [
+        { id: 'stable-opt', name: 'Stable', type: 'boolean', currentValue: true },
+        { id: 'ephemeral-opt', name: 'Live Only', type: 'boolean', currentValue: false, liveOnly: true }
+      ],
+      images: true,
+      resume: true
+    }
+
+    recordAcpCapabilities(config, infoModelA)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+
+    // Identical live snapshot should not trigger a redundant persisted cache write.
+    recordAcpCapabilities(config, infoModelA)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+
+    const cached = getCachedAcpCapabilities(config) as CachedAcpCapabilities
+    expect(cached).toBeDefined()
+    expect(cached.configOptions?.map((opt) => opt.id)).toEqual(['stable-opt'])
+    expect(hasCachedAcpLaunchBypassOnly(config)).toBe(true)
+
+    // Recording a second model preserves per-model thought levels for both models.
+    recordAcpCapabilities(config, {
+      ...infoModelA,
+      activeModel: { id: 'model-b', name: 'Model B' },
+      thoughtLevel: {
+        id: 'effort',
+        application: 'session',
+        modelId: 'model-b',
+        currentValue: 'medium',
+        options: [
+          { value: 'medium', name: 'Medium' },
+          { value: 'max', name: 'Max' }
+        ]
+      }
+    })
+    expect(setSpy).toHaveBeenCalledTimes(2)
+
+    const latest = getCachedAcpCapabilities(config)!
+    const restoredForA = buildCachedAcpSessionInfo(latest, 'model-a')
+    expect(restoredForA.activeModel?.id).toBe('model-a')
+    expect(restoredForA.thoughtLevel?.currentValue).toBe('high')
+
+    const restoredForB = buildCachedAcpSessionInfo(latest, 'model-b')
+    expect(restoredForB.activeModel?.id).toBe('model-b')
+    expect(restoredForB.thoughtLevel?.currentValue).toBe('medium')
+
+    // Idle view exposes cachedInfo directly without blocking permissions.
+    const idleView = buildAcpIdleSessionView(
+      { ...config, enabled: true, providerId: 'prov-1' },
+      { isOrdinaryConversation: true, isConnecting: false, cachedInfo: restoredForA }
+    )
+    expect(idleView.cachedInfo?.models).toHaveLength(2)
+    expect(idleView.permissionUnavailable).toBeUndefined()
+
+    invalidateAcpCapabilities(config)
+    expect(getCachedAcpCapabilities(config)).toBeUndefined()
+    clearAcpCapabilitiesCache()
+  })
+
+  it('preempts active background probes when a foreground startup begins and prioritizes foreground slots', async () => {
+    const coordinator = new AcpRuntimeCoordinator(1)
+    let probeAborted = false
+    const probeStarted = Promise.withResolvers<void>()
+    const probeRelease = Promise.withResolvers<void>()
+
+    const probePromise = coordinator.runBackgroundProbe('opencode', async (signal) => {
+      probeStarted.resolve()
+      signal.addEventListener('abort', () => {
+        probeAborted = true
+        probeRelease.resolve()
+      })
+      await probeRelease.promise
+      signal.throwIfAborted()
+      return 'done'
+    })
+
+    await probeStarted.promise
+
+    const foregroundResult = await coordinator.withForegroundStartup('opencode', async () => {
+      expect(probeAborted).toBe(true)
+      return 'connected'
+    })
+
+    expect(foregroundResult).toBe('connected')
+    await expect(probePromise).rejects.toThrow()
+  })
+
+  it('keeps shared runtime processes warm during the linger window and closes them on retire/closeIdle', async () => {
+    let starts = 0
+    let closes = 0
+    const pool = desktopRuntimePool<{ id: number }>({ lingerMs: 5_000 })
+    const scope = { agentId: 'agent-1', cwd: '/repo' }
+    const start = async () => ({
+      resource: { id: ++starts },
+      close: async () => {
+        closes += 1
+      }
+    })
+
+    const first = await pool(scope, start)
+    expect(first.resource.id).toBe(1)
+    await first.release()
+    expect(closes).toBe(0)
+
+    // Re-acquiring within the linger window reuses the warm process without spawning again.
+    const second = await pool(scope, start)
+    expect(second.resource.id).toBe(1)
+    expect(starts).toBe(1)
+    await second.release()
+    expect(closes).toBe(0)
+
+    await pool.closeIdle()
+    expect(closes).toBe(1)
+  })
+
+  it('prewarms, claims, enforces LRU cap, and cleans up isolated warm ACP processes', async () => {
+    const pool = new AcpWarmProcessPool({ idleTtlMs: 60_000, maxGlobalEntries: 2 })
+    const shutdowns: string[] = []
+    const makeResource = (tag: string): WarmAcpProcessResource => {
+      const controller = new AbortController()
+      return {
+        process: { stderr: '' } as WarmAcpProcessResource['process'],
+        router: {
+          callbacks: {},
+          register: () => () => {}
+        },
+        client: {
+          signal: controller.signal,
+          close: () => controller.abort(),
+          initialize: vi.fn(),
+          shutdown: vi.fn(async () => {
+            shutdowns.push(tag)
+            controller.abort()
+          })
+        }
+      }
+    }
+    const scopeFor = (agentId: string): WarmAcpProcessScope => ({
+      agentId,
+      presetId: 'cline',
+      cwd: `/repo/${agentId}`,
+      executable: '/bin/cline',
+      args: ['--acp'],
+      env: {},
+      launchBypass: false
+    })
+
+    await pool.prewarm(scopeFor('a1'), async () => makeResource('a1'))
+    await pool.prewarm(scopeFor('a2'), async () => makeResource('a2'))
+    expect(pool.size()).toBe(2)
+
+    // Adding a 3rd distinct agent evicts the oldest entry (a1) cleanly.
+    await pool.prewarm(scopeFor('a3'), async () => makeResource('a3'))
+    expect(pool.size()).toBe(2)
+    await vi.waitFor(() => expect(shutdowns).toContain('a1'))
+
+    // Claiming a2 removes it from the pool and returns the pre-initialized handle.
+    const claimed = await pool.claim(scopeFor('a2'))
+    expect(claimed).toBeDefined()
+    expect(pool.size()).toBe(1)
+
+    await pool.closeAll()
+    expect(pool.size()).toBe(0)
+    expect(shutdowns).toContain('a3')
+  })
+
+  it('strips transient data-runtime-status parts before persistence and treats them as incomplete', () => {
+    const runtimePart: CherryMessagePart = {
+      type: 'data-runtime-status',
+      id: 'runtime-status',
+      data: { phase: 'resuming', startedAt: Date.now(), agentName: 'OpenCode', restoreMode: 'resume' }
+    }
+    const textPart: CherryMessagePart = { type: 'text', text: 'Hello', state: 'done' }
+    expect(stripTransientStatusParts([runtimePart, textPart])).toEqual([textPart])
+    expect(isPartDone(runtimePart)).toBe(false)
+  })
+})
