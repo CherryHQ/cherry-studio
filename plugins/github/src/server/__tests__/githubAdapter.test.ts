@@ -497,6 +497,112 @@ describe('createGhCliGitHubAdapter', () => {
     expect(getArgValue(gqlCall!, '--hostname')).toBe('github.com')
   })
 
+  async function publishedBranch(base = 'main') {
+    const vcs = createMockVcs({ targetBranch: 'refs/heads/' + base })
+    const status = { ...(await vcs.provider.getStatus('/repo')), ahead: 0, behind: 0 }
+    vi.mocked(vcs.provider.getStatus).mockResolvedValue(status)
+    const existing = {
+      number: 42,
+      state: 'OPEN',
+      url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+      headRepositoryOwner: { login: 'CherryHQ' },
+      headRefName: 'feat/test-pr',
+      baseRefName: base
+    }
+    const matches: (typeof existing)[] = []
+    const { runner, calls } = createMockGh((args) => {
+      if (args.includes('graphql'))
+        return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: matches } } } }) }
+      if (args[0] === 'pr' && args[1] === 'create')
+        return { stdout: 'https://github.com/CherryHQ/cherry-studio/pull/99\n' }
+      throw new Error('Unexpected command')
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs.provider })
+    const input = {
+      workspacePath: '/repo',
+      sessionId: 'review',
+      action: 'create_pr' as const,
+      expectedRepo: { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' },
+      expectedBranch: 'feat/test-pr',
+      baseBranch: base,
+      prTitle: 'New PR',
+      prBody: 'Approved body',
+      draft: true
+    }
+    const create = () => adapter.runStackedAction(input)
+    return {
+      adapter,
+      input,
+      create,
+      vcs,
+      status,
+      matches,
+      existing,
+      creates: () => calls.filter((args) => args[0] === 'pr')
+    }
+  }
+
+  it('creates a PR for the reviewed upstream without staging, committing or pushing local work', async () => {
+    const { adapter, input, vcs, status, creates } = await publishedBranch()
+    await expect(adapter.runStackedAction(input)).resolves.toMatchObject({ prNumber: 99 })
+    const [create] = creates()
+    expect(getArgValue(create, '--head')).toBe('feat/test-pr')
+    expect(getArgValue(create, '--base')).toBe('main')
+    expect(getArgValue(create, '--title')).toBe(input.prTitle)
+    expect(getArgValue(create, '--body')).toBe(input.prBody)
+    expect(create).toContain('--draft')
+    await expect(
+      adapter.runStackedAction({ ...input, expectedRepo: { ...input.expectedRepo, repo: 'other' } })
+    ).rejects.toThrow()
+    await expect(adapter.runStackedAction({ ...input, expectedBranch: 'changed' })).rejects.toThrow()
+    vi.mocked(vcs.provider.getStatus).mockResolvedValue({ ...status, ahead: 1 })
+    await expect(adapter.runStackedAction(input)).rejects.toThrow()
+    expect(creates()).toHaveLength(1)
+    expect(vcs.stage).not.toHaveBeenCalled()
+    expect(vcs.commit).not.toHaveBeenCalled()
+    expect(vcs.checkoutBranch).not.toHaveBeenCalled()
+    expect(vcs.push).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['other repository', 'git@github.com:CherryHQ/other.git', 'mirror/feat/test-pr'],
+    ['other host', 'git@example.ghe.com:CherryHQ/cherry-studio.git', 'mirror/feat/test-pr'],
+    ['other branch', 'git@github.com:CherryHQ/cherry-studio.git', 'mirror/other'],
+    ['no upstream', 'git@github.com:CherryHQ/cherry-studio.git', null]
+  ])('rejects an unverified upstream (%s) even with an explicit push target', async (_name, url, upstream) => {
+    const { create, vcs, status, creates } = await publishedBranch()
+    const repo = (await vcs.provider.detectRepository('/repo'))!
+    vi.mocked(vcs.provider.detectRepository).mockResolvedValue({
+      ...repo,
+      remotes: [...repo.remotes, { name: 'mirror', url }]
+    })
+    vi.mocked(vcs.provider.getStatus).mockResolvedValue({
+      ...status,
+      upstream,
+      pushTarget: { remote: 'origin', branch: 'feat/test-pr' }
+    })
+    await expect(create()).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+    expect(creates()).toHaveLength(0)
+  })
+
+  it('does not report a matching existing PR as a successful creation', async () => {
+    const { create, matches, existing, creates } = await publishedBranch()
+    matches.push(existing)
+    await expect(create()).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT,
+      message: expect.stringContaining('#42')
+    })
+    expect(creates()).toHaveLength(0)
+  })
+
+  it('submits the literal branch name after VCS has resolved the approved base ref', async () => {
+    const base = 'refs/heads/release'
+    const { create, matches, existing, creates } = await publishedBranch(base)
+    matches.push({ ...existing, baseRefName: 'release' })
+    await expect(create()).resolves.toMatchObject({ prNumber: 99 })
+    expect(getArgValue(creates()[0], '--base')).toBe(base)
+  })
+
   it('delegates checkout, commit, and push to VcsProvider before running gh pr create', async () => {
     const vcs = createMockVcs({ branch: 'main', dirtyCount: 1 })
     const { runner, calls } = createMockGh((args) => {
@@ -2458,7 +2564,8 @@ describe('createGhCliGitHubAdapter', () => {
 
   it('fetches repo PR detail, truncates oversized diff, validates owner/repo, and merges via -R', async () => {
     const { provider } = createMockVcs()
-    const bigDiff = 'a'.repeat(600 * 1024)
+    const complete = '文'.repeat(Math.floor((512 * 1024) / 3))
+    const bigDiff = complete + '🐈'
     const headOid = 'abc1234567890abcdef1234567890abcdef12345'
     const { runner, calls } = createMockGh((args) => {
       if (args[0] === 'api' && args.includes('graphql')) {
@@ -2574,7 +2681,8 @@ describe('createGhCliGitHubAdapter', () => {
 
     const diffRes = await adapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 201)
     expect(diffRes.truncated).toBe(true)
-    expect(diffRes.diff.length).toBe(512 * 1024)
+    expect(diffRes.diff.length).toBe(complete.length)
+    expect(diffRes.diff.endsWith('文')).toBe(true)
 
     await expect(
       adapter.mergeRepoPullRequest('CherryHQ', 'cherry-studio', 201, 'squash', true, 'feat/inbox', undefined, headOid)
