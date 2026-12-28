@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { LOCAL_REDACTION_BUNDLE_ID } from '@shared/data/presets/localModel'
+import { isUtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
+import { LOCAL_REDACTION_BUNDLE_ID, type LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { LOCAL_MODEL_BUNDLES } from '../../installation/modelBundles'
@@ -34,6 +35,7 @@ class RedactionInferenceUnavailableError extends Error {
 export class RedactionInferenceService extends InferenceServiceBase<RedactionInferenceContract> {
   private consecutiveFailures = 0
   private circuitOpenUntil = 0
+  private hostCircuitOpen = false
 
   constructor() {
     super(redactionInferenceProcess, 'redaction')
@@ -41,6 +43,17 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
 
   isModelReady(): boolean {
     return application.get('LocalModelService').isDefaultModelReady('redaction')
+  }
+
+  override async removeModelThen<T>(modelId: LocalModelBundleId, after: () => Promise<T>): Promise<T> {
+    const result = await super.removeModelThen(modelId, after)
+    // Successful removal is the explicit remediation before reinstall. Normal stops must preserve host failures.
+    if (modelId === LOCAL_REDACTION_BUNDLE_ID) {
+      await this.client.stop({ resetFailures: true })
+      this.hostCircuitOpen = false
+      this.recordSuccess()
+    }
+    return result
   }
 
   private isCircuitOpen(now = Date.now()): boolean {
@@ -76,6 +89,7 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
     options: { timeoutMs?: number; signal?: AbortSignal } = {}
   ): Promise<RedactionNerEntity[][]> {
     if (texts.length === 0) return []
+    if (this.hostCircuitOpen) throw this.hostUnavailable()
     if (this.isCircuitOpen()) {
       throw new RedactionInferenceUnavailableError('circuit_open', 'Local redaction model circuit breaker is open')
     }
@@ -108,6 +122,10 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
       this.recordSuccess()
       return result.entitiesByText
     } catch (error) {
+      if (isUtilityProcessError(error) && (error.code === 'PROCESS_CIRCUIT_OPEN' || error.circuitOpen)) {
+        this.hostCircuitOpen = true
+        throw this.hostUnavailable()
+      }
       this.recordFailure()
       if (error instanceof RedactionInferenceUnavailableError) throw error
       const message = error instanceof Error ? error.message : String(error)
@@ -115,6 +133,13 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
     } finally {
       if (timer) clearTimeout(timer)
     }
+  }
+
+  private hostUnavailable(): RedactionInferenceUnavailableError {
+    return new RedactionInferenceUnavailableError(
+      'circuit_open',
+      'Local redaction worker unavailable. Remove and reinstall the model.'
+    )
   }
 
   private resolveModelDir(): string {

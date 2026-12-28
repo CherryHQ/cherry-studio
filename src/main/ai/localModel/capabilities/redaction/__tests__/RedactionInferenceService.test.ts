@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
+import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
+import { LOCAL_REDACTION_BUNDLE_ID } from '@shared/data/presets/localModel'
 
-const { mockClientRequest, mockIsDefaultModelReady, mockResolveInstalledDir, mockRuntimeReady } = vi.hoisted(() => ({
-  mockClientRequest: vi.fn(),
-  mockIsDefaultModelReady: vi.fn((task: string) => task === 'redaction'),
-  mockResolveInstalledDir: vi.fn(() => '/models/astrlink-guard-int8'),
-  mockRuntimeReady: vi.fn(() => true)
-}))
+const { mockClientStop, mockClientRequest, mockIsDefaultModelReady, mockResolveInstalledDir, mockRuntimeReady } =
+  vi.hoisted(() => ({
+    mockClientStop: vi.fn(async () => {}),
+    mockClientRequest: vi.fn(),
+    mockIsDefaultModelReady: vi.fn((task: string) => task === 'redaction'),
+    mockResolveInstalledDir: vi.fn(() => '/models/astrlink-guard-int8'),
+    mockRuntimeReady: vi.fn(() => true)
+  }))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -20,7 +24,7 @@ vi.mock('@application', async () => {
         register: vi.fn(),
         client: () => ({
           request: mockClientRequest,
-          stop: vi.fn(async () => {}),
+          stop: mockClientStop,
           withStopped: vi.fn(async (fn: () => Promise<unknown>) => fn())
         })
       }
@@ -85,6 +89,33 @@ describe('RedactionInferenceService', () => {
     await vi.advanceTimersByTimeAsync(0)
     await expect(service.detectEntities(['Bob'])).rejects.toMatchObject({ reason: 'circuit_open' })
   })
+
+  it.each(['PROCESS_CIRCUIT_OPEN', 'PROCESS_EXITED'] as const)(
+    'keeps the host breaker open after %s until a successful model removal',
+    async (code) => {
+      mockClientRequest.mockRejectedValueOnce(
+        new UtilityProcessError(code, 'worker unavailable', {
+          processId: 'redaction',
+          circuitOpen: code === 'PROCESS_EXITED'
+        })
+      )
+      await expect(service.detectEntities(['Alice'])).rejects.toMatchObject({ reason: 'circuit_open' })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await expect(
+        service.removeModelThen(LOCAL_REDACTION_BUNDLE_ID, async () => {
+          throw new Error('remove failed')
+        })
+      ).rejects.toThrow('remove failed')
+      await expect(service.detectEntities(['Alice'])).rejects.toMatchObject({ reason: 'circuit_open' })
+      expect(mockClientRequest).toHaveBeenCalledTimes(1)
+      expect(mockClientStop).not.toHaveBeenCalledWith({ resetFailures: true })
+
+      await service.removeModelThen(LOCAL_REDACTION_BUNDLE_ID, async () => {})
+      expect(mockClientStop).toHaveBeenCalledWith({ resetFailures: true })
+      mockClientRequest.mockResolvedValueOnce({ entitiesByText: [[]] })
+      await expect(service.detectEntities(['Alice'])).resolves.toEqual([[]])
+    }
+  )
 
   it('opens circuit breaker after 3 consecutive failures and recovers after cooldown', async () => {
     mockClientRequest.mockRejectedValue(new Error('worker crashed'))
