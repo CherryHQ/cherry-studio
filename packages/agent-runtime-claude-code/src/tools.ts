@@ -204,8 +204,17 @@ function normalizeAskUserQuestions(questions: AskUserQuestionInput['questions'] 
     const options = Array.isArray(item.options)
       ? item.options.flatMap((option) => {
           if (!isPlainRecord(option) || typeof option.label !== 'string' || !option.label.trim()) return []
+          // The SDK's `sdk-tools` option type declares only label/description/preview;
+          // harnesses may still emit recommendation flags on the raw option.
+          const recommendedOption = option as typeof option & {
+            recommended?: unknown
+            isRecommended?: unknown
+            is_recommended?: unknown
+          }
           const recommended =
-            option.recommended === true || option.isRecommended === true || option.is_recommended === true
+            recommendedOption.recommended === true ||
+            recommendedOption.isRecommended === true ||
+            recommendedOption.is_recommended === true
           return [
             {
               label: option.label,
