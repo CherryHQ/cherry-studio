@@ -1,10 +1,13 @@
 import type { AskUserQuestionOption } from './agentToolTypes'
 
-const RECOMMENDED_WORD =
+const RECOMMENDED_WORD_PATTERN =
   '(?:recommended|推荐|推薦|推奨|おすすめ|추천|recommandé|empfohlen|recomendado|consigliato|рекомендуется)'
-const BRACKETED_RECOMMENDED = `(?:[\\(（]\\s*${RECOMMENDED_WORD}\\s*[\\)）]|[\\[【［]\\s*${RECOMMENDED_WORD}\\s*[\\]】］])`
-const LEADING_RECOMMENDED_RE = new RegExp(`^\\s*${BRACKETED_RECOMMENDED}(?:\\s*[:：]\\s*|\\s+[-–—]\\s+|\\s*)`, 'i')
-const TRAILING_RECOMMENDED_RE = new RegExp(`(?:\\s+[-–—]\\s+|\\s*)${BRACKETED_RECOMMENDED}\\s*$`, 'i')
+const BRACKETED_RECOMMENDED_PATTERN = `(?:[\\(（]\\s*${RECOMMENDED_WORD_PATTERN}\\s*[\\)）]|[\\[【［]\\s*${RECOMMENDED_WORD_PATTERN}\\s*[\\]】］])`
+const LEADING_RECOMMENDED_RE = new RegExp(
+  `^\\s*${BRACKETED_RECOMMENDED_PATTERN}(?:\\s*[:：]\\s*|\\s+[-–—]\\s+|\\s*)`,
+  'i'
+)
+const TRAILING_RECOMMENDED_RE = new RegExp(`(?:\\s+[-–—]\\s+|\\s*)${BRACKETED_RECOMMENDED_PATTERN}\\s*$`, 'i')
 
 export interface ParsedAskUserQuestionOptionLabel {
   label: string
