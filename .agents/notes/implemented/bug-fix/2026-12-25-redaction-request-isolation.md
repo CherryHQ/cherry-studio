@@ -6,7 +6,7 @@ English | [中文](2026-12-25-redaction-request-isolation.zh.md)
 
 ## Problem
 
-The [privacy redaction contract](../feature/2026-12-23-privacy-redaction.md) covers outbound text and local restoration. In Electron, a request marked as redacted still sent the system email in Responses instructions. A later tool step sent locally restored arguments back to the provider. After clearing context, an echoed literal could resolve to an old email. An expired audit could still reveal its original.
+The [privacy redaction contract](../../proposed/feature/2026-12-23-privacy-redaction.md) covers outbound text and local restoration. In Electron, a request marked as redacted still sent the system email in Responses instructions. A later tool step sent locally restored arguments back to the provider. After clearing context, an echoed literal could resolve to an old email. An expired audit could still reveal its original.
 
 ## Decision
 
