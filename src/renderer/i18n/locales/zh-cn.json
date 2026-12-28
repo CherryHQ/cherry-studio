@@ -228,7 +228,7 @@
   "agent.input.non_vision_image.remove_image": "移除图片",
   "agent.input.placeholder": "输入消息，输入 / 搜索路径或命令，输入 @ 引用文件或会话",
   "agent.input.placeholder_steering": "补充说明，将在当前步骤后送达",
-  "agent.input.placeholder_streaming": "智能体运行中 — {{sendKey}} 排队发送，{{steerKey}} 立即引导",
+  "agent.input.placeholder_streaming": "智能体正在工作，{{sendKey}} 排队发送，{{steerKey}} 补充到当前任务",
   "agent.input.suggestions.hint": "智能体回复后预测下一条提问，按 Tab 填入但不发送。会产生一次少量的额外模型请求。",
   "agent.input.suggestions.label": "提示词预测",
   "agent.memory.button": "记忆",
