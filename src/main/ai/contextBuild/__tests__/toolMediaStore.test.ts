@@ -1065,6 +1065,18 @@ describe('toolMediaStore', () => {
     'omits the image and private envelope but keeps inventory ($scenario, bound=$bound, wire=$wire)',
     async ({ wire, bound, scenario }) => {
       const { data, part, tools } = inventoryTool(bound)
+      if (part.type !== 'tool-mcp_inventory' || part.state !== 'output-available') throw new Error('Expected inventory')
+      const output = part.output as { content: unknown[] }
+      output.content.push({
+        type: 'resource',
+        _meta: { viewOnly: 'block-private' },
+        resource: {
+          uri: 'inventory://item',
+          mimeType: 'text/plain',
+          text: 'Resource body remains visible',
+          _meta: { viewOnly: 'resource-private' }
+        }
+      })
       const [result] = scenario === 'inline' ? [part] : await externalizeToolOutputMediaInParts([part])
       if (scenario === 'missing') {
         const [id] = collectToolOutputMediaRefIds(result)
@@ -1107,6 +1119,7 @@ describe('toolMediaStore', () => {
       expect(body).not.toContain(data)
       expect(body.match(/inventoryId/g)).toHaveLength(1)
       expect(body.match(/INV-123/g)).toHaveLength(1)
+      expect(body.match(/Resource body remains visible/g)).toHaveLength(1)
       if (scenario === 'budget') expect(body).toContain('media omitted from this request to fit budget')
       if (scenario === 'missing') expect(body).toContain('image attachment unavailable')
     }

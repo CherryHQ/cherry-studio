@@ -9,11 +9,14 @@ const SIGN_RETRY_INTERVAL_MS = 5000
 const SIGN_RETRY_BACKOFF_MS = 5000
 
 function createOptionsForFile(appPath, originalOptionsForFile) {
-  const helperPath = path.join(appPath, 'Contents', 'Helpers', 'cherry-system-speech')
+  const helperPaths = new Set([
+    path.join(appPath, 'Contents', 'Helpers', 'cherry-system-speech'),
+    path.join(appPath, 'Contents', 'Helpers', 'cherry-inference-metrics')
+  ])
 
   return (filePath) => {
     const options = originalOptionsForFile?.(filePath)
-    if (filePath !== helperPath) return options
+    if (!helperPaths.has(filePath)) return options
 
     return { ...options, entitlements: helperEntitlements }
   }

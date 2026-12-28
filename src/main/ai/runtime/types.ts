@@ -168,6 +168,8 @@ export interface AgentRuntimeUserInput {
   message: AgentSessionMessageEntity
   /** Model-only context; the original product message remains unchanged. */
   context?: CherryUIMessage['parts']
+  /** Selective context-window delta sync vs one-shot product-history seed. Required by Pi Durable seeds. */
+  contextMode?: 'seed' | 'delta'
   /** True when this message arrived mid-turn (a steer) — the driver wraps it in a system-reminder
    *  so the model treats it as a redirect rather than a fresh prompt (invariant 7). */
   systemReminder?: boolean
@@ -176,7 +178,12 @@ export interface AgentRuntimeUserInput {
   messageSnapshot?: MessageSnapshot
 }
 
-export type AgentRuntimeCommand = Pick<AgentRuntimeUserInput, 'message' | 'systemReminder' | 'context'>
+export type AgentRuntimeCommand = Pick<AgentRuntimeUserInput, 'message' | 'systemReminder' | 'context' | 'contextMode'>
+
+/** Per-turn facts the connection reports back so the host does not announce a skipped seed as delivered. */
+export interface AgentRuntimeSendReceipt {
+  readonly handoffSuppressed?: boolean
+}
 
 export type AgentRuntimeInput = ThreadInput<AgentRuntimeCommand & { readonly inputId: InputId }>
 
@@ -389,7 +396,7 @@ export interface AgentRuntimeConnection {
   refreshTraceContext?(context: AgentRuntimeTraceContext): void | Promise<void>
   /** Connection-route-owned usage capture policy and non-secret credential receipt. */
   readonly usageCapture?: AgentSessionUsageCapture
-  send(input: AgentRuntimeCommand): void | Promise<void>
+  send(input: AgentRuntimeCommand): void | Promise<void | AgentRuntimeSendReceipt>
   readonly threadInput?: AgentRuntimeInput
   readonly compact?: (
     instructions?: string
@@ -557,6 +564,9 @@ export interface AgentSessionRuntimeDriver {
   reclaimPurgedSessions?(purgedResumeTokens: ReadonlySet<string>): Promise<{ removed: string[] }>
   /** Scoped autoGC for an explicitly reclaimable Pi Durable store. */
   reclaimDurableBackend?(durableStoreId: string): Promise<string[]>
+  compactDurableBackend?(durableStoreId: string, ownEditOperationId?: string): Promise<void>
+  /** Remove unreferenced durable store files and sidecars left by interrupted or failed compaction. */
+  reclaimOrphanDurableFiles?(options: { freshnessGateMs: number; now: number }): Promise<string[]>
   /** Scoped autoGC for an explicitly reclaimable Claude Code transcript. */
   reclaimTranscript?(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]>
   /**

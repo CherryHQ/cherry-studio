@@ -6,11 +6,11 @@ import { useMultiplePreferences } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import type { MenuAction } from '@renderer/components/command'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
+import { useReadNoteForExport } from '@renderer/hooks/useNote'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
-import { readTextFile } from '@renderer/utils/file'
 
 const logger = loggerService.withContext('UseNotesMenu')
 
@@ -39,6 +39,7 @@ export const useNotesMenu = ({
   activeNode
 }: UseNotesMenuProps) => {
   const { t } = useTranslation()
+  const readNote = useReadNoteForExport()
   const [exportMenuOptions] = useMultiplePreferences({
     docx: 'data.export.menus.docx',
     image: 'data.export.menus.image',
@@ -100,13 +101,16 @@ export const useNotesMenu = ({
     [t]
   )
 
-  const handleObsidianExport = useCallback(async (node: NotesTreeNode) => {
-    const [content, { default: ObsidianExportPopup }] = await Promise.all([
-      readTextFile(node.externalPath),
-      import('@renderer/components/ObsidianExportPopup')
-    ])
-    await ObsidianExportPopup.show({ title: node.name, processingMethod: '1', rawContent: content })
-  }, [])
+  const handleObsidianExport = useCallback(
+    async (node: NotesTreeNode) => {
+      const [content, { default: ObsidianExportPopup }] = await Promise.all([
+        readNote(node.externalPath),
+        import('@renderer/components/ObsidianExportPopup')
+      ])
+      await ObsidianExportPopup.show({ title: node.name, processingMethod: '1', rawContent: content })
+    },
+    [readNote]
+  )
 
   const handleDeleteNodeWrapper = useCallback(
     async (node: NotesTreeNode) => {
@@ -214,7 +218,7 @@ export const useNotesMenu = ({
             run: () =>
               void runExport(async () => {
                 const { exportNote } = await import('@renderer/services/ExportService')
-                return exportNote({ node, platform })
+                return exportNote({ node, platform, content: await readNote(node.externalPath) })
               })
           })
         if (exportMenuOptions.image) {
@@ -286,6 +290,7 @@ export const useNotesMenu = ({
       exportMenuOptions,
       onCreateNote,
       onCreateFolder,
+      readNote,
       runExport
     ]
   )

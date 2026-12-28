@@ -1,5 +1,6 @@
 import {
   Bot,
+  Braces,
   DoorOpen,
   FileEdit,
   FileSearch,
@@ -98,7 +99,9 @@ export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string
   [AgentToolsType.ExitWorktree]: { icon: <DoorOpen size={14} /> },
   [AgentToolsType.Workflow]: { icon: <WorkflowIcon size={14} />, labelKey: 'message.tools.labels.workflow' },
   [AgentToolsType.Skill]: { icon: <ToolCase size={14} />, labelKey: 'message.tools.labels.skill' },
-  [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' }
+  [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' },
+  codemode: { icon: <Braces size={14} />, labelKey: 'agent.tools.builtin.codemode.label' },
+  tool_exec: { icon: <Braces size={14} />, labelKey: 'agent.tools.builtin.codemode.label' }
 }
 
 const DEFAULT_TOOL_ICON = <Wrench size={14} />

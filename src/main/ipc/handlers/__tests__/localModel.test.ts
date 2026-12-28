@@ -42,7 +42,7 @@ describe('localModelHandlers', () => {
     localModelService.download.mockResolvedValue('ready')
 
     await expect(localModelHandlers['local_model.download']({ id: OCR }, ctx)).resolves.toEqual({ result: 'ready' })
-    expect(localModelService.download).toHaveBeenCalledWith(OCR, expect.any(Function))
+    expect(localModelService.download).toHaveBeenCalledWith(OCR, expect.any(Function), {})
 
     expect(isInChina).not.toHaveBeenCalled()
     const resolvePreference = localModelService.download.mock.calls[0][1]

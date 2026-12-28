@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 
 import { GitQuickActions } from '../GitQuickActions'
 
@@ -140,6 +143,25 @@ describe('GitQuickActions', () => {
 
     expect(mockCommit).toHaveBeenCalledWith({ workspacePath: '/repo', message: 'feat: push it' })
     expect(mockPush).toHaveBeenCalledWith({ workspacePath: '/repo', branch: 'feat/quick', setUpstream: true })
+  })
+
+  it('uses the dedicated notification key for a local publish target', async () => {
+    const user = userEvent.setup()
+    mockStatus.mockResolvedValue(makeStatus({ upstream: null, dirtyCount: 0, unstagedCount: 0 }))
+    mockPush.mockRejectedValue(
+      new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'fallback', { data: { reason: 'local_publish_target' } })
+    )
+
+    render(<GitQuickActions scope={sessionScope} />)
+    await user.click(await screen.findByRole('button', { name: 'changes.quick.publish' }))
+
+    await waitFor(() =>
+      expect(mockNotify).toHaveBeenCalledWith({
+        level: 'error',
+        title: 'changes.toast.action_failed',
+        description: 'changes.push.local_target'
+      })
+    )
   })
 
   it('pushes pending commits directly when the tree is clean', async () => {

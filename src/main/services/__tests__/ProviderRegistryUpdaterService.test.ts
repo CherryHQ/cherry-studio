@@ -91,6 +91,7 @@ import { builtinEndpoints } from '../network/endpoints'
 import {
   ProviderRegistryUpdaterService,
   REGISTRY_URL_GITCODE,
+  REGISTRY_URL_GITHUB,
   resolveRegistryBaseUrl
 } from '../ProviderRegistryUpdaterService'
 import { regionService } from '../RegionService'
@@ -105,6 +106,7 @@ function mockRemote(
     revision?: number
     manifest?: string | null
     dataVersion?: string
+    runtimes?: unknown
     local?: unknown
     dataOk?: boolean
     country?: string | null
@@ -120,6 +122,7 @@ function mockRemote(
     country = 'US'
   } = opts
   const files = {
+    ...(opts.runtimes !== undefined && { 'local-runtimes.json': 'rt1' }),
     ...(opts.local !== undefined && { 'local-models.json': 'local-v1' }),
     'models.json': dataVersion,
     'providers.json': dataVersion,
@@ -129,17 +132,20 @@ function mockRemote(
     manifest === undefined
       ? JSON.stringify({ minAppVersion, sourceAppVersion, revision, schemaVersion: REGISTRY_SCHEMA_VERSION, files })
       : manifest
-  netFetchMock.mockImplementation(async (url: string) => {
+  const fetchRemote = async (url: string) => {
     if (url.startsWith('https://api.ipinfo.io/')) {
       if (country === null) throw new Error('Region lookup unavailable')
       return { ok: true, json: async () => ({ country_code: country }) }
     }
+    if (url.endsWith('/local-runtimes.json')) return response(JSON.stringify(opts.runtimes))
     if (url.endsWith('/local-models.json')) return response(JSON.stringify(opts.local))
     if (url.endsWith('/manifest.json')) {
       return manifestBody === null ? response('', false) : response(manifestBody)
     }
     return response(JSON.stringify({ version: dataVersion }), dataOk)
-  })
+  }
+  netFetchMock.mockImplementation(fetchRemote)
+  return fetchRemote
 }
 
 describe('ProviderRegistryUpdaterService.check', () => {
@@ -166,8 +172,13 @@ describe('ProviderRegistryUpdaterService.check', () => {
     mockRemote({ local: { ...local, version: 'local-v2' } })
     await service.check()
     expect(writeSnapshotMock).not.toHaveBeenCalled()
-    mockRemote({ local })
+    mockRemote({ local, runtimes: { version: 'wrong' } })
     await service.check()
+    expect(writeSnapshotMock).not.toHaveBeenCalled()
+    const runtimes = { version: 'rt1', engineRuntimes: [] }
+    mockRemote({ local, runtimes })
+    await service.check()
+    expect(writeSnapshotMock.mock.calls[0][0]['local-runtimes.json']).toBe(JSON.stringify(runtimes))
     expect(writeSnapshotMock.mock.calls[0][0]['local-models.json']).toBe(JSON.stringify(local))
   })
   it('applies only remote-safe model metadata and notifies mounted DataApi projections', async () => {
@@ -210,6 +221,46 @@ describe('ProviderRegistryUpdaterService.check', () => {
     await service.check()
 
     expect(writeSnapshotMock).toHaveBeenCalledOnce()
+  })
+
+  it.each(['manifest.json', 'provider-models.json'])(
+    'restarts the complete catalog at the origin if the mirror cannot serve %s',
+    async (file) => {
+      const local = { version: 'local-v1', models: [], officialProfiles: [] }
+      const runtimes = { version: 'rt1', engineRuntimes: [] }
+      const origin = mockRemote({ revision: 3, dataVersion: 'v3', local, runtimes })
+      const mirror = mockRemote({ country: 'CN' })
+      netFetchMock.mockImplementation(async (url: string) => {
+        if (url.startsWith(REGISTRY_URL_GITHUB)) return origin(url)
+        if (url === REGISTRY_URL_GITCODE + '/' + file) return { ok: false, status: 403 }
+        return mirror(url)
+      })
+
+      await service.check()
+
+      expect(writeSnapshotMock).toHaveBeenCalledTimes(1)
+      const [applied, manifest] = writeSnapshotMock.mock.calls[0]
+      expect(JSON.parse(manifest).revision).toBe(3)
+      expect(applied).toEqual({
+        'models.json': '{"version":"v3"}',
+        'provider-models.json': '{"version":"v3"}',
+        'local-models.json': JSON.stringify(local),
+        'local-runtimes.json': JSON.stringify(runtimes)
+      })
+      expect(notifyDataChangeMock).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('keeps the active catalog if both downloads fail or the mirror returns invalid data', async () => {
+    mockRemote({ country: 'CN', dataOk: false })
+    await service.check()
+    expect(netFetchMock).toHaveBeenCalledWith(REGISTRY_URL_GITHUB + '/manifest.json', expect.anything())
+    netFetchMock.mockClear()
+    mockRemote({ country: 'CN', manifest: 'invalid' })
+    await service.check()
+    expect(netFetchMock).not.toHaveBeenCalledWith(expect.stringContaining(REGISTRY_URL_GITHUB), expect.anything())
+    expect(writeSnapshotMock).not.toHaveBeenCalled()
+    expect(notifyDataChangeMock).not.toHaveBeenCalled()
   })
 
   it('does not apply when a download fails (non-ok data response)', async () => {
