@@ -10,6 +10,8 @@ import { IpcRouter } from '../../IpcRouter'
 import { redactionHandlers } from '../redaction'
 
 const audit = vi.hoisted(() => ({
+  listRequests: vi.fn(),
+  listDistinctValues: vi.fn(),
   revealOriginalByHash: vi.fn(() => 'from-audit'),
   clearAll: vi.fn(),
   cleanupExpired: vi.fn()
@@ -29,6 +31,8 @@ describe('redaction commands', () => {
 
   it.each([
     ['redaction.update_settings', { action: 'enabled', value: true }],
+    ['redaction.search_requests', { search: 'private' }],
+    ['redaction.search_values', { search: 'private' }],
     ['redaction.reveal_value', { valueHash: 'hash' }],
     ['redaction.whitelist_by_hash', { valueHash: 'hash' }],
     ['redaction.clear_logs', undefined],
@@ -37,6 +41,8 @@ describe('redaction commands', () => {
     await expect(router.dispatch(route, input, { senderId: null })).rejects.toMatchObject({
       code: IpcErrorCode.FORBIDDEN_SENDER
     })
+    expect(audit.listRequests).not.toHaveBeenCalled()
+    expect(audit.listDistinctValues).not.toHaveBeenCalled()
     expect(audit.revealOriginalByHash).not.toHaveBeenCalled()
     expect(audit.clearAll).not.toHaveBeenCalled()
     expect(audit.cleanupExpired).not.toHaveBeenCalled()
