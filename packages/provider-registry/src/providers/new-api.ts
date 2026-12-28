@@ -61,7 +61,8 @@ export default defineProvider({
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIdPrefixes: [...claudeWebToolModels, ...geminiWebToolModels, ...openAIWebSearchModels],
-      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview'],
+      modelIds: ['gemini-nano-banana-3'],
+      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3'],
       vendors: ['anthropic', 'gemini', 'openai']
     },
     {

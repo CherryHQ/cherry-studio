@@ -26,14 +26,15 @@ export async function runProtocol<T>(
         code: normalizedKind === 'timeout' ? 'request_timeout' : `${normalizedKind}_error`,
         message: `${call.providerId} ${call.capability} failed (${normalizedKind})`
       },
-      { cause: error }
+      // Query-authenticated requests may include the credential in transport errors.
+      call.providerId === 'serpapi' ? undefined : { cause: error }
     )
   }
 }
 
-function cancelled(call: WebSearchCall): WebSearchError {
+export function cancelled(call: WebSearchCall): WebSearchError {
   return new WebSearchError(
     { ...call, kind: 'cancelled', code: 'request_cancelled', message: 'Web search cancelled' },
-    { cause: call.signal?.reason }
+    call.providerId === 'serpapi' ? undefined : { cause: call.signal?.reason }
   )
 }

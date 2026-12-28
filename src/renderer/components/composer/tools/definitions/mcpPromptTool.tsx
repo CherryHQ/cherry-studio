@@ -5,20 +5,21 @@ import { loggerService } from '@logger'
 import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { defineTool, type ToolRenderContext, TopicType } from '@renderer/components/composer/tools/types'
+import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import { type QuickPanelCallBackOptions, type QuickPanelListItem, useQuickPanel } from '@renderer/components/QuickPanel'
-import { useAgent } from '@renderer/hooks/agent/useAgent'
-import { useScopedMcpServers } from '@renderer/hooks/useMcpServer'
+import type { QuickPanelCallBackOptions, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { DEFAULT_MCP_MODE } from '@shared/data/types/assistant'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { McpPrompt } from '@shared/types/mcp'
 
 import { collectMcpPromptArgs, McpPromptArgumentDialog, mcpPromptNeedsArgumentForm } from './mcpPromptArgumentDialog'
+import { useComposerMcpCatalog } from './useComposerMcpCatalog'
 
 export const MCP_PROMPTS_LAUNCHER_ID = 'mcp-prompts'
 
 const logger = loggerService.withContext('mcpPromptTool')
+const listPrompts = (serverId: string) => ipcApi.request('mcp.server.list_prompts', { serverId })
 
 type McpPromptToolContext = ToolRenderContext<readonly [], readonly ['onTextChange']>
 
@@ -44,12 +45,9 @@ export function flattenMcpPromptMessages(result: unknown): string {
 }
 
 const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }) => {
-  const { actions, assistant, launcher, scope, session, t } = context
-  const { isVisible, symbol, updateList } = useQuickPanel()
-  const rootPanelVisible = isVisible && symbol === ComposerPanelSymbol.Root
-  const [dataRequested, setDataRequested] = useState(false)
-  const [prompts, setPrompts] = useState<McpPrompt[]>([])
-  const [isLoadingPrompts, setIsLoadingPrompts] = useState(false)
+  const { actions, launcher, session, t } = context
+  const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpPrompts)
+  const prompts = useComposerMcpCatalog(context, isRootOpen || isOpen, listPrompts)
   const [pendingPrompt, setPendingPrompt] = useState<{
     prompt: McpPrompt
     options?: QuickPanelCallBackOptions
@@ -72,44 +70,6 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
           .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
     }
   }, [])
-
-  const { agent } = useAgent(dataRequested && scope === TopicType.Session ? (session?.agentId ?? null) : null)
-  const boundServerIds = useMemo<readonly string[] | 'all' | null>(() => {
-    if (scope === TopicType.Session) return agent?.mcps ?? []
-    const mode = assistant ? (assistant.settings?.mcpMode ?? DEFAULT_MCP_MODE) : 'disabled'
-    if (mode === 'disabled') return null
-    return mode === 'auto' ? 'all' : (assistant?.mcpServerIds ?? [])
-  }, [agent?.mcps, assistant, scope])
-  const { servers } = useScopedMcpServers(boundServerIds, { enabled: dataRequested })
-
-  useEffect(() => {
-    if (!dataRequested) return
-    if (servers.length === 0) {
-      setPrompts([])
-      return
-    }
-
-    let cancelled = false
-    setIsLoadingPrompts(true)
-    void (async () => {
-      const results = await Promise.allSettled(
-        servers.map((server) => ipcApi.request('mcp.server.list_prompts', { serverId: server.id }))
-      )
-      if (cancelled) return
-      setPrompts(
-        results.flatMap((result, index) => {
-          if (result.status === 'fulfilled') return result.value ?? []
-          logger.warn('Failed to list MCP prompts', { serverId: servers[index].id, error: result.reason })
-          return []
-        })
-      )
-      setIsLoadingPrompts(false)
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [dataRequested, servers])
 
   const insertPromptText = useCallback(
     (text: string, options?: QuickPanelCallBackOptions) => {
@@ -195,7 +155,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
   }, [argValues, fetchAndInsert, pendingPrompt])
 
   const items = useMemo<QuickPanelListItem[]>(() => {
-    if (!dataRequested || isLoadingPrompts) {
+    if (!prompts) {
       return [
         {
           id: 'mcp-prompts:loading',
@@ -226,8 +186,9 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
       suffix: prompt.serverName,
       action: (options: QuickPanelCallBackOptions) => void handleSelect(prompt, options)
     }))
-  }, [dataRequested, handleSelect, isLoadingPrompts, prompts, t])
+  }, [handleSelect, prompts, t])
 
+  const isCatalogLoading = prompts === undefined
   const promptLauncher = useMemo<ComposerToolLauncher>(
     () => ({
       id: MCP_PROMPTS_LAUNCHER_ID,
@@ -238,30 +199,28 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
       description: t('chat.input.mcp_prompts.description'),
       icon: <McpLogo aria-hidden />,
       rootSearchItems: items,
+      rootSearchLoading: isCatalogLoading,
       action: ({ inputAdapter, parentPanel, queryAnchor, quickPanel, triggerInfo }) => {
-        setDataRequested(true)
         quickPanel.open({
           title: t('chat.input.mcp_prompts.title'),
           list: items,
+          isLoading: isCatalogLoading,
           symbol: ComposerPanelSymbol.McpPrompts,
           parentPanel,
           ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo })
         })
       }
     }),
-    [items, t]
+    [isCatalogLoading, items, t]
   )
 
   useEffect(() => launcher.registerLaunchers([promptLauncher]), [launcher, promptLauncher])
 
   useEffect(() => {
-    if (!isVisible || symbol !== ComposerPanelSymbol.McpPrompts) return
-    updateList(items)
-  }, [isVisible, items, symbol, updateList])
-
-  useEffect(() => {
-    if (rootPanelVisible) setDataRequested(true)
-  }, [rootPanelVisible])
+    if (!isOpen) return
+    if (isCatalogLoading) updateList(items, { isLoading: true })
+    else updateList(items)
+  }, [isCatalogLoading, isOpen, items, updateList])
 
   return (
     <McpPromptArgumentDialog
@@ -292,6 +251,7 @@ const mcpPromptTool = defineTool({
   key: 'mcp_prompts',
   label: (t) => t('chat.input.mcp_prompts.title'),
   visibleInScopes: [TopicType.Chat, TopicType.Session],
+  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp,
 
   dependencies: {
     actions: ['onTextChange'] as const

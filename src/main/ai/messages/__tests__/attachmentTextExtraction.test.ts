@@ -1,20 +1,12 @@
-vi.mock('../attachmentWorkerClient', async () => {
-  const { decodeTextBufferIfText, decodeTextWithAutoEncoding } = await import('@main/utils/textEncoding')
+vi.mock('../attachmentWorker?nodeWorker', async () => {
+  const { Worker } = await import('node:worker_threads')
   return {
-    runAttachmentWorker: async (
-      _type: string,
-      input: { content: Uint8Array; conservative: boolean },
-      signal?: AbortSignal
-    ) => {
-      signal?.throwIfAborted()
-      const bytes = Buffer.from(input.content)
-      return (
-        (input.conservative
-          ? decodeTextBufferIfText(bytes)
-          : decodeTextWithAutoEncoding(bytes, { warn() {}, error() {} })
-        )?.trim() ?? null
-      )
-    }
+    default: (options: ConstructorParameters<typeof Worker>[1]) =>
+      new Worker('./src/main/ai/messages/attachmentWorker.ts', {
+        ...options,
+        execArgv: ['--require', 'tsx/cjs'],
+        env: { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.node.json' }
+      })
   }
 })
 
@@ -96,6 +88,20 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
     expect(extractPdfTextMock).toHaveBeenCalled()
   })
 
+  it('decodes HTML attachments using their declared charset', async () => {
+    const page = '<!doctype html><html><head><meta charset="windows-1251"></head><body>Склад Москва</body></html>'
+    getByIdMock.mockResolvedValueOnce({ ext: 'HTML' })
+    readMock.mockResolvedValueOnce({ content: iconv.encode(page, 'windows-1251') })
+    expect(await extractDocumentText('e1')).toBe(page)
+  })
+
+  it('keeps a literal HTML charset example in a plain text attachment', async () => {
+    const text = '<meta charset=windows-1251> 这是一个没有扩展名的中文文本文件，用于验证自动编码检测。'
+    getByIdMock.mockResolvedValueOnce({ ext: 'txt' })
+    readMock.mockResolvedValueOnce({ content: iconv.encode(text, 'gbk') })
+    expect(await extractDocumentText('e1')).toBe(text)
+  })
+
   it('extracts .doc via word-extractor (buffer)', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'doc' })
     wordExtractMock.mockResolvedValueOnce({
@@ -112,33 +118,33 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
     getByIdMock.mockResolvedValueOnce({ ext: 'docx' })
     parseOfficeAsyncMock.mockResolvedValueOnce(' office body ')
     expect(await extractDocumentText('e1')).toBe('office body')
-    expect(parseOfficeAsyncMock).toHaveBeenCalledWith(expect.any(Buffer), { tempFilesLocation: '/tmp' })
   })
 
-  it('decodes text/code files with auto encoding', async () => {
+  it('preserves the indentation and final newline of an attached Markdown code block', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'md' })
-    readMock.mockResolvedValueOnce({ content: Buffer.from(' markdown ') })
-    expect(await extractDocumentText('e1')).toBe('markdown')
+    const markdown = '    print("ready")\n'
+    readMock.mockResolvedValueOnce({ content: Buffer.from(markdown) })
+    expect(await extractDocumentText('e1')).toBe(markdown)
   })
 
   it.each(['lrmx', 'LRMX'])('decodes UTF-8 XML with unrecognized extension %s', async (ext) => {
     getByIdMock.mockResolvedValueOnce({ ext })
     const content = Buffer.from(LRMX_UTF8)
     readMock.mockResolvedValueOnce({ content })
-    expect(await extractDocumentText('e1')).toEqual(LRMX_UTF8.trim())
+    expect(await extractDocumentText('e1')).toEqual(LRMX_UTF8)
   })
 
   it('decodes high-confidence GBK XML with an unrecognized extension', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'lrm' })
     const content = iconv.encode(LRM_GBK, 'gbk')
     readMock.mockResolvedValueOnce({ content })
-    expect(await extractDocumentText('e1')).toEqual(LRM_GBK.trim())
+    expect(await extractDocumentText('e1')).toEqual(LRM_GBK)
   })
 
   it('accepts ASCII text under an unrelated unknown extension', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'onnx' })
     readMock.mockResolvedValueOnce({ content: Buffer.from('key=value\n') })
-    expect(await extractDocumentText('e1')).toEqual('key=value')
+    expect(await extractDocumentText('e1')).toEqual('key=value\n')
   })
 
   it.each([

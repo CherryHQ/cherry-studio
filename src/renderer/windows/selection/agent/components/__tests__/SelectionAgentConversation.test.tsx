@@ -23,7 +23,8 @@ const mocks = vi.hoisted(() => ({
     | undefined,
   sessionModel: undefined as string | undefined,
   model: undefined as { id: string } | undefined,
-  sendMessage: vi.fn(async () => true)
+  sendMessage: vi.fn(async () => true),
+  messageListSend: undefined as ((text: string) => Promise<boolean>) | undefined
 }))
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -55,7 +56,12 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest },
   useIpcOn: (event: string, handler: (payload: never) => void) => mocks.ipcHandlers.set(event, handler)
 }))
-vi.mock('@renderer/pages/agents/components/AgentSessionMessages', () => ({ default: () => null }))
+vi.mock('@renderer/pages/agents/components/AgentSessionMessages', () => ({
+  default: (props: { sendMessage?: (text: string) => Promise<boolean> }) => {
+    mocks.messageListSend = props.sendMessage
+    return null
+  }
+}))
 vi.mock('@renderer/pages/agents/AgentComposerSlot', () => ({ default: () => null }))
 vi.mock('../SelectionAgentHeader', () => ({
   SelectionAgentHeader: (props: { onOpenInMainWindow?: () => void }) => {
@@ -99,6 +105,17 @@ describe('SelectionAgentConversation', () => {
     MockUseCacheUtils.resetMocks()
     MockUsePreferenceUtils.resetMocks()
     takeAgentDraftHandoffs('session-1')
+  })
+
+  it('lets the message list send text, so inline UI Buttons can submit', async () => {
+    renderConversation()
+    await act(async () => {})
+    mocks.sendMessage.mockClear()
+
+    await act(async () => {
+      await mocks.messageListSend?.('Book the 9:00 train')
+    })
+    expect(mocks.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: 'Book the 9:00 train' })
   })
 
   it('sends the first message once, keeping its quote token, and keeps nothing back once accepted', async () => {

@@ -143,6 +143,15 @@ describe('knowledge rerank runtime', () => {
     ])
   })
 
+  it('requests a rerank Top N of 10 when the base count is unset', async () => {
+    mocks.aiRerankMock.mockResolvedValueOnce({ ranking: [] })
+    const base = createKnowledgeBase({ documentCount: undefined })
+
+    await rerankKnowledgeSearchResults(base, 'hello', createSearchResults())
+
+    expect(mocks.aiRerankMock).toHaveBeenCalledWith(expect.objectContaining({ topN: 10 }))
+  })
+
   it('preserves an explicit rerank relevance score of zero', async () => {
     mocks.aiRerankMock.mockResolvedValueOnce({
       ranking: [

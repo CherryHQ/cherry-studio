@@ -30,8 +30,7 @@ function createAssistant(overrides: Partial<Assistant> = {}): Assistant {
       maxToolCalls: 20,
       enableMaxToolCalls: true,
       enableWebSearch: false,
-      enableGenerateImage: false,
-      customParameters: []
+      enableGenerateImage: false
     },
     modelId: 'openai::gpt-4o',
     groupId: '11111111-1111-4111-8111-111111111111',
@@ -147,6 +146,25 @@ describe('assistantTransfer', () => {
       { title: 'Second in catalog, first for target', content: 'Hello ${name}' },
       { title: 'Next for target', content: 'Hello ${name}' }
     ])
+  })
+
+  it('reimports assistants with an empty prompt on their own and alongside a non-empty prompt', () => {
+    const empty = createAssistant({ prompt: '' })
+    const configured = createAssistant({ name: 'Editor', prompt: 'Revise the draft.' })
+    const single = serializeAssistantForExport(empty, [])
+    const batch = serializeAssistantsForExport([
+      { assistant: configured, prompts: [] },
+      { assistant: empty, prompts: [] }
+    ])
+
+    expect(parseAssistantImportContent(single)[0].dto.prompt).toBe('')
+    expect(parseAssistantImportContent(batch).map(({ dto }) => dto.prompt)).toEqual([configured.prompt, ''])
+  })
+
+  it.each([null, 42])('rejects a non-string prompt (%s)', (prompt) => {
+    expect(() => parseAssistantImportContent(JSON.stringify({ name: 'Editor', prompt }))).toThrow(
+      AssistantTransferError
+    )
   })
 
   it('parses legacy assistant imports', () => {

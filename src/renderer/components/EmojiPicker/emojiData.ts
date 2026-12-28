@@ -4,6 +4,7 @@ import dataES from 'emoji-picker-element-data/es/cldr/data.json?url'
 import dataFR from 'emoji-picker-element-data/fr/cldr/data.json?url'
 import dataIT from 'emoji-picker-element-data/it/cldr/data.json?url'
 import dataJA from 'emoji-picker-element-data/ja/cldr/data.json?url'
+import dataKO from 'emoji-picker-element-data/ko/cldr/data.json?url'
 import dataPL from 'emoji-picker-element-data/pl/cldr/data.json?url'
 import dataPT from 'emoji-picker-element-data/pt/cldr/data.json?url'
 import dataRU from 'emoji-picker-element-data/ru/cldr/data.json?url'
@@ -41,6 +42,7 @@ const DATA_URL_MAP: Record<LanguageVarious, string> = {
   'fr-FR': dataFR,
   'it-IT': dataIT,
   'ja-JP': dataJA,
+  'ko-KR': dataKO,
   'pl-PL': dataPL,
   'pt-PT': dataPT,
   'ro-RO': dataEN,
@@ -70,6 +72,8 @@ const nativeEmojiToUnified = (emoji: string): string =>
     .filter(Boolean)
     .join('-')
 
+export const BLOCKED_EMOJI_IDS = [nativeEmojiToUnified('🇹🇼')]
+
 const getEmojiNames = (record: EmojiRecord): string[] => {
   const names = [
     ...(record.shortcodes ?? []).map((shortcode) => shortcode.replaceAll(/[_-]+/g, ' ')),
@@ -95,12 +99,13 @@ export const convertEmojiRecords = (records: EmojiRecord[]): EmojiData => {
 
   for (const record of [...records].sort((left, right) => left.order - right.order)) {
     const category = GROUP_TO_CATEGORY[record.group]
-    if (!category) continue
+    const unified = nativeEmojiToUnified(record.emoji)
+    if (!category || BLOCKED_EMOJI_IDS.includes(unified)) continue
 
     const variations = record.skins?.map((skin) => nativeEmojiToUnified(skin.emoji))
     emojis[category].push({
       n: getEmojiNames(record),
-      u: nativeEmojiToUnified(record.emoji),
+      u: unified,
       a: String(record.version),
       ...(variations?.length ? { v: variations } : {})
     })

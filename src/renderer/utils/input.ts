@@ -1,9 +1,11 @@
 import { loggerService } from '@logger'
 import type { FileMetadata } from '@renderer/types/file'
+import { getFileMetadataByPath } from '@renderer/utils/file'
 import { isMac, isWin } from '@renderer/utils/platform'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 import {
   canonicalTriggerToken,
+  formatKeyDisplay,
   formatShortcutDisplay,
   getShortcutBindingFromKeyboardEvent,
   isShortcutBinding,
@@ -24,7 +26,7 @@ export const getFilesFromDropEvent = async (e: React.DragEvent<HTMLDivElement>):
         // 使用新的webUtils.getPathForFile API获取文件路径
         const filePath = window.api.file.getPathForFile(file)
         if (filePath) {
-          return window.api.file.get(filePath)
+          return getFileMetadataByPath(filePath)
         }
         return null
       } catch (error) {
@@ -51,7 +53,7 @@ export const getFilesFromDropEvent = async (e: React.DragEvent<HTMLDivElement>):
         if (type === 'codefiles') {
           item.getAsString(async (filePathListString) => {
             const filePathList: string[] = JSON.parse(filePathListString)
-            const filePathListPromises = filePathList.map((filePath) => window.api.file.get(filePath))
+            const filePathListPromises = filePathList.map((filePath) => getFileMetadataByPath(filePath))
             resolve(
               await Promise.allSettled(filePathListPromises).then((results) =>
                 results
@@ -140,4 +142,9 @@ export const matchesComposerShortcut = (event: KeyboardEventLike, shortcut: Comp
   composerShortcutId(getShortcutBindingFromKeyboardEvent(event, shortcutPlatform).map(canonicalTriggerToken)) ===
   composerShortcutId(shortcut)
 
-export const getComposerShortcutLabel = (shortcut: ComposerShortcut): string => formatShortcutDisplay(shortcut, isMac)
+export const getComposerShortcutLabel = (shortcut: ComposerShortcut, hintLanguage?: string): string => {
+  if (!isMac || !hintLanguage?.startsWith('zh')) return formatShortcutDisplay(shortcut, isMac)
+
+  // Use the text-style Return glyph from QuickPanel in Chinese prose. Keypad Enter is a separate key.
+  return shortcut.map((key) => (key.toLowerCase() === 'enter' ? '↩︎' : formatKeyDisplay(key, isMac))).join('')
+}

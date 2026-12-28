@@ -4,6 +4,8 @@ description: Developer environment setup covering IDE configuration, Windows sym
 
 # 🖥️ Develop
 
+English | [中文](development.zh.md)
+
 ## IDE Setup
 
 ### VSCode like
@@ -78,8 +80,7 @@ CS_DEV_PROFILE_ROOT=/absolute/path/to/cherry-profile
 
 This keeps Cherry home, BootConfig, legacy config discovery, Electron
 `userData`, and logs under that root. The root cannot be relative or the
-filesystem root, and packaged builds ignore it. When set, it takes precedence
-over `CS_DEV_USER_DATA_SUFFIX`.
+filesystem root, and packaged builds ignore it.
 
 | Data | Isolated location |
 |------|-------------------|
@@ -87,24 +88,13 @@ over `CS_DEV_USER_DATA_SUFFIX`.
 | Electron `userData` | `{profileRoot}/userData` |
 | Application logs | `{profileRoot}/logs` |
 
-For lightweight isolation of multiple development instances, give each
-instance a unique userData suffix. You can set it in `.env`:
+To run multiple isolated development instances, pass a different absolute root
+for each one:
 
 ```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-quito" pnpm dev
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-paris" pnpm dev
 ```
-
-Or pass it inline when starting a dev instance:
-
-```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito pnpm dev
-CS_DEV_USER_DATA_SUFFIX=DevParis pnpm dev
-```
-
-The suffix must be a single path component (no path separator, drive colon,
-`* ? " < > |`, control character, or trailing dot). Blank values fall back to
-`Dev`; anything else that breaks those rules stops the dev run instead of
-falling back, so two instances never end up sharing one directory.
 
 ### Debug
 
@@ -128,10 +118,17 @@ unstaged, and untracked files. Use `--base` for the parent of a stacked branch. 
 Markdown selects only formatting and documentation checks; runtime resources and unknown
 paths conservatively select more checks. Missing comparison history selects the full gate.
 
-`pnpm lint` only runs read-only Oxlint and ESLint checks. Use `pnpm lint:fix` to apply lint
+`pnpm lint` runs Oxlint with `--deny-warnings`, then checks for filename case collisions. Use `pnpm lint:fix` to apply lint
 fixes and `pnpm format` to format files. Type checking and i18n validation are separate tasks
 selected by `check`. `pnpm typecheck` runs compilers serially. Local Vitest uses two workers;
 override with `--maxWorkers=N` when needed. CI retains its runner worker limit.
+
+`pnpm lint:changed --base <ref>` runs the same Oxlint rules on only the files changed against a Git
+base (committed since the merge base, plus staged, unstaged, and untracked JS/TS files, including Vue, Svelte and Astro), followed
+by the case-collision check. It is the local and agent-driven form of `pnpm lint`: the full run
+loads the type-aware rules for the whole repository (about 4 GB and 35 s), which is a problem when
+several worktrees validate at once. An empty change set exits 0 without invoking Oxlint, and files
+under Oxlint's ignore patterns are skipped. CI keeps running the full `pnpm lint`.
 
 ### Test
 

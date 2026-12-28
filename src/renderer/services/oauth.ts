@@ -167,7 +167,7 @@ export const oauthWithAihubmix = async (setKey) => {
       }
 
       const secret = import.meta.env.RENDERER_VITE_AIHUBMIX_SECRET || ''
-      const decryptedData: any = await window.api.aes.decrypt(encryptedData, iv, secret)
+      const decryptedData = await ipcApi.request('aes.decrypt', { encryptedData, iv, secretKey: secret })
       const { api_keys } = JSON.parse(decryptedData)
       const key = api_keys?.[0]?.value
       if (typeof key !== 'string' || key.length === 0) {
@@ -286,6 +286,8 @@ export interface NewApiOAuthConfig {
   requestId?: string
 }
 
+export const CHERRYIN_API_KEY_URL = 'https://open.cherryin.ai/console/token'
+
 /** CherryIN authorization and HTTP callback are handled in the main process. */
 export const oauthWithCherryIn = async (
   setKey: (key: string) => void | Promise<void>,
@@ -296,8 +298,7 @@ export const oauthWithCherryIn = async (
     oauthServer: config.oauthServer,
     apiHost: config.apiHost
   })
-  if (!result.apiKeys) throw new Error('No API keys received')
-  await setKey(result.apiKeys)
+  if (result.apiKeys) await setKey(result.apiKeys)
   return result.apiKeys
 }
 

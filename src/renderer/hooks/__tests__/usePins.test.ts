@@ -68,11 +68,18 @@ function wireMutations(overrides?: {
   deleteError?: Error
   isCreating?: boolean
   isDeleting?: boolean
+  isReordering?: boolean
+  reorderError?: Error
 }) {
+  const patchTrigger = vi.fn()
   const postTrigger = overrides?.postTrigger ?? vi.fn(async () => MODEL_PIN_A)
   const deleteTrigger = overrides?.deleteTrigger ?? vi.fn(async () => undefined)
 
   mockUseMutation.mockImplementation((method: string, path: string, options?: { refresh?: unknown }) => {
+    if (method === 'PATCH' && path === '/pins/:id/order') {
+      expect(options?.refresh).toEqual(['/pins'])
+      return { trigger: patchTrigger, isLoading: overrides?.isReordering ?? false, error: overrides?.reorderError }
+    }
     if (method === 'POST' && path === '/pins') {
       expect(options?.refresh).toEqual(['/pins'])
       return {
@@ -92,13 +99,39 @@ function wireMutations(overrides?: {
     return { trigger: vi.fn(), isLoading: false, error: undefined }
   })
 
-  return { postTrigger, deleteTrigger }
+  return { postTrigger, deleteTrigger, patchTrigger }
 }
 
 describe('usePins', () => {
   beforeEach(() => {
     MockUseDataApiUtils.resetMocks()
     MockDataApiUtils.resetMocks()
+  })
+
+  it('patches only known model pins by row id and keeps the relative pin anchor', async () => {
+    wirePins([MODEL_PIN_A, MODEL_PIN_B])
+    const { patchTrigger } = wireMutations()
+    const { result, rerender } = renderHook((enabled: boolean) => usePins('model', { enabled }), { initialProps: true })
+    const anchor = { after: MODEL_PIN_B.id }
+    await result.current.reorderPin('unknown', anchor)
+    await result.current.reorderPin(MODEL_PIN_A.entityId, anchor)
+    rerender(false)
+    await result.current.reorderPin(MODEL_PIN_A.entityId, anchor)
+    expect(patchTrigger).toHaveBeenCalledExactlyOnceWith({ params: { id: MODEL_PIN_A.id }, body: anchor })
+  })
+
+  it('blocks unpin while reordering and exposes reorder errors', async () => {
+    wirePins([MODEL_PIN_A])
+    const { deleteTrigger } = wireMutations({ isReordering: true })
+    const { result, rerender } = renderHook(() => usePins('model'))
+    await result.current.togglePin(MODEL_PIN_A.entityId)
+    expect(deleteTrigger).not.toHaveBeenCalled()
+    expect(result.current.isMutating).toBe(true)
+    const reorderError = new Error('write failed')
+    wireMutations({ reorderError })
+    rerender()
+    expect(result.current.error).toBe(reorderError)
+    expect(result.current.isMutating).toBe(false)
   })
 
   it('refetches mounted pins when another window changes pin data', () => {

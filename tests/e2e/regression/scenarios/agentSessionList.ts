@@ -9,7 +9,7 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
+import { dismissOnboarding, selectConversationListOption, selectSidebarApp } from '../helpers/navigation'
 import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -30,6 +30,7 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
   }
   const preferences = await page.evaluate(async () => ({
     mode: await window.api.preference.get('agent.session.display_mode'),
+    sort: await window.api.preference.get('agent.session.sort'),
     position: await window.api.preference.get('agent.session.position'),
     menuMode: await window.api.preference.get('menu.presentation_mode')
   }))
@@ -68,14 +69,19 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
   }
   const drag = async (source: Locator, target: Locator, after = false) => {
     await revealVirtualized(page, list().getByRole('listbox'), source)
-    await target.scrollIntoViewIfNeeded()
+    const draggable = source.locator('xpath=ancestor::*[@aria-roledescription="draggable"][1]')
+    await expect(draggable).toBeVisible({ timeout: 3000 })
+    // The pin button is interactive and does not start a drag.
+    const start = { x: 6, y: 8 }
+    await source.hover({ position: start })
     const from = await source.boundingBox()
     expect(from).not.toBeNull()
-    await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2)
     await page.mouse.down()
     try {
-      await page.mouse.move(from!.x + from!.width / 2 + 12, from!.y + from!.height / 2, { steps: 5 })
-      await expect(page.locator('[data-dragging="true"]').first()).toBeVisible({ timeout: 3000 })
+      await page.mouse.move(from!.x + start.x + 12, from!.y + start.y, { steps: 5 })
+      await expect(draggable.and(page.locator('[data-dragging="true"]'))).toBeVisible({ timeout: 3000 })
+      // Scrolling the virtual list to a distant target can move the source out of view.
+      await target.scrollIntoViewIfNeeded()
       const to = await target.boundingBox()
       expect(to).not.toBeNull()
       await page.mouse.move(to!.x + to!.width / 2, to!.y + (after ? to!.height - 3 : 3), { steps: 20 })
@@ -177,6 +183,7 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
         await page.evaluate(async () => ({
           position: await window.api.preference.get('agent.session.position'),
           mode: await window.api.preference.get('agent.session.display_mode'),
+          sort: await window.api.preference.get('agent.session.sort'),
           panels: [...document.querySelectorAll('[data-testid="resource-list-session"]')].map((panel) => ({
             visible: panel.getClientRects().length > 0,
             width: panel.getBoundingClientRect().width,
@@ -195,6 +202,10 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
     const expand = agentHeader.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
     await assertUnique()
+    await selectConversationListOption(list(), 'Sort by', 'Manually')
+    await expect
+      .poll(() => page.evaluate(() => window.api.preference.get('agent.session.sort')))
+      .toEqual({ by: 'orderKey' })
     const before = (await pins()).map((pin) => pin.entityId)
     const desired = [...before].reverse()
     const firstName = sessions.find((session) => session.id === before[0])!.name
@@ -226,6 +237,9 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
     const restartedExpand = restartedHeader.getByRole('button', { name: 'Expand', exact: true })
     if (await restartedExpand.isVisible()) await restartedExpand.click()
     await assertUnique()
+    await expect
+      .poll(() => page.evaluate(() => window.api.preference.get('agent.session.sort')))
+      .toEqual({ by: 'orderKey' })
     await drag(row(secondName), row(names[2]), true)
     await assertUnique()
     await expect
@@ -255,6 +269,7 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
       async ({ preferences, ids }) => {
         await window.api.preference.setMultiple({
           'agent.session.display_mode': preferences.mode,
+          'agent.session.sort': preferences.sort,
           'agent.session.position': preferences.position,
           'menu.presentation_mode': preferences.menuMode
         })

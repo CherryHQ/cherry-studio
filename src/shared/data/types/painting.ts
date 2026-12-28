@@ -22,6 +22,7 @@ export const PaintingSchema = z.strictObject({
   modelId: z.string().nullable().optional(),
   prompt: z.string(),
   files: PaintingFilesSchema,
+  requestedSize: z.string().optional(),
   /**
    * Stable snapshot of the referenced FileEntry rows consumed by painting history hydration.
    * List/get responses populate it so renderer caches can reject stale file metadata without

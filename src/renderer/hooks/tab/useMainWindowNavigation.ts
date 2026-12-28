@@ -4,10 +4,20 @@ import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
+import {
+  EXTENSIONS_ROUTE_PREFIX,
+  isExtensionsPath,
+  redirectLegacyExtensionsPath
+} from '@renderer/utils/extensionsRoute'
+import { getDefaultRouteTitle } from '@renderer/utils/routeTitle'
 import { isSettingsPath, normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 
 import { useTabs } from './useTabs'
+
+function redirectLegacyCodePath(path: string): string {
+  return path.replace(/^\/app\/code(?=\?|$)/, '/settings/local-agents')
+}
 
 function useOpenSettingsRoute() {
   const { tabs, openTab, setActiveTab, updateTab } = useTabs()
@@ -95,23 +105,94 @@ function useMainRouteEventBridge(handleRoute: (path: string) => void) {
  *   re-attached (openTabInMainWindow rebuilt the window around it); same
  *   request-id dedupe, delivered to `attachTab`.
  *
- * Settings and Notes requests reuse their existing tab; everything else goes
- * through `openTab`'s exact-URL dedupe.
+ * Settings and Notes requests reuse their existing tab, as do bare Knowledge, Chat and Agents
+ * requests; everything else goes through `openTab`'s exact-URL dedupe.
  */
+const BARE_REUSED_ROUTES: ReadonlySet<string> = new Set(['/app/knowledge', '/app/chat', '/app/agents'])
+
 export function useMainWindowNavigation() {
   const openSettingsRoute = useOpenSettingsRoute()
-  const { attachTab, openTab, tabs, updateTab, setActiveTab } = useTabs()
+  const { attachTab, openTab, tabs, updateTab, setActiveTab, activeTabId, closeTabs } = useTabs()
+  useEffect(() => {
+    const legacyTabs = tabs.filter((tab) => tab.type === 'route' && redirectLegacyCodePath(tab.url) !== tab.url)
+    if (!legacyTabs.length) return
+    const activeLegacy = legacyTabs.find((tab) => tab.id === activeTabId)
+    const settings = tabs.find((tab) => tab.type === 'route' && isSettingsPath(tab.url))
+    if (!settings) {
+      openSettingsRoute(normalizeSettingsPath(redirectLegacyCodePath((activeLegacy ?? legacyTabs[0]).url)))
+      if (!activeLegacy) setActiveTab(activeTabId)
+      return
+    }
+    if (activeLegacy) {
+      updateTab(settings.id, {
+        url: redirectLegacyCodePath(activeLegacy.url),
+        title: i18n.t('settings.title'),
+        icon: undefined
+      })
+    }
+    closeTabs(
+      legacyTabs.map((tab) => tab.id),
+      activeLegacy ? settings.id : activeTabId
+    )
+  }, [tabs, activeTabId, openSettingsRoute, updateTab, closeTabs, setActiveTab])
   const pendingNotesTabIdRef = useRef<string | null>(null)
+  const pendingExtensionsTabIdRef = useRef<string | null>(null)
   useEffect(() => {
     pendingNotesTabIdRef.current = null
+    pendingExtensionsTabIdRef.current = null
   }, [tabs])
+  useEffect(() => {
+    const legacyExtTabs = tabs.filter(
+      (tab) => tab.type === 'route' && redirectLegacyExtensionsPath(tab.url) !== tab.url
+    )
+    if (!legacyExtTabs.length) return
+    const activeLegacy = legacyExtTabs.find((tab) => tab.id === activeTabId)
+    const primaryLegacy = activeLegacy ?? legacyExtTabs[0]
+    const nextUrl = redirectLegacyExtensionsPath(primaryLegacy.url)
+    const existingExt = tabs.find((tab) => tab.type === 'route' && isExtensionsPath(tab.url))
+    if (!existingExt) {
+      updateTab(primaryLegacy.id, {
+        url: nextUrl,
+        title: getDefaultRouteTitle(nextUrl),
+        icon: undefined
+      })
+      const extraIds = legacyExtTabs.filter((tab) => tab.id !== primaryLegacy.id).map((tab) => tab.id)
+      if (extraIds.length > 0) {
+        closeTabs(extraIds, activeLegacy ? primaryLegacy.id : activeTabId)
+      }
+      return
+    }
+    if (activeLegacy) {
+      updateTab(existingExt.id, {
+        url: nextUrl,
+        title: getDefaultRouteTitle(nextUrl),
+        icon: undefined
+      })
+    }
+    closeTabs(
+      legacyExtTabs.map((tab) => tab.id),
+      activeLegacy ? existingExt.id : activeTabId
+    )
+  }, [tabs, activeTabId, updateTab, closeTabs])
   const initData = useWindowInitData<MainWindowInitData>()
   const handledNavigationRequestIdRef = useRef<number | null>(null)
 
   const handleRoute = useCallback(
-    (to: string) => {
+    (requestedPath: string) => {
+      const to = redirectLegacyExtensionsPath(redirectLegacyCodePath(requestedPath))
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
+      } else if (isExtensionsPath(to)) {
+        const extensionsTab = tabs.find((tab) => tab.type === 'route' && isExtensionsPath(tab.url))
+        const extensionsTabId = extensionsTab?.id ?? pendingExtensionsTabIdRef.current
+        if (extensionsTabId) {
+          if (to !== EXTENSIONS_ROUTE_PREFIX) {
+            updateTab(extensionsTabId, { url: to, lastAccessTime: Date.now() })
+          }
+          setActiveTab(extensionsTabId)
+        } else {
+          pendingExtensionsTabIdRef.current = openTab(to)
+        }
       } else if (to.split('?')[0] === '/app/notes') {
         const notesTab = tabs.find((tab) => tab.type === 'route' && tab.url.split('?')[0] === '/app/notes')
         const notesTabId = notesTab?.id ?? pendingNotesTabIdRef.current
@@ -121,11 +202,20 @@ export function useMainWindowNavigation() {
         } else {
           pendingNotesTabIdRef.current = openTab(to)
         }
+      } else if (BARE_REUSED_ROUTES.has(to)) {
+        // A bare request carries no entity to show. An open tab of that route always has a query appended
+        // (the Knowledge page writes `?baseId=`), so exact-URL dedupe would open another tab. Activate the
+        // open one and leave its URL alone: resetting it to the bare path would drop its selection.
+        const openTabOfRoute =
+          tabs.find((tab) => tab.id === activeTabId && tab.type === 'route' && tab.url.split('?')[0] === to) ??
+          tabs.find((tab) => tab.type === 'route' && tab.url.split('?')[0] === to)
+        if (openTabOfRoute) setActiveTab(openTabOfRoute.id)
+        else openTab(to)
       } else {
         openTab(to)
       }
     },
-    [openSettingsRoute, openTab, tabs, updateTab, setActiveTab]
+    [openSettingsRoute, openTab, tabs, activeTabId, updateTab, setActiveTab]
   )
 
   useIpcOn('navigation.open_route_requested', ({ to }) => handleRoute(to))

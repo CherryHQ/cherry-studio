@@ -1,13 +1,44 @@
-import { formatApiHost, formatOllamaApiHost, formatVertexApiHost, isWithTrailingSharp } from '@renderer/utils/api'
+import { trim } from 'es-toolkit/compat'
+
+import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
 import {
+  formatApiHost as formatSharedApiHost,
+  formatOllamaApiHost,
+  withoutTrailingApiVersion,
+  withoutTrailingSlash
+} from '@shared/utils/api'
+import {
   isAzureOpenAIProvider,
   isCherryAIProvider,
-  isNewApiProvider,
   isPerplexityProvider,
   isVertexProvider
 } from '@shared/utils/provider'
+
+/**
+ * Mirrors `formatNewApiBaseURL` in `src/main/ai/provider/config.ts`: NewAPI
+ * multiplexes every protocol over one host, so the version belongs to the
+ * route (`/v1`, `/v1beta` for Gemini) and is re-derived per endpoint. A `#`
+ * terminator still opts out entirely (handled by the caller falling through
+ * to the verbatim path).
+ */
+function formatNewApiPreviewBaseURL(baseURL: string, endpointType: EndpointType): string {
+  // Trim first so a trailing space can't hide the version from the
+  // end-anchored `withoutTrailingApiVersion` (production inputs arrive
+  // pre-trimmed via `formatApiHost`/`routeToEndpoint`), and strip every
+  // trailing slash for the same reason: the regex tolerates only one, while
+  // `routeToEndpoint` removes all of them before the NewAPI builder runs.
+  // Without this, `…/v1beta//` would keep its typed version in the preview
+  // instead of being re-rooted to `/v1` like production.
+  const host = withoutTrailingApiVersion(trim(baseURL).replace(/\/+$/, ''))
+  return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    ? formatSharedApiHost(host, true, 'v1beta')
+    : formatSharedApiHost(host, true)
+}
 
 export function buildHostEndpointPreviews(params: {
   provider: Provider
@@ -19,17 +50,82 @@ export function buildHostEndpointPreviews(params: {
   providerAnthropicHost: string
 }) {
   const { provider, authConfig, primaryEndpoint, apiHost, anthropicApiHost, providerAnthropicHost } = params
-  const appendVersion = !isWithTrailingSharp(apiHost)
+  // Trim before the `#` check: production sees the saved (trimmed) host via
+  // `routeToEndpoint`, so `https://host# ` must still opt out of versioning.
+  const appendVersion = !isWithTrailingSharp(trim(apiHost))
+  const adapterFamily = primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily : undefined
+  const isNewApiAdapter = adapterFamily === 'newapi'
+  // Production resolves the AI SDK provider from `adapterFamily`
+  // (`resolveAiSdkProviderId`), so a migrated custom row can route through
+  // the gateway adapter without carrying the canonical `gateway` id.
+  const isGatewayAdapter =
+    adapterFamily === 'gateway' || provider.id === 'gateway' || provider.presetProviderId === 'gateway'
+  // Copilot's adapter picks the wire path per model id (`gpt-5*`/`gpt-6*` go
+  // to `/responses`, everything else to `/chat/completions` — see
+  // `copilotEndpointPatch.test.ts`), so no single static preview is exact.
+  // Production routes by provider id (`buildCopilotConfig`) and by
+  // `adapterFamily` (`resolveAiSdkProviderId`), so check both.
+  const isCopilotAdapter =
+    adapterFamily === 'github-copilot-openai-compatible' ||
+    provider.id === 'copilot' ||
+    provider.presetProviderId === 'copilot'
+  // Production matches these OAuth CLI providers by id and uses the raw
+  // configured host (`buildCodexConfig`/`buildGrokCliConfig` in
+  // `main/ai/provider/config.ts`): the shared version formatting in
+  // `formatBaseURL` is bypassed, so no `/v1` may be appended here either —
+  // the default Codex host already carries its full path
+  // (`…/backend-api/codex`) and Grok CLI's carries its own `/v1`.
+  const isRawBaseUrlProvider = provider.id === OPENAI_CODEX_PROVIDER_ID || provider.id === GROK_CLI_PROVIDER_ID
+  // Adapter families whose SDK owns the request path (Azure deployment URLs,
+  // Vertex publisher hosts, Bedrock converse, ComfyUI workflows) do not post
+  // to `<formatted host><endpoint path>`, even on a custom row whose
+  // `authType` does not trip the provider-level Azure/Vertex checks above.
+  // Production selects these by `adapterFamily` (`resolveAiSdkProviderId`).
+  const isNonDerivableAdapterFamily =
+    adapterFamily !== undefined &&
+    [
+      'azure',
+      'azure-responses',
+      'google-vertex',
+      'google-vertex-anthropic',
+      'google-vertex-maas',
+      'bedrock',
+      'comfyui'
+    ].includes(adapterFamily)
   let formattedHost: string
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
     formattedHost = formatApiHost(anthropicApiHost || apiHost, appendVersion)
+  } else if (isRawBaseUrlProvider) {
+    formattedHost = trim(apiHost).replace(/\/+$/, '')
+  } else if (
+    primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(trim(apiHost)) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    // Google serves OpenAI-compatible chat under a separate `/openai` prefix
+    // from native Gemini (`main/ai/provider/config.ts` `formatBaseURL`).
+    // Ahead of the NewAPI branch: production applies this exact-host rule
+    // before NewAPI version routing, so a relay pointed at Google keeps
+    // `/v1beta/openai` instead of being re-rooted to `/v1`.
+    formattedHost = 'https://generativelanguage.googleapis.com/v1beta/openai'
+  } else if (isNewApiAdapter && appendVersion) {
+    // Relay endpoints need newapi's version-prefix routing, not a verbatim host:
+    // `https://api.example.com` serves chat at `/v1/chat/completions` and
+    // Gemini at `/v1beta/...`, regardless of the version the user typed.
+    formattedHost = formatNewApiPreviewBaseURL(apiHost, primaryEndpoint)
   } else if (
     provider.id === 'copilot' ||
     isCherryAIProvider(provider) ||
     isPerplexityProvider(provider) ||
-    isNewApiProvider(provider) ||
-    isAzureOpenAIProvider(provider)
+    isAzureOpenAIProvider(provider) ||
+    // Production's no-version list (`formatBaseURL` in `main/ai/provider/config.ts`)
+    // also matches legacy `newapi`/`new-api` ids that carry no `newapi`
+    // adapterFamily: those keep their verbatim host (the adapter branch above
+    // already handled rows that do carry the family).
+    provider.id === 'newapi' ||
+    provider.id === 'new-api' ||
+    provider.presetProviderId === 'newapi' ||
+    provider.presetProviderId === 'new-api'
   ) {
     formattedHost = formatApiHost(apiHost, false)
   } else if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) {
@@ -49,24 +145,47 @@ export function buildHostEndpointPreviews(params: {
     formattedHost = formatApiHost(apiHost, appendVersion)
   }
 
+  // Production strips every trailing slash (`routeToEndpoint`) before the
+  // SDK appends its path, while `formatApiHost` removes only one — collapse
+  // repeats here so `…/v1//` previews as production requests it.
+  formattedHost = formattedHost.replace(/\/+$/, '')
+
   const hostPreview = (() => {
+    if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
+    if (isCopilotAdapter) return ''
+    // Suppress here (not only in the `ApiHost` render gate) so no caller can
+    // surface a preview this helper cannot derive exactly: Azure posts to
+    // deployment URLs, the Vercel AI Gateway to `/language-model`, and Vertex
+    // derives its publisher host from project/location — none of which is the
+    // generic `<host><endpoint path>` shape below.
+    // Managed Cherry Cloud ignores the configured host entirely (its builder
+    // posts to the Cherry Cloud API origin), so no preview can be derived
+    // from the draft host for that provider id either.
+    if (isManagedCherryCloudModel(provider.id)) return ''
+    if (
+      isGatewayAdapter ||
+      isNonDerivableAdapterFamily ||
+      isAzureOpenAIProvider(provider) ||
+      isVertexProvider(provider)
+    )
+      return ''
     if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
-    if (provider.id === 'gateway') return `${formattedHost}/language-model`
-    if (isAzureOpenAIProvider(provider)) {
-      const version = provider.settings?.apiVersion?.trim() || ''
-      const path = primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ? '/v1/responses' : '/v1/chat/completions'
-      return `${formattedHost}${path}?apiVersion=${version || 'v1'}`
-    }
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) return `${formattedHost}/chat/completions`
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
     if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return `${formattedHost}/messages`
-    if (isVertexProvider(provider)) return `${formattedHost}/publishers/google`
-    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return `${formattedHost}/models`
+    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+      return `${formattedHost}/models/{model}:generateContent`
 
     return formattedHost
   })()
 
-  const anthropicHostPreview = `${formatApiHost(anthropicApiHost || providerAnthropicHost)}/messages`
+  const previewAnthropicHost = [anthropicApiHost, providerAnthropicHost].find(
+    (host) => host.trim() && validateApiHost(host)
+  )
+  const anthropicHostPreview =
+    previewAnthropicHost && !isManagedCherryCloudModel(provider.id)
+      ? `${formatApiHost(previewAnthropicHost).replace(/\/+$/, '')}/messages`
+      : ''
 
   return {
     hostPreview,

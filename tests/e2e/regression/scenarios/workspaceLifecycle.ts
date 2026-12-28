@@ -8,9 +8,9 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { createAgent, startNewAgentTask } from '../helpers/agents'
+import { agentWorkspaceTrigger, createAgent, startNewAgentTask } from '../helpers/agents'
 import { ensureCustomChatProvider } from '../helpers/models'
-import { selectSidebarApp } from '../helpers/navigation'
+import { selectConversationListOption, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -65,8 +65,7 @@ export async function workspaceLifecycle(app: RegressionApp, page: Page, testInf
     await closeSettings(page)
     await selectSidebarApp(page, 'Work')
     const view = page.locator('[data-ui~="agent.view"]:visible').first()
-    await view.getByRole('button', { name: 'Display mode', exact: true }).click()
-    await page.getByRole('button', { name: 'Agent', exact: true }).click()
+    await selectConversationListOption(view, 'Group by', 'Agent')
     await createAgent(page, {
       name: agentName,
       runtime: 'Pi',
@@ -74,19 +73,19 @@ export async function workspaceLifecycle(app: RegressionApp, page: Page, testInf
       providerId,
       permission: 'Full Access'
     })
-    await view.getByRole('button', { name: 'No work directory', exact: true }).click()
+    await agentWorkspaceTrigger(view).click()
     await page.locator(`[data-option-id="${original.id}"]`).click()
-    await expect(view.getByRole('button', { name: originalName, exact: true }).last()).toBeVisible()
+    await expect(agentWorkspaceTrigger(view, originalName)).toBeVisible()
 
-    await view.getByRole('button', { name: 'Display mode', exact: true }).click()
-    await page.getByRole('button', { name: 'Work directory', exact: true }).click()
+    await selectConversationListOption(view, 'Group by', 'Project')
     const group = view.getByRole('listbox').getByRole('button', { name: originalName, exact: true })
     await expect(group).toBeVisible()
     await group.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Rename work directory', exact: true }).click()
-    const rename = page.getByRole('dialog', { name: 'Rename work directory', exact: true })
-    await rename.getByLabel('Name', { exact: true }).fill(renamedName)
-    await rename.getByLabel('Name', { exact: true }).press('Enter')
+    await page.getByRole('menuitem', { name: 'Project settings', exact: true }).click()
+    const rename = page.getByRole('dialog', { name: 'Project settings', exact: true })
+    const name = rename.getByRole('textbox', { name: 'Project name', exact: true })
+    await name.fill(renamedName)
+    await name.press('Enter')
     await expect(rename).toBeHidden()
     await expect(view.getByRole('button', { name: renamedName, exact: true }).first()).toBeVisible()
     await expect.poll(async () => (await readWorkspaces()).find(({ id }) => id === original.id)?.name).toBe(renamedName)
@@ -99,14 +98,14 @@ export async function workspaceLifecycle(app: RegressionApp, page: Page, testInf
       name: renamedName,
       path: originalPath
     })
-    const renamedTrigger = view.getByRole('button', { name: renamedName, exact: true }).last()
+    const renamedTrigger = agentWorkspaceTrigger(view, renamedName)
     await expect(renamedTrigger).toBeVisible()
 
     await mkdir(targetPath)
     const target = await register(targetPath, targetName)
     await renamedTrigger.click()
     await page.locator(`[data-option-id="${target.id}"]`).click()
-    await expect(view.getByRole('button', { name: targetName, exact: true }).last()).toBeVisible()
+    await expect(agentWorkspaceTrigger(view, targetName)).toBeVisible()
     const fileName = 'MP53-relative-result.txt'
     const marker = `MP53_DIRECTORY_SWITCH_${suffix}`
     const editor = view.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
@@ -131,18 +130,14 @@ export async function workspaceLifecycle(app: RegressionApp, page: Page, testInf
     expect(await readdir(emptyPath)).toEqual([])
     await screenshot('MP-53 real tool wrote in switched workspace')
 
-    await view.getByRole('button', { name: 'Display mode', exact: true }).click()
-    await page.getByRole('button', { name: 'Agent', exact: true }).click()
+    await selectConversationListOption(view, 'Group by', 'Agent')
     await startNewAgentTask(page, agentName)
-    await view
-      .getByRole('button', { name: new RegExp(`^No work directory$|^${targetName}$`) })
-      .last()
-      .click()
+    await agentWorkspaceTrigger(view).or(agentWorkspaceTrigger(view, targetName)).click()
     const emptyRow = page.locator(`[data-option-row="${empty.id}"]`)
     await expect(emptyRow).toBeVisible()
     await emptyRow.hover()
-    await emptyRow.getByRole('button', { name: 'Delete work directory', exact: true }).click()
-    const deletion = page.getByRole('dialog', { name: 'Delete work directory', exact: true })
+    await emptyRow.getByRole('button', { name: 'Delete project', exact: true }).click()
+    const deletion = page.getByRole('dialog', { name: 'Delete project', exact: true })
     await expect(deletion).toBeVisible()
     await expect(deletion).toContainText(emptyName)
     await expect(deletion).toContainText('The folder on disk and its files will not be deleted.')
@@ -155,8 +150,7 @@ export async function workspaceLifecycle(app: RegressionApp, page: Page, testInf
     await expect.poll(async () => (await readWorkspaces()).some(({ id }) => id === empty.id)).toBe(false)
     await page.reload()
     await selectSidebarApp(page, 'Work')
-    await view.getByRole('button', { name: 'Display mode', exact: true }).click()
-    await page.getByRole('button', { name: 'Work directory', exact: true }).click()
+    await selectConversationListOption(view, 'Group by', 'Project')
     await expect(view.getByRole('button', { name: emptyName, exact: true })).toHaveCount(0)
     expect((await stat(emptyPath)).isDirectory()).toBe(true)
     expect(await readdir(emptyPath)).toEqual([])

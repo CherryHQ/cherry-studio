@@ -5,9 +5,13 @@ import { describe, expect, it } from 'vitest'
 
 import { settingsMenu } from '@renderer/components/settingsMenu'
 import enUS from '@renderer/i18n/locales/en-us.json'
+import frFR from '@renderer/i18n/locales/fr-fr.json'
+import koKR from '@renderer/i18n/locales/ko-kr.json'
+import ptPT from '@renderer/i18n/locales/pt-pt.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 
 import { settingsSearchSections } from '../aggregate'
+import { extensionsSearchSections } from '../extensionsSearch'
 import { rankEntries } from '../searchEngine'
 import { getSettingDomId } from '../types'
 
@@ -136,6 +140,40 @@ describe('settings search index', () => {
   })
 
   it.each([
+    { locale: frFR, query: frFR['settings.labs.tab_style.floating'] },
+    { locale: frFR, query: frFR['settings.labs.tab_style.connected'] },
+    { locale: frFR, query: frFR['settings.labs.tab_style'] },
+    { locale: ptPT, query: ptPT['settings.labs.tab_style.floating'] },
+    { locale: ptPT, query: ptPT['settings.labs.tab_style.connected'] },
+    { locale: zhCN, query: zhCN['settings.labs.tab_style.floating'] },
+    { locale: zhCN, query: zhCN['settings.labs.tab_style.connected'] }
+  ])('finds the Labs tab style setting for "$query"', ({ locale, query }) => {
+    const t = (key: string) => String(lookup(locale, key) ?? key)
+    const tEn = (key: string) => String(lookup(enUS, key) ?? key)
+    expect(rankEntries(query, settingsSearchSections, t, tEn)).toContainEqual(
+      expect.objectContaining({
+        route: '/settings/labs',
+        focusId: 'setting-labs-tab-style',
+        title: locale['settings.labs.tab_style'],
+        breadcrumb: [locale['settings.labs.title']]
+      })
+    )
+  })
+
+  it.each([
+    { locale: enUS, query: 'Default HTML artifact view' },
+    { locale: zhCN, query: 'HTML 作品默认视图' }
+  ])('finds the HTML default view by "$query"', ({ locale, query }) => {
+    const t = (key: string) => String(lookup(locale, key) ?? key)
+    expect(rankEntries(query, settingsSearchSections, t)).toContainEqual(
+      expect.objectContaining({
+        route: '/settings/appearance',
+        focusId: 'setting-appearance-html-artifact-default-view'
+      })
+    )
+  })
+
+  it.each([
     { locale: enUS, language: 'en-US', query: 'Scroll to the latest message on send' },
     { locale: zhCN, language: 'zh-CN', query: '发送后滚动到最新消息' }
   ])('finds the send-scroll setting in $language', ({ locale, query }) => {
@@ -165,6 +203,18 @@ describe('settings search index', () => {
       title: t('settings.messages.user_content.default_expanded.label'),
       description: t('settings.messages.user_content.default_expanded.hint')
     })
+  })
+
+  it.each([
+    { locale: enUS, query: 'Tool approval wait timeout', focusId: 'setting-general-tool-approval-timeout' },
+    { locale: zhCN, query: '工具审批等待超时', focusId: 'setting-general-tool-approval-timeout' },
+    { locale: enUS, query: 'Stream idle timeout', focusId: 'setting-general-stream-idle-timeout' },
+    { locale: zhCN, query: '流空闲超时', focusId: 'setting-general-stream-idle-timeout' }
+  ])('finds the runtime timeout setting for "$query"', ({ locale, query, focusId }) => {
+    const t = (key: string) => String(lookup(locale, key) ?? key)
+    expect(rankEntries(query, settingsSearchSections, t)).toContainEqual(
+      expect.objectContaining({ route: '/settings/general', focusId })
+    )
   })
 })
 
@@ -206,5 +256,50 @@ describe('settings search index aliases', () => {
   ])('query "%s" hits the indexed row via alias', (query, anchorId) => {
     const focusIds = rankEntries(query, settingsSearchSections, tEnUs).map((r) => r.focusId)
     expect(focusIds).toContain(focusIdOf(anchorId))
+  })
+})
+
+describe('Korean settings discovery', () => {
+  it.each([
+    ['언어', 'setting-general-display-language'],
+    ['프록시', 'setting-general-proxy-mode'],
+    ['자동시작', 'setting-general-launch-onboot'],
+    ['proxy', 'setting-general-proxy-mode']
+  ])('finds the setting for %s with a Korean interface', (query, focusId) => {
+    const results = rankEntries(
+      query,
+      settingsSearchSections,
+      (key) => String(lookup(koKR, key) ?? key),
+      (key) => String(lookup(enUS, key) ?? key)
+    )
+    expect(results.some((result) => result.focusId === focusId)).toBe(true)
+  })
+})
+
+describe('extensions search entries', () => {
+  it('excludes MCP, Skills, and Plugins from settingsMenu while resolving them via extensionsSearchSections', () => {
+    expect(settingsMenu.some((item) => /^\/settings\/(mcp|skills|plugins)/.test(item.route))).toBe(false)
+
+    for (const section of extensionsSearchSections) {
+      expect(lookup(zhCN, section.sectionTitleKey)).toBeTruthy()
+      expect(lookup(enUS, section.sectionTitleKey)).toBeTruthy()
+      for (const entry of section.entries) {
+        expect(lookup(zhCN, entry.titleKey)).toBeTruthy()
+        expect(lookup(enUS, entry.titleKey)).toBeTruthy()
+      }
+    }
+
+    const tEn = (key: string) => String(lookup(enUS, key) ?? key)
+    const mcpHits = rankEntries('mcp', extensionsSearchSections, tEn)
+    expect(mcpHits[0]).toMatchObject({ route: '/app/marketplace/mcp' })
+
+    const pluginHits = rankEntries('plugins', extensionsSearchSections, tEn)
+    expect(pluginHits[0]).toMatchObject({ route: '/app/marketplace/plugins' })
+
+    const skillHits = rankEntries('skills', extensionsSearchSections, tEn)
+    expect(skillHits[0]).toMatchObject({ route: '/app/marketplace/skills' })
+
+    const sourceHits = rankEntries('sources', extensionsSearchSections, tEn)
+    expect(sourceHits[0]).toMatchObject({ route: '/app/marketplace/sources' })
   })
 })

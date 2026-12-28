@@ -138,6 +138,13 @@ describe('browser snapshots', () => {
     expect(JSON.stringify(tree.nodes)).not.toContain('SYNTHETIC_PASSWORD')
   })
 
+  it('keeps a surrogate pair intact when accessible text hits the 200-unit cap', () => {
+    const raw = fixture()
+    raw.ax[3].name = { value: `${'a'.repeat(199)}😀tail` }
+    const tree = buildSnapshotTree(raw, (id) => `e${id}`)
+    expect(tree.nodes.find((node) => node.backendNodeId === 3)?.name).toBe('a'.repeat(199))
+  })
+
   it.each(['DOM', 'AX-only'])('omits ignored targets but preserves their actionable children with %s data', (mode) => {
     const raw = fixture()
     raw.ax[1] = { ...raw.ax[1], ignored: true, role: { value: 'generic' }, childIds: ['button'] }
