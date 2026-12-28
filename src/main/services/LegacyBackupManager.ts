@@ -377,7 +377,8 @@ class BackupManager {
     }
 
     const outputDirectory = destinationPath ?? this.backupDir
-    const outputFileName = destinationPath ? fileName : `${randomUUID()}-${path.basename(fileName)}`
+    // A remote object name can contain characters the local filesystem rejects.
+    const outputFileName = destinationPath ? fileName : `${randomUUID()}-backup.zip`
     const backupedFilePath = resolveAndValidatePath(outputDirectory, outputFileName)
     const onProgress = this.onProgress(IpcChannel.BackupProgress, true)
     const workDir = await this.createOperationDir('create')
@@ -1368,7 +1369,7 @@ class BackupManager {
       const filename = webdavConfig.fileName || 'cherry-studio.backup.zip'
       const webdavClient = await this.getWebDavInstance(webdavConfig)
       const downloadDir = await this.createOperationDir('webdav-download')
-      const backupedFilePath = path.join(downloadDir, path.basename(filename))
+      const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
         await pipeline(webdavClient.createReadStream(filename), fs.createWriteStream(backupedFilePath))
         await this.restoreUnlocked(backupedFilePath)
@@ -1404,7 +1405,7 @@ class BackupManager {
 
       const s3Client = await this.getS3Storage(s3Config)
       const downloadDir = await this.createOperationDir('s3-download')
-      const backupedFilePath = path.join(downloadDir, path.basename(filename))
+      const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
         await pipeline(await s3Client.getFileStream(filename), fs.createWriteStream(backupedFilePath))
 

@@ -6,6 +6,7 @@ import type {
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   GhAuthStatus,
+  PrArtifactsResult,
   PullRequestCheck,
   PullRequestSummary,
   WorkspaceGitHubStatus
@@ -346,6 +347,14 @@ export const prDetailCache = createSwrCache<AccountPullRequestDetail>({
   maxMemory: 50
 })
 
+export const prArtifactsCache = createSwrCache<PrArtifactsResult>({
+  staleTimeMs: 120_000,
+  maxMemory: 10
+})
+
+// Only a full reset clears reports. Ordinary PR edits leave this generation intact.
+export const getGitHubPrResetGeneration = prArtifactsCache.getGeneration
+
 export const prDiffCache = createSwrCache<{
   readonly diff: string
   readonly truncated: boolean
@@ -486,6 +495,7 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
   sessionPrListCache.clear()
   prInboxCache.clear()
   prDetailCache.clear()
+  prArtifactsCache.clear()
   prDiffCache.clear()
   issueListCache.clear()
   issueDetailCache.clear()
@@ -513,7 +523,11 @@ export function getGitHubIdentityKey(
   auth: Pick<GhAuthStatus, 'installed' | 'authenticated' | 'host' | 'username'> | null
 ): string | null {
   if (!auth?.installed || !auth.authenticated || !auth.username?.trim()) return null
-  return `${auth.host.trim().toLowerCase()}::${auth.username.trim().toLowerCase()}`
+  return gitHubViewerKey(auth.host, auth.username)
+}
+
+export function gitHubViewerKey(host: string, login: string): string {
+  return `${host.trim().toLowerCase()}::${login.trim().toLowerCase()}`
 }
 
 export function getLastGitHubIdentityKey(): string | null {
@@ -565,14 +579,14 @@ export function prDetailCacheKey(identityKey: string, owner: string, repo: strin
   return `${identityKey}\0${owner}/${repo}#${number}`
 }
 
-export function prDiffCacheKey(
+export function prRevisionCacheKey(
   identityKey: string,
   owner: string,
   repo: string,
   number: number,
   revision: string
 ): string {
-  return `${identityKey}\0${owner}/${repo}#${number}@${revision}`
+  return `${prDetailCacheKey(identityKey, owner, repo, number)}@${revision}`
 }
 
 export function issueListCacheKey(params: {

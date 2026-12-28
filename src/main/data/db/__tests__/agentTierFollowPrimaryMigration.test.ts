@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
@@ -25,11 +25,17 @@ import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
  */
 function readBackfillStatements(): string[] {
   const dir = resolveMigrationsPath()
-  // Match by slug, not number: rebases can renumber this migration,
-  // and a numeric prefix can collide with an unrelated upstream migration.
-  const file = readdirSync(dir).find((name) => /^\d{4}_agent_tier_follow_primary\.sql$/.test(name))
-  if (!file) throw new Error('agent tier normalization migration not found')
-  return readFileSync(join(dir, file), 'utf-8')
+  // Resolve through the production journal (databaseUpgrade reads it to decide
+  // what runs), not by filename scan: a deregistered migration must fail here
+  // just as it would never run in production. Rebases can renumber the
+  // migration, so match the journal tag by slug and read its numbered file.
+  const journal = JSON.parse(readFileSync(join(dir, 'meta', '_journal.json'), 'utf-8')) as {
+    entries: { idx: number; tag: string }[]
+  }
+  const entry = journal.entries.find((candidate) => candidate.tag.endsWith('_agent_tier_follow_primary'))
+  if (!entry) throw new Error('agent tier normalization migration is not registered in the journal')
+  expect(entry.tag).toMatch(new RegExp(`^${String(entry.idx).padStart(4, '0')}_agent_tier_follow_primary$`))
+  return readFileSync(join(dir, `${entry.tag}.sql`), 'utf-8')
     .split('--> statement-breakpoint')
     .map((chunk) => chunk.trim())
     .filter((chunk) => chunk.length > 0)

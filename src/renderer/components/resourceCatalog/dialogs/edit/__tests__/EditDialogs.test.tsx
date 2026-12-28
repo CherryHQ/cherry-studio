@@ -421,6 +421,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'common.undo': 'Undo',
           'error.no_response': 'No response',
           'library.action.enable': 'Enable',
+          'library.config.agent.field.bootstrap_disabled.label': 'Disable setup prompt',
           'library.config.agent.field.description.hint': 'Short agent summary.',
           'library.config.agent.field.description.label': 'Description',
           'library.config.agent.field.description.placeholder': 'Describe this agent',
@@ -1505,6 +1506,66 @@ describe('edit dialogs', () => {
     expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent('Old Model')
   })
 
+  it('restores a tier selected after an in-flight save began when that save lands during the detour', async () => {
+    let resolveTierSave: (() => void) | undefined
+    updateAgentMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTierSave = () => resolve({ ...AGENT, planModel: 'provider::old-model' })
+        })
+    )
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
+
+    // Start saving tier B (Old Model) and hold the request in flight.
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[1])
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledTimes(1))
+    expect(updateAgentMock).toHaveBeenCalledWith({ body: { planModel: 'provider::old-model' } })
+
+    // Suspend further saves, select a different tier C, then detour the
+    // primary across credential routes (auto-clears and stashes C). Let the
+    // earlier B save land: the baseline advances to B, which is neither the
+    // stash-time baseline (empty) nor C — the stash is still the user's
+    // newest selection and must survive.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick model' })[1])
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await act(async () => {
+      resolveTierSave?.()
+    })
+
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledTimes(2))
+    expect(updateAgentMock).toHaveBeenLastCalledWith({ body: { name: 'Renamed Agent', planModel: MODEL.id } })
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent(MODEL.name)
+  })
+
+  it('keeps an auto-cleared tier cleared after switching back when the clear was already flushed', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Detour across routes and let the autosave flush the auto-clear, then
+    // switch back to a compatible primary. The flushed clear is committed:
+    // switching back must not resurrect the tier.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.type(name, 'Renamed Agent')
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { model: 'claude-code::claude-sonnet-4-5', name: 'Renamed Agent', planModel: null }
+      })
+    )
+
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { model: 'provider::old-model' } }))
+    expect(updateAgentMock).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent('Not set — follows primary model')
+  })
+
   it('drops the cached tier label when a cross-route primary switch auto-clears the tier', async () => {
     const user = userEvent.setup()
     render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
@@ -1617,6 +1678,29 @@ describe('edit dialogs', () => {
     expect(screen.getByRole('textbox', { name: 'library.config.agent.prompt.instructions_label' })).toHaveValue(
       'Original instructions'
     )
+  })
+
+  it('saves the setup opt-out switch and restores it from persisted agent configuration', async () => {
+    const user = userEvent.setup()
+    const props = { open: true, onOpenChange: vi.fn() }
+    const { unmount } = render(<AgentEditDialog {...props} resource={AGENT} />)
+    const toggle = screen.getByRole('switch', { name: 'Disable setup prompt' })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { configuration: { bootstrap_disabled: true } }
+      })
+    )
+    expect(toggle).toBeChecked()
+    unmount()
+    render(
+      <AgentEditDialog
+        {...props}
+        resource={{ ...AGENT, configuration: { ...AGENT.configuration, bootstrap_disabled: true } }}
+      />
+    )
+    expect(screen.getByRole('switch', { name: 'Disable setup prompt' })).toBeChecked()
   })
 
   it('saves the Claude Code native prompt switch independently of the Agent prompt', async () => {

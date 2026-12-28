@@ -259,10 +259,20 @@ Declared temperature/topP ranges clamp finite numeric values after all overrides
 including the `top_p` body alias. Unsupported penalty fields are removed in both
 camelCase and snake_case; Gemini 3/4 omit penalties even without registry metadata.
 The filter does not mutate its inputs or traverse arbitrary nested custom data.
-Assistant enable flags, reasoning-aware limits, and mutual-exclusion rules stay
-in `getTemperature` / `getTopP`; this final step enforces sampling omission
-regardless of which input supplied the value. Undeclared support retains the
-existing default behavior.
+Assistant enable flags, Claude reasoning-aware `temperature` omission and `topP`
+clamping, and mutual-exclusion rules stay in `getTemperature` / `getTopP` (so
+pre-pipeline callers such as Translate keep enabled sampling until custom
+overrides merge). Blank `reasoningEffort` / `reasoning_effort` aliases in the
+active `providerOptions` namespace are stripped before serialization so they
+cannot overwrite a valid sibling effort. Effective reasoning resolution inspects only fields the selected adapter
+namespace actually serializes (including native OpenAI Responses wire-ID,
+`forceReasoning`, and supported-effort eligibility) before falling back to
+`bodyParams` and `bodyParams.extra_body`. This final step enforces
+sampling omission—including omitting `temperature` and `topP` for OpenAI
+reasoning models (bare, namespaced, or route-suffixed) that never accept
+sampling, have active post-override reasoning, or omit reasoning with an active
+catalog `defaultEffort`—regardless of which input supplied the value. Undeclared
+support retains the existing default behavior.
 
 Chat Completions sends one output-token field. An explicitly supplied
 `max_completion_tokens` takes precedence over `max_tokens`, including when a
@@ -309,6 +319,12 @@ custom body values, and SDK-produced fields override both.
 
 Native Gemini GenerateContent requests omit the flat model custom parameter
 `store`. Other custom body fields use the usual passthrough rules.
+
+When the model and endpoint declare a nonempty list of selectable reasoning
+efforts that excludes `none`, the builder drops a custom `reasoning_effort` of
+`none`. For Messages, the same rule applies to `output_config.effort`. The
+builder preserves sibling fields and drops `output_config` if it becomes empty.
+An unknown effort list leaves these custom parameters unchanged.
 
 On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as

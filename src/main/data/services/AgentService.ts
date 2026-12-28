@@ -327,6 +327,8 @@ function routableTiersTx(
     smallModel: smallModelId ?? null
   }
   if ((type !== 'claude-code' && type !== 'cherry-claw') || !modelId || !isUniqueModelId(modelId)) return tiers
+  // Empty tiers follow the primary on every route — no provider lookup needed.
+  if (!tiers.planModel && !tiers.smallModel) return tiers
   const primaryProviderId = parseUniqueModelId(modelId).providerId
   const tierProviderId = (tier: string | null): string | null =>
     tier && isUniqueModelId(tier) ? parseUniqueModelId(tier).providerId : null
@@ -1082,17 +1084,37 @@ export class AgentService {
           // Shared write boundary: every caller (edit dialog, config tool, composer
           // agent-default switch) lands here, so a primary crossing credential routes
           // drops tiers the new primary cannot route instead of persisting them.
-          const routable = routableTiersTx(
-            tx,
-            current.type,
-            updates.model !== undefined ? updates.model : current.model,
-            updates.planModel !== undefined ? updates.planModel : current.planModel,
-            updates.smallModel !== undefined ? updates.smallModel : current.smallModel
-          )
-          if (routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel))
-            updateData.planModel = routable.planModel
-          if (routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel))
-            updateData.smallModel = routable.smallModel
+          // Scope normalization to the fields this PATCH actually steers: a primary
+          // change re-checks both tiers, an explicit tier edit only that tier. An
+          // unrelated PATCH (name, instructions, ...) must leave stored tiers alone —
+          // historical tiers incompatible with the agent default can still be the
+          // working pins of a session carrying its own model override on another
+          // route, and the runtime pins per effective primary. Skipping also keeps
+          // provider-registry lookups off the unrelated-update path.
+          const modelChangedForTiers = updates.model !== undefined && updates.model !== current.model
+          const tierScope = {
+            planModel: modelChangedForTiers || updates.planModel !== undefined,
+            smallModel: modelChangedForTiers || updates.smallModel !== undefined
+          }
+          if (tierScope.planModel || tierScope.smallModel) {
+            const routable = routableTiersTx(
+              tx,
+              current.type,
+              updates.model !== undefined ? updates.model : current.model,
+              updates.planModel !== undefined ? updates.planModel : current.planModel,
+              updates.smallModel !== undefined ? updates.smallModel : current.smallModel
+            )
+            if (
+              tierScope.planModel &&
+              routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel)
+            )
+              updateData.planModel = routable.planModel
+            if (
+              tierScope.smallModel &&
+              routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel)
+            )
+              updateData.smallModel = routable.smallModel
+          }
 
           const configurationPatch = updates.configuration
           const modelChanged = updates.model !== undefined && updates.model !== current.model

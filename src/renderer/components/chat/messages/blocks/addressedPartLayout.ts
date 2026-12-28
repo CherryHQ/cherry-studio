@@ -3,8 +3,6 @@ import { isToolUIPart } from 'ai'
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
-import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
 import type { PlaceholderStatus } from './PlaceholderBlock'
@@ -51,7 +49,6 @@ export type HistorySection =
       hasReasoning: boolean
       hasTools: boolean
       hasError: boolean
-      shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
       lastRun?: HistoryRun
@@ -131,7 +128,6 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
       hasReasoning: left.hasReasoning || right.hasReasoning,
       hasTools: left.hasTools || right.hasTools,
       hasError: left.hasError || right.hasError,
-      shortcuts: concat(left.shortcuts, right.shortcuts),
       hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
       digest: mergeOptionalDigest(left.digest, right.digest),
       lastThinkingEntry: right.lastThinkingEntry,
@@ -212,7 +208,6 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
-        shortcuts: tool && isCherrySessionToolResponse(tool.view) ? single(key, tool.view) : undefined,
         hasReasoning: part.type === 'reasoning',
         hasTools: Boolean(tool),
         hasError: part.type === 'data-error',

@@ -20,6 +20,7 @@ import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   useAgent,
   usePersistCache,
+  usePluginEvent,
   usePluginRpcClient,
   usePluginTranslation,
   useWindow
@@ -54,6 +55,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
+import { githubEvents } from '../events'
 import type {
   ExpectedGitHubRepo,
   GitHubRpcContract,
@@ -72,13 +74,18 @@ import {
   resolveSelectedPrRepoScope,
   type SelectedGitHubPr,
   setSelectedGitHubPr,
-  subscribeGitHubWorkspaceRefresh,
-  subscribeSelectedGitHubPr,
-  useVcsTargetBranchChanged
+  subscribeSelectedGitHubPr
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
-import { subscribeGitHubCacheCleared, workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
+import { subscribeGitHubCacheCleared, subscribeGitHubPrCacheReset } from './githubDataCache'
+import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
+import {
+  pullRequestDetailQueryKey,
+  type PullRequestDetailQueryTarget,
+  usePullRequestDetailQuery,
+  useWorkspaceGitHubStatusQuery
+} from './githubQueries'
 import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { canBypassMergeRequirements, resolveMergeBlock } from './prReviewLogic'
@@ -117,6 +124,11 @@ function getPrTargetKey(
   const repoKey = getRepoIdentityKey(repo)
   if (!repoKey || !prNumber) return null
   return `${repoKey}\0${prNumber}`
+}
+
+function getDraftHostFromKey(draftKey: string): string | null {
+  const sep = draftKey.indexOf('\0')
+  return sep > 0 ? draftKey.slice(0, sep).toLowerCase() : null
 }
 
 function getExpectedRepoFromView(
@@ -276,13 +288,7 @@ export function GitHubPrRightPanel({
   const panelScopeKey = `${workspacePath ?? ''}\0${scope.sessionId}`
   const latestPanelScopeKeyRef = useRef(panelScopeKey)
   latestPanelScopeKeyRef.current = panelScopeKey
-  const [loading, setLoading] = useState(false)
-  const [pluginDisabled, setPluginDisabled] = useState(false)
-  const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
-  const [detail, setDetail] = useState<PullRequestDetail | AccountPullRequestDetail | null>(null)
-  const [activeBoundHost, setActiveBoundHost] = useState<string | null>(null)
   const [selectedPr, setSelectedPr] = useState<SelectedGitHubPr | null>(() => getSelectedGitHubPr(workspacePath))
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
   const mountedRef = useRef(true)
   const activeRef = useRef(active)
@@ -295,15 +301,15 @@ export function GitHubPrRightPanel({
       mountedRef.current = false
     }
   }, [])
-  const loadSeqRef = useRef(0)
   const detailTargetRef = useRef<string | null>(null)
   const createDraftTouchedRef = useRef(false)
 
-  const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
+  const [tab, setTab] = useState<'overview' | 'checks' | 'reviews' | 'artifacts'>('overview')
   const [draftsByPrKey, setDraftsByPrKey] = useState<Record<string, PrRightPanelDraft>>({})
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
   const [pendingMerge, setPendingMerge] = useState<{
+    readonly targetKey: string
     readonly method: PrMergeMethod
     readonly bypassBranchProtection: boolean
   } | null>(null)
@@ -328,7 +334,56 @@ export function GitHubPrRightPanel({
     return subscribeSelectedGitHubPr(workspacePath, setSelectedPr)
   }, [workspacePath])
 
-  useEffect(() => subscribeGitHubCacheCleared(() => setDraftsByPrKey({})), [])
+  const resetWritableUiState = useCallback(() => {
+    setDraftsByPrKey({})
+    setPendingMerge(null)
+    setReviewPopoverOpen(false)
+    setExpandedLogs({})
+  }, [])
+
+  useEffect(() => {
+    const unsubClear = subscribeGitHubCacheCleared(resetWritableUiState)
+    const unsubPrReset = subscribeGitHubPrCacheReset(resetWritableUiState)
+    return () => {
+      unsubClear()
+      unsubPrReset()
+    }
+  }, [resetWritableUiState])
+
+  const activeHostRef = useRef('github.com')
+
+  const handleAuthChanged = useCallback(
+    (payload?: { readonly host?: string }) => {
+      const changedHost = payload?.host?.trim().toLowerCase()
+      if (!changedHost) {
+        resetWritableUiState()
+        return
+      }
+      setDraftsByPrKey((prev) => {
+        let changed = false
+        const next: Record<string, PrRightPanelDraft> = {}
+        for (const [key, draft] of Object.entries(prev)) {
+          if ((getDraftHostFromKey(key) ?? activeHostRef.current) === changedHost) {
+            changed = true
+            continue
+          }
+          next[key] = draft
+        }
+        return changed ? next : prev
+      })
+      setPendingMerge((prev) => {
+        if (!prev) return null
+        return (getDraftHostFromKey(prev.targetKey) ?? activeHostRef.current) === changedHost ? null : prev
+      })
+      if (activeHostRef.current === changedHost) {
+        setReviewPopoverOpen(false)
+        setExpandedLogs({})
+      }
+    },
+    [resetWritableUiState]
+  )
+
+  usePluginEvent(githubEvents.tokens['github.auth.changed'], handleAuthChanged)
 
   const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
   const uniqueBoundPr = useMemo(() => (boundPrRefs.length === 1 ? boundPrRefs[0] : null), [boundPrRefs])
@@ -343,11 +398,108 @@ export function GitHubPrRightPanel({
     return null
   }, [selectedPr, uniqueBoundPr])
 
+  const workspaceQuery = useWorkspaceGitHubStatusQuery(workspacePath, scope.sessionId, {
+    enabled: active && Boolean(workspacePath),
+    refreshOn: active ? ['focus', 'visible'] : undefined
+  })
+  const status = workspaceQuery.error ? null : (workspaceQuery.data ?? null)
+
+  const resolvedDetailTarget = useMemo<PullRequestDetailQueryTarget | null>(() => {
+    const scoped =
+      resolveSelectedPrRepoScope(selectedPr, status) ??
+      (uniqueBoundPr
+        ? {
+            mode: 'repo' as const,
+            ...(uniqueBoundPr.host ? { host: uniqueBoundPr.host } : {}),
+            owner: uniqueBoundPr.owner,
+            repo: uniqueBoundPr.repo,
+            number: uniqueBoundPr.number
+          }
+        : null)
+    if (!scoped) return null
+    if (scoped.mode === 'repo') return scoped
+    if (!workspacePath || status?.prError) return null
+    const expectedRepo =
+      status?.host && status.owner && status.repo
+        ? { host: status.host, owner: status.owner, repo: status.repo }
+        : undefined
+    return {
+      mode: 'workspace',
+      workspacePath,
+      sessionId: scope.sessionId,
+      number: scoped.number,
+      expectedRepo
+    }
+  }, [scope.sessionId, selectedPr, status, uniqueBoundPr, workspacePath])
+
+  const displayedHost =
+    resolvedDetailTarget?.mode === 'repo'
+      ? resolvedDetailTarget.host
+      : (resolvedDetailTarget?.expectedRepo?.host ?? status?.host)
+  activeHostRef.current = (displayedHost ?? repoScope?.host ?? 'github.com').toLowerCase()
+
+  const pollDetail = useCallback(
+    ({ data }: { readonly data: PullRequestDetail | AccountPullRequestDetail | null | undefined }) => {
+      if (!active || !data || data.state !== 'OPEN') return false
+      return data.checks.some((check) => check.normalizedState === 'PENDING') ? 20_000 : false
+    },
+    [active]
+  )
+
+  const detailQuery = usePullRequestDetailQuery(resolvedDetailTarget, {
+    enabled: active && Boolean(resolvedDetailTarget),
+    refreshOn: active ? ['focus', 'visible'] : undefined,
+    poll: active ? pollDetail : undefined
+  })
+
+  const { refresh: refreshWorkspaceQuery } = workspaceQuery
+  const { refresh: refreshDetailQuery } = detailQuery
+
+  // When workspace status finishes a refresh and stays on the same workspace PR, revalidate detail after it.
+  const detailQueryKey = pullRequestDetailQueryKey(resolvedDetailTarget)
+  const lastSyncedWorkspaceRef = useRef<{ updatedAt?: number; detailKey: string }>({
+    updatedAt: workspaceQuery.updatedAt,
+    detailKey: detailQueryKey
+  })
+  useEffect(() => {
+    const prev = lastSyncedWorkspaceRef.current
+    lastSyncedWorkspaceRef.current = { updatedAt: workspaceQuery.updatedAt, detailKey: detailQueryKey }
+    if (
+      active &&
+      resolvedDetailTarget?.mode === 'workspace' &&
+      !workspaceQuery.error &&
+      workspaceQuery.updatedAt !== undefined &&
+      prev.updatedAt !== undefined &&
+      workspaceQuery.updatedAt !== prev.updatedAt &&
+      prev.detailKey === detailQueryKey
+    ) {
+      void refreshDetailQuery({ force: true })
+    }
+  }, [
+    active,
+    detailQueryKey,
+    refreshDetailQuery,
+    resolvedDetailTarget?.mode,
+    workspaceQuery.error,
+    workspaceQuery.updatedAt
+  ])
+
+  const activeError = workspaceQuery.error ?? detailQuery.error
+  const pluginDisabled = (activeError as { code?: string } | undefined)?.code === PluginErrorCode.UNAVAILABLE
+  const errorMsg =
+    activeError && !pluginDisabled ? (activeError instanceof Error ? activeError.message : String(activeError)) : null
+  const loading = workspaceQuery.isFetching || detailQuery.isFetching
+  // Never retain stale writable PR state after a failed refresh.
+  const detail: PullRequestDetail | AccountPullRequestDetail | null = activeError ? null : (detailQuery.data ?? null)
+  const accountDetail: AccountPullRequestDetail | null =
+    detail && 'isCrossRepository' in detail ? (detail as AccountPullRequestDetail) : null
+  const activeBoundHost = resolvedDetailTarget?.mode === 'repo' ? (resolvedDetailTarget.host ?? null) : null
+
   const detailRepo = useMemo(() => {
-    if (!detail || !('isCrossRepository' in detail)) return null
-    const host = detail.host?.trim() || selectedPr?.host?.trim() || activeBoundHost?.trim() || undefined
-    return { host, owner: detail.owner, repo: detail.repo }
-  }, [activeBoundHost, detail, selectedPr?.host])
+    if (!accountDetail) return null
+    const host = accountDetail.host?.trim() || selectedPr?.host?.trim() || activeBoundHost?.trim() || undefined
+    return { host, owner: accountDetail.owner, repo: accountDetail.repo }
+  }, [accountDetail, activeBoundHost, selectedPr?.host])
 
   const verifiedRepoTarget = useMemo(() => {
     if (!detailRepo) return null
@@ -366,7 +518,9 @@ export function GitHubPrRightPanel({
   const activePrDraftKey = useMemo(() => {
     if (!detail) return null
     const repoIdentity = verifiedRepoTarget ?? expectedWorkspaceRepo
-    return getPrTargetKey(repoIdentity, detail.number)
+    const baseKey = getPrTargetKey(repoIdentity, detail.number)
+    const viewer = detail.viewerLogin?.trim().toLowerCase() ?? ''
+    return viewer ? `${baseKey}::${viewer}` : baseKey
   }, [detail, expectedWorkspaceRepo, verifiedRepoTarget])
 
   const activeDraft = activePrDraftKey ? (draftsByPrKey[activePrDraftKey] ?? EMPTY_PR_DRAFT) : EMPTY_PR_DRAFT
@@ -385,150 +539,65 @@ export function GitHubPrRightPanel({
     [activePrDraftKey]
   )
 
+  const activePendingMerge =
+    pendingMerge && activePrDraftKey && pendingMerge.targetKey === activePrDraftKey ? pendingMerge : null
+
+  useEffect(() => {
+    if (!detail) {
+      setExpandedLogs({})
+      return
+    }
+    const validCheckIds = new Set(detail.checks.map((check) => check.id))
+    setExpandedLogs((prev) => {
+      const entries = Object.entries(prev).filter(([checkId]) => validCheckIds.has(checkId))
+      return entries.length === Object.keys(prev).length ? prev : Object.fromEntries(entries)
+    })
+  }, [detail])
+
   const loadData = useCallback(async () => {
-    const targetWorkspace = workspacePath
-    const seq = ++loadSeqRef.current
-    const clearWritableDetail = () => {
-      detailTargetRef.current = null
-      setDetail(null)
-      setActiveBoundHost(null)
+    if (workspacePath && resolvedDetailTarget?.mode === 'workspace') {
+      await refreshWorkspaceQuery({ force: true })
+      return
+    }
+    await Promise.all([
+      workspacePath ? refreshWorkspaceQuery({ force: true }) : Promise.resolve(),
+      resolvedDetailTarget ? refreshDetailQuery({ force: true }) : Promise.resolve()
+    ])
+  }, [refreshDetailQuery, refreshWorkspaceQuery, resolvedDetailTarget, workspacePath])
+
+  useEffect(() => {
+    latestWorkspaceRef.current = workspacePath
+    detailTargetRef.current = null
+    createDraftTouchedRef.current = false
+    setPendingMerge(null)
+    setReviewPopoverOpen(false)
+    setSubmitting(false)
+    setExpandedLogs({})
+    setShowCreatePrForm(false)
+    setCreateDraft(false)
+  }, [workspacePath, panelScopeKey])
+
+  // Record active PR target after scope reset so warm mounts track PR transitions cleanly.
+  useEffect(() => {
+    const nextKey = activePrDraftKey
+    if (detailTargetRef.current && nextKey !== detailTargetRef.current) {
       setPendingMerge(null)
       setReviewPopoverOpen(false)
       setExpandedLogs({})
     }
-    if (!targetWorkspace && !repoScope) {
-      setStatus(null)
-      clearWritableDetail()
-      return
-    }
-    setLoading(true)
-    setErrorMsg(null)
-    setPluginDisabled(false)
-    try {
-      const nextStatus = targetWorkspace
-        ? await client.workspace.status({ workspacePath: targetWorkspace, sessionId: scope.sessionId, force: true })
-        : null
-      if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
-      const target =
-        resolveSelectedPrRepoScope(selectedPr, nextStatus) ??
-        (uniqueBoundPr
-          ? {
-              mode: 'repo' as const,
-              ...(uniqueBoundPr.host ? { host: uniqueBoundPr.host } : {}),
-              owner: uniqueBoundPr.owner,
-              repo: uniqueBoundPr.repo,
-              number: uniqueBoundPr.number
-            }
-          : null)
-      const nextTargetKey =
-        target?.mode === 'repo'
-          ? (getPrTargetKey({ host: target.host, owner: target.owner, repo: target.repo }, target.number) ??
-            JSON.stringify([
-              target.host?.toLowerCase() ?? '',
-              target.owner.toLowerCase(),
-              target.repo.toLowerCase(),
-              target.number
-            ]))
-          : getPrTargetKey(nextStatus, target?.number)
-      const targetChanged = Boolean(detailTargetRef.current && nextTargetKey !== detailTargetRef.current)
-      if (targetChanged) {
-        clearWritableDetail()
-      }
-      setStatus(nextStatus)
-      if (!createDraftTouchedRef.current) {
-        setCreateDraft(Boolean(nextStatus?.prDefaultDraft))
-      }
-      if (target && (target.mode === 'repo' || (targetWorkspace && !nextStatus?.prError))) {
-        const expectedWorkspaceTarget =
-          nextStatus?.host && nextStatus.owner && nextStatus.repo
-            ? { host: nextStatus.host, owner: nextStatus.owner, repo: nextStatus.repo }
-            : undefined
-        const nextDetail =
-          target.mode === 'repo'
-            ? await client.inbox.detail({
-                ...(target.host ? { host: target.host } : {}),
-                owner: target.owner,
-                repo: target.repo,
-                number: target.number,
-                force: true
-              })
-            : await client.pr.detail({
-                workspacePath: targetWorkspace!,
-                number: target.number,
-                sessionId: scope.sessionId,
-                expectedRepo: expectedWorkspaceTarget
-              })
-        if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
-        const nextDetailTargetKey =
-          target.mode === 'repo'
-            ? (getPrTargetKey(
-                {
-                  host: nextDetail?.host ?? target.host,
-                  owner: nextDetail?.owner ?? target.owner,
-                  repo: nextDetail?.repo ?? target.repo
-                },
-                nextDetail?.number ?? target.number
-              ) ?? nextTargetKey)
-            : getPrTargetKey(nextDetail ?? nextStatus, nextDetail?.number ?? target.number)
-        if (detailTargetRef.current && nextDetailTargetKey !== detailTargetRef.current) {
-          setPendingMerge(null)
-          setReviewPopoverOpen(false)
-        }
-        detailTargetRef.current = nextDetail ? nextDetailTargetKey : null
-        setActiveBoundHost(target.mode === 'repo' ? (target.host ?? null) : null)
-        setDetail(nextDetail)
-        if (nextDetail) {
-          const validCheckIds = new Set(nextDetail.checks.map((check) => check.id))
-          setExpandedLogs((prev) => {
-            const entries = Object.entries(prev).filter(([checkId]) => validCheckIds.has(checkId))
-            return entries.length === Object.keys(prev).length ? prev : Object.fromEntries(entries)
-          })
-        } else {
-          setExpandedLogs({})
-        }
-      } else {
-        clearWritableDetail()
-      }
-    } catch (err) {
-      if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
-      // Never retain stale writable PR state from another repo/branch after a failed refresh.
-      clearWritableDetail()
-      const code = (err as { code?: string })?.code
-      if (code === PluginErrorCode.UNAVAILABLE) {
-        setPluginDisabled(true)
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : String(err))
-      }
-    } finally {
-      if (latestWorkspaceRef.current === targetWorkspace && loadSeqRef.current === seq) {
-        setLoading(false)
-      }
-    }
-  }, [client, repoScope, scope.sessionId, selectedPr, uniqueBoundPr, workspacePath])
+    detailTargetRef.current = nextKey
+  }, [activePrDraftKey, workspacePath, panelScopeKey])
 
+  // Apply configured draft default after scope reset so warm mounts preserve `prDefaultDraft: true`.
   useEffect(() => {
-    latestWorkspaceRef.current = workspacePath
-    loadSeqRef.current += 1
-    detailTargetRef.current = null
-    createDraftTouchedRef.current = false
-    setStatus(null)
-    setDetail(null)
-    setActiveBoundHost(null)
-    setLoading(false)
-    setSubmitting(false)
-    setErrorMsg(null)
-    setPluginDisabled(false)
-    setExpandedLogs({})
-    setShowCreatePrForm(false)
-    setReviewPopoverOpen(false)
-    setCreateDraft(false)
-    setPendingMerge(null)
-  }, [workspacePath, panelScopeKey])
+    if (!createDraftTouchedRef.current && status) {
+      setCreateDraft(Boolean(status.prDefaultDraft))
+    }
+  }, [status, workspacePath, panelScopeKey])
 
   useEffect(() => {
     return () => {
       latestWorkspaceRef.current = undefined
-      loadSeqRef.current += 1
     }
   }, [])
 
@@ -536,23 +605,6 @@ export function GitHubPrRightPanel({
     setShowCreatePrForm(false)
     createDraftTouchedRef.current = false
   }, [detail?.number])
-
-  useEffect(() => {
-    if (active) {
-      void loadData()
-    }
-  }, [active, loadData])
-
-  useEffect(() => {
-    return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
-      if (active) void loadData()
-    })
-  }, [active, loadData, workspacePath])
-
-  useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
-    if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
-    if (active) void loadData()
-  })
 
   const handleCreatePrInline = async () => {
     const targetWorkspace = workspacePath
@@ -617,7 +669,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.reviewBody !== submittedBody) return prev
           return { ...prev, [submitDraftKey]: { ...cur, reviewBody: '' } }
         })
       }
@@ -663,7 +715,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.comment !== newComment) return prev
           return { ...prev, [submitDraftKey]: { ...cur, comment: '' } }
         })
       }
@@ -690,16 +742,16 @@ export function GitHubPrRightPanel({
     setSubmitting(true)
     try {
       const res =
-        detailRepo && 'isCrossRepository' in detail
+        detailRepo && accountDetail
           ? (() => {
               if (!verifiedRepoTarget) throw new Error('Unverified repository host identity')
               return client.inbox.merge({
                 ...verifiedRepoTarget,
-                number: detail.number,
+                number: accountDetail.number,
                 method,
-                deleteBranch: !detail.isCrossRepository && deleteBranchOnMerge,
-                headRefName: detail.headRefName,
-                headRefOid: detail.headRefOid ?? undefined,
+                deleteBranch: !accountDetail.isCrossRepository && deleteBranchOnMerge,
+                headRefName: accountDetail.headRefName,
+                headRefOid: accountDetail.headRefOid ?? undefined,
                 ...(bypassBranchProtection ? { bypassBranchProtection: true } : {})
               })
             })()
@@ -864,7 +916,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.replyDrafts[threadId] !== replyDrafts[threadId]) return prev
           return {
             ...prev,
             [submitDraftKey]: {
@@ -1137,6 +1189,7 @@ export function GitHubPrRightPanel({
 
   if (!detail) return null
 
+  const supportsArtifacts = detail.host === 'github.com'
   const unresolvedCount = detail.reviewThreads.filter((thread) => !thread.isResolved).length
   const failedCheckCount = detail.checks.filter(
     (check) => check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
@@ -1275,8 +1328,8 @@ export function GitHubPrRightPanel({
                 <div className="px-2 py-1.5">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                     <Checkbox
-                      checked={'isCrossRepository' in detail && detail.isCrossRepository ? false : deleteBranchOnMerge}
-                      disabled={submitting || ('isCrossRepository' in detail && detail.isCrossRepository)}
+                      checked={accountDetail?.isCrossRepository ? false : deleteBranchOnMerge}
+                      disabled={submitting || Boolean(accountDetail?.isCrossRepository)}
                       onCheckedChange={(checked) => setDeleteBranchOnMerge(Boolean(checked))}
                     />
                     <span>{t('pr.merge.delete_branch')}</span>
@@ -1293,7 +1346,13 @@ export function GitHubPrRightPanel({
                         !supported ? t('pr.merge.method_disabled') : mergeBlockReason ? mergeBlockReason : undefined
                       }
                       onSelect={() => {
-                        if (supported) setPendingMerge({ method, bypassBranchProtection: mergeBypassAvailable })
+                        if (supported && activePrDraftKey) {
+                          setPendingMerge({
+                            targetKey: activePrDraftKey,
+                            method,
+                            bypassBranchProtection: mergeBypassAvailable
+                          })
+                        }
                       }}>
                       <span className="flex w-full items-center justify-between gap-2">
                         <span>{t(MERGE_METHOD_LABEL_KEYS[method])}</span>
@@ -1377,12 +1436,11 @@ export function GitHubPrRightPanel({
         )}
       </div>
 
-      {/* Tabs: Overview / Checks / Reviews */}
       <Tabs
-        value={tab}
-        onValueChange={(value) => setTab(value as 'overview' | 'checks' | 'reviews')}
+        value={tab === 'artifacts' && !supportsArtifacts ? 'overview' : tab}
+        onValueChange={(value) => setTab(value as 'overview' | 'checks' | 'reviews' | 'artifacts')}
         className="flex min-h-0 flex-1 flex-col">
-        <TabsList className="mx-4 mt-2.5 grid w-auto grid-cols-3">
+        <TabsList className="mx-4 mt-2.5 w-auto shrink-0 justify-start overflow-x-auto [&>*]:shrink-0">
           <TabsTrigger value="overview" className="text-xs">
             {t('pr.tabs.overview')}
           </TabsTrigger>
@@ -1400,9 +1458,19 @@ export function GitHubPrRightPanel({
               <TabCount className="bg-warning-subtle text-warning-subtle-foreground">{unresolvedCount}</TabCount>
             )}
           </TabsTrigger>
+          {supportsArtifacts && (
+            <TabsTrigger value="artifacts" className="text-xs">
+              {t('pr.tabs.artifacts')}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <TabsContent value="artifacts" className="min-w-0 p-4">
+            {tab === 'artifacts' && supportsArtifacts && (
+              <GitHubPrArtifactsTab key={detail.url} detail={detail} onOpenUrl={openExternalUrl} />
+            )}
+          </TabsContent>
           <TabsContent
             value="overview"
             className="min-w-0 space-y-4 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
@@ -1692,17 +1760,17 @@ export function GitHubPrRightPanel({
       </Tabs>
 
       <Dialog
-        open={pendingMerge !== null}
+        open={activePendingMerge !== null}
         onOpenChange={(open) => {
           if (!open && !submitting) setPendingMerge(null)
         }}>
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t('pr.merge.confirm_title', { number: detail.number })}</DialogTitle>
-            {pendingMerge && (
+            {activePendingMerge && (
               <DialogDescription>
-                {t(MERGE_METHOD_LABEL_KEYS[pendingMerge.method])}
-                {pendingMerge.bypassBranchProtection && ` — ${t('pr.merge.force_confirm_description')}`}
+                {t(MERGE_METHOD_LABEL_KEYS[activePendingMerge.method])}
+                {activePendingMerge.bypassBranchProtection && ` — ${t('pr.merge.force_confirm_description')}`}
               </DialogDescription>
             )}
           </DialogHeader>
@@ -1710,16 +1778,16 @@ export function GitHubPrRightPanel({
             <Button type="button" variant="ghost" disabled={submitting} onClick={() => setPendingMerge(null)}>
               {t('pr.merge.cancel')}
             </Button>
-            {pendingMerge && (
+            {activePendingMerge && (
               <Button
                 type="button"
                 disabled={submitting}
                 onClick={() => {
-                  const { method, bypassBranchProtection } = pendingMerge
+                  const { method, bypassBranchProtection } = activePendingMerge
                   setPendingMerge(null)
                   void handleMerge(method, bypassBranchProtection)
                 }}>
-                {t(pendingMerge.bypassBranchProtection ? 'pr.merge.force_button' : 'pr.merge.button')}
+                {t(activePendingMerge.bypassBranchProtection ? 'pr.merge.force_button' : 'pr.merge.button')}
               </Button>
             )}
           </DialogFooter>

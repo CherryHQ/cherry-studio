@@ -42,6 +42,15 @@ describe('cherry.notification.show', () => {
     expect(sent.message).toBe('Level 3')
   })
 
+  it('keeps surrogate pairs intact when clipping the title and body', async () => {
+    const emoji = '🎉'
+    await notificationCapability.show(A, { title: emoji.repeat(33), body: emoji.repeat(129) })
+
+    const sent = sendNotification.mock.calls[0][0]
+    expect(sent.title).toBe(`com.example.a · My Game — ${emoji.repeat(31)}…`)
+    expect(sent.message).toBe(`${emoji.repeat(127)}…`)
+  })
+
   it('declares its own source, so the user can silence mini apps alone', async () => {
     // Borrowing 'assistant' would put mini apps behind the conversation-completion
     // switch — silencing one would silence the other.

@@ -2,7 +2,7 @@ import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, us
 import { useForm, type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Button, FormField, FormItem, Textarea } from '@cherrystudio/ui'
+import { Button, FormField, FormItem, Switch, Textarea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { AgentChannels } from '@renderer/components/channel/AgentChannels'
@@ -89,6 +89,7 @@ type AgentEditFormValues = {
   skillIds: string[]
   disabledTools: string[]
   permissionMode: string
+  bootstrapDisabled: boolean
   envVarsText: string
   languageMode: AgentLanguageMode
   languageCustom: string
@@ -129,6 +130,7 @@ function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
     skillIds: [...form.skillIds],
     disabledTools: [...form.disabledTools],
     permissionMode: form.permissionMode,
+    bootstrapDisabled: form.bootstrapDisabled,
     envVarsText: form.envVarsText,
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
@@ -161,6 +163,7 @@ function buildAgentFormState(baseline: AgentFormState, values: AgentEditFormValu
     skillIds: [...values.skillIds],
     disabledTools: [...values.disabledTools],
     permissionMode: values.permissionMode,
+    bootstrapDisabled: values.bootstrapDisabled,
     envVarsText: values.envVarsText,
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
@@ -196,6 +199,7 @@ function advanceAgentFormBaseline(
   if (configuration) {
     if (hasOwn(configuration, 'avatar')) next.avatar = submitted.avatar
     if (hasOwn(configuration, 'permission_mode')) next.permissionMode = submitted.permissionMode
+    if (hasOwn(configuration, 'bootstrap_disabled')) next.bootstrapDisabled = submitted.bootstrapDisabled
     if (hasOwn(configuration, 'env_vars')) next.envVarsText = submitted.envVarsText
     if (hasOwn(configuration, 'language')) {
       next.languageMode = submitted.languageMode
@@ -218,6 +222,7 @@ function syncAgentFormState(form: UseFormReturn<AgentEditFormValues>, next: Agen
   form.setValue('skillIds', next.skillIds, { shouldDirty: true })
   form.setValue('disabledTools', next.disabledTools, { shouldDirty: true })
   form.setValue('permissionMode', next.permissionMode, { shouldDirty: true })
+  form.setValue('bootstrapDisabled', next.bootstrapDisabled, { shouldDirty: true })
   form.setValue('languageMode', next.languageMode, { shouldDirty: true })
   form.setValue('languageCustom', next.languageCustom, { shouldDirty: true })
 }
@@ -270,17 +275,14 @@ function AgentEditDialogContent({
   const formBaselineRef = useRef(formBaseline)
   // Tiers auto-cleared by a temporary cross-route primary switch, kept so
   // switching back to a compatible primary before the autosave flushes
-  // restores the tier instead of persisting an unintended clear. `baselineId`
-  // is the saved tier when the stash was taken: restoring is only valid while
-  // the baseline still holds that value (i.e. the clear was never flushed), or
-  // has advanced to the stashed id itself (a tier save already in flight when
-  // the detour stashed it completed in the meantime). This also covers a tier
-  // the user had just re-selected but not yet saved, whose id differs from the
-  // saved pin.
+  // restores the tier instead of persisting an unintended clear. The stash is
+  // the user's latest tier selection at detour time, so it stays valid when an
+  // in-flight save submitted *before* the detour lands during it and advances
+  // the baseline to some other tier — baseline equality cannot tell that from
+  // a flushed clear. Instead `persist` invalidates the stash only when a save
+  // submitted *while the stash existed* actually flushes the tier clear.
   const autoClearedTiersRef = useRef<
-    Partial<
-      Record<'planModel' | 'smallModel', { id: UniqueModelId; label: string | null; baselineId: UniqueModelId | '' }>
-    >
+    Partial<Record<'planModel' | 'smallModel', { id: UniqueModelId; label: string | null }>>
   >({})
   const failedSaveKeyRef = useRef<string | null>(null)
   const [baselineSkillAgentId, setBaselineSkillAgentId] = useState<string | null>(null)
@@ -324,12 +326,10 @@ function AgentEditDialogContent({
       // Clear tiers the Claude Code runtime cannot honor after a primary change.
       // Valid gateway-to-gateway and same-provider subscription combinations stay.
       // An auto-cleared tier is stashed and restored when a later primary is
-      // compatible again — but only while the baseline still holds the tier it
-      // held when the stash was taken, or has advanced to the stashed tier
-      // itself because its in-flight save landed during the detour. A clear
-      // the autosave already flushed (which moves the baseline to empty)
-      // stays cleared, while a not-yet-saved tier selection stashed by the
-      // detour is restored.
+      // compatible again. A clear an autosave already flushed invalidates the
+      // stash in `persist` (see above), so it stays cleared; in-flight saves
+      // submitted before the detour landing meanwhile do not discard the
+      // not-yet-saved selection the detour stashed.
       if (patch.model !== undefined && patch.model !== current.model) {
         const newPrimary = next.model
         if (newPrimary && isUniqueModelId(newPrimary)) {
@@ -351,8 +351,7 @@ function AgentEditDialogContent({
                 if (!compatible(tier)) {
                   autoClearedTiersRef.current[field] = {
                     id: tier,
-                    label: modelLabels[labelKey],
-                    baselineId: baseline[field]
+                    label: modelLabels[labelKey]
                   }
                   next[field] = ''
                 }
@@ -360,13 +359,6 @@ function AgentEditDialogContent({
               }
               const stashed = autoClearedTiersRef.current[field]
               if (!stashed) return
-              // An in-flight tier save that completes during the detour advances
-              // the baseline to the stashed id itself; that is not a flushed
-              // clear, so the stash stays valid.
-              if (baseline[field] !== stashed.baselineId && baseline[field] !== stashed.id) {
-                delete autoClearedTiersRef.current[field]
-                return
-              }
               if (compatible(stashed.id)) {
                 next[field] = stashed.id
                 restoredLabels[labelKey] = stashed.label
@@ -547,6 +539,11 @@ function AgentEditDialogContent({
 
     form.clearErrors('root')
     failedSaveKeyRef.current = null
+    // Stashes that exist at submit time: only a save submitted while a detour
+    // stash existed can flush the auto-clear (and thus invalidate it). Saves
+    // submitted before the stash was taken that land during the detour keep
+    // the stash — it holds the user's newer tier selection.
+    const stashedAtSubmit = { ...autoClearedTiersRef.current }
 
     try {
       await updateAgent(pending.payload)
@@ -562,6 +559,21 @@ function AgentEditDialogContent({
     // landed while it was in flight (such as authoritative skill initialization)
     // must survive so queued edits still diff against the persisted state.
     replaceFormBaseline(advanceAgentFormBaseline(formBaselineRef.current, submittedFormState, pending.payload))
+
+    // A tier clear flushed by a save submitted while its detour stash existed
+    // is committed: drop the stash so switching back cannot resurrect it. The
+    // identity check leaves a newer stash taken during the flight untouched.
+    for (const field of ['planModel', 'smallModel'] as const) {
+      const stashed = stashedAtSubmit[field]
+      if (
+        stashed &&
+        submittedFormState[field] === '' &&
+        Object.prototype.hasOwnProperty.call(pending.payload, field) &&
+        autoClearedTiersRef.current[field] === stashed
+      ) {
+        delete autoClearedTiersRef.current[field]
+      }
+    }
   }
 
   // Include the pending payload so a baseline update during an in-flight save
@@ -928,6 +940,7 @@ function AgentSettingsCards({
       summary: countSummary(t, 'enabled', activeTaskTotal, taskTotal)
     }
   ]
+  const bootstrapLabel = t('library.config.agent.field.bootstrap_disabled.label')
   const promptLabel = t('library.config.prompt.label')
   const memoryLabel = t('agent.memory.button')
 
@@ -967,6 +980,15 @@ function AgentSettingsCards({
           </p>
         ) : null}
         <ReplyLanguageRow form={form} portalContainer={portalContainer} patchAgentForm={patchAgentForm} />
+        <SettingsRow label={bootstrapLabel} hint={t('library.config.agent.field.bootstrap_disabled.hint')}>
+          <FormField
+            control={form.control}
+            name="bootstrapDisabled"
+            render={({ field }) => (
+              <Switch size="sm" checked={field.value} onCheckedChange={field.onChange} aria-label={bootstrapLabel} />
+            )}
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>

@@ -1,12 +1,15 @@
 import { loggerService } from '@logger'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
+import { currentPlatformKey } from '../acquisition/runtimeArtifacts'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
 import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
 
 export function isBundleSupported(bundle: ModelBundle) {
+  if (bundle.task === 'llm' && 'runtime' in bundle.release)
+    return bundle.release.runtime.target === currentPlatformKey()
   return requiredArtifacts(bundle.runtime).every((id) => runtimeArtifactManager.isSupported(id))
 }
 
@@ -15,22 +18,49 @@ export function runtimeReady(bundle: ModelBundle) {
 }
 
 /** A missing video decoder only blocks requests that actually contain video. */
+export function resolveChatDependencies(bundle: ChatBundle, needsVideo: boolean) {
+  if (!isBundleSupported(bundle)) return { status: 'incompatible' } as const
+  if (!localModelStorageService.isCommitted(bundle)) return { status: 'uncommitted' } as const
+  const missing = requiredArtifacts(bundle.runtime, needsVideo).filter((id) => !runtimeArtifactManager.isReady(id))
+  if (missing.length) return { status: 'missing_runtime', missing } as const
+  const dir = localModelStorageService.resolveInstalledDir(bundle)
+  if (dir) return { status: 'ready', dir } as const
+  const files = localModelStorageService.pendingBundleFiles(bundle)
+  return { status: 'missing_files', missing: files.map((file) => file.relPath) } as const
+}
+
 export function chatRuntimeDir(bundle: ChatBundle, needsVideo: boolean) {
-  const ready = requiredArtifacts(bundle.runtime, needsVideo).every((id) => runtimeArtifactManager.isReady(id))
-  return ready && localModelStorageService.isCommitted(bundle) && isBundleSupported(bundle)
-    ? localModelStorageService.resolveInstalledDir(bundle)
-    : null
+  const result = resolveChatDependencies(bundle, needsVideo)
+  return result.status === 'ready' ? result.dir : null
 }
 
 export function chatDownloadSize(
   bundle: ChatBundle,
   plans: readonly RuntimeInstallPlan[],
-  pending?: ModelBundle['files']
+  pending = localModelStorageService.pendingBundleFiles(bundle)
 ) {
   const weights = localModelStorageService.remainingWeightBytes(bundle, pending)
   if (weights === undefined) return undefined
   const runtime = runtimeArtifactManager.downloadSize(plans)
-  return runtime && { weights, ...runtime }
+  if (!runtime) return undefined
+  const remaining = (key: 'projector' | 'runtime') =>
+    localModelStorageService.remainingWeightBytes(
+      bundle,
+      pending.filter((file) => file.key === key)
+    ) ?? 0
+  const projector = remaining('projector')
+  const engine = remaining('runtime')
+  return {
+    weights,
+    archives: runtime.archives,
+    extracted: runtime.extracted,
+    downloadPlan: {
+      ...runtime.breakdown,
+      runtime: runtime.breakdown.runtime + engine,
+      projector,
+      weights: weights - projector - engine
+    }
+  }
 }
 
 const logger = loggerService.withContext('modelResources')

@@ -515,6 +515,41 @@ describe('AgentService', () => {
       expect(updated).toMatchObject({ model: GATEWAY_MODEL_ID, planModel: TEST_MODEL_ID, smallModel: GATEWAY_MODEL_ID })
     })
 
+    // Historical tiers can be incompatible with the agent default yet be the
+    // working pins of a session carrying its own model override on another
+    // route. An unrelated PATCH must not normalize (erase) them; only a
+    // primary change or an explicit tier edit re-checks routability.
+    it('preserves historical tiers on an unrelated PATCH', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: TEST_MODEL_ID
+      })
+
+      agentService.updateAgent(agent.id, { name: 'Renamed' })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.name).toBe('Renamed')
+      expect(row.planModel).toBe(GATEWAY_MODEL_ID)
+      expect(row.smallModel).toBe(TEST_MODEL_ID)
+    })
+
+    it('re-checks only the explicitly edited tier, leaving the other historical tier alone', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+
+      agentService.updateAgent(agent.id, { planModel: SUBSCRIPTION_TIER_ID })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBe(SUBSCRIPTION_TIER_ID)
+      expect(row.smallModel).toBe(GATEWAY_MODEL_ID)
+    })
+
     it('does not mislabel non-skill FK failures as stale selected skills', async () => {
       const error = captureError(() =>
         createAgentForTest({
