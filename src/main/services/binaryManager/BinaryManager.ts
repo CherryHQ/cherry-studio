@@ -566,6 +566,7 @@ export class BinaryManager extends BaseService {
     return found
   }
 
+  private activeMiseMutations = 0
   private miseInstallsCache: {
     miseBin: string
     value: Record<string, MiseInstallEntry[]>
@@ -582,10 +583,27 @@ export class BinaryManager extends BaseService {
     this.miseInstallsInflight = null
   }
 
-  private async listMiseInstalls(signal?: AbortSignal): Promise<Record<string, MiseInstallEntry[]>> {
+  private async withMiseMutation<T>(fn: () => Promise<T>): Promise<T> {
+    this.activeMiseMutations++
+    this.bumpMutationRevision()
+    try {
+      return await fn()
+    } finally {
+      this.activeMiseMutations = Math.max(0, this.activeMiseMutations - 1)
+      this.bumpMutationRevision()
+    }
+  }
+
+  private async listMiseInstalls(
+    signal?: AbortSignal,
+    options?: { allowCache?: boolean }
+  ): Promise<Record<string, MiseInstallEntry[]>> {
     signal?.throwIfAborted()
     const miseBin = this.miseBin ?? ''
+    const allowCache = options?.allowCache === true
     if (
+      allowCache &&
+      this.activeMiseMutations === 0 &&
       this.miseInstallsCache &&
       this.miseInstallsCache.miseBin === miseBin &&
       this.miseInstallsCache.expiresAt > Date.now()
@@ -593,6 +611,7 @@ export class BinaryManager extends BaseService {
       return { ...this.miseInstallsCache.value }
     }
     const fetchFresh = async (): Promise<Record<string, MiseInstallEntry[]>> => {
+      const startRevision = this.mutationRevision
       const { stdout } = await this.runMise(['ls', '--json'])
       const parsed: unknown = JSON.parse(stdout)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -607,10 +626,16 @@ export class BinaryManager extends BaseService {
         }
       }
       const value = parsed as Record<string, MiseInstallEntry[]>
-      this.miseInstallsCache = { miseBin, value, expiresAt: Date.now() + 30_000 }
+      // Never cache snapshots captured before or during a mise mutation.
+      if (this.activeMiseMutations === 0 && this.mutationRevision === startRevision) {
+        this.miseInstallsCache = { miseBin, value, expiresAt: Date.now() + 30_000 }
+      }
       return value
     }
 
+    if (!allowCache) {
+      return { ...(await fetchFresh()) }
+    }
     if (!this.miseInstallsInflight || this.miseInstallsInflight.miseBin !== miseBin) {
       const promise = fetchFresh().finally(() => {
         if (this.miseInstallsInflight?.promise === promise) this.miseInstallsInflight = null
@@ -989,7 +1014,7 @@ export class BinaryManager extends BaseService {
     let queryFailed = false
     if (this.miseBin) {
       try {
-        Object.assign(installed, await this.listMiseInstalls(signal))
+        Object.assign(installed, await this.listMiseInstalls(signal, { allowCache: true }))
       } catch (err) {
         signal?.throwIfAborted()
         queryFailed = true
@@ -2271,10 +2296,8 @@ export class BinaryManager extends BaseService {
 
           // Name-only installs never persist the resolved version into Preference.
           const definitions = await this.appliedRuntimeDefinitions(this.getCustomDefinitions())
-          // Invalidate before invoking mise: a failed command may still have made a
-          // partial backend change, which must also stale any in-flight latest batch.
-          this.bumpMutationRevision()
-          await this.applyDefinition(definition, targetVersion, definitions)
+          // Invalidate before and after invoking mise so concurrent snapshots never outlive a mutation.
+          await this.withMiseMutation(() => this.applyDefinition(definition, targetVersion, definitions))
           return { kind: 'done' }
         } catch (err) {
           return { kind: 'failed', error: err instanceof Error ? err.message : String(err) }
@@ -2397,11 +2420,8 @@ export class BinaryManager extends BaseService {
           // resolved version.
           try {
             const definitions = await this.appliedRuntimeDefinitions(this.getCustomDefinitions())
-            // Persistence already invalidated earlier batches; bump again before
-            // backend work so a batch started after that write cannot survive a
-            // partial or successful mise mutation.
-            this.bumpMutationRevision()
-            await this.applyDefinition(definition, undefined, definitions)
+            // Invalidate before and after backend work so concurrent snapshots cannot survive a mutation.
+            await this.withMiseMutation(() => this.applyDefinition(definition, undefined, definitions))
             return { ok: true }
           } catch (err) {
             return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -2769,17 +2789,18 @@ export class BinaryManager extends BaseService {
       }
 
       try {
-        // Invalidate before destructive commands because a later failure can leave
-        // the backend partially changed.
-        this.bumpMutationRevision()
-        await this.runMise(['unuse', '-g', definition.tool])
-        await this.runMise(['uninstall', '--all', definition.tool])
-        const legacySpecs = await this.listLegacyInstalledSpecs(definition.tool)
-        for (const spec of legacySpecs) {
-          await this.runMise(['unuse', '-g', spec])
-          await this.runMise(['uninstall', '--all', spec])
-        }
-        await this.runMise(['reshim'])
+        // Invalidate before and after destructive commands because partial failures change backend state.
+        const legacySpecs = await this.withMiseMutation(async () => {
+          await this.runMise(['unuse', '-g', definition.tool])
+          await this.runMise(['uninstall', '--all', definition.tool])
+          const specs = await this.listLegacyInstalledSpecs(definition.tool)
+          for (const spec of specs) {
+            await this.runMise(['unuse', '-g', spec])
+            await this.runMise(['uninstall', '--all', spec])
+          }
+          await this.runMise(['reshim'])
+          return specs
+        })
         const specs = [definition.tool, ...legacySpecs]
         for (const spec of specs) {
           if (await this.isMiseToolAbsent(spec)) continue

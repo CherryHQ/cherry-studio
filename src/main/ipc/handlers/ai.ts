@@ -387,19 +387,27 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     invalidateLocalAgentCapabilities(resolved)
     if (agentId) {
       void invalidateLocalWarmAgent(agentId).catch(() => {})
-      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+      application.getExisting?.('AgentSessionRuntimeService')?.refreshIdleLocalSessionsForAgent?.(agentId)
     }
   },
   'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
     selectLocalAgentModel(agentId, nativeModel, selection),
   'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
     const previousAgent = agentService.getAgent(agentId)
+    let previousResolved = previousAgent?.localRuntime
+    if (previousResolved && settings.enabled === false) {
+      try {
+        previousResolved = resolveLocalAgentRequest(previousResolved, agentId)
+      } catch {
+        // Fallback when provider credentials cannot be read (e.g. unit tests without DbService).
+      }
+    }
     const wasEnabled = previousAgent?.localRuntime?.enabled === true
     const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
     const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
     if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
-    if (previousAgent?.localRuntime && agent.localRuntime?.enabled === false) {
-      invalidateLocalAgentCapabilities(previousAgent.localRuntime)
+    if (previousResolved && agent.localRuntime?.enabled === false) {
+      invalidateLocalAgentCapabilities(previousResolved)
     }
     void invalidateLocalWarmAgent(agentId).catch(() => {})
     const authService = application.get('LocalAgentAuthService')
@@ -411,7 +419,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     } else {
       authService.invalidateAgentSubscriptionUsage(agentId)
     }
-    application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    application.getExisting?.('AgentSessionRuntimeService')?.refreshIdleLocalSessionsForAgent?.(agentId)
     return agent
   },
   'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>

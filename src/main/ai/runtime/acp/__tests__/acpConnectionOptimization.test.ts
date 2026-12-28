@@ -21,7 +21,12 @@ import {
 } from '../AcpCapabilityCache'
 import { ACP_LAUNCH_BYPASS_VALUE, ACP_LAUNCH_PERMISSION_ID, buildAcpIdleSessionView } from '../acpPermissionPolicy'
 import { AcpRuntimeCoordinator } from '../AcpRuntimeCoordinator'
-import { AcpWarmProcessPool, type WarmAcpProcessResource, type WarmAcpProcessScope } from '../AcpWarmProcessPool'
+import {
+  AcpWarmProcessPool,
+  createHarnessDecisionRouter,
+  type WarmAcpProcessResource,
+  type WarmAcpProcessScope
+} from '../AcpWarmProcessPool'
 
 describe('ACP connection speed & capability cache optimizations', () => {
   const store = new Map<string, unknown>()
@@ -130,6 +135,11 @@ describe('ACP connection speed & capability cache optimizations', () => {
     const restoredForB = buildCachedAcpSessionInfo(latest, 'model-b')
     expect(restoredForB.activeModel?.id).toBe('model-b')
     expect(restoredForB.thoughtLevel?.currentValue).toBe('medium')
+
+    // A model without a recorded per-model thought level must not inherit another model's effort.
+    const restoredForUnseen = buildCachedAcpSessionInfo(latest, 'model-c')
+    expect(restoredForUnseen.activeModel?.id).toBe('model-c')
+    expect(restoredForUnseen.thoughtLevel).toBeUndefined()
 
     // Idle view exposes cachedInfo directly without blocking permissions.
     const idleView = buildAcpIdleSessionView(
@@ -261,6 +271,73 @@ describe('ACP connection speed & capability cache optimizations', () => {
     expect(closes).toBe(1)
   })
 
+  it('bounds lingering idle entries in desktopRuntimePool globally and per agent group', async () => {
+    const closed: string[] = []
+    const pool = desktopRuntimePool<{ tag: string }>({
+      lingerMs: 60_000,
+      maxIdle: 2,
+      maxIdlePerGroup: 1,
+      idleGroupKey: (scope) => (scope as { agentId?: string }).agentId
+    })
+    const acquireTag = async (agentId: string, cwd: string) => {
+      const tag = `${agentId}:${cwd}`
+      const lease = await pool({ agentId, cwd }, async () => ({
+        resource: { tag },
+        close: async () => {
+          closed.push(tag)
+        }
+      }))
+      await lease.release()
+    }
+
+    await acquireTag('a1', '/w1')
+    // A second workspace for the same agent evicts the earlier idle workspace for a1.
+    await acquireTag('a1', '/w2')
+    await vi.waitFor(() => expect(closed).toContain('a1:/w1'))
+
+    await acquireTag('a2', '/w1')
+    // A 3rd idle process across agents exceeds maxIdle=2 and evicts the oldest idle entry.
+    await acquireTag('a3', '/w1')
+    await vi.waitFor(() => expect(closed).toContain('a1:/w2'))
+
+    await pool.closeIdle()
+    expect(closed).toEqual(expect.arrayContaining(['a2:/w1', 'a3:/w1']))
+  })
+
+  it('routes interactive harness requests on prewarmed/shared clients to the live owning session', async () => {
+    const decisionRouter = createHarnessDecisionRouter()
+    const controller = new AbortController()
+    const target = { sessionId: 'sess-live', toolCallId: 'tool-1' }
+
+    // Before a live session claims the warm client, unexpected interactive requests fail cleanly.
+    await expect(
+      decisionRouter.decide(target, 'AskUserQuestion', { questions: [] }, controller.signal, (decision) => ({
+        reply: decision,
+        output: decision
+      }))
+    ).rejects.toThrow('Unexpected interactive request')
+
+    const liveDecide = vi.fn(async (_t, _tool, _input, _sig, settle) => settle({ approved: true }).reply)
+    const unregister = decisionRouter.register(liveDecide, (id) => id === 'sess-live')
+    const reply = await decisionRouter.decide(
+      target,
+      'ExitPlanMode',
+      { plan: 'Step 1' },
+      controller.signal,
+      (decision) => ({ reply: decision, output: decision })
+    )
+    expect(liveDecide).toHaveBeenCalledTimes(1)
+    expect(reply).toEqual({ approved: true })
+
+    unregister()
+    await expect(
+      decisionRouter.decide(target, 'ExitPlanMode', {}, controller.signal, (decision) => ({
+        reply: decision,
+        output: decision
+      }))
+    ).rejects.toThrow('Unexpected interactive request')
+  })
+
   it('prewarms, claims, enforces LRU cap, and cleans up isolated warm ACP processes', async () => {
     const pool = new AcpWarmProcessPool({ idleTtlMs: 60_000, maxGlobalEntries: 2 })
     const shutdowns: string[] = []
@@ -272,6 +349,7 @@ describe('ACP connection speed & capability cache optimizations', () => {
           callbacks: {},
           register: () => () => {}
         },
+        decisionRouter: createHarnessDecisionRouter(),
         client: {
           signal: controller.signal,
           close: () => controller.abort(),

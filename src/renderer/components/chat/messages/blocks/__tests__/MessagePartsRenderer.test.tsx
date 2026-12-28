@@ -4836,6 +4836,50 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('message-status-text')).toHaveTextContent(
         'message.tools.placeholder.runtime.handshaking'
       )
+
+      act(() =>
+        ipc.emit(attachment.subscriptionId, {
+          kind: 'topic',
+          type: 'parts',
+          revision: 1,
+          patches: [
+            {
+              type: 'part-put',
+              partId: 'p-runtime',
+              part: {
+                type: 'data-runtime-status',
+                id: 'runtime-status',
+                data: { phase: 'creating', startedAt: Date.now(), agentName: 'Mock ACP' }
+              }
+            }
+          ]
+        })
+      )
+      expect(screen.getByTestId('message-status-placeholder')).toHaveAttribute('data-runtime-phase', 'creating')
+      expect(screen.getByTestId('message-status-text')).toHaveTextContent('message.tools.placeholder.runtime.creating')
+
+      act(() =>
+        ipc.emit(attachment.subscriptionId, {
+          kind: 'topic',
+          type: 'parts',
+          revision: 2,
+          patches: [
+            {
+              type: 'part-put',
+              partId: 'p-runtime',
+              part: {
+                type: 'data-runtime-status',
+                id: 'runtime-status',
+                data: null
+              }
+            }
+          ]
+        })
+      )
+      expect(screen.getByTestId('message-status-placeholder')).not.toHaveAttribute('data-runtime-phase')
+      expect(screen.getByTestId('message-status-text')).not.toHaveTextContent(
+        'message.tools.placeholder.runtime.creating'
+      )
       rendered.unmount()
       stop()
     })

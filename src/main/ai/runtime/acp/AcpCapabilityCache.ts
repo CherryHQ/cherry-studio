@@ -77,8 +77,13 @@ export function buildCachedAcpSessionInfo(
     : preferredModelId
       ? { id: preferredModelId }
       : cached.activeModel
+  const fallbackThoughtLevel =
+    cached.thoughtLevel &&
+    (!cached.thoughtLevel.modelId || !resolvedModelId || cached.thoughtLevel.modelId === resolvedModelId)
+      ? cached.thoughtLevel
+      : undefined
   const thoughtLevel =
-    (resolvedModelId ? cached.perModelThoughtLevels?.[resolvedModelId] : undefined) ?? cached.thoughtLevel
+    (resolvedModelId ? cached.perModelThoughtLevels?.[resolvedModelId] : undefined) ?? fallbackThoughtLevel
 
   return {
     models: cached.models,
@@ -185,8 +190,13 @@ export function recordAcpModelCatalog(config: CacheIdentity, catalog: LocalAgent
     previous?.activeModel && validModelIds.has(previous.activeModel.id)
       ? (catalog.models.find((model) => model.id === previous.activeModel!.id) ?? previous.activeModel)
       : (catalog.activeModel ?? previous?.activeModel)
+  const fallbackThoughtLevel =
+    previous?.thoughtLevel &&
+    (!previous.thoughtLevel.modelId || !activeModel?.id || previous.thoughtLevel.modelId === activeModel.id)
+      ? previous.thoughtLevel
+      : undefined
   const activeThoughtLevel =
-    (activeModel?.id ? perModelThoughtLevels[activeModel.id] : undefined) ?? previous?.thoughtLevel
+    (activeModel?.id ? perModelThoughtLevels[activeModel.id] : undefined) ?? fallbackThoughtLevel
 
   const next: CachedAcpCapabilities = {
     schemaVersion: 1,

@@ -11,6 +11,7 @@ import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { DynamicToolUIPart, FinishReason } from 'ai'
 import { shell } from 'electron'
 
+import { application } from '@application'
 import {
   leaseResource,
   runtimeId,
@@ -57,6 +58,7 @@ import {
 import {
   spawnLocalAgentStdio,
   stopLocalAgentProcess,
+  withStartupSignal,
   type SpawnStdio,
   type StdioProcess
 } from '@cherrystudio/agent-runtime/stdio'
@@ -68,6 +70,7 @@ import {
   type ToolApprovalOption
 } from '@cherrystudio/agent-runtime/tools'
 import { loggerService } from '@logger'
+import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
@@ -86,6 +89,7 @@ import {
   getLocalSessionPermission,
   isLocalAgentPlaceholderTitle,
   localCliPresetById,
+  resolveLocalAgentBrowserControl,
   type LocalAgentConfigOption,
   type LocalAgentPlan,
   type LocalAgentRuntime,
@@ -146,7 +150,13 @@ import {
 import { acpPreset, bindAcpHarness, type AcpChatGateway, type RequestDecision } from './acpPresets'
 import { AcpProcess } from './AcpProcess'
 import { acpProtocolInfo } from './acpSessionInfo'
-import { acpWarmProcessPool, PREWARM_ACP_EVENTS, type WarmAcpProcessScope } from './AcpWarmProcessPool'
+import {
+  acpWarmProcessPool,
+  createHarnessDecisionRouter,
+  PREWARM_ACP_EVENTS,
+  type HarnessDecisionRouter,
+  type WarmAcpProcessScope
+} from './AcpWarmProcessPool'
 import { sharedCallbacks } from './sharedCallbacks'
 import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
 
@@ -324,7 +334,13 @@ const SHARED_ACP_LINGER_MS = process.env.VITEST ? 0 : 120_000
 const acquireSharedAcp = desktopRuntimePool<{
   client: ReturnType<typeof connectAcpStdio>
   router: ReturnType<typeof sharedCallbacks>
-}>({ lingerMs: SHARED_ACP_LINGER_MS })
+  decisionRouter: HarnessDecisionRouter
+}>({
+  lingerMs: SHARED_ACP_LINGER_MS,
+  maxIdle: 2,
+  maxIdlePerGroup: 1,
+  idleGroupKey: (scope) => (scope as { agentId?: string }).agentId
+})
 
 export async function invalidateAcpWarmResources(agentId: string): Promise<void> {
   await Promise.all([
@@ -378,19 +394,22 @@ export async function prewarmAcpConnection(input: {
     )
     if (modelBinding) await modelBinding.dispose().catch(() => {})
     const sharing = localPreset?.processSharing
-    const canShare = sharing !== undefined && !config.executableOverride && !launchBypass
+    const bridge = application.getExisting('LocalAgentMcpBridgeService')
+    const bridgeReady = Boolean(bridge && (!(bridge instanceof BaseService) || bridge.isReady))
+    const willAttachBrowserLease = resolveLocalAgentBrowserControl(config) !== 'disabled' && bridgeReady
+    // Match AcpConnection.start(): without-mcp presets with a browser lease run isolated, not shared.
+    const canShare =
+      sharing !== undefined &&
+      !config.executableOverride &&
+      !launchBypass &&
+      !(sharing === 'without-mcp' && willAttachBrowserLease)
     if (canShare && SHARED_ACP_LINGER_MS > 0) {
       const capabilities = localPreset?.capabilities
-      const harness = bindAcpHarness(
-        config.presetId,
-        async () => {
-          throw new Error('Unexpected interactive request during ACP prewarm')
-        },
-        launch
-      )
       const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
         const proc = new AcpProcess()
         const router = sharedCallbacks()
+        const decisionRouter = createHarnessDecisionRouter()
+        const harness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
         const client = await proc.open(config, launch, cwd, new AbortController().signal, (stdin, stdout, clientInfo) =>
           connectAcpStdio(stdin, stdout, {
             clientInfo,
@@ -406,10 +425,17 @@ export async function prewarmAcpConnection(input: {
         )
         if (client.signal.aborted) retire()
         else client.signal.addEventListener('abort', retire, { once: true })
-        return { resource: { client, router }, close: () => client.shutdown() }
+        return { resource: { client, router, decisionRouter }, close: () => client.shutdown() }
       })
       try {
-        await lease.resource.client.initialize(PREWARM_ACP_EVENTS)
+        await withStartupSignal(
+          controller.signal,
+          () => lease.resource.client.initialize(PREWARM_ACP_EVENTS),
+          () => lease.resource.client.shutdown()
+        )
+      } catch (error) {
+        await lease.resource.client.shutdown().catch(() => {})
+        throw error
       } finally {
         await lease.release()
       }
@@ -427,13 +453,8 @@ export async function prewarmAcpConnection(input: {
     await acpWarmProcessPool.prewarm(warmScope, async (signal) => {
       const proc = new AcpProcess()
       const router = sharedCallbacks()
-      const harness = bindAcpHarness(
-        config.presetId,
-        async () => {
-          throw new Error('Unexpected interactive request during ACP prewarm')
-        },
-        launch
-      )
+      const decisionRouter = createHarnessDecisionRouter()
+      const harness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
       const client = await proc.open(config, launch, cwd, signal, (stdin, stdout, clientInfo) =>
         connectAcpStdio(stdin, stdout, {
           clientInfo,
@@ -447,8 +468,17 @@ export async function prewarmAcpConnection(input: {
           harness
         })
       )
-      await client.initialize(PREWARM_ACP_EVENTS)
-      return { process: proc, client, router }
+      try {
+        await withStartupSignal(
+          signal,
+          () => client.initialize(PREWARM_ACP_EVENTS),
+          () => client.shutdown()
+        )
+      } catch (error) {
+        await client.shutdown().catch(() => {})
+        throw error
+      }
+      return { process: proc, client, router, decisionRouter }
     })
   } catch (error) {
     logger.debug('ACP prewarm skipped or failed', { agentId, presetId: config.presetId, error })
@@ -874,151 +904,177 @@ export class AcpConnection extends LocalConnection {
             return undefined
           })
         : undefined
+    const disposePendingBrowserLease = async () => {
+      if (!pendingBrowserLease) return
+      const lease = await pendingBrowserLease
+      if (lease && this.browserLease !== lease) await lease.dispose().catch(() => {})
+    }
     let client: ReturnType<typeof connectAcpStdio>
     let usesPerSessionEvents = shared
     let warmHit = false
-    if (shared) {
-      const { agentId, config, harness } = this
-      const capabilities = this.preset?.capabilities
-      const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
-        const process = new AcpProcess()
-        const router = sharedCallbacks()
-        const client = await process.open(
-          config,
-          launch,
-          cwd,
-          new AbortController().signal,
-          (stdin, stdout, clientInfo) =>
-            connectAcpStdio(stdin, stdout, {
-              clientInfo,
-              backendId: runtimeId<'backend'>(agentId),
-              capabilities,
-              closeAndJoin: () => process.close(),
-              report: (error) => logger.warn('ACP runtime operation failed', { error }),
-              authCapabilities: { terminal: true },
-              callbacks: router.callbacks,
-              events: 'per-session',
-              harness
-            })
-        )
-        if (client.signal.aborted) retire()
-        else client.signal.addEventListener('abort', retire, { once: true })
-        return { resource: { client, router }, close: () => client.shutdown() }
-      })
-      client = lease.resource.client
-      const unregister = lease.resource.router.register(this.hostCallbacks(cwd, launch.env), (id) =>
-        this.isOwnedSession(id)
-      )
-      const exited = () => {
-        this.finish(new Error('ACP disconnected'))
-        this.dispose()
-        unregister()
-        void lease.release().catch((error) => logger.warn('ACP shutdown failed', { error }))
-      }
-      this.shutdownRuntime = async () => {
-        client.signal.removeEventListener('abort', exited)
-        unregister()
-        try {
-          await this.session?.release()
-        } finally {
-          await lease.release()
-        }
-      }
-      client.signal.addEventListener('abort', exited, { once: true })
-      if (this.abort.signal.aborted || client.signal.aborted) {
-        await this.shutdownRuntime()
-        this.abort.signal.throwIfAborted()
-        client.signal.throwIfAborted()
-      }
-    } else {
-      const canClaimWarm = !this.headless && !gateway && !preset?.acquireGateway && !preset?.prepareChat
-      const warmResource = canClaimWarm
-        ? await acpWarmProcessPool.claim(
-            {
-              agentId: this.agentId,
-              presetId: this.config.presetId,
-              cwd,
-              executable: launch.executable,
-              args: launch.args,
-              env: launch.env,
-              launchBypass: this.launchBypass
-            },
-            this.abort.signal
+    let agent: Awaited<ReturnType<ReturnType<typeof connectAcpStdio>['initialize']>>
+    let tInitialized = 0
+    try {
+      if (shared) {
+        const { agentId, config } = this
+        const capabilities = this.preset?.capabilities
+        const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
+          const process = new AcpProcess()
+          const router = sharedCallbacks()
+          const decisionRouter = createHarnessDecisionRouter()
+          const sharedHarness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
+          const client = await process.open(
+            config,
+            launch,
+            cwd,
+            new AbortController().signal,
+            (stdin, stdout, clientInfo) =>
+              connectAcpStdio(stdin, stdout, {
+                clientInfo,
+                backendId: runtimeId<'backend'>(agentId),
+                capabilities,
+                closeAndJoin: () => process.close(),
+                report: (error) => logger.warn('ACP runtime operation failed', { error }),
+                authCapabilities: { terminal: true },
+                callbacks: router.callbacks,
+                events: 'per-session',
+                harness: sharedHarness
+              })
           )
-        : undefined
-      if (warmResource) {
-        warmHit = true
-        usesPerSessionEvents = true
-        this.activeProcess = warmResource.process
-        client = warmResource.client
-        const unregister = warmResource.router.register(this.hostCallbacks(cwd, launch.env), (id) =>
+          if (client.signal.aborted) retire()
+          else client.signal.addEventListener('abort', retire, { once: true })
+          return { resource: { client, router, decisionRouter }, close: () => client.shutdown() }
+        })
+        client = lease.resource.client
+        const unregisterCallbacks = lease.resource.router.register(this.hostCallbacks(cwd, launch.env), (id) =>
           this.isOwnedSession(id)
         )
+        const unregisterDecisions = lease.resource.decisionRouter.register(this.decideRequest, (id) =>
+          this.isOwnedSession(id)
+        )
+        const unregister = () => {
+          unregisterCallbacks()
+          unregisterDecisions()
+        }
         const exited = () => {
           this.finish(new Error('ACP disconnected'))
           this.dispose()
           unregister()
+          void lease.release().catch((error) => logger.warn('ACP shutdown failed', { error }))
         }
-        client.signal.addEventListener('abort', exited, { once: true })
-        const releaseClient = leaseResource('isolated', {
-          ownership: 'owned',
-          resource: client,
-          close: () => client.shutdown()
-        }).release
         this.shutdownRuntime = async () => {
           client.signal.removeEventListener('abort', exited)
           unregister()
           try {
             await this.session?.release()
           } finally {
-            await releaseClient()
+            await lease.release()
           }
         }
+        client.signal.addEventListener('abort', exited, { once: true })
+        if (this.abort.signal.aborted || client.signal.aborted) {
+          await this.shutdownRuntime()
+          this.abort.signal.throwIfAborted()
+          client.signal.throwIfAborted()
+        }
       } else {
-        client = await this.process.open(
-          this.config,
-          launch,
-          cwd,
-          this.abort.signal,
-          (stdin, stdout, clientInfo) =>
-            connectAcpStdio(stdin, stdout, {
-              clientInfo,
-              backendId: runtimeId<'backend'>(this.agentId),
-              capabilities: this.preset?.capabilities,
-              closeAndJoin: () => this.process.close(),
-              report: (error) => logger.warn('ACP runtime operation failed', { error }),
-              denyMutation: this.headless
-                ? (id) => {
-                    this.requireSession(id)
-                    return acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
-                  }
-                : undefined,
-              ...(this.headless ? {} : { authCapabilities: { terminal: true } }),
-              callbacks: this.hostCallbacks(cwd, launch.env),
-              events,
-              harness: this.harness
-            }),
-          (error) => {
-            this.finish(error)
-            this.dispose()
+        const canClaimWarm = !this.headless && !gateway && !preset?.acquireGateway && !preset?.prepareChat
+        const warmResource = canClaimWarm
+          ? await acpWarmProcessPool.claim(
+              {
+                agentId: this.agentId,
+                presetId: this.config.presetId,
+                cwd,
+                executable: launch.executable,
+                args: launch.args,
+                env: launch.env,
+                launchBypass: this.launchBypass
+              },
+              this.abort.signal
+            )
+          : undefined
+        if (warmResource) {
+          warmHit = true
+          usesPerSessionEvents = true
+          this.activeProcess = warmResource.process
+          client = warmResource.client
+          const unregisterCallbacks = warmResource.router.register(this.hostCallbacks(cwd, launch.env), (id) =>
+            this.isOwnedSession(id)
+          )
+          const unregisterDecisions = warmResource.decisionRouter.register(this.decideRequest, (id) =>
+            this.isOwnedSession(id)
+          )
+          const unregister = () => {
+            unregisterCallbacks()
+            unregisterDecisions()
           }
-        )
-        this.shutdownRuntime = leaseResource('isolated', {
-          ownership: 'owned',
-          resource: client,
-          close: () => client.shutdown()
-        }).release
+          const exited = () => {
+            this.finish(new Error('ACP disconnected'))
+            this.dispose()
+            unregister()
+          }
+          client.signal.addEventListener('abort', exited, { once: true })
+          const releaseClient = leaseResource('isolated', {
+            ownership: 'owned',
+            resource: client,
+            close: () => client.shutdown()
+          }).release
+          this.shutdownRuntime = async () => {
+            client.signal.removeEventListener('abort', exited)
+            unregister()
+            try {
+              await this.session?.release()
+            } finally {
+              await releaseClient()
+            }
+          }
+        } else {
+          client = await this.process.open(
+            this.config,
+            launch,
+            cwd,
+            this.abort.signal,
+            (stdin, stdout, clientInfo) =>
+              connectAcpStdio(stdin, stdout, {
+                clientInfo,
+                backendId: runtimeId<'backend'>(this.agentId),
+                capabilities: this.preset?.capabilities,
+                closeAndJoin: () => this.process.close(),
+                report: (error) => logger.warn('ACP runtime operation failed', { error }),
+                denyMutation: this.headless
+                  ? (id) => {
+                      this.requireSession(id)
+                      return acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
+                    }
+                  : undefined,
+                ...(this.headless ? {} : { authCapabilities: { terminal: true } }),
+                callbacks: this.hostCallbacks(cwd, launch.env),
+                events,
+                harness: this.harness
+              }),
+            (error) => {
+              this.finish(error)
+              this.dispose()
+            }
+          )
+          this.shutdownRuntime = leaseResource('isolated', {
+            ownership: 'owned',
+            resource: client,
+            close: () => client.shutdown()
+          }).release
+        }
       }
-    }
-    if (!warmHit) reportStage('handshaking')
-    const agent = await client.initialize(usesPerSessionEvents ? events : undefined)
-    const tInitialized = performance.now()
-    if (this.abort.signal.aborted) {
-      if (pendingBrowserLease) {
-        const lease = await pendingBrowserLease
-        await lease?.dispose().catch(() => {})
+      if (!warmHit) reportStage('handshaking')
+      agent = await client.initialize(usesPerSessionEvents ? events : undefined)
+      tInitialized = performance.now()
+      if (this.abort.signal.aborted) {
+        await disposePendingBrowserLease()
+        this.abort.signal.throwIfAborted()
       }
-      this.abort.signal.throwIfAborted()
+      if (pendingBrowserLease) this.browserLease = await pendingBrowserLease
+    } catch (error) {
+      await disposePendingBrowserLease()
+      throw error
     }
     const { response } = agent
     this.localSessionInfo.subscriptionUsage = advertisesAcpSubscriptionUsage(response) ? true : undefined
@@ -1032,7 +1088,6 @@ export class AcpConnection extends LocalConnection {
     this.promptCapabilities = response.agentCapabilities?.promptCapabilities ?? {}
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
-    if (pendingBrowserLease) this.browserLease = await pendingBrowserLease
     const tBrowserReady = performance.now()
     const mcpServers = this.buildBrowserMcpServers(
       response.agentCapabilities?.mcpCapabilities?.http === true,
@@ -1739,6 +1794,9 @@ export class AcpConnection extends LocalConnection {
     this.configChange = this.session.acp.selectModel(modelId).then(requireAcpControl)
     try {
       await this.configChange
+      if (this.target.sessionModelOverride) {
+        this.target = { ...this.target, model: { kind: 'native', modelId } }
+      }
       return this.localSessionInfo
     } finally {
       this.configChange = undefined

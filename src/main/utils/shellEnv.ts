@@ -285,6 +285,11 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
 
 let cachedEnv: Record<string, string> | null = null
 let inflight: Promise<Record<string, string>> | null = null
+let rawCapture: {
+  controller: AbortController
+  promise: Promise<Record<string, string>>
+  waiters: number
+} | null = null
 let interactiveEnv: Promise<Record<string, string>> | null = null
 
 /** Supplement only PATH after a tool lookup misses; share successes and failures until refresh. */
@@ -306,16 +311,69 @@ export async function getInteractiveShellEnv(): Promise<Record<string, string>> 
   return { ...(await interactiveEnv) }
 }
 
+function captureSharedRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
+  signal?.throwIfAborted()
+  if (!rawCapture) {
+    const controller = new AbortController()
+    const current = {
+      controller,
+      waiters: 0,
+      promise: getLoginShellEnvironment(controller.signal)
+        .then((env) => {
+          const sanitized = stripNullBytes(env)
+          if (rawCapture === current) cachedEnv = sanitized
+          return sanitized
+        })
+        .finally(() => {
+          if (rawCapture === current) rawCapture = null
+        })
+    }
+    rawCapture = current
+  }
+  const active = rawCapture
+  active.waiters += 1
+  if (!signal) {
+    return active.promise.finally(() => {
+      active.waiters = Math.max(0, active.waiters - 1)
+    })
+  }
+  return new Promise<Record<string, string>>((resolve, reject) => {
+    let settled = false
+    const releaseWaiter = () => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      active.waiters = Math.max(0, active.waiters - 1)
+    }
+    const onAbort = () => {
+      releaseWaiter()
+      if (active.waiters === 0) active.controller.abort(signal.reason)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    active.promise.then(
+      (value) => {
+        releaseWaiter()
+        resolve(value)
+      },
+      (error) => {
+        releaseWaiter()
+        reject(error)
+      }
+    )
+  })
+}
+
 async function fetchShellEnv(): Promise<Record<string, string>> {
   try {
-    return await getLoginShellEnvironment()
+    return await captureSharedRawShellEnv()
   } catch (error) {
     logger.error('Failed to get shell environment, falling back to process.env', { error })
     const fallbackEnv: Record<string, string> = {}
     for (const key in process.env) {
       fallbackEnv[key] = process.env[key] || ''
     }
-    return fallbackEnv
+    return stripNullBytes(fallbackEnv)
   }
 }
 
@@ -334,7 +392,7 @@ function loadShellEnv(): Promise<Record<string, string>> {
   // is always populated and `inflight` always cleared.
   inflight = fetchShellEnv()
     .then((env) => {
-      cachedEnv = stripNullBytes(env)
+      cachedEnv = env
       return cachedEnv
     })
     .finally(() => {
@@ -365,29 +423,10 @@ function stripNullBytes(env: Record<string, string>): Record<string, string> {
  * `removeEnvProxy`, merging per-spawn overrides), and handing out the cached
  * object itself would let one such mutation silently poison every later reader.
  */
-function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise
-  signal.throwIfAborted()
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(value)
-      },
-      (error) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(error)
-      }
-    )
-  })
-}
-
 export async function getRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
   signal?.throwIfAborted()
-  // Share a single in-flight login-shell capture across concurrent callers while honoring per-caller abort.
-  const env = cachedEnv ?? (await awaitWithAbort(loadShellEnv(), signal))
+  // Share one login-shell capture across concurrent callers while preserving rejection and cancellation semantics.
+  const env = cachedEnv ?? (await (signal ? captureSharedRawShellEnv(signal) : loadShellEnv()))
   signal?.throwIfAborted()
   cachedEnv ??= env
   return { ...env }

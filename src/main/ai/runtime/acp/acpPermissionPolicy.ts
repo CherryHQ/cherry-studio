@@ -119,22 +119,17 @@ export function buildAcpIdleSessionView(
   Extract<LocalAgentSessionView, { info: null }>,
   'cachedInfo' | 'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
 > {
-  if (context.cachedInfo) {
-    return {
-      cachedInfo: context.cachedInfo,
-      ...(context.isConnecting && { connecting: true as const })
-    }
-  }
   const idleMode = getLocalAgentLaunchMode(config)
   const idleHostPermission = getAcpHostPermissionModeSelection(idleMode)
   const idleLaunchPermission = getAcpLaunchBypassArgs(config)
     ? getAcpLaunchPermission(idleHostPermission ?? idleMode, false)
     : undefined
   return {
+    ...(context.cachedInfo && { cachedInfo: context.cachedInfo }),
     ...(context.isConnecting && { connecting: true as const }),
-    idleMode,
-    idleHostPermission,
-    idleLaunchPermission
+    idleMode: context.cachedInfo?.mode ?? idleMode,
+    idleHostPermission: context.cachedInfo?.hostPermission ?? idleHostPermission,
+    idleLaunchPermission: context.cachedInfo?.launchPermission ?? idleLaunchPermission
   }
 }
 

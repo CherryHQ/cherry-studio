@@ -8,6 +8,12 @@ export interface DesktopRuntimePoolOptions {
    * last active session releases, avoiding cold restarts on quick session switches.
    */
   lingerMs?: number
+  /** Maximum number of lingering idle entries kept across the whole pool. */
+  maxIdle?: number
+  /** Maximum number of lingering idle entries kept per `idleGroupKey(scope)` group. */
+  maxIdlePerGroup?: number
+  /** Extracts a grouping key (e.g. `agentId`) used to enforce `maxIdlePerGroup`. */
+  idleGroupKey?: (scope: object) => string | undefined
 }
 
 export interface DesktopRuntimePoolHandle<T> {
@@ -31,6 +37,7 @@ type PoolEntry<T> = {
   pool: ReturnType<typeof createResourcePool<T>>
   activeCount: number
   retired: boolean
+  idleSince?: number
   lingerTimer?: ReturnType<typeof setTimeout>
   lingerLease?: { release(): Promise<void> }
 }
@@ -38,6 +45,9 @@ type PoolEntry<T> = {
 /** Keep launch credentials only while a matching process is live. */
 export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): DesktopRuntimePoolHandle<T> {
   const lingerMs = options.lingerMs ?? 0
+  const maxIdle = options.maxIdle
+  const maxIdlePerGroup = options.maxIdlePerGroup
+  const idleGroupKey = options.idleGroupKey
   const entries = new Map<object, PoolEntry<T>>()
 
   const clearLinger = (entry: PoolEntry<T>) => {
@@ -45,6 +55,7 @@ export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): 
       clearTimeout(entry.lingerTimer)
       entry.lingerTimer = undefined
     }
+    entry.idleSince = undefined
   }
 
   const releaseLingerNow = async (entry: PoolEntry<T>) => {
@@ -52,6 +63,35 @@ export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): 
     const lingerLease = entry.lingerLease
     entry.lingerLease = undefined
     if (lingerLease) await lingerLease.release().catch(() => {})
+  }
+
+  const evictExcessIdle = (newest: PoolEntry<T>) => {
+    const idleEntries = [...entries.values()].filter(
+      (candidate) => candidate.activeCount === 0 && !candidate.retired && candidate.lingerLease !== undefined
+    )
+    const toEvict = new Set<PoolEntry<T>>()
+    if (maxIdlePerGroup !== undefined && maxIdlePerGroup >= 0 && idleGroupKey) {
+      const group = idleGroupKey(newest.scope)
+      if (group !== undefined) {
+        const sameGroup = idleEntries
+          .filter((candidate) => idleGroupKey(candidate.scope) === group)
+          .sort((a, b) => (a.idleSince ?? 0) - (b.idleSince ?? 0))
+        while (sameGroup.length > maxIdlePerGroup) {
+          const victim = sameGroup.shift()
+          if (victim) toEvict.add(victim)
+        }
+      }
+    }
+    if (maxIdle !== undefined && maxIdle >= 0) {
+      const remaining = idleEntries
+        .filter((candidate) => !toEvict.has(candidate))
+        .sort((a, b) => (a.idleSince ?? 0) - (b.idleSince ?? 0))
+      while (remaining.length > maxIdle) {
+        const victim = remaining.shift()
+        if (victim) toEvict.add(victim)
+      }
+    }
+    for (const victim of toEvict) void releaseLingerNow(victim)
   }
 
   const acquire = async (
@@ -119,12 +159,14 @@ export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): 
         if (lingerMs > 0 && currentEntry.activeCount === 0 && !currentEntry.retired) {
           // Retain the last lease during the linger grace window so the shared process stays warm.
           currentEntry.lingerLease = lease
+          currentEntry.idleSince = Date.now()
           currentEntry.lingerTimer = setTimeout(() => {
             if (currentEntry.activeCount === 0 && currentEntry.lingerLease === lease) {
               void releaseLingerNow(currentEntry)
             }
           }, lingerMs)
           currentEntry.lingerTimer.unref?.()
+          evictExcessIdle(currentEntry)
           return
         }
         await lease.release()

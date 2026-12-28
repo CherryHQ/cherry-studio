@@ -116,7 +116,7 @@ export function listModels(config: LocalAgentConfiguration) {
     const catalog = await withManagement(
       { ...config, nativeModel: undefined },
       (access) => access.listModels(cwd),
-      signal
+      AbortSignal.any([signal, AbortSignal.timeout(30_000)])
     )
     recordAcpModelCatalog(config, catalog)
     return catalog

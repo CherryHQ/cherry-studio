@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { connectAcpStdio, AcpSessionEvents } from '@cherrystudio/agent-runtime-acp/v1'
 import { loggerService } from '@logger'
 
+import type { RequestDecision } from './acpPresets'
 import type { AcpProcess } from './AcpProcess'
 import type { sharedCallbacks } from './sharedCallbacks'
 
@@ -11,10 +12,34 @@ const logger = loggerService.withContext('AcpWarmProcessPool')
 const DEFAULT_IDLE_TTL_MS = 120_000
 const DEFAULT_MAX_GLOBAL_ENTRIES = 2
 
+export type HarnessDecisionRouter = {
+  decide: RequestDecision
+  register: (decide: RequestDecision, owns: (sessionId: string) => boolean) => () => void
+}
+
+export function createHarnessDecisionRouter(): HarnessDecisionRouter {
+  const registrations = new Set<{ decide: RequestDecision; owns: (sessionId: string) => boolean }>()
+  const decide: RequestDecision = (target, tool, input, signal, settle) => {
+    for (const entry of registrations) {
+      if (entry.owns(target.sessionId)) return entry.decide(target, tool, input, signal, settle)
+    }
+    return Promise.reject(new Error(`Unexpected interactive request for session ${target.sessionId}`))
+  }
+  const register = (decideFn: RequestDecision, owns: (sessionId: string) => boolean) => {
+    const entry = { decide: decideFn, owns }
+    registrations.add(entry)
+    return () => {
+      registrations.delete(entry)
+    }
+  }
+  return { decide, register }
+}
+
 export type WarmAcpProcessResource = {
   process: AcpProcess
   client: ReturnType<typeof connectAcpStdio>
   router: ReturnType<typeof sharedCallbacks>
+  decisionRouter: HarnessDecisionRouter
 }
 
 export type WarmAcpProcessScope = {

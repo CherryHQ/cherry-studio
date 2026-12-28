@@ -105,7 +105,6 @@ import {
   getLocalAgentProtocol,
   getLocalPermissionChoice,
   getLocalSessionPermission,
-  isAcpLocalAgentProtocol,
   localAgentModelConfig,
   supportsPresetSubscriptionUsage,
   type LocalAgentRuntime,
@@ -161,13 +160,15 @@ import {
   findProviderExchangeAttempt,
   finishProviderExchangeAttempt
 } from '../observability'
-import { closeWarmPools as closeAcpWarmPools, prewarm as prewarmAcp } from '../runtime/acp/acpDriver'
 import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import {
   buildLocalIdleSessionView,
+  closeLocalRuntimeWarmPools,
   invalidateLocalPresetCapabilities,
-  invalidateLocalWarmAgent
+  invalidateLocalWarmAgent,
+  prewarmLocalRuntimeSession,
+  supportsLocalInteractivePrewarm
 } from '../runtime/LocalRuntimeDriver'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
@@ -1875,7 +1876,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.isShuttingDown || this.isWriteQuiesced) return
     const session = agentSessionService.getConversationById(sessionId)
     const config = this.localConfigForSession(sessionId, session.agentId)
-    if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
+    if (!session.workspace?.path || !config?.enabled || !supportsLocalInteractivePrewarm(config.presetId)) return
 
     if (this.interactiveLocalSessions.get(windowId) !== sessionId) {
       this.releaseLocalSessionInterest(windowId)
@@ -1888,19 +1889,19 @@ export class AgentSessionRuntimeService extends BaseService {
     if (options?.prewarmOnly) {
       const currentEntry = this.entries.get(sessionId)
       if (currentEntry && this.currentConnection(currentEntry)) return
-      await this.prewarmLocalAcpSession(sessionId)
+      await this.prewarmLocalSession(sessionId)
       return
     }
     await this.refreshSessionCommands(sessionId)
   }
 
-  private async prewarmLocalAcpSession(sessionId: string): Promise<void> {
+  private async prewarmLocalSession(sessionId: string): Promise<void> {
     const session = agentSessionService.getById(sessionId)
     if (!session?.agentId || session.deletedAt || !session.workspace?.path) return
     const launch = resolveLocalLaunch(sessionId, session.agentId, this.entries.get(sessionId)?.branchHead)
-    if (!launch?.config.enabled || !isAcpLocalAgentProtocol(launch.config.presetId)) return
+    if (!launch?.config.enabled || !supportsLocalInteractivePrewarm(launch.config.presetId)) return
     const agent = agentService.getAgent(session.agentId)
-    await prewarmAcp(
+    await prewarmLocalRuntimeSession(
       {
         sessionId,
         agentId: session.agentId,
@@ -3561,13 +3562,17 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
-      onConnectionStage: (stage) => {
-        const currentAttempt = this.connectionAttempts.get(entry)
-        if (currentAttempt?.id === attemptId) currentAttempt.stage = stage
-        const listeners = this.connectionStageListeners.get(entry)
-        if (!listeners) return
-        for (const listener of listeners) listener(stage)
-      },
+      ...(entry.agentType === 'local'
+        ? {
+            onConnectionStage: (stage) => {
+              const currentAttempt = this.connectionAttempts.get(entry)
+              if (currentAttempt?.id === attemptId) currentAttempt.stage = stage
+              const listeners = this.connectionStageListeners.get(entry)
+              if (!listeners) return
+              for (const listener of listeners) listener(stage)
+            }
+          }
+        : {}),
       retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
     }
     const session = agentSessionService.getById(entry.sessionId)
@@ -6275,9 +6280,16 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
       throw new Error('Local agent session is unavailable or busy')
     }
-    if (connection?.selectModel) return connection.selectModel(modelId)
-    const session = agentSessionService.getById(sessionId)
-    const idleView = this.localIdleView(sessionId, session?.agentId)
+    if (connection?.selectModel) {
+      const info = await connection.selectModel(modelId)
+      // Sync any persisted offline model override so reconnect never reverts a newer live choice.
+      if (agentSessionService.getLocalModel(sessionId)) {
+        agentSessionService.setLocalModel(sessionId, { kind: 'native', modelId })
+      }
+      return info
+    }
+    const session = this.tryGetSession(sessionId)
+    const idleView = session ? this.localIdleView(sessionId, session.agentId) : { info: null }
     const cached = idleView.info === null ? idleView.cachedInfo : undefined
     if (!cached || cached.modelSelection !== 'selectable' || !cached.models.some((model) => model.id === modelId)) {
       throw new Error('Local agent session is unavailable or busy')
@@ -6301,8 +6313,8 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       return info
     }
-    const session = agentSessionService.getById(sessionId)
-    const idleView = this.localIdleView(sessionId, session?.agentId)
+    const session = this.tryGetSession(sessionId)
+    const idleView = session ? this.localIdleView(sessionId, session.agentId) : { info: null }
     const cached = idleView.info === null ? idleView.cachedInfo : undefined
     const option = cached?.configOptions?.find((item) => item.id === configId && !item.liveOnly)
     if (!cached || !option) throw new Error('Local agent session is unavailable or busy')
@@ -6344,11 +6356,20 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  private tryGetSession(sessionId: string) {
+    try {
+      return agentSessionService.getById(sessionId)
+    } catch {
+      return undefined
+    }
+  }
+
   private localIdleView(sessionId: string, agentId?: string | null): LocalAgentSessionView {
     const config = this.localConfigForSession(sessionId, agentId)
     if (!config?.enabled) return { info: null }
     const metadata = this.localViewMetadata(config)
-    const sessionModel = agentSessionService.getLocalModel(sessionId)
+    const isInteractivePrewarm = supportsLocalInteractivePrewarm(config.presetId)
+    const sessionModel = isInteractivePrewarm ? agentSessionService.getLocalModel(sessionId) : undefined
     const preferredModelId =
       sessionModel?.kind === 'native'
         ? sessionModel.modelId
@@ -6356,7 +6377,7 @@ export class AgentSessionRuntimeService extends BaseService {
           ? config.nativeModel
           : undefined
     const idleView = buildLocalIdleSessionView(config, {
-      isOrdinaryConversation: agentSessionService.isOrdinaryConversation(sessionId),
+      isOrdinaryConversation: isInteractivePrewarm ? agentSessionService.isOrdinaryConversation(sessionId) : true,
       isConnecting: this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting',
       preferredModelId
     })
@@ -6404,8 +6425,14 @@ export class AgentSessionRuntimeService extends BaseService {
     const agent = agentService.getAgent(agentId)
     if (agent?.type !== 'local' || !agent.localRuntime?.enabled) return
     const branchHead = this.entries.get(sessionId)?.branchHead
-    if (resolveLocalContext(sessionId, branchHead)) {
-      return resolveLocalSessionBinding(sessionId, agentId, branchHead)
+    // Resolve decrypted provider credentials for fresh sessions too so cache keys match live launches.
+    try {
+      const resolved = resolveLocalSessionBinding(sessionId, agentId, branchHead)
+      if (resolved) return resolved
+    } catch {
+      if (resolveLocalContext(sessionId, branchHead)) {
+        return resolveLocalSessionBinding(sessionId, agentId, branchHead)
+      }
     }
     const sessionModel = agentSessionService.getLocalModel(sessionId)
     return sessionModel ? { ...agent.localRuntime, ...localAgentModelConfig(sessionModel) } : agent.localRuntime
@@ -6506,8 +6533,8 @@ export class AgentSessionRuntimeService extends BaseService {
         this.saveLocalSessionOverride(sessionId, { thoughtLevel: { configId, value, modelId } })
       return info
     }
-    const session = agentSessionService.getById(sessionId)
-    const idleView = this.localIdleView(sessionId, session?.agentId)
+    const session = this.tryGetSession(sessionId)
+    const idleView = session ? this.localIdleView(sessionId, session.agentId) : { info: null }
     const cached = idleView.info === null ? idleView.cachedInfo : undefined
     const effort = cached?.thoughtLevel
     if (
@@ -6606,7 +6633,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const sessionIds = new Set([...this.entries.keys(), ...this.closingSessions.keys()])
     const closings = [...sessionIds].map((sessionId) => this.closeSession(sessionId))
     for (const entry of this.secondaryRoots.values()) closings.push(this.closeSecondary(entry))
-    closings.push(closeAcpWarmPools())
+    closings.push(closeLocalRuntimeWarmPools())
     return Promise.allSettled(closings).then(() => undefined)
   }
 

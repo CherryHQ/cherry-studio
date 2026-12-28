@@ -67,6 +67,12 @@ interface LocalRuntimeAdapter {
     config: LocalAgentRuntime,
     cwd: string
   ): ReturnType<AgentSessionRuntimeDriver['connect']>
+  prewarm?(
+    input: Pick<LocalRuntimeConnectInput, 'sessionId' | 'agentId' | 'localPermissionMode' | 'localTarget'>,
+    config: LocalAgentRuntime,
+    cwd: string
+  ): Promise<void>
+  closeWarmPools?(): Promise<void>
   listModels(config: LocalAgentConfiguration): Promise<LocalAgentModelCatalog>
   bindAccount?(config: LocalAgentConfiguration): RuntimeAccountAccess | Promise<RuntimeAccountAccess>
   check(config: LocalAgentConfiguration): Promise<LocalAgentProtocolInfo | void>
@@ -111,6 +117,24 @@ export function invalidateLocalPresetCapabilities(presetId: string): void {
   if (getLocalAgentProtocol(presetId) === 'acp') {
     invalidateAcpCapabilitiesByPreset(presetId)
   }
+}
+
+export function supportsLocalInteractivePrewarm(presetId?: string): boolean {
+  return getLocalAgentProtocol(presetId) === 'acp'
+}
+
+export async function prewarmLocalRuntimeSession(
+  input: Pick<LocalRuntimeConnectInput, 'sessionId' | 'agentId' | 'localPermissionMode' | 'localTarget'>,
+  config: LocalAgentRuntime,
+  cwd: string
+): Promise<void> {
+  const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+  await adapter.prewarm?.(input, config, cwd)
+}
+
+export async function closeLocalRuntimeWarmPools(): Promise<void> {
+  const { closeWarmPools } = await import('./acp/acpDriver')
+  await closeWarmPools()
 }
 
 export async function invalidateLocalWarmAgent(agentId: string): Promise<void> {
