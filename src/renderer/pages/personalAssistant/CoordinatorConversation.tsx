@@ -8,6 +8,7 @@ import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarIma
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type { MessageVirtualListHandle } from '@renderer/components/chat/messages/list/MessageVirtualList'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
+import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { BindingRecovery, isBindingConflict } from '@renderer/components/personalAssistant/BindingRecovery'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
@@ -18,7 +19,7 @@ import { toast } from '@renderer/services/toast'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
 import { isDataApiNotFoundError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
-import type { PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { AssistantEntry, PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId } from '@shared/data/types/model'
 import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 
@@ -153,12 +154,15 @@ export function CoordinatorConversation({
     return labels
   }, [allWork, data?.entries, workspaces])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string>('mcp')
   const [sidebarOpen, setSidebarOpen] = useState(Boolean(workRef))
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('work')
+  const [previewBriefId, setPreviewBriefId] = useState<string>()
   const [prevWorkRef, setPrevWorkRef] = useState(workRef)
   if (workRef !== prevWorkRef) {
     setPrevWorkRef(workRef)
     if (workRef) {
+      setPreviewBriefId(undefined)
       setSidebarOpen(true)
       setSidebarTab('work')
     }
@@ -181,6 +185,9 @@ export function CoordinatorConversation({
   const [localPreview, setLocalPreview] = useState<string>()
   const previewRef = workRef ?? localPreview
   const detailWork = previewRef ? allWork.find((work) => work.workRef === previewRef) : undefined
+  const briefEntry = previewBriefId
+    ? data?.entries.find((entry) => entry.id === previewBriefId && entry.briefItems && entry.briefItems.length > 0)
+    : undefined
   const message = submissionError?.workRef === selected?.workRef ? submissionError?.text : undefined
   const blocked = stale ? t('personal_assistant.work.changed') : undefined
   const timelineRef = useRef<MessageVirtualListHandle>(null)
@@ -210,6 +217,7 @@ export function CoordinatorConversation({
   )
   const preview = useCallback(
     (ref: string) => {
+      setPreviewBriefId(undefined)
       setSidebarTab('work')
       setSidebarOpen(true)
       // Active continuations must leave the composer route intact.
@@ -217,6 +225,16 @@ export function CoordinatorConversation({
       else setLocalPreview(ref)
     },
     [onClearContinuation, onPreviewWork]
+  )
+  const previewBrief = useCallback(
+    (entry: AssistantEntry) => {
+      setLocalPreview(undefined)
+      if (workRef) onPreviewWork?.()
+      setPreviewBriefId(entry.id)
+      setSidebarTab('work')
+      setSidebarOpen(true)
+    },
+    [onPreviewWork, workRef]
   )
   const autoOpenedApprovalIds = useRef(new Set<string>())
   useEffect(() => {
@@ -243,6 +261,7 @@ export function CoordinatorConversation({
   }, [preview, workerApprovalsByWorkRef])
   const clearPreview = () => {
     setLocalPreview(undefined)
+    setPreviewBriefId(undefined)
     if (workRef) onPreviewWork?.()
   }
   const closeSidebar = () => {
@@ -252,6 +271,10 @@ export function CoordinatorConversation({
   const openSidebar = (tab: SidebarTab = 'work') => {
     setSidebarTab(tab)
     setSidebarOpen(true)
+  }
+  const openSettings = (initialTab = 'mcp') => {
+    setSettingsInitialTab(initialTab)
+    setSettingsOpen(true)
   }
   const clearContinuation = () => {
     if (continuation) {
@@ -462,6 +485,7 @@ export function CoordinatorConversation({
       onRefresh={!modelId || continuationPending ? undefined : refetch}
       onContinue={select}
       onPreview={preview}
+      onPreviewBrief={previewBrief}
       onLoadEarlier={data.hasMore ? () => setEntryLimit((prev) => prev + CONVERSATION_PAGE_SIZE) : undefined}
     />
   )
@@ -595,24 +619,56 @@ export function CoordinatorConversation({
       ) : null}
     </>
   )
+  const handleDiffLineComment = (work: WorkCardData, filePath: string, comment: DiffLineComment) => {
+    const lineRange =
+      comment.coordinateSpace === 'file'
+        ? comment.startLine === comment.endLine
+          ? `:${comment.startLine}`
+          : `:${comment.startLine}-${comment.endLine}`
+        : ''
+    select(work)
+    setPrefill({ id: ++prefillSeq.current, text: `${filePath}${lineRange}: ${comment.comment}` })
+  }
+  const handleRequestRebase = (work: WorkCardData, conflictFiles: string[]) => {
+    select(work)
+    setPrefill({
+      id: ++prefillSeq.current,
+      text: t('personal_assistant.worktree.rebase_prompt', {
+        files: conflictFiles.join(', '),
+        interpolation: { escapeValue: false }
+      })
+    })
+  }
+  const handleWorktreeReleased = () => {
+    void refetch()
+    void refetchWorks()
+  }
   return (
     <>
       <WorkDetailsPanel
         open={sidebarOpen}
         tab={activeSidebarTab}
-        onTabChange={setSidebarTab}
+        onTabChange={(nextTab) => {
+          setSidebarTab(nextTab)
+          if (nextTab === 'plans') setPreviewBriefId(undefined)
+        }}
         schedulingEnabled={data.schedulingEnabled}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => openSettings('mcp')}
+        onOpenQuietHoursSettings={() => openSettings('quiet-hours')}
         centerTopOverlay={centerTopOverlay}
         groups={groups}
         workspaceLabels={workspaceLabels}
         onShowQuestion={(id) => timelineRef.current?.scrollToKey(requestKey(id), 'center')}
         workRef={previewRef}
         work={detailWork}
+        briefEntry={briefEntry}
         workspaceLabel={detailWork?.workspaceId ? workspaceLabels.get(detailWork.workspaceId) : undefined}
         pendingApprovals={previewRef ? workerApprovalsByWorkRef.get(previewRef) : undefined}
         onRespondApproval={(approvalId, approved) => approvals.respond(approvalId, approved)}
         onPreviewWork={preview}
+        onDiffLineComment={handleDiffLineComment}
+        onRequestRebase={handleRequestRebase}
+        onWorktreeReleased={handleWorktreeReleased}
         onBackToList={clearPreview}
         onContinue={(item) => {
           closeSidebar()
@@ -625,7 +681,12 @@ export function CoordinatorConversation({
           </div>
         </ChatLayoutModeProvider>
       </WorkDetailsPanel>
-      <AssistantSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} agentId={binding.agentId} />
+      <AssistantSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        agentId={binding.agentId}
+        initialTab={settingsInitialTab}
+      />
     </>
   )
 }

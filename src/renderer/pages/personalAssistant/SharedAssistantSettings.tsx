@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { ChevronLeft } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -9,7 +10,10 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Input,
+  Label,
   ScrollArea,
+  Switch,
   Tabs,
   TabsContent,
   TabsList,
@@ -19,11 +23,21 @@ import { AgentChannels } from '@renderer/components/channel/AgentChannels'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { BuiltinToolsField } from '@renderer/components/resourceCatalog/dialogs/components/BuiltinToolsField'
 import { McpCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/McpCapabilityList'
+import { AgentMemoryPanel, type AgentMemoryPanelHandle } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs/skill'
 import { useMutation } from '@renderer/data/hooks/useDataApi'
 import { useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { getPermissionModeCards } from '@renderer/utils/agent'
-import type { PaPermissionMode, PaSettings, UpdatePaSettings } from '@shared/data/api/schemas/paSettings'
+import { cn } from '@renderer/utils/style'
+import {
+  DEFAULT_PA_QUIET_HOURS,
+  type PaPermissionMode,
+  type PaQuietHours,
+  PaQuietHoursSchema,
+  type PaSettings,
+  type UpdatePaSettings
+} from '@shared/data/api/schemas/paSettings'
+import type { AgentMemoryFileKey } from '@shared/ipc/schemas/agent'
 
 import { useSharedAssistantSettings } from './usePaComposerSettings'
 
@@ -33,6 +47,11 @@ type Draft = {
   disabledTools?: ChoiceChanges
   skills?: ChoiceChanges
   permissionMode?: PaPermissionMode
+  quietHours?: PaQuietHours
+}
+
+function quietHoursEqual(a?: PaQuietHours, b?: PaQuietHours) {
+  return a?.enabled === b?.enabled && a?.start === b?.start && a?.end === b?.end
 }
 
 function applyChoices(base: readonly string[], changes: ChoiceChanges = {}) {
@@ -68,15 +87,20 @@ export function SharedAssistantSettings({
   busy,
   run,
   portalContainer,
-  agentId
+  agentId,
+  initialTab
 }: {
   busy: boolean
   run: (action: () => Promise<void>) => Promise<void>
   portalContainer: HTMLElement | null
   agentId?: string
+  initialTab?: string
 }) {
   const { t } = useTranslation()
-  const [tab, setTab] = useState('mcp')
+  const quietId = useId()
+  const [tab, setTab] = useState(initialTab ?? 'mcp')
+  const [memoryFile, setMemoryFile] = useState<AgentMemoryFileKey | null>(null)
+  const memoryPanelRef = useRef<AgentMemoryPanelHandle>(null)
   const [draft, setDraft] = useState<Draft>({})
   const [saveFailed, setSaveFailed] = useState(false)
   const { data, error, isRefreshing, refetch, mutate } = useSharedAssistantSettings()
@@ -84,6 +108,10 @@ export function SharedAssistantSettings({
   dataRef.current = data
   useReconcileSkillsOnOpen(tab === 'skills')
   const { trigger } = useMutation('PATCH', '/pa/settings')
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab)
+  }, [initialTab])
 
   if (error)
     return (
@@ -109,6 +137,10 @@ export function SharedAssistantSettings({
   const baseSkills = enabledSkillIds(data)
   const skills = applyChoices(baseSkills, draft.skills)
   const permissionMode = draft.permissionMode ?? data.permissionMode
+  const baseQuietHours = data.quietHours ?? DEFAULT_PA_QUIET_HOURS
+  const quietHours = draft.quietHours ?? baseQuietHours
+  const quietHoursChanged = !quietHoursEqual(quietHours, baseQuietHours)
+  const quietHoursValid = PaQuietHoursSchema.safeParse(quietHours).success
   const skillUpdates = Object.entries(choiceChanges(baseSkills, skills)).map(([skillId, isEnabled]) => ({
     skillId,
     isEnabled
@@ -117,7 +149,8 @@ export function SharedAssistantSettings({
     ...(Object.keys(choiceChanges(data.mcps, mcps)).length > 0 && { mcps }),
     ...(Object.keys(choiceChanges(data.disabledTools, disabledTools)).length > 0 && { disabledTools }),
     ...(skillUpdates.length > 0 && { skillUpdates }),
-    ...(permissionMode !== data.permissionMode && { permissionMode })
+    ...(permissionMode !== data.permissionMode && { permissionMode }),
+    ...(quietHoursChanged && quietHoursValid && { quietHours })
   }
   const updateSelection = (field: 'mcps' | 'disabledTools' | 'skills', ids: string[]) => {
     const latest = dataRef.current
@@ -127,8 +160,14 @@ export function SharedAssistantSettings({
       [field]: choiceChanges(field === 'skills' ? enabledSkillIds(latest) : latest[field], ids)
     }))
   }
+  const updateQuietHours = (changes: Partial<PaQuietHours>) => {
+    setDraft((current) => ({
+      ...current,
+      quietHours: { ...(current.quietHours ?? baseQuietHours), ...changes }
+    }))
+  }
   const save = () => {
-    if (busy || !Object.keys(patch).length) return
+    if (busy || !Object.keys(patch).length || (quietHoursChanged && !quietHoursValid)) return
     const submitted = draft
     void run(async () => {
       setSaveFailed(false)
@@ -141,7 +180,8 @@ export function SharedAssistantSettings({
           mcps: unsavedChoices(current.mcps, submitted.mcps),
           disabledTools: unsavedChoices(current.disabledTools, submitted.disabledTools),
           skills: unsavedChoices(current.skills, submitted.skills),
-          permissionMode: current.permissionMode === submitted.permissionMode ? undefined : current.permissionMode
+          permissionMode: current.permissionMode === submitted.permissionMode ? undefined : current.permissionMode,
+          quietHours: quietHoursEqual(current.quietHours, submitted.quietHours) ? undefined : current.quietHours
         }))
       } catch {
         setSaveFailed(true)
@@ -178,6 +218,10 @@ export function SharedAssistantSettings({
             {agentId ? (
               <TabsTrigger value="channels">{t('library.config.dialogs.edit.page.channels')}</TabsTrigger>
             ) : null}
+            {agentId ? (
+              <TabsTrigger value="memory">{t('personal_assistant.shared_settings.memory_tab')}</TabsTrigger>
+            ) : null}
+            <TabsTrigger value="quiet-hours">{t('personal_assistant.quiet_hours.tab')}</TabsTrigger>
           </TabsList>
           <TabsContent value="mcp" className="mt-3 min-w-0">
             <McpCapabilityList
@@ -218,13 +262,89 @@ export function SharedAssistantSettings({
               />
             </TabsContent>
           ) : null}
+          {agentId ? (
+            <TabsContent value="memory" className="mt-3 min-w-0 space-y-3">
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('personal_assistant.shared_settings.memory_hint')}
+              </p>
+              {memoryFile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void (memoryPanelRef.current?.confirmLeave() ?? Promise.resolve(true)).then((leave) => {
+                      if (leave) setMemoryFile(null)
+                    })
+                  }}
+                  className="-ml-1 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                  <ChevronLeft aria-hidden className="size-3.5 shrink-0" />
+                  <span>{t('common.back')}</span>
+                </button>
+              ) : null}
+              <div className={cn('flex flex-col', memoryFile && 'h-72')}>
+                <AgentMemoryPanel
+                  ref={memoryPanelRef}
+                  agent={{ id: agentId, name: t('title.personal_assistant') }}
+                  file={memoryFile}
+                  onFileChange={setMemoryFile}
+                />
+              </div>
+            </TabsContent>
+          ) : null}
+          <TabsContent value="quiet-hours" className="mt-3 min-w-0 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <Label htmlFor={`${quietId}-enabled`} className="text-sm font-medium text-foreground">
+                  {t('personal_assistant.quiet_hours.title')}
+                </Label>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t('personal_assistant.quiet_hours.description')}
+                </p>
+              </div>
+              <Switch
+                id={`${quietId}-enabled`}
+                checked={quietHours.enabled}
+                onCheckedChange={(checked) => updateQuietHours({ enabled: checked })}
+              />
+            </div>
+            <div
+              className={cn(
+                'flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3',
+                !quietHours.enabled && 'opacity-60'
+              )}>
+              <span className="text-xs font-medium text-foreground">{t('personal_assistant.quiet_hours.window')}</span>
+              <div className="flex items-center gap-2">
+                <Input
+                  id={`${quietId}-start`}
+                  type="time"
+                  aria-label={t('trace.startTime')}
+                  value={quietHours.start}
+                  disabled={!quietHours.enabled || busy || isRefreshing}
+                  onChange={(event) => updateQuietHours({ start: event.target.value })}
+                  className="w-28 tabular-nums"
+                />
+                <span className="text-xs text-muted-foreground">{t('personal_assistant.quiet_hours.to')}</span>
+                <Input
+                  id={`${quietId}-end`}
+                  type="time"
+                  aria-label={t('trace.endTime')}
+                  value={quietHours.end}
+                  disabled={!quietHours.enabled || busy || isRefreshing}
+                  onChange={(event) => updateQuietHours({ end: event.target.value })}
+                  className="w-28 tabular-nums"
+                />
+              </div>
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {t('personal_assistant.quiet_hours.override_hint')}
+            </p>
+          </TabsContent>
         </Tabs>
       </fieldset>
       {saveFailed && <Alert type="error" message={t('personal_assistant.shared_settings.save_error')} />}
       <Button
         size="sm"
         className="self-end"
-        disabled={busy || isRefreshing || !Object.keys(patch).length}
+        disabled={busy || isRefreshing || !Object.keys(patch).length || (quietHoursChanged && !quietHoursValid)}
         onClick={save}>
         {t('common.save')}
       </Button>
@@ -235,11 +355,13 @@ export function SharedAssistantSettings({
 export function AssistantSettingsDialog({
   open,
   onOpenChange,
-  agentId
+  agentId,
+  initialTab
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   agentId?: string
+  initialTab?: string
 }) {
   const { t } = useTranslation()
   const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null)
@@ -280,7 +402,13 @@ export function AssistantSettingsDialog({
           className="-m-1 min-h-0"
           viewportProps={{ className: 'overscroll-contain' }}
           contentProps={{ className: 'flex flex-col gap-4 p-1' }}>
-          <SharedAssistantSettings busy={busy} run={run} portalContainer={dialogContent} agentId={agentId} />
+          <SharedAssistantSettings
+            busy={busy}
+            run={run}
+            portalContainer={dialogContent}
+            agentId={agentId}
+            initialTab={initialTab}
+          />
         </ScrollArea>
       </DialogContent>
     </Dialog>
