@@ -21,7 +21,7 @@ import {
 } from '@shared/data/types/aiUsageRecord'
 import { CURRENCY, type Currency, objectValues } from '@shared/data/types/model'
 
-import { uuidPrimaryKeyOrdered } from './_columnHelpers'
+import { safeJsonText, uuidPrimaryKeyOrdered } from './_columnHelpers'
 
 const sqlEnumValues = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ')
 const attributionCheckValues = sqlEnumValues(AiUsageRecordAttributionSchema.options)
@@ -79,8 +79,8 @@ export const aiUsageRecordTable = sqliteTable(
     cost: real(),
     costCurrency: text().$type<Currency>(),
     costSource: text().$type<AiUsageRecordCostSource>(),
-    costBreakdown: text({ mode: 'json' }).$type<AiUsageCostBreakdown>(),
-    pricingSnapshot: text({ mode: 'json' }).$type<AiUsagePricingSnapshot>(),
+    costBreakdown: safeJsonText<AiUsageCostBreakdown>(),
+    pricingSnapshot: safeJsonText<AiUsagePricingSnapshot>(),
 
     timeFirstTokenMs: integer(),
     timeCompletionMs: integer(),

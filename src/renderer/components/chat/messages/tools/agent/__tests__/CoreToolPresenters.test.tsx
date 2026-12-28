@@ -481,6 +481,91 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(links[1]).toHaveAttribute('data-path', '/repo/src/main.ts')
     expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
   })
+
+  it('renders codemode rows in the agent timeline with lazy code and output details', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="codemode-native"
+        toolName="codemode"
+        input={{ description: 'Count source files', code: 'const n = 42\nreturn n' }}
+        output={{ result: { count: 42 }, logs: ['scanned'] }}
+        status="done"
+      />
+    )
+
+    expect(screen.getByText('Count source files')).toBeInTheDocument()
+    expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const n = 42')
+    expect(screen.getByText('scanned')).toBeInTheDocument()
+    expect(screen.getByText(/"count": 42/)).toBeInTheDocument()
+  })
+
+  it('renders canonical pi:codemode payloads with a string result', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="codemode-canonical"
+        toolName="codemode"
+        canonicalTool={{
+          kind: 'custom',
+          customType: 'pi:codemode',
+          payload: { code: 'text(42)' },
+          fallback: { kind: 'generic', name: 'codemode', title: 'Codemode', category: 'shell' }
+        }}
+        output={'Script completed\n42'}
+        status="done"
+      />
+    )
+
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('text(42)')
+    expect(screen.getByText(/Script completed/)).toBeInTheDocument()
+  })
+})
+
+it('routes cherry session search and read through their dedicated presenters', async () => {
+  const user = userEvent.setup()
+  const { unmount } = render(
+    <AgentToolCallCard
+      toolCallId="search-session"
+      toolName="session_search"
+      isCherrySessionTool
+      input={{ query: '新增' }}
+      output={{
+        sessions: [{ sessionId: 'session-found', sessionName: 'Named session' }]
+      }}
+      status="done"
+    />
+  )
+  expect(screen.getByText('新增')).toBeInTheDocument()
+  await user.click(screen.getByRole('button'))
+  expect(screen.getByText('Named session')).toBeInTheDocument()
+  expect(screen.queryByText(/'sessions'/)).not.toBeInTheDocument()
+  unmount()
+
+  render(
+    <AgentToolCallCard
+      toolCallId="read-session"
+      toolName="session_read"
+      isCherrySessionTool
+      input={{ session_id: 'session-found', message_id: 'message-1' }}
+      output={{
+        source: 'agent',
+        sessionId: 'session-found',
+        sessionName: 'Named session',
+        messages: [{ id: 'message-1', role: 'user', data: { parts: [{ type: 'text', text: 'Read me' }] } }]
+      }}
+      status="done"
+    />
+  )
+  expect(screen.getByText('Named session')).toBeInTheDocument()
+  expect(screen.getByText('message-1')).toBeInTheDocument()
+  await user.click(screen.getByRole('button'))
+  expect(screen.getByText('Read me')).toBeInTheDocument()
+  expect(screen.queryByText('session_id')).not.toBeInTheDocument()
 })
 
 it('links one Pi edit to its changed lines and leaves multiple or failed edits unanchored', () => {

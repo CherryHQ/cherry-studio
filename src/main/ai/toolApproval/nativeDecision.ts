@@ -47,7 +47,10 @@ export interface NativePolicyReasons {
 export interface NativePolicyOptions {
   readonly planning?: boolean
   readonly runtimeClassifiesAuto?: boolean
-  readonly backgroundAgent?: boolean
+  /** Only headless turns auto-allow ordinary calls that need no user response. */
+  readonly headlessTurn?: boolean
+  /** A subagent's ordinary ask stays presentable as its own message after the parent stream ends. */
+  readonly subagent?: boolean
   readonly requireStreamForOrdinaryAsk?: boolean
   readonly details?: JsonValue
   readonly reasons?: NativePolicyReasons
@@ -140,7 +143,7 @@ export function authorizeNativeTool(
     facts.category === 'shell' && (facts.hasShellCommand === false || (mode !== 'auto' && mode !== 'bypassPermissions'))
   const requiresUserResponse = hasHold || facts.interactiveOnly === true || shellRequiresModeConsent
 
-  if (options.backgroundAgent === true && !requiresUserResponse) return { kind: 'allow' }
+  if (options.headlessTurn === true && !requiresUserResponse) return { kind: 'allow' }
 
   if (!canAnswer) {
     return {
@@ -151,7 +154,12 @@ export function authorizeNativeTool(
           : (reasons?.unattended ?? NATIVE_UNATTENDED_BLOCK)
     }
   }
-  if (options.requireStreamForOrdinaryAsk === true && interaction.userResponse !== 'stream' && !requiresUserResponse) {
+  if (
+    options.requireStreamForOrdinaryAsk === true &&
+    interaction.userResponse !== 'stream' &&
+    !requiresUserResponse &&
+    options.subagent !== true
+  ) {
     return { kind: 'block', reason: reasons?.outOfTurn ?? NATIVE_OUT_OF_TURN_BLOCK }
   }
 

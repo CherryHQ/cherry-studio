@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import tasks from '@cherrystudio/gen-ui-protocol/fixtures/tasks.json'
 import type { MessageExportView } from '@renderer/types/messageExport'
 
 import { getCitationContent, getMainTextContent, getNamingTextContent, getToolCitationExport } from '../find'
@@ -16,6 +17,26 @@ function createExportView(parts: MessageExportView['parts']): MessageExportView 
 }
 
 describe('message/find', () => {
+  it('exports completed GenUI cells in order, without failed calls, action bindings or topic naming input', () => {
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'ui',
+      input: tasks,
+      state: 'output-available',
+      output: {}
+    } as const
+    const message = createExportView([
+      { type: 'text', text: 'Results' },
+      { type: 'tool-render_ui', toolCallId: 'bad', input: tasks, state: 'output-error', errorText: 'Invalid' },
+      part
+    ])
+    const text = getMainTextContent(message)
+    expect(text.match(/\| Build \| Failed \| 12 \|/g)).toHaveLength(1)
+    expect(text).toContain('| Test | Passed | 2 |')
+    expect(text).not.toContain('open-build')
+    expect(getNamingTextContent(message)).toBe('Results')
+  })
+
   it('includes visible custom data parts in exports while excluding auxiliary content from naming', () => {
     const message = createExportView([
       { type: 'text', text: 'Main answer' },

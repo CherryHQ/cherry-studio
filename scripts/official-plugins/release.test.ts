@@ -50,7 +50,7 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
   const archive = packFixture(
     new Map([
       ['plugin.json', readFileSync('plugins/github/plugin.json')],
-      ...['server', 'ui'].map((side) => [`com.cherryai.studio/${side}/index.mjs`, Buffer.from(source)] as const)
+      ['com.cherryai.studio/server/index.mjs', Buffer.from(source)]
     ]),
     npmMetadata({ pluginId: 'cherry.github', version: '1.0.0' }, sha)
   )
@@ -58,6 +58,11 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
   writeFileSync(path, archive.bytes)
   return { archive, path, out: join(dir, 'catalog.json') }
 }
+
+it('refuses to publish an independently built module with an unsupported import', () => {
+  const { path } = fixture('import main from "@main/application"; export default main')
+  expect(() => cli(undefined, 'check', path, sha)).toThrow('Unexpected external import')
+}, 30000)
 
 it('checks an npm tarball and publishes a catalog that the host can renew and revoke', async () => {
   const { archive, path, out } = fixture()
@@ -76,7 +81,7 @@ it('checks an npm tarball and publishes a catalog that the host can renew and re
       platform: 'darwin-arm64',
       channel: 'stable',
       cherry: '2.3.0',
-      sdk: '1.0.0'
+      sdk: '1.2.0'
     }
   } as const
   expect((await verifyOfficialRelease(input)).integrity).toBe(archive.integrity)

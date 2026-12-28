@@ -99,7 +99,7 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
   })
   it('reports a busy workspace switch as a session edit failure', async () => {
     const runtime = application.get('AgentSessionRuntimeService')
-    vi.spyOn(runtime, 'isSessionBusy').mockReturnValueOnce(true)
+    vi.spyOn(runtime, 'getSessionBusyState').mockReturnValueOnce({ busy: true, reason: 'foreground_busy' })
     const other = agentWorkspaceService.findOrCreateByPath(root)
     await expect(
       aiHandlers['ai.agent.session.workspace.set'](

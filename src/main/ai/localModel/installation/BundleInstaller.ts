@@ -7,7 +7,13 @@ import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 import { downloadBundleFiles, type BundleDownloadOptions } from '../acquisition/bundleDownload'
 import { DownloadError, resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
-import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
+import {
+  type DownloadSourcePreference,
+  type ModelSourceId,
+  modelSourceHost,
+  modelSourceOrder,
+  readLocalModelDownloadSource
+} from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { assertChatDownloadSpace } from './chatDownloadSpace'
@@ -28,6 +34,8 @@ interface InstallationAttempt {
   resolvePreference: ResolveDownloadSourcePreference
   onProgress: PublishLocalModelStatus
   startupSweep?: Promise<void>
+  cpuOnly?: boolean
+  repairAccelerator?: boolean
   replaceRelease?: (commit: () => Promise<void>) => Promise<void>
 }
 
@@ -54,16 +62,28 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
     signal.throwIfAborted()
     releaseReservations = await runtimeArtifactManager.reserve(requiredArtifacts(target.runtime), signal)
     signal.throwIfAborted()
-    const preference = await waitFor(Promise.resolve().then(resolvePreference), signal)
+    const downloadSource = readLocalModelDownloadSource()
+    const preference =
+      downloadSource === 'huggingface'
+        ? 'global-first'
+        : downloadSource === 'hf-mirror' || downloadSource === 'modelscope'
+          ? 'china-first'
+          : await waitFor(Promise.resolve().then(resolvePreference), signal)
     signal.throwIfAborted()
-    await performDownload(attempt, modelSourceOrder(preference), artifactRegistryOrder(preference))
+    const preferredHost = downloadSource === 'auto' ? undefined : modelSourceHost(downloadSource)
+    await performDownload(
+      attempt,
+      modelSourceOrder(preference, downloadSource),
+      artifactRegistryOrder(preference),
+      preferredHost
+    )
   } catch (error) {
     failure = error
   }
 
   let installed = false
   try {
-    if (target.task === 'llm') localModelStorageService.finishAttempt(target)
+    if (target.task === 'llm' && !attempt.repairAccelerator) localModelStorageService.finishAttempt(target)
     installed =
       localModelStorageService.scanBundleFiles(target).status === 'installed' &&
       localModelStorageService.isCommitted(target) &&
@@ -73,6 +93,7 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
   }
   releaseReservations?.()
 
+  if (attempt.repairAccelerator && signal.aborted) return { kind: 'cancelled', target }
   if (installed && (!failure || signal.aborted)) return { kind: 'installed', target }
   if (signal.aborted) {
     return { kind: 'cancelled', target }
@@ -113,13 +134,17 @@ async function checkChatDownloadSpace(
 async function performDownload(
   attempt: InstallationAttempt,
   sourceOrder: readonly [ModelSourceId, ...ModelSourceId[]],
-  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
+  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]],
+  preferredHost?: string
 ): Promise<void> {
   const { target: bundle, signal, onProgress } = attempt
   let pending = localModelStorageService.pendingBundleFiles(bundle)
-  const backend = bundle.task === 'llm' ? await detectLlamaAcceleration() : undefined
+  const backend = bundle.task === 'llm' && !attempt.cpuOnly ? await detectLlamaAcceleration() : undefined
   signal.throwIfAborted()
   const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
+  if (attempt.repairAccelerator && (pending.length || !backend || !runtimeReady(bundle))) {
+    throw new Error('Cannot repair acceleration without the installed release')
+  }
   if (bundle.task === 'llm') {
     await checkChatDownloadSpace(bundle, pending, plans)
     signal.throwIfAborted()
@@ -132,38 +157,47 @@ async function performDownload(
   let progress: LocalModelStatusSnapshot = { status: 'downloading', percent: 0, stage: 'preparing' }
   const report = (update: Partial<LocalModelStatusSnapshot>) => {
     if (signal.aborted) return
+    if (update.stage && update.stage !== progress.stage) {
+      progress = { status: 'downloading', percent: progress.percent }
+    }
     progress = { ...progress, ...update }
     onProgress(progress)
   }
-  const advance = (fraction: number) => report({ percent: Math.round((100 * fraction) / totalWeight) })
+  const advance = (weight: number, runtimeFraction?: number) =>
+    report({
+      percent: Math.round((100 * weight) / totalWeight),
+      ...(runtimeFraction !== undefined && { runtimePercent: Math.round(100 * runtimeFraction) })
+    })
 
-  for (const plan of plans) {
+  for (const [index, plan] of plans.entries()) {
     signal.throwIfAborted()
-    report({ stage: 'runtime' })
+    report({ stage: 'runtime', runtimePercent: Math.round((100 * index) / plans.length) })
     const base = doneWeight
     await runtimeArtifactManager.ensure(
       plan,
       signal,
-      (fraction) => advance(base + SHARED_ARTIFACT_WEIGHT * fraction),
+      (fraction) => advance(base + SHARED_ARTIFACT_WEIGHT * fraction, (index + fraction) / plans.length),
       registryOrder
     )
     doneWeight += SHARED_ARTIFACT_WEIGHT
-    advance(doneWeight)
+    advance(doneWeight, (index + 1) / plans.length)
   }
 
   signal.throwIfAborted()
   if (bundle.task === 'llm') {
+    if (attempt.repairAccelerator) return
     await localModelStorageService.beginRelease(bundle)
     const archive = pending.find((file) => file.key === 'runtime')
     if (archive) {
-      report({ stage: 'runtime' })
+      report({ stage: 'runtime', runtimePercent: 0 })
       const destination = localModelStorageService.bundleFilePath(bundle, archive)
       const download = (target: string) =>
         downloadBundleFiles(bundle, [{ ...archive, relPath: path.basename(target) }], {
           installDir: path.dirname(target),
           sourceOrder,
           signal,
-          onProgress: (fraction) => advance(doneWeight + archive.weight * fraction)
+          onSource: (source) => report({ source }),
+          onProgress: (fraction) => advance(doneWeight + archive.weight * fraction, fraction)
         })
       if (destination === runtimeArtifactManager.archivePath(archive.sha256)) {
         await runtimeArtifactManager.ensureArchive(archive.sha256, signal, download)
@@ -173,27 +207,32 @@ async function performDownload(
       filesWeight -= archive.weight
       doneWeight += archive.weight
       pending = pending.filter((file) => file !== archive)
-      advance(doneWeight)
+      advance(doneWeight, 1)
     }
   }
   if (pending.length > 0) {
     signal.throwIfAborted()
-    report({ stage: 'weights' })
     const base = doneWeight
+    let resumedWeight = 0
     const installDir = localModelStorageService.bundleInstallDir(bundle)
     const totalPendingBytes = pending.every((file) => 'sizeBytes' in file && file.sizeBytes !== undefined)
       ? pending.reduce((sum, file) => {
           const size = 'sizeBytes' in file && file.sizeBytes !== undefined ? file.sizeBytes : 0
           const reusable = file.derivation
             ? 0
-            : Math.min(
-                size,
-                resumablePartialBytesSync(localModelStorageService.bundleFilePath(bundle, file), file.sha256)
+            : resumablePartialBytesSync(
+                localModelStorageService.bundleFilePath(bundle, file),
+                file.sha256,
+                undefined,
+                size
               )
-          return sum + Math.max(0, size - reusable)
+          if (size > 0) resumedWeight += file.weight * (reusable / size)
+          return sum + size - reusable
         }, 0)
       : undefined
+    report({ stage: 'weights', percent: Math.round((100 * (base + resumedWeight)) / totalWeight) })
     const samples: Array<{ at: number; bytes: number }> = []
+    let weightSource: string | undefined
     let reusableTransferredBytes = 0
     let lastSpeedPublishAt = 0
     const SPEED_WINDOW_MS = 2_000
@@ -201,6 +240,8 @@ async function performDownload(
     const onBytes = (delta: number, reusableDelta = delta) => {
       reusableTransferredBytes = Math.max(0, reusableTransferredBytes + reusableDelta)
       if (delta <= 0) return
+      // A failed checksum can retry the same mirror without another source event.
+      if (progress.stage === 'verifying') report({ stage: 'weights', source: weightSource })
       const now = Date.now()
       samples.push({ at: now, bytes: delta })
       while (samples.length > 0 && now - samples[0].at > SPEED_WINDOW_MS) samples.shift()
@@ -222,12 +263,16 @@ async function performDownload(
       signal,
       installDir,
       sourceOrder,
+      preferredHost,
       onProgress: (fraction) => advance(base + filesWeight * fraction),
       onFileVerified:
         bundle.task === 'llm' ? (file) => localModelStorageService.recordVerifiedFile(bundle, file) : undefined,
-      onSource: (source) => report({ stage: 'weights', source }),
+      onSource: (source) => {
+        weightSource = source
+        report({ stage: 'weights', source })
+      },
       onBytes,
-      onVerifying: () => report({ stage: 'verifying', bytesPerSecond: undefined, etaSeconds: undefined }),
+      onVerifying: () => report({ stage: 'verifying' }),
       onDiscardPartial:
         bundle.task === 'llm'
           ? () => checkChatDownloadSpace(bundle, localModelStorageService.pendingBundleFiles(bundle), [])

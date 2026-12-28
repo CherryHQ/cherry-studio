@@ -46,6 +46,11 @@ export function spawnLocalAgentStdio(
 
 export async function stopLocalAgentProcess(child?: ChildProcess, drainStdin = false) {
   if (!child?.pid) return
+  /**
+   * @quirk posix-stdio-close-drain-150ms: Close stdin and wait up to 150ms before signaling POSIX process groups
+   * @why Immediate POSIX process-group termination can discard buffered ACP approval cancellation replies still unread on stdin
+   * @revisit When ACP peers acknowledge stdin EOF before exiting or protocol adds explicit close handshake
+   */
   if (process.platform === 'win32' || drainStdin) {
     // Give the peer a bounded chance to read protocol responses before termination.
     try {

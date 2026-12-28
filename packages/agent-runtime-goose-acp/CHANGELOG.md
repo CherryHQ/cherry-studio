@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-goose-acp
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`e509dd3`](https://github.com/CherryHQ/cherry-studio/commit/e509dd3f588b328880005cf1401599b226c9ba4a)]:
+  - @cherrystudio/agent-runtime-acp@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes

@@ -37,12 +37,30 @@ export function chatRuntimeDir(bundle: ChatBundle, needsVideo: boolean) {
 export function chatDownloadSize(
   bundle: ChatBundle,
   plans: readonly RuntimeInstallPlan[],
-  pending?: ModelBundle['files']
+  pending = localModelStorageService.pendingBundleFiles(bundle)
 ) {
   const weights = localModelStorageService.remainingWeightBytes(bundle, pending)
   if (weights === undefined) return undefined
   const runtime = runtimeArtifactManager.downloadSize(plans)
-  return runtime && { weights, ...runtime }
+  if (!runtime) return undefined
+  const remaining = (key: 'projector' | 'runtime') =>
+    localModelStorageService.remainingWeightBytes(
+      bundle,
+      pending.filter((file) => file.key === key)
+    ) ?? 0
+  const projector = remaining('projector')
+  const engine = remaining('runtime')
+  return {
+    weights,
+    archives: runtime.archives,
+    extracted: runtime.extracted,
+    downloadPlan: {
+      ...runtime.breakdown,
+      runtime: runtime.breakdown.runtime + engine,
+      projector,
+      weights: weights - projector - engine
+    }
+  }
 }
 
 const logger = loggerService.withContext('modelResources')

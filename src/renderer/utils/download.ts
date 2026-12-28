@@ -17,8 +17,18 @@ export const download = (url: string, filename?: string) => {
     let resolvedFilename = filename
     if (!resolvedFilename) {
       if (url.startsWith('file://')) {
-        const pathname = new URL(url).pathname
-        resolvedFilename = decodeURIComponent(pathname.substring(pathname.lastIndexOf('/') + 1))
+        let rawFilename: string
+        try {
+          const pathname = new URL(url).pathname
+          rawFilename = pathname.substring(pathname.lastIndexOf('/') + 1)
+        } catch {
+          rawFilename = url.substring(url.lastIndexOf('/') + 1).split('?')[0]
+        }
+        try {
+          resolvedFilename = decodeURIComponent(rawFilename)
+        } catch {
+          resolvedFilename = rawFilename
+        }
       } else if (url.startsWith('blob:')) {
         resolvedFilename = `${Date.now()}_diagram.svg`
       } else if (url.startsWith('data:')) {

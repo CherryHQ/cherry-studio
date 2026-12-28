@@ -84,15 +84,6 @@ function isRichTextValue(value: unknown): value is RichTextCellValue {
   return typeof value === 'object' && value !== null && Array.isArray((value as RichTextCellValue).richText)
 }
 
-interface HyperlinkCellValue {
-  text: unknown
-  hyperlink: string
-}
-
-function isHyperlinkValue(value: unknown): value is HyperlinkCellValue {
-  return typeof value === 'object' && value !== null && 'hyperlink' in value && 'text' in value
-}
-
 interface FormulaCellValue {
   formula?: string
   sharedFormula?: string
@@ -108,6 +99,10 @@ interface ErrorCellValue {
 
 function isErrorValue(value: unknown): value is ErrorCellValue {
   return typeof value === 'object' && value !== null && 'error' in value && !('formula' in value)
+}
+
+function isInvalidDate(value: unknown): boolean {
+  return value instanceof Date && Number.isNaN(value.getTime())
 }
 
 /**
@@ -653,10 +648,20 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
     worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       if (row.cellCount > MAX_COLS) warnings.add('sheet-truncated')
       forEachExistingCell(row, (cell, colNumber) => {
+        const hyperlink = cell.hyperlink
+        if (hyperlink) {
+          // ExcelJS moves a linked cell's value or cached formula result into model.text when loading the worksheet.
+          const model = cell.model
+          if (model.formula || model.sharedFormula) {
+            cell.model = { ...model, type: ExcelJS.ValueType.Formula, result: model.text }
+          } else {
+            cell.value = model.text ?? null
+          }
+        }
         const value = cell.value
         const style = buildCellStyle(cell, theme, warnings)
 
-        if ((value === null || value === undefined) && !style) {
+        if ((value === null || value === undefined) && !style && !hyperlink) {
           return
         }
 
@@ -671,6 +676,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         const styleId = styleTable.intern(style)
         const key = `${rowNumber}:${colNumber}`
         const cellModel: CellRenderModel = { text: '', styleId }
+        if (hyperlink) cellModel.hyperlink = hyperlink
 
         if (value === null || value === undefined) {
           cellModel.text = ''
@@ -679,8 +685,8 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (isFormulaValue(value)) {
-          // ExcelJS omits zero and false from the cell.value copy but preserves them in cell.result.
-          const result = cell.result
+          // ExcelJS omits zero/false from cell.value (kept in cell.result) and turns date-formatted non-numeric caches into Invalid Date.
+          const result = isInvalidDate(cell.result) ? undefined : cell.result
           // ExcelJS value.formula exists only on regular formulas and shared-formula masters. Shared-formula
           // dependents only have sharedFormula (the master address). cell.formula returns the formula shifted to
           // the current position.
@@ -734,15 +740,6 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
           return
         }
 
-        if (isHyperlinkValue(value)) {
-          cellModel.hyperlink = value.hyperlink
-          const text = typeof value.text === 'string' ? value.text : String(value.text)
-          cellModel.raw = text
-          cellModel.text = text
-          cells[key] = cellModel
-          return
-        }
-
         if (isRichTextValue(value)) {
           const text = value.richText.map((seg) => seg.text).join('')
           cellModel.raw = text
@@ -753,6 +750,11 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (value instanceof Date) {
+          if (isInvalidDate(value)) {
+            cellModel.text = ''
+            cells[key] = cellModel
+            return
+          }
           cellModel.raw = value.toISOString()
           cellModel.text = formatCellValue(value, cell.numFmt, date1904)
           cells[key] = cellModel

@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-opencode-acp
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [[`e509dd3`](https://github.com/CherryHQ/cherry-studio/commit/e509dd3f588b328880005cf1401599b226c9ba4a)]:
+  - @cherrystudio/agent-runtime-acp@0.3.1
+
 ## 0.2.1
 
 ### Patch Changes
