@@ -12,14 +12,22 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { Release } from './contracts'
 import {
   catalogUrl,
+  isCatalogExpired,
+  readCatalogCheckpoint,
   maxCatalogBytes,
   type ReleaseRequest,
+  type ReleaseUse,
+  releaseAvailable,
   selectRelease,
   verifyCatalog,
   verifyOfficialRelease
 } from './trust'
 
 export type OfficialHost = Omit<ReleaseRequest, 'pluginId' | 'version'>
+function compatible(host: OfficialHost, release: Release) {
+  return semver.satisfies(host.sdk, release.engines.sdk) && semver.satisfies(host.cherry, release.engines.cherry)
+}
+
 export interface OfficialPayload {
   bytes: Uint8Array
 }
@@ -46,6 +54,7 @@ async function readCheckpoint() {
 }
 
 async function download(
+  request: typeof fetch,
   url: string,
   limit: number,
   signal: AbortSignal,
@@ -54,7 +63,7 @@ async function download(
   let retried = false
   for (;;) {
     signal.throwIfAborted()
-    const response = await fetch(url, {
+    const response = await request(url, {
       redirect: 'manual',
       credentials: 'omit',
       signal,
@@ -100,28 +109,43 @@ export interface VerifiedPackage extends OfficialPayload {
 export class OfficialPluginClient {
   private readonly policy = new Mutex()
   private readonly transfer = new Mutex()
-  private readonly stop = new AbortController()
-  private refreshing?: Promise<Release[]>
+  private session: { stop: AbortController; refreshing?: Promise<Release[]> } = { stop: new AbortController() }
   constructor(
     private readonly key: KeyObject,
-    private readonly host: OfficialHost
+    private readonly host: OfficialHost,
+    private readonly request: typeof fetch = fetch
   ) {}
 
+  get signal() {
+    return this.session.stop.signal
+  }
+
   close() {
-    this.stop.abort()
+    this.session.stop.abort()
+  }
+
+  reopen() {
+    if (this.signal.aborted) this.session = { stop: new AbortController() }
+  }
+
+  async needsCatalogRefresh() {
+    const cached = await readCheckpoint()
+    return !cached || isCatalogExpired(await readCatalogCheckpoint(cached.raw, this.key))
   }
 
   refresh() {
-    this.refreshing ??= this.refreshOnce().finally(() => {
-      this.refreshing = undefined
+    const session = this.session
+    session.refreshing ??= this.refreshOnce().finally(() => {
+      session.refreshing = undefined
     })
-    return this.refreshing
+    return session.refreshing
   }
 
   private async refreshOnce() {
-    const previous = await readCheckpoint()
-    const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(30000)])
-    const result = await download(catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(30000)])
+    // A previous session may still be finishing an atomic checkpoint write.
+    const previous = await this.policy.runExclusive(readCheckpoint)
+    const result = await download(this.request, catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
     return this.policy.runExclusive(async () => {
       const raw = result?.raw ?? previous?.raw
       if (!raw) throw new Error('Missing catalog')
@@ -132,13 +156,15 @@ export class OfficialPluginClient {
         await mkdir(application.getPath('feature.plugins.packages'), { recursive: true })
         await atomicWriteFile(checkpoint(), JSON.stringify(data), { mode: 0o600 })
       }
-      return catalog.releases
+      return catalog.releases.filter(
+        (release) => releaseAvailable(catalog, release, this.host) && compatible(this.host, release)
+      )
     })
   }
 
   async download(pluginId: string, version: string, options: DownloadOptions = {}) {
     const signal = AbortSignal.any([
-      this.stop.signal,
+      this.signal,
       AbortSignal.timeout(90000),
       ...(options.signal ? [options.signal] : [])
     ])
@@ -153,12 +179,10 @@ export class OfficialPluginClient {
       if (!cached) throw new Error('Refresh the official catalog first')
       const request = { ...this.host, pluginId, version }
       const release = selectRelease(await verifyCatalog(cached.raw, this.key), request)
-      if (
-        !semver.satisfies(request.sdk, release.engines.sdk) ||
-        !semver.satisfies(request.cherry, release.engines.cherry)
-      )
-        throw new Error('Incompatible release')
-      const pkg = await download(release.assetUrl, release.tarballLength, signal, { progress: options.progress })
+      if (!compatible(request, release)) throw new Error('Incompatible release')
+      const pkg = await download(this.request, release.assetUrl, release.tarballLength, signal, {
+        progress: options.progress
+      })
       if (!pkg) throw new Error('Missing npm package')
       return this.withVerified(pluginId, version, { bytes: pkg.raw }, (verified) => {
         signal.throwIfAborted()
@@ -173,14 +197,16 @@ export class OfficialPluginClient {
     pluginId: string,
     version: string,
     payload: OfficialPayload,
-    commit: (verified: VerifiedPackage) => T
+    commit: (verified: VerifiedPackage) => T,
+    use: ReleaseUse = 'admission'
   ) {
+    const signal = this.signal
     return this.policy.runExclusive(async () => {
       const cached = await readCheckpoint()
       if (!cached) throw new Error('Missing catalog')
       const request = { ...this.host, pluginId, version }
-      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request })
-      this.stop.signal.throwIfAborted()
+      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request }, use)
+      signal.throwIfAborted()
       return commit({ ...payload, archive, release: archive.release })
     })
   }

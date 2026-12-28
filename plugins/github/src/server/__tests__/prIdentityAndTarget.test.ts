@@ -46,7 +46,7 @@ function createFakeVcs(opts?: {
   const branch = opts?.branch ?? 'feat/test'
 
   return {
-    id: 'builtin.vcs',
+    id: 'cherry.git',
     detectRepository: vi.fn(async () => ({
       root: '/repo',
       commonDir: '/repo/.git',
@@ -343,6 +343,48 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
     }
     expect(await lookup([origin, upstream])).toMatchObject({ owner: 'org', pr: { number: 42 } })
     expect((await lookup([origin])).pr).toBeNull()
+    expect(calls.filter((c) => c.args[0] === 'pr').map((c) => getArgValue(c.args, '-R'))).toEqual([
+      'github.com/org/project'
+    ])
+  })
+
+  it('keeps a named fetch-source remote when normalization merges it with another remote identity', async () => {
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n', stderr: '' }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 42,
+            title: 'Review',
+            state: 'OPEN',
+            url: 'https://github.com/org/project/pull/42',
+            headRefName: 'feature',
+            baseRefName: 'main'
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: '', stderr: '' }
+    })
+    const vcs = createFakeVcs({
+      branch: 'pr/42-review',
+      isLinkedWorktree: true,
+      fetchSource: { remote: 'upstream', ref: 'refs/pull/42/head' },
+      remotes: [
+        { name: 'origin', url: 'https://github.com/org/project.git/' },
+        { name: 'upstream', url: 'git@github.com:org/project.git' }
+      ]
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs })
+
+    expect(await adapter.getWorkspaceStatus('/repo', { force: true })).toMatchObject({
+      isGitHubRepo: true,
+      host: 'github.com',
+      owner: 'org',
+      repo: 'project',
+      pr: { number: 42, title: 'Review' }
+    })
     expect(calls.filter((c) => c.args[0] === 'pr').map((c) => getArgValue(c.args, '-R'))).toEqual([
       'github.com/org/project'
     ])

@@ -36,7 +36,6 @@ function remarkReleaseNoteCategories() {
 const remarkPlugins = [remarkReleaseNoteCategories]
 
 function ReleaseNoteInlineCode({ children, node, ...props }: ComponentPropsWithoutRef<'code'> & { node?: unknown }) {
-  void node
   const value = typeof children === 'string' ? children : ''
 
   if (value.startsWith(RELEASE_NOTE_CATEGORY_PREFIX)) {

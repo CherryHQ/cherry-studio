@@ -1,9 +1,11 @@
+import { projectAcpFilePatch } from '@cherrystudio/agent-runtime-acp/tools'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { openClawCli } from './cli'
 
 const openClawAcpAdapter: AcpHarnessAdapter = {
   // Only load restores the bridge's UUID mappings in a fresh process.
+  projectToolCall: projectAcpFilePatch,
   preferredRestore: 'load',
   bind: () => ({ promptMeta: { prefixCwd: false } })
 }

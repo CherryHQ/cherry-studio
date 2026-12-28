@@ -10,6 +10,7 @@ import type * as labelModule from '@renderer/i18n/label'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -86,15 +87,21 @@ vi.mock('react-i18next', () => ({
   }: {
     i18nKey: string
     values?: Record<string, string>
-    components?: Record<string, React.ReactElement>
-  }) => (
-    <>
-      {i18nKey}
-      {components?.provider &&
-        // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Trans tag interpolation
-        React.cloneElement(components.provider, undefined, values?.provider)}
-    </>
-  ),
+    components?: Record<string, React.ReactElement<{ children?: React.ReactNode }>>
+  }) => {
+    const provider = components?.provider
+    // Mirrors react-i18next: a component that carries its own children keeps them, otherwise the
+    // <provider> content is the interpolated value. Markup parsing is covered by the real-<Trans> suite.
+    const label = provider?.props.children ?? values?.provider
+    return (
+      <>
+        {i18nKey}
+        {provider &&
+          // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Trans tag interpolation
+          React.cloneElement(provider, undefined, label)}
+      </>
+    )
+  },
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => {
       let translation = mocks.translations.get(key) ?? key
@@ -352,6 +359,34 @@ required service tier.`
     expect(screen.getByText(catalog['error.output_token_limit_reached'])).toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.stream'])).not.toBeInTheDocument()
     expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['current', enUS, { streamStage: 'response-stream', reason: 'no-final-answer' }],
+    ['saved', zhCN, {}]
+  ])('explains %s durable stop that left a tool call open instead of an unknown error', (_, catalog, metadata) => {
+    mocks.actions = { diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add('error.stream_ended_before_tool_completed')
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: 'Durable response ended: stop',
+          stack: null,
+          ...metadata
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(catalog['error.stream_ended_before_tool_completed'])).toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText('Durable response ended: stop')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
   })
 
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
@@ -2757,4 +2792,204 @@ required service tier.`
       expect(screen.queryByText('error.diagnosis.provider_unavailable')).not.toBeInTheDocument()
     }
   )
+
+  it.each<{ label: string; error: SerializedError }>([
+    {
+      label: 'fresh tagged error',
+      error: {
+        name: 'Error',
+        message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+        stack: null,
+        i18nKey: 'compaction_content_filtered'
+      }
+    },
+    {
+      label: 'historical persisted error',
+      error: {
+        name: 'Error',
+        message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+        stack: null
+      }
+    }
+  ])('renders the compaction content filter diagnosis and recovery actions ($label)', ({ error }) => {
+    const renderCompactionRecoveryActions = vi.fn(() => <div data-testid="recovery-actions">Recovery</div>)
+    mocks.actions = { renderCompactionRecoveryActions }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+
+    render(<ErrorBlock partId="compaction-part" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.compaction_content_filtered'])).toBeInTheDocument()
+    // The notice titles the category; the raw compaction failure stays in Details.
+    expect(screen.queryByText(error.message!)).not.toBeInTheDocument()
+    expect(renderCompactionRecoveryActions).toHaveBeenCalledExactlyOnceWith(message)
+    expect(screen.getByTestId('recovery-actions')).toBeInTheDocument()
+  })
+
+  it('does not render compaction recovery actions for ordinary content_filter errors', () => {
+    const renderCompactionRecoveryActions = vi.fn(() => <div data-testid="recovery-actions">Recovery</div>)
+    mocks.actions = { renderCompactionRecoveryActions }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+
+    render(
+      <ErrorBlock
+        partId="content-part"
+        error={{ name: 'Error', message: 'Provider finish_reason: content_filter', stack: null }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.notice.content.title'])).toBeInTheDocument()
+    expect(renderCompactionRecoveryActions).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('recovery-actions')).not.toBeInTheDocument()
+  })
+
+  it.each<{ label: string; error: SerializedError }>([
+    {
+      label: 'serialized with providerErrorCategory',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message:
+          'CherryIN / google/gemini-3.6-flash declined this request due to its safety policy. Modify your prompt, switch to another model, or start a new session to continue.',
+        stack: null,
+        finishReason: 'refusal',
+        providerErrorCategory: 'content'
+      }
+    },
+    {
+      label: 'serialized with finishReason only',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message:
+          'CherryIN / google/gemini-3.6-flash declined this request due to its safety policy. Modify your prompt, switch to another model, or start a new session to continue.',
+        stack: null,
+        finishReason: 'refusal'
+      }
+    }
+  ])(
+    'renders a non-Anthropic Claude refusal as content without AUP link, settings link, or AI diagnosis ($label)',
+    ({ error }) => {
+      mocks.translations = new Map(Object.entries(enUS))
+      mocks.i18nKeys = new Set(mocks.translations.keys())
+      const navigateErrorTarget = vi.fn()
+      const diagnoseMessageError = vi.fn()
+      mocks.actions = { navigateErrorTarget, diagnoseMessageError }
+
+      render(<ErrorBlock partId="refusal-part" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getByText(enUS['error.notice.content.title'])).toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.notice.auth.title'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.notice.permission.title'])).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+      // The provider's own sentence is the raw cause, kept in Details rather than the notice.
+      expect(screen.queryByText(/CherryIN \/ google\/gemini-3\.6-flash/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/anthropic\.com\/legal\/aup/i)).not.toBeInTheDocument()
+    }
+  )
+})
+
+describe('ErrorBlock diagnoses carried over from main', () => {
+  beforeEach(() => {
+    mocks.actions = {}
+    mocks.actualProviderLabels = false
+    mocks.i18nKeys.clear()
+    mocks.language = 'en'
+    mocks.translations.clear()
+    MockUsePreferenceUtils.resetMocks()
+    vi.clearAllMocks()
+  })
+
+  it.each([undefined, 524, 404])('shows the upstream error diagnosis with status %s', (statusCode) => {
+    const reason = 'Upstream model provider is temporarily unavailable. Please try again in a moment.'
+    const failure =
+      statusCode === undefined
+        ? new Error(reason)
+        : new APICallError({
+            message: reason,
+            url: 'https://relay.example/v1/chat/completions',
+            requestBodyValues: {},
+            statusCode,
+            responseBody: JSON.stringify({ error: { message: reason, type: 'server_error', code: 'internal_error' } })
+          })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(
+      screen.getByText(statusCode === 404 ? 'error.notice.model.title' : 'error.notice.server.title')
+    ).toBeInTheDocument()
+  })
+
+  it.each(['en-US', 'zh-CN'] as const)(
+    'shows malformed codemode arguments without model-switch advice (%s)',
+    (language) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      const detail = 'Invalid input for tool codemode: JSON parsing failed: Text: {"code":"console.log(123'
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys = new Set(mocks.translations.keys())
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{ name: 'Error', message: detail, stack: null, streamStage: 'response-stream' }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'])).toBeInTheDocument()
+      expect(screen.queryByText(/console\.log/)).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.notice.parse.info'])).not.toBeInTheDocument()
+    }
+  )
+
+  it('labels the incomplete-stream link with the custom provider name from settings', async () => {
+    const navigateToRoute = vi.fn()
+    mocks.actions = { navigateToRoute, navigateErrorTarget: vi.fn() }
+    mocks.i18nKeys.add('error.missing_finish_reason')
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          name: 'MissingFinishReasonError',
+          message: 'Incomplete',
+          stack: null,
+          i18nKey: 'missing_finish_reason',
+          providerId: CUSTOM_PROVIDER.id
+        }}
+        message={message}
+      />
+    )
+
+    const link = screen.getByRole('button', { name: CUSTOM_PROVIDER.name })
+    expect(link).toBeVisible()
+    expect(screen.queryByText(CUSTOM_PROVIDER.id)).not.toBeInTheDocument()
+    await userEvent.setup().click(link)
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/settings/provider', query: { id: CUSTOM_PROVIDER.id } })
+  })
+
+  it.each([
+    ['Error code: 429 - Provider rejected request.', undefined, 'error.notice.rate_limit.title'],
+    ['Error code: 503 - Provider rejected request.', undefined, 'error.notice.server.title'],
+    ['Error code: 503 - Provider rejected request.', 429, 'error.notice.rate_limit.title'],
+    ['Provider rejected request. Upstream replied HTTP 503.', undefined, 'error.diagnosis.unknown']
+  ] as const)('shows the correct stream diagnosis for %s (structured status %s)', (detail, statusCode, key) => {
+    mocks.translations.set(key, enUS[key])
+    const error = {
+      name: 'StreamError',
+      message: detail,
+      stack: null,
+      streamStage: 'response-stream',
+      ...(statusCode !== undefined ? { statusCode } : {})
+    }
+    const persistedError = { ...error, executionFailure: toExecutionFailure(error, 'openai::gpt-test') }
+
+    render(<ErrorBlock partId="part-1" error={persistedError} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS[key])).toBeVisible()
+  })
 })

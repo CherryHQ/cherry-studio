@@ -17,6 +17,7 @@ import { useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@data/hooks/us
 import { loggerService } from '@logger'
 import { FilePreview } from '@renderer/components/FilePreview'
 import { workspaceContentHeaderClassName } from '@renderer/components/workspaceLayoutStyles'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { ipcApi } from '@renderer/ipc'
 import { requestBatchedFileMutation } from '@renderer/services/fileBatchMutation'
@@ -272,6 +273,7 @@ interface FilesPageProps {
 function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
   const { t } = useTranslation()
   const previewErrorMessage = t('files.preview.error')
+  const sidebarAvailable = useSidebarAvailable()
   const { isPinned: isSidebarShortcutPinned, setPinned: setSidebarShortcutPinned } = useSidebarShortcuts()
   const [embeddedPreview, setEmbeddedPreview] = useState<EmbeddedFilePreview | null>(null)
   const openRequestTokenRef = useRef(0)
@@ -1132,15 +1134,16 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                             {t('agent.preview_pane.copy_path')}
                           </DropdownMenuItem>
                         )}
-                        {(!previewMenuFile.isMissing || previewMenuActions.isSidebarPinned(previewMenuFile.id)) && (
-                          <DropdownMenuItem onSelect={() => previewMenuActions.onToggleSidebar(previewMenuFile)}>
-                            {t(
-                              previewMenuActions.isSidebarPinned(previewMenuFile.id)
-                                ? 'launchpad.unpin_from_sidebar'
-                                : 'launchpad.pin_to_sidebar'
-                            )}
-                          </DropdownMenuItem>
-                        )}
+                        {sidebarAvailable &&
+                          (!previewMenuFile.isMissing || previewMenuActions.isSidebarPinned(previewMenuFile.id)) && (
+                            <DropdownMenuItem onSelect={() => previewMenuActions.onToggleSidebar(previewMenuFile)}>
+                              {t(
+                                previewMenuActions.isSidebarPinned(previewMenuFile.id)
+                                  ? 'launchpad.unpin_from_sidebar'
+                                  : 'launchpad.pin_to_sidebar'
+                              )}
+                            </DropdownMenuItem>
+                          )}
                         {isPreviewActionable && (
                           <DropdownMenuItem
                             disabled={deleteRequestPending}

@@ -542,7 +542,7 @@ export function StyledDiffView<TAnnotation = unknown>({
               className={cn('overflow-hidden rounded-md border border-border-subtle', index > 0 && 'mt-2.5')}>
               <div
                 data-testid="styled-diff-hunk-header"
-                className="border-b border-border-subtle bg-background-subtle/70 px-2.5 py-1 font-mono text-[11px] text-muted-foreground select-none">
+                className="border-b border-border-subtle bg-background-subtle/70 px-2.5 py-1 font-code text-[11px] text-muted-foreground select-none">
                 {t('agent.diff.hunk_section_label', { index: index + 1, total: diffItems.length })}
               </div>
               {item}

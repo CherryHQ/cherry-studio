@@ -46,7 +46,7 @@ function WorkflowHeader({ input, output }: ToolRendererProps<typeof AgentToolsTy
 
 function WorkflowBody({ input, output }: ToolRendererProps<typeof AgentToolsType.Workflow>) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const [copied, setCopied] = useTemporaryValue(false)
   const isStreaming = useIsStreaming()
   const result = output && typeof output !== 'string' ? output : undefined

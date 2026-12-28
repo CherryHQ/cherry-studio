@@ -5,6 +5,7 @@ import FileWarning from 'lucide-react/dist/esm/icons/file-warning'
 import ImageDown from 'lucide-react/dist/esm/icons/image-down'
 import LoaderCircle from 'lucide-react/dist/esm/icons/loader-circle'
 import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw'
+import Scan from 'lucide-react/dist/esm/icons/scan'
 import ZoomIn from 'lucide-react/dist/esm/icons/zoom-in'
 import ZoomOut from 'lucide-react/dist/esm/icons/zoom-out'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -99,6 +100,7 @@ export default function MermaidFilePreview({ filePath, metadataRequest, refreshK
         preview.zoom(1, true)
       }
     },
+    { label: t('preview.dialog'), icon: Scan, run: (preview) => preview.dialog() },
     { label: t('preview.copy.image'), icon: Copy, run: (preview) => preview.copy() },
     { label: t('code_block.download.svg'), icon: FileDown, run: (preview) => preview.download('svg') },
     { label: t('code_block.download.png'), icon: ImageDown, run: (preview) => preview.download('png') }
