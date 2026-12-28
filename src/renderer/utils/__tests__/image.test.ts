@@ -199,7 +199,7 @@ describe('utils/image', () => {
     it('keeps the decode failure as the cause of a typed processing error', async () => {
       const decodeError = new Error('cannot decode')
       vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(decodeError))
-      const file = new File(['x'], 'logo.svg', { type: 'image/svg+xml' })
+      const file = new File(['x'], 'logo.png', { type: 'image/png' })
 
       const rejection = await prepareEntityImageBytes(file).catch((error: unknown) => error)
 
