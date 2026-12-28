@@ -68,12 +68,12 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   const answerHeader = answerMessage.locator('.message-header, .message-continuation').first()
   const tooltip = page.getByRole('tooltip')
   const messageList = uiLocator(page, 'chat.message-list').filter({ visible: true }).first()
-  // The tab bar across the top of the window is a drag region: pointer events there never reach the page,
-  // so a hover tooltip would not learn that the pointer left. Park the pointer inside the message area.
+  // A hover tooltip only closes once a pointer move lands outside the grace area around the capsule,
+  // so walk the pointer into the message area in steps instead of teleporting it in one jump.
   const leaveCapsule = async () => {
     const box = await messageList.boundingBox()
     if (!box) throw new Error('chat.message-list is not visible, cannot move the pointer off the capsule')
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 24)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 24, { steps: 10 })
   }
 
   const groupHeader = topicList.getByRole('button', { name: assistantName, exact: true })
