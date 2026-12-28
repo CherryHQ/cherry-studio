@@ -103,21 +103,61 @@ describe('topic context menu actions', () => {
       })
     )
 
-    expect(actions.map((action) => action.id)).toContain('topic.save-notes')
+    const exportAction = actions.find((action) => action.id === 'topic.export')
+    expect(exportAction?.children.map((action) => [action.id, action.group])).toContainEqual([
+      'topic.save-notes',
+      'internal'
+    ])
+    expect(exportAction?.children.map((action) => [action.id, action.group])).toContainEqual([
+      'topic.save-knowledge',
+      'internal'
+    ])
+    expect(exportAction?.children.map((action) => action.id)).not.toContain('topic.export.image')
 
     const copyAction = actions.find((action) => action.id === 'topic.copy')
     expect(copyAction?.children.map((action) => action.id)).toEqual(['topic.copy.markdown'])
-
-    const exportAction = actions.find((action) => action.id === 'topic.export')
-    expect(exportAction?.children.map((action) => action.id)).not.toContain('topic.export.image')
   })
 
   it('keeps ordinary pinning independent from sidebar shortcuts', () => {
     const state = createTopicActionFixture({ canToggleSidebar: true, sidebarPinned: true })
     const actions = resolveTopicMenuActions(state)
-    expect(actions.find((item) => item.id === 'topic.pin')?.label).toBe('chat.topics.pin')
-    expect(actions.find((item) => item.id === 'topic.toggle-sidebar')?.label).toBe('launchpad.unpin_from_sidebar')
+    const pinMenu = actions.find((item) => item.id === 'topic.pin-menu')
+    expect(pinMenu?.children.find((item) => item.id === 'topic.pin')?.label).toBe('chat.topics.pin')
+    expect(pinMenu?.children.find((item) => item.id === 'topic.toggle-sidebar')?.label).toBe(
+      'launchpad.unpin_from_sidebar'
+    )
     expect(resolveTopicCommand(state, 'topic.toggle-sidebar')?.command).toBe('topic.toggle-sidebar')
+  })
+
+  it('groups topic actions cleanly and places clear-messages in the danger section', () => {
+    const actions = resolveTopicMenuActions(
+      createTopicActionFixture({
+        canToggleSidebar: true,
+        canMoveToCustomGroup: true,
+        customGroupTargets: [{ id: 'g-1', name: 'Group 1' }],
+        canOpenInNewTab: true,
+        canOpenInNewWindow: true
+      })
+    )
+    expect(actions.map((item) => [item.id, item.group])).toEqual([
+      ['topic.rename-menu', 'edit'],
+      ['topic.pin-menu', 'organize'],
+      ['topic.move-to-group', 'organize'],
+      ['topic.open', 'share'],
+      ['topic.export', 'share'],
+      ['topic.copy', 'share'],
+      ['topic.clear-messages', 'danger'],
+      ['topic.delete', 'danger']
+    ])
+
+    const singleOpen = resolveTopicMenuActions(
+      createTopicActionFixture({
+        canOpenInNewTab: false,
+        canOpenInNewWindow: true
+      })
+    )
+    expect(singleOpen.find((item) => item.id === 'topic.open-in-new-window')?.group).toBe('share')
+    expect(singleOpen.some((item) => item.id === 'topic.open')).toBe(false)
   })
   it('uses the captured destination and rejects stale and current assistants', async () => {
     const dispatch = vi.fn()
@@ -152,10 +192,9 @@ describe('topic context menu actions', () => {
 it('hides sidebar shortcuts when the sidebar is unavailable without hiding local pin actions', () => {
   const context = createTopicActionFixture({ canToggleSidebar: false })
   const actions = resolveTopicMenuActions(context)
-  expect(actions.some((action) => action.id === 'topic.toggle-sidebar')).toBe(false)
+  expect(actions.some((action) => action.id === 'topic.pin')).toBe(true)
+  expect(actions.some((action) => action.id === 'topic.pin-menu')).toBe(false)
   const availableActions = resolveTopicMenuActions({ ...context, canToggleSidebar: true })
-  expect(availableActions.some((action) => action.id === 'topic.toggle-sidebar')).toBe(true)
-  expect(actions.map((action) => action.id)).toEqual(
-    availableActions.filter((action) => action.id !== 'topic.toggle-sidebar').map((action) => action.id)
-  )
+  const pinMenu = availableActions.find((action) => action.id === 'topic.pin-menu')
+  expect(pinMenu?.children.map((action) => action.id)).toEqual(['topic.pin', 'topic.toggle-sidebar'])
 })

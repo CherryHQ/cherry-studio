@@ -15,7 +15,7 @@ const { MockAgent, getConstructedOptions } = vi.hoisted(() => {
 
 vi.mock('undici', () => ({ Agent: MockAgent }))
 
-import { createDashScopeTransport } from '../dashscope/dashscopeTransport'
+import { createDashScopeTransport, DashScopeApiError } from '../dashscope/dashscopeTransport'
 import { DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, type ImageGenerationSubmitInput } from '../imageGenerationModel'
 
 /**
@@ -46,6 +46,11 @@ const neverSettles: typeof fetch = (_input, init) =>
       reject(error)
     })
   })
+
+const endsWithLoneHighSurrogate = (value: string) => {
+  const last = value.charCodeAt(value.length - 1)
+  return last >= 0xd800 && last <= 0xdbff
+}
 
 describe('DashScope submit timeout', () => {
   beforeEach(() => {
@@ -129,5 +134,38 @@ describe('DashScope submit timeout', () => {
     expect(globalFetchSpy).not.toHaveBeenCalled()
     expect(injectedFetch).toHaveBeenCalledOnce()
     expect((injectedFetch.mock.calls[0][1] as RequestInit & { dispatcher?: unknown }).dispatcher).toBeUndefined()
+  })
+})
+
+describe('DashScope error body truncation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps a surrogate pair intact when truncating a long non-JSON error body', async () => {
+    const transport = createDashScopeTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + '😀' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 503 }))
+
+    const error = await transport
+      .submit({ ...baseInput, modelId: 'qwen-image', prompt: 'a fox', modelDescriptor: descriptor })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(DashScopeApiError)
+    expect((error as Error).message).toBe(`DashScope API error: 503 - ${'a'.repeat(499)}`)
+    expect(endsWithLoneHighSurrogate((error as Error).message)).toBe(false)
+  })
+
+  it('still truncates a non-JSON error body to 500 code units when no surrogate pair is split', async () => {
+    const transport = createDashScopeTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + 'b' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 503 }))
+
+    const error = await transport
+      .submit({ ...baseInput, modelId: 'qwen-image', prompt: 'a fox', modelDescriptor: descriptor })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(DashScopeApiError)
+    expect((error as Error).message).toBe(`DashScope API error: 503 - ${'a'.repeat(499)}b`)
   })
 })

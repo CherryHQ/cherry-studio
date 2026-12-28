@@ -4,6 +4,7 @@ import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
 import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
@@ -141,34 +142,24 @@ it('restores the failed GitHub task repository after switching sources while rep
   const user = userEvent.setup()
   const registry = new UiPluginRegistry()
   const nameWithOwner = 'octocat/project'
-  const reposRoot = '/tmp/repos'
   const repoList = {
-    viewerLogin: 'octocat',
-    host: 'github.com',
-    reposRoot,
-    items: [
-      {
-        owner: 'octocat',
-        repo: 'project',
-        nameWithOwner,
-        description: null,
-        isPrivate: false,
-        isArchived: false,
-        defaultBranch: null,
-        pushedAt: null,
-        url: `https://github.com/${nameWithOwner}`,
-        localPath: `${reposRoot}/${nameWithOwner}`,
-        isCloned: false
-      }
-    ]
+    items: [{ token: 'selected', label: nameWithOwner, name: 'project', path: '/tmp/repos/' + nameWithOwner }]
   }
   const pendingRepoList = Promise.withResolvers<typeof repoList>()
   const listRepos = vi.fn(() => pendingRepoList.promise)
   vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-    if (route === 'plugin.list') return [{ id: 'builtin.github', installState: 'installed-enabled' }]
-    if (route === 'plugin.rpc.call') return { ok: true, data: await listRepos() }
-    if (route === 'plugin.rpc.cancel') return { cancelled: true }
-    if (route === 'plugin.host.call') return { ok: true, data: [] }
+    if (route === 'plugin.list')
+      return [{ id: 'cherry.github', installState: 'installed-enabled', runtimeState: 'active', generation: 1 }]
+    if (route === 'plugin.ui_manifest')
+      return {
+        kind: 'surfaces',
+        pluginId: 'cherry.github',
+        generation: 1,
+        declaration: {
+          workspace: { id: 'github-repo', labelKey: 'GitHub', search: 'Find', empty: 'None', more: 'More' }
+        }
+      }
+    if (route === 'plugin.workspace.list') return listRepos()
     if (route === 'ai.agent.workspace.get_create_defaults') {
       return { defaultProjectsDir: '/tmp/projects', gitAvailable: true }
     }
@@ -176,7 +167,8 @@ it('restores the failed GitHub task repository after switching sources while rep
   })
 
   const view = render(<CherryPluginUiHostProvider registry={registry}>{null}</CherryPluginUiHostProvider>)
-  await waitFor(() => expect(i18n.hasResourceBundle('en-US', 'plugin:builtin.github')).toBe(true))
+  await waitFor(() => expect(i18n.hasResourceBundle('en-US', 'plugin:cherry.github')).toBe(true))
+  const source = registry.getExtensions(agentWorkspaceSourceSlot)[0]
   view.rerender(
     <CherryPluginUiHostProvider registry={registry}>
       <WorkspaceCreateDialog
@@ -185,8 +177,8 @@ it('restores the failed GitHub task repository after switching sources while rep
         onCreated={vi.fn()}
         registry={registry}
         initialDraft={{
-          sourceKey: 'builtin.github:github-repo',
-          sourceFormState: { nameWithOwner },
+          sourceKey: source.pluginId + ':' + source.contribution.id,
+          sourceFormState: 'selected',
           name: 'project',
           isNameManuallyEdited: false,
           icon: null,
@@ -208,7 +200,7 @@ it('restores the failed GitHub task repository after switching sources while rep
   await waitFor(() => expect(screen.getByText(nameWithOwner)).not.toBeVisible())
   expect(create).toBeDisabled()
   await user.click(screen.getByRole('tab', githubTab))
-  expect(await screen.findByRole('option', { name: nameWithOwner })).toHaveAttribute('aria-selected', 'true')
+  expect(await screen.findByRole('button', { name: nameWithOwner })).toHaveAttribute('aria-pressed', 'true')
   await waitFor(() => expect(create).toBeEnabled())
   const panel = () => within(screen.getByRole('tabpanel', githubTab))
   await user.type(panel().getByRole('textbox'), 'octo')
@@ -216,6 +208,6 @@ it('restores the failed GitHub task repository after switching sources while rep
   expect(create).toBeDisabled()
   await user.click(screen.getByRole('tab', githubTab))
   expect(panel().getByRole('textbox')).toHaveValue('octo')
-  expect(panel().getByRole('option', { name: nameWithOwner })).toHaveAttribute('aria-selected', 'true')
+  expect(panel().getByRole('button', { name: nameWithOwner })).toHaveAttribute('aria-pressed', 'true')
   expect(listRepos).toHaveBeenCalledTimes(1)
 })

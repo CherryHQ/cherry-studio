@@ -89,6 +89,22 @@ export interface HeadTailExcerpt {
   totalLines: number
 }
 
+/** Moves a head-slice end boundary back so the slice never ends with a lone high surrogate. */
+export function clampHeadBoundary(text: string, index: number): number {
+  if (index <= 0 || index >= text.length) return index
+  const high = text.charCodeAt(index - 1)
+  const low = text.charCodeAt(index)
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? index - 1 : index
+}
+
+/** Moves a tail-slice start boundary past an incomplete low surrogate so the slice never begins mid-pair. */
+export function clampTailBoundary(text: string, index: number): number {
+  if (index <= 0 || index >= text.length) return index
+  const high = text.charCodeAt(index - 1)
+  const low = text.charCodeAt(index)
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? index + 1 : index
+}
+
 /**
  * Line-snapped head/tail excerpt of oversized content — the single source of
  * the excerpt bytes surrounding a truncation marker. Exported so persist-time
@@ -96,8 +112,11 @@ export interface HeadTailExcerpt {
  * in-flight offload path.
  */
 export function computeHeadTailExcerpt(content: string, headChars: number, tailChars: number): HeadTailExcerpt {
-  const headEnd = headChars > 0 ? snapToLineBoundary(content, headChars, 'head') : 0
-  const tailStart = tailChars > 0 ? snapToLineBoundary(content, content.length - tailChars, 'tail') : content.length
+  const headEnd = headChars > 0 ? clampHeadBoundary(content, snapToLineBoundary(content, headChars, 'head')) : 0
+  const tailStart =
+    tailChars > 0
+      ? clampTailBoundary(content, snapToLineBoundary(content, content.length - tailChars, 'tail'))
+      : content.length
   return {
     head: headEnd > 0 ? content.slice(0, headEnd) : '',
     tail: tailStart < content.length ? content.slice(tailStart) : '',

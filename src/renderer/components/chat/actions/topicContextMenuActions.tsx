@@ -128,45 +128,69 @@ export function clearTopicConfirmation({ t }: TopicActionContext) {
 
 const items: ActionDescriptor<TopicActionContext>[] = [
   {
-    id: 'topic.auto-rename',
-    commandId: 'topic.auto-rename',
-    label: ({ t }) => t('chat.topics.auto_rename'),
-    icon: () => <Sparkles size={14} />,
+    id: 'topic.rename-menu',
+    availability: ({ isRenaming }) => ({ enabled: !isRenaming }),
+    label: ({ t }) => t('common.rename'),
+    icon: () => <Edit3 size={14} />,
+    group: 'edit',
     order: 10,
     surface: 'menu',
-    availability: ({ isRenaming }) => ({ enabled: !isRenaming })
+    collapseSingle: true,
+    children: [
+      {
+        id: 'topic.rename',
+        commandId: 'topic.rename',
+        label: ({ t }) => t('chat.topics.edit.title'),
+        icon: () => <Edit3 size={14} />,
+        order: 10,
+        surface: 'menu',
+        availability: ({ isRenaming }) => ({ enabled: !isRenaming })
+      },
+      {
+        id: 'topic.auto-rename',
+        commandId: 'topic.auto-rename',
+        label: ({ t }) => t('chat.topics.auto_rename'),
+        icon: () => <Sparkles size={14} />,
+        order: 20,
+        surface: 'menu',
+        availability: ({ isRenaming }) => ({ enabled: !isRenaming })
+      }
+    ]
   },
   {
-    id: 'topic.rename',
-    commandId: 'topic.rename',
-    label: ({ t }) => t('chat.topics.edit.title'),
-    icon: () => <Edit3 size={14} />,
-    order: 20,
-    surface: 'menu',
-    availability: ({ isRenaming }) => ({ enabled: !isRenaming })
-  },
-  {
-    id: 'topic.pin',
-    commandId: 'topic.pin',
-    label: ({ t, topic }) => (topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')),
-    icon: ({ topic }) => (topic.pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
+    id: 'topic.pin-menu',
+    label: ({ t }) => t('common.pin'),
+    icon: () => <PinIcon size={14} />,
+    group: 'organize',
     order: 30,
-    surface: 'menu'
-  },
-  {
-    id: 'topic.toggle-sidebar',
-    commandId: 'topic.toggle-sidebar',
-    availability: ({ canToggleSidebar }) => ({ visible: !!canToggleSidebar, enabled: !!canToggleSidebar }),
-    label: ({ sidebarPinned, t }) =>
-      sidebarPinned ? t('launchpad.unpin_from_sidebar') : t('launchpad.pin_to_sidebar'),
-    icon: ({ sidebarPinned }) => <SidebarShortcutIcon pinned={sidebarPinned} size={14} />,
-    order: 32,
-    surface: 'menu'
+    surface: 'menu',
+    collapseSingle: true,
+    children: [
+      {
+        id: 'topic.pin',
+        commandId: 'topic.pin',
+        label: ({ t, topic }) => (topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')),
+        icon: ({ topic }) => (topic.pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
+        order: 10,
+        surface: 'menu'
+      },
+      {
+        id: 'topic.toggle-sidebar',
+        commandId: 'topic.toggle-sidebar',
+        availability: ({ canToggleSidebar }) => ({ visible: !!canToggleSidebar, enabled: !!canToggleSidebar }),
+        label: ({ sidebarPinned, t }) =>
+          sidebarPinned ? t('launchpad.unpin_from_sidebar') : t('launchpad.pin_to_sidebar'),
+        icon: ({ sidebarPinned }) => <SidebarShortcutIcon pinned={sidebarPinned} size={14} />,
+        order: 20,
+        surface: 'menu'
+      }
+    ]
   },
   {
     id: 'topic.move-to-group',
     label: ({ t }) => t('chat.list.custom_groups.move_to'),
     icon: () => <Layers size={14} />,
+    group: 'organize',
     order: 33,
     surface: 'menu',
     availability: ({ customGroupTargets, canCreateCustomGroup, canMoveToCustomGroup }) => ({
@@ -214,6 +238,7 @@ const items: ActionDescriptor<TopicActionContext>[] = [
     id: 'topic.move-to-assistant',
     label: ({ t }) => t('chat.topics.move_to'),
     icon: () => <MoveRight size={14} />,
+    group: 'organize',
     order: 34,
     surface: 'menu',
     availability: ({ assistantMoveTargets, canMoveToAssistant }) => ({
@@ -231,34 +256,11 @@ const items: ActionDescriptor<TopicActionContext>[] = [
       }))
   },
   {
-    id: 'topic.open-in-new-tab',
-    commandId: 'topic.open-in-new-tab',
-    availability: ({ canOpenInNewTab }) => ({
-      visible: !!canOpenInNewTab
-    }),
-    label: ({ t }) => t('common.open_in_new_tab'),
-    icon: () => <ExternalLink size={14} />,
-    group: 'open',
-    order: 35,
-    surface: 'menu'
-  },
-  {
-    id: 'topic.open-in-new-window',
-    commandId: 'topic.open-in-new-window',
-    availability: ({ canOpenInNewWindow }) => ({
-      visible: !!canOpenInNewWindow
-    }),
-    label: ({ t }) => t('tab.open_in_new_window'),
-    icon: () => <OpenInNewWindowIcon size={14} />,
-    group: 'open',
-    order: 37,
-    surface: 'menu'
-  },
-  {
     id: 'topic.position',
     label: ({ t }) => t('settings.topic.position.label'),
     icon: () => <PanelLeft size={14} />,
-    order: 38,
+    group: 'organize',
+    order: 35,
     surface: 'menu',
     availability: ({ canSetPanePosition, panePosition }) => ({ visible: !!canSetPanePosition && !!panePosition }),
     children: [
@@ -287,45 +289,70 @@ const items: ActionDescriptor<TopicActionContext>[] = [
     ]
   },
   {
-    id: 'topic.clear-messages',
-    commandId: 'topic.clear-messages',
-    confirm: clearTopicConfirmation,
-    label: ({ t }) => t('chat.topics.clear.title'),
-    icon: () => <BrushCleaning size={14} />,
-    order: 40,
-    surface: 'menu'
-  },
-  {
-    id: 'topic.save-notes',
-    commandId: 'topic.save-notes',
-    label: ({ t }) => t('notes.save'),
-    icon: () => <NotebookPen size={14} />,
+    id: 'topic.open',
+    label: ({ t }) => t('common.open_in_menu'),
+    icon: () => <ExternalLink size={14} />,
     group: 'share',
     order: 50,
-    surface: 'menu'
-  },
-  {
-    id: 'topic.save-knowledge',
-    commandId: 'topic.save-knowledge',
-    label: ({ t }) => t('chat.save.topic.knowledge.menu_title'),
-    icon: () => <Database size={14} />,
-    group: 'share',
-    order: 60,
-    surface: 'menu'
+    surface: 'menu',
+    collapseSingle: true,
+    children: [
+      {
+        id: 'topic.open-in-new-tab',
+        commandId: 'topic.open-in-new-tab',
+        availability: ({ canOpenInNewTab }) => ({
+          visible: !!canOpenInNewTab
+        }),
+        label: ({ t }) => t('common.open_in_new_tab'),
+        icon: () => <ExternalLink size={14} />,
+        order: 10,
+        surface: 'menu'
+      },
+      {
+        id: 'topic.open-in-new-window',
+        commandId: 'topic.open-in-new-window',
+        availability: ({ canOpenInNewWindow }) => ({
+          visible: !!canOpenInNewWindow
+        }),
+        label: ({ t }) => t('tab.open_in_new_window'),
+        icon: () => <OpenInNewWindowIcon size={14} />,
+        order: 20,
+        surface: 'menu'
+      }
+    ]
   },
   {
     id: 'topic.export',
     label: ({ t }) => t('chat.topics.export.title'),
     icon: () => <UploadIcon size={14} />,
     group: 'share',
-    order: 70,
+    order: 60,
     surface: 'menu',
     children: [
+      {
+        id: 'topic.save-notes',
+        commandId: 'topic.save-notes',
+        label: ({ t }) => t('notes.save'),
+        icon: () => <NotebookPen size={14} />,
+        group: 'internal',
+        order: 10,
+        surface: 'menu'
+      },
+      {
+        id: 'topic.save-knowledge',
+        commandId: 'topic.save-knowledge',
+        label: ({ t }) => t('chat.save.topic.knowledge.menu_title'),
+        icon: () => <Database size={14} />,
+        group: 'internal',
+        order: 20,
+        surface: 'menu'
+      },
       {
         id: 'topic.export.image',
         commandId: 'topic.export.image',
         label: ({ t }) => t('chat.topics.export.image'),
-        order: 10,
+        group: 'file',
+        order: 30,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.image })
       },
@@ -333,7 +360,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.markdown',
         commandId: 'topic.export.markdown',
         label: ({ t }) => t('chat.topics.export.md.label'),
-        order: 20,
+        group: 'file',
+        order: 40,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.markdown })
       },
@@ -341,7 +369,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.markdown-reason',
         commandId: 'topic.export.markdown-reason',
         label: ({ t }) => t('chat.topics.export.md.reason'),
-        order: 30,
+        group: 'file',
+        order: 50,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.markdown_reason })
       },
@@ -349,7 +378,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.markdown-full',
         commandId: 'topic.export.markdown-full',
         label: ({ t }) => t('chat.topics.export.md.full'),
-        order: 35,
+        group: 'file',
+        order: 55,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.markdown_full })
       },
@@ -357,7 +387,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.word',
         commandId: 'topic.export.word',
         label: ({ t }) => t('chat.topics.export.word'),
-        order: 40,
+        group: 'file',
+        order: 60,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.docx })
       },
@@ -365,7 +396,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.notion',
         commandId: 'topic.export.notion',
         label: ({ t }) => t('chat.topics.export.notion'),
-        order: 50,
+        group: 'external',
+        order: 70,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.notion })
       },
@@ -373,7 +405,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.yuque',
         commandId: 'topic.export.yuque',
         label: ({ t }) => t('chat.topics.export.yuque'),
-        order: 60,
+        group: 'external',
+        order: 80,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.yuque })
       },
@@ -381,7 +414,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.obsidian',
         commandId: 'topic.export.obsidian',
         label: ({ t }) => t('chat.topics.export.obsidian'),
-        order: 70,
+        group: 'external',
+        order: 90,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.obsidian })
       },
@@ -389,7 +423,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.joplin',
         commandId: 'topic.export.joplin',
         label: ({ t }) => t('chat.topics.export.joplin'),
-        order: 80,
+        group: 'external',
+        order: 100,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.joplin })
       },
@@ -397,7 +432,8 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         id: 'topic.export.siyuan',
         commandId: 'topic.export.siyuan',
         label: ({ t }) => t('chat.topics.export.siyuan'),
-        order: 90,
+        group: 'external',
+        order: 110,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.siyuan })
       }
@@ -408,7 +444,7 @@ const items: ActionDescriptor<TopicActionContext>[] = [
     label: ({ t }) => t('chat.topics.copy.title'),
     icon: () => <Copy size={14} />,
     group: 'share',
-    order: 80,
+    order: 70,
     surface: 'menu',
     children: [
       {
@@ -444,6 +480,16 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         surface: 'menu'
       }
     ]
+  },
+  {
+    id: 'topic.clear-messages',
+    commandId: 'topic.clear-messages',
+    confirm: clearTopicConfirmation,
+    label: ({ t }) => t('chat.topics.clear.title'),
+    icon: () => <BrushCleaning size={14} />,
+    group: 'danger',
+    order: 80,
+    surface: 'menu'
   },
   {
     id: 'topic.delete',

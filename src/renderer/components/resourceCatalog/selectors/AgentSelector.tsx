@@ -1,13 +1,13 @@
 import { lazy, type ReactElement, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { SelectorContentProps, SelectorMountStrategy } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import {
   ResourceCreateWizard,
   type ResourceCreateWizardValues
 } from '@renderer/components/resourceCatalog/dialogs/create'
-import type { SelectorShellMountStrategy, SelectorShellProps } from '@renderer/components/SelectorShell'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
@@ -36,10 +36,10 @@ type SharedProps = {
   onOpenChange?: (open: boolean) => void
   onDialogCloseAutoFocus?: () => void
   autoSelectOnCreate?: boolean
-  side?: SelectorShellProps['side']
-  align?: SelectorShellProps['align']
-  sideOffset?: SelectorShellProps['sideOffset']
-  mountStrategy?: SelectorShellMountStrategy
+  side?: SelectorContentProps['side']
+  align?: SelectorContentProps['align']
+  sideOffset?: SelectorContentProps['sideOffset']
+  mountStrategy?: SelectorMountStrategy
 }
 
 export type AgentSelectorSingleIdProps = SharedProps & {

@@ -368,6 +368,11 @@ export interface ReadableFileSnapshot {
  * replacement.
  */
 export async function openReadableFileSnapshot(target: AbsoluteFilePath): Promise<ReadableFileSnapshot> {
+  /**
+   * @quirk ntfs-bigint-file-snapshot-identity: Read path/handle dev+ino with { bigint: true } but read mtimeMs from a Number stat and floor it
+   * @why Windows NTFS 64-bit file IDs exceed 2^53 and collide as JS Numbers, while BigInt mtimeMs truncation can disagree with Number rounding at millisecond boundaries
+   * @revisit Remove dual stat only if Node guarantees lossless Number mtimeMs parity with BigInt stat and optimistic-write version checks migrate to BigInt
+   */
   const pathStat = await fsLstat(target, { bigint: true })
   if (!pathStat.isFile()) throw new Error('Snapshot source is not a regular file')
 
@@ -545,6 +550,11 @@ export async function prepareAtomicWrite(
   try {
     try {
       await tmpHandle.writeFile(bytes)
+      /**
+       * @quirk atomic-write-flush-open-handle: Sync the original write fd before closing instead of reopening r+ on commit
+       * @why GVfs/SMB shares reject r+ reopen with ENOTSUP after sequential write, and Node WriteStream autoClose does not guarantee fsync before handoff
+       * @revisit Never remove unless GVfs/SMB supports r+ reopen and Node stream commit guarantees fd fsync
+       */
       await tmpHandle.sync()
     } catch (err) {
       await tmpHandle.close().catch(() => undefined)

@@ -38,7 +38,7 @@ Native menus register a boundary before asynchronous item preparation or popup I
 
 Shortcut settings, labels and accelerators resolve configured bindings independently of transient keyboard `when`, while preserving command enablement, platform/feature availability, user enable switches, defaults and rebinding. Menu state uses its owner scope. `shouldHandleKeyEvent` remains available for predicates requiring the actual event.
 
-The [permanent-deletion guards note](../bug-fix/2026-10-19-permanent-deletion-guards.md) continues to own transactional pin protection. This change does not alter database, busy, cascade, confirmation or default binding semantics. There is no new database migration, IPC route, persistent setting or dependency. Implementation is in #23917, based on the unmerged #21837 prerequisite rather than duplicating its feature in the PR diff.
+The [permanent-deletion guards note](../../archived/bug-fix/2026-10-19-permanent-deletion-guards.md) continues to own transactional pin protection. This change does not alter database, busy, cascade, confirmation or default binding semantics. There is no new database migration, IPC route, persistent setting or dependency. Implementation is in #23917, based on the unmerged #21837 prerequisite rather than duplicating its feature in the PR diff.
 
 ## Alternatives considered
 

@@ -23,7 +23,6 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/vcs/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/vcs/tsconfig.ui.json"
   },
   "dependencies": {
-    "@tanstack/react-virtual": "^3.13.24",
     "lucide-react": "^0.545.0",
     "swr": "^2.3.6",
     "zod": "4.6.6"

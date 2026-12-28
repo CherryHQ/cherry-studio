@@ -32,7 +32,11 @@ export interface PreparedOfficialPlugin {
   /** Revoke calls before awaiting the drain. Disposal must be retryable. */
   dispose(): Promise<void>
 }
-export type PrepareOfficialPlugin = (pkg: VerifiedPackage, signal: AbortSignal) => Promise<PreparedOfficialPlugin>
+export type PrepareOfficialPlugin = (
+  pkg: VerifiedPackage,
+  signal: AbortSignal,
+  generation: number
+) => Promise<PreparedOfficialPlugin>
 
 export async function readPending(row: InstalledPlugin) {
   await packagePath(row.id, row.digest)
@@ -101,17 +105,24 @@ export class OfficialActivation {
     if (!version || (change && (!row.version || !semver.gt(version, row.version) || row.digest !== change.base)))
       throw new Error('Invalid version transition')
     const payload = await readPayload(row.id, expected)
-    return this.client.withVerified(row.id, version, payload, (pkg) => {
-      if (
-        pkg.archive.digest !== expected ||
-        pkg.archive.manifest.extension.contributes ||
-        (change
-          ? change.grant !== pkg.release.capabilityDigest
-          : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
-      )
-        throw new Error('Invalid installed content or grant')
-      return fn(pkg)
-    })
+    const use = !change && row.installState === 'installed-enabled' ? 'resume' : 'admission'
+    return this.client.withVerified(
+      row.id,
+      version,
+      payload,
+      (pkg) => {
+        if (
+          pkg.archive.digest !== expected ||
+          pkg.archive.manifest.extension.contributes ||
+          (change
+            ? change.grant !== pkg.release.capabilityDigest
+            : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
+        )
+          throw new Error('Invalid installed content or grant')
+        return fn(pkg)
+      },
+      use
+    )
   }
 
   async revalidate(row: InstalledPlugin) {
@@ -133,21 +144,30 @@ export class OfficialActivation {
       return row
     }
     if (this.restartRequired.has(id)) throw new Error('Restart required after failed plugin trial')
-    const change = this.deferred.get(id)
-    if (change) {
-      await writePending(id, { ...change, phase: 'trial' })
-      this.deferred.delete(id)
-    }
+    let change: Pending | undefined
     let enteredTrial = false
     let prepared: PreparedOfficialPlugin | undefined
     let committed: InstalledPlugin | undefined
     try {
+      const pending = this.deferred.get(id)
+      if (pending && !(await this.client.needsCatalogRefresh())) {
+        await writePending(id, { ...pending, phase: 'trial' })
+        change = pending
+        this.deferred.delete(id)
+      }
       const verified = await this.inspect(row, change, (pkg) => pkg)
+      this.client.signal.throwIfAborted()
+      // Once the base can execute, only a new process may retry the on-disk candidate.
+      if (pending && !change) this.deferred.delete(id)
+      const generation = (this.generations.get(id) ?? 0) + 1
+      this.generations.set(id, generation)
       enteredTrial = !!change
-      prepared = await this.prepare(verified, this.client.signal)
+      prepared = await this.prepare(verified, this.client.signal, generation)
+      this.client.signal.throwIfAborted()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) =>
         application.get('DbService').withWriteTx((tx) => {
+          this.client.signal.throwIfAborted()
           const base = pluginInstallationService.getByIdTx(tx, id)
           if (
             !base ||
@@ -167,7 +187,6 @@ export class OfficialActivation {
           })
         })
       )
-      this.generations.set(id, (this.generations.get(id) ?? 0) + 1)
       this.live.set(id, prepared)
       prepared.publish()
       this.faulted.delete(id)
@@ -194,6 +213,8 @@ export class OfficialActivation {
       this.faulted.add(id)
       await live.dispose()
       this.live.delete(id)
+    } else {
+      await application.get('PluginRegistryService').retrySetupCleanup(id)
     }
     this.faulted.delete(id)
   }

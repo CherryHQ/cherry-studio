@@ -10,6 +10,7 @@ import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
 import { commandService, menuRegistryService } from '@renderer/services/command'
+import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
@@ -483,6 +484,17 @@ describe('SessionItem', () => {
       expect(within(row).getByText('agent.session.group.status.needs_you')).toBeVisible()
     } finally {
       MockUseCacheUtils.setSharedCacheValue(key, [])
+    }
+  })
+
+  it('shows the pending approval badge from readiness without a live stream', () => {
+    const key = AGENT_SESSION_READINESS_CACHE_KEY('session-a')
+    MockUseCacheUtils.setSharedCacheValue(key, { busy: true, reason: 'pending_approval' })
+    try {
+      const { row } = renderSessionRow(false)
+      expect(within(row).getByTestId('agent-session-awaiting-approval-badge')).toBeVisible()
+    } finally {
+      MockUseCacheUtils.deleteSharedCacheValue(key)
     }
   })
 

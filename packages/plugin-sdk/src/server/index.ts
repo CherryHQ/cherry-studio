@@ -7,6 +7,7 @@ import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 import type { ServerPluginApi } from '../api'
 import {
   defineEvent,
+  defineEvents,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -14,13 +15,59 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
+  type PluginEventMeta,
+  type PluginEventSource,
   type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
+import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
+import type { SurfaceProvider } from './surfaces'
 
-export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
+export {
+  createPluginCache,
+  call,
+  defineEvent,
+  defineEvents,
+  defineProvider,
+  eventIterator,
+  implement,
+  oc,
+  ORPCError,
+  os
+}
+export type {
+  AnyContractRouter,
+  AnyRouter,
+  PluginEventEmitOptions,
+  PluginEventMeta,
+  PluginEventSource,
+  PluginEventToken,
+  ProviderToken
+}
+export type {
+  PluginCacheFactory,
+  PluginCacheFlightContext,
+  PluginCacheHandle,
+  PluginCacheHandles,
+  PluginCacheNamespace,
+  PluginCacheNamespaceOptions,
+  PluginCacheReadOptions,
+  PluginCacheReadResult
+} from './cache'
+export type {
+  SurfaceAction,
+  SurfaceDeclaration,
+  SurfacePageAction,
+  SurfacePageRequest,
+  SurfaceProvider,
+  SurfaceScope,
+  SurfaceSnapshot,
+  SurfaceWorkspaceChoice,
+  SurfaceWorkspaceSource,
+  WorkspaceProgress
+} from './surfaces'
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -76,13 +123,6 @@ export interface ServerPluginLogger {
   info(msg: string, meta?: Record<string, unknown>): void
   warn(msg: string, meta?: Record<string, unknown>): void
   error(msg: string, err?: unknown, meta?: Record<string, unknown>): void
-}
-
-export interface PluginCacheHandle {
-  get<T>(key: string): T | undefined
-  set<T>(key: string, value: T, opts?: { ttlMs?: number }): void
-  delete(key: string): void
-  clear(): void
 }
 
 /**
@@ -184,6 +224,7 @@ export interface ServerPluginContext {
   readonly logger: ServerPluginLogger
   readonly memoryCache: PluginCacheHandle
   readonly persistCache: PluginCacheHandle
+  readonly cache: PluginCacheFactory
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {
@@ -202,9 +243,16 @@ export interface ServerPluginContext {
   }
   readonly events: {
     emit<TPayload>(
-      event: string | PluginEventToken<TPayload>,
+      event: PluginEventToken<TPayload>,
+      payload: NoInfer<TPayload>,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
+    ): void
+    emit<TPayload = unknown>(
+      event: string,
       payload: TPayload,
-      scope?: Readonly<Record<string, string>>
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
     ): void
   }
   readonly hooks: {
@@ -213,6 +261,7 @@ export interface ServerPluginContext {
       handler: HookHandler<TInput, TOutput>
     ): Disposable
   }
+  registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[]

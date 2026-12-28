@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto'
 
+import { gt } from 'semver'
+
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
+import { LOCAL_EMBEDDING_DIMENSIONS } from '@shared/data/presets/localEmbedding'
 import { type LocalLlmModel, localLlmModelFromRelease } from '@shared/data/presets/localLlm'
 import {
   type BuiltinLocalModelBundleId,
@@ -10,6 +13,7 @@ import {
   type LocalModelHardwareVendor
 } from '@shared/data/presets/localModel'
 
+import { engineDefinitions } from '../engines/registry'
 import { chatRuntime, type ChatBinding, type NativeBinding } from '../runtime/modelRuntime'
 
 /**
@@ -35,7 +39,45 @@ interface BundleBase {
 
 type BuiltinBundle = BundleBase & NativeBinding
 
+function builtinDisplay(bundle: (typeof LOCAL_MODEL_BUNDLES)[BuiltinLocalModelBundleId]) {
+  const { display, runtime } = bundle
+  const { files, provenance }: BundleBase = bundle
+  const sources = files.flatMap((file) => file.sources ?? [])
+  const hf = sources.find((source) => source.source === 'huggingface')
+  const ms = sources.find((source) => source.source === 'modelscope')
+  const repository = 'repository' in display ? display.repository : (hf?.repo ?? files[0]?.repo)
+  const revision = 'revision' in display ? display.revision : (hf?.revision ?? 'main')
+  const modelScope =
+    'modelScope' in display
+      ? display.modelScope
+      : ms
+        ? { repo: ms.repo, revision: ms.revision }
+        : repository && files[0]?.repo
+          ? { repo: repository, revision: 'master' }
+          : undefined
+  return {
+    ...display,
+    ...(bundle.task === 'embedding' && { dimensions: LOCAL_EMBEDDING_DIMENSIONS }),
+    engine: runtime.engine,
+    repository,
+    revision,
+    modelScope,
+    license: provenance?.license.spdx,
+    repoLinks: [
+      ...new Set(
+        [
+          repository,
+          ...files.map((file) => file.repo),
+          ...sources.filter((source) => source.source === 'huggingface').map((source) => source.repo)
+        ].filter((repo): repo is string => !!repo)
+      )
+    ],
+    files: files.flatMap(({ relPath, sizeBytes }) => (sizeBytes === undefined ? [] : [{ relPath, sizeBytes }]))
+  }
+}
+
 export interface ChatBundle extends BundleBase, ChatBinding {
+  weightsDir?: string
   releaseId: string
   release: LocalModelRelease
   installDirKey: 'feature.llm.models'
@@ -101,6 +143,12 @@ export const LOCAL_MODEL_BUNDLES = {
   }
 } as const satisfies Record<BuiltinLocalModelBundleId, BuiltinBundle>
 
+export const builtinModelRecords = Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({
+  id: bundle.id,
+  bundle,
+  display: builtinDisplay(bundle)
+}))
+
 export function findBuiltinBundle(id: LocalModelBundleId): BuiltinBundle | undefined {
   return Object.hasOwn(LOCAL_MODEL_BUNDLES, id) ? LOCAL_MODEL_BUNDLES[id as BuiltinLocalModelBundleId] : undefined
 }
@@ -115,7 +163,16 @@ export interface ChatModelRecord {
   id: string
   bundle: ChatBundle
   llmModel: LocalLlmModel
-  display: Pick<LocalModelRelease, 'name' | 'summary' | 'vendor' | 'quant' | 'repoLinks'>
+  display: Pick<
+    LocalModelRelease,
+    'name' | 'summary' | 'vendor' | 'adaptedBy' | 'quant' | 'repoLinks' | 'modelId' | 'format'
+  > & {
+    modelScope?: { repo: string; revision: string }
+    repository?: string
+    revision?: string
+    license?: string
+    files: { relPath: string; sizeBytes: number }[]
+  }
 }
 
 function digest(value: unknown) {
@@ -132,6 +189,10 @@ function chatReleaseId(entry: LocalModelRelease) {
     architecture: entry.architecture,
     files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
     engine: entry.engine,
+    ...('runtime' in entry && {
+      runtime: { ...entry.runtime, url: undefined },
+      options: engineDefinitions[entry.engine].releaseOptions?.(entry)
+    }),
     contextWindow: entry.contextWindow,
     contextSize: entry.contextSize,
     inputModalities: [...new Set(entry.inputModalities)].sort(),
@@ -141,18 +202,54 @@ function chatReleaseId(entry: LocalModelRelease) {
   })
 }
 
-export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord {
-  const files = entry.files.map((file) => ({
+function runtimeBundleFile(
+  runtime: { url: string; sha256: string; sizeBytes: number },
+  upgrading: boolean
+): BundleFile {
+  const { url, sha256, sizeBytes } = runtime
+  return {
+    key: 'runtime',
+    relPath: upgrading ? `runtimes/${sha256}.tgz` : 'runtime.tgz',
+    sha256,
+    sizeBytes,
+    minBytes: sizeBytes,
+    weight: Math.ceil(sizeBytes / 1_000_000),
+    urls: [url]
+  }
+}
+
+export function runtimeUpgrade(installed?: ChatBundle, available?: ChatBundle) {
+  const next = available?.release
+  const current = installed?.release
+  if (
+    !installed ||
+    !current ||
+    !next ||
+    !('runtime' in current) ||
+    !('runtime' in next) ||
+    current.engine !== next.engine ||
+    current.runtime.target !== next.runtime.target ||
+    !gt(next.runtime.version, current.runtime.version) ||
+    chatReleaseId({ ...current, runtime: next.runtime }) !== available?.releaseId
+  )
+    return
+  return materializeChatModel(next, installed.installSubdir).bundle
+}
+
+export function materializeChatModel(entry: LocalModelRelease, weightsDir?: string): ChatModelRecord {
+  const files: BundleFile[] = entry.files.map((file) => ({
     ...file,
     minBytes: file.sizeBytes,
     weight: Math.ceil(file.sizeBytes / 1_000_000)
   }))
+  if ('runtime' in entry) files.push(runtimeBundleFile(entry.runtime, Boolean(weightsDir)))
   const bundle: ChatBundle = {
     id: entry.id,
     task: 'llm',
     installDirKey: 'feature.llm.models',
     rootSubdir: entry.id,
-    installSubdir: digest(entry.files.map(({ relPath, sha256 }) => [relPath, sha256])),
+    ...(weightsDir && { weightsDir }),
+    installSubdir: weightsDir ?? digest(files.map(({ relPath, sha256 }) => [relPath, sha256])),
     releaseId: chatReleaseId(entry),
     release: entry,
     provenance: entry.provenance,
@@ -171,9 +268,26 @@ export function sameChatRelease(a: ChatBundle, b: ChatBundle): boolean {
 
 export function describeChatBundle(bundle: ChatBundle): ChatModelRecord {
   const entry = bundle.release
-  const llmModel = localLlmModelFromRelease(entry)
+  const llmModel = { ...localLlmModelFromRelease(entry), ...engineDefinitions[entry.engine].capabilities?.(entry) }
   const { name, summary, vendor, quant, repoLinks } = entry
-  const display = { name, summary, vendor, quant, repoLinks }
+  const sources = entry.files.flatMap((file) => file.sources)
+  const source = sources.find((item) => item.source === 'huggingface')
+  const ms = sources.find((item) => item.source === 'modelscope')
+  const display = {
+    name,
+    summary,
+    vendor,
+    quant,
+    repoLinks,
+    modelId: entry.modelId,
+    format: entry.format,
+    adaptedBy: entry.adaptedBy,
+    modelScope: ms && { repo: ms.repo, revision: ms.revision },
+    repository: source?.repo,
+    revision: source?.revision,
+    license: entry.provenance?.conversion?.license.spdx ?? entry.provenance?.license.spdx,
+    files: entry.files.map(({ relPath, sizeBytes }) => ({ relPath, sizeBytes }))
+  }
 
   return { id: entry.id, bundle, llmModel, display }
 }
