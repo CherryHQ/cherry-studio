@@ -65,7 +65,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     }
     publication.declaration.i18n = { [defaultLanguage]: labels }
   }
-  const views = new SurfaceViews(pluginId, generation)
+  const views = new SurfaceViews(pluginId, generation, publication.workers)
   const extensions: PluginExtension[] = []
   function add<T>(point: ExtensionPoint<T>, contribution: T) {
     extensions.push({ point, contribution })

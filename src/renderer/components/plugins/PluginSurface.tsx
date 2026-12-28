@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Badge } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
-import type { SurfaceViews, SurfaceGesture } from '@renderer/services/SurfaceViews'
+import type { SurfaceViews, SurfaceGesture, SurfaceReading } from '@renderer/services/SurfaceViews'
+import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWorker'
 
 interface Props {
   views: SurfaceViews
@@ -54,15 +55,73 @@ export function SurfaceContent({
 }) {
   const { reading, current, source } = useReading({ views, scope })
   if (!reading?.[slot]) return null
-  const actions = new Map(
-    reading.refs.map((ref) => [
-      ref,
-      () => {
-        if (current() === reading)
-          void open({ ...reading.owner, revision: reading.revision, ref }).catch(() => views.retry(source, reading))
-      }
-    ])
+  const body = (
+    <SurfaceDocument
+      key={reading.owner.instance + ':' + slot}
+      reading={reading}
+      slot={slot}
+      code={views.workers?.[slot]?.source}
+      current={current}
+      select={(ref) => {
+        void open({ ...reading.owner, revision: reading.revision, ref }).catch(() => views.retry(source, reading))
+      }}
+    />
   )
-  const body = <GenUiRenderer key={reading.owner.instance} input={reading[slot]} interactive actions={actions} />
   return renderSection ? renderSection(body, reading.summaryCount) : body
+}
+
+function SurfaceDocument({
+  reading,
+  slot,
+  code,
+  current,
+  select
+}: {
+  reading: SurfaceReading
+  slot: 'summary' | 'header'
+  code?: string
+  current: () => SurfaceReading | undefined
+  select: (ref: string) => void
+}) {
+  const [frame, setFrame] = useState<SurfaceFrame>()
+  const channel = useRef<SurfaceWorker | undefined>(undefined)
+  const props = reading.viewProps?.[slot]
+  const fallback = reading[slot]!
+  useLayoutEffect(() => {
+    if (!code || !props) {
+      channel.current?.dispose()
+      channel.current = undefined
+      return
+    }
+    channel.current ??= new SurfaceWorker(setFrame)
+    channel.current.update(code, { revision: reading.revision, refs: reading.refs, props, fallback })
+  }, [code, reading, props, fallback])
+  useLayoutEffect(
+    () => () => {
+      channel.current?.dispose()
+      channel.current = undefined
+    },
+    [code]
+  )
+
+  const view = code && props && frame?.revision === reading.revision ? frame : undefined
+  const displayed = useRef<SurfaceReading | SurfaceFrame | undefined>(undefined)
+  const visible = view ?? reading
+  useLayoutEffect(() => {
+    displayed.current = visible
+    return () => {
+      displayed.current = undefined
+    }
+  }, [visible])
+  const active = () => current() === reading && displayed.current === visible && (!view || view.current())
+  const actions = new Map<string, () => void>()
+  for (const ref of reading.refs)
+    actions.set(ref, () => {
+      if (active()) select(ref)
+    })
+  for (const [ref, eventId] of view?.local ?? [])
+    actions.set(ref, () => {
+      if (active()) view?.click(eventId)
+    })
+  return <GenUiRenderer input={view?.input ?? fallback} interactive={!reading.failed} actions={actions} />
 }

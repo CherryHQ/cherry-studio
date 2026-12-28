@@ -1,16 +1,16 @@
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
-import { surfaceSelectionKey } from '@shared/utils/pluginSurfaces'
+import { surfaceSelectionKey, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 type Owner = InputFor<'plugin.surface.release'>
 type Scope = InputFor<'plugin.surface.read'>['scope']
-type Reading = OutputFor<'plugin.surface.read'> & { owner: Owner }
+export type SurfaceReading = OutputFor<'plugin.surface.read'> & { owner: Owner; failed?: boolean }
 export type SurfaceGesture = Owner & { revision: number; ref: string }
 
 interface Source {
   owner: Owner
   scope: Scope
-  reading?: Reading
+  reading?: SurfaceReading
   listeners: Set<() => void>
   loading?: Promise<void>
 }
@@ -27,7 +27,8 @@ export class SurfaceViews {
 
   constructor(
     readonly pluginId: string,
-    readonly generation: number
+    readonly generation: number,
+    readonly workers?: SurfaceWorkers
   ) {
     this.off = ipcApi.on('plugin.surface.reset', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.reset()
@@ -112,7 +113,8 @@ export class SurfaceViews {
           source.reading = { ...reading, owner }
       })
       .catch(() => {
-        if (source.owner === owner && source.reading) source.reading = { ...source.reading, refs: [] }
+        if (source.owner === owner && source.reading)
+          source.reading = { ...source.reading, failed: true, refs: [], viewProps: undefined }
       })
       .finally(() => {
         if (source.owner !== owner) return
@@ -122,7 +124,7 @@ export class SurfaceViews {
     return source.loading
   }
 
-  retry(scope: Scope, reading: Reading) {
+  retry(scope: Scope, reading: SurfaceReading) {
     const source = this.sources.get(JSON.stringify(scope))
     if (source?.reading === reading) void this.load(source)
   }
