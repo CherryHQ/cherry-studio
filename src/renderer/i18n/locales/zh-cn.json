@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "界面未能渲染。请修复以下问题后重新调用 {{toolName}}：",
   "chat.genUi.error.imageFilePathUnsupported": "图片“{{id}}”的 src 是本地文件路径，当前会话不支持显示本地图片。请改用 HTTP 或 HTTPS 图片地址，或移除该图片。",
   "chat.genUi.error.imageInvalidSource": "图片“{{id}}”的 src 无效。请使用 HTTP 或 HTTPS 图片地址，或在支持本地图片的会话中使用本地图片文件路径。",
+  "chat.genUi.error.invalidComposition": "请检查元素 {{id}} 的子节点结构和数据绑定。",
   "chat.genUi.error.missingChild": "元素“{{id}}”引用了不存在的子元素“{{childId}}”。",
   "chat.genUi.error.pieMultipleSeries": "图表“{{id}}”是饼图，仅支持单个数据系列，当前包含 {{count}} 个。",
   "chat.genUi.error.pieNegativeValue": "图表“{{id}}”是饼图，数据系列“{{seriesName}}”包含负值（{{value}}）。饼图仅用于展示正数占比；负数请改用柱状图。",

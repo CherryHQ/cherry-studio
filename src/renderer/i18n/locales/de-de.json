@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "Die Oberfläche konnte nicht dargestellt werden. Beheben Sie die folgenden Probleme und rufen Sie {{toolName}} erneut auf:",
   "chat.genUi.error.imageFilePathUnsupported": "Das Attribut src des Bildes „{{id}}“ ist ein Dateipfad. Diese Unterhaltung unterstützt keine lokalen Bilder. Verwenden Sie eine HTTP- oder HTTPS-Bild-URL oder entfernen Sie das Bild.",
   "chat.genUi.error.imageInvalidSource": "Das Attribut src des Bildes „{{id}}“ ist ungültig. Verwenden Sie eine HTTP- oder HTTPS-Bild-URL oder in Unterhaltungen mit Unterstützung für lokale Bilder einen lokalen Bilddateipfad.",
+  "chat.genUi.error.invalidComposition": "Prüfe die untergeordneten Elemente und Datenbindungen des Elements {{id}}.",
   "chat.genUi.error.missingChild": "Element „{{id}}“ verweist auf das fehlende Kindelement „{{childId}}“.",
   "chat.genUi.error.pieMultipleSeries": "Das Kreisdiagramm „{{id}}“ enthält {{count}} Datenreihen. Nur eine ist zulässig.",
   "chat.genUi.error.pieNegativeValue": "Im Kreisdiagramm „{{id}}“ enthält die Reihe „{{seriesName}}“ einen negativen Wert ({{value}}). Ein Kreisdiagramm zeigt Anteile einer positiven Summe. Verwenden Sie für negative Werte ein Balkendiagramm.",

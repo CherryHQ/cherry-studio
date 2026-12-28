@@ -1,6 +1,6 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import { isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
+import { genUiToPlainText, isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MAX_PARTIAL_JSON_LENGTH } from '../model/textBudget'
@@ -32,32 +32,6 @@ export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessageP
   const document = readGenUi(part.input)
   if (!document) return part
 
-  const lines: string[] = []
-  const visit = (id: string) => {
-    const element = document.nodes[id]
-    switch (element.type) {
-      case 'Card':
-        if (element.props.title) lines.push(element.props.title)
-        if (element.props.description) lines.push(element.props.description)
-        break
-      case 'Text':
-        lines.push(element.props.text)
-        break
-      case 'Metric': {
-        const { label, value, delta, trend } = element.props
-        // The rendered change shows its direction with an arrow; keep that direction in the copied text.
-        const arrow = trend === 'up' ? '▲ ' : trend === 'down' ? '▼ ' : ''
-        lines.push(`${label}: ${value}${delta ? ` (${arrow}${delta})` : ''}`)
-        break
-      }
-      case 'Progress': {
-        const { label, value } = element.props
-        lines.push(`${label ? `${label}: ` : ''}${Math.round(value)}%`)
-        break
-      }
-    }
-    element.children.forEach(visit)
-  }
-  visit(document.root)
-  return lines.length ? { type: 'text', text: lines.join('\n') } : part
+  const text = genUiToPlainText(document)
+  return text ? { type: 'text', text } : part
 }

@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "Impossibile visualizzare l’interfaccia. Correggi questi problemi e richiama {{toolName}}:",
   "chat.genUi.error.imageFilePathUnsupported": "L’attributo src dell’immagine «{{id}}» è un percorso di file. Questa conversazione non supporta le immagini locali. Usa un URL HTTP o HTTPS per l’immagine oppure rimuovila.",
   "chat.genUi.error.imageInvalidSource": "L’attributo src dell’immagine «{{id}}» non è valido. Usa un URL HTTP o HTTPS oppure, se la conversazione supporta le immagini locali, il percorso di un file immagine locale.",
+  "chat.genUi.error.invalidComposition": "Controlla la struttura degli elementi figlio e i collegamenti ai dati di {{id}}.",
   "chat.genUi.error.missingChild": "L’elemento «{{id}}» fa riferimento all’elemento figlio «{{childId}}», che non esiste.",
   "chat.genUi.error.pieMultipleSeries": "Il grafico a torta «{{id}}» ha {{count}} serie ma ne ammette solo una.",
   "chat.genUi.error.pieNegativeValue": "Nel grafico a torta «{{id}}», la serie «{{seriesName}}» contiene un valore negativo ({{value}}). Un grafico a torta mostra parti di un totale positivo. Per i valori negativi usa un grafico a barre.",

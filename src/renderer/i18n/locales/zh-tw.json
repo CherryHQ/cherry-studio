@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "無法繪製介面。請修正下列問題後再次呼叫 {{toolName}}：",
   "chat.genUi.error.imageFilePathUnsupported": "圖片「{{id}}」的 src 是本機檔案路徑，此對話不支援顯示本機圖片。請改用 HTTP 或 HTTPS 圖片網址，或移除圖片。",
   "chat.genUi.error.imageInvalidSource": "圖片「{{id}}」的 src 無效。請使用 HTTP 或 HTTPS 圖片網址，或在支援本機圖片的對話中使用本機圖片檔案路徑。",
+  "chat.genUi.error.invalidComposition": "請檢查元素 {{id}} 的子節點結構與資料繫結。",
   "chat.genUi.error.missingChild": "元素「{{id}}」參照了不存在的子元素「{{childId}}」。",
   "chat.genUi.error.pieMultipleSeries": "圓餅圖「{{id}}」僅支援一個資料數列，目前有 {{count}} 個。",
   "chat.genUi.error.pieNegativeValue": "圓餅圖「{{id}}」的數列「{{seriesName}}」含有負值（{{value}}）。圓餅圖用於顯示正數總和中各部分的占比，負值請改用長條圖。",

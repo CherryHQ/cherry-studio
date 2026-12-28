@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "Impossible d’afficher l’interface. Corrigez les problèmes suivants et rappelez {{toolName}} :",
   "chat.genUi.error.imageFilePathUnsupported": "La valeur de src de l’image « {{id}} » est un chemin de fichier. Cette conversation ne permet pas d’afficher les images locales. Utilisez une URL d’image HTTP ou HTTPS ou retirez l’image.",
   "chat.genUi.error.imageInvalidSource": "La valeur de src de l’image « {{id}} » est incorrecte. Utilisez une URL d’image HTTP ou HTTPS ou, si la conversation accepte les images locales, le chemin d’un fichier image local.",
+  "chat.genUi.error.invalidComposition": "Vérifiez la structure des éléments enfants et les liaisons de données de {{id}}.",
   "chat.genUi.error.missingChild": "L’élément « {{id}} » fait référence à un élément enfant manquant, « {{childId}} ».",
   "chat.genUi.error.pieMultipleSeries": "Le diagramme circulaire « {{id}} » ne peut contenir qu’une série. Nombre de séries actuel : {{count}}.",
   "chat.genUi.error.pieNegativeValue": "Dans le diagramme circulaire « {{id}} », la série « {{seriesName}} » contient une valeur négative ({{value}}). Ce diagramme représente les parts d’un total positif. Utilisez un graphique à barres pour les valeurs négatives.",

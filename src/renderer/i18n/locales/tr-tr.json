@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "Arayüz görüntülenemedi. Şu sorunları giderip {{toolName}} aracını yeniden çağırın:",
   "chat.genUi.error.imageFilePathUnsupported": "“{{id}}” görselinin src değeri bir dosya yolu. Bu sohbette yerel görseller görüntülenemiyor. HTTP veya HTTPS görsel URL’si kullanın ya da görseli kaldırın.",
   "chat.genUi.error.imageInvalidSource": "“{{id}}” görselinin src değeri geçersiz. HTTP veya HTTPS görsel URL’si kullanın. Yerel görselleri destekleyen sohbetlerde yerel bir görsel dosyasının yolunu da kullanabilirsiniz.",
+  "chat.genUi.error.invalidComposition": "{{id}} öğesinin alt öğe yapısını ve veri bağlamalarını kontrol edin.",
   "chat.genUi.error.missingChild": "“{{id}}” öğesi, var olmayan “{{childId}}” alt öğesine başvuruyor.",
   "chat.genUi.error.pieMultipleSeries": "“{{id}}” pasta grafiği yalnızca bir seriyi destekler. Mevcut seri sayısı: {{count}}.",
   "chat.genUi.error.pieNegativeValue": "“{{id}}” pasta grafiğindeki “{{seriesName}}” serisinde negatif değer var ({{value}}). Pasta grafiği pozitif bir toplamın parçalarını gösterir. Negatif değerler için çubuk grafik kullanın.",

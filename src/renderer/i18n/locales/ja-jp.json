@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "UI を描画できませんでした。以下の問題を修正して {{toolName}} を再度呼び出してください。",
   "chat.genUi.error.imageFilePathUnsupported": "画像「{{id}}」の src はファイルパスです。この会話ではローカル画像を表示できません。HTTP または HTTPS の画像 URL を指定するか、画像を削除してください。",
   "chat.genUi.error.imageInvalidSource": "画像「{{id}}」の src が無効です。HTTP または HTTPS の画像 URL を指定してください。ローカル画像に対応する会話では画像ファイルのパスも使えます。",
+  "chat.genUi.error.invalidComposition": "要素 {{id}} の子要素の構成とデータの関連付けを確認してください。",
   "chat.genUi.error.missingChild": "要素「{{id}}」が存在しない子要素「{{childId}}」を参照しています。",
   "chat.genUi.error.pieMultipleSeries": "円グラフ「{{id}}」に {{count}} 個の系列があります。系列は 1 つだけ指定してください。",
   "chat.genUi.error.pieNegativeValue": "円グラフ「{{id}}」の系列「{{seriesName}}」に負の値（{{value}}）があります。円グラフは正の合計に対する割合を示します。負の値には棒グラフを使ってください。",

@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "Không thể hiển thị giao diện. Hãy khắc phục các vấn đề sau rồi gọi lại {{toolName}}:",
   "chat.genUi.error.imageFilePathUnsupported": "Thuộc tính src của ảnh “{{id}}” là đường dẫn tệp. Cuộc trò chuyện này không hỗ trợ ảnh cục bộ. Hãy dùng URL ảnh HTTP hoặc HTTPS hoặc xóa ảnh.",
   "chat.genUi.error.imageInvalidSource": "Thuộc tính src của ảnh “{{id}}” không hợp lệ. Hãy dùng URL ảnh HTTP hoặc HTTPS, hoặc dùng đường dẫn tệp ảnh cục bộ nếu cuộc trò chuyện hỗ trợ ảnh cục bộ.",
+  "chat.genUi.error.invalidComposition": "Kiểm tra cấu trúc phần tử con và liên kết dữ liệu của phần tử {{id}}.",
   "chat.genUi.error.missingChild": "Phần tử “{{id}}” tham chiếu đến phần tử con “{{childId}}” không tồn tại.",
   "chat.genUi.error.pieMultipleSeries": "Biểu đồ tròn “{{id}}” có {{count}} chuỗi dữ liệu nhưng chỉ hỗ trợ một chuỗi.",
   "chat.genUi.error.pieNegativeValue": "Trong biểu đồ tròn “{{id}}”, chuỗi “{{seriesName}}” có giá trị âm ({{value}}). Biểu đồ tròn thể hiện các phần của một tổng dương. Hãy dùng biểu đồ thanh cho các giá trị âm.",
