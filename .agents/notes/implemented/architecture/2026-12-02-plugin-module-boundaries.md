@@ -13,7 +13,7 @@ This is a design proposal, not a description of shipped plugin support. The prod
 The [runtime contract](2026-10-17-agent-runtime-contract.md) continues to own native identity, input admission, observation and lifecycle. This proposal adds plugin composition, dual-host isolation and the target built-in/CLI split; it does not replace those behavioral contracts. The [MiniApp authoring proposal](../feature/2026-11-13-cherry-miniapp-skill.md) continues to own its authoring workflow. Existing MiniApp identities, data and grants must survive unification.
 
 ## Decision
-The [official plugin proposal](2026-12-18-official-plugin-platform.md) defines the signed first-party exception, versioned manifest and GitHub distribution path. The isolation requirements below still apply to third-party execution.
+The [official plugin proposal](2026-12-18-official-plugin-distribution-and-server.md) defines the signed first-party exception, versioned manifest and GitHub distribution path. The isolation requirements below still apply to third-party execution.
 
 ### 1. Core objects before APIs
 

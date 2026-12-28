@@ -87,7 +87,7 @@ describe('fork stale reset multi-context', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
-  it('skips stale-cleared rows so the recovered child forks with two contexts', async () => {
+  async function seedStaleResetSession() {
     // Healthy root context + first answer (group A).
     const rootCtx = prepareClaudeBranch(sessionId, configDir)
     const nativeRoot = rootCtx.nativeThreadId!
@@ -146,6 +146,12 @@ describe('fork stale reset multi-context', () => {
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'recovered 2' }] } }
     })
 
+    return { staleChild, selected }
+  }
+
+  it('skips stale-cleared rows so the recovered child forks with two contexts', async () => {
+    const { selected } = await seedStaleResetSession()
+
     const childId = await new AgentSessionForkOperations().fork(sessionId, selected.id)
 
     const childContexts = dbh.db
@@ -169,5 +175,26 @@ describe('fork stale reset multi-context', () => {
     expect(childBranch).toBeTruthy()
     expect(() => prepareClaudeBranch(childId, configDir, childBranch!.nativeThreadId!, childHead)).not.toThrow()
     expect(prepareClaudeBranch(childId, configDir, childBranch!.nativeThreadId!, childHead).id).toBe(childBranch!.id)
+  })
+
+  it('rebuilds the whole child when the selected reply itself was stale-cleared', async () => {
+    const { staleChild } = await seedStaleResetSession()
+
+    const childId = await new AgentSessionForkOperations().fork(sessionId, staleChild.id)
+
+    const childContexts = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, childId))
+      .all()
+    expect(childContexts).toHaveLength(0)
+
+    const childRows = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.sessionId, childId))
+      .all()
+    expect(childRows.find((row) => (row.data as { staleResumeReset?: unknown }).staleResumeReset)).toBeTruthy()
+    expect(childRows.every((row) => row.contextId === null)).toBe(true)
   })
 })

@@ -58,6 +58,20 @@
       "successor": "packages/ui/src/components/primitives/__tests__/error-boundary.test.tsx"
     },
     {
+      "path": ".agents/notes/archived/architecture/2026-12-18-official-plugin-platform.md",
+      "sha256": "35c83bbb2f709da96cefde9dfec4900c7e622af6d04149c3ed1c6105d2586762",
+      "archivedAt": "2026-12-26",
+      "disposition": "superseded",
+      "successor": ".agents/notes/implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md"
+    },
+    {
+      "path": ".agents/notes/archived/architecture/2026-12-18-official-plugin-platform.zh.md",
+      "sha256": "df20d82a74b602ab3f30d336dc5791e18fc2318af23706ef6a347159904d2632",
+      "archivedAt": "2026-12-26",
+      "disposition": "superseded",
+      "successor": ".agents/notes/implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md"
+    },
+    {
       "path": ".agents/notes/archived/architecture/2026-12-20-agent-overview-layout.md",
       "sha256": "36e2148a42e564dc3c4c5252725109dd0e4cf6149ea4d1409d3e2f38abeb6cd4",
       "archivedAt": "2026-12-25",

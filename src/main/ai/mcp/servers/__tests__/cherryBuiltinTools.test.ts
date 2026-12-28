@@ -212,6 +212,14 @@ describe('cherry-tools render_ui', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
 
+  it('rejects plugin-only actions in an Agent conversation', async () => {
+    const client = await connect(true)
+    const elements = [{ id: 'open', type: 'Button', props: { label: 'Open', actionRef: 'open' } }]
+    const result = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toMatch(/call render_ui again:[\s\S]*open[\s\S]*message/)
+  })
+
   // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
   it('registers render_ui, marked always-load, only when the session enables it', async () => {
     const client = await connect(true)

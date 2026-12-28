@@ -1081,3 +1081,56 @@ it('preserves prior foreground input ownership across a mid-turn steer boundary'
     await test.close()
   }
 })
+
+it('marks live synthetic refusal frames as API error messages without inferring from ordinary text', async () => {
+  const feed = new ClaudeFeed((error) => {
+    throw error
+  })
+  const batches: ClaudeObservation[] = []
+  const observed = feed.observe((batch) => {
+    batches.push(batch)
+  })
+  const sessionId = randomUUID()
+  const refusalUuid = randomUUID()
+  const normalUuid = randomUUID()
+  const refusalText =
+    "API Error: cherryin:google/gemini-3.6-flash[1m] can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup"
+  const refusalBase = assistantMessage(sessionId, [{ type: 'text', text: refusalText, citations: null }], {
+    uuid: refusalUuid
+  })
+  const normalBase = assistantMessage(sessionId, [{ type: 'text', text: refusalText, citations: null }], {
+    uuid: normalUuid
+  })
+  feed.publish(
+    [],
+    [
+      {
+        source: 'live',
+        message: {
+          ...refusalBase,
+          message: {
+            ...refusalBase.message,
+            model: '<synthetic>',
+            stop_reason: 'refusal'
+          }
+        }
+      },
+      {
+        source: 'live',
+        message: {
+          ...normalBase,
+          message: {
+            ...normalBase.message,
+            model: 'claude-sonnet-4-6',
+            stop_reason: 'end_turn'
+          }
+        }
+      }
+    ]
+  )
+  await observed.drain()
+  await observed.stop()
+  const native = batches.flatMap((batch) => batch.native)
+  expect(native.find((entry) => entry.message.uuid === refusalUuid)?.isApiErrorMessage).toBe(true)
+  expect(native.find((entry) => entry.message.uuid === normalUuid)?.isApiErrorMessage).toBeUndefined()
+})

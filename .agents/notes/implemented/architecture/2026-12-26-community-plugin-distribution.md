@@ -6,7 +6,7 @@ English | [中文](2026-12-26-community-plugin-distribution.zh.md)
 
 ## Problem
 
-The [official plugin platform proposal](2026-12-18-official-plugin-platform.md) defines first-party native plugin distribution for reviewed source under `plugins/`, but leaves independent community authors with no separate publication, review-pinning, or discovery contract. Merging every community plugin into the host repository couples independent releases to desktop releases, while letting community packages share official release jobs, naming, or catalog signing keys would collapse the trust boundary between first-party native code and third-party code.
+The [official plugin platform proposal](2026-12-18-official-plugin-distribution-and-server.md) defines first-party native plugin distribution for reviewed source under `plugins/`, but leaves independent community authors with no separate publication, review-pinning, or discovery contract. Merging every community plugin into the host repository couples independent releases to desktop releases, while letting community packages share official release jobs, naming, or catalog signing keys would collapse the trust boundary between first-party native code and third-party code.
 
 Independent authors need a way to build and publish prebuilt npm packages under their own npm scope, submit versions for non-executing review and exact-byte pinning, and let clients inspect verified metadata without granting official native execution privileges.
 
@@ -22,7 +22,7 @@ Measured against `main` across `scripts/official-plugins/`, `src/main/features/p
 
 ## Bounded context and domain model
 
-Publishing a package, listing a version, and granting execution are independent decisions. Community distribution forms a separate non-privileged channel alongside the built-in and official native channels defined in the [official plugin platform proposal](2026-12-18-official-plugin-platform.md). Official release jobs accept neither community packages nor community registry records. A contributor who wants Cherry to maintain a plugin still submits source to the host repository for first-party review.
+Publishing a package, listing a version, and granting execution are independent decisions. Community distribution forms a separate non-privileged channel alongside the built-in and official native channels defined in the [official plugin platform proposal](2026-12-18-official-plugin-distribution-and-server.md). Official release jobs accept neither community packages nor community registry records. A contributor who wants Cherry to maintain a plugin still submits source to the host repository for first-party review.
 
 | Entity | Authority and lookup |
 | --- | --- |

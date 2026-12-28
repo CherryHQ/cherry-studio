@@ -10,10 +10,112 @@ Host platform SDK providing domain clients and defining Cherry Studio's plugin r
 | Check external modules in a plugin build or link finished entries | `./build` provides the server and UI module lists | Plugin platform |
 | Assemble UI host bridges and scope providers inside the app | `./host` (gated behind the `cherry-host` condition) | Host renderer |
 | Ask the host to perform an operation | The domain client supplied by the host | Host domain |
+| Describe a summary from a server plugin | The [GenUI authoring entry](src/server/genUi.ts) at `./gen-ui` | The host renders validated data |
+| Keep local state in an approved summary or dynamic header | [Worker adapter](src/worker/index.ts) at `./gen-ui/worker` | Each mount owns its React state. Cherry renders its controls. |
 | Render host UI inside a page | Component exports under `./ui` or `./ui/agent` | Host UI |
 | Let the host call your plugin | The slot, hook, provisioner or extension point declared by the host | Host declaring the call site |
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
+
+## Author a GenUI document
+
+Use the automatic JSX transform in a server `.tsx` file. The plugin build resolves
+`jsxImportSource` to this SDK's data constructors. No browser, React or model call is required.
+
+```tsx
+/** @jsxImportSource @cherrystudio/plugin-sdk/gen-ui */
+import { genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
+
+export function summary(label: string) {
+  return genUi(
+    <ui.Button id="details" label={label} actionRef="open" variant="ghost" size="sm" width="fill" align="start">
+      <ui.Icon id="icon" name="info" size="sm" />
+      <ui.Text id="title" variant="label" text={label} truncate />
+    </ui.Button>
+  )
+}
+```
+
+Keep IDs stable across updates. Call `genUi` before publishing to validate structure and props.
+A reference identifies a requested action only within a live host binding. Copying the
+document into chat or omitting the binding leaves the button disabled.
+
+## Publish a standalone badge
+
+Use the [server declaration](src/server/surfaces.ts) for placement and the returned snapshot
+for the current value. For example, a build plugin can publish a badge without a page or Worker.
+
+```ts
+import type { SurfaceProvider } from '@cherrystudio/plugin-sdk/server'
+
+export const buildStatus: SurfaceProvider = {
+  declaration: { badge: { id: 'build', labelKey: 'Build status', defaultVisible: false } },
+  async identity() { return 'local' },
+  async read() {
+    return { badge: { label: 'Passed', tone: 'success' }, actions: [] }
+  }
+}
+```
+
+Use literal labels when you omit `i18n`. Keep the ID stable across releases.
+The host reads saved visibility before applying `defaultVisible`. Optional `badge.content`
+can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the visible label.
+Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
+The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
+workspace source by itself. Declare a `panel` and matching HTML routes to open detail pages.
+Opt into the panel's Overview shortcut separately. Launchpad IDs can differ from page routes.
+
+The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
+verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory
+to override the plugin icon for a particular entry. The host uses its own glyph when both are missing.
+Use semantic icons for GenUI content.
+
+Declare `setup` and implement `readStatus(locale, signal)` for settings and workspace creation.
+The host renders read-only guidance above the form, offers Recheck and lists choices when ready.
+Return `avatarUrl` with an HTTPS URL and set `suggestAvatarAsIcon` to suggest a project icon.
+A manual choice takes priority. Only the selected choice handle can start preparation.
+
+## Add local interaction to a slot
+
+Return the static document and its display props together from the server's `read`, for example
+`{ summary, viewProps: { summary: { items, showFailed, showAll } }, actions }`. Keep accounts, clients
+and route targets on the server. The [GitHub filter](../../plugins/github/src/worker/ReviewSummary.tsx)
+uses a second entry with the normal React JSX transform.
+
+```tsx
+import { useState } from 'react'
+import { mountView, ui } from '@cherrystudio/plugin-sdk/gen-ui/worker'
+
+type Props = {
+  items: { id: string; label: string; openRef: string; failed: boolean }[]
+  showFailed: string
+  showAll: string
+}
+
+function Summary({ items, showFailed, showAll }: Props) {
+  const [filtered, setFiltered] = useState(false)
+  return (
+    <ui.Stack id="list">
+      <ui.Button id="filter" label={filtered ? showAll : showFailed} onClick={() => setFiltered((v) => !v)} />
+      {items.filter((row) => !filtered || row.failed).map(({ id, label, openRef }) => (
+        <ui.Button key={id} id={id} label={label} actionRef={openRef} />
+      ))}
+    </ui.Stack>
+  )
+}
+
+mountView(Summary)
+```
+
+`onClick` stays inside this Worker. A business button supplies the same ID, label and `actionRef`
+as its static counterpart. Cherry restores the visible button contents from that document and
+checks the binding again on selection. Keep IDs stable across reordering. A refresh preserves
+state on the same mount. Reopening a collapsed section starts fresh.
+
+Bundle the adapter with a matching React and `react-reconciler` pair. Do not import the server JSX
+runtime, window components or host clients in this entry. See the
+[packaging and approval requirements](../../docs/dev/references/plugin/README.md#interactive-plugin-slots)
+before opting in. Without approval the user still sees the server document.
 
 ## Call the host from a trusted plugin
 

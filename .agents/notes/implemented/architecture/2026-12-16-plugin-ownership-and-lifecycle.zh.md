@@ -12,7 +12,7 @@ Status: implemented
 
 ## Decision
 
-[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-platform.md)将这些所有权规则扩展到独立验证的原生包和托管 MCP 端点。普通包仍遵守静态导入限制。
+[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)将这些所有权规则扩展到独立验证的原生包和托管 MCP 端点。普通包仍遵守静态导入限制。
 
 ### Ownership — 谁是唯一写入者，谁只能读取？
 

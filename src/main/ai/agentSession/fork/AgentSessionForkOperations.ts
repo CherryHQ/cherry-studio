@@ -31,10 +31,11 @@ import { Sequencer } from '@shared/utils/async'
 
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
+import { isForkableMessageRow, resolveEditAvailability } from '../historyModel'
 import { isLiveRuntimeKind } from '../threadOwnership'
 import { provisionForkEnvironment, rollbackForkEnvironment } from './environment'
 import { copyForkWorkspace, forkFileIdentity, publishForkArtifact } from './files'
-import { getEditFailure, resolveForkBoundary } from './historyActions'
+import { resolveForkBoundary } from './historyActions'
 import { type AgentSessionForkResources, readForkResources, writeForkResources, removeForkResources } from './resources'
 import { workspaceHasReferences } from './workspaceCleanup'
 
@@ -131,7 +132,13 @@ export class AgentSessionForkOperations {
     sessionId: string,
     target: AgentSessionEditTarget,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      nativeEdit?: boolean
+    ) => T
   ): Promise<T> {
     if (this.edits.has(sessionId)) return Promise.reject(new AgentSessionEditError('busy'))
     const operationId = randomUUID()
@@ -149,7 +156,13 @@ export class AgentSessionForkOperations {
     operationId: string,
     signal: AbortSignal,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      nativeEdit?: boolean
+    ) => T
   ): Promise<T> {
     const database = application.get('DbService')
     const source = database.withWriteTx((tx) =>
@@ -158,14 +171,7 @@ export class AgentSessionForkOperations {
     if (source.version !== target.version) throw new AgentSessionEditError('history_changed')
     const agent = source.session.agentId ? agentService.getAgent(source.session.agentId) : undefined
     const driver = agent ? runtimeDriverRegistry.getAgentSessionDriver(agent.type) : undefined
-    const editFailure = getEditFailure(
-      driver?.fork && driver.isForkCheckpoint
-        ? { type: driver.type, isForkCheckpoint: driver.isForkCheckpoint.bind(driver) }
-        : driver
-          ? { type: driver.type }
-          : undefined,
-      source.plan.resolution
-    )
+    const editFailure = resolveEditAvailability(source.plan.resolution)
     if (editFailure) throw new AgentSessionEditError(editFailure)
     // oxlint-disable-next-line no-restricted-globals -- Fork once: detach the selected prefix before rewriting IDs and metadata.
     const prefix = structuredClone(source.prefix)
@@ -173,62 +179,78 @@ export class AgentSessionForkOperations {
       agentSessionForkService.readBindingsTx(tx, sessionId, target.messageId)
     )
     let nativeSessionId: string = randomUUID()
+    let nativeEdit = false
     let editedDurableStoreId: string | null | undefined
     let nativeContextId: string | undefined
     let resources: AgentSessionForkResources | undefined
     let orphanedContexts: AgentSessionContextRow[] = []
     let remappedGroupRowIds: Set<string> | undefined
     try {
-      const canForkPrefix =
-        prefix.length > 0 && source.boundary && resolveForkBoundary(driver, source.boundary).reason === null
-      const isSegmentHandoffEdit =
-        prefix.length > 0 && Boolean(source.user.contextId) && source.user.contextId !== source.boundary?.contextId
-      if (prefix.length && (canForkPrefix || !isSegmentHandoffEdit)) {
-        const row = source.boundary!
-        const boundary = resolveForkBoundary(driver, row)
-        if (boundary.reason) throw new AgentSessionEditError('checkpoint_unsupported')
-        const { anchor } = boundary
-        if (anchor.excludedMessageIds?.some((id) => prefix.some((row) => row.id === id)))
-          throw new AgentSessionForkError('history_changed')
-        const group = groupNativeHistory(prefix, bindings, driver).find((group) => group.rows.at(-1)?.id === row.id)!
-        if (!group || group.context.runtimeKind !== driver?.type)
-          throw new AgentSessionEditError('checkpoint_unsupported')
-        const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
-        if (group.context.runtimeKind === 'pi-durable') editedDurableStoreId = group.context.durableStoreId
-        const groupBackendId = group.context.durableStoreId ?? group.context.id
-        remappedGroupRowIds = new Set(group.rows.map((item) => item.id))
-        resources = {
-          version: 1,
-          operationId,
-          targetSessionId: sessionId,
-          resumeToken: '',
-          createdAt: Date.now(),
-          artifactDirectory: path.join(application.getPath('feature.agents.forks'), operationId),
-          published: []
+      // Native fork is preferred when the preceding boundary carries a valid checkpoint;
+      // otherwise the edit rebuilds a fresh native context from reference history.
+      if (prefix.length > 0 && source.boundary) {
+        const boundary = resolveForkBoundary(driver, source.boundary)
+        if (boundary.reason === null) {
+          try {
+            const row = source.boundary
+            const { anchor } = boundary
+            if (anchor.excludedMessageIds?.some((id) => prefix.some((row) => row.id === id)))
+              throw new AgentSessionForkError('history_changed')
+            const group = groupNativeHistory(prefix, bindings, driver).find((group) => group.rows.at(-1)?.id === row.id)
+            if (!group || group.context.runtimeKind !== driver?.type)
+              throw new AgentSessionForkError('unsupported_checkpoint')
+            const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
+            if (group.context.runtimeKind === 'pi-durable') editedDurableStoreId = group.context.durableStoreId
+            const groupBackendId = group.context.durableStoreId ?? group.context.id
+            remappedGroupRowIds = new Set(group.rows.map((item) => item.id))
+            resources = {
+              version: 1,
+              operationId,
+              targetSessionId: sessionId,
+              resumeToken: '',
+              createdAt: Date.now(),
+              artifactDirectory: path.join(application.getPath('feature.agents.forks'), operationId),
+              published: []
+            }
+            await this.prepareResources(resources)
+            const native = await boundary.fork({
+              sourceSessionId: sessionId,
+              sourceBackendId: groupBackendId,
+              checkpoint: anchor.checkpoint,
+              checkpoints,
+              targetSessionId: nativeSessionId,
+              recordNativePreparation: async (contextId) => {
+                resources!.nativePreparations = [{ backendId: groupBackendId, contextId }]
+                await writeForkResources(resources!)
+              },
+              targetCwd: source.environment?.path ?? source.workspace.path,
+              artifactDirectory: resources.artifactDirectory,
+              signal
+            })
+            if (!native.resumeToken.trim() || native.checkpoints.length !== checkpoints.length)
+              throw new AgentSessionForkError('history_corrupt')
+            nativeSessionId = native.resumeToken
+            nativeContextId = native.contextId
+            nativeEdit = true
+            resources.resumeToken = native.resumeToken
+            await writeForkResources(resources)
+            remapNativeHistory(prefix, [{ group, result: native }])
+            await this.publish(resources, native.publish, signal)
+          } catch (error) {
+            if (!isRebuildFallback(error)) throw error
+            if (resources) {
+              await this.cleanup(resources).catch((cleanupError) =>
+                logger.warn('Edit rollback requires recovery', { operationId, error: cleanupError })
+              )
+              resources = undefined
+            }
+            nativeSessionId = randomUUID()
+            nativeEdit = false
+            nativeContextId = undefined
+            editedDurableStoreId = undefined
+            remappedGroupRowIds = undefined
+          }
         }
-        await this.prepareResources(resources)
-        const native = await boundary.fork({
-          sourceSessionId: sessionId,
-          sourceBackendId: groupBackendId,
-          checkpoint: anchor.checkpoint,
-          checkpoints,
-          targetSessionId: nativeSessionId,
-          recordNativePreparation: async (contextId) => {
-            resources!.nativePreparations = [{ backendId: groupBackendId, contextId }]
-            await writeForkResources(resources!)
-          },
-          targetCwd: source.environment?.path ?? source.workspace.path,
-          artifactDirectory: resources.artifactDirectory,
-          signal
-        })
-        if (!native.resumeToken.trim() || native.checkpoints.length !== checkpoints.length)
-          throw new AgentSessionForkError('history_corrupt')
-        nativeSessionId = native.resumeToken
-        nativeContextId = native.contextId
-        resources.resumeToken = native.resumeToken
-        await writeForkResources(resources)
-        remapNativeHistory(prefix, [{ group, result: native }])
-        await this.publish(resources, native.publish, signal)
       }
       signal.throwIfAborted()
       await closeSource()
@@ -246,7 +268,7 @@ export class AgentSessionForkOperations {
               ?.row.id
           : undefined
         orphanedContexts = agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
-        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId)
+        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit)
         if (resources) {
           const preferredKind = agent && isLiveRuntimeKind(agent.type) ? agent.type : undefined
           const targetContext = agentSessionContextService.resolveBranchContextTx(
@@ -345,16 +367,19 @@ export class AgentSessionForkOperations {
   ): Promise<string> {
     signal.throwIfAborted()
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
-    const selected = preliminary.messages.find((row) => row.id === messageId)!
+    const selected = preliminary.messages.find((row) => row.id === messageId)
+    if (!selected) throw new AgentSessionForkSourceError('source_missing')
     const agent = agentService.getAgent(preliminary.agent.id)
     if (!agent) throw new AgentSessionForkSourceError('source_missing')
+    if (!canForkAtMessage(messageId, preliminary.messages)) throw new AgentSessionForkError('not_turn_boundary')
     const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
-    const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.forkAnchor })
-    if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
-    const { anchor } = boundary
+    // Native fork needs a checkpoint; every other message boundary rebuilds from product history.
+    const nativeBoundary = resolveForkBoundary(driver, { ...selected, anchor: selected.forkAnchor })
+    let native = nativeBoundary.reason === null
+    const anchor = nativeBoundary.reason === null ? nativeBoundary.anchor : undefined
     const excludedIds = [
       ...new Set([
-        ...(anchor.excludedMessageIds ?? []),
+        ...(anchor?.excludedMessageIds ?? []),
         ...preliminary.messages
           .filter(
             (row) =>
@@ -362,23 +387,37 @@ export class AgentSessionForkOperations {
               (row.status === 'pending' ||
                 row.status === 'streaming' ||
                 row.deliveryStatus === 'accepted' ||
-                row.deliveryStatus === 'delivering')
+                row.deliveryStatus === 'delivering' ||
+                row.deliveryStatus === 'failed')
           )
           .map((row) => row.id)
       ])
     ]
     const source = agentSessionForkService.read(sourceSessionId, messageId, excludedIds)
-    const groups = groupNativeHistory(source.messages, source.contexts, driver)
-    // A stale-resume reset reclaims the failed conversation's context while
-    // its checkpoint anchor survives. `groupNativeHistory` skips those rows,
-    // so an entirely cleared prefix yields zero groups: that is missing native
-    // history, not an empty fork — reject explicitly. Likewise, the selected
-    // checkpoint must have native coverage.
-    const anchoredRows = source.messages.filter((row) => RuntimeForkAnchorSchema.safeParse(row.forkAnchor).success)
-    if (anchoredRows.length > 0 && groups.length === 0) throw new AgentSessionForkError('unsupported_checkpoint')
-    const selectedAnchor = RuntimeForkAnchorSchema.safeParse(selected.forkAnchor)
-    if (selectedAnchor.success && !groups.some((group) => group.rows.some((row) => row.id === selected.id)))
-      throw new AgentSessionForkError('unsupported_checkpoint')
+    let groups: NativeHistoryGroup[] = []
+    if (native && driver) {
+      try {
+        groups = groupNativeHistory(source.messages, source.contexts, driver)
+        if (!groups.length) native = false
+        // A stale-resume reset reclaims the failed conversation's context while
+        // its checkpoint anchor survives. `groupNativeHistory` skips those rows,
+        // so the selected checkpoint may have no native coverage even though its
+        // anchor resolves: a partial native fork would publish the earlier groups
+        // while the selected segment silently rebuilds. Treat missing coverage of
+        // the selected row as missing native history and rebuild the whole child.
+        else if (!groups.some((group) => group.rows.some((row) => row.id === selected.id)))
+          throw new AgentSessionForkError('unsupported_checkpoint')
+        for (const group of groups) {
+          const row = group.rows.at(-1)!
+          if (resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor }).reason !== null)
+            throw new AgentSessionForkError('unsupported_checkpoint')
+        }
+      } catch (error) {
+        if (!isRebuildFallback(error)) throw error
+        native = false
+        groups = []
+      }
+    } else native = false
     const resources: AgentSessionForkResources = {
       version: 1,
       operationId,
@@ -424,36 +463,43 @@ export class AgentSessionForkOperations {
       }
       signal.throwIfAborted()
       const prepared: PreparedContext[] = []
-      for (const group of groups) {
-        signal.throwIfAborted()
-        if (group.context.runtimeKind !== driver?.type) throw new AgentSessionForkError('unsupported_checkpoint')
-        const row = group.rows.at(-1)!
-        const selected = resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor })
-        if (selected.reason) throw new AgentSessionForkError(selected.reason)
-        const artifactDirectory = path.join(resources.artifactDirectory, group.context.id)
-        await mkdir(artifactDirectory)
-        const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
-        const targetContextId = randomUUID()
-        const groupBackendId = group.context.durableStoreId ?? group.context.id
-        const result = await selected.fork({
-          sourceSessionId,
-          sourceBackendId: groupBackendId,
-          checkpoint: selected.anchor.checkpoint,
-          checkpoints,
-          targetSessionId: targetContextId,
-          recordNativePreparation: async (contextId) => {
-            resources.nativePreparations ??= []
-            resources.nativePreparations.push({ backendId: groupBackendId, contextId })
-            await writeForkResources(resources)
-          },
-          targetCwd,
-          artifactDirectory,
-          signal
-        })
-        if (!result.resumeToken.trim() || result.checkpoints.length !== checkpoints.length)
-          throw new AgentSessionForkError('history_corrupt')
-        for (const artifact of result.publish) assertArtifactSource(artifactDirectory, artifact.source)
-        prepared.push({ group, result: { ...result, contextId: result.contextId ?? targetContextId } })
+      if (native && driver) {
+        try {
+          for (const group of groups) {
+            signal.throwIfAborted()
+            if (group.context.runtimeKind !== driver.type) throw new AgentSessionForkError('unsupported_checkpoint')
+            const row = group.rows.at(-1)!
+            const boundary = resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor })
+            if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
+            const artifactDirectory = path.join(resources.artifactDirectory, group.context.id)
+            await mkdir(artifactDirectory)
+            const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
+            const targetContextId = randomUUID()
+            const groupBackendId = group.context.durableStoreId ?? group.context.id
+            const result = await boundary.fork({
+              sourceSessionId,
+              sourceBackendId: groupBackendId,
+              checkpoint: boundary.anchor.checkpoint,
+              checkpoints,
+              targetSessionId: targetContextId,
+              recordNativePreparation: async (contextId) => {
+                resources.nativePreparations ??= []
+                resources.nativePreparations.push({ backendId: groupBackendId, contextId })
+                await writeForkResources(resources)
+              },
+              targetCwd,
+              artifactDirectory,
+              signal
+            })
+            if (!result.resumeToken.trim() || result.checkpoints.length !== checkpoints.length)
+              throw new AgentSessionForkError('history_corrupt')
+            for (const artifact of result.publish) assertArtifactSource(artifactDirectory, artifact.source)
+            prepared.push({ group, result: { ...result, contextId: result.contextId ?? targetContextId } })
+          }
+        } catch (error) {
+          if (!isRebuildFallback(error)) throw error
+          prepared.length = 0
+        }
       }
       signal.throwIfAborted()
       const cloned = cloneMessages(source.messages, resources.targetSessionId, prepared, messageId)
@@ -647,6 +693,32 @@ export class AgentSessionForkOperations {
 
 type ForkBinding = ReturnType<typeof agentSessionForkService.readBindingsTx>[number]
 type ForkMessage = AgentSessionMessageRecord & { forkAnchor?: unknown; checkpointContextId?: string }
+
+const REBUILD_FALLBACK_REASONS = new Set([
+  'runtime_unsupported',
+  'legacy_history',
+  'not_turn_boundary',
+  'history_missing',
+  'history_changed',
+  'history_corrupt',
+  'unsupported_checkpoint'
+])
+
+function isRebuildFallback(error: unknown): boolean {
+  return error instanceof AgentSessionForkError && REBUILD_FALLBACK_REASONS.has(error.reason)
+}
+
+function canForkAtMessage(
+  messageId: string,
+  rows: readonly Pick<ForkMessage, 'id' | 'role' | 'status' | 'delivery' | 'replyId'>[]
+): boolean {
+  const index = rows.findIndex((row) => row.id === messageId)
+  if (index < 0) return false
+  const selected = rows[index]
+  if (!isForkableMessageRow(selected)) return false
+  if (selected.role === 'assistant') return true
+  return !(selected.replyId && rows.slice(0, index).some((row) => row.id === selected.replyId))
+}
 interface NativeHistoryGroup {
   context: ForkBinding
   rows: ForkMessage[]

@@ -113,3 +113,32 @@ it('rejects an expired checkpoint even when the server responds 304', async () =
   fetch.mockResolvedValueOnce(new Response(null, { status: 304 }))
   await expect(client().refresh()).rejects.toThrow('Expired catalog')
 })
+
+it('uses the host transport exclusively for both the signed catalog and the selected tarball', async () => {
+  const { client, fetch, assets, id, releases } = await fixture()
+  const local = vi.fn(async (url: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+    const raw = assets.get(String(url))
+    if (!raw || init?.redirect !== 'manual' || init.credentials !== 'omit') throw new Error('Unexpected trial request')
+    return new Response(new Uint8Array(raw))
+  })
+  const host = client(local)
+  await host.refresh()
+  const pkg = await host.download(id, '1.0.0')
+  expect(pkg.archive.integrity).toBe(releases[0].integrity)
+  expect(local).toHaveBeenCalledTimes(2)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  { platform: 'win32-arm64' as const },
+  { channel: 'preview' as const },
+  { engines: { cherry: '>=4', sdk: '^1.2.0' } },
+  { engines: { cherry: '>=2', sdk: '^3.0.0' } }
+])('hides incompatible releases before downloading %o', async (patch) => {
+  const { client, publish, releases, fetch, id } = await fixture()
+  await publish(2, { releases: releases.map((release) => ({ ...release, ...patch })) })
+  const service = client()
+  expect(await service.refresh()).toEqual([])
+  await expect(service.download(id, '1.0.0')).rejects.toThrow()
+  expect(fetch).toHaveBeenCalledOnce()
+})

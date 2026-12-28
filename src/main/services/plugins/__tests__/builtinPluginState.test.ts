@@ -25,7 +25,8 @@ describe('built-in plugin presets', () => {
   const read = (pluginId: string = id) => getBuiltinComponentAccess(pluginId)
   const approval = { kind: 'tool', field: 'autoApprove', server, name: 'kb_manage' } as const
 
-  it.each(['builtin.github', 'builtin.vcs'])('starts %s disabled and preserves an explicit opt-in', (pluginId) => {
+  it('starts Git disabled and preserves an explicit opt-in', () => {
+    const pluginId = 'builtin.vcs'
     initializeBuiltinPlugins([pluginId])
     expect(builtinPluginState.get(pluginId).enabled).toBe(false)
     builtinPluginState.update(pluginId, { kind: 'plugin', enabled: true })

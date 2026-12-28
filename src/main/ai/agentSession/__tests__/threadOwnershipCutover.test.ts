@@ -453,10 +453,9 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
     expect(await readSessionHistory(sessionId, u3.id, h2.id)).toBeUndefined()
 
-    // Prior H1 message stays readable; while H1 is active on another runtime, Claude reports unsupported_checkpoint
-    // and u2 (first input after switch) remains editable (boundary a1 is from H1 while u2 belongs to H2).
+    // Prior H1 message stays readable and offers rebuild fork
     expect(messages.getSessionMessage(sessionId, a1.id).data.parts).toEqual([{ type: 'text', text: 'durable answer' }])
-    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(a1.id)?.fork).toBe('unsupported_checkpoint')
+    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(a1.id)?.fork).toBeNull()
     expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(u2.id)?.edit).toBeNull()
 
     // Both active contexts remain in the orphan keep-set until same-backend replacement or explicit reclaim.
@@ -476,7 +475,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     ).toEqual([])
     const h1Reclaimable = application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, h1.id))
     expect(h1Reclaimable.status).toBe('reclaimable')
-    expect(readHistoryActions(sessionId, [a1.id]).get(a1.id)?.fork).toBe('legacy_history')
+    expect(readHistoryActions(sessionId, [a1.id]).get(a1.id)?.fork).toBeNull()
     expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(false)
     expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
 
