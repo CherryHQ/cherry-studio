@@ -66,6 +66,18 @@ describe('workspace icon discovery on disk', () => {
     expect(await discover()).toMatchObject({ status: 'found', path: 'build/icon.png' })
   })
 
+  it.each([
+    ['electron-builder.yml', 'icon: custom.png', 'build'],
+    ['package.json', '{"build":{"linux":{"icon":"custom.png"},"directories":{"buildResources":"design"}}}', 'design']
+  ])('resolves the Builder resource before its same-named root fallback in %s', async (file, config, folder) => {
+    await put(file, config)
+    await put('custom.png')
+    expect(await discover()).toMatchObject({ status: 'found', path: 'custom.png' })
+    const path = folder + '/custom.png'
+    await put(path, await sharp(icon).resize(64, 64).png().toBuffer())
+    expect(await discover()).toMatchObject({ status: 'found', path })
+  })
+
   it('keeps the standard Electron icon when a higher-ranked declaration is corrupt', async () => {
     await put('package.json', JSON.stringify({ build: { icon: 'invalid.png' } }))
     await put('invalid.png', 'not an image')

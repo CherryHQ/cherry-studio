@@ -53,6 +53,18 @@ describe('static Icon Composer discovery', () => {
     }
   }
 
+  it.each([6, 8])('keeps the displayed aspect ratio of JPEG layers with EXIF orientation %i', async (orientation) => {
+    const jpeg = await sharp({ create: { width: 120, height: 180, channels: 3, background: '#ff0000' } })
+      .withMetadata({ orientation })
+      .jpeg()
+      .toBuffer()
+    await writeFile(join(directory, bundle, 'Assets', 'rotated.jpg'), jpeg)
+    await setLayers([{ 'image-name': 'rotated.jpg' }])
+    const pixel = await pixels(manifest)
+    expect(pixel(3, 32)[0]).toBeGreaterThan(240)
+    expect(pixel(32, 3)).toEqual([0, 0, 255, 255])
+  })
+
   it('pins the default appearance, skipping hidden and theme-only alternatives', async () => {
     const dark = { appearance: 'dark', value: 'unavailable.png' }
     await setLayers([

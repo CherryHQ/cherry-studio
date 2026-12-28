@@ -23,7 +23,8 @@ async function encodeThumbnail(
   format: string,
   maxPixels: number,
   isCache: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  frame?: Pick<IconImage, 'width' | 'height'>
 ): Promise<IconImage | null> {
   const meta = await image.metadata().catch(() => null)
   signal.throwIfAborted()
@@ -33,6 +34,7 @@ async function encodeThumbnail(
     !width ||
     !height ||
     width * height > maxPixels ||
+    (frame && (frame.width !== width || frame.height !== height)) ||
     (isCache && (width > WORKSPACE_ICON_EDGE || height > WORKSPACE_ICON_EDGE))
   ) {
     return null
@@ -45,7 +47,7 @@ async function encodeThumbnail(
     .toBuffer()
     .catch(() => null)
   signal.throwIfAborted()
-  return thumbnail && thumbnail.length <= MAX_THUMBNAIL_BYTES ? { thumbnail, width, height } : null
+  return thumbnail && thumbnail.length <= MAX_THUMBNAIL_BYTES ? { thumbnail, ...meta.autoOrient } : null
 }
 
 class WorkspaceIconDecoderService {
@@ -93,8 +95,15 @@ class WorkspaceIconDecoderService {
             pixels,
             frame.kind === 'dib' ? { ...options, raw: { width, height, channels: 4 } } : options
           )
-          const result = await encodeThumbnail(image, frame.kind === 'dib' ? 'raw' : 'png', maxPixels, isCache, signal)
-          if (result?.width === width && result.height === height) return result
+          const result = await encodeThumbnail(
+            image,
+            frame.kind === 'dib' ? 'raw' : 'png',
+            maxPixels,
+            isCache,
+            signal,
+            frame
+          )
+          if (result) return result
         }
         return null
       }

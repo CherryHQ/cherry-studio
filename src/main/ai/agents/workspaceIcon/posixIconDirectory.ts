@@ -1,15 +1,16 @@
 import { type BigIntStats, constants } from 'node:fs'
 import { open, opendir } from 'node:fs/promises'
-import { promisify } from 'node:util'
 
 import { isLinux, isMac } from '@main/core/platform'
 import { AsyncInitializer } from '@shared/utils/async'
-import { KB } from '@shared/utils/constants'
 
 import { workspaceFileIdentity } from '../workspaceFileIdentity'
 import { DirectoryScanLimit, type IconEntry, IncompleteDiscovery } from './types'
 
 // macOS sys/attr.h. Request only ATTR_CMN_RETURNED_ATTRS, NAME and OBJTYPE.
+// The 36-byte header plus a name and its terminator are aligned to 8 bytes.
+const MIN_RECORD = 40
+const MAX_RECORD = 36 + 1024 + 4 // Darwin MAXPATHLEN, including the terminator, rounded up to 8 bytes.
 const NAME_AND_TYPE = 0x09
 const attributes = Buffer.alloc(24)
 attributes.writeUInt16LE(5)
@@ -17,7 +18,15 @@ attributes.writeUInt32LE(0x80000000 + NAME_AND_TYPE, 4)
 const bulk = new AsyncInitializer(async () => {
   const { default: koffi } = await import('koffi')
   const libc = koffi.load('/usr/lib/libSystem.B.dylib')
-  return promisify(libc.func('getattrlistbulk', 'int', ['int', 'void *', 'void *', 'size_t', 'uint64_t']).async)
+  const read = libc.func('getattrlistbulk', 'int', ['int', 'void *', 'void *', 'size_t', 'uint64_t'])
+  return (fd: number, bytes: Buffer, size: number) =>
+    new Promise<number>((resolve, reject) => {
+      read.async(fd, attributes, bytes, size, 0, (error: unknown, count: number) => {
+        // Koffi restores the worker's errno only for the duration of this callback.
+        if (error || (count === -1 && koffi.errno() !== koffi.os.errno.ERANGE)) reject(new IncompleteDiscovery())
+        else resolve(count)
+      })
+    })
 })
 
 export function darwinDirectoryEntries(bytes: Buffer, count: number): IconEntry[] {
@@ -50,15 +59,26 @@ export function darwinDirectoryEntries(bytes: Buffer, count: number): IconEntry[
 
 async function readDarwin(fd: number, limit: number, signal: AbortSignal) {
   const read = await bulk.get()
-  const bytes = Buffer.alloc(16 * KB)
+  const bytes = Buffer.alloc(Math.max(MAX_RECORD, (limit + 1) * MIN_RECORD))
   const entries: IconEntry[] = []
   for (;;) {
     signal.throwIfAborted()
-    const count = Number(await read(fd, attributes, bytes, bytes.length, 0))
+    // getattrlistbulk has a byte limit only. Leave space for at most one overflow record.
+    let size = (limit - entries.length + 1) * MIN_RECORD
+    let count = await read(fd, bytes, size)
+    // A long name can exceed the last short batch. ERANGE leaves the directory offset unchanged.
+    // Grow by at most one minimum record so only that next entry can fit.
+    while (count === -1 && size < MAX_RECORD) {
+      signal.throwIfAborted()
+      const previous = size
+      size = Math.min(size + MIN_RECORD, MAX_RECORD)
+      count = await read(fd, bytes, size)
+      if (count !== -1 && (count !== 1 || bytes.readUInt32LE(0) <= previous)) throw new IncompleteDiscovery()
+    }
     if (count === 0) return entries
     if (count < 0) throw new IncompleteDiscovery()
     if (count + entries.length > limit) throw new DirectoryScanLimit()
-    entries.push(...darwinDirectoryEntries(bytes, count))
+    entries.push(...darwinDirectoryEntries(bytes.subarray(0, size), count))
   }
 }
 
