@@ -327,28 +327,38 @@ describe('InferenceServiceBase dispatch', () => {
 
   it.each([embeddingInferenceProcess, ocrInferenceProcess, asrInferenceProcess])(
     '$id skips a cancelled queued request without killing the active process',
+    { timeout: 2000 },
     async (processDefinition) => {
       definition = { ...definition, cancellation: processDefinition.cancellation }
       const { service, adapter } = await createService()
       const controller = new AbortController()
       const reason = new Error('caller gave up')
+      let blockingSettled = false
+      const blocking = service.block().finally(() => {
+        blockingSettled = true
+      })
 
-      const blocking = service.block()
-      await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'first request in flight')
-      const queued = rejectionOf(service.ping(controller.signal))
-      controller.abort(reason)
-      await flushMicrotasks()
-      expect(adapter.spawns[0].child.killed).toBe(false)
-      childStates[0].release()
+      try {
+        await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'first request in flight')
+        const queued = rejectionOf(service.ping(controller.signal))
+        controller.abort(reason)
+        await flushMicrotasks()
+        expect(await queued).toBe(reason)
+        expect(blockingSettled).toBe(false)
+        expect(adapter.spawns[0].child.killed).toBe(false)
 
-      await expect(blocking).resolves.toBe('released')
-      expect(await queued).toBe(reason)
-      expect(adapter.spawns[0].child.killed).toBe(false)
-      expect(adapter.spawns).toHaveLength(1)
-      expect(
-        adapter.spawns[0].child.frames.filter((frame) => frame.kind === 'request').map((frame) => frame.method)
-      ).toEqual(['wait'])
-      await service.terminate()
+        childStates[0].release()
+        await expect(blocking).resolves.toBe('released')
+        expect(adapter.spawns[0].child.killed).toBe(false)
+        expect(adapter.spawns).toHaveLength(1)
+        expect(
+          adapter.spawns[0].child.frames.filter((frame) => frame.kind === 'request').map((frame) => frame.method)
+        ).toEqual(['wait'])
+      } finally {
+        childStates[0]?.release()
+        await blocking.catch(() => {})
+        await service.terminate()
+      }
     }
   )
 

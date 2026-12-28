@@ -13,8 +13,10 @@ type KnowledgeErrorTranslator = (
     | 'knowledge.error.missing_embedding_model'
     | 'knowledge.error.missing_vector_store'
     | 'knowledge.error.directory_not_migrated'
+    | 'knowledge.error.document_too_large'
     | 'knowledge.error.empty_indexable_text'
     | 'knowledge.error.indexing_interrupted'
+    | 'knowledge.error.indexing_timed_out'
     | 'knowledge.error.local_ocr_model_not_downloaded'
 ) => string
 
@@ -113,12 +115,16 @@ const translateKnowledgeItemErrorCode = (code: KnowledgeItemErrorCode, t: Knowle
   switch (code) {
     case 'directory_not_migrated':
       return t('knowledge.error.directory_not_migrated')
+    case 'document_too_large':
+      return t('knowledge.error.document_too_large')
     case 'empty_indexable_text':
       return t('knowledge.error.empty_indexable_text')
     case 'local_ocr_model_not_downloaded':
       return t('knowledge.error.local_ocr_model_not_downloaded')
     case 'indexing_interrupted':
       return t('knowledge.error.indexing_interrupted')
+    case 'indexing_timed_out':
+      return t('knowledge.error.indexing_timed_out')
     default:
       return code satisfies never
   }

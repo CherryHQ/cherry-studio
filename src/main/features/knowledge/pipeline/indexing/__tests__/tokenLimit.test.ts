@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { ChunkedKnowledgeContent } from '../chunk'
 import { refineChunksByTokenLimit } from '../tokenLimit'
@@ -111,5 +111,45 @@ describe('refineChunksByTokenLimit', () => {
     }
     expect(refined.chunks.at(-1)?.charEnd).toBe(12)
     expectVerbatimSlices(refined)
+  })
+
+  it('batches token counting via countTokensBatch and only splits oversized chunks', async () => {
+    const texts = Array.from({ length: 130 }, (_, i) => (i === 70 ? 'oversized-chunk' : `c${i}`))
+    let offset = 0
+    const chunks = texts.map((text, unitIndex) => {
+      const charStart = offset
+      const charEnd = charStart + text.length
+      offset = charEnd + 1
+      return { unitIndex, charStart, charEnd, text }
+    })
+    const countTokensBatch = vi.fn(async (batch: string[]) => batch.map((text) => text.length))
+    const countTokens = vi.fn(countChars)
+
+    const refined = await refineChunksByTokenLimit(
+      { contentText: texts.join(' '), chunks },
+      { maxTokens: 5, overlapTokens: 0, countTokens, countTokensBatch }
+    )
+
+    expect(countTokensBatch).toHaveBeenCalledTimes(3)
+    expect(countTokensBatch.mock.calls.map(([batch]) => batch.length)).toEqual([64, 64, 2])
+    expect(countTokens.mock.calls.length).toBeGreaterThan(0)
+    expect(countTokens.mock.calls.length).toBeLessThan(20)
+    expect(refined.chunks.length).toBeGreaterThan(130)
+    for (const chunk of refined.chunks) {
+      expect(chunk.text.length).toBeLessThanOrEqual(5)
+    }
+    expectVerbatimSlices(refined)
+  })
+
+  it('stops refining immediately when signal is aborted', async () => {
+    const controller = new AbortController()
+    controller.abort(new Error('token limit aborted'))
+
+    await expect(
+      refineChunksByTokenLimit(
+        { contentText: 'alpha beta', chunks: [{ unitIndex: 0, charStart: 0, charEnd: 10, text: 'alpha beta' }] },
+        { maxTokens: 4, overlapTokens: 0, countTokens: countChars, signal: controller.signal }
+      )
+    ).rejects.toThrow('token limit aborted')
   })
 })

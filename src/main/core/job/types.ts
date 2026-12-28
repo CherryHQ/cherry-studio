@@ -1,6 +1,13 @@
 import type { LoggerService } from '@main/core/logger/LoggerService'
-import type { JobError, JobSnapshot, JobStatus } from '@shared/data/api/schemas/jobs'
-import type { CatchUpPolicy, RetryPolicy, Trigger } from '@shared/data/api/schemas/jobs'
+import type {
+  CatchUpPolicy,
+  JobError,
+  JobErrorCode,
+  JobSnapshot,
+  JobStatus,
+  RetryPolicy,
+  Trigger
+} from '@shared/data/api/schemas/jobs'
 
 import type { JobPayloadOf, JobType } from './jobRegistry'
 
@@ -93,6 +100,11 @@ export interface JobHandler<TPayload = unknown> {
   cancelTimeoutMs?: number
   /** Execute one job attempt. Throw to fail; reject with AbortError to cancel. */
   execute(ctx: JobContext<TPayload>): Promise<unknown>
+  /**
+   * Optional retry predicate. Return false to skip retries and finalize as failed.
+   * MUST stay a method-shorthand declaration (like `execute`) for bivariance under strictFunctionTypes.
+   */
+  shouldRetry?(error: unknown, info: { code: JobErrorCode; isTimeout: boolean; attempt: number }): boolean
   /**
    * Optional synchronous observer of a newly committed row, before dispatch.
    * enqueueTx defers this until after commit; rollback and idempotency hits skip it.

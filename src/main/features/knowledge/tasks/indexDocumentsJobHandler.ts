@@ -11,7 +11,9 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import {
   getKnowledgeItemDisplayTitle,
   isCompletedVectorKnowledgeBase,
-  KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT
+  KNOWLEDGE_ITEM_ERROR_DOCUMENT_TOO_LARGE,
+  KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT,
+  KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT
 } from '@shared/data/types/knowledge'
 import type { KeyedMutex } from '@shared/utils/async'
 
@@ -37,6 +39,21 @@ const logger = loggerService.withContext('Knowledge:IndexDocumentsJobHandler')
 // Chunks per embedMany call while rebuilding an item's material. Small enough to
 // surface incremental progress, large enough to not multiply request overhead.
 const EMBEDDING_PROGRESS_BATCH_SIZE = 10
+// Built-in local embedding runs one text at a time on a single worker queue, so smaller
+// slices let concurrent jobs interleave and keep progress updates smooth.
+const LOCAL_EMBEDDING_PROGRESS_BATCH_SIZE = 4
+const EMBEDDING_BATCH_TIMEOUT_MS = 180_000
+const MAX_CHUNKS_PER_DOCUMENT = 5_000
+const NON_RETRYABLE_KNOWLEDGE_ITEM_ERRORS = new Set<string>([
+  KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT,
+  KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT,
+  KNOWLEDGE_ITEM_ERROR_DOCUMENT_TOO_LARGE
+])
+
+export interface IndexDocumentsJobHandlerOptions {
+  embeddingBatchTimeoutMs?: number
+  maxChunksPerDocument?: number
+}
 
 /**
  * How long the final percentage lingers after the job exits. The list's item status
@@ -60,8 +77,12 @@ type LoadedDocuments = Awaited<ReturnType<typeof loadKnowledgeItemDocuments>>
 
 export function createIndexDocumentsJobHandler(
   knowledgeLockManager: KeyedMutex,
-  onIndexReady?: (payload: { baseId: string; itemId: string; name?: string }) => void
+  onIndexReady?: (payload: { baseId: string; itemId: string; name?: string }) => void,
+  options: IndexDocumentsJobHandlerOptions = {}
 ): JobHandler<KnowledgeIndexDocumentsPayload> {
+  const embeddingBatchTimeoutMs = options.embeddingBatchTimeoutMs ?? EMBEDDING_BATCH_TIMEOUT_MS
+  const maxChunksPerDocument = options.maxChunksPerDocument ?? MAX_CHUNKS_PER_DOCUMENT
+
   return {
     // Don't auto-resume on restart — a deliberate app quit must not re-spend the
     // embedding API; the item is parked at `failed` and reindexed on demand.
@@ -75,6 +96,15 @@ export function createIndexDocumentsJobHandler(
       maxDelayMs: 30_000
     },
     defaultTimeoutMs: 30 * 60 * 1000,
+    shouldRetry(error, info) {
+      if (info.isTimeout) {
+        return false
+      }
+      if (error instanceof Error && NON_RETRYABLE_KNOWLEDGE_ITEM_ERRORS.has(error.message)) {
+        return false
+      }
+      return true
+    },
 
     async execute(ctx) {
       ctx.signal.throwIfAborted()
@@ -122,6 +152,17 @@ export function createIndexDocumentsJobHandler(
         throw new Error(KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT)
       }
 
+      if (chunked.chunks.length > maxChunksPerDocument) {
+        logger.warn('Knowledge item exceeded maximum chunk limit; failing indexing', {
+          baseId: ctx.input.baseId,
+          itemId: ctx.input.itemId,
+          jobId: ctx.jobId,
+          chunkCount: chunked.chunks.length,
+          maxChunksPerDocument
+        })
+        throw new Error(KNOWLEDGE_ITEM_ERROR_DOCUMENT_TOO_LARGE)
+      }
+
       // Mark embedding separately so the UI reflects the current long-running phase.
       // No base mutation lock here either — same reasoning as the 'reading' status above.
       reportKnowledgeProgress(ctx, 40, { stage: 'embedding', currentFile: 0, totalFiles: 1 })
@@ -134,7 +175,7 @@ export function createIndexDocumentsJobHandler(
         // Use readableItem, not item: for a freshly captured url it carries the snapshot
         // relativePath, so the material's relative_path is the real `raw/` snapshot path
         // (matching the migrator) instead of the item-id virtual placeholder.
-        const rebuildInput = await buildRebuildMaterialInput(ctx, base, readableItem, chunked)
+        const rebuildInput = await buildRebuildMaterialInput(ctx, base, readableItem, chunked, embeddingBatchTimeoutMs)
 
         // The atomic material rebuild and final status flip must stay together under the base mutation lock.
         reportKnowledgeProgress(ctx, 80, { stage: 'writing', currentFile: 0, totalFiles: 1 })
@@ -229,7 +270,7 @@ async function readItemDocuments(
   item: IndexableKnowledgeItem
 ): Promise<LoadedDocuments> {
   ctx.signal.throwIfAborted()
-  return await loadKnowledgeItemDocuments(item)
+  return await loadKnowledgeItemDocuments(item, ctx.signal)
 }
 
 type SnapshotCaptureSpec = {
@@ -349,7 +390,8 @@ async function buildRebuildMaterialInput(
   ctx: JobContext<KnowledgeIndexDocumentsPayload>,
   base: KnowledgeBase,
   item: IndexableKnowledgeItem,
-  chunked: ChunkedKnowledgeContent
+  chunked: ChunkedKnowledgeContent,
+  embeddingBatchTimeoutMs: number
 ): Promise<RebuildMaterialInput> {
   ctx.signal.throwIfAborted()
 
@@ -379,15 +421,44 @@ async function buildRebuildMaterialInput(
       // embeds anything and must not surface a spurious 0%. No TTL while active;
       // the exit path applies one (see EMBEDDING_PROGRESS_LINGER_TTL_MS).
       cacheService.setShared(progressKey, 0)
+      const batchSize =
+        base.embeddingModelId === LOCAL_EMBEDDING_UNIQUE_MODEL_ID
+          ? LOCAL_EMBEDDING_PROGRESS_BATCH_SIZE
+          : EMBEDDING_PROGRESS_BATCH_SIZE
       const vectors: number[][] = []
-      for (let i = 0; i < missing.length; i += EMBEDDING_PROGRESS_BATCH_SIZE) {
+      for (let i = 0; i < missing.length; i += batchSize) {
         ctx.signal.throwIfAborted()
-        const batch = missing.slice(i, i + EMBEDDING_PROGRESS_BATCH_SIZE)
-        const batchVectors = await embedKnowledgeTexts(
-          base,
-          batch.map(([, body]) => body),
-          ctx.signal
-        )
+        const batch = missing.slice(i, i + batchSize)
+        const batchController = new AbortController()
+        const batchTimer = setTimeout(() => {
+          batchController.abort(new Error(KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT))
+        }, embeddingBatchTimeoutMs)
+        batchTimer.unref?.()
+        const batchSignal = AbortSignal.any([ctx.signal, batchController.signal])
+        let batchVectors: number[][]
+        try {
+          batchVectors = await embedKnowledgeTexts(
+            base,
+            batch.map(([, body]) => body),
+            batchSignal
+          )
+        } catch (error) {
+          if (batchController.signal.aborted && !ctx.signal.aborted) {
+            logger.warn('Embedding batch timed out; failing indexing', {
+              baseId: ctx.input.baseId,
+              itemId: ctx.input.itemId,
+              jobId: ctx.jobId,
+              batchStart: i,
+              batchLength: batch.length,
+              totalMissing: missing.length,
+              embeddingBatchTimeoutMs
+            })
+            throw new Error(KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT)
+          }
+          throw error
+        } finally {
+          clearTimeout(batchTimer)
+        }
         vectors.push(...batchVectors)
         cacheService.setShared(progressKey, Math.round((vectors.length / missing.length) * 100))
       }

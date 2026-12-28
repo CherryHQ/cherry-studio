@@ -224,4 +224,26 @@ describe('splitTextWithOffsets — separator and strategy', () => {
       expectVerbatimSlices(text, chunks)
     }
   })
+
+  it('handles many headings and code fences cleanly with binary-search lookup', () => {
+    const unit = (i: number) =>
+      `## Section ${i}\n\nParagraph ${i} with details.\n\n\`\`\`ts\nconst v${i} = ${i}\nconst w${i} = v${i} + 1\n\`\`\`\n\n`
+    const text = Array.from({ length: 400 }, (_, i) => unit(i)).join('')
+
+    const start = performance.now()
+    const chunks = splitTextWithOffsets(text, { chunkSize: 120, chunkOverlap: 20 })
+    const elapsedMs = performance.now() - start
+
+    expect(chunks.length).toBeGreaterThan(10)
+    expect(elapsedMs).toBeLessThan(1_000)
+    expectVerbatimSlices(text, chunks)
+    // No chunk boundary should land strictly inside any fenced code block.
+    for (const match of text.matchAll(/```ts\n[\s\S]*?```/g)) {
+      const fenceStart = match.index
+      const fenceEnd = fenceStart + match[0].length
+      for (const chunk of chunks) {
+        expect(chunk.end > fenceStart && chunk.end < fenceEnd).toBe(false)
+      }
+    }
+  })
 })

@@ -16,7 +16,9 @@ const expectKnowledgeItemsQuery = (baseId: string, enabled: boolean) => {
     swrOptions: {
       refreshInterval: expect.any(Function),
       keepPreviousData: false,
-      revalidateAll: expect.any(Boolean)
+      revalidateAll: expect.any(Boolean),
+      shouldRetryOnError: true,
+      onErrorRetry: expect.any(Function)
     }
   })
 }

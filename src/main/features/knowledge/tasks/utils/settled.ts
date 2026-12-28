@@ -2,7 +2,11 @@ import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import type { JobSettledEvent } from '@main/core/job/types'
 import type { LoggerService } from '@main/core/logger/LoggerService'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
-import { KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED } from '@shared/data/types/knowledge'
+import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
+import {
+  KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
+  KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT
+} from '@shared/data/types/knowledge'
 
 export async function markKnowledgeItemFailedOnSettled(
   event: JobSettledEvent<{ itemId: string }>,
@@ -13,14 +17,14 @@ export async function markKnowledgeItemFailedOnSettled(
 
   const { itemId } = event.input
 
-  // A cancelled indexing job for a non-deleting item means it was aborted by an
-  // app quit / restart (knowledge has no per-item user cancel), so store the
-  // localized `indexing_interrupted` code (the UI maps it to a "reindex to
-  // finish" message) instead of the raw internal abort string.
+  // Map aborted/timed-out indexing jobs to stable error codes so the UI shows
+  // localized guidance instead of raw internal abort or timeout strings.
   const reason =
     event.status === 'cancelled'
       ? KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED
-      : event.error?.message?.trim() || `Job ${event.status}`
+      : event.error?.code === JOB_ERROR_CODES.HANDLER_TIMEOUT
+        ? KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT
+        : event.error?.message?.trim() || `Job ${event.status}`
   try {
     const item = knowledgeItemService.getById(itemId)
     if (item.status === 'deleting') return
