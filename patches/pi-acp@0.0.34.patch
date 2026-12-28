@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab2c60bb68 100755
+index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792036e07cd 100755
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -720,6 +720,7 @@ function toToolCallLocations(args, cwd, line) {
@@ -18,7 +18,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
        fileCommands: params.fileCommands ?? []
      });
      this.sessions.set(sessionId, session);
-@@ -802,12 +804,35 @@ var SessionManager = class {
+@@ -802,13 +804,38 @@ var SessionManager = class {
        mcpServers: params.mcpServers,
        proc: params.proc,
        conn: params.conn,
@@ -51,10 +51,13 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
 +    return { model: model.provider + "/" + model.id, tokens, contextWindow: model.contextWindow };
 +  }
 +}
++const compactionEvents = process.env.PI_ACP_COMPACTION_EVENTS === "1";
  var PiAcpSession = class {
++  compactionId;
    sessionId;
    cwd;
-@@ -822,6 +847,9 @@ var PiAcpSession = class {
+   mcpServers;
+@@ -822,6 +849,9 @@ var PiAcpSession = class {
    cancelRequested = false;
    // Current in-flight turn (if any). Additional prompts are queued.
    pendingTurn = null;
@@ -64,7 +67,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
    turnQueue = [];
    // Track tool call statuses and ensure they are monotonic (pending -> in_progress -> completed).
    // Some pi events can arrive out of order (e.g. late toolcall_* deltas after execution starts),
-@@ -847,6 +875,7 @@ var PiAcpSession = class {
+@@ -847,6 +877,7 @@ var PiAcpSession = class {
      this.mcpServers = opts.mcpServers;
      this.proc = opts.proc;
      this.conn = opts.conn;
@@ -72,7 +75,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
      this.fileCommands = opts.fileCommands ?? [];
      this.proc.onEvent((ev) => this.handlePiEvent(ev));
    }
-@@ -867,10 +896,10 @@ var PiAcpSession = class {
+@@ -867,10 +898,10 @@ var PiAcpSession = class {
        content: { type: "text", text: this.startupInfo }
      });
    }
@@ -85,7 +88,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
        if (this.pendingTurn) {
          this.turnQueue.push(queued);
          this.emit({
-@@ -937,9 +966,16 @@ var PiAcpSession = class {
+@@ -937,9 +968,16 @@ var PiAcpSession = class {
      await this.flushEmits();
    }
    async settleTurn() {
@@ -105,7 +108,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
      this.pendingTurn = null;
      this.inAgentLoop = false;
      const next = this.turnQueue.shift();
-@@ -993,20 +1029,21 @@ var PiAcpSession = class {
+@@ -993,20 +1031,21 @@ var PiAcpSession = class {
    }
    startTurn(t) {
      this.cancelRequested = false;
@@ -133,28 +136,61 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
          }
          this.pendingTurn = null;
          this.inAgentLoop = false;
-@@ -1253,7 +1290,12 @@ var PiAcpSession = class {
+@@ -1253,24 +1292,39 @@ var PiAcpSession = class {
          });
          break;
        }
 +      case "compaction_start":
-+      case "compaction_end":
-+        this.lastRequest = undefined;
-+        break;
        case "auto_compaction_start": {
+-        this.emit({
+-          sessionUpdate: "agent_message_chunk",
+-          content: {
+-            type: "text",
+-            text: "Context nearing limit, running automatic compaction..."
+-          }
+-        });
 +        this.lastRequest = undefined;
-         this.emit({
-           sessionUpdate: "agent_message_chunk",
-           content: {
-@@ -1264,6 +1306,7 @@ var PiAcpSession = class {
++        if (compactionEvents && ev.reason !== "manual") {
++          this.compactionId = crypto.randomUUID();
++          this.emit({ sessionUpdate: "compaction_update", compactionId: this.compactionId, status: "in_progress" });
++        } else if (ev.type === "auto_compaction_start") {
++          this.emit({
++            sessionUpdate: "agent_message_chunk",
++            content: { type: "text", text: "Context nearing limit, running automatic compaction..." }
++          });
++        }
          break;
        }
++      case "compaction_end":
        case "auto_compaction_end": {
+-        this.emit({
+-          sessionUpdate: "agent_message_chunk",
+-          content: {
+-            type: "text",
+-            text: "Automatic compaction finished; context was summarized to continue the session."
+-          }
+-        });
 +        this.lastRequest = undefined;
-         this.emit({
-           sessionUpdate: "agent_message_chunk",
-           content: {
-@@ -1281,6 +1324,16 @@ var PiAcpSession = class {
++        if (compactionEvents && ev.reason !== "manual" && this.compactionId) {
++          const compactionId = this.compactionId;
++          this.compactionId = undefined;
++          const summary = ev.result?.summary;
++          const status = ev.aborted ? "cancelled" : typeof summary === "string" ? "completed" : ev.errorMessage ? "failed" : "cancelled";
++          this.emit({
++            sessionUpdate: "compaction_update", compactionId, status,
++            ...(status === "completed" && { summary: [{ type: "text", text: summary }] }),
++            ...(status === "failed" && { error: ev.errorMessage })
++          });
++        } else if (!compactionEvents && ev.type === "auto_compaction_end") {
++          this.emit({
++            sessionUpdate: "agent_message_chunk",
++            content: { type: "text", text: "Automatic compaction finished; context was summarized to continue the session." }
++          });
++        }
+         break;
+       }
+       case "agent_start": {
+@@ -1281,6 +1335,16 @@ var PiAcpSession = class {
          break;
        }
        case "agent_end": {
@@ -171,7 +207,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
          this.inAgentLoop = false;
          break;
        }
-@@ -1307,14 +1360,28 @@ var PiAcpSession = class {
+@@ -1307,14 +1371,28 @@ var PiAcpSession = class {
        return;
      }
      if (method === "input" || method === "editor") {
@@ -208,7 +244,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
        return;
      }
      if (method === "notify") {
-@@ -1887,7 +1954,7 @@ function mergeCommands(a, b) {
+@@ -1887,7 +1965,7 @@ function mergeCommands(a, b) {
    }
    return out;
  }
@@ -217,7 +253,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
  var PiAcpAgent = class {
    conn;
    sessions = new SessionManager();
-@@ -1973,9 +2040,19 @@ var PiAcpAgent = class {
+@@ -1973,9 +2051,19 @@ var PiAcpAgent = class {
        this.restoringSessions.delete(sessionId);
      }
    }
@@ -237,7 +273,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
      return {
        protocolVersion: requested === supportedVersion ? requested : supportedVersion,
        agentInfo: {
-@@ -1989,6 +2066,7 @@ var PiAcpAgent = class {
+@@ -1989,6 +2077,7 @@ var PiAcpAgent = class {
          supportsTerminalAuthMeta: params?.clientCapabilities?._meta?.["terminal-auth"] === true
        }),
        agentCapabilities: {
@@ -245,7 +281,28 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
          loadSession: true,
          mcpCapabilities: { http: false, sse: false },
          promptCapabilities: {
-@@ -2494,9 +2572,14 @@ ${JSON.stringify(stats, null, 2)}`;
+@@ -2140,6 +2229,20 @@ var PiAcpAgent = class {
+         const r = res && typeof res === "object" ? res : null;
+         const tokensBefore = typeof r?.tokensBefore === "number" ? r.tokensBefore : null;
+         const summary = typeof r?.summary === "string" ? r.summary : null;
++        if (compactionEvents) {
++          if (summary !== null) {
++            await this.conn.sessionUpdate({
++              sessionId: session.sessionId,
++              update: {
++                sessionUpdate: "compaction_update",
++                compactionId: crypto.randomUUID(),
++                status: "completed",
++                summary: [{ type: "text", text: summary }]
++              }
++            });
++          }
++          return { stopReason: "end_turn" };
++        }
+         const headerLines = [
+           `Compaction completed.${customInstructions ? " (custom instructions applied)" : ""}`,
+           tokensBefore !== null ? `Tokens before: ${tokensBefore}` : null
+@@ -2494,9 +2597,14 @@ ${JSON.stringify(stats, null, 2)}`;
          return { stopReason: "end_turn" };
        }
      }
@@ -263,7 +320,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..52a3328520c80b784c067aeea54a97ab
    }
    async cancel(params) {
      const session = this.sessions.maybeGet(params.sessionId);
-@@ -2820,6 +2903,7 @@ async function getModelState(proc, pre) {
+@@ -2820,6 +2928,7 @@ async function getModelState(proc, pre) {
      }
    })();
    const model = state?.model;

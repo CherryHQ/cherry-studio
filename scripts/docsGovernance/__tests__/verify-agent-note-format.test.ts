@@ -258,3 +258,190 @@ Risk.
     expect(checkAgentNote('.agents/notes/proposed/feature/2026-08-20-decision.md', supportingContent)).toEqual([])
   })
 })
+
+const architectureSpecProposed = `# Agent Note: Compiler-verified docs architecture
+
+Status: proposed
+
+English | [中文](2026-12-25-docs-arch.zh.md)
+
+## Problem
+
+Docs drift silently.
+
+## Current behavior and evidence
+
+Measured baseline evidence.
+
+## Bounded context and domain model
+
+Four bounded contexts.
+
+## Ownership and boundaries
+
+One owner per fact.
+
+## Invariants
+
+- INV-DOC-01 — No broken references.
+
+## Lifecycle, failure, and recovery
+
+Failure falls back safely.
+
+## Falsifiable assumptions and revisit conditions
+
+Revisit if compiler overhead exceeds 3s.
+
+## Alternatives considered
+
+Regex lint rules were rejected.
+
+## Proposal
+
+Adopt TypeScript 7.1 content mappers.
+
+## Compatibility and migration
+
+Roll out in four layers.
+
+## Acceptance criteria
+
+- AC1 — Mapper rejects broken source references. (verification: unit)
+- AC2 — Docs gate stays green. (verification: docs gate)
+
+## Risks
+
+Upstream protocol changes.
+`
+
+const architectureSpecImplemented = architectureSpecProposed
+  .replace('Status: proposed', 'Status: implemented')
+  .replace(
+    '## Proposal\n\nAdopt TypeScript 7.1 content mappers.',
+    '## Decision\n\nAdopt TypeScript 7.1 content mappers.'
+  )
+  .replace(
+    '## Acceptance criteria\n\n- AC1 — Mapper rejects broken source references. (verification: unit)\n- AC2 — Docs gate stays green. (verification: docs gate)\n\n## Risks\n\nUpstream protocol changes.',
+    '## Consequences\n\nCompiler-verified docs gate runs in CI.\n\n## Verification\n\n- AC1 — `pnpm test:scripts`: verifies mapper diagnostics.\n- AC2 — `pnpm docs:check`: verifies corpus compliance.'
+  )
+
+const architectureSpecRejected = architectureSpecProposed
+  .replace('Status: proposed', 'Status: rejected — superseded by simpler native check')
+  .replace(
+    '## Acceptance criteria\n\n- AC1 — Mapper rejects broken source references. (verification: unit)\n- AC2 — Docs gate stays green. (verification: docs gate)\n\n## Risks\n\nUpstream protocol changes.',
+    '## Rejection rationale\n\nMaintenance cost outweighed benefits.'
+  )
+
+describe('checkAgentNote Architecture Spec schema', () => {
+  it('accepts a proposed Architecture Spec with all twelve domain-first sections in order', () => {
+    expect(
+      checkAgentNote('.agents/notes/proposed/architecture/2026-12-25-docs-arch.md', architectureSpecProposed)
+    ).toEqual([])
+  })
+
+  it('accepts an implemented Architecture Spec with or without optional retained context sections', () => {
+    expect(
+      checkAgentNote('.agents/notes/implemented/architecture/2026-12-25-docs-arch.md', architectureSpecImplemented)
+    ).toEqual([])
+
+    const compactImplemented = architectureSpecImplemented
+      .replace('## Current behavior and evidence\n\nMeasured baseline evidence.\n\n', '')
+      .replace('## Compatibility and migration\n\nRoll out in four layers.\n\n', '')
+
+    expect(
+      checkAgentNote('.agents/notes/implemented/architecture/2026-12-25-docs-arch.md', compactImplemented)
+    ).toEqual([])
+  })
+
+  it('accepts a rejected Architecture Spec with domain sections and rejection rationale', () => {
+    expect(
+      checkAgentNote('.agents/notes/rejected/architecture/2026-12-25-docs-arch.md', architectureSpecRejected)
+    ).toEqual([])
+  })
+
+  it('rejects a proposed Architecture Spec that places Proposal before domain sections', () => {
+    const proposalFirst = architectureSpecProposed
+      .replace('## Proposal\n\nAdopt TypeScript 7.1 content mappers.\n\n', '')
+      .replace(
+        '## Current behavior and evidence',
+        '## Proposal\n\nAdopt TypeScript 7.1 content mappers.\n\n## Current behavior and evidence'
+      )
+
+    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-25-docs-arch.md', proposalFirst)).toEqual(
+      expect.arrayContaining([
+        'section ## Current behavior and evidence must appear before ## Proposal in an Architecture Spec',
+        'section ## Bounded context and domain model must appear before ## Proposal in an Architecture Spec',
+        'section ## Invariants must appear before ## Proposal in an Architecture Spec'
+      ])
+    )
+  })
+
+  it('rejects a partial Architecture Spec that adds one signature section without the rest', () => {
+    const partial = proposed
+      .replace('A user observes the promised result.', 'A user observes the promised result. (verification: renderer)')
+      .replace('The failure case is rejected.', 'The failure case is rejected. (verification: unit)')
+      .replace('## Proposal', '## Invariants\n\nInvariant.\n\n## Proposal')
+
+    expect(checkAgentNote('.agents/notes/proposed/feature/2026-08-20-decision.md', partial)).toEqual(
+      expect.arrayContaining([
+        'missing required section ## Current behavior and evidence',
+        'missing required section ## Bounded context and domain model',
+        'missing required section ## Ownership and boundaries',
+        'missing required section ## Lifecycle, failure, and recovery',
+        'missing required section ## Falsifiable assumptions and revisit conditions',
+        'missing required section ## Compatibility and migration'
+      ])
+    )
+  })
+
+  it('rejects duplicate or empty Architecture Spec sections', () => {
+    const invalid = architectureSpecProposed
+      .replace('## Invariants\n\n- INV-DOC-01 — No broken references.', '## Invariants')
+      .replace(
+        '## Risks\n\nUpstream protocol changes.',
+        '## Risks\n\nUpstream protocol changes.\n\n## Risks\n\nDuplicate risk.'
+      )
+
+    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-25-docs-arch.md', invalid)).toEqual(
+      expect.arrayContaining([
+        'section ## Invariants must not be empty',
+        'duplicate section ## Risks is not allowed in an Architecture Spec'
+      ])
+    )
+  })
+
+  it('requires Architecture Spec format for proposed architecture notes from the cutoff date onward', () => {
+    const legacyProposed = proposed
+      .replace('A user observes the promised result.', 'A user observes the promised result. (verification: renderer)')
+      .replace('The failure case is rejected.', 'The failure case is rejected. (verification: unit)')
+
+    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-25-legacy.md', legacyProposed)).toEqual([])
+    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-26-new.md', legacyProposed)).toEqual(
+      expect.arrayContaining([
+        'missing required section ## Current behavior and evidence',
+        'missing required section ## Bounded context and domain model',
+        'missing required section ## Invariants',
+        'missing required section ## Falsifiable assumptions and revisit conditions',
+        'missing required section ## Compatibility and migration'
+      ])
+    )
+  })
+
+  it('rejects out-of-order optional sections in an implemented Architecture Spec', () => {
+    const misordered = architectureSpecImplemented
+      .replace('## Compatibility and migration\n\nRoll out in four layers.\n\n', '')
+      .replace(
+        '## Verification',
+        '## Verification\n\n- AC1 — `pnpm test:scripts`: verifies mapper diagnostics.\n- AC2 — `pnpm docs:check`: verifies corpus compliance.\n\n## Compatibility and migration\n\nRoll out in four layers.'
+      )
+      .replace(
+        '## Verification\n\n- AC1 — `pnpm test:scripts`: verifies mapper diagnostics.\n- AC2 — `pnpm docs:check`: verifies corpus compliance.\n\n## Compatibility and migration\n\nRoll out in four layers.\n\n- AC1 — `pnpm test:scripts`: verifies mapper diagnostics.\n- AC2 — `pnpm docs:check`: verifies corpus compliance.',
+        '## Verification\n\n- AC1 — `pnpm test:scripts`: verifies mapper diagnostics.\n- AC2 — `pnpm docs:check`: verifies corpus compliance.\n\n## Compatibility and migration\n\nRoll out in four layers.'
+      )
+
+    expect(checkAgentNote('.agents/notes/implemented/architecture/2026-12-25-docs-arch.md', misordered)).toContain(
+      'section ## Compatibility and migration must appear before ## Verification in an Architecture Spec'
+    )
+  })
+})

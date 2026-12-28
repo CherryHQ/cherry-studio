@@ -8,7 +8,7 @@ The location tool reads your phone's current position; health tools read existin
 
 ## Manage permissions
 
-Use Standard mode and a tool-capable text model, then authorize access when prompted or inspect **Settings → System Permissions**.
+Use Standard mode and a tool-capable text model, then grant access when prompted. To check permissions later, tap **More** and open **Settings → System Permissions** at the top right.
 
 Revoke app access in the relevant system settings. The old agent switches are gone. Minimal mode excludes app tools without revoking OS permission.
 

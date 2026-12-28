@@ -585,12 +585,14 @@
 }
 
 .tiptap ul[data-type='taskList'] li {
-  align-items: center;
+  align-items: flex-start;
   display: flex;
 }
 
 .tiptap ul[data-type='taskList'] li > label {
   flex: 0 0 auto;
+  height: 1lh;
+  line-height: var(--editor-paragraph-line-height, 1.6);
   margin-right: 0.5rem;
   user-select: none;
   display: flex;

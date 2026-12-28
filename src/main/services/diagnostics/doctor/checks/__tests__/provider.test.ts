@@ -13,10 +13,12 @@ const services = vi.hoisted(() => ({
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
-    CherryCloudService: { isReady: true, getStatus: services.getCherryCloudStatus },
-    DesktopRegionService: { getEdition: () => services.edition }
+    CherryCloudService: { isReady: true, getStatus: services.getCherryCloudStatus }
   } as never)
 })
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: { getEdition: () => services.edition }
+}))
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getByProviderId: services.getByProviderId }
 }))

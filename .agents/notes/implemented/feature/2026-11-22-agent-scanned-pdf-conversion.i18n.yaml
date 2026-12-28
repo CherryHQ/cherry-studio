@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-22-agent-scanned-pdf-conversion.md
+2026-11-22-agent-scanned-pdf-conversion.md: 74c450f68b0cda896f98d6f38ee48eb211cdb947
+2026-11-22-agent-scanned-pdf-conversion.zh.md: c49fe569402ed1a80b36336aff6744efa63edb70

@@ -17,8 +17,15 @@ import { type StoredEndpointConfigOverride, userProviderTable } from '@data/db/s
 import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
-import { notifyModelsDeleted, selectSessionsUsingModelsTx } from '@data/services/modelDeletionEffects'
+import {
+  clearDeletedCompressionModelPreferenceTx,
+  clearSessionsUsingLocalModelsTx,
+  getUserDefaultModelIds,
+  notifyModelsDeleted,
+  selectSessionsUsingModelsTx
+} from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import type { ProviderDisplayMetadata, ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { applyMoves, insertManyWithOrderKey, insertWithOrderKey } from '@data/services/utils/orderKey'
 import {
@@ -32,6 +39,7 @@ import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/e
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateProviderDto, ListProvidersQuery, UpdateProviderDto } from '@shared/data/api/schemas/providers'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import type { FileEntryId } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
 import type {
   ApiKeyEntry,
@@ -180,6 +188,25 @@ function normalizeApiKeyEntry(entry: ApiKeyEntry): ApiKeyEntry {
   }
 }
 
+/**
+ * Read a row's stored API keys as an array.
+ *
+ * The column is a JSON text column typed as `ApiKeyEntry[]`, but nothing validates the parsed
+ * value at runtime. A row written by external tooling can hold an object or a scalar, which
+ * `?? []` lets through. Treat any non-array as "no keys" and log the provider id so one bad
+ * row cannot take down the whole provider list.
+ */
+function readStoredApiKeys(row: Pick<UserProviderRow, 'providerId' | 'apiKeys'>): ApiKeyEntry[] {
+  if (Array.isArray(row.apiKeys)) return row.apiKeys
+  if (row.apiKeys != null) {
+    logger.warn('Ignoring malformed stored apiKeys (expected an array)', {
+      providerId: row.providerId,
+      type: typeof row.apiKeys
+    })
+  }
+  return []
+}
+
 function normalizeApiKeyEntries(apiKeys: ApiKeyEntry[]): ApiKeyEntry[] {
   const seenKeys = new Set<string>()
   const seenIds = new Set<string>()
@@ -274,14 +301,18 @@ function projectEndpointConfigOverrides(
 /**
  * Convert database row to Provider entity
  */
-function rowToRuntimeProvider(row: UserProviderRow, metadata?: ProviderDisplayMetadata): Provider {
+function rowToRuntimeProvider(
+  row: UserProviderRow,
+  metadata?: ProviderDisplayMetadata,
+  preloadedLogoFileId?: FileEntryId | null
+): Provider {
   const providerRegistryService = getDataService('ProviderRegistryService')
   const presetMetadata =
     metadata ?? providerRegistryService.getProviderDisplayMetadata(row.providerId, row.presetProviderId)
 
   // Process API keys (strip actual key values for security)
   // oxlint-disable-next-line no-unused-vars
-  const apiKeys = (row.apiKeys ?? []).map(({ key: _key, ...rest }) => rest)
+  const apiKeys = readStoredApiKeys(row).map(({ key: _key, ...rest }) => rest)
 
   // Determine auth type
   let authType: AuthType = 'api-key'
@@ -300,7 +331,10 @@ function rowToRuntimeProvider(row: UserProviderRow, metadata?: ProviderDisplayMe
   // slot → no lookup. A present id is never dangling (the ref row's
   // `file_entry_id` FK is `on delete cascade`), so letting `getUrl` throw
   // surfaces a real invariant break instead of swallowing it.
-  const logoFileId = getSingleFileRefId(providerLogoFileRefTable, row.providerId)
+  const logoFileId =
+    preloadedLogoFileId !== undefined
+      ? preloadedLogoFileId
+      : getSingleFileRefId(providerLogoFileRefTable, row.providerId)
 
   return {
     id: row.providerId,
@@ -366,20 +400,26 @@ class ProviderService {
       conditions.push(eq(userProviderTable.isEnabled, query.enabled))
     }
 
+    const baseQuery = db
+      .select({
+        provider: userProviderTable,
+        logoFileId: providerLogoFileRefTable.fileEntryId
+      })
+      .from(userProviderTable)
+      .leftJoin(providerLogoFileRefTable, eq(providerLogoFileRefTable.sourceId, userProviderTable.providerId))
+
     const rows =
       conditions.length > 0
-        ? db
-            .select()
-            .from(userProviderTable)
+        ? baseQuery
             .where(and(...conditions))
             .orderBy(asc(userProviderTable.orderKey))
             .all()
-        : db.select().from(userProviderTable).orderBy(asc(userProviderTable.orderKey)).all()
+        : baseQuery.orderBy(asc(userProviderTable.orderKey)).all()
 
     const providers: Provider[] = []
-    for (const row of rows) {
-      const metadata = getAvailableProviderMetadata(row)
-      if (metadata) providers.push(rowToRuntimeProvider(row, metadata))
+    for (const { provider, logoFileId } of rows) {
+      const metadata = getAvailableProviderMetadata(provider)
+      if (metadata) providers.push(rowToRuntimeProvider(provider, metadata, logoFileId ?? null))
     }
     return providers
   }
@@ -458,11 +498,20 @@ class ProviderService {
    */
   getByProviderId(providerId: string): Provider {
     const db = application.get('DbService').getDb()
-    const [row] = db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).limit(1).all()
+    const [result] = db
+      .select({
+        provider: userProviderTable,
+        logoFileId: providerLogoFileRefTable.fileEntryId
+      })
+      .from(userProviderTable)
+      .leftJoin(providerLogoFileRefTable, eq(providerLogoFileRefTable.sourceId, userProviderTable.providerId))
+      .where(eq(userProviderTable.providerId, providerId))
+      .limit(1)
+      .all()
 
-    assertProviderAvailable(row, providerId)
+    assertProviderAvailable(result?.provider, providerId)
 
-    return rowToRuntimeProvider(row)
+    return rowToRuntimeProvider(result.provider, undefined, result.logoFileId ?? null)
   }
 
   /**
@@ -647,7 +696,7 @@ class ProviderService {
 
     assertProviderAvailable(row, providerId)
 
-    const allKeys = row.apiKeys ?? []
+    const allKeys = readStoredApiKeys(row)
     if (override !== undefined) {
       const matched = allKeys.find((entry) => entry.key === override)
       return matched ? toResolvedProviderApiKey(override, 'matched', matched) : unknownCredential(override)
@@ -702,7 +751,7 @@ class ProviderService {
 
     assertProviderAvailable(row, providerId)
 
-    const apiKeys = row.apiKeys ?? []
+    const apiKeys = readStoredApiKeys(row)
     return options.enabled ? apiKeys.filter((k) => k.isEnabled) : apiKeys
   }
 
@@ -736,7 +785,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
 
       // Skip if key value already exists
       if (existingKeys.some((k) => k.key === key)) {
@@ -833,7 +882,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
       const keyIndex = existingKeys.findIndex((entry) => entry.id === keyId)
 
       if (keyIndex === -1) {
@@ -903,7 +952,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
       const updatedKeys = existingKeys.filter((entry) => entry.id !== keyId)
 
       if (updatedKeys.length === existingKeys.length) {
@@ -927,13 +976,15 @@ class ProviderService {
 
   /**
    * Delete a provider. Canonical preset providers (where providerId === presetProviderId)
-   * cannot be deleted. User-created providers that inherit from a preset can be deleted.
+   * cannot be deleted. Switch any default models before deleting a user-created provider.
    */
   delete(providerId: string): void {
     assertManagedCherryProviderMutationAllowed(providerId, `delete provider ${providerId}`)
 
+    const defaultModelIds = getUserDefaultModelIds()
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
+    let clearedCompressModelPreference = false
     const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
@@ -963,14 +1014,23 @@ class ProviderService {
         .all()
 
       providerModelIds.push(...models.map((model) => model.id))
-      pinService.purgeForEntitiesTx(
-        tx,
-        'model',
-        models.map((model) => model.id)
-      )
+      const defaultModel = providerModelIds.find((id) => defaultModelIds.has(id))
+      if (defaultModel) {
+        throw DataApiErrorFactory.invalidOperation(
+          `delete provider ${providerId}`,
+          `Select a different default model before removing ${defaultModel}`
+        )
+      }
+
+      pinService.purgeForEntitiesTx(tx, 'model', providerModelIds)
+      pluginStorageService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       // Read affected session overrides before the provider-row delete: the FK
       // cascade clears agent_session.model (via user_model) inside this same tx.
-      affectedSessionIds = selectSessionsUsingModelsTx(tx, providerModelIds)
+      affectedSessionIds = [
+        ...selectSessionsUsingModelsTx(tx, providerModelIds),
+        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+      ]
+      clearedCompressModelPreference = clearDeletedCompressionModelPreferenceTx(tx, providerModelIds)
 
       // DB-only: drop the logo slot's ref (the file is preserved per the
       // file layer's policy). The FK cascade would also clear it on row delete;
@@ -991,7 +1051,7 @@ class ProviderService {
     })
 
     if (deletedModelCount > 0) pinService.notifyPurged()
-    notifyModelsDeleted(providerModelIds, affectedSessionIds)
+    notifyModelsDeleted(providerModelIds, affectedSessionIds, { clearedCompressModelPreference })
 
     logger.info('Deleted provider', { providerId })
   }

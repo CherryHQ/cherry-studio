@@ -16,6 +16,40 @@ const loader = new RegistryLoader({
 })
 
 describe('Alibaba Qwen catalog', () => {
+  it.each(['qwen-image-3.0-pro', 'qwen-image-2.0-pro', 'qwen-image-2.0', 'wan2.7-image', 'wan2.7-image-pro'])(
+    'resolves the Token Plan generation transport for %s from the shipped catalog',
+    (apiModelId) => {
+      const offer = loader.findOverride('qwen-token-plan', apiModelId)
+      expect(offer?.imageGeneration?.modes.generate?.vendorTransport).toEqual({
+        endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+        isSync: true
+      })
+    }
+  )
+
+  it.each([
+    ['qwen-audio-3.0-tts-plus', 'audio-generation'],
+    ['qwen-audio-3.0-realtime-plus', 'audio-generation'],
+    ['qwen-audio-3.0-asr-flash', 'audio-transcript'],
+    ['wan3.0-video', 'video-generation'],
+    ['happywan', 'video-generation']
+  ])('classifies the Token Plan API ID %s as %s when the listing omits modalities', (id, capability) => {
+    expect(loader.findModel(id)?.capabilities).toContain(capability)
+  })
+
+  it('uses the OpenRouter offer limit rather than the native Qwen4 Max limit', () => {
+    expect(loader.findModel('qwen4-max')).toMatchObject({ contextWindow: 1_000_000, maxOutputTokens: 262_144 })
+    expect(loader.findOverride('openrouter', 'qwen/qwen4-max')).toMatchObject({
+      apiModelId: 'qwen/qwen4-max',
+      limits: { maxOutputTokens: 131_072 },
+      reasoningContracts: {
+        'openai-chat-completions': {
+          support: { defaultEffort: 'high', supportedEfforts: ['xhigh', 'high', 'low', 'none'] }
+        }
+      }
+    })
+  })
+
   it('preserves Flash Next video inputs in the creator source and shipped catalog', () => {
     const creator = CREATORS.find(({ id }) => id === 'alibaba')
     const source = creator?.models?.find(({ id }) => id === 'qwen3-8-flash-next')

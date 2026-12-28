@@ -13,6 +13,7 @@ import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceT
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
+import { MessageCaptureModeProvider } from '../blocks/MessageCaptureModeContext'
 import MessageItem from '../frame/MessageFrame'
 import {
   useMessageListActions,
@@ -47,9 +48,14 @@ interface Props {
   captureMode?: boolean
   registerMessageElement?: (id: string, element: HTMLElement | null) => void
   isLatestAssistantGroup?: boolean
+  aiDisclaimer?: string
   directAssistantModelsByUserId?: ReadonlyMap<string, Model[]>
   onMultiModelMessageStyleChange?: (style: MultiModelMessageStyle) => void
   messageTail?: {
+    messageId: string
+    content: ReactNode
+  }
+  messageFooter?: {
     messageId: string
     content: ReactNode
   }
@@ -77,14 +83,16 @@ const MessageGroup = ({
   captureMode = false,
   registerMessageElement,
   isLatestAssistantGroup = false,
+  aiDisclaimer,
   directAssistantModelsByUserId,
   onMultiModelMessageStyleChange,
-  messageTail
+  messageTail,
+  messageFooter
 }: Props) => {
   const messageLength = messages.length
 
   // Hooks
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()
@@ -385,6 +393,7 @@ const MessageGroup = ({
         showModelIdentity: !isMultiModelGroup || multiModelMessageStyle !== 'fold',
         lockedMentionedModels: directAssistantModelsByUserId?.get(message.id),
         messageTail: messageTail?.messageId === message.id ? messageTail.content : undefined,
+        messageFooter: messageFooter?.messageId === message.id ? messageFooter.content : undefined,
         message,
         messageParts: partsByMessageId
           ? (messagePartsAt(partsByMessageId, message.id) ?? EMPTY_MESSAGE_PARTS)
@@ -407,7 +416,8 @@ const MessageGroup = ({
           ])}>
           <MessageItem
             onSelectContext={onSelectContext}
-            isGroupContextMessage={isGrouped && message.id === groupContextMessageId}
+            isGroupContextMessage={isMultiModelGroup && message.id === groupContextMessageId}
+            aiDisclaimer={message.id === selectedMessageId ? aiDisclaimer : undefined}
             {...messageProps}
           />
         </MessageWrapper>
@@ -446,6 +456,7 @@ const MessageGroup = ({
     },
     [
       actions.openBrowserUrl,
+      aiDisclaimer,
       isMultiSelectMode,
       quoteTopicId,
       isGrid,
@@ -461,6 +472,7 @@ const MessageGroup = ({
       gridPopoverTrigger,
       partsByMessageId,
       messageTail,
+      messageFooter,
       captureMode,
       currentTabId,
       registerRenderedMessageElement
@@ -476,39 +488,45 @@ const MessageGroup = ({
           data-message-id={anchor.id}
           messageId={anchor.id}
           onElementChange={registerHistoricalElement}>
-          <MessageItem message={anchor} messageParts={historicalParts} hideMenuBar />
+          <MessageItem
+            message={anchor}
+            messageParts={historicalParts}
+            isLatestAssistantMessage={isLatestAssistantGroup}
+            aiDisclaimer={aiDisclaimer}
+          />
         </MessageWrapper>
       </GroupContainer>
     )
   }
 
   return (
-    <GroupContainer
-      id={messages[0].parentId ? `message-group-${messages[0].parentId}` : undefined}
-      className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
-      <GridContainer
-        ref={horizontalGroupRef}
-        $count={messageLength}
+    <MessageCaptureModeProvider captureMode={captureMode}>
+      <GroupContainer
+        id={messages[0].parentId ? `message-group-${messages[0].parentId}` : undefined}
         className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
-        {messages.map(renderMessage)}
-      </GridContainer>
-      {isGrouped && (
-        <MessageGroupMenuBar
-          sticky={!captureMode && multiModelMessageStyle === 'fold'}
-          multiModelMessageStyle={multiModelMessageStyle}
-          setMultiModelMessageStyle={(style) => {
-            setMultiModelMessageStyle(style)
-            onMultiModelMessageStyleChange?.(style)
-            messages.forEach((message) => {
-              updateMessageUiState(message.id, { multiModelMessageStyle: style })
-            })
-          }}
-          messages={messages}
-          selectMessageId={selectedMessageId}
-          setSelectedMessage={setSelectedMessage}
-        />
-      )}
-    </GroupContainer>
+        <GridContainer
+          ref={horizontalGroupRef}
+          $count={messageLength}
+          className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
+          {messages.map(renderMessage)}
+        </GridContainer>
+        {isGrouped && (
+          <MessageGroupMenuBar
+            multiModelMessageStyle={multiModelMessageStyle}
+            setMultiModelMessageStyle={(style) => {
+              setMultiModelMessageStyle(style)
+              onMultiModelMessageStyleChange?.(style)
+              messages.forEach((message) => {
+                updateMessageUiState(message.id, { multiModelMessageStyle: style })
+              })
+            }}
+            messages={messages}
+            selectMessageId={selectedMessageId}
+            setSelectedMessage={setSelectedMessage}
+          />
+        )}
+      </GroupContainer>
+    </MessageCaptureModeProvider>
   )
 }
 
@@ -577,7 +595,6 @@ const MessageWrapper = ({
   onElementChange,
   ...props
 }: Omit<ComponentProps<'div'>, 'ref'> & MessageWrapperProps) => {
-  void $isInPopover
   const isHorizontal = className?.includes('horizontal')
   const isGridCard = className?.includes('grid') && !className?.includes('in-popover')
   const setElementRef = useCallback(
@@ -668,6 +685,7 @@ export default memo(MessageGroup, (prev, next) => {
   return (
     prev.captureMode === next.captureMode &&
     prev.isLatestAssistantGroup === next.isLatestAssistantGroup &&
+    prev.aiDisclaimer === next.aiDisclaimer &&
     prev.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
     prev.messageTail === next.messageTail &&
     messageArrayShallowEqual(prev.messages, next.messages) &&

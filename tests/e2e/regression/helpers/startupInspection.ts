@@ -57,8 +57,17 @@ export async function inspectStartup(
   try {
     const trays = await request('Runtime.evaluate', {
       expression: `(() => {
-          const application = Object.values(process.mainModule.require('node:module')._cache)
-            .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+          // The production bundle may rename the application export.
+          const modules = Object.values(process.mainModule.require('node:module')._cache)
+          let application
+          for (const module of modules) {
+            let exports
+            try { exports = Object.values(module.exports ?? {}) } catch { continue }
+            application = exports.find(candidate =>
+              typeof candidate?.getPath === 'function' && typeof candidate?.get === 'function')
+            if (application) break
+          }
+          if (!application) throw new Error('Owned Cherry Studio application singleton is unavailable')
           const service = application.get('TrayService')
           const tray = service.tray
           if (${JSON.stringify(action)} === 'tray-menu') {

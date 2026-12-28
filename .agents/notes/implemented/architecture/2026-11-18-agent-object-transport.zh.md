@@ -8,17 +8,17 @@ Status: implemented
 
 Pi 和 Pi Durable 在主进程运行，却通过 Cherry 内部 HTTP 网关调用模型。Pi 原生 provider 序列化请求并解析 SSE，网关则在 Cherry 唯一的 AI SDK 执行管线外解析请求并序列化事件。
 
-[Harness 边界决策](../../proposed/architecture/2026-10-17-agent-harness-boundaries.md) 删除了自定义 Pi-to-AI-SDK 模型端口，避免 Cherry 维护原生重放、工具与流语义。删除内部编解码必须保留这条协议边界。
+[Harness 边界决策](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md) 删除了自定义 Pi-to-AI-SDK 模型端口，避免 Cherry 维护原生重放、工具与流语义。删除内部编解码必须保留这条协议边界。
 
 ## Decision
 
 扩展现有固定版本 Pi AI 补丁，为 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini 增加可选的对象 transport。原生 provider 继续构建既有协议请求、消费既有协议事件；transport 交换这些对象，不将 Pi 上下文翻译为 AI SDK 消息。默认原生 HTTP 执行保持可用。
 
-HTTP 与对象交付共享网关准备和协议适配器。HTTP 路由保留鉴权、JSON 解析、响应提交与 SSE 格式化。桌面绑定传入带类型的可信上下文，携带会话归属、trace 父级和请求选择，不再伪造 bearer 鉴权。root 绑定发起脱离父调用的请求时，显式 child capture 保留自身归属和 trace 父级。两条路径共享模型准入、转换器、AI SDK 执行、凭据、provider 兼容、tracing 和唯一计费写入者。客户端工具在网关内没有执行器。[子任务重试决策](../bug-fix/2026-11-19-subagent-retry-error-projection.md)将桌面对象调用的重试交给共享模型包装器，并关闭原生重试；原生执行归属不变。
+HTTP 与对象交付共享网关准备和协议适配器。HTTP 路由保留鉴权、JSON 解析、响应提交与 SSE 格式化。桌面绑定传入带类型的可信上下文，携带会话归属、trace 父级和请求选择，不再伪造 bearer 鉴权。root 绑定发起脱离父调用的请求时，显式 child capture 保留自身归属和 trace 父级。两条路径共享模型准入、转换器、AI SDK 执行、凭据、provider 兼容、tracing 和唯一计费写入者。客户端工具在网关内没有执行器。[子任务重试决策](../../archived/bug-fix/2026-11-19-subagent-retry-error-projection.md)将桌面对象调用的重试交给共享模型包装器，并关闭原生重试；原生执行归属不变。
 
 对象交付与 HTTP 使用相同的启动提交 chunk。取消、提前关闭迭代器和失败须中止上游执行。原生 `timeoutMs` 限制启动和上游空闲等待。原生 provider 在 `finally` 中释放对象响应，包括迭代前 hook 抛错的路径。未读协议事件不单独设上限：stream manager 已累积同一响应，队列不会超过它。保留 provider 错误和终止结果；不得将部分消费的调用通过 HTTP 重试。
 
-本决策仅部分取代 harness 边界决策中的内部 HTTP 要求。它同时取代[原生载荷额度](../bug-fix/2026-11-15-native-model-payload-budget.md)；该额度在原生请求序列化之前准入，而对象调用不再编码该请求。Pi/Pi Durable 保留原生调度、历史、工具、压缩与恢复。现有 UIMessage 转换、工具参数 JSON 片段、持久化及真实上游网络编解码继续保留。包括 Claude Code 在内的外部客户端继续使用 HTTP。
+本决策仅部分取代 harness 边界决策中的内部 HTTP 要求。它同时取代[原生载荷额度](../../archived/bug-fix/2026-11-15-native-model-payload-budget.md)；该额度在原生请求序列化之前准入，而对象调用不再编码该请求。Pi/Pi Durable 保留原生调度、历史、工具、压缩与恢复。现有 UIMessage 转换、工具参数 JSON 片段、持久化及真实上游网络编解码继续保留。包括 Claude Code 在内的外部客户端继续使用 HTTP。
 
 协议适配器同时保留结构化推理签名和原生用量拆分。Chat Completions 将 OpenRouter 重复提供的 reasoning_details 累计快照仅交付一次，并从原生历史恢复为 provider metadata，包括没有可读文本的加密状态。OpenAI 协议保留缓存写入，Anthropic 保留 thinking_tokens；缺失的细分保持缺失。明确的最终截断或过滤原因优先于工具存在性。模型原生引用和工具参数增量不在此次补齐范围内。
 

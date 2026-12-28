@@ -84,6 +84,7 @@ export {
   read,
   type ReadableFileSnapshot,
   readChunk,
+  readTailLines,
   realpath,
   remove,
   removeDir,

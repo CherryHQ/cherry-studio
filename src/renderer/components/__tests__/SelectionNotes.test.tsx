@@ -5,6 +5,7 @@ import katex from 'katex'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandSharedPreferencesContext } from '@renderer/hooks/command'
+import { ipcApi } from '@renderer/ipc'
 import '@renderer/services/ExportService'
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
@@ -107,8 +108,7 @@ describe('saving selected conversation text to Notes', () => {
   })
 
   it('saves the captured passage through the native context-menu adapter', async () => {
-    const popup = vi.fn().mockResolvedValue({ type: 'custom', id: 'selection.save-notes' })
-    window.api.command = { ...window.api.command, showNativePopupMenu: popup }
+    vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({ type: 'custom', id: 'selection.save-notes' })
     renderContent('Native menu excerpt', 'native')
     const content = screen.getByText('Native menu excerpt')
     await selectText(content)

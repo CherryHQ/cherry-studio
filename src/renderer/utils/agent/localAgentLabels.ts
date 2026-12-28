@@ -7,7 +7,7 @@ import {
 } from '@cherrystudio/agent-runtime/cli'
 import { reasoningEffortLabel } from '@renderer/utils/reasoning'
 import {
-  ACP_LAUNCH_BYPASS_VALUE,
+  getLocalAgentPreset,
   getLocalPermissionChoice,
   type LocalAgentConfigChoice,
   type LocalAgentConfigOption,
@@ -44,11 +44,91 @@ const CANONICAL_PERMISSION_MODE_ORDER: readonly AgentPermissionMode[] = [
   'bypassPermissions'
 ]
 
+const canonicalModeDescriptionKeys = new Map<string, Readonly<Record<string, string>>>([
+  [
+    'codex-mode',
+    {
+      workspace: 'local_agents.modes.workspace_native_approval_description',
+      manualReview: 'local_agents.modes.workspace_manual_approval_description',
+      autoReview: 'agent.settings.tooling.permissionMode.auto.description'
+    }
+  ]
+])
+
 export function isUnifiedLocalPermissionMode(mode?: LocalAgentSelection): boolean {
   return hasPermissionModeChoices(mode)
 }
 
-export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection) {
+// The launch menu can wrap native ACP choices under a different config ID. Key by preset
+// and native value, since multiple native policies can share a single Cherry permission.
+type PermissionTextKeys = readonly [name: string, description: string]
+const acceptEditsKeys: PermissionTextKeys = [
+  'local_agents.modes.accept_edits',
+  'local_agents.modes.antigravity_workspace_edits_description'
+]
+const autoEditKeys: PermissionTextKeys = [
+  'code.adv.permission_modes.auto_edit',
+  'local_agents.modes.antigravity_edit_description'
+]
+const nativePermissionKeys = new Map<string, Record<string, PermissionTextKeys>>([
+  [
+    'antigravity-acp',
+    {
+      default: ['local_agents.modes.default', 'local_agents.modes.antigravity_ask_description'],
+      acceptedits: acceptEditsKeys,
+      'accept-edits': acceptEditsKeys,
+      autoedit: autoEditKeys,
+      'auto-edit': autoEditKeys,
+      auto: ['code.adv.permission_modes.auto', 'local_agents.modes.antigravity_auto_description'],
+      yolo: ['code.adv.permission_modes.bypass_high_risk', 'local_agents.modes.antigravity_yolo_description']
+    }
+  ],
+  [
+    'cursor',
+    {
+      default: ['local_agents.modes.cursor_auto_review', 'local_agents.modes.cursor_auto_review_description']
+    }
+  ],
+  [
+    'devin',
+    {
+      ask: ['local_agents.modes.ask', 'local_agents.modes.ask_description'],
+      'accept-edits': ['local_agents.modes.accept_edits', 'local_agents.modes.devin_accept_edits_description'],
+      smart: ['agent.settings.tooling.permissionMode.auto.title', 'local_agents.modes.devin_smart_description'],
+      bypass: [
+        'agent.settings.tooling.permissionMode.bypassPermissions.title',
+        'agent.settings.tooling.permissionMode.bypassPermissions.description'
+      ]
+    }
+  ],
+  [
+    'muse-code',
+    {
+      onrequest: ['local_agents.modes.muse_on_request', 'local_agents.modes.muse_on_request_description'],
+      promptunmatched: [
+        'local_agents.modes.muse_prompt_unmatched',
+        'local_agents.modes.muse_prompt_unmatched_description'
+      ],
+      denyunmatched: ['local_agents.modes.muse_deny_unmatched', 'local_agents.modes.muse_deny_unmatched_description'],
+      allowall: ['local_agents.config.allow_all', 'local_agents.modes.muse_allow_all_description']
+    }
+  ]
+])
+
+function nativePermissionText(presetId: string | undefined, choice: LocalAgentConfigChoice, t: TFunction) {
+  const keys = presetId && nativePermissionKeys.get(presetId)
+  if (!keys) return
+  const id = choice.value.trim().toLowerCase()
+  if (!Object.hasOwn(keys, id)) return
+  const [name, description] = keys[id]
+  return {
+    name: t(name),
+    description: t(description),
+    searchAliases: choice.description ? [choice.name, choice.description] : [choice.name]
+  }
+}
+
+export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection, t?: TFunction, presetId?: string) {
   if (!mode || !isUnifiedLocalPermissionMode(mode)) return undefined
   return {
     id: mode.id,
@@ -58,17 +138,20 @@ export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection) {
       value: string
       name?: string
       description?: string
+      searchAliases?: string[]
     }>((canonicalMode) => {
       const choice = getLocalPermissionChoice(mode, canonicalMode)
       if (!choice) return []
       const { value, name, description } = choice
+      const descriptionKey = canonicalModeDescriptionKeys.get(mode.id)?.[value]
       return [
         {
           canonicalMode,
           value,
-          ...(mode.nativePermissionNames && canonicalMode !== 'plan' && value !== ACP_LAUNCH_BYPASS_VALUE
-            ? { name, description }
-            : {})
+          ...(mode.nativePermissionNames && canonicalMode !== 'plan' && !choice.usesCanonicalLabel
+            ? ((t && nativePermissionText(presetId, choice, t)) ?? { name, description })
+            : {}),
+          ...(t && descriptionKey && { description: t(descriptionKey) })
         }
       ]
     })
@@ -80,7 +163,7 @@ export function findLocalPlanModeOption(mode?: LocalAgentSelection) {
   return mode.options.find((option) => option.permissionMode === 'plan' && !requiresPermissionConfirmation(option))
 }
 
-export function findLocalDefaultNonPlanOption(mode: LocalAgentSelection, planValue: string) {
+export function findLocalDefaultNonPlanOption(mode: LocalAgentSelection, planValue: string, presetId?: string) {
   const candidates = mode.options.filter(
     (option) =>
       option.value !== planValue &&
@@ -88,7 +171,12 @@ export function findLocalDefaultNonPlanOption(mode: LocalAgentSelection, planVal
       option.permissionMode !== 'plan' &&
       !requiresPermissionConfirmation(option)
   )
-  return candidates.find((option) => option.permissionMode === 'default') ?? candidates[0]
+  const presetDefault = getLocalAgentPreset(presetId)?.defaultMode?.currentValue
+  return (
+    candidates.find((option) => option.value === presetDefault) ??
+    candidates.find((option) => option.permissionMode === 'default') ??
+    candidates[0]
+  )
 }
 
 // Translate recognized native descriptions exactly; custom permission semantics stay intact.
@@ -190,6 +278,11 @@ function translateLabel<T extends { name: string; description?: string | null }>
 
 export function localAgentModeOptions(mode: LocalAgentSelection, t: TFunction, presetId?: string) {
   return mode.options.map((option) => {
+    if (option.permissionMode || option.workflowOnly) {
+      const text = nativePermissionText(presetId, option, t)
+      if (text) return { ...option, ...text }
+      if (presetId && nativePermissionKeys.has(presetId) && option.permissionMode !== 'plan') return option
+    }
     const nameKey = modeNameKeys.get(option.name.toLowerCase())
     const descriptionKey = option.description ? modeDescriptionKeys.get(option.description) : undefined
     const labels = presetId ? agentModeLabels.get(presetId) : undefined
@@ -283,11 +376,15 @@ const configChoiceKeys = new Map<string, Record<string, string>>([
 
 export function localAgentConfigOptions(options: LocalAgentConfigOption[], presetId: string | undefined, t: TFunction) {
   const config = presetId ? configLabels.get(presetId) : undefined
+  const preset = getLocalAgentPreset(presetId)
   return options.map((option) => {
     const labels = config?.get(option.id) ?? {}
     const translated = translateLabel(option, { ...configNameKeys, ...labels }, t)
     const translate = (choice: LocalAgentConfigChoice) => {
-      if (option.role === 'mode' || option.category === 'mode')
+      if (option.role === 'mode' || option.category === 'mode') {
+        // Unclassified native choices can have familiar labels with provider-specific meanings.
+        if (!preset || (nativePermissionKeys.has(preset.id) && !choice.permissionMode && !choice.workflowOnly))
+          return choice
         return localAgentModeOptions(
           {
             id: option.id,
@@ -297,6 +394,7 @@ export function localAgentConfigOptions(options: LocalAgentConfigOption[], prese
           t,
           presetId
         )[0]
+      }
       const result = translateLabel(
         choice,
         {

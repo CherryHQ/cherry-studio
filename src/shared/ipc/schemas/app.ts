@@ -33,6 +33,14 @@ const cacheCleanupGroupsInputSchema = z
   })
 
 export const appRequestSchemas = {
+  'app.quit_confirmation.ack': defineRoute({
+    input: z.object({ requestId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'app.quit_confirmation.respond': defineRoute({
+    input: z.object({ requestId: z.string().min(1), decision: z.enum(['continue', 'quit']) }),
+    output: z.void()
+  }),
   'app.edition.get': defineRoute({ input: z.void(), output: z.enum(APP_EDITIONS) }),
   'app.mobile.get_android_download_url': defineRoute({ input: z.void(), output: z.url() }),
   'app.get_info': defineRoute({
@@ -86,6 +94,13 @@ export const appRequestSchemas = {
     })
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
+  // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.
+  'app.path.resolve': defineRoute({ input: z.string(), output: z.string() }),
+  'app.path.is_inside': defineRoute({
+    input: z.strictObject({ childPath: z.string(), parentPath: z.string() }),
+    output: z.boolean()
+  }),
+  'app.path.has_write_permission': defineRoute({ input: z.string(), output: z.boolean() }),
   'app.adjust_zoom': defineRoute({
     input: z.object({ delta: z.number(), reset: z.boolean().optional() }),
     output: z.number()
@@ -122,7 +137,20 @@ export type AppUpdaterNotAvailablePayload = {
   isCurrent: boolean
 }
 
+export type AppQuitConfirmationRequestPayload = {
+  requestId: string
+  title: string
+  message: string
+  detail: string
+  continueLabel: string
+  quitLabel: string
+}
+
+export type AppQuitConfirmationEndedPayload = { requestId: string }
+
 export type AppEventSchemas = {
+  'app.quit_confirmation.requested': AppQuitConfirmationRequestPayload
+  'app.quit_confirmation.ended': AppQuitConfirmationEndedPayload
   'app.updater.error': Error
   'app.updater.available': UpdateInfo
   'app.edition_changed': AppEdition
