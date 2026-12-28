@@ -120,6 +120,32 @@ describe('clampImageForModel', () => {
     await expect(clampImageForModel(new Uint8Array([1, 2, 3]))).rejects.toThrow()
   })
 
+  it('retains both edges of every panoramic APNG frame when the resized height rounds up', async () => {
+    const width = 6000
+    const height = 5
+    const frame = (green: number) => {
+      const rgba = new Uint8Array(width * height * 4)
+      for (let pixel = 0; pixel < width * height; pixel++) {
+        const x = pixel % width
+        rgba.set([x < 100 ? 255 : 0, green, x >= width - 100 ? 255 : 0, 255], pixel * 4)
+      }
+      return rgba.buffer
+    }
+    const bytes = Buffer.from(UPNG.encode([frame(0), frame(255)], width, height, 0, [100, 200]))
+
+    const out = await clampImageForModel(bytes)
+
+    const decoded = UPNG.decode(out!.buffer.slice(out!.byteOffset, out!.byteOffset + out!.byteLength) as ArrayBuffer)
+    expect([decoded.width, decoded.height]).toEqual([2000, 2])
+    const frames = UPNG.toRGBA8(decoded)
+    expect(frames).toHaveLength(2)
+    for (const [index, data] of frames.entries()) {
+      const pixels = new Uint8Array(data)
+      expect([...pixels.slice(0, 4)]).toEqual([255, index * 255, 0, 255])
+      expect([...pixels.slice(-4)]).toEqual([0, index * 255, 255, 255])
+    }
+  })
+
   it('refuses an APNG whose aggregate frame expansion exceeds the decode budget', async () => {
     // A small file can declare a huge canvas and many frames: decoding would expand
     // width × height × frames RGBA buffers in memory (here 72M pixels ≈ 288 MB).

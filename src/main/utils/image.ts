@@ -197,7 +197,8 @@ async function transformApng(
   for (const [index, frame] of frames.entries()) {
     const pipeline = sharp(Buffer.from(frame), { raw: { width, height, channels: 4 } })
     if (operation === 'resize') {
-      pipeline.resize(outputWidth, outputHeight)
+      // Both dimensions are already scaled. Cover would crop the edges when one rounds up.
+      pipeline.resize(outputWidth, outputHeight, { fit: 'fill' })
     } else {
       pipeline.extend({
         left: Math.floor(horizontal / 2),
