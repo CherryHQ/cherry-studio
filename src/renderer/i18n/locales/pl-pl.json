@@ -8467,5 +8467,20 @@
   "personal_assistant.plan.receipt.failed": "Run failed",
   "personal_assistant.plan.receipt.missed": "Missed run",
   "personal_assistant.shared_settings.memory_tab": "Memory",
-  "personal_assistant.shared_settings.memory_hint": "Stores your cross-project preferences and long-term context. Per-repository coding rules stay in each workspace's AGENTS.md."
+  "personal_assistant.shared_settings.memory_hint": "Stores your cross-project preferences and long-term context. Per-repository coding rules stay in each workspace's AGENTS.md.",
+  "personal_assistant.worktree.create_pr": "Create PR",
+  "personal_assistant.worktree.pr_created": "Pull request created",
+  "personal_assistant.worktree.pr_existing": "Pull request already exists",
+  "personal_assistant.worktree.pr_view": "PR #{{number}}",
+  "personal_assistant.worktree.pr_open": "View PR",
+  "personal_assistant.worktree.pr_no_commits": "No new commits to include in a pull request",
+  "personal_assistant.worktree.pr_fallback_prompt": "Push branch {{branch}} and open a pull request against {{baseRef}} with a concise summary of the changes.",
+  "personal_assistant.events.title": "Event subscriptions",
+  "personal_assistant.events.empty": "No active external event subscriptions",
+  "personal_assistant.events.unsubscribe": "Unsubscribe",
+  "personal_assistant.events.mute_in_quiet_hours": "Mute during quiet hours",
+  "personal_assistant.events.muted_in_quiet_hours": "Muted during quiet hours",
+  "personal_assistant.events.receipt_notified_count": "{{count}} notified",
+  "personal_assistant.events.receipt_quiet_hours_count": "{{count}} saved for morning brief",
+  "personal_assistant.events.receipt_never": "No events received yet"
 }

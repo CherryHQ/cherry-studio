@@ -94,6 +94,7 @@ type Details = {
   onOpenQuietHoursSettings?: () => void
   onDiffLineComment?: (work: WorkCardData, filePath: string, comment: DiffLineComment) => void
   onRequestRebase?: (work: WorkCardData, conflictFiles: string[]) => void
+  onRequestCreatePr?: (work: WorkCardData, prompt: string) => void
   onWorktreeReleased?: () => void
 }
 
@@ -143,6 +144,7 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
     onOpenQuietHoursSettings,
     onDiffLineComment,
     onRequestRebase,
+    onRequestCreatePr,
     onWorktreeReleased,
     diffActive,
     diffTargetRequest,
@@ -411,6 +413,7 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
                     artifactScope={artifactScope}
                     onOpenDiff={onOpenDiff}
                     onRequestRebase={onRequestRebase}
+                    onRequestCreatePr={onRequestCreatePr ? (prompt) => onRequestCreatePr(work, prompt) : undefined}
                     onReleased={onWorktreeReleased}
                   />
                 ) : null}

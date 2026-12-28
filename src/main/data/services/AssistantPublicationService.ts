@@ -787,7 +787,7 @@ class AssistantPublicationService {
     })
     let group: { sourceId: string; first: AssistantEntry } | undefined
     for (const row of declared) {
-      const { id, kind, text, workRef, revision, sourceId, genUi, navigation } = row
+      const { id, kind, text, workRef, revision, sourceId, genUi, navigation, quietHoursOverrideSubscriptionId } = row
       const own = bySource.get(sourceId)
       const attached = row.members?.flatMap((id) => {
         const member = works.byDeliveryTx(tx, id)
@@ -830,7 +830,8 @@ class AssistantPublicationService {
         ...(workspaceId && { workspaceId }),
         ...(workRef && revision && { workRef, revision }),
         ...(genUi && { genUi }),
-        ...(navigation && { navigation })
+        ...(navigation && { navigation }),
+        ...(quietHoursOverrideSubscriptionId && { quietHoursOverrideSubscriptionId })
       }
       // Each validated input owns one reply. A single reply can answer several steered inputs.
       if (kind === 'answer' && row.reply) {

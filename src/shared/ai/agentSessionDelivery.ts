@@ -71,6 +71,7 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   error: AgentSessionDeliveryErrorSchema.nullable(),
   statusAt: z.iso.datetime(),
   wakeupKind: z.enum(['mcp-task', 'mcp-events']).optional(),
+  eventSubscriptionId: z.string().min(1).optional(),
   autoApproveHeadlessTools: z.boolean().optional(),
   readonlyEventTurn: z.boolean().optional(),
   permissionModeOverride: z.enum(AGENT_PERMISSION_MODES).optional()

@@ -8351,5 +8351,20 @@
   "personal_assistant.plan.receipt.failed": "執行失敗",
   "personal_assistant.plan.receipt.missed": "錯過執行時間",
   "personal_assistant.shared_settings.memory_tab": "記憶",
-  "personal_assistant.shared_settings.memory_hint": "儲存你的跨專案偏好與長期背景；單一儲存庫的開發規範仍由目錄內的 AGENTS.md 管理。"
+  "personal_assistant.shared_settings.memory_hint": "儲存你的跨專案偏好與長期背景；單一儲存庫的開發規範仍由目錄內的 AGENTS.md 管理。",
+  "personal_assistant.worktree.create_pr": "建立 PR",
+  "personal_assistant.worktree.pr_created": "已建立 Pull Request",
+  "personal_assistant.worktree.pr_existing": "已存在對應的 Pull Request",
+  "personal_assistant.worktree.pr_view": "PR #{{number}}",
+  "personal_assistant.worktree.pr_open": "查看 PR",
+  "personal_assistant.worktree.pr_no_commits": "目前分支沒有可建立 PR 的新提交",
+  "personal_assistant.worktree.pr_fallback_prompt": "請將分支 {{branch}} 推送至遠端，並針對 {{baseRef}} 建立 Pull Request，附上簡要變更說明。",
+  "personal_assistant.events.title": "外部事件訂閱",
+  "personal_assistant.events.empty": "目前沒有活躍的外部事件訂閱",
+  "personal_assistant.events.unsubscribe": "取消訂閱",
+  "personal_assistant.events.mute_in_quiet_hours": "勿擾時段靜音此提醒",
+  "personal_assistant.events.muted_in_quiet_hours": "已在勿擾時段靜音",
+  "personal_assistant.events.receipt_notified_count": "已提醒 {{count}} 次",
+  "personal_assistant.events.receipt_quiet_hours_count": "歸入早報 {{count}} 次",
+  "personal_assistant.events.receipt_never": "尚未收到事件"
 }

@@ -35,6 +35,8 @@ const logger = loggerService.withContext('PaWorktreeLifecycle')
 
 const GIT_TIMEOUT_MS = 30_000
 const GIT_MERGE_TIMEOUT_MS = 60_000
+const GIT_PUSH_TIMEOUT_MS = 60_000
+const GH_TIMEOUT_MS = 60_000
 const GIT_MAX_BUFFER_BYTES = 10 * 1024 * 1024
 const MAX_UNTRACKED_INSPECT_BYTES = 2 * 1024 * 1024
 
@@ -80,6 +82,22 @@ export type PaWorktreeMergeResult =
   | { readonly status: 'dirty_worktree' }
   | { readonly status: 'dirty_target' }
   | { readonly status: 'conflict'; readonly conflictFiles: string[] }
+
+export type PaWorktreeCreatePrResult =
+  | { readonly status: 'created' | 'existing'; readonly url: string; readonly number?: number }
+  | { readonly status: 'dirty_worktree' }
+  | { readonly status: 'no_commits' }
+  | { readonly status: 'fallback_needed'; readonly reason: string }
+
+export type PaWorktreeCommandRunner = (
+  command: 'git' | 'gh',
+  args: readonly string[],
+  options: { cwd: string; timeoutMs: number }
+) => Promise<{ stdout: string; stderr: string }>
+
+export interface PaWorktreeCreatePrDeps {
+  readonly runCommand?: PaWorktreeCommandRunner
+}
 
 export interface PaWorktreeRequest {
   readonly workRef: string
@@ -154,6 +172,80 @@ async function gitRun(dir: string, args: readonly string[], timeoutMs = GIT_TIME
     windowsHide: true
   })
   return stdout
+}
+
+const defaultWorktreeCommandRunner: PaWorktreeCommandRunner = async (command, args, options) => {
+  const env = buildGitEnv()
+  if (command === 'gh') {
+    env.GH_PROMPT_DISABLED = '1'
+  }
+  const { stdout, stderr } = await execFileAsync(command, [...args], {
+    cwd: options.cwd,
+    env,
+    maxBuffer: GIT_MAX_BUFFER_BYTES,
+    timeout: options.timeoutMs,
+    windowsHide: true
+  })
+  return { stdout, stderr }
+}
+
+function isEnoentError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as NodeJS.ErrnoException).code === 'ENOENT')
+}
+
+function extractCommandErrorMessage(error: unknown, fallback: string): string {
+  const stderr =
+    error && typeof error === 'object' && 'stderr' in error && typeof error.stderr === 'string' ? error.stderr : ''
+  const raw = stderr.trim() || (error instanceof Error ? error.message.trim() : '')
+  if (!raw) return fallback
+  const firstLine =
+    raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? fallback
+  return firstLine.length > 240 ? `${firstLine.slice(0, 237)}...` : firstLine
+}
+
+function parseGhPrJson(stdout: string): { url: string; number?: number } | null {
+  try {
+    const parsed: unknown = JSON.parse(stdout)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const record = parsed as Record<string, unknown>
+    const url = typeof record.url === 'string' ? record.url.trim() : ''
+    if (!url) return null
+    const rawNumber = record.number
+    const number = typeof rawNumber === 'number' && Number.isInteger(rawNumber) && rawNumber > 0 ? rawNumber : undefined
+    return number !== undefined ? { url, number } : { url }
+  } catch {
+    return null
+  }
+}
+
+function parsePrUrlFromOutput(stdout: string): { url: string; number?: number } | null {
+  const matches = stdout.match(/https?:\/\/[^\s"'<>]+/g)
+  if (!matches || matches.length === 0) return null
+  const pullUrl = matches.find((candidate) => /\/pull\/\d+(?:[/?#]|$)/.test(candidate))
+  const url = (pullUrl ?? matches[matches.length - 1]).replace(/[.,;:!?)]+$/, '')
+  if (!url) return null
+  const numberMatch = url.match(/\/pull\/(\d+)(?:[/?#]|$)/)
+  const parsedNumber = numberMatch ? Number.parseInt(numberMatch[1], 10) : Number.NaN
+  const number = Number.isInteger(parsedNumber) && parsedNumber > 0 ? parsedNumber : undefined
+  return number !== undefined ? { url, number } : { url }
+}
+
+function extractBaseBranchName(baseRef: string, remote: string): string | null {
+  let candidate = baseRef.trim()
+  const prefixes = [`refs/remotes/${remote}/`, 'refs/remotes/origin/', 'refs/heads/', `${remote}/`, 'origin/']
+  for (const prefix of prefixes) {
+    if (candidate.startsWith(prefix)) {
+      candidate = candidate.slice(prefix.length)
+      break
+    }
+  }
+  if (!candidate || /^[0-9a-f]{40}$/i.test(candidate) || !isSafeGitRef(candidate)) {
+    return null
+  }
+  return candidate
 }
 
 async function gitSucceeds(dir: string, args: readonly string[], timeoutMs = GIT_TIMEOUT_MS): Promise<boolean> {
@@ -578,6 +670,176 @@ export async function mergePaWorktree(input: PaWorktreeRequest): Promise<PaWorkt
       return { status: 'conflict', conflictFiles }
     }
     throw new IpcError(IpcErrorCode.INTERNAL, mergeError instanceof Error ? mergeError.message : 'Git merge failed')
+  }
+}
+
+export async function createPaWorktreePr(
+  input: PaWorktreeRequest,
+  deps?: PaWorktreeCreatePrDeps
+): Promise<PaWorktreeCreatePrResult> {
+  const ctx = resolveWorktreeContext(input)
+  const runCommand = deps?.runCommand ?? defaultWorktreeCommandRunner
+  const runGit = (args: readonly string[], timeoutMs = GIT_TIMEOUT_MS) =>
+    runCommand('git', args, { cwd: ctx.worktreePath, timeoutMs })
+  const runGh = (args: readonly string[], timeoutMs = GH_TIMEOUT_MS) =>
+    runCommand('gh', args, { cwd: ctx.worktreePath, timeoutMs })
+
+  let statusOut: string
+  try {
+    statusOut = (await runGit(['status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout
+  } catch (error) {
+    return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'Failed to inspect worktree status') }
+  }
+  if (parsePorcelainStatus(statusOut).hasUncommitted) {
+    return { status: 'dirty_worktree' }
+  }
+
+  let branch = ctx.branch
+  if (!branch) {
+    const abbrev = await runGit(['rev-parse', '--abbrev-ref', 'HEAD'])
+      .then((res) => res.stdout.trim())
+      .catch(() => '')
+    if (abbrev && abbrev !== 'HEAD') branch = abbrev
+  }
+  if (!isSafeGitRef(branch)) {
+    return { status: 'fallback_needed', reason: 'Worktree branch is detached or invalid' }
+  }
+
+  let baseRef = ctx.baseRef
+  if (!baseRef) {
+    baseRef = await runGit(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+      .then((res) => res.stdout.trim() || null)
+      .catch(() => null)
+  }
+  const hasBaseCommit =
+    baseRef !== null &&
+    isSafeGitRef(baseRef) &&
+    (await runGit(['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`])
+      .then((res) => res.stdout.trim().length > 0)
+      .catch(() => false))
+  if (!baseRef || !hasBaseCommit) {
+    return { status: 'fallback_needed', reason: 'Worktree base reference is unavailable' }
+  }
+
+  let aheadCommits = 0
+  try {
+    const countOut = (await runGit(['rev-list', '--count', `${baseRef}..HEAD`, '--'])).stdout
+    aheadCommits = Math.max(0, Number.parseInt(countOut.trim(), 10) || 0)
+  } catch (error) {
+    return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'Failed to count commits ahead') }
+  }
+  if (aheadCommits === 0) {
+    return { status: 'no_commits' }
+  }
+
+  let remotes: string[] = []
+  try {
+    const remoteOut = (await runGit(['remote'])).stdout
+    remotes = remoteOut
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+  } catch (error) {
+    return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'Failed to inspect git remotes') }
+  }
+  if (remotes.length === 0) {
+    return { status: 'fallback_needed', reason: 'No git remote configured' }
+  }
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0]
+  if (!isSafeGitRef(remote)) {
+    return { status: 'fallback_needed', reason: 'Invalid git remote name' }
+  }
+
+  try {
+    const viewOut = (await runGh(['pr', 'view', branch, '--json', 'url,number'])).stdout
+    const existing = parseGhPrJson(viewOut)
+    if (existing) {
+      return {
+        status: 'existing',
+        url: existing.url,
+        ...(existing.number !== undefined ? { number: existing.number } : {})
+      }
+    }
+  } catch (error) {
+    if (isEnoentError(error)) {
+      return { status: 'fallback_needed', reason: 'GitHub CLI (gh) is not installed' }
+    }
+    const lower = extractCommandErrorMessage(error, '').toLowerCase()
+    if (
+      lower.includes('gh auth login') ||
+      lower.includes('not logged into') ||
+      lower.includes('authentication') ||
+      lower.includes('bad credentials') ||
+      lower.includes('http 401')
+    ) {
+      return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'GitHub CLI is not authenticated') }
+    }
+    if (
+      lower.includes('known github host') ||
+      lower.includes('could not resolve to a repository') ||
+      lower.includes('not a git repository')
+    ) {
+      return {
+        status: 'fallback_needed',
+        reason: extractCommandErrorMessage(error, 'Repository is not linked to a GitHub remote')
+      }
+    }
+  }
+
+  try {
+    await runGit(['push', '-u', remote, branch], GIT_PUSH_TIMEOUT_MS)
+  } catch (error) {
+    return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'Failed to push branch to remote') }
+  }
+
+  const title = ctx.work.title.trim() || branch
+  const commitLines = await runGit(['log', '--oneline', '--no-decorate', '-n', '30', `${baseRef}..HEAD`, '--'])
+    .then((res) =>
+      res.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+    )
+    .catch(() => [])
+  const bodySections = [`## Summary\n${title}`]
+  if (commitLines.length > 0) {
+    bodySections.push(`## Commits\n${commitLines.map((line) => `- ${line}`).join('\n')}`)
+  }
+  const body = bodySections.join('\n\n')
+
+  const baseBranch = extractBaseBranchName(baseRef, remote)
+  const createArgs = [
+    'pr',
+    'create',
+    '--head',
+    branch,
+    ...(baseBranch ? ['--base', baseBranch] : []),
+    '--title',
+    title,
+    '--body',
+    body
+  ]
+
+  try {
+    const createOut = (await runGh(createArgs)).stdout
+    const created =
+      parsePrUrlFromOutput(createOut) ??
+      (await runGh(['pr', 'view', branch, '--json', 'url,number'])
+        .then((res) => parseGhPrJson(res.stdout))
+        .catch(() => null))
+    if (!created) {
+      return { status: 'fallback_needed', reason: 'Pull request was created but its URL could not be determined' }
+    }
+    return {
+      status: 'created',
+      url: created.url,
+      ...(created.number !== undefined ? { number: created.number } : {})
+    }
+  } catch (error) {
+    if (isEnoentError(error)) {
+      return { status: 'fallback_needed', reason: 'GitHub CLI (gh) is not installed' }
+    }
+    return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'Failed to create pull request') }
   }
 }
 

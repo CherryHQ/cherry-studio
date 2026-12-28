@@ -1,17 +1,44 @@
 import { eq } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
+import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { appStateTable } from '@data/db/schemas/appState'
 import type { DbOrTx } from '@data/db/types'
 import type { PaQuietHours } from '@shared/data/api/schemas/paSettings'
-import type { AssistantEntry, QuietHoursBriefItem } from '@shared/data/api/schemas/personalAssistant'
+import type {
+  AssistantEntry,
+  PaEventSubscriptionReceipt,
+  QuietHoursBriefItem
+} from '@shared/data/api/schemas/personalAssistant'
 
 export const PA_QUIET_HOURS_BUFFER_KEY = 'pa.quiet_hours.buffer'
 export const PA_QUIET_HOURS_BRIEFS_KEY = 'pa.quiet_hours.briefs'
+export const PA_MCP_EVENTS_STATE_KEY = 'pa.mcp_events.state'
 
 const MAX_QUIET_HOURS_BRIEFS = 20
 const MAX_QUIET_HOURS_OVERRIDES_PER_HOUR = 3
 const QUIET_HOURS_OVERRIDE_WINDOW_MS = 60 * 60 * 1000
+const MAX_HANDLED_EVENT_WAKE_DELIVERIES = 500
+
+export type PaEventSubscriptionOutcome = NonNullable<PaEventSubscriptionReceipt['lastOutcome']>
+
+export type PaEventSubscriptionPersistedState = {
+  notifyDuringQuietHours: boolean
+  receipt: PaEventSubscriptionReceipt
+}
+
+type DbServiceLike = {
+  getDb(): DbOrTx
+  withWriteTx<T>(fn: (tx: DbOrTx) => T): T
+}
+
+function isDbServiceLike(value: DbServiceLike | DbOrTx): value is DbServiceLike {
+  return (
+    typeof (value as Partial<DbServiceLike>).withWriteTx === 'function' &&
+    typeof (value as Partial<DbServiceLike>).getDb === 'function'
+  )
+}
 
 export type BufferedQuietHoursItem = QuietHoursBriefItem & { sessionId: string }
 
@@ -23,6 +50,20 @@ export type QuietHoursBriefRecord = {
 }
 
 const overrideTimestamps = new Map<string, number[]>()
+const handledEventWakeDeliveries = new Set<string>()
+
+export function markEventWakeDeliveryHandled(deliveryId: string): void {
+  if (!deliveryId) return
+  if (handledEventWakeDeliveries.size >= MAX_HANDLED_EVENT_WAKE_DELIVERIES) {
+    const oldest = handledEventWakeDeliveries.values().next().value
+    if (oldest !== undefined) handledEventWakeDeliveries.delete(oldest)
+  }
+  handledEventWakeDeliveries.add(deliveryId)
+}
+
+export function consumeHandledEventWakeDelivery(deliveryId: string): boolean {
+  return handledEventWakeDeliveries.delete(deliveryId)
+}
 
 function formatLocalTime(nowMs: number, timeZone?: string): string {
   const baseOptions: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hour12: false }
@@ -60,6 +101,7 @@ export function allowQuietHoursOverride(sourceKey: string, nowMs = Date.now()): 
 
 export function resetQuietHoursOverridesForTest(): void {
   overrideTimestamps.clear()
+  handledEventWakeDeliveries.clear()
 }
 
 function parseBriefItem(raw: unknown): QuietHoursBriefItem | null {
@@ -202,4 +244,166 @@ export function listQuietHoursBriefEntriesTx(
       }
     ]
   })
+}
+
+const VALID_EVENT_OUTCOMES = new Set<PaEventSubscriptionOutcome>(['notified', 'quiet_hours', 'no_change', 'failed'])
+
+export function createDefaultPaEventSubscriptionReceipt(): PaEventSubscriptionReceipt {
+  return { notifiedCount: 0, quietHoursCount: 0, suppressedCount: 0 }
+}
+
+export function createDefaultPaEventSubscriptionState(): PaEventSubscriptionPersistedState {
+  return {
+    notifyDuringQuietHours: false,
+    receipt: createDefaultPaEventSubscriptionReceipt()
+  }
+}
+
+function parseNonNegativeInt(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.trunc(raw) : 0
+}
+
+function parseEventSubscriptionReceipt(raw: unknown): PaEventSubscriptionReceipt {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createDefaultPaEventSubscriptionReceipt()
+  }
+  const obj = raw as Record<string, unknown>
+  const lastTriggeredAt =
+    typeof obj.lastTriggeredAt === 'number' && Number.isFinite(obj.lastTriggeredAt) ? obj.lastTriggeredAt : undefined
+  const lastOutcome =
+    typeof obj.lastOutcome === 'string' && VALID_EVENT_OUTCOMES.has(obj.lastOutcome as PaEventSubscriptionOutcome)
+      ? (obj.lastOutcome as PaEventSubscriptionOutcome)
+      : undefined
+  return {
+    ...(lastTriggeredAt !== undefined ? { lastTriggeredAt } : {}),
+    ...(lastOutcome !== undefined ? { lastOutcome } : {}),
+    notifiedCount: parseNonNegativeInt(obj.notifiedCount),
+    quietHoursCount: parseNonNegativeInt(obj.quietHoursCount),
+    suppressedCount: parseNonNegativeInt(obj.suppressedCount)
+  }
+}
+
+function readAllPaEventSubscriptionStatesTx(tx: DbOrTx): Record<string, PaEventSubscriptionPersistedState> {
+  const row = tx
+    .select({ value: appStateTable.value })
+    .from(appStateTable)
+    .where(eq(appStateTable.key, PA_MCP_EVENTS_STATE_KEY))
+    .get()
+  if (!row?.value || typeof row.value !== 'object' || Array.isArray(row.value)) return {}
+  const subscriptionsRaw = (row.value as Record<string, unknown>).subscriptions
+  if (!subscriptionsRaw || typeof subscriptionsRaw !== 'object' || Array.isArray(subscriptionsRaw)) return {}
+
+  const result: Record<string, PaEventSubscriptionPersistedState> = {}
+  for (const [id, entry] of Object.entries(subscriptionsRaw as Record<string, unknown>)) {
+    if (!id || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    result[id] = {
+      notifyDuringQuietHours: record.notifyDuringQuietHours === true,
+      receipt: parseEventSubscriptionReceipt(record.receipt)
+    }
+  }
+  return result
+}
+
+function writeAllPaEventSubscriptionStatesTx(
+  tx: DbOrTx,
+  subscriptions: Record<string, PaEventSubscriptionPersistedState>,
+  nowMs: number
+): void {
+  writeAppStateTx(tx, PA_MCP_EVENTS_STATE_KEY, { subscriptions }, nowMs)
+}
+
+export function notifyPaEventSubscriptionsChanged(subscriptionId?: string): void {
+  notifyDataApiDataChange([
+    {
+      endpoint: '/pa/event-subscriptions',
+      kind: 'membership',
+      ...(subscriptionId ? { entityIds: [subscriptionId] } : {})
+    }
+  ])
+}
+
+export function getAllPaEventSubscriptionStates(
+  db: DbServiceLike | DbOrTx = application.get('DbService')
+): Record<string, PaEventSubscriptionPersistedState> {
+  const reader = isDbServiceLike(db) ? db.getDb() : db
+  return readAllPaEventSubscriptionStatesTx(reader)
+}
+
+export function getPaEventSubscriptionState(
+  db: DbServiceLike | DbOrTx,
+  subscriptionId: string
+): PaEventSubscriptionPersistedState {
+  const all = getAllPaEventSubscriptionStates(db)
+  return all[subscriptionId] ?? createDefaultPaEventSubscriptionState()
+}
+
+export function setPaEventSubscriptionNotifyDuringQuietHours(
+  db: DbServiceLike,
+  subscriptionId: string,
+  notifyDuringQuietHours: boolean,
+  nowMs = Date.now()
+): PaEventSubscriptionPersistedState {
+  const next = db.withWriteTx((tx) => {
+    const subscriptions = readAllPaEventSubscriptionStatesTx(tx)
+    const current = subscriptions[subscriptionId] ?? createDefaultPaEventSubscriptionState()
+    const updated: PaEventSubscriptionPersistedState = {
+      notifyDuringQuietHours,
+      receipt: current.receipt
+    }
+    subscriptions[subscriptionId] = updated
+    writeAllPaEventSubscriptionStatesTx(tx, subscriptions, nowMs)
+    return updated
+  })
+  notifyPaEventSubscriptionsChanged(subscriptionId)
+  return next
+}
+
+export function recordPaEventSubscriptionReceiptTx(
+  tx: DbOrTx,
+  subscriptionId: string,
+  outcome: PaEventSubscriptionOutcome,
+  nowMs = Date.now()
+): PaEventSubscriptionPersistedState {
+  const subscriptions = readAllPaEventSubscriptionStatesTx(tx)
+  const current = subscriptions[subscriptionId] ?? createDefaultPaEventSubscriptionState()
+  const nextReceipt: PaEventSubscriptionReceipt = {
+    lastTriggeredAt: nowMs,
+    lastOutcome: outcome,
+    notifiedCount: current.receipt.notifiedCount + (outcome === 'notified' ? 1 : 0),
+    quietHoursCount: current.receipt.quietHoursCount + (outcome === 'quiet_hours' ? 1 : 0),
+    suppressedCount: current.receipt.suppressedCount + (outcome === 'no_change' || outcome === 'failed' ? 1 : 0)
+  }
+  const updated: PaEventSubscriptionPersistedState = {
+    notifyDuringQuietHours: current.notifyDuringQuietHours,
+    receipt: nextReceipt
+  }
+  subscriptions[subscriptionId] = updated
+  writeAllPaEventSubscriptionStatesTx(tx, subscriptions, nowMs)
+  return updated
+}
+
+export function recordPaEventSubscriptionReceipt(
+  db: DbServiceLike,
+  subscriptionId: string,
+  outcome: PaEventSubscriptionOutcome,
+  nowMs = Date.now()
+): PaEventSubscriptionPersistedState {
+  const next = db.withWriteTx((tx) => recordPaEventSubscriptionReceiptTx(tx, subscriptionId, outcome, nowMs))
+  notifyPaEventSubscriptionsChanged(subscriptionId)
+  return next
+}
+
+export function deletePaEventSubscriptionStateTx(tx: DbOrTx, subscriptionId: string, nowMs = Date.now()): boolean {
+  const subscriptions = readAllPaEventSubscriptionStatesTx(tx)
+  if (!Object.hasOwn(subscriptions, subscriptionId)) return false
+  delete subscriptions[subscriptionId]
+  writeAllPaEventSubscriptionStatesTx(tx, subscriptions, nowMs)
+  return true
+}
+
+export function deletePaEventSubscriptionState(db: DbServiceLike, subscriptionId: string, nowMs = Date.now()): boolean {
+  const deleted = db.withWriteTx((tx) => deletePaEventSubscriptionStateTx(tx, subscriptionId, nowMs))
+  notifyPaEventSubscriptionsChanged(subscriptionId)
+  return deleted
 }

@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit'
-import { ArrowUpRight, FileSymlink } from 'lucide-react'
+import { ArrowUpRight, BellOff, FileSymlink } from 'lucide-react'
 import { Fragment, memo, type Ref, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -60,6 +60,46 @@ type MessageScope = {
 function formatEntryTimestamp(createdAt: number): string {
   const time = dayjs(createdAt)
   return time.isSame(dayjs(), 'day') ? time.format('HH:mm') : time.format('MM/DD HH:mm')
+}
+
+function QuietHoursOverrideAction({ subscriptionId }: { subscriptionId: string }) {
+  const { t } = useTranslation()
+  const [muting, setMuting] = useState(false)
+  const [muted, setMuted] = useState(false)
+
+  const handleMute = async () => {
+    if (muting || muted) return
+    setMuting(true)
+    try {
+      await dataApiService.patch(`/pa/event-subscriptions/${encodeURIComponent(subscriptionId)}`, {
+        body: { notifyDuringQuietHours: false }
+      })
+      setMuted(true)
+    } catch {
+      toast.error(t('personal_assistant.shared_settings.save_error'))
+    } finally {
+      setMuting(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 flex items-center">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={muting || muted}
+        onClick={() => void handleMute()}
+        className="h-6 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground">
+        <BellOff aria-hidden className="size-3 shrink-0" />
+        <span>
+          {t(
+            muted ? 'personal_assistant.events.muted_in_quiet_hours' : 'personal_assistant.events.mute_in_quiet_hours'
+          )}
+        </span>
+      </Button>
+    </div>
+  )
 }
 
 function PublicGenUi({
@@ -176,6 +216,9 @@ const PublicMessage = memo(function PublicMessage({
   }
   const isNotice = first.kind === 'notice'
   const isUser = first.kind === 'input'
+  const quietHoursOverrideSubscriptionId = entries.find(
+    (entry) => entry.quietHoursOverrideSubscriptionId
+  )?.quietHoursOverrideSubscriptionId
   const hasText = entries.some((entry) => Boolean(entry.text.trim()))
   const custom =
     entries.length > 1 || first.attachments.length || first.workspaceFiles?.length || first.genUi || first.navigation
@@ -287,6 +330,12 @@ const PublicMessage = memo(function PublicMessage({
                   {assistantCustomContent ?? <MessageContent message={message} />}
                 </MessageErrorBoundary>
               </MessageBody>
+              {quietHoursOverrideSubscriptionId ? (
+                <QuietHoursOverrideAction
+                  key={quietHoursOverrideSubscriptionId}
+                  subscriptionId={quietHoursOverrideSubscriptionId}
+                />
+              ) : null}
             </div>
             {menuBar ? (
               <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -300,6 +349,12 @@ const PublicMessage = memo(function PublicMessage({
               <MessageErrorBoundary>
                 {assistantCustomContent ?? <MessageContent message={message} />}
               </MessageErrorBoundary>
+              {quietHoursOverrideSubscriptionId ? (
+                <QuietHoursOverrideAction
+                  key={quietHoursOverrideSubscriptionId}
+                  subscriptionId={quietHoursOverrideSubscriptionId}
+                />
+              ) : null}
             </MessageBody>
             {menuBar || aiDisclaimer ? (
               <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">

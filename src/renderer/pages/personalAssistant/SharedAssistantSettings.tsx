@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import { ChevronLeft } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -5,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Alert,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -13,6 +15,7 @@ import {
   Input,
   Label,
   ScrollArea,
+  Separator,
   Switch,
   Tabs,
   TabsContent,
@@ -25,8 +28,10 @@ import { BuiltinToolsField } from '@renderer/components/resourceCatalog/dialogs/
 import { McpCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/McpCapabilityList'
 import { AgentMemoryPanel, type AgentMemoryPanelHandle } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs/skill'
-import { useMutation } from '@renderer/data/hooks/useDataApi'
+import { dataApiService } from '@renderer/data/DataApiService'
+import { useDataChange, useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
+import { toast } from '@renderer/services/toast'
 import { getPermissionModeCards } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
 import {
@@ -37,6 +42,7 @@ import {
   type PaSettings,
   type UpdatePaSettings
 } from '@shared/data/api/schemas/paSettings'
+import type { PaEventSubscriptionItem } from '@shared/data/api/schemas/personalAssistant'
 import type { AgentMemoryFileKey } from '@shared/ipc/schemas/agent'
 
 import { useSharedAssistantSettings } from './usePaComposerSettings'
@@ -82,6 +88,143 @@ function enabledSkillIds(settings: PaSettings) {
 }
 
 const permissionCards = getPermissionModeCards('pi-durable').filter(({ mode }) => mode !== 'plan')
+
+function formatEventReceipt(
+  receipt: PaEventSubscriptionItem['receipt'],
+  t: (key: string, params?: Record<string, unknown>) => string
+): string {
+  const parts: string[] = []
+  if (receipt.notifiedCount > 0) {
+    parts.push(t('personal_assistant.events.receipt_notified_count', { count: receipt.notifiedCount }))
+  }
+  if (receipt.quietHoursCount > 0) {
+    parts.push(t('personal_assistant.events.receipt_quiet_hours_count', { count: receipt.quietHoursCount }))
+  }
+  if (parts.length === 0) {
+    return t('personal_assistant.events.receipt_never')
+  }
+  if (receipt.lastTriggeredAt) {
+    const time = dayjs(receipt.lastTriggeredAt)
+    parts.push(time.isSame(dayjs(), 'day') ? time.format('HH:mm') : time.format('MM/DD HH:mm'))
+  }
+  return parts.join(' · ')
+}
+
+function EventSubscriptionsSection() {
+  const { t } = useTranslation()
+  const baseId = useId()
+  const {
+    data: subscriptions,
+    isLoading,
+    refetch,
+    mutate
+  } = useQuery('/pa/event-subscriptions', {
+    swrOptions: { revalidateOnMount: true }
+  })
+  useDataChange('/pa/event-subscriptions', () => void refetch())
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set())
+
+  const setPending = (id: string, active: boolean) => {
+    setPendingIds((current) => {
+      const next = new Set(current)
+      if (active) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  const handleToggleQuietHours = async (item: PaEventSubscriptionItem, checked: boolean) => {
+    if (pendingIds.has(item.id)) return
+    setPending(item.id, true)
+    try {
+      const updated = await dataApiService.patch(`/pa/event-subscriptions/${encodeURIComponent(item.id)}`, {
+        body: { notifyDuringQuietHours: checked }
+      })
+      await mutate((current) => current?.map((entry) => (entry.id === item.id ? updated : entry)), {
+        revalidate: false
+      })
+    } catch {
+      toast.error(t('personal_assistant.shared_settings.save_error'))
+    } finally {
+      setPending(item.id, false)
+    }
+  }
+
+  const handleUnsubscribe = async (id: string) => {
+    if (pendingIds.has(id)) return
+    setPending(id, true)
+    try {
+      await dataApiService.delete(`/pa/event-subscriptions/${encodeURIComponent(id)}`)
+      await mutate((current) => current?.filter((entry) => entry.id !== id), { revalidate: false })
+    } catch {
+      toast.error(t('personal_assistant.shared_settings.save_error'))
+    } finally {
+      setPending(id, false)
+    }
+  }
+
+  const items = subscriptions ?? []
+
+  return (
+    <section aria-label={t('personal_assistant.events.title')} className="flex min-w-0 flex-col gap-2.5">
+      <h3 className="text-sm font-medium text-foreground">{t('personal_assistant.events.title')}</h3>
+      {isLoading && !subscriptions ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t('common.loading')}
+        </p>
+      ) : items.length === 0 ? (
+        <p className="rounded-md border border-dashed border-border-subtle px-4 py-4 text-center text-xs text-muted-foreground">
+          {t('personal_assistant.events.empty')}
+        </p>
+      ) : (
+        <ul className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-card">
+          {items.map((item) => {
+            const itemPending = pendingIds.has(item.id)
+            const checkboxId = `${baseId}-${item.id}-quiet-hours`
+            return (
+              <li key={item.id} className="space-y-2 px-3.5 py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+                      <span className="truncate font-medium text-foreground">{item.serverName || item.serverId}</span>
+                      <span aria-hidden className="text-muted-foreground">
+                        ·
+                      </span>
+                      <span className="truncate font-mono text-xs text-muted-foreground">{item.eventType}</span>
+                    </div>
+                    <p className="truncate text-xs tabular-nums text-muted-foreground">
+                      {formatEventReceipt(item.receipt, t)}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={itemPending}
+                    onClick={() => void handleUnsubscribe(item.id)}
+                    className="h-7 shrink-0 text-xs text-muted-foreground hover:text-destructive">
+                    {t('personal_assistant.events.unsubscribe')}
+                  </Button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id={checkboxId}
+                    checked={item.notifyDuringQuietHours}
+                    disabled={itemPending}
+                    onCheckedChange={(checked) => void handleToggleQuietHours(item, checked === true)}
+                  />
+                  <Label htmlFor={checkboxId} className="text-xs font-normal text-foreground">
+                    {t('personal_assistant.plan.notify_during_quiet_hours')}
+                  </Label>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 export function SharedAssistantSettings({
   busy,
@@ -253,13 +396,15 @@ export function SharedAssistantSettings({
             />
           </TabsContent>
           {agentId ? (
-            <TabsContent value="channels" className="mt-3 min-w-0">
+            <TabsContent value="channels" className="mt-3 min-w-0 space-y-5">
               <AgentChannels
                 agentId={agentId}
                 agentType="pi-durable"
                 permissionMode={permissionMode}
                 portalContainer={portalContainer}
               />
+              <Separator />
+              <EventSubscriptionsSection />
             </TabsContent>
           ) : null}
           {agentId ? (

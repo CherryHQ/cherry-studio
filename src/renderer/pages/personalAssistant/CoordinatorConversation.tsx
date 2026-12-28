@@ -712,6 +712,10 @@ export function CoordinatorConversation({
       })
     })
   }
+  const handleRequestCreatePr = (work: WorkCardData, prompt: string) => {
+    select(work)
+    setPrefill({ id: ++prefillSeq.current, text: prompt })
+  }
   const handleWorktreeReleased = () => {
     void refetch()
     void refetchWorks()
@@ -741,6 +745,7 @@ export function CoordinatorConversation({
         onPreviewWork={preview}
         onDiffLineComment={handleDiffLineComment}
         onRequestRebase={handleRequestRebase}
+        onRequestCreatePr={handleRequestCreatePr}
         onWorktreeReleased={handleWorktreeReleased}
         onBackToList={clearPreview}
         onContinue={(item) => {

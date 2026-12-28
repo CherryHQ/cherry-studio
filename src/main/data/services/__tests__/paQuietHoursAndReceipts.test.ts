@@ -15,6 +15,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { appStateTable } from '@data/db/schemas/appState'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -23,8 +24,14 @@ import { jobScheduleService as schedules } from '@data/services/JobScheduleServi
 import {
   allowQuietHoursOverride,
   bufferQuietHoursItemTx,
+  deletePaEventSubscriptionState,
+  getAllPaEventSubscriptionStates,
+  getPaEventSubscriptionState,
   isWithinQuietHours,
-  resetQuietHoursOverridesForTest
+  PA_MCP_EVENTS_STATE_KEY,
+  recordPaEventSubscriptionReceipt,
+  resetQuietHoursOverridesForTest,
+  setPaEventSubscriptionNotifyDuringQuietHours
 } from '@data/services/paQuietHours'
 import { readPaQuietHoursTx, readPaSettings, updatePaSettings } from '@data/services/paSettings'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
@@ -33,10 +40,13 @@ import { toPlanCard } from '@main/ai/agents/paSchedulePlans'
 import { flushScheduledPublications, settleRunTx } from '@main/ai/agents/paScheduleSettlement'
 import { onPaOutput } from '@main/ai/agentSession/coordinatorEvents'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
+import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import type { AgentSessionDeliveryEnvelope } from '@shared/ai/agentSessionDelivery'
+import { ErrorCode } from '@shared/data/api/errors'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import { DEFAULT_PA_QUIET_HOURS } from '@shared/data/api/schemas/paSettings'
+import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Receipts', () => {
   const dbh = setupTestDatabase()
@@ -676,6 +686,432 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
         path: envPath,
         releasedAt
       })
+    })
+  })
+
+  describe('MCP Event Subscription state, receipts, quiet-hours override, and DataApi handlers', () => {
+    function buildLocalQuietWindow(nowMs: number) {
+      const localHour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hour12: false }).format(new Date(nowMs))
+      const hourNum = Number(localHour === '24' ? '00' : localHour)
+      return {
+        start: `${String((hourNum + 23) % 24).padStart(2, '0')}:00`,
+        end: `${String((hourNum + 2) % 24).padStart(2, '0')}:00`
+      }
+    }
+
+    function seedEventWakeTurn(opts: {
+      sessionId: string
+      agentId: string
+      eventSubscriptionId: string
+      nowMs: number
+    }) {
+      const deliveryId = uuidv7()
+      const contextId = uuidv7()
+      const storeId = uuidv7()
+      const turnRef = uuidv7()
+      const nativeRoot = `native-${deliveryId}`
+      dbh.db
+        .insert(agentDurableStoreTable)
+        .values({ id: storeId, fileName: `${storeId}.sqlite`, state: 'bound' })
+        .run()
+      dbh.db
+        .insert(agentSessionContextTable)
+        .values({
+          id: contextId,
+          sessionId: opts.sessionId,
+          runtimeKind: 'pi-durable',
+          status: 'active',
+          nativeThreadId: nativeRoot,
+          durableStoreId: storeId
+        })
+        .run()
+      const envelope: AgentSessionDeliveryEnvelope = {
+        version: 1,
+        wakeupKind: 'mcp-events',
+        eventSubscriptionId: opts.eventSubscriptionId,
+        readonlyEventTurn: true,
+        sender: { sessionId: opts.sessionId, agentId: opts.agentId },
+        receiver: { sessionId: opts.sessionId, agentId: opts.agentId },
+        replyPolicy: 'none',
+        sourceMessageId: null,
+        outcome: null,
+        error: null,
+        statusAt: new Date(opts.nowMs).toISOString()
+      }
+      insertAgentSessionMessages(dbh.db, [
+        {
+          id: deliveryId,
+          sessionId: opts.sessionId,
+          role: 'user',
+          status: 'success',
+          contextId,
+          inputContextId: contextId,
+          replyId: turnRef,
+          data: { parts: [{ type: 'text', text: 'Event arrived' }] },
+          delivery: envelope,
+          deliveryStatus: 'delivering',
+          deliveryTurnRef: turnRef,
+          deliverySenderSessionId: opts.sessionId
+        },
+        {
+          id: turnRef,
+          sessionId: opts.sessionId,
+          parentId: deliveryId,
+          role: 'assistant',
+          status: 'pending',
+          contextId,
+          data: { parts: [] }
+        }
+      ])
+
+      MockApplicationUtils.setService('AgentSessionRuntimeService', {
+        inspect: (sid: string) =>
+          sid === opts.sessionId ? { status: 'active', assistantMessageId: turnRef } : undefined,
+        getInteractionState: () => ({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          readonlyEventTurn: true,
+          autoApproveHeadlessTools: false
+        })
+      })
+      MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+
+      const origin = createTrustedTurn({
+        agentId: opts.agentId,
+        sessionId: opts.sessionId,
+        contextId,
+        nativeRoot,
+        turnRef,
+        sourceRef: deliveryId,
+        headless: true,
+        permission: { getMode: () => 'default' }
+      })!
+      return { origin, deliveryId, turnRef }
+    }
+
+    it('persists notifyDuringQuietHours and receipt counters in app_state and safely handles deletion/malformed state', () => {
+      const dbService = application.get('DbService')
+
+      expect(getPaEventSubscriptionState(dbService, 'sub-1')).toEqual({
+        notifyDuringQuietHours: false,
+        receipt: { notifiedCount: 0, quietHoursCount: 0, suppressedCount: 0 }
+      })
+
+      setPaEventSubscriptionNotifyDuringQuietHours(dbService, 'sub-1', true, 1000)
+      recordPaEventSubscriptionReceipt(dbService, 'sub-1', 'notified', 2000)
+      recordPaEventSubscriptionReceipt(dbService, 'sub-1', 'quiet_hours', 3000)
+      recordPaEventSubscriptionReceipt(dbService, 'sub-1', 'no_change', 4000)
+      recordPaEventSubscriptionReceipt(dbService, 'sub-1', 'failed', 5000)
+
+      expect(getPaEventSubscriptionState(dbService, 'sub-1')).toEqual({
+        notifyDuringQuietHours: true,
+        receipt: {
+          lastTriggeredAt: 5000,
+          lastOutcome: 'failed',
+          notifiedCount: 1,
+          quietHoursCount: 1,
+          suppressedCount: 2
+        }
+      })
+
+      expect(Object.keys(getAllPaEventSubscriptionStates(dbService))).toEqual(['sub-1'])
+
+      expect(deletePaEventSubscriptionState(dbService, 'sub-1', 6000)).toBe(true)
+      expect(deletePaEventSubscriptionState(dbService, 'sub-1', 6001)).toBe(false)
+      expect(getPaEventSubscriptionState(dbService, 'sub-1')).toEqual({
+        notifyDuringQuietHours: false,
+        receipt: { notifiedCount: 0, quietHoursCount: 0, suppressedCount: 0 }
+      })
+
+      // Malformed JSON payload in app_state degrades safely to empty map.
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: PA_MCP_EVENTS_STATE_KEY, value: { subscriptions: 'bad-shape' }, createdAt: 1, updatedAt: 1 })
+        .onConflictDoUpdate({
+          target: appStateTable.key,
+          set: { value: { subscriptions: 'bad-shape' }, updatedAt: 2 }
+        })
+        .run()
+      expect(getAllPaEventSubscriptionStates(dbService)).toEqual({})
+    })
+
+    it('enforces per-subscription quiet-hours override, hourly anti-spam cap, receipt counters, and timeline quietHoursOverrideSubscriptionId projection', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const now = Date.parse('2026-12-29T02:00:00Z')
+      vi.setSystemTime(now)
+      const { start, end } = buildLocalQuietWindow(now)
+
+      const binding = pa.ensureGlobal()
+      const dbService = application.get('DbService')
+      updatePaSettings({ quietHours: { enabled: true, start, end } })
+
+      const subId = 'sub-override-1'
+      const sendToUser = createCoordinatorTools().find((t) => t.name === 'send_to_user')!
+      const outputs: Array<{ sessionId?: string }> = []
+      const disposeOut = onPaOutput((ev) => outputs.push(ev))
+
+      try {
+        // 1) Default (notifyDuringQuietHours = false): buffers into Morning Brief and increments quietHoursCount
+        const turn1 = seedEventWakeTurn({
+          sessionId: binding.mainSessionId,
+          agentId: binding.agentId,
+          eventSubscriptionId: subId,
+          nowMs: now
+        })
+        expect(turn1.origin.isEventWake).toBe(true)
+        expect(turn1.origin.eventSubscriptionId).toBe(subId)
+
+        const bufferedRes = await sendToUser.execute(
+          turn1.origin,
+          { message: 'Buffered alert', kind: 'notice' },
+          new AbortController().signal
+        )
+        expect(bufferedRes.isError).toBeFalsy()
+        expect(JSON.parse(bufferedRes.output)).toEqual({ bufferedForMorningBrief: true })
+        expect(outputs).toHaveLength(0)
+        expect(getPaEventSubscriptionState(dbService, subId).receipt).toMatchObject({
+          lastOutcome: 'quiet_hours',
+          notifiedCount: 0,
+          quietHoursCount: 1,
+          suppressedCount: 0
+        })
+
+        // 2) Enable notifyDuringQuietHours: delivers immediately up to 3/hour, tagging quietHoursOverrideSubscriptionId
+        setPaEventSubscriptionNotifyDuringQuietHours(dbService, subId, true, now + 1000)
+
+        for (let i = 1; i <= 3; i++) {
+          const ts = now + i * 60_000
+          vi.setSystemTime(ts)
+          const turn = seedEventWakeTurn({
+            sessionId: binding.mainSessionId,
+            agentId: binding.agentId,
+            eventSubscriptionId: subId,
+            nowMs: ts
+          })
+          const res = await sendToUser.execute(
+            turn.origin,
+            { message: `Urgent event #${i}`, kind: 'notice' },
+            new AbortController().signal
+          )
+          expect(res.isError).toBeFalsy()
+          const parsed = JSON.parse(res.output) as { pa?: { quietHoursOverrideSubscriptionId?: string } }
+          expect(parsed.pa?.quietHoursOverrideSubscriptionId).toBe(subId)
+
+          if (i === 1) {
+            saveMessageWithDeferredToolMedia({
+              sessionId: binding.mainSessionId,
+              message: {
+                id: turn.turnRef,
+                role: 'assistant',
+                status: 'success',
+                data: {
+                  parts: [
+                    {
+                      type: 'dynamic-tool',
+                      toolName: 'mcp__workspace__send_to_user',
+                      toolCallId: `call-qh-override-${i}`,
+                      state: 'output-available',
+                      input: { message: `Urgent event #${i}`, kind: 'notice' },
+                      output: parsed
+                    }
+                  ]
+                }
+              }
+            })
+          }
+        }
+
+        expect(outputs).toHaveLength(3)
+        expect(getPaEventSubscriptionState(dbService, subId).receipt).toMatchObject({
+          lastOutcome: 'notified',
+          notifiedCount: 3,
+          quietHoursCount: 1,
+          suppressedCount: 0
+        })
+
+        // Timeline projection carries quietHoursOverrideSubscriptionId for 1-click mute UI
+        const convo = publications.conversation()
+        const overrideEntry = convo.entries.find((entry) => entry.text === 'Urgent event #1')
+        expect(overrideEntry?.quietHoursOverrideSubscriptionId).toBe(subId)
+
+        // 3) 4th override within rolling hour is rate-limited by allowQuietHoursOverride and falls back to buffer
+        const ts4 = now + 4 * 60_000
+        vi.setSystemTime(ts4)
+        const turn4 = seedEventWakeTurn({
+          sessionId: binding.mainSessionId,
+          agentId: binding.agentId,
+          eventSubscriptionId: subId,
+          nowMs: ts4
+        })
+        const cappedRes = await sendToUser.execute(
+          turn4.origin,
+          { message: 'Urgent event #4 (capped)', kind: 'notice' },
+          new AbortController().signal
+        )
+        expect(cappedRes.isError).toBeFalsy()
+        expect(JSON.parse(cappedRes.output)).toEqual({ bufferedForMorningBrief: true })
+        expect(outputs).toHaveLength(3)
+        expect(getPaEventSubscriptionState(dbService, subId).receipt).toMatchObject({
+          lastOutcome: 'quiet_hours',
+          notifiedCount: 3,
+          quietHoursCount: 2,
+          suppressedCount: 0
+        })
+
+        // 4) Outside quiet hours: delivers immediately without quietHoursOverrideSubscriptionId, increments notifiedCount
+        updatePaSettings({ quietHours: { enabled: false, start, end } })
+        const ts5 = now + 5 * 60_000
+        vi.setSystemTime(ts5)
+        const turn5 = seedEventWakeTurn({
+          sessionId: binding.mainSessionId,
+          agentId: binding.agentId,
+          eventSubscriptionId: subId,
+          nowMs: ts5
+        })
+        const daytimeRes = await sendToUser.execute(
+          turn5.origin,
+          { message: 'Daytime event notice', kind: 'notice' },
+          new AbortController().signal
+        )
+        expect(daytimeRes.isError).toBeFalsy()
+        const daytimeParsed = JSON.parse(daytimeRes.output) as { pa?: { quietHoursOverrideSubscriptionId?: string } }
+        expect(daytimeParsed.pa?.quietHoursOverrideSubscriptionId).toBeUndefined()
+        expect(getPaEventSubscriptionState(dbService, subId).receipt).toMatchObject({
+          lastOutcome: 'notified',
+          notifiedCount: 4,
+          quietHoursCount: 2,
+          suppressedCount: 0
+        })
+      } finally {
+        disposeOut.dispose()
+      }
+    })
+
+    it('handles GET, PATCH, and DELETE /pa/event-subscriptions with PA ownership checks and state cleanup', async () => {
+      const listHandler = personalAssistantHandlers['/pa/event-subscriptions'].GET
+      const patchHandler = personalAssistantHandlers['/pa/event-subscriptions/:id'].PATCH
+      const deleteHandler = personalAssistantHandlers['/pa/event-subscriptions/:id'].DELETE
+
+      // Before global PA binding exists, GET returns [] and PATCH/DELETE return NOT_FOUND
+      expect(await listHandler({})).toEqual([])
+      await expect(
+        patchHandler({ params: { id: 'sub-a' }, body: { notifyDuringQuietHours: true } })
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+      await expect(deleteHandler({ params: { id: 'sub-a' } })).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+
+      const binding = pa.ensureGlobal()
+      const dbService = application.get('DbService')
+
+      const subscriptionsStore: McpEventSubscriptionSummary[] = [
+        {
+          id: 'sub-pa-1',
+          scope: 'session',
+          agentId: binding.agentId,
+          sessionId: binding.mainSessionId,
+          serverId: 'srv-github',
+          serverName: 'GitHub MCP',
+          eventName: 'pr.opened',
+          deliveryMode: 'push',
+          lifecycle: 'persistent',
+          expiresAt: null,
+          debounceMs: 3000,
+          instruction: 'Notify on PRs',
+          reuseSession: true,
+          permissionProfile: 'readonly_notify',
+          consecutiveAutoFires: 0,
+          status: 'active',
+          lastError: null,
+          lastErrorCode: null,
+          lastFiredAt: null,
+          createdAt: 1_700_000_000_000,
+          updatedAt: 1_700_000_000_000
+        },
+        {
+          id: 'sub-other-1',
+          scope: 'session',
+          agentId: 'other-agent-id',
+          sessionId: 'other-session-id',
+          serverId: 'srv-github',
+          serverName: 'GitHub MCP',
+          eventName: 'issue.created',
+          deliveryMode: 'push',
+          lifecycle: 'persistent',
+          expiresAt: null,
+          debounceMs: 3000,
+          instruction: 'Other agent watch',
+          reuseSession: false,
+          permissionProfile: 'readonly_notify',
+          consecutiveAutoFires: 0,
+          status: 'active',
+          lastError: null,
+          lastErrorCode: null,
+          lastFiredAt: null,
+          createdAt: 1_700_000_001_000,
+          updatedAt: 1_700_000_001_000
+        }
+      ]
+
+      const deleteMock = vi.fn((id: string, ownership?: { agentId?: string }) => {
+        const idx = subscriptionsStore.findIndex(
+          (item) => item.id === id && (!ownership?.agentId || item.agentId === ownership.agentId)
+        )
+        if (idx < 0) return false
+        subscriptionsStore.splice(idx, 1)
+        return true
+      })
+
+      MockApplicationUtils.setService('McpEventSubscriptionService', {
+        listSubscriptions: (filter?: { agentId?: string }) =>
+          subscriptionsStore.filter((item) => !filter?.agentId || item.agentId === filter.agentId),
+        deleteSubscription: deleteMock
+      })
+
+      recordPaEventSubscriptionReceipt(dbService, 'sub-pa-1', 'notified', 1_700_000_123_000)
+
+      // GET returns only PA-owned subscription merged with persisted state & receipt
+      const items = await listHandler({})
+      expect(items).toEqual([
+        {
+          id: 'sub-pa-1',
+          serverId: 'srv-github',
+          serverName: 'GitHub MCP',
+          eventType: 'pr.opened',
+          enabled: true,
+          notifyDuringQuietHours: false,
+          receipt: {
+            lastTriggeredAt: 1_700_000_123_000,
+            lastOutcome: 'notified',
+            notifiedCount: 1,
+            quietHoursCount: 0,
+            suppressedCount: 0
+          },
+          createdAt: 1_700_000_000_000
+        }
+      ])
+
+      // PATCH updates PA-owned subscription
+      const patched = await patchHandler({ params: { id: 'sub-pa-1' }, body: { notifyDuringQuietHours: true } })
+      expect(patched).toMatchObject({
+        notifyDuringQuietHours: true,
+        receipt: { notifiedCount: 1 }
+      })
+
+      // PATCH rejects another agent's subscription
+      await expect(
+        patchHandler({ params: { id: 'sub-other-1' }, body: { notifyDuringQuietHours: true } })
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+
+      // DELETE rejects another agent's subscription
+      await expect(deleteHandler({ params: { id: 'sub-other-1' } })).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND
+      })
+      expect(deleteMock).toHaveBeenCalledWith('sub-other-1', { agentId: binding.agentId })
+
+      // DELETE removes PA-owned subscription and clears persisted state
+      await deleteHandler({ params: { id: 'sub-pa-1' } })
+      expect(deleteMock).toHaveBeenCalledWith('sub-pa-1', { agentId: binding.agentId })
+      expect(await listHandler({})).toEqual([])
+      expect(getAllPaEventSubscriptionStates(dbService)).toEqual({})
     })
   })
 })
