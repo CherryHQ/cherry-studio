@@ -50,9 +50,6 @@ vi.mock('../PermissionChecklist', () => ({ PermissionChecklist: () => null }))
 vi.mock('@cherrystudio/ui', () => ({
   Alert: ({ children, role }: { children: ReactNode; role?: string }) => <div role={role ?? 'alert'}>{children}</div>,
   Button: ({ children, loading, variant, size, ...props }: Record<string, any>) => {
-    void loading
-    void variant
-    void size
     return (
       <button type="button" {...props}>
         {children}
