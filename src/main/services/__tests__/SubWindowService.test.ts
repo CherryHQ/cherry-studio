@@ -53,6 +53,7 @@ const {
 })
 
 vi.mock('@main/core/platform', () => ({
+  isDev: false,
   get isMac() {
     return platformState.isMac
   },
@@ -120,8 +121,10 @@ interface MockBrowserWindow extends EventEmitter {
   setAlwaysOnTop: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   setTitleBarOverlay: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   webContents: {
+    isDestroyed: ReturnType<typeof vi.fn<() => boolean>>
     isLoadingMainFrame: ReturnType<typeof vi.fn<(...args: any[]) => any>>
     setZoomFactor: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    setBackgroundThrottling: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   }
 }
 
@@ -139,7 +142,12 @@ function createMockWindow(overrides: Partial<MockBrowserWindow> = {}): MockBrows
   win.setAlwaysOnTop = vi.fn()
   win.setTitleBarOverlay = vi.fn()
   // Fresh (still-loading) window by default; reused-pool tests override isLoadingMainFrame → false.
-  win.webContents = { isLoadingMainFrame: vi.fn(() => true), setZoomFactor: vi.fn() }
+  win.webContents = {
+    isDestroyed: vi.fn(() => false),
+    isLoadingMainFrame: vi.fn(() => true),
+    setZoomFactor: vi.fn(),
+    setBackgroundThrottling: vi.fn()
+  }
   Object.assign(win, overrides)
   return win
 }
@@ -465,6 +473,31 @@ describe('SubWindowService', () => {
       handler({ sender: {} } as any, { tabId: 'unknown-tab', x: 10, y: 20 })
 
       expect(senderWin.setPosition).toHaveBeenCalledWith(10, 20)
+    })
+  })
+
+  describe('background throttling after initial paint', () => {
+    it('enables background throttling once ready-to-show fires on a created SubWindow', () => {
+      const win = createMockWindow()
+      const onCreated = getOnWindowCreatedListener()
+      onCreated({ window: win })
+
+      expect(win.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      win.emit('ready-to-show')
+      expect(win.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+
+      win.emit('ready-to-show')
+      expect(win.webContents.setBackgroundThrottling).toHaveBeenCalledOnce()
+    })
+
+    it('skips background throttling when the SubWindow or its webContents is destroyed', () => {
+      const win = createMockWindow()
+      const onCreated = getOnWindowCreatedListener()
+      onCreated({ window: win })
+
+      win.webContents.isDestroyed.mockReturnValue(true)
+      expect(() => win.emit('ready-to-show')).not.toThrow()
+      expect(win.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
     })
   })
 })

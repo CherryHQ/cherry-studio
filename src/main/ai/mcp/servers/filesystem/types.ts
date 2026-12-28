@@ -7,6 +7,7 @@ import { getBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { getBinaryPath } from '@main/utils/binaryResolver'
 import { canonicalizePathForContainment, isOutsidePath } from '@main/utils/file'
 import { MB } from '@shared/utils/constants'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export const logger = loggerService.withContext('Mcp:FileSystemServer')
 
@@ -20,13 +21,6 @@ export const RIPGREP_TIMEOUT_MS = 30_000
 const RIPGREP_STDERR_LIMIT = 8 * 1024
 
 // Common types
-export interface FileInfo {
-  path: string
-  type: 'file' | 'directory'
-  size?: number
-  modified?: Date
-}
-
 export interface GrepMatch {
   file: string
   line: number
@@ -213,7 +207,7 @@ export const BlockAnchorReplacer: Replacer = function* (content, find) {
     return
   }
 
-  let bestMatch: { startLine: number; endLine: number } | null = null
+  const bestMatches: typeof candidates = []
   let maxSimilarity = -1
 
   for (const candidate of candidates) {
@@ -241,24 +235,14 @@ export const BlockAnchorReplacer: Replacer = function* (content, find) {
 
     if (similarity > maxSimilarity) {
       maxSimilarity = similarity
-      bestMatch = candidate
+      bestMatches.length = 0
     }
+    if (similarity === maxSimilarity) bestMatches.push(candidate)
   }
 
-  if (maxSimilarity >= MULTIPLE_CANDIDATES_SIMILARITY_THRESHOLD && bestMatch) {
-    const { startLine, endLine } = bestMatch
-    let matchStartIndex = 0
-    for (let k = 0; k < startLine; k++) {
-      matchStartIndex += originalLines[k].length + 1
-    }
-    let matchEndIndex = matchStartIndex
-    for (let k = startLine; k <= endLine; k++) {
-      matchEndIndex += originalLines[k].length
-      if (k < endLine) {
-        matchEndIndex += 1
-      }
-    }
-    yield content.substring(matchStartIndex, matchEndIndex)
+  if (maxSimilarity < MULTIPLE_CANDIDATES_SIMILARITY_THRESHOLD) return
+  for (const { startLine, endLine } of bestMatches) {
+    yield originalLines.slice(startLine, endLine + 1).join('\n')
   }
 }
 
@@ -273,16 +257,12 @@ export const WhitespaceNormalizedReplacer: Replacer = function* (content, find) 
       yield line
     } else {
       const normalizedLine = normalizeWhitespace(line)
-      if (normalizedLine.includes(normalizedFind)) {
+      if (normalizedFind && normalizedLine.includes(normalizedFind)) {
         const words = find.trim().split(/\s+/)
         if (words.length > 0) {
           const pattern = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
           try {
-            const regex = new RegExp(pattern)
-            const match = line.match(regex)
-            if (match) {
-              yield match[0]
-            }
+            for (const match of line.matchAll(new RegExp(pattern, 'g'))) yield match[0]
           } catch {
             // Invalid regex pattern, skip
           }
@@ -490,9 +470,9 @@ export function replaceWithFuzzyMatch(
     throw new Error('old_string and new_string must be different')
   }
 
-  let notFound = true
-
   for (const replacer of ALL_REPLACERS) {
+    // A weaker match must never break a tie found by a more specific replacer.
+    let match: string | undefined
     for (const search of replacer(content, oldString)) {
       // Replacers can yield the empty string: TrimmedBoundaryReplacer trims a
       // whitespace-only old_string to '' and content.includes('') is always
@@ -501,10 +481,9 @@ export function replaceWithFuzzyMatch(
       // would interleave new_string between every character; the single-match
       // path only avoided that by accident (indexOf('') never equals
       // lastIndexOf('')). Skip empty candidates so neither path consumes one.
-      if (search === '') continue
+      if (search === '' || search === match) continue
       const index = content.indexOf(search)
       if (index === -1) continue
-      notFound = false
       if (replaceAll) {
         // split/join keeps newString literal. String.prototype.replaceAll
         // expands `$`-patterns ($&, $', $`, $$) in its replacement argument, so
@@ -512,18 +491,17 @@ export function replaceWithFuzzyMatch(
         // the matched or surrounding text instead of being written verbatim.
         return content.split(search).join(newString)
       }
-      const lastIndex = content.lastIndexOf(search)
-      if (index !== lastIndex) continue
-      return content.substring(0, index) + newString + content.substring(index + search.length)
+      if (match !== undefined || index !== content.lastIndexOf(search)) {
+        throw new Error(
+          'Found multiple matches for old_string. Provide more surrounding lines in old_string to identify the correct match.'
+        )
+      }
+      match = search
     }
+    if (match !== undefined) return content.replace(match, () => newString)
   }
 
-  if (notFound) {
-    throw new Error('old_string not found in content')
-  }
-  throw new Error(
-    'Found multiple matches for old_string. Provide more surrounding lines in old_string to identify the correct match.'
-  )
+  throw new Error('old_string not found in content')
 }
 
 // ============================================================================
@@ -626,11 +604,13 @@ export async function streamRipgrep(
     child.kill('SIGKILL')
   }, options.timeoutMs)
 
+  let stderrRemaining = RIPGREP_STDERR_LIMIT
   child.stderr.setEncoding('utf-8')
   child.stderr.on('data', (chunk: string) => {
-    if (stderr.length < RIPGREP_STDERR_LIMIT) {
-      stderr += chunk.slice(0, RIPGREP_STDERR_LIMIT - stderr.length)
-    }
+    if (stderrRemaining <= 0) return
+    stderr += chunk.slice(0, clampSurrogateBoundary(chunk, stderrRemaining))
+    // Count discarded units too so a later chunk cannot fill the gap left by a split pair.
+    stderrRemaining -= chunk.length
   })
 
   const result = new Promise<RipgrepStreamResult>((resolve) => {

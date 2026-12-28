@@ -13,6 +13,12 @@ export interface ExtensionsNavGuideEligibilityInput {
   skillSources: readonly unknown[]
 }
 
+function isUserInstalledMcpServer({ name, installSource }: Pick<McpServer, 'name' | 'installSource'>): boolean {
+  // Only legacy rows without a known source need a name check. User servers can share preset names.
+  if (!installSource || installSource === 'unknown') return !isBuiltinMcpServerName(name)
+  return installSource !== 'builtin'
+}
+
 /**
  * Returns true when persisted user state shows existing non-builtin extensions
  * (MCP servers, skills, external plugins, or custom subscription sources),
@@ -24,9 +30,7 @@ export function hasPersistedExtensionsForNavGuide({
   plugins,
   skillSources
 }: ExtensionsNavGuideEligibilityInput): boolean {
-  if (mcpServers.some((server) => server.installSource !== 'builtin' && !isBuiltinMcpServerName(server.name))) {
-    return true
-  }
+  if (mcpServers.some(isUserInstalledMcpServer)) return true
   if (skills.some((skill) => skill.source !== 'builtin')) return true
   if (plugins.some((plugin) => !plugin.builtin && plugin.installState !== 'uninstalled')) return true
   return skillSources.length > 0

@@ -13,6 +13,7 @@ import {
   mergeTieredPath
 } from './binaryEnv'
 import { getBundledGitDir } from './bundledGit'
+import { sanitizeSpawnEnvWithReport } from './env'
 import { getManagedPowerShellDirs } from './windowsPowerShell'
 
 const logger = loggerService.withContext('ShellEnv')
@@ -348,25 +349,12 @@ function loadShellEnv(): Promise<Record<string, string>> {
  * which otherwise fails every spawn with `must be a string without null bytes`.
  */
 function stripNullBytes(env: Record<string, string>): Record<string, string> {
-  let stripped = false
-  const out: Record<string, string> = {}
-  for (const key of Object.keys(env)) {
-    if (key.includes('\0')) {
-      stripped = true
-      continue
-    }
-    const value = env[key]
-    if (value.includes('\0')) {
-      out[key] = value.replace(/\0/g, '')
-      stripped = true
-    } else {
-      out[key] = value
-    }
+  const { env: sanitized, affectedKeys } = sanitizeSpawnEnvWithReport(env)
+  if (affectedKeys.length > 0) {
+    // Log affected variable names only so local paths and secrets are never exposed.
+    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env', { affectedKeys })
   }
-  if (stripped) {
-    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env')
-  }
-  return out
+  return sanitized
 }
 
 /**

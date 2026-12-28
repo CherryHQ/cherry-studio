@@ -29,11 +29,13 @@ import {
   TabsList,
   TabsTrigger
 } from '@cherrystudio/ui'
-import { dataApiService } from '@data/DataApiService'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
-import { loggerService } from '@logger'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
+import {
+  confirmAndActivateImportedMcpServers,
+  toManualImportedMcpServerDto
+} from '@renderer/components/mcp/confirmMcpImportTrust'
 import {
   buildMcpSchema,
   MCP_FORM_DEFAULT_VALUES,
@@ -46,18 +48,15 @@ import {
   toMcpServerFields,
   useMcpRegistryState
 } from '@renderer/components/mcp/McpServerFields'
-import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
-import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
+import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
-
-const logger = loggerService.withContext('AddCustomMcpDialog')
 
 export type CustomMcpDialogTab = 'form' | 'json'
 
@@ -67,6 +66,7 @@ export interface AddCustomMcpDialogProps {
   readonly initialTab?: CustomMcpDialogTab
   readonly initialJson?: string
   readonly onCreateServers: (dtos: CreateMcpServerDto[]) => Promise<McpServer[]>
+  readonly onImportServers?: (dtos: CreateMcpServerDto[]) => Promise<McpServer[]>
   readonly onCreated?: (servers: McpServer[], opts?: { openDetail?: boolean }) => void
   readonly onHandoffArchive?: (file: File) => void
 }
@@ -92,6 +92,7 @@ export function AddCustomMcpDialog({
   initialTab = 'form',
   initialJson = '',
   onCreateServers,
+  onImportServers = onCreateServers,
   onCreated,
   onHandoffArchive
 }: AddCustomMcpDialogProps) {
@@ -131,14 +132,6 @@ export function AddCustomMcpDialog({
     setDragOver(false)
     jsonForm.reset({ serverConfig: initialJson })
   }, [open, initialTab, initialJson, form, jsonForm, resetRegistryState])
-
-  const activateImportedServer = async (server: McpServer) => {
-    await dataApiService.patch(`/mcp-servers/${server.id}`, { body: { isActive: true } })
-    await invalidateCache('/mcp-servers').catch((error) =>
-      logger.warn('Failed to refresh MCP server list after import', error as Error)
-    )
-    await ipcApi.request('mcp.server.refresh_tools', { serverId: server.id })
-  }
 
   const handleSubmitForm = async () => {
     if (submitting) return
@@ -192,30 +185,23 @@ export function AddCustomMcpDialog({
     try {
       const installTimestamp = Date.now()
       const dtos = serversToAdd.map((serverToAdd) =>
-        toCreateMcpServerDto({
-          ...serverToAdd,
-          name: serverToAdd.name || t('settings.mcp.newServer'),
-          baseUrl: serverToAdd.baseUrl ?? (serverToAdd as { url?: string }).url ?? '',
-          isActive: false,
-          installSource: 'manual' as const,
-          isTrusted: true,
-          installedAt: installTimestamp,
-          trustedAt: installTimestamp
-        })
+        toManualImportedMcpServerDto(serverToAdd, t('settings.mcp.newServer'), installTimestamp)
       )
-      const created = await onCreateServers(dtos)
+      const created = await onImportServers(dtos)
       toast.success(t('settings.mcp.addSuccess'))
       onOpenChange(false)
       onCreated?.(created, { openDetail: false })
 
-      for (const createdServer of created) {
-        activateImportedServer(createdServer).catch((connError: unknown) => {
-          logger.error(`Failed to start imported server ${createdServer.name}:`, connError as Error)
-          toast.error(createdServer.name + t('settings.mcp.addServer.importFrom.connectionFailed'))
-        })
-      }
+      void confirmAndActivateImportedMcpServers({
+        servers: created,
+        t,
+        invalidateCache,
+        context: 'AddCustomMcpDialog'
+      })
     } catch (submitError) {
-      toast.error(submitError instanceof Error ? submitError.message : String(submitError))
+      const conflict = mcpImportConflictMessage(submitError, t)
+      if (conflict) jsonForm.setError('serverConfig', { type: 'manual', message: conflict })
+      toast.error(conflict ?? (submitError instanceof Error ? submitError.message : String(submitError)))
     } finally {
       setSubmitting(false)
     }
@@ -269,20 +255,24 @@ export function AddCustomMcpDialog({
         onDragLeave={() => setDragOver(false)}
         onDrop={(event) => void handleDrop(event)}
         data-testid="add-custom-mcp-dialog"
-        className={cn(dragOver && 'ring-2 ring-primary')}>
+        className={cn('flex max-h-[calc(100dvh-2rem)] flex-col', dragOver && 'ring-2 ring-primary')}>
         <DialogHeader>
           <DialogTitle>{t('extensions.add_menu.add_mcp')}</DialogTitle>
           <DialogDescription>{t('settings.mcp.addServer.createDescription')}</DialogDescription>
         </DialogHeader>
 
-        <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as CustomMcpDialogTab)} variant="line">
-          <TabsList className="w-full border-b border-border-subtle">
+        <Tabs
+          className="min-h-0 flex-auto"
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as CustomMcpDialogTab)}
+          variant="line">
+          <TabsList className="w-full shrink-0 border-b border-border-subtle">
             <TabsTrigger value="form">{t('extensions.mcp_dialog.form_tab')}</TabsTrigger>
             <TabsTrigger value="json">{t('extensions.mcp_dialog.json_tab')}</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="form" className="mt-4">
-            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 max-h-[55vh]">
+          <TabsContent value="form" className="mt-4 flex min-h-0 flex-auto flex-col">
+            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0 max-h-[55vh]">
               <Form {...form}>
                 <form className="flex flex-col gap-7" id="extensions-custom-mcp-form">
                   <McpIdentityFields {...fieldsProps} />
@@ -307,45 +297,47 @@ export function AddCustomMcpDialog({
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="json" className="mt-4">
-            <Form {...jsonForm}>
-              <form className="flex flex-col gap-3" id="extensions-custom-mcp-json-form">
-                <FormField
-                  control={jsonForm.control}
-                  name="serverConfig"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('settings.mcp.addServer.importFrom.tooltip')}</FormLabel>
-                      <FormControl>
-                        <LazyCodeEditor
-                          fontSize={fontSize - 1}
-                          value={field.value}
-                          placeholder={initialJsonExample}
-                          language="json"
-                          onChange={(newContent) => field.onChange(newContent)}
-                          height="48vh"
-                          expanded={false}
-                          wrapped
-                          options={{
-                            lint: true,
-                            lineNumbers: true,
-                            foldGutter: true,
-                            highlightActiveLine: true,
-                            keymap: true
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </form>
-            </Form>
+          <TabsContent value="json" className="mt-4 flex min-h-0 flex-auto flex-col">
+            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0">
+              <Form {...jsonForm}>
+                <form className="flex flex-col gap-3" id="extensions-custom-mcp-json-form">
+                  <FormField
+                    control={jsonForm.control}
+                    name="serverConfig"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('settings.mcp.addServer.importFrom.tooltip')}</FormLabel>
+                        <FormControl>
+                          <LazyCodeEditor
+                            fontSize={fontSize - 1}
+                            value={field.value}
+                            placeholder={initialJsonExample}
+                            language="json"
+                            onChange={(newContent) => field.onChange(newContent)}
+                            height="48vh"
+                            expanded={false}
+                            wrapped
+                            options={{
+                              lint: true,
+                              lineNumbers: true,
+                              foldGutter: true,
+                              highlightActiveLine: true,
+                              keymap: true
+                            }}
+                          />
+                        </FormControl>
+                        <FormMessage className="whitespace-pre-line wrap-anywhere" />
+                      </FormItem>
+                    )}
+                  />
+                </form>
+              </Form>
+            </ScrollArea>
           </TabsContent>
         </Tabs>
 
         {onHandoffArchive && (
-          <div className="flex items-center gap-2 rounded-lg border border-dashed border-border-subtle bg-background-subtle px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex shrink-0 items-center gap-2 rounded-lg border border-dashed border-border-subtle bg-background-subtle px-3 py-2 text-xs text-muted-foreground">
             <Package className="size-3.5 shrink-0" aria-hidden />
             <span>{t('extensions.mcp_dialog.archive_handoff_hint')}</span>
           </div>

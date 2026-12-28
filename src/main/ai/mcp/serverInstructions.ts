@@ -1,6 +1,7 @@
 import { application } from '@application'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { MCP_SERVER_INSTRUCTIONS_MAX_CHARS, type McpServerInstructions } from '@shared/types/mcp'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export function projectServerInstructions(
   server: Pick<McpServer, 'id' | 'name'>,
@@ -10,7 +11,8 @@ export function projectServerInstructions(
   const truncated = instructions.length > MCP_SERVER_INSTRUCTIONS_MAX_CHARS
   const marker = '\n[Server instructions truncated]'
   const text = truncated
-    ? instructions.slice(0, MCP_SERVER_INSTRUCTIONS_MAX_CHARS - marker.length) + marker
+    ? instructions.slice(0, clampSurrogateBoundary(instructions, MCP_SERVER_INSTRUCTIONS_MAX_CHARS - marker.length)) +
+      marker
     : instructions
   return { serverId: server.id, serverName: server.name, text, truncated }
 }

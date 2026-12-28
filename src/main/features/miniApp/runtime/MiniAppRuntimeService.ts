@@ -90,6 +90,10 @@ export class MiniAppRuntimeService extends BaseService {
   /** Bumped every time the app is taken offline — see `CallLease`. */
   private readonly appGeneration = new Map<string, number>()
   private readonly sessionAppIds = new WeakMap<Electron.Session, string>()
+  /** Positive-only cache of appIds confirmed in `mini_app_installation`; cleared on quiesce/uninstall. */
+  private readonly knownInstalledAppIds = new Set<string>()
+  /** Cached attention snapshot so 2% download progress ticks update in memory without scanning DB/Zod. */
+  private lastAttentionSnapshot: CacheMiniAppAttention[] | null = null
 
   /**
    * Resolved once startup recovery has repaired whatever a crash left mid-publish.
@@ -439,6 +443,7 @@ export class MiniAppRuntimeService extends BaseService {
         // Bump BEFORE clearing the mark, unconditionally: every earlier lease is now
         // stale FOREVER, not just for the window. That is the whole point.
         this.appGeneration.set(appId, this.generationOf(appId) + 1)
+        this.knownInstalledAppIds.delete(appId)
         this.quiescingAppIds.delete(appId)
       }
     })
@@ -514,7 +519,9 @@ export class MiniAppRuntimeService extends BaseService {
    * Called at startup, after `mini_app.grant.approve_pending`, and after any update check.
    */
   broadcastAttentionState(): void {
-    application.get('CacheService').setShared('mini_app.attention', this.appsNeedingAttention())
+    const snapshot = this.appsNeedingAttention()
+    this.lastAttentionSnapshot = snapshot
+    application.get('CacheService').setShared('mini_app.attention', snapshot)
   }
 
   /**
@@ -553,19 +560,22 @@ export class MiniAppRuntimeService extends BaseService {
       })
       .from(miniAppInstallationTable)
       .all()
-      .map((row) => ({
-        appId: row.appId,
-        updateVersion: this.updateAvailable.get(row.appId) ?? null,
-        updating: this.updating.get(row.appId) ?? null,
-        // Snoozed leaves stay pending in the panel; they just stop lighting the dot.
-        pendingPermissions: this.snoozedPending.has(row.appId)
-          ? []
-          : pendingDeclaredAdditions(
-              row.appId,
-              MiniAppManifestSchema.parse(row.manifestJson),
-              row.consentedDeclaredJson
-            )
-      }))
+      .map((row) => {
+        const currentUpdating = this.updating.get(row.appId)
+        return {
+          appId: row.appId,
+          updateVersion: this.updateAvailable.get(row.appId) ?? null,
+          updating: currentUpdating ? { ...currentUpdating } : null,
+          // Snoozed leaves stay pending in the panel; they just stop lighting the dot.
+          pendingPermissions: this.snoozedPending.has(row.appId)
+            ? []
+            : pendingDeclaredAdditions(
+                row.appId,
+                MiniAppManifestSchema.parse(row.manifestJson),
+                row.consentedDeclaredJson
+              )
+        }
+      })
       .filter((entry) => entry.updateVersion !== null || entry.pendingPermissions.length > 0 || entry.updating !== null)
   }
 
@@ -618,7 +628,16 @@ export class MiniAppRuntimeService extends BaseService {
     const clamped = Math.max(0, Math.min(1, fraction))
     if (entry.fraction !== null && clamped < 1 && clamped - entry.fraction < 0.02) return
     entry.fraction = clamped
-    this.broadcastAttentionState()
+    if (this.lastAttentionSnapshot === null) {
+      this.broadcastAttentionState()
+      return
+    }
+    // Only download progress changed: patch the cached snapshot instead of re-scanning DB and re-parsing manifests.
+    const nextSnapshot = this.lastAttentionSnapshot.map((item) =>
+      item.appId === appId ? { ...item, updating: { version: entry.version, fraction: clamped } } : item
+    )
+    this.lastAttentionSnapshot = nextSnapshot
+    application.get('CacheService').setShared('mini_app.attention', nextSnapshot)
   }
 
   endUpdate(appId: string): void {
@@ -661,6 +680,7 @@ export class MiniAppRuntimeService extends BaseService {
   async forgetApp(appId: string): Promise<void> {
     // The in-memory facts go FIRST and synchronously: the row is already deleted, so a
     // badge for it must not survive even as long as a filesystem delete takes.
+    this.knownInstalledAppIds.delete(appId)
     this.updateAvailable.delete(appId)
     this.snoozedPending.delete(appId)
     this.updating.delete(appId)
@@ -689,6 +709,9 @@ export class MiniAppRuntimeService extends BaseService {
    * Returns undefined when the app has no installation row.
    */
   private resolveInstallPath(appId: string): string | undefined {
+    if (this.knownInstalledAppIds.has(appId)) {
+      return miniAppInstallPath(appId)
+    }
     const installed =
       application
         .get('DbService')
@@ -696,7 +719,12 @@ export class MiniAppRuntimeService extends BaseService {
         .select({ appId: miniAppInstallationTable.appId })
         .from(miniAppInstallationTable)
         .where(eq(miniAppInstallationTable.appId, appId))
-        .all().length > 0
-    return installed ? miniAppInstallPath(appId) : undefined
+        .limit(1)
+        .get() !== undefined
+    if (installed) {
+      this.knownInstalledAppIds.add(appId)
+      return miniAppInstallPath(appId)
+    }
+    return undefined
   }
 }

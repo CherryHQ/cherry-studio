@@ -18,6 +18,18 @@ const params = (overrides: Partial<MessageCreateParams>): MessageCreateParams =>
 })
 
 describe('AnthropicMessageConverter.toUIMessages', () => {
+  it('never borrows a missing tool ID from an earlier turn', () => {
+    const request = params({
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: '', name: 'echo', input: {} }] },
+        { role: 'user', content: 'Start over' },
+        { role: 'assistant', content: 'OK' },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: '', content: 'unrelated' }] }
+      ]
+    })
+    expect(() => converter.toUIMessages(request)).toThrow(/tool_result/)
+  })
+
   it('retains Messages JSON schema and PDF documents', async () => {
     const converter = new AnthropicMessageConverter()
     const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
@@ -204,6 +216,48 @@ describe('AnthropicMessageConverter.toUIMessages', () => {
     )
     expect(msgs[0].parts).toEqual([
       { type: 'reasoning', text: 'hmm', providerMetadata: { anthropic: { signature: '' } } }
+    ])
+  })
+
+  it('merges replay metadata without dropping anthropic signature or redactedData', () => {
+    const replayConverter = new AnthropicMessageConverter({
+      getReplayMetadata: (block) =>
+        block.type === 'thinking'
+          ? { cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' } }
+          : block.type === 'redacted_thinking'
+            ? { cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' } }
+            : undefined
+    })
+    const msgs = replayConverter.toUIMessages(
+      params({
+        messages: [
+          {
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'hmm', signature: '' },
+              { type: 'redacted_thinking', data: 'cipher' }
+            ]
+          }
+        ] as MessageCreateParams['messages']
+      })
+    )
+    expect(msgs[0].parts).toEqual([
+      {
+        type: 'reasoning',
+        text: 'hmm',
+        providerMetadata: {
+          cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' },
+          anthropic: { signature: '' }
+        }
+      },
+      {
+        type: 'reasoning',
+        text: '',
+        providerMetadata: {
+          cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' },
+          anthropic: { redactedData: 'cipher' }
+        }
+      }
     ])
   })
 

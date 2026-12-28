@@ -230,7 +230,10 @@ const SelectionActionContent: FC<{ action: SelectionActionSession }> = ({ action
           {isTranslate && <ActionTranslate key={sessionId} action={action} sourceEntityId={sourceEntityId} />}
           {!isTranslate && <ActionGeneral key={sessionId} action={action} sourceEntityId={sourceEntityId} />}
         </div>
-        <StreamFollow key={sessionId} viewport={contentElementRef} />
+        {/* StreamFollow adds bottom-3, so the combined offset matches WindowFooter's h-8 hit area. */}
+        <div className="absolute inset-x-0 bottom-5">
+          <StreamFollow key={sessionId} viewport={contentElementRef} />
+        </div>
       </div>
     </div>
   )

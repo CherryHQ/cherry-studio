@@ -18,6 +18,7 @@
   --cs-success: var(--cs-green-500);
   --cs-warning: var(--cs-amber-500);
   --cs-info: var(--cs-blue-500);
+  --cs-error: var(--cs-red-600);
 
   /* Background & Foreground */
   --cs-background: var(--cs-white);
@@ -76,7 +77,6 @@
   /* Canonical Cherry Studio feedback contract.
    * Base intents are defined above; subtle/border pairs draw from the frozen
    * legacy status palette in status-legacy.css during migration. */
-  --cs-error: var(--cs-error-base);
   --cs-error-subtle: var(--cs-error-bg);
   --cs-error-subtle-foreground: var(--cs-error-text);
 
@@ -98,6 +98,7 @@
   --cs-success: var(--cs-green-400);
   --cs-warning: var(--cs-amber-400);
   --cs-info: var(--cs-blue-400);
+  --cs-error: var(--cs-red-400);
 
   /* Background & Foreground */
   --cs-background: oklch(0.209 0 0 / 0.55);

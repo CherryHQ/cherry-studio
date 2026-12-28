@@ -136,6 +136,7 @@ export type KbListOutput = z.infer<typeof kbListOutputSchema>
 // ── kb_search ────────────────────────────────────────────────────
 
 export const KB_SEARCH_TOOL_NAME = 'kb_search'
+export const KB_SEARCH_NO_MATCHES_PREFIX = 'No matches in the requested knowledge bases.'
 
 export const kbSearchInputSchema = z.object({
   query: z
@@ -480,6 +481,8 @@ export const webSearchInputSchema = z.object({
 })
 
 export const webSearchOutputItemSchema = z.object({
+  webProviderId: z.string().optional(),
+  sourceUrlIndex: z.number().int().nonnegative().optional(),
   // Citation id the model echoes back as `[cite:id]`. New results use a per-call
   // random-prefixed string ("3f2a1b9c-2") so ids stay unique across multiple lookup
   // calls in one message; number is kept so older persisted results still parse.
@@ -581,7 +584,7 @@ export const reportArtifactsInputSchema = z.object({
 })
 
 export const REPORT_ARTIFACTS_DESCRIPTION =
-  'Declare final deliverable files once, at the end of the task. Omit scratch files; skip if none were produced.'
+  'Declare standalone user-facing deliverable files (such as reports, documents, HTML pages, or exported media) once at the end of the task. Omit routine source code edits, patches, and scratch files; skip if none were produced.'
 
 export type ReportArtifactsInput = z.infer<typeof reportArtifactsInputSchema>
 
@@ -747,3 +750,20 @@ export type McpResourceSavedBlob = z.infer<typeof mcpResourceSavedBlobSchema>
 export type McpResourceListOutput = z.infer<typeof mcpResourceListOutputSchema>
 export type McpResourceReadOutput = z.infer<typeof mcpResourceReadOutputSchema>
 export type McpResourceReadResult = z.infer<typeof mcpResourceReadResultSchema>
+
+// ── mcp_task_* ──────────────────────────────────────────────────
+
+export const MCP_TASK_LIST_TOOL_NAME = 'mcp_task_list'
+export const MCP_TASK_STATUS_TOOL_NAME = 'mcp_task_status'
+export const MCP_TASK_CANCEL_TOOL_NAME = 'mcp_task_cancel'
+export const MCP_TASK_TOOL_NAMES = [
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME
+] as const
+
+// ── mcp_events_* ────────────────────────────────────────────────
+
+export const MCP_EVENTS_LIST_TOOL_NAME = 'mcp_events_list'
+export const MCP_EVENTS_WATCH_TOOL_NAME = 'mcp_events_watch'
+export const MCP_EVENTS_UNWATCH_TOOL_NAME = 'mcp_events_unwatch'

@@ -6,7 +6,7 @@ Status: implemented
 
 ## 问题
 
-Pi Durable 持久记录每条输入的生命周期，包括准入、放置、原生输入队列、结局（`completed`、`aborted`、`failed`，或带原因的 `unanswered`）、用户停止记录以及重新打开后的恢复。[运行时契约](../../proposed/architecture/2026-10-17-agent-runtime-contract.md)已经把终局结局视为由宿主消费的原生证据，[Durable 适配器](../../../../packages/agent-runtime-pi-durable/README.md)也没有实现第二套调度器或队列。
+Pi Durable 持久记录每条输入的生命周期，包括准入、放置、原生输入队列、结局（`completed`、`aborted`、`failed`，或带原因的 `unanswered`）、用户停止记录以及重新打开后的恢复。[运行时契约](../../implemented/architecture/2026-10-17-agent-runtime-contract.md)已经把终局结局视为由宿主消费的原生证据，[Durable 适配器](../../../../packages/agent-runtime-pi-durable/README.md)也没有实现第二套调度器或队列。
 
 桌面宿主过去没有遵循这一职责划分。`pi-durable` 与 Claude Code、非 durable 的 Pi 走同一个 `AgentRuntimeConnection` 和每轮一条的流，而后两者的执行会随 Main 一起结束。对这些运行时来说，[AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) 里的内存状态机是一轮对话唯一的记录。对 `pi-durable` 来说，同一个状态机压在一个持久的权威之上，并在易失的内存里重新决定以下事项：
 

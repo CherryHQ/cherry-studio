@@ -27,6 +27,8 @@ const mockIsEditImageModel = vi.hoisted(() => vi.fn(() => false))
 // last-generated `painting.inputFiles`.
 const composerState = vi.hoisted(() => ({
   files: [] as ComposerAttachment[],
+  vertexLoaded: true,
+  filteredEndpoint: undefined as EndpointType | undefined,
   vertexEndpoint: 'google-generate-content' as EndpointType
 }))
 
@@ -111,7 +113,7 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
-  useModels: () => ({
+  useModels: vi.fn((query?: { providerId?: string }) => ({
     models: [
       { providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] },
       { providerId: 'gemini', apiModelId: 'gemini-nano-banana-3', name: 'Nano Banana 3', type: ['image_gen'] },
@@ -120,10 +122,14 @@ vi.mock('@renderer/hooks/useModel', () => ({
         apiModelId: 'gemini-nano-banana-3',
         name: 'Nano Banana 3',
         type: ['image_gen'],
-        endpointTypes: [composerState.vertexEndpoint]
+        endpointTypes: [
+          query?.providerId && composerState.filteredEndpoint
+            ? composerState.filteredEndpoint
+            : composerState.vertexEndpoint
+        ]
       }
-    ]
-  })
+    ].filter((model) => composerState.vertexLoaded || model.providerId !== 'vertexai')
+  }))
 }))
 
 vi.mock('@shared/utils/model', () => ({ isEditImageModel: mockIsEditImageModel }))
@@ -602,6 +608,7 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
   const maskDataUrl = 'data:image/png;base64,TUFTSw=='
 
   beforeEach(() => {
+    composerState.filteredEndpoint = undefined
     mockComputeImageNaturalSize.mockReset()
     mockComputeImageNaturalSize.mockResolvedValue(null)
     captured.surfaceProps = undefined
@@ -773,13 +780,19 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
     expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
   })
 
-  function renderVertexComposer(endpoint: EndpointType, compatibleEndpoint?: EndpointType) {
+  function renderVertexComposer(endpoint: EndpointType, compatibleEndpoint?: EndpointType, mask?: string) {
     composerState.vertexEndpoint = endpoint
-    composerState.files = [imageAttachment('base')]
+    composerState.files = composerState.vertexLoaded ? [imageAttachment('base')] : []
     const onConfigChange = vi.fn()
-    renderComposer({
+    const painting = makePainting({
+      providerId: 'vertexai',
+      model: 'gemini-nano-banana-3',
+      prompt: 'edit',
+      maskDataUrl: mask
+    })
+    const { rerenderPainting } = renderComposer({
       onConfigChange,
-      painting: makePainting({ providerId: 'vertexai', model: 'gemini-nano-banana-3' }),
+      painting,
       provider: {
         id: 'vertexai',
         name: 'VertexAI',
@@ -800,8 +813,60 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
         }
       }
     })
-    return onConfigChange
+    return { onConfigChange, painting, rerenderPainting }
   }
+
+  it('clears the hidden mask and keeps Send enabled when the same model refreshes to Vertex', () => {
+    const { painting, rerenderPainting, onConfigChange } = renderVertexComposer(
+      'openai-image-generation',
+      'openai-image-generation',
+      maskDataUrl
+    )
+    expect(screen.getByRole('button', { name: 'paintings.mask.active' })).toBeInTheDocument()
+    expect(onConfigChange).not.toHaveBeenCalled()
+
+    composerState.vertexEndpoint = 'google-generate-content'
+    rerenderPainting(painting)
+    expect(screen.queryByRole('button', { name: /paintings.mask/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'send' })).toBeEnabled()
+    expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl: undefined })
+  })
+
+  it('keeps mask editing hidden when only the provider-filtered refresh succeeds', () => {
+    const { painting, rerenderPainting } = renderVertexComposer('google-generate-content', 'openai-image-generation')
+    composerState.filteredEndpoint = 'openai-image-generation'
+    rerenderPainting(painting)
+
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+  })
+
+  it('can apply a new mask after the same model refreshes back from Vertex', () => {
+    const { painting, rerenderPainting, onConfigChange } = renderVertexComposer(
+      'google-generate-content',
+      'openai-image-edit'
+    )
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+    composerState.vertexEndpoint = 'openai-image-edit'
+    rerenderPainting(painting)
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.mask.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mask' }))
+    expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl })
+  })
+
+  it('preserves a compatible mask while the model and reference image load under a Vertex default', () => {
+    composerState.vertexLoaded = false
+    const { painting, rerenderPainting, onConfigChange } = renderVertexComposer(
+      'openai-image-edit',
+      'openai-image-edit',
+      maskDataUrl
+    )
+    composerState.vertexLoaded = true
+    rerenderPainting(painting)
+    composerState.files = [imageAttachment('base')]
+    rerenderPainting(painting)
+    expect(onConfigChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'paintings.mask.active' })).toBeInTheDocument()
+  })
 
   it('hides the mask entry where the provider adapter rejects masks', () => {
     renderVertexComposer('google-generate-content')
@@ -818,7 +883,7 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
   it.each(['openai-image-generation', 'openai-image-edit'] as const)(
     'opens and applies a mask on %s under a Vertex default',
     (endpoint) => {
-      const onConfigChange = renderVertexComposer(endpoint, endpoint)
+      const { onConfigChange } = renderVertexComposer(endpoint, endpoint)
       const gallery = screen.getByTestId('painting-image-gallery')
       const maskButton = screen.getByRole('button', { name: 'paintings.mask.edit' })
       expect(gallery).toContainElement(maskButton)

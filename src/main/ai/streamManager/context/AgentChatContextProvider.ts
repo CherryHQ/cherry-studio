@@ -20,6 +20,9 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
+import { reserveLocalBranchTx } from '@main/ai/agentSession/localContext'
+import { resolveTargetAgentRuntime } from '@main/ai/agentSession/sessionTransition'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -33,11 +36,17 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { validateEditedInput } from '../../agentSession/editInput'
+import {
+  saveMessageWithDeferredToolMedia,
+  saveMessagesTxWithoutToolMedia
+} from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
+import { AiStreamAdmissionError } from '../admission'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
@@ -53,6 +62,7 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
       modelId: row.modelId ?? undefined,
       messageSnapshot: row.messageSnapshot ?? undefined,
       delivery: row.delivery ?? undefined,
+      ...(row.data.wakeupKind ? { wakeupKind: row.data.wakeupKind } : {}),
       stats: row.stats ?? undefined,
       ...(row.stats?.totalTokens ? { totalTokens: row.stats.totalTokens } : {})
     }
@@ -76,9 +86,11 @@ export type ValidatedAgentDispatch = {
   fastMode?: boolean
   headless: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   messageSnapshot: MessageSnapshot
   userMessageId: string
   userMessageParts: CherryMessagePart[]
@@ -97,9 +109,11 @@ export type PersistedAgentDispatch = {
 
 export interface AgentSessionTurnAuthority {
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
+  wakeupKind?: 'mcp-task' | 'mcp-events'
 }
 
 export class AgentChatContextProvider implements ChatContextProvider {
@@ -142,16 +156,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const isHeadless = req.headless === true
-    const permissionModeOverride = isHeadless ? authority.permissionModeOverride : undefined
-    if (
-      permissionModeOverride &&
-      !AGENT_RUNTIME_CAPABILITIES[agent.type].permissionModes.some((mode) => mode === permissionModeOverride)
-    ) {
-      throw DataApiErrorFactory.invalidOperation(
-        'run channel turn',
-        'permission mode is not supported by the agent runtime'
-      )
-    }
     const deliveryMessage = req.agentDeliveryMessage
     if (
       deliveryMessage &&
@@ -160,8 +164,31 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new Error('Invalid durable agent delivery message')
     }
 
+    const supportedModes = AGENT_RUNTIME_CAPABILITIES[agent.type]?.permissionModes ?? []
+    if (
+      isHeadless &&
+      authority.permissionModeOverride &&
+      !supportedModes.some((mode) => mode === authority.permissionModeOverride)
+    ) {
+      throw DataApiErrorFactory.invalidOperation(
+        'run channel turn',
+        'permission mode is not supported by the agent runtime'
+      )
+    }
+    const deliveryModeOverride = deliveryMessage?.delivery?.permissionModeOverride
+    const permissionModeOverride = isHeadless
+      ? (authority.permissionModeOverride ??
+        (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
+          ? deliveryModeOverride
+          : undefined))
+      : undefined
+
     const autoApproveHeadlessTools =
-      isHeadless && (authority.autoApproveHeadlessTools === true || deliveryMessage !== undefined)
+      isHeadless &&
+      (authority.autoApproveHeadlessTools === true ||
+        (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
+    const readonlyEventTurn =
+      isHeadless && (authority.readonlyEventTurn === true || deliveryMessage?.delivery?.readonlyEventTurn === true)
     const useAgentDefaultModel = isHeadless && !deliveryMessage
     const candidate =
       agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)
@@ -187,6 +214,15 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (!driver) {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
+    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
+    // Pi's gateway rejects disabled selections. Check before accepting the draft or replacing history.
+    if (agent.type === 'pi-durable' && providerModel) {
+      const { providerId, modelId } = providerModel
+      if (!providerService.getByProviderId(providerId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_PROVIDER_DISABLED')
+      if (!modelService.getByKey(providerId, modelId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_MODEL_DISABLED')
+    }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
     await driver.validateSession(session, { useAgentDefaultModel })
 
@@ -208,7 +244,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     const uniqueModelId: ExecutionId = providerUniqueModelId ?? `runtime:${agent.id}`
     const localRuntime = agent.localRuntime
-    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
     const modelName =
       providerUniqueModelId && providerModel
         ? providerUniqueModelId === agent.model
@@ -238,10 +273,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
       fastMode: req.fastMode,
       headless: isHeadless,
       ...(autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+      ...(readonlyEventTurn ? { readonlyEventTurn: true } : {}),
       ...(permissionModeOverride ? { permissionModeOverride } : {}),
       ...(authority.trustedNotifyChannels !== undefined
         ? { trustedNotifyChannels: authority.trustedNotifyChannels }
         : {}),
+      ...(authority.wakeupKind ? { wakeupKind: authority.wakeupKind } : {}),
       messageSnapshot: {
         id: agent.id,
         name: agent.name,
@@ -275,7 +312,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
-    const savedMessages = agentSessionMessageService.saveMessagesTx(
+    const savedMessages = saveMessagesTxWithoutToolMedia(
       tx,
       {
         sessionId: validated.sessionId,
@@ -286,7 +323,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
             id: validated.userMessageId,
             role: 'user',
             status: 'success',
-            data: { parts: validated.userMessageParts }
+            data: {
+              parts: validated.userMessageParts,
+              ...(validated.wakeupKind ? { wakeupKind: validated.wakeupKind } : {})
+            }
           },
           {
             id: assistantMessageId,
@@ -366,6 +406,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         userMessage,
         headless: validated.headless,
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+        ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
         ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
         trustedNotifyChannels: validated.trustedNotifyChannels,
         traceId,
@@ -428,11 +469,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
       if (ctx?.hasLiveStream) throw new AgentSessionEditError('busy')
       runtime.assertSessionEditable(validated.sessionId)
       await validateEditedInput(validated.userMessageParts)
+      validated.userMessageParts = stripContextHandoffPart(validated.userMessageParts)
       validated.shouldAutoNameInitialTurn = false
+      const editAgent = validated.agentType === 'claude-code' ? agentService.getAgent(validated.agentId) : undefined
+      const claudeConfigDir = editAgent
+        ? ((await resolveTargetAgentRuntime(validated.sessionId, editAgent, { headless: validated.headless }))
+            ?.claudeConfigDir ?? null)
+        : undefined
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
-        (tx, nativeSessionId, nativeContextId, sourceBackendId) => {
+        (tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit) => {
           validated.parentMessageId = getAgentSessionHead(tx, validated.sessionId)!
           const result = this.persistDispatchTx(
             tx,
@@ -452,7 +499,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               validated.sessionId,
               validated.userMessageId,
               nativeSessionId,
-              sourceBackendId
+              sourceBackendId,
+              nativeEdit ? undefined : claudeConfigDir
             )
           else if (validated.agentType === 'pi-durable')
             reserved = reserveDurableBranchTx(
@@ -462,11 +510,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
               nativeSessionId,
               nativeContextId
             )
+          else if (validated.agentType === 'local')
+            reserved = reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
           if (reserved?.id) {
             agentSessionMessageService.stampMessageContextTx(
               tx,
               validated.sessionId,
-              [validated.userMessageId, result.assistantMessageId],
+              [validated.userMessageId],
               reserved.id
             )
           }
@@ -483,7 +533,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
+    if (
+      application.get('AgentSessionRuntimeService').getSessionBusyState(validated.sessionId, { scope: 'foreground' })
+        .busy
+    ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
@@ -504,16 +557,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const resendUnsent = validated.resendUnsent
       const savedUserMessage = resendUnsent
         ? application.get('DbService').withWriteTx((tx) => {
-            const saved = agentSessionMessageService.saveMessage(params, { db: tx })
+            const saved = saveMessageWithDeferredToolMedia(params, { db: tx })
             agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
             return saved
           })
-        : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+        : saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
       if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
         headless: validated.headless,
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+        ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
         ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
         trustedNotifyChannels: validated.trustedNotifyChannels,
         messageSnapshot: validated.messageSnapshot,
@@ -532,7 +586,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const persisted = application.get('DbService').withWriteTx((tx) => {
-      ctx?.beforePersist?.()
+      ctx?.beforePersist?.(tx)
       const reserved = this.persistDispatchTx(tx, validated, ctx?.expectedAgentId)
       onPersist?.(tx, { assistantMessageId: reserved.assistantMessageId, userMessageId: reserved.userMessage.id })
       return reserved

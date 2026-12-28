@@ -29,6 +29,7 @@ import {
 } from '@renderer/components/composer/variants/shared/ComposerControlScaffolding'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
 import { fileToComposerToken } from '@renderer/components/composer/variants/shared/composerTokens'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
@@ -212,9 +213,9 @@ const PaintingParamsButton: FC<{
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
           {summary && !iconOnly && (
-            <span className="max-w-55 truncate" title={summary}>
-              {summary}
-            </span>
+            <OverflowTitle title={summary}>
+              <span className="max-w-55 truncate">{summary}</span>
+            </OverflowTitle>
           )}
         </Button>
       </PopoverTrigger>
@@ -361,7 +362,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider, model)
+  const maskSupported = supportsMaskedEditing(painting.model, provider, model)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && maskSupported
   const hasMask = !!painting.maskDataUrl
   const isSvgOutput =
     typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
@@ -377,7 +379,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   }, [firstImageId, hasMask, onConfigChange])
   useEffect(() => {
     if (!maskEditable) setMaskEditorOpen(false)
-  }, [maskEditable])
+    // A model still loading may override a mask-incompatible provider default.
+    if (hasMask && provider && model && !maskSupported) onConfigChange({ maskDataUrl: undefined })
+  }, [maskEditable, hasMask, provider, model, maskSupported, onConfigChange])
 
   // `unknown` while the model is still resolving from the async catalog; `accept`
   // once it resolves to an edit-capable model, `reject` otherwise. Drives the
@@ -503,7 +507,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}
                 />
-                <Tooltip content={t('settings.prompts.title')}>
+                <Tooltip content={t('settings.prompts.title')} isOpen={iconOnly ? undefined : false}>
                   <Button
                     ref={(element) => {
                       if (element) presetInputAdapter.current = inputAdapter
@@ -567,7 +571,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
  */
 const PaintingComposer: FC<PaintingComposerProps> = (props) => {
   const { painting } = props
-  const { models } = useModels(painting.providerId ? { providerId: painting.providerId } : undefined)
+  const { models } = useModels()
   const model = useMemo(
     () =>
       painting.model

@@ -83,11 +83,34 @@ jobs:
         run: ":"
       - name: Lint GitHub Actions workflows
         if: steps.plan.outputs.repository == 'true'
-        uses: docker://rhysd/actionlint:1.7.12
+        shell: bash
         env:
           SHELLCHECK_OPTS: --severity=error
-        with:
-          args: -color
+        run: |
+          version=1.7.12
+          case "$(uname -m)" in
+            x86_64)
+              arch=amd64
+              sha256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+              ;;
+            aarch64 | arm64)
+              arch=arm64
+              sha256=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+              ;;
+            *)
+              echo "Unsupported architecture: $(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+          archive="actionlint_${version}_linux_${arch}.tar.gz"
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          curl -fsSL --retry 3 --retry-all-errors \
+            "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" \
+            -o "${tmpdir}/${archive}"
+          printf '%s  %s\n' "$sha256" "${tmpdir}/${archive}" | sha256sum -c -
+          tar -xzf "${tmpdir}/${archive}" -C "$tmpdir" actionlint
+          "${tmpdir}/actionlint" -color
       - uses: pnpm/action-setup@v5
         if: contains(fromJSON(steps.plan.outputs.plan).tasks, 'format')
       - name: Check formatting

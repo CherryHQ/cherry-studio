@@ -32,7 +32,7 @@ describe('PrivacyPolicyUpdateGate', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
   })
 
-  it('keeps the notice open for retry and consent when opening the external policy fails', async () => {
+  it('keeps the notice open for retry and acknowledgement when opening the external policy fails', async () => {
     const user = userEvent.setup()
     const request = vi.mocked(window.api.ipcApi.request)
     request.mockRejectedValueOnce(new Error('Browser unavailable')).mockResolvedValueOnce({ ok: true, data: undefined })
@@ -70,17 +70,15 @@ describe('PrivacyPolicyUpdateGate', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe('')
   })
 
-  it('acknowledges the update from the notice without changing data collection', async () => {
-    MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
+  it('offers acknowledgement without a decline action and leaves data collection unchanged', async () => {
+    const user = userEvent.setup()
     render(<PrivacyPolicyUpdateGate />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.privacy.accept_and_continue' }))
+    expect(screen.queryByRole('button', { name: 'common.decline' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'privacy_policy_update.acknowledge' }))
 
-    await waitFor(() =>
-      expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(
-        LATEST_PRIVACY_POLICY_VERSION
-      )
-    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(LATEST_PRIVACY_POLICY_VERSION)
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(true)
   })
 
@@ -88,7 +86,7 @@ describe('PrivacyPolicyUpdateGate', () => {
     MockUsePreferenceUtils.mockPreferenceError('app.privacy.policy_version', new Error('write failed'))
     render(<PrivacyPolicyUpdateGate />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.privacy.accept_and_continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'privacy_policy_update.acknowledge' }))
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('privacy_policy_update.acknowledge_failed'))
     expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
@@ -102,28 +100,5 @@ describe('PrivacyPolicyUpdateGate', () => {
 
     expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe('')
-  })
-
-  it('continues without consent after disabling data collection', async () => {
-    MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
-    render(<PrivacyPolicyUpdateGate />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.decline' }))
-
-    await waitFor(() =>
-      expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(false)
-    )
-    expect(screen.queryByRole('heading', { name: 'privacy_policy_update.title' })).not.toBeInTheDocument()
-    expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe('')
-  })
-
-  it('keeps the notice open when data collection cannot be disabled', async () => {
-    MockUsePreferenceUtils.mockPreferenceError('app.privacy.data_collection.enabled', new Error('write failed'))
-    render(<PrivacyPolicyUpdateGate />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.decline' }))
-
-    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('privacy_policy_update.acknowledge_failed'))
-    expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
   })
 })

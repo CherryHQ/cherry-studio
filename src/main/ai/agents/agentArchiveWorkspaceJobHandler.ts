@@ -30,6 +30,10 @@ const logger = loggerService.withContext('agentArchiveWorkspaceJobHandler')
 export const AGENT_WORKSPACE_ARCHIVE_QUEUE = 'agent.workspace-archive'
 export const ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX = 'archive-system-workspace:'
 
+function isArchivable(workspace: { deletedAt: number | null; sharedWithLiveSession: boolean }): boolean {
+  return workspace.deletedAt !== null && !workspace.sharedWithLiveSession
+}
+
 export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> = {
   /** A crash after commit must not lose the compression: replay non-terminal rows on restart. */
   recovery: 'retry',
@@ -45,9 +49,10 @@ export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> 
   async execute(ctx) {
     if (ctx.signal.aborted) throw new Error('Archive cancelled before it started')
     const workspace = agentSessionService.listSystemWorkspaceSessions([ctx.input.sessionId])[0]
-    if (!workspace || workspace.deletedAt === null) {
+    if (!workspace || !isArchivable(workspace)) {
       // Stale task: the workspace was restored (or never archived) after this
-      // task was queued. Archiving now would pack a live directory.
+      // task was queued, or another live session now uses it. Archiving now
+      // would pack a live directory.
       ctx.logger.info('Skipping workspace archive — workspace is no longer archived', {
         sessionId: ctx.input.sessionId
       })
@@ -63,7 +68,7 @@ export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> 
         // close was held must stop the pack, not be archived over (issue #21645).
         () => {
           const current = agentSessionService.listSystemWorkspaceSessions([ctx.input.sessionId])[0]
-          return !!current && current.deletedAt !== null
+          return !!current && isArchivable(current)
         }
       )
     } catch (error) {

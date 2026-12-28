@@ -1,12 +1,19 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
+import {
+  classifyProviderErrorCodes,
+  getSafeProviderErrorMessage,
+  isAutoToolChoiceUnsupported,
+  isCompactionContentFilterError
+} from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
   type ErrorCategory,
   extractProviderRequestStatus,
+  getToolArgumentParseDiagnostic,
   isErrorCategory
 } from '@shared/utils/errorCategory'
 
@@ -23,6 +30,7 @@ export interface ClaudeCodeExitInfo {
   category: ErrorCategory
   reference: string
   exitCode?: number
+  exitStatusName?: string
   exitSignal?: string
 }
 
@@ -36,8 +44,11 @@ const PROVIDER_SETTINGS_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCa
   'deprecated'
 ])
 
-function navTargetFor(category: ErrorCategory, providerSuffix: string): string | null {
-  if (PROVIDER_SETTINGS_CATEGORIES.has(category)) return `/settings/provider${providerSuffix}`
+function navTargetFor(category: ErrorCategory, providerId?: string): string | null {
+  if (PROVIDER_SETTINGS_CATEGORIES.has(category)) {
+    if (providerId && isManagedCherryProviderId(providerId)) return null
+    return `/settings/provider${providerId ? `?id=${encodeURIComponent(providerId)}` : ''}`
+  }
   switch (category) {
     case 'region':
     case 'network':
@@ -71,7 +82,9 @@ export function getClaudeCodeExitInfo(error?: SerializedError): ClaudeCodeExitIn
   return {
     category,
     reference,
-    ...(typeof errorBag?.processExitCode === 'number' ? { exitCode: errorBag.processExitCode } : {}),
+    ...(typeof errorBag?.processExitCode === 'number'
+      ? { exitCode: errorBag.processExitCode, exitStatusName: getExitStatusName(errorBag.processExitCode) }
+      : {}),
     ...(typeof errorBag?.processExitSignal === 'string' ? { exitSignal: errorBag.processExitSignal } : {})
   }
 }
@@ -115,6 +128,18 @@ function isProviderBadRequest(error: SerializedError): boolean {
   const status = readStructuredStatus(error)
   if (status !== undefined) return status === 400
   return typeof error.message === 'string' && extractProviderRequestStatus(error.message) === 400
+}
+
+function isProviderBadRequestOrRetry(error: SerializedError): boolean {
+  if (isProviderBadRequest(error)) return true
+  if (readStructuredStatus(error) !== undefined || !isSerializedAiSdkRetryError(error)) return false
+  const terminal = error.lastError
+  return (
+    typeof terminal === 'object' &&
+    terminal !== null &&
+    !Array.isArray(terminal) &&
+    isProviderBadRequest(terminal as SerializedError)
+  )
 }
 
 /**
@@ -192,6 +217,8 @@ export function getErrorHttpStatus(error: SerializedError): number | undefined {
   return terminalStatus !== undefined && terminalStatus >= 500 && terminalStatus < 600 ? terminalStatus : undefined
 }
 
+const PROVIDER_AUTH_REQUIRED_PATTERN = /Authentication required for provider "([^"\r\n]+)"\./
+
 export function getProviderAuthenticationFailure(error?: SerializedError): { providerId: string } | null {
   if (!error) return null
   if (error.i18nKey === 'chat.provider_sign_in_required' && typeof error.providerId === 'string') {
@@ -199,8 +226,13 @@ export function getProviderAuthenticationFailure(error?: SerializedError): { pro
   }
   // ACP agents may preserve only the gateway's error text when wrapping an HTTP response.
   const text = getSafeProviderErrorMessage(error)
-  const providerId = /Authentication required for provider "([^"\r\n]+)"\./.exec(text)?.[1]
-  if (providerId) return { providerId }
+  const match = PROVIDER_AUTH_REQUIRED_PATTERN.exec(text)
+  if (match) {
+    const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(text)
+    // A status-less retry can copy a Pi rejection that quotes another provider's sign-in prompt.
+    if (refusal && refusal.index < match.index && isProviderBadRequestOrRetry(error)) return null
+    return { providerId: match[1] }
+  }
   const terminal = unwrapNestedErrors(error)[0]
   return terminal ? getProviderAuthenticationFailure(terminal) : null
 }
@@ -239,10 +271,17 @@ const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the interna
 function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
+    !isProviderBadRequestOrRetry(error) &&
     typeof error.message === 'string' &&
     extractProviderRequestStatus(error.message) === undefined &&
     PI_GATEWAY_ROUTING_REFUSAL_PATTERN.test(error.message)
   )
+}
+
+function getStructuredProviderErrorCategory(error: SerializedError): ErrorCategory | undefined {
+  if (isErrorCategory(error.providerErrorCodeCategory)) return error.providerErrorCodeCategory
+  const category = classifyProviderErrorCodes(error)
+  return category === 'unknown' ? undefined : category
 }
 
 function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
@@ -253,6 +292,7 @@ function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit
   // A provider can report its own failure before quoting a previous Pi refusal.
   if (classifyErrorCategory({ text: detail.slice(0, refusal.index) }) === category) return false
   const suffix = detail.slice(refusal.index + refusal[0].length)
+  if (category === 'auth' && PROVIDER_AUTH_REQUIRED_PATTERN.test(suffix)) return true
   const downstream = suffix.search(/\bdownstream\b/i)
   return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
@@ -270,16 +310,28 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       navTarget: `/settings/provider?id=${encodeURIComponent(authentication.providerId)}`
     }
   }
-  const providerSuffix = providerId ? `?id=${encodeURIComponent(providerId)}` : ''
   const classify = (category: ErrorCategory): ErrorClassification => ({
     category,
-    i18nKey: `error.diagnosis.${category}`,
-    navTarget: navTargetFor(category, providerSuffix)
+    i18nKey:
+      category === 'parse' &&
+      error &&
+      getErrorHttpStatus(error) === undefined &&
+      getToolArgumentParseDiagnostic(error.message ?? '')
+        ? 'error.diagnosis.tool_arguments'
+        : `error.diagnosis.${category}`,
+    navTarget: navTargetFor(category, providerId)
   })
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
 
   const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (isCompactionContentFilterError(error) || (providerError && isCompactionContentFilterError(providerError))) {
+    return {
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    }
+  }
   if (
     providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
     readStructuredStatus(providerError) === 422 &&
@@ -288,7 +340,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     return {
       category: 'bad_request',
       i18nKey: 'error.diagnosis.reasoning_off_unsupported',
-      navTarget: navTargetFor('bad_request', providerSuffix)
+      navTarget: navTargetFor('bad_request', providerId)
     }
   }
   if (
@@ -297,18 +349,35 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (isAutoToolChoiceUnsupported(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
+    if (
+      /\bunsupported tool schema keyword\b/i.test(detail) ||
+      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
+    ) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.invalid_tool_schema',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
     if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.document_input_rejected',
-        navTarget: navTargetFor('bad_request', providerSuffix)
+        navTarget: navTargetFor('bad_request', providerId)
       }
     }
     if (/\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(detail)) {
       return {
         category: 'model',
         i18nKey: 'error.diagnosis.image_input_rejected',
-        navTarget: navTargetFor('model', providerSuffix)
+        navTarget: navTargetFor('model', providerId)
       }
     }
   }
@@ -335,6 +404,19 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       category: 'model',
       i18nKey: 'error.diagnosis.codex_model_unsupported',
       navTarget: '/settings/local-agents?id=codex'
+    }
+  }
+
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    /^(?:(?:IpcError|Error):\s*)*DeepSeek Harness route [^\r\n]+ is not owned by CodeMate(?:\r?\n|$)/.test(
+      error.message?.trim() ?? ''
+    )
+  ) {
+    return {
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
     }
   }
 
@@ -365,7 +447,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         return {
           category: 'bad_request',
           i18nKey: 'error.diagnosis.chat_completions_disabled',
-          navTarget: `/settings/provider${providerSuffix}`
+          navTarget: navTargetFor('bad_request', providerId)
         }
       }
     } catch {
@@ -376,22 +458,43 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
     if (!isProviderBadRequest(source)) return category
     if (category === 'stream') return 'bad_request'
-    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) return 'bad_request'
+    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) {
+      const structuredCodeCategory = getStructuredProviderErrorCategory(source)
+      return structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
+        ? structuredCodeCategory
+        : 'bad_request'
+    }
     return category
   }
 
   const errorBag = error as Record<string, unknown>
-  if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
-    return classify(resolveProviderCategory(errorBag.providerErrorCategory))
+  // Text-only stream errors can carry the provider status in the leading error-code marker.
+  const streamStatus =
+    error.streamStage === 'response-stream'
+      ? /^\s*Error code:\s*(429|503)(?=\s|:|$)/i.exec(error.message ?? '')?.[1]
+      : undefined
+  const numStatus = getErrorHttpStatus(error) ?? (streamStatus ? Number(streamStatus) : undefined)
+  const providerCategory = errorBag.providerErrorCategory
+  if (
+    (numStatus === undefined || numStatus === 400) &&
+    (!isErrorCategory(providerCategory) || ['unknown', 'bad_request', 'payload'].includes(providerCategory)) &&
+    /\bimage(?:['’]s)? aspect ratio exceeds \d+\s*:\s*\d+\b/i.test(getSafeProviderErrorMessage(error))
+  ) {
+    return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+  }
+  if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
+    return classify(resolveProviderCategory(providerCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
   const localFailure = getLocalModelResolutionFailure(error)
   if (localFailure) {
     const model = classify('model')
-    return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
+    if (localFailure.providerId && !localFailure.modelId) {
+      return { ...model, navTarget: isManagedCherryProviderId(localFailure.providerId) ? null : '/settings/provider' }
+    }
+    return model
   }
-  const numStatus = getErrorHttpStatus(error)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

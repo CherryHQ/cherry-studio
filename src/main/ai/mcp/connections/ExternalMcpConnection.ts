@@ -41,6 +41,7 @@ import {
 import { McpOAuthClientProvider } from '../oauth/provider'
 import { oauthServerUrlHash } from '../oauth/storage'
 import { getBuiltinAutoInstallEnv } from '../servers/factory'
+import { connectWithStdioHint, observeLegacyHandshake } from '../stdioLegacyHint'
 import { ClientMcpConnection } from './ClientMcpConnection'
 import type { McpConnection, McpConnectionEvents } from './McpConnection'
 
@@ -75,14 +76,19 @@ export function supportsExternalMcpOAuth(
   return server.type !== 'inMemory' && Boolean(server.baseUrl) && prefersOAuth(server)
 }
 
-function isTransportFallbackError(error: unknown): boolean {
+function isTransportFallbackError(error: unknown, candidate?: McpServerType): boolean {
   if (error instanceof SseError) return error.code === 405
-  if (error instanceof SdkHttpError) return error.status === 404 || error.status === 405
+  if (error instanceof SdkHttpError) {
+    return candidate === 'sse' ? error.status === 405 : error.status === 404 || error.status === 405
+  }
   return false
 }
 
-// A probe failure without HTTP status also suggests a server predating server/discover.
-// The retry is single-shot and rethrows the original probe error if it fails.
+/**
+ * @quirk mcp-closed-probe-legacy-fallback: Treat statusless SdkError(EraNegotiationFailed) as legacy fallback evidence
+ * @why Legacy Streamable HTTP gateways can close server/discover (net::ERR_EMPTY_RESPONSE) with no HTTP status; the SDK emits plain EraNegotiationFailed
+ * @revisit When @modelcontextprotocol/client natively retries initialize on closed server/discover probes
+ */
 function isLegacyProbeRejection(error: unknown): error is SdkError {
   if (!SdkError.isInstance(error) || error.code !== SdkErrorCode.EraNegotiationFailed) return false
   return SdkHttpError.isInstance(error) ? error.status >= 500 : true
@@ -313,6 +319,7 @@ export async function createExternalMcpConnection({
   log,
   connectTimeoutMs,
   versionMode = 'auto',
+  stdioServerKey,
   oauthCoordinator = new McpOAuthCoordinator(),
   allowInteractiveAuthorization = true,
   authorizationWindowId,
@@ -325,6 +332,7 @@ export async function createExternalMcpConnection({
   log: ExternalMcpConnectionLog
   connectTimeoutMs: number
   versionMode?: 'auto' | 'legacy'
+  stdioServerKey?: string
   oauthCoordinator?: McpOAuthCoordinator
   allowInteractiveAuthorization?: boolean
   authorizationWindowId?: string
@@ -385,13 +393,63 @@ export async function createExternalMcpConnection({
         )
       }
       if (type === 'sse') {
-        return wrapOAuthTransport(
-          new SSEClientTransport(serverUrl, {
-            fetch: fetchUrl,
-            requestInit: { headers: requestHeaders },
-            ...(useOAuth ? { authProvider } : {})
+        const postResponse = new AsyncLocalStorage<{ status?: number; statusText?: string }>()
+        const sseFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+          const store = postResponse.getStore()
+          const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+          const reqHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+          const isJsonPost =
+            Boolean(store) &&
+            method === 'POST' &&
+            (reqHeaders.get('content-type')?.toLowerCase().includes('application/json') ?? false)
+          if (isJsonPost && store) {
+            store.status = undefined
+            store.statusText = undefined
+          }
+          const response = await fetchUrl(input, init)
+          if (isJsonPost && store) {
+            // SSEClientTransport routes 401 through authProvider instead of throwing its plain POST Error.
+            if (response.status === 401 && useOAuth) {
+              store.status = undefined
+              store.statusText = undefined
+            } else {
+              store.status = response.status
+              store.statusText = response.statusText
+            }
+          }
+          return response
+        }
+        const transport = new SSEClientTransport(serverUrl, {
+          fetch: sseFetch,
+          requestInit: { headers: requestHeaders },
+          ...(useOAuth ? { authProvider } : {})
+        })
+        const wire: Transport = transport
+        const send = wire.send.bind(wire)
+        wire.send = (message, options) => {
+          const state: { status?: number; statusText?: string } = {}
+          return postResponse.run(state, async () => {
+            try {
+              return await send(message, options)
+            } catch (error) {
+              if (
+                error instanceof Error &&
+                error.constructor === Error &&
+                state.status !== undefined &&
+                (state.status < 200 || state.status >= 300)
+              ) {
+                throw new SdkHttpError(
+                  SdkErrorCode.SendFailed,
+                  error.message,
+                  { status: state.status, statusText: state.statusText ?? '' },
+                  { cause: error }
+                )
+              }
+              throw error
+            }
           })
-        )
+        }
+        return wrapOAuthTransport(transport)
       }
       throw new Error(`Unsupported URL transport: ${type}`)
     }
@@ -533,15 +591,30 @@ export async function createExternalMcpConnection({
 
   const connectWithOAuth = async (
     candidate: McpServerType | undefined,
-    versionMode: 'auto' | 'legacy'
+    versionMode: 'auto' | 'legacy',
+    usePrior = false
   ): Promise<{ connection: ClientMcpConnection; authenticated: boolean }> => {
     let connection = createClient(appVersion, events, versionMode)
     activeConnection = connection
     let transport = await createTransport(candidate)
+    const stdio = transport instanceof StdioClientTransport ? transport : undefined
+    const waitForRejectedChild = stdio && usePrior ? observeLegacyHandshake(stdio) : undefined
+    const { signal } = initialAuthorization
+    // The SDK's disposable probe ignores the request signal, but observes close() on the session transport.
+    const stopProbe = () => void stdio?.close().catch(() => undefined)
     try {
+      if (stdio) {
+        signal.throwIfAborted()
+        signal.addEventListener('abort', stopProbe, { once: true })
+      }
       await authProvider.withAuthorizationFlow(() =>
-        connection.connect(transport, { timeout: connectTimeoutMs, signal: initialAuthorization.signal })
+        connection.connect(transport, {
+          timeout: connectTimeoutMs,
+          signal,
+          prior: usePrior ? { kind: 'legacy' } : undefined
+        })
       )
+      if (stdio) signal.throwIfAborted()
       return { connection, authenticated: false }
     } catch (error) {
       if (
@@ -566,7 +639,11 @@ export async function createExternalMcpConnection({
         }
       }
       await connection.close().catch(() => undefined)
+      if (stdio) signal.throwIfAborted()
+      await waitForRejectedChild?.(error, signal)
       throw error
+    } finally {
+      if (stdio) signal.removeEventListener('abort', stopProbe)
     }
   }
 
@@ -576,7 +653,16 @@ export async function createExternalMcpConnection({
 
     for (const candidate of candidates) {
       try {
-        const { connection, authenticated } = await connectWithOAuth(candidate, versionMode)
+        const { connection, authenticated } =
+          stdioServerKey && !server.baseUrl && versionMode === 'auto'
+            ? await connectWithStdioHint(
+                server.id,
+                stdioServerKey,
+                appVersion,
+                initialAuthorization.signal,
+                (usePrior) => connectWithOAuth(candidate, versionMode, usePrior)
+              )
+            : await connectWithOAuth(candidate, versionMode)
         if (authenticated) log.info('Server authenticated', { era: connection.era })
         else log.info('Server connected', { era: connection.era, serverVersion: connection.serverVersion })
         return finishConnection(connection)
@@ -602,7 +688,7 @@ export async function createExternalMcpConnection({
             return finishConnection(connection)
           } catch (legacyError) {
             await releasePendingAuthorization(initialAuthorization, legacyError)
-            if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(legacyError)) {
+            if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(legacyError, candidate)) {
               lastError = legacyError
               log.warn('Transport mismatch; trying fallback', { candidate })
               continue
@@ -618,7 +704,7 @@ export async function createExternalMcpConnection({
             throw error
           }
         }
-        if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(error)) {
+        if (candidate && candidate !== candidates.at(-1) && isTransportFallbackError(error, candidate)) {
           log.warn('Transport mismatch; trying fallback', { candidate })
           continue
         }

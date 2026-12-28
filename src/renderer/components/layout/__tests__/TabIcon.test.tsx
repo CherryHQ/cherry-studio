@@ -36,13 +36,36 @@ it('uses the same glyph for the gateway tab and Launchpad tile', () => {
   expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', tilePath)
 })
 
-it('uses the same Blocks glyph for the Extensions Center tab and sidebar entry', () => {
+it('shows the Archive glyph on the Archive tab', () => {
+  const tab: Tab = { id: 'archive', type: 'route', url: '/app/archive', title: 'Archive' }
+  const { container } = render(<TabIcon tab={tab} size={16} />)
+  expect(container.querySelector('svg.lucide-archive')).toBeInTheDocument()
+})
+
+it('uses the sidebar glyph for the phone remote tab', () => {
+  const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Phone Remote' }
+  const tabIcon = render(<TabIcon tab={tab} size={16} />)
+  const sidebarIcon = render(<SidebarIcon icon="phone_remote" size={16} />)
+
+  const sidebarPath = sidebarIcon.container.querySelector('svg path')?.getAttribute('d')
+  expect(sidebarPath).toBeTruthy()
+  expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', sidebarPath)
+})
+
+it('uses the settings robot glyph for the Agents tab', () => {
+  const tab: Tab = { id: 'local-agents', type: 'route', url: '/app/local-agents?id=codex', title: 'Agents' }
+  const { container } = render(<TabIcon tab={tab} size={16} />)
+
+  expect(container.querySelector('svg.lucide-bot')).toBeInTheDocument()
+})
+
+it('uses the same unplug glyph for the Extensions Center tab and sidebar entry', () => {
   const tab: Tab = { id: 'ext', type: 'route', url: '/app/marketplace/plugins', title: 'Extensions' }
   const tabIcon = render(<TabIcon tab={tab} size={16} />)
   const sidebarIcon = render(<SidebarIcon icon="marketplace" size={16} />)
 
-  expect(tabIcon.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
-  expect(sidebarIcon.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+  expect(tabIcon.container.querySelector('svg.lucide-unplug')).toBeInTheDocument()
+  expect(sidebarIcon.container.querySelector('svg.lucide-unplug')).toBeInTheDocument()
 })
 
 it('shows the website favicon and falls back to a globe when it is missing or fails to load', () => {
@@ -77,6 +100,19 @@ it('renders CLI Web UI tabs with a local circular icon at the tab size, without 
   expect(container.querySelector('[data-slot="cli-icon"]')).toHaveStyle({ width: '16px', height: '16px' })
 })
 
+it('renders custom local agent tabs with the terminal avatar fallback instead of the route icon', () => {
+  const tab: Tab = {
+    id: 'custom-local',
+    type: 'route',
+    url: '/app/agents?sessionId=session-1',
+    title: 'Custom Local',
+    icon: 'cli:'
+  }
+  const { container } = render(<TabIcon tab={tab} size={14} />)
+  expect(container.querySelector('svg.lucide-terminal')).toBeInTheDocument()
+  expect(container.querySelector('svg.lucide-mouse-pointer-click')).not.toBeInTheDocument()
+})
+
 // Catches a chat tab showing a broken image instead of the assistant's saved emoji.
 it('shows the saved assistant emoji when the chat tab avatar fails to load', () => {
   function ChatTab() {
@@ -101,5 +137,5 @@ it('shows the saved assistant emoji when the chat tab avatar fails to load', () 
   render(<ChatTab />)
   fireEvent.error(screen.getByRole('presentation'))
   expect(screen.queryByRole('presentation')).not.toBeInTheDocument()
-  expect(screen.getAllByText('🦊').length).toBeGreaterThan(0)
+  expect(screen.getByText('🦊')).toHaveStyle({ fontSize: '16px' })
 })

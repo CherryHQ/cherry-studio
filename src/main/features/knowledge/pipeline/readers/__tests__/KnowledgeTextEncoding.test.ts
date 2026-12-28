@@ -5,6 +5,7 @@ import path from 'node:path'
 import iconv from 'iconv-lite'
 import { expect, it } from 'vitest'
 
+import { readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { createSupportedFileReader } from '../KnowledgeFileReader'
@@ -30,6 +31,25 @@ it.each([
       await writeFile(file, iconv.encode(content, encoding, { addBOM: true }))
       expect((await reader.loadData(file)).map((document) => document.text)).toEqual(expected)
     }
+  } finally {
+    await rm(file, { force: true })
+    await rmdir(dir)
+  }
+})
+
+it.each([
+  ['report.html', 'gbk', '<meta charset="gbk">', phrase],
+  ['resaved.html', 'utf8', '<meta charset="gbk">', '東京本社'],
+  ['office.HTM', 'Shift_JIS', '<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">', '東京本社']
+])('preserves text in %s with a declared charset', async (name, encoding, meta, text) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'knowledge-html-'))
+  const file = AbsoluteFilePathSchema.parse(path.join(dir, name))
+  const page = `<!doctype html><html><head>${meta}</head><body><p>${text}</p></body></html>`
+  try {
+    await writeFile(file, iconv.encode(page, encoding))
+    const docs = await createSupportedFileReader(file).loadData(file)
+    expect(docs.map((doc) => doc.text)).toEqual([text])
+    expect(await readTextFileWithAutoEncoding(file)).toBe(page)
   } finally {
     await rm(file, { force: true })
     await rmdir(dir)

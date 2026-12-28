@@ -4,6 +4,7 @@ import {
   commonAcpToolFields,
   isPlainRecord,
   normalizeAcpTodoItems,
+  projectAcpFilePatch,
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
@@ -13,6 +14,8 @@ import { minimaxCli } from './cli'
 export { readMiniMaxSubscriptionUsage } from './accountUsage'
 
 function projectMiniMaxToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined {
+  const file = projectAcpFilePatch(tool, output)
+  if (file) return file
   const name = resolveAcpToolName(tool)?.toLowerCase()
   if (name !== 'todowrite' && name !== 'todo_write') return undefined
   const args = isPlainRecord(tool.rawInput) ? tool.rawInput : {}

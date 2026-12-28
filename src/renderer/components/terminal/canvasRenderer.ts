@@ -322,19 +322,40 @@ export function renderGhosttySnapshot(options: {
         rowIndex <= hoveredLinkRange.end.y &&
         (rowIndex > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
         (rowIndex < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x)
-      if (!cell || (!cell.underline && !cell.strikethrough && !cell.overline && !hoveredLink)) {
+      if (!cell || cell.invisible || (!cell.underline && !cell.strikethrough && !cell.overline && !hoveredLink))
         continue
-      }
-      context.fillStyle = cssColor(cell.foreground)
-      const left = padding + column * metrics.width
-      if (cell.underline || hoveredLink) {
-        context.fillRect(left, top + metrics.height - 2, metrics.width, 1)
-      }
-      if (cell.strikethrough) {
-        context.fillRect(left, top + Math.floor(metrics.height * 0.55), metrics.width, 1)
-      }
-      if (cell.overline) context.fillRect(left, top + 1, metrics.width, 1)
+      paintDecorations(
+        context,
+        cell,
+        padding + column * metrics.width,
+        top,
+        metrics.width,
+        metrics.height,
+        cell.foreground,
+        hoveredLink
+      )
     }
+  }
+}
+
+function paintDecorations(
+  context: CanvasRenderingContext2D,
+  cell: GhosttyCell,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  ink: GhosttyColor,
+  hovered = false
+) {
+  if (cell.strikethrough || cell.overline) {
+    context.fillStyle = cssColor(ink)
+    if (cell.strikethrough) context.fillRect(left, top + Math.floor(height * 0.55), width, 1)
+    if (cell.overline) context.fillRect(left, top + 1, width, 1)
+  }
+  if (cell.underline || hovered) {
+    context.fillStyle = cssColor(cell.underlineColor ?? ink)
+    context.fillRect(left, top + height - 2, width, 1)
   }
 }
 
@@ -347,9 +368,10 @@ export function renderGhosttyCursor(options: {
   padding: number
   cursorOn: boolean
   focused: boolean
+  originY?: number
 }): void {
   const { context, snapshot, metrics, fontSize, fontFamily, padding, cursorOn, focused } = options
-  const rowTop = (row: number) => padding + row * metrics.height
+  const rowTop = (row: number) => (options.originY ?? padding) + row * metrics.height
   if (cursorOn && snapshot.cursorVisible && snapshot.cursorX >= 0 && snapshot.cursorY >= 0) {
     const left = padding + snapshot.cursorX * metrics.width
     const top = rowTop(snapshot.cursorY)
@@ -368,17 +390,23 @@ export function renderGhosttyCursor(options: {
     } else {
       const cell = cells[snapshot.cursorX]
       context.fillRect(left, top, width, height)
-      if (cell?.text) {
+      if (!cell || cell.invisible) return
+      if (cell.text) {
         context.fillStyle = cssColor(snapshot.background)
         if (isSolidPowerlineSeparator(cell.text)) {
           fillSolidPowerlineSeparator(context, cell.text, left, top, metrics.width, height, 0)
         } else {
+          context.save()
+          context.beginPath()
+          context.rect(left, top, width, height)
+          context.clip()
           context.font = fontForCell(cell, fontSize, fontFamily)
           context.textAlign = wide ? 'center' : 'start'
           context.fillText(cell.text, wide ? left + metrics.width : left, top + metrics.baseline, width)
-          context.textAlign = 'start'
+          context.restore()
         }
       }
+      paintDecorations(context, cell, left, top, width, height, snapshot.background)
     }
   }
 }

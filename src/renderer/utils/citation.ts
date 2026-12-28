@@ -18,6 +18,12 @@ import { cleanMarkdownContent } from '@renderer/utils/formats'
 
 const MARKDOWN_CODE_PATTERN = /```[\s\S]*?```|`[^`\n]*`/gm
 
+/**
+ * A bare `[N]` marker, or one the model already linked: `[N](url)` and Grok's `[[N]](url)`.
+ * The URL may hold one level of parentheses, or still be streaming at the end of the text.
+ */
+const NUMBERED_MARKER_PATTERN = /(?:\[\d+\]|\[\[\d+\]\])\(((?:[^\s()]|\([^\s()]*\))+)(?:\)|$)|\[(\d+)\]/g
+
 /** Apply a transform only to prose, preserving inline and fenced code byte-for-byte. */
 export function mapMarkdownOutsideCode(content: string, transform: (text: string) => string): string {
   MARKDOWN_CODE_PATTERN.lastIndex = 0
@@ -138,7 +144,13 @@ export function normalizeCitationMarks(
         const citationNum = parseInt(m[1], 10)
         return citationMap.has(citationNum) ? `[cite:${citationNum}]` : null
       })
-      normalizePlainBracketMarks()
+      applyReplacements(NUMBERED_MARKER_PATTERN, ([, linkedUrl, plainNumber]) => {
+        // The linked URL names the source, so it outranks the number. An unknown one stays a link.
+        const citationNum = linkedUrl
+          ? [...citationMap].find(([, citation]) => citation.url === linkedUrl)?.[0]
+          : parseInt(plainNumber, 10)
+        return citationNum !== undefined && citationMap.has(citationNum) ? `[cite:${citationNum}]` : null
+      })
       break
     }
     case WEB_SEARCH_SOURCE.GEMINI: {

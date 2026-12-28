@@ -1,6 +1,25 @@
 import { isDeepStrictEqual } from 'node:util'
 
+import type { JsonSchemaValidator, Tool } from '@modelcontextprotocol/client'
+import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import type { CallToolResult } from '@modelcontextprotocol/server'
+
+// Forwarded and recovered results can arrive without the SDK call that captured their output validator.
+const outputValidators = new WeakMap<object, JsonSchemaValidator<unknown>>()
+
+export function validateStructuredContent(name: string, result: CallToolResult, schema: Tool['outputSchema']): void {
+  if (!schema) return
+  if (result.structuredContent === undefined)
+    throw new Error(`Tool ${name} did not return its declared structured content`)
+  let validate = outputValidators.get(schema)
+  if (!validate) {
+    validate = new CfWorkerJsonSchemaValidator().getValidator(schema)
+    outputValidators.set(schema, validate)
+  }
+  const checked = validate(result.structuredContent)
+  if (!checked.valid)
+    throw new Error(checked.errorMessage || `Structured content for ${name} failed outputSchema validation`)
+}
 
 /** Serve an AI-SDK text/json tool output as MCP text content; the inverse of `mcpResultToModelOutput`. */
 export function modelOutputToMcpResult(
