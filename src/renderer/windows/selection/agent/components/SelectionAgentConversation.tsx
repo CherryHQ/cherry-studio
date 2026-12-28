@@ -1,17 +1,23 @@
 import type { FC } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { createComposerUserMessageParts } from '@renderer/components/composer/composerDraft'
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
+import {
+  AgentComposerStateProvider,
+  EMPTY_AGENT_COMPOSER_DELIVERIES
+} from '@renderer/components/composer/variants/agent/AgentComposerStateContext'
 import {
   getAgentDraftCacheKey,
   toConversationDraft
 } from '@renderer/components/composer/variants/agent/agentDraftCache'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useSession } from '@renderer/hooks/agent/useSession'
 import { useModelById } from '@renderer/hooks/useModel'
@@ -23,8 +29,6 @@ import { useAgentChatRuntimeState } from '@renderer/pages/agents/useAgentChatRun
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { toast } from '@renderer/services/toast'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
-import { getSelectionAgentIssue } from '@renderer/utils/selectionAction'
 import { classifyTurn } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
@@ -63,8 +67,9 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const { t } = useTranslation()
   const { session } = useSession(sessionId)
   const { agent, isLoading: agentLoading } = useAgent(session?.agentId ?? null)
-  const { model } = useModelById(agent?.model)
-  const workspacePath = session?.workspace?.type === 'user' ? session.workspace.path : undefined
+  const { model, isLoading: modelLoading } = useModelById(session?.model ?? agent?.model)
+  const workspacePath =
+    session?.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const runtime = useAgentChatRuntimeState({
     sessionId,
@@ -76,9 +81,10 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   })
 
   // A recreated Cherry Assistant may still have no usable model; the first message waits until one is set.
-  const missingModel = Boolean(agent && !agentLoading && getSelectionAgentIssue(agent) === 'no_model')
+  const missingModel = Boolean(agent && !agentLoading && !modelLoading && !model)
   const firstMessageSentRef = useRef(false)
   const { sendMessage } = runtime
+  const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   useEffect(() => {
     if (firstMessageSentRef.current || !session || !agent || !model) return
     firstMessageSentRef.current = true
@@ -90,7 +96,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   }, [agent, firstMessage, model, sendMessage, session, sessionId])
 
   // Until the first turn shows up the window is still starting, even though nothing streams yet.
-  const topicId = buildAgentSessionTopicId(sessionId)
+  const topicId = useAgentSessionStreamTopic(sessionId)
   const { status, awaitingApprovalAnchors } = useTopicStreamStatus(topicId)
   const [turnSeen, setTurnSeen] = useState(false)
   if (status && !turnSeen) setTurnSeen(true)
@@ -114,7 +120,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
     agent
       ? {
           agentName: agent.name,
-          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration),
+          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
           sessionTitle: session?.name || undefined,
           status: getSelectionAgentTurnStatus({ turnSeen, status, awaitingApproval, needsInput }),
           steps: countTurnSteps(runtime.uiMessages, runtime.partsByMessageId)
@@ -143,7 +149,17 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
     <ChatSidePaddingProvider sidePaddingPx={SIDE_PADDING_PX} messageEndInsetPx={MESSAGE_END_INSET_PX}>
       <div className="flex h-full min-h-0 flex-col">
         <SelectionAgentHeader
-          avatar={agent ? getAgentAvatarFromConfiguration(agent.configuration) : undefined}
+          avatar={
+            agent ? (
+              <AssistantAvatarImage
+                src={agent.avatarSrc}
+                alt=""
+                size={22}
+                className="rounded-sm object-cover"
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
+              />
+            ) : undefined
+          }
           title={agent?.name ?? ''}
           subtitle={session?.name || undefined}
           onOpenInMainWindow={() => void openInMainWindow()}
@@ -167,6 +183,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
               startEditing={runtime.startEditing}
               editBusy={runtime.editBusy}
               respondToolApproval={runtime.respondToolApproval}
+              sendMessage={sendText}
             />
           )}
         </div>
@@ -176,25 +193,34 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
           </div>
         )}
         {session && (
-          <AgentComposerSlot
-            agentId={agent?.id}
-            activeAgent={agent}
-            activeModel={model}
-            workspaceWarning={workspaceWarning}
-            isMultiSelectMode={false}
-            session={session}
-            sessionId={runtime.sessionId}
-            sendMessage={runtime.sendMessage}
-            stop={runtime.stop}
-            isStreaming={runtime.isPending}
-            sendDisabled={!agent}
-            composerContext={runtime.composerContext}
-            editing={runtime.editing}
-            editBusy={runtime.editBusy}
-            cancelEditing={runtime.cancelEditing}
-            resendEditedMessage={runtime.resendEditedMessage}
-            steerWhileBusy
-          />
+          <AgentComposerStateProvider
+            value={{
+              session,
+              activeAgent: agent,
+              activeModel: model,
+              workspaceWarning: workspaceWarning ?? null,
+              suggestSubscriptionModel: false,
+              providerQuotaExhausted: Boolean(runtime.providerQuotaExhausted),
+              queuedSessionDeliveries: EMPTY_AGENT_COMPOSER_DELIVERIES,
+              promptSuggestionMessages: undefined
+            }}>
+            <AgentComposerSlot
+              agentId={agent?.id}
+              agentType={agent?.type}
+              isMultiSelectMode={false}
+              sessionId={runtime.sessionId}
+              sendMessage={runtime.sendMessage}
+              stop={runtime.stop}
+              isStreaming={runtime.isPending}
+              sendDisabled={!agent}
+              composerContext={runtime.composerContext}
+              editing={runtime.editing}
+              editBusy={runtime.editBusy}
+              cancelEditing={runtime.cancelEditing}
+              resendEditedMessage={runtime.resendEditedMessage}
+              steerWhileBusy
+            />
+          </AgentComposerStateProvider>
         )}
       </div>
     </ChatSidePaddingProvider>

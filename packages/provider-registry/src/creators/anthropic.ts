@@ -1,5 +1,26 @@
 import { anthropicModels } from './_api'
-import { defineCreator } from './types'
+import { type CreatorModel, defineCreator } from './types'
+
+const alwaysOnThinking = {
+  capabilities: ['reasoning', 'function-call', 'image-recognition', 'structured-output', 'file-input'],
+  inputModalities: ['text', 'image'],
+  outputModalities: ['text'],
+  contextWindow: 1000000,
+  maxOutputTokens: 128000,
+  parameterSupport: {
+    temperature: { supported: false },
+    topP: { supported: false },
+    topK: { supported: false },
+    frequencyPenalty: false,
+    presencePenalty: false,
+    maxTokens: true,
+    stopSequences: true,
+    systemMessage: true
+  },
+  reasoning: {
+    controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' }]
+  }
+} satisfies Omit<CreatorModel, 'id'>
 
 export default defineCreator({
   id: 'anthropic',
@@ -8,6 +29,50 @@ export default defineCreator({
   modelsDevProviders: ['anthropic'],
   idPrefixes: ['claude'],
   models: [
+    {
+      id: 'claude-opus-5-6',
+      name: 'Claude Opus 5.6',
+      ...alwaysOnThinking,
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 4 },
+        output: { currency: 'USD', perMillionTokens: 20 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.2 },
+        cacheWrite: { currency: 'USD', perMillionTokens: 5 }
+      }
+    },
+    {
+      id: 'claude-sonnet-5-6',
+      name: 'Claude Sonnet 5.6',
+      ...alwaysOnThinking,
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 2 },
+        output: { currency: 'USD', perMillionTokens: 10 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.1 },
+        cacheWrite: { currency: 'USD', perMillionTokens: 2.5 }
+      }
+    },
+    {
+      id: 'claude-fable-5-2',
+      name: 'Claude Fable 5.2',
+      capabilities: ['reasoning', 'function-call', 'image-recognition', 'structured-output', 'file-input'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      contextWindow: 1000000,
+      maxOutputTokens: 128000,
+      parameterSupport: {
+        temperature: { supported: false },
+        topP: { supported: false },
+        topK: { supported: false },
+        frequencyPenalty: false,
+        presencePenalty: false,
+        maxTokens: true,
+        stopSequences: true,
+        systemMessage: true
+      },
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'high' }]
+      }
+    },
     {
       id: 'claude-haiku-5-5',
       name: 'Claude Haiku 5.5',
@@ -82,29 +147,12 @@ export default defineCreator({
     {
       id: 'claude-opus-5-5',
       name: 'Claude Opus 5.5',
-      capabilities: ['reasoning', 'function-call', 'image-recognition', 'structured-output', 'file-input'],
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      contextWindow: 1000000,
-      maxOutputTokens: 128000,
+      ...alwaysOnThinking,
       pricing: {
         input: { currency: 'USD', perMillionTokens: 4 },
         output: { currency: 'USD', perMillionTokens: 20 },
         cacheRead: { currency: 'USD', perMillionTokens: 0.2 },
         cacheWrite: { currency: 'USD', perMillionTokens: 5 }
-      },
-      parameterSupport: {
-        temperature: { supported: false },
-        topP: { supported: false },
-        topK: { supported: false },
-        frequencyPenalty: false,
-        presencePenalty: false,
-        maxTokens: true,
-        stopSequences: true,
-        systemMessage: true
-      },
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' }]
       }
     }
   ],
@@ -122,9 +170,14 @@ export default defineCreator({
       toggle: true,
       wireDialect: 'adaptive-between-tools'
     },
-    // Opus 5.5 always uses adaptive thinking.
     {
-      pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-opus-5[.-]5(?:$|[\\[ @:-])',
+      pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-(?:opus-5[.-][56]|sonnet-5[.-]6)(?:$|[\\[ @:-])',
+      effort: ['low', 'medium', 'high', 'xhigh', 'max'],
+      toggle: false,
+      wireDialect: 'adaptive-always'
+    },
+    {
+      pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-fable-5[.-]2(?:$|[\\[ @:-])',
       effort: ['low', 'medium', 'high', 'xhigh', 'max'],
       toggle: false,
       wireDialect: 'adaptive-always'

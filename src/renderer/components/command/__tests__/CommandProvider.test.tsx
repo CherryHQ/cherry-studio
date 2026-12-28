@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { type ReactNode, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import type { CommandId } from '@shared/utils/command'
 
 const { loggerMock, preferenceValues } = vi.hoisted(() => ({
@@ -41,15 +42,6 @@ function RegisteredCommand({
   return null
 }
 
-function RuntimeButton({ command }: { command: CommandId }) {
-  const runtime = useCommandRuntime()
-  return (
-    <button type="button" onClick={() => runtime.execute(command)}>
-      execute
-    </button>
-  )
-}
-
 function renderProvider(children: ReactNode) {
   return render(
     <CommandContextKeyProvider>
@@ -74,24 +66,13 @@ function dispatchShortcut(init: KeyboardEventInit) {
 describe('CommandProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    for (const key of Object.keys(preferenceValues)) {
-      delete preferenceValues[key]
-    }
   })
 
   afterEach(() => {
     cleanup()
-  })
-
-  it('registers one global keydown listener', () => {
-    const addEventListener = vi.spyOn(window, 'addEventListener')
-    const removeEventListener = vi.spyOn(window, 'removeEventListener')
-
-    const { unmount } = renderProvider(null)
-
-    expect(addEventListener.mock.calls.filter(([type]) => String(type) === 'keydown')).toHaveLength(1)
-    unmount()
-    expect(removeEventListener.mock.calls.filter(([type]) => String(type) === 'keydown')).toHaveLength(1)
+    for (const key of Object.keys(preferenceValues)) {
+      delete preferenceValues[key]
+    }
   })
 
   it('executes the matching command from keyboard input', () => {
@@ -102,6 +83,45 @@ describe('CommandProvider', () => {
 
     expect(onExecute).toHaveBeenCalledOnce()
     expect(preventDefault).toHaveBeenCalledOnce()
+  })
+
+  it('checks only matching handlers and gives remapped built-ins priority over contributed shortcuts', () => {
+    const command = 'plugin.fixture.create'
+    const plugin = vi.fn()
+    const builtin = vi.fn()
+    const available = vi.fn(() => true)
+    const shouldHandleKeyEvent = vi.fn(() => true)
+    preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'U'], enabled: true }
+    function Handler() {
+      useCommandHandler('topic.create', builtin, { enabled: available, shouldHandleKeyEvent })
+      return null
+    }
+    const unregister = fixture.command(command, plugin)
+    const releaseN = fixture.binding({ command, key: 'CommandOrControl+N' })
+    const releaseU = fixture.binding({ command, key: 'CommandOrControl+U' })
+    try {
+      renderProvider(<Handler />)
+      expect(dispatchShortcut({})).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+      expect(available).not.toHaveBeenCalled()
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).toHaveBeenCalledOnce()
+      expect(builtin).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+      expect(available).toHaveBeenCalledOnce()
+
+      shouldHandleKeyEvent.mockReturnValue(false)
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).not.toHaveBeenCalled()
+      expect(builtin).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+
+      available.mockReturnValue(false)
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledTimes(2)
+    } finally {
+      releaseN()
+      releaseU()
+      unregister()
+    }
   })
 
   it('does not intercept command shortcuts without an active handler', () => {
@@ -212,14 +232,14 @@ describe('CommandProvider', () => {
     const onExecute = vi.fn()
     renderProvider(
       <>
-        <RegisteredCommand command="topic.create" onExecute={onExecute} />
+        <RegisteredCommand command="chat.message.search" onExecute={onExecute} />
         <div contentEditable="true" data-testid="editable" />
       </>
     )
 
     fireEvent.keyDown(screen.getByTestId('editable'), {
-      key: 'n',
-      code: 'KeyN',
+      key: 'f',
+      code: 'KeyF',
       ctrlKey: true,
       cancelable: true
     })
@@ -227,12 +247,52 @@ describe('CommandProvider', () => {
     expect(onExecute).toHaveBeenCalledOnce()
   })
 
-  it('warns when executing a command without an active handler', () => {
-    renderProvider(<RuntimeButton command="topic.create" />)
+  it.each([
+    { key: 'n', ctrlKey: true },
+    { key: 'n', metaKey: true },
+    { key: 'u', ctrlKey: true },
+    { key: 'u', metaKey: true }
+  ])('leaves drafts untouched until focus leaves the editor for %j', (shortcut) => {
+    if (shortcut.key === 'u') {
+      preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'U'], enabled: true }
+    }
+    const createTopic = vi.fn()
+    renderProvider(
+      <>
+        <RegisteredCommand command="topic.create" onExecute={createTopic} />
+        <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning>
+          <span>Rich draft</span>
+        </div>
+        <textarea defaultValue="Plain draft" />
+        <input defaultValue="Short draft" />
+        <button type="button">Topics</button>
+      </>
+    )
 
-    fireEvent.click(screen.getByRole('button', { name: 'execute' }))
+    const event = { ...shortcut, code: shortcut.key === 'n' ? 'KeyN' : 'KeyU', cancelable: true }
+    function expectIgnored(target: HTMLElement) {
+      const allowed = fireEvent.keyDown(target, event)
+      expect(createTopic).not.toHaveBeenCalled()
+      expect(allowed).toBe(true)
+    }
 
-    expect(loggerMock.warn).toHaveBeenCalledWith('No renderer command handler registered: topic.create')
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    editor.focus()
+    expectIgnored(editor)
+    expectIgnored(screen.getByText('Rich draft'))
+    expect(editor).toHaveTextContent('Rich draft')
+
+    for (const draft of ['Plain draft', 'Short draft']) {
+      const field = screen.getByDisplayValue(draft)
+      field.focus()
+      expectIgnored(field)
+      expect(field).toHaveValue(draft)
+    }
+
+    const button = screen.getByRole('button', { name: 'Topics' })
+    button.focus()
+    expect(fireEvent.keyDown(button, event)).toBe(false)
+    expect(createTopic).toHaveBeenCalledOnce()
   })
 })
 

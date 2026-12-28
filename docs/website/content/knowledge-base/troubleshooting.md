@@ -73,7 +73,7 @@ icon: circle-question
 
 <summary>支持哪些来源和文件格式？</summary>
 
-来源包括文件、Cherry Studio 笔记、本地目录和网页链接。文件格式包括 PDF、DOCX、DOC、PPTX、XLSX、XLS、Markdown、TXT、CSV、HTML 和 EPUB。
+来源包括文件、Cherry Studio 笔记、本地目录和网页链接。文件格式包括 PDF、DOCX、DOC、PPTX、XLSX、XLS、ODT、ODP、ODS、RTF、Markdown、TXT、CSV、HTML 和 EPUB。
 
 </details>
 
@@ -107,7 +107,7 @@ icon: circle-question
 
 <summary>扫描 PDF 为什么没有文字？</summary>
 
-扫描件需要 OCR。打开【设置】→【文档处理】选择可用 OCR，再重新索引文档。复杂版式可尝试专用文档处理器。
+扫描件需要 OCR。打开【设置】→【工具】→【OCR】选择可用引擎，再重新索引文档。复杂版式可尝试专用文档处理器。
 
 </details>
 

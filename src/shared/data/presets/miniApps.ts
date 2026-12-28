@@ -133,7 +133,7 @@ export const PRESETS_MINI_APPS: MiniAppPreset[] = [
   },
   {
     id: 'minimax-agent',
-    name: 'Minimax Agent',
+    name: 'MiniMax Code',
     nameKey: 'miniApps.minimax-agent',
     url: 'https://agent.minimaxi.com/',
     logo: 'minimax-agent-cn',
@@ -142,7 +142,7 @@ export const PRESETS_MINI_APPS: MiniAppPreset[] = [
   },
   {
     id: 'minimax-agent-global',
-    name: 'Minimax Agent',
+    name: 'MiniMax Code',
     nameKey: 'miniApps.minimax-global',
     url: 'https://agent.minimax.io/',
     logo: 'minimax',
@@ -522,10 +522,10 @@ export const PRESETS_MINI_APPS: MiniAppPreset[] = [
     id: 'kling',
     name: 'Kling AI',
     nameKey: 'miniApps.kling',
-    url: 'https://klingai.kuaishou.com/',
+    url: 'https://app.klingai.com/',
     logo: 'kling',
     bordered: true,
-    supportedRegions: ['CN']
+    supportedRegions: ['CN', 'Global']
   },
   {
     id: 'coze-cn',

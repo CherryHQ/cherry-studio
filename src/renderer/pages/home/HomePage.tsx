@@ -1,6 +1,6 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import type { FC, HTMLAttributes } from 'react'
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cacheService } from '@data/CacheService'
@@ -9,7 +9,7 @@ import { loggerService } from '@logger'
 import type { ResourcePaneConfig, ResourcePaneCountButtonProps } from '@renderer/components/chat/panes/Shell'
 import { AssistantResourceList } from '@renderer/components/chat/resourceList/AssistantResourceList'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
-import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
+import { ConversationBackButton } from '@renderer/components/chat/shell/ConversationBackButton'
 import type { ChatPanePosition } from '@renderer/components/chat/shell/paneLayout'
 import {
   createRecentTopicEntryFromTopic,
@@ -33,6 +33,7 @@ import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest
 import { useConversationCenterSurface } from '@renderer/hooks/useConversationCenterSurface'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { useModelById } from '@renderer/hooks/useModel'
 import { mapApiTopicToRendererTopic, useActiveTopic, useTopicMutations } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -73,6 +74,7 @@ type NewTopicAssistantTargetOptions = {
 }
 
 const HomePage: FC = () => {
+  const minimalContext = use(MinimalModeContext)
   const { t } = useTranslation()
   const [topicRevealRequest, setTopicRevealRequest] = useState<ResourceListRevealRequest>()
   const topicRevealRequestIdRef = useRef(0)
@@ -354,6 +356,19 @@ const HomePage: FC = () => {
     },
     [clearLocate, closeSurface, setActiveTopic]
   )
+  const openProfileTopic = useCallback(
+    (topicId: string) => {
+      const topic = rendererTopics.find((item) => item.id === topicId)
+      if (topic) {
+        setActiveTopicAndCloseResourceView(topic)
+      } else {
+        closeSurface()
+        clearLocate()
+        setActiveTopicId(topicId)
+      }
+    },
+    [clearLocate, closeSurface, rendererTopics, setActiveTopicAndCloseResourceView, setActiveTopicId]
+  )
   const clearActiveTopicAndCloseResourceView = useCallback(() => {
     closeSurface()
     reenterChatRoute()
@@ -607,29 +622,23 @@ const HomePage: FC = () => {
     () =>
       activeResourceKind
         ? {
-            className: 'relative',
+            className: 'relative bg-transparent',
+            hideLeftPane: true,
             content: (
               <ConversationResourceView
                 kind={activeResourceKind}
                 onOpenAssistantChat={handleOpenAssistantChatFromLibrary}
-                toolbarLeading={
-                  !isWindowFrame ? (
-                    <ConversationSidebarToggleButton
-                      sidebarOpen={shellPaneOpen}
-                      onSidebarToggle={toggleShellPane}
-                      tooltipPlacement="bottom"
-                    />
-                  ) : undefined
-                }
+                toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
               />
             )
           }
         : null,
-    [activeResourceKind, shellPaneOpen, handleOpenAssistantChatFromLibrary, isWindowFrame, toggleShellPane]
+    [activeResourceKind, closeSurface, handleOpenAssistantChatFromLibrary]
   )
   const historyRecordsCenter = historyRecordsActive
     ? {
-        className: 'relative',
+        className: 'relative bg-transparent',
+        hideLeftPane: true,
         content: (
           <HistoryRecordsView
             mode="assistant"
@@ -639,15 +648,7 @@ const HomePage: FC = () => {
             onRecordSelect={handleHistoryRecordsTopicSelect}
             onActiveRecordChange={handleHistoryActiveTopicChange}
             onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
-            toolbarLeading={
-              !isWindowFrame ? (
-                <ConversationSidebarToggleButton
-                  sidebarOpen={shellPaneOpen}
-                  onSidebarToggle={toggleShellPane}
-                  tooltipPlacement="bottom"
-                />
-              ) : undefined
-            }
+            toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
           />
         )
       }
@@ -763,6 +764,8 @@ const HomePage: FC = () => {
   // decides whether a visited right-panel subtree survives.
   return (
     <TopicRightPane.Scope
+      assistantId={visibleAssistantId}
+      onOpenTopic={openProfileTopic}
       resourcePane={resourcePane}
       topicId={visibleTopic?.id}
       topicName={visibleTopic?.name}
@@ -775,12 +778,13 @@ const HomePage: FC = () => {
       <HomeTabRuntime
         title={tabTitle}
         emoji={visibleAssistant?.emoji}
+        icon={visibleAssistant?.avatarSrc}
         preserveVisuals={preserveTabVisuals}
         activeTopicId={activeTopic?.id}
         activeTopicSource={activeTopicSource}
       />
       <Container id="home-page">
-        <ContentContainer $detached={isWindowFrame}>
+        <ContentContainer $detached={isWindowFrame} className={minimalContext?.enabled ? 'max-w-full' : undefined}>
           <Chat
             activeTopic={visibleTopic}
             topicPending={isActiveTopicLoading}
@@ -793,7 +797,6 @@ const HomePage: FC = () => {
             paneManualToggle={paneManualToggle}
             onNewTopic={handleCreateEmptyTopic}
             onCreateEmptyTopic={handleCreateEmptyTopic}
-            showResourceListControls
             sidebarOpen={shellPaneOpen}
             onSidebarToggle={toggleShellPane}
             locateMessageId={locateMessageId}

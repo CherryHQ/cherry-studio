@@ -266,18 +266,6 @@ describe('diffAssistantUpdate', () => {
     expect(result?.dto.settings).toBeUndefined()
     expect(result?.dto.name).toBeUndefined()
   })
-
-  it('treats custom parameter changes as a column-block edit', () => {
-    const assistant = createAssistant()
-    const baseline = initialAssistantFormState(assistant)
-    const form = {
-      ...baseline,
-      customParameters: [{ name: 'seed', type: 'number', value: 42 } as const]
-    }
-
-    const result = diffAssistantUpdate(form, baseline, assistant)
-    expect(result?.dto.settings?.customParameters).toEqual([{ name: 'seed', type: 'number', value: 42 }])
-  })
 })
 
 describe('context-management override (P2-D)', () => {

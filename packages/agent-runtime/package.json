@@ -1,28 +1,55 @@
 {
   "name": "@cherrystudio/agent-runtime",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.3.0",
   "description": "Harness-neutral agent runtime contracts and observation utilities.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.mts",
+      "default": "./dist/cli.mjs"
+    },
+    "./stdio": {
+      "types": "./dist/stdio.d.mts",
+      "default": "./dist/stdio.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.mts",
+      "default": "./dist/tools.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/agent-runtime/tsconfig.json"
   },
   "dependencies": {
-    "ai": "6.0.185"
+    "@types/json-schema": "7.0.15",
+    "ai": "6.0.185",
+    "cross-spawn": "7.1.2",
+    "zod": "4.6.6"
   },
   "devDependencies": {
+    "@types/cross-spawn": "6.0.6",
     "@types/node": "^24.10.4",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.1"
+    "tsdown": "0.23.8",
+    "typescript": "7.1.2",
+    "vitest": "^5.1.2"
   }
 }

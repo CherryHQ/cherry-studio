@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, LoaderCircle } from 'lucide-react'
 import type { UIEvent } from 'react'
-import { useCallback, useDeferredValue, useEffect, useRef } from 'react'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox } from '@cherrystudio/ui'
+import { Button, Checkbox, NormalTooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { KNOWLEDGE_ITEMS_PAGE_SIZE } from '@renderer/hooks/useKnowledgeItems'
@@ -13,9 +13,13 @@ import type { KnowledgeItem } from '@shared/data/types/knowledge'
 import KnowledgeItemRow from './KnowledgeItemRow'
 import { KNOWLEDGE_ITEM_ROW_GRID, knowledgeDataSourceCheckboxClassName } from './styles'
 
+import './KnowledgeItemList.css'
+
 export interface KnowledgeItemListProps {
   sort?: KnowledgeItemSort | null
   onSortChange?: (sortBy: KnowledgeItemSortBy) => void
+  /** False for BM25-only bases, which have no vectors to force re-embedding on. */
+  canForceReindex?: boolean
   items: KnowledgeItem[]
   isLoading: boolean
   hasMore: boolean
@@ -28,7 +32,7 @@ export interface KnowledgeItemListProps {
   onActivate: (item: KnowledgeItem) => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onPreviewSource: (item: KnowledgeItem) => void | Promise<unknown>
-  onReindex: (item: KnowledgeItem) => void | Promise<unknown>
+  onReindex: (item: KnowledgeItem, options?: { force?: boolean }) => void | Promise<unknown>
   onViewChunks: (itemId: string) => void
 }
 
@@ -37,6 +41,7 @@ const ITEM_ESTIMATED_HEIGHT = 44
 const KnowledgeItemList = ({
   sort = null,
   onSortChange,
+  canForceReindex = true,
   items,
   isLoading,
   hasMore,
@@ -54,6 +59,83 @@ const KnowledgeItemList = ({
   const { t } = useTranslation()
   const pendingLoadMoreRef = useRef(false)
   const deferredItems = useDeferredValue(items)
+  const scrollElementRef = useRef<HTMLDivElement>(null)
+  const [focusedRow, setFocusedRow] = useState<HTMLElement | null>(null)
+  const focusedIndex = focusedRow
+    ? deferredItems.findIndex((item) => item.id === focusedRow.dataset.knowledgeItemId)
+    : -1
+
+  useLayoutEffect(() => {
+    if (!focusedRow) return
+    const scroller = scrollElementRef.current ?? focusedRow.closest('[role="rowgroup"]')
+    const isVisible = () => {
+      const viewport = scroller?.getBoundingClientRect()
+      if (!viewport?.height) return true
+      const row = focusedRow.getBoundingClientRect()
+      return row.bottom > viewport.top && row.top < viewport.bottom
+    }
+    let wasVisible = isVisible()
+    let width = focusedRow.getBoundingClientRect().width
+    let frame = 0
+    const trackVisibility = () => {
+      if (!frame && focusedRow.getBoundingClientRect().width === width) {
+        wasVisible = isVisible()
+      }
+    }
+
+    // Keep watching for two quiet frames: virtual row offsets can commit after the first reveal.
+    const scheduleReveal = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (focusedRow.contains(document.activeElement)) {
+          focusedRow.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => {
+            frame = 0
+            trackVisibility()
+          })
+        })
+      })
+    }
+
+    const observer = new ResizeObserver(() => {
+      const nextWidth = focusedRow.getBoundingClientRect().width
+      if (nextWidth === width) {
+        trackVisibility()
+        return
+      }
+      const shouldReveal = wasVisible || isVisible()
+      width = nextWidth
+      if (shouldReveal) scheduleReveal()
+    })
+    const positionObserver = new MutationObserver(() => {
+      if (frame) scheduleReveal()
+      else trackVisibility()
+    })
+    // Native context menus can wrap the row inside the virtualizer's positioned element.
+    if (scroller?.contains(focusedRow)) {
+      for (
+        let ancestor = focusedRow.parentElement;
+        ancestor && ancestor !== scroller;
+        ancestor = ancestor.parentElement
+      ) {
+        positionObserver.observe(ancestor, { attributeFilter: ['style'] })
+      }
+    } else {
+      const wrapper = focusedRow.closest<HTMLElement>('[data-index]') ?? focusedRow.parentElement
+      if (wrapper) positionObserver.observe(wrapper, { attributeFilter: ['style'] })
+    }
+    observer.observe(focusedRow)
+    if (scroller && scroller !== focusedRow) observer.observe(scroller)
+    scroller?.addEventListener('scroll', trackVisibility)
+    return () => {
+      scroller?.removeEventListener('scroll', trackVisibility)
+      observer.disconnect()
+      positionObserver.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [focusedRow])
 
   useEffect(() => {
     pendingLoadMoreRef.current = false
@@ -87,16 +169,17 @@ const KnowledgeItemList = ({
     (item: KnowledgeItem) => (
       <KnowledgeItemRow
         item={item}
+        canForceReindex={canForceReindex}
         selected={selectedIds.has(item.id)}
         onToggleSelect={(next) => onToggleOne(item.id, next)}
         onClick={() => onActivate(item)}
         onDelete={() => onDelete(item)}
         onPreviewSource={() => onPreviewSource(item)}
-        onReindex={() => onReindex(item)}
+        onReindex={(options) => onReindex(item, options)}
         onViewChunks={() => onViewChunks(item.id)}
       />
     ),
-    [onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
+    [canForceReindex, onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
   )
 
   if (items.length === 0 && !isLoading) {
@@ -112,12 +195,20 @@ const KnowledgeItemList = ({
   // positioning div, so the rowgroup→row chain isn't strictly direct, but the row / columnheader /
   // gridcell roles still let assistive tech announce the columns and selection.
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-3">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div
         role="grid"
         aria-label={t('knowledge.data_source.table.aria_label')}
-        className="flex min-h-0 flex-1 flex-col">
-        <div role="row" className={cn(KNOWLEDGE_ITEM_ROW_GRID, 'mb-2 h-11 shrink-0 border-b border-border px-2.5')}>
+        className="@container flex min-h-0 flex-1 flex-col"
+        onFocusCapture={(event) =>
+          setFocusedRow((event.target as HTMLElement).closest<HTMLElement>('[data-knowledge-item-id]'))
+        }
+        onBlurCapture={(event) => {
+          if (!focusedRow?.contains(event.relatedTarget)) setFocusedRow(null)
+        }}>
+        <div
+          role="row"
+          className={cn(KNOWLEDGE_ITEM_ROW_GRID, 'mx-3 mb-2 min-h-11 shrink-0 border-b-[0.5px] border-border px-2.5')}>
           <div role="columnheader" className="flex items-center self-stretch">
             {/* Full-cell label so the whole select-all column is clickable, matching the rows. */}
             <label className="flex size-full cursor-pointer items-center">
@@ -146,16 +237,25 @@ const KnowledgeItemList = ({
                 role="columnheader"
                 aria-sort={active ? (sort.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
                 className="min-w-0">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onSortChange?.(column)}
-                  className="h-8 min-h-0 max-w-full gap-1 px-0 text-xs font-medium text-foreground-tertiary hover:bg-transparent hover:text-foreground"
-                  title={t('knowledge.data_source.table.sort_hint')}>
-                  <span className="truncate">{label}</span>
-                  <Icon aria-hidden="true" className="size-3 shrink-0" />
-                </Button>
+                <NormalTooltip
+                  contentProps={{ className: 'knowledge-sort-tooltip' }}
+                  content={
+                    <>
+                      {label}
+                      <br />
+                      {t('knowledge.data_source.table.sort_hint')}
+                    </>
+                  }>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onSortChange?.(column)}
+                    className="h-8 min-h-0 max-w-full gap-1 px-0 text-xs font-medium text-foreground-tertiary hover:bg-transparent hover:text-foreground">
+                    <span className="truncate">{label}</span>
+                    <Icon aria-hidden="true" className="size-3 shrink-0" />
+                  </Button>
+                </NormalTooltip>
               </div>
             )
           })}
@@ -172,13 +272,15 @@ const KnowledgeItemList = ({
             <DynamicVirtualList
               key={`${sort?.sortBy ?? 'default'}:${sort?.sortOrder ?? ''}`}
               list={deferredItems}
+              scrollElementRef={scrollElementRef}
               getItemKey={getItemKey}
+              keepMountedIndexes={focusedIndex < 0 ? [] : [focusedIndex]}
               estimateSize={estimateItemSize}
               onScroll={handleListScroll}
               role="rowgroup"
               autoHideScrollbar
               itemContainerStyle={{ paddingBottom: 6 }}
-              className="pb-6">
+              contentProps={{ className: 'px-3 pt-[3px] pb-6' }}>
               {renderItemRow}
             </DynamicVirtualList>
           )}

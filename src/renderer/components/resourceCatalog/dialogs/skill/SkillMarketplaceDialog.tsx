@@ -1,4 +1,4 @@
-import { Check, Download, ExternalLink, Loader2, Star } from 'lucide-react'
+import { ArrowUpRight, Check, Download, ExternalLink, Loader2, type LucideIcon, Star } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,6 +29,7 @@ import { ResourceCatalogSearchInput } from '../../ResourceCatalogSearchInput'
 type Props = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  settingsLayout?: boolean
 }
 
 const SOURCE_LABELS: Record<SkillSearchSource, string> = {
@@ -42,7 +43,7 @@ const DEFAULT_SEARCH_SOURCE: SkillSearchSource = 'skills.sh'
 const SEARCH_DEBOUNCE_MS = 300
 const SKILL_SEARCH_RESULT_ROW_ESTIMATE_PX = 64
 
-export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
+export function SkillMarketplaceDialog({ open, onOpenChange, settingsLayout }: Props) {
   const { t } = useTranslation()
   const { results, searching, error, search, clear } = useSkillSearch()
   const { install, isInstalling } = useSkillInstall()
@@ -176,7 +177,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
         size="xl"
         className="flex h-[min(640px,82vh)] flex-col gap-0 overflow-hidden p-0"
         data-testid="skill-marketplace-dialog">
-        <div className="shrink-0 border-border-subtle border-b px-6 pt-5 pb-4">
+        <div className="shrink-0 border-b border-border-subtle px-5 pt-5 pb-4">
           <DialogHeader className="text-left">
             <DialogTitle>{t('library.skill_marketplace.title')}</DialogTitle>
           </DialogHeader>
@@ -196,14 +197,14 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
                     <SelectItem key={source} value={source}>
                       {SOURCE_LABELS[source]}
                       {count > 0 ? (
-                        <span className="text-foreground-tertiary text-xs tabular-nums">{count}</span>
+                        <span className="text-xs text-foreground-tertiary tabular-nums">{count}</span>
                       ) : null}
                     </SelectItem>
                   )
                 })}
               </SelectContent>
             </Select>
-            <div className="ml-auto flex min-w-0 max-w-[560px] flex-1 flex-col gap-1">
+            <div className="ml-auto flex max-w-[560px] min-w-0 flex-1 flex-col gap-1">
               <ResourceCatalogSearchInput
                 value={query}
                 onValueChange={handleSearchChange}
@@ -221,7 +222,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
                 aria-describedby={githubUrlInvalid ? urlErrorId : undefined}
               />
               {githubUrlInvalid ? (
-                <p id={urlErrorId} role="alert" className="text-error text-xs leading-4">
+                <p id={urlErrorId} role="alert" className="text-xs leading-4 text-error">
                   {t('library.skill_marketplace.github_url_invalid')}
                 </p>
               ) : null}
@@ -231,6 +232,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
 
         <div className="flex min-h-0 flex-1 flex-col">
           <SkillSearchBody
+            linkIcon={settingsLayout ? ArrowUpRight : ExternalLink}
             query={isGithubSource ? (githubResult ? submittedUrl : '') : query}
             emptyTitle={t(
               isGithubSource ? 'library.skill_marketplace.github_empty_title' : 'library.skill_marketplace.empty_title'
@@ -254,6 +256,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
 }
 
 function SkillSearchBody({
+  linkIcon,
   query,
   emptyTitle,
   emptyDescription,
@@ -264,6 +267,7 @@ function SkillSearchBody({
   isInstalling,
   onInstall
 }: {
+  linkIcon: LucideIcon
   query: string
   emptyTitle: string
   emptyDescription: string
@@ -284,14 +288,12 @@ function SkillSearchBody({
   )
 
   if (!query.trim()) {
-    return (
-      <EmptyState preset="no-resource" title={emptyTitle} description={emptyDescription} className="min-h-0 flex-1" />
-    )
+    return <EmptyState title={emptyTitle} description={emptyDescription} className="min-h-0 flex-1" />
   }
 
   if (searching) {
     return (
-      <Center className="min-h-0 flex-1 text-foreground-tertiary text-sm">
+      <Center className="min-h-0 flex-1 text-sm text-foreground-tertiary">
         <Spinner text={t('common.loading')} />
       </Center>
     )
@@ -300,7 +302,6 @@ function SkillSearchBody({
   if (error) {
     return (
       <EmptyState
-        preset="no-result"
         title={t('common.error')}
         description={t('library.skill_marketplace.search_failed_description')}
         className="min-h-0 flex-1"
@@ -311,7 +312,6 @@ function SkillSearchBody({
   if (results.length === 0) {
     return (
       <EmptyState
-        preset="no-result"
         title={t('library.skill_marketplace.no_results_title')}
         description={t('library.skill_marketplace.no_results_description')}
         className="min-h-0 flex-1"
@@ -327,9 +327,10 @@ function SkillSearchBody({
       overscan={6}
       getItemKey={getResultKey}
       role="list"
-      className="box-border px-6 pt-1 pb-1">
+      contentProps={{ className: 'px-5 pt-1 pb-1' }}>
       {(result, index) => (
         <SkillSearchResultRow
+          linkIcon={linkIcon}
           result={result}
           last={index === results.length - 1}
           installed={installedSources.has(result.installSource)}
@@ -342,12 +343,14 @@ function SkillSearchBody({
 }
 
 function SkillSearchResultRow({
+  linkIcon: LinkIcon,
   result,
   last,
   installed,
   installing,
   onInstall
 }: {
+  linkIcon: LucideIcon
   result: SkillSearchResult
   last: boolean
   installed: boolean
@@ -360,25 +363,25 @@ function SkillSearchResultRow({
   return (
     <div
       role="listitem"
-      className={`mx-auto flex min-h-[56px] w-full max-w-3xl items-center gap-4 px-2 py-2 ${last ? '' : 'border-border-subtle border-b'}`}>
+      className={`mx-auto flex min-h-[56px] w-full max-w-3xl items-center gap-4 px-2 py-2 ${last ? '' : 'border-b border-border-subtle'}`}>
       <div className="min-w-0 flex-1">
         <div className="flex h-4 min-w-0 items-center gap-1.5 text-[13px] leading-4">
-          <div className="min-w-0 truncate font-semibold text-foreground leading-4">{result.name}</div>
+          <div className="min-w-0 truncate leading-4 font-semibold text-foreground">{result.name}</div>
           {result.sourceUrl ? (
-            <Tooltip content={t('settings.skills.viewSource')} delay={300}>
+            <Tooltip asChild content={t('settings.skills.viewSource')} delay={300}>
               <Button
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('settings.skills.viewSource')}
                 onClick={() => window.open(result.sourceUrl!)}
                 className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm p-0 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground">
-                <ExternalLink className="size-3" />
+                <LinkIcon className="size-3" />
               </Button>
             </Tooltip>
           ) : null}
         </div>
         {hasMeta ? (
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-foreground-tertiary leading-[14px]">
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-[14px] text-foreground-tertiary">
             {result.stars > 0 ? (
               <span className="flex shrink-0 items-center gap-0.5">
                 <Star className="size-3" />

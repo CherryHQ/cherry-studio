@@ -266,22 +266,31 @@ export function checkEntityImageSize(file: File): string | null {
     : null
 }
 
+/** A square region of the source image, in its pixels, that the user framed. */
+export type ImageCropArea = { x: number; y: number; width: number; height: number }
+
 /**
  * Normalize an entity image (avatar / logo) to a 128×128 cover-cropped WebP in the
  * renderer via the native canvas — the same shape main-side sharp produces (short
- * edge scaled to 128, centered square crop), so the two paths agree. Output is a few
+ * edge scaled to 128, centered square crop), so the two paths agree. `area` replaces the centered
+ * square with the one the user framed. Output is a few
  * KB, so this (not the raw upload) is what crosses IPC. Throws on any decode/encode
  * failure — the caller surfaces it so the user can retry; the raw bytes are never
  * sent to main, which could not decode them either.
  */
-export async function prepareEntityImageBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
+export async function prepareEntityImageBytes(file: File, area?: ImageCropArea): Promise<Uint8Array<ArrayBuffer>> {
   try {
-    const bitmap = await createImageBitmap(file)
+    // Chromium can preview an SVG in an image element but cannot decode its File with createImageBitmap.
+    const bitmap = file.type === 'image/svg+xml' ? new Image() : await createImageBitmap(file)
     try {
-      // Cover crop: sample the largest centered square, scale it to 128×128.
-      const side = Math.min(bitmap.width, bitmap.height)
-      const sx = (bitmap.width - side) / 2
-      const sy = (bitmap.height - side) / 2
+      if (bitmap instanceof HTMLImageElement) {
+        bitmap.src = URL.createObjectURL(file)
+        await bitmap.decode()
+      }
+      // Cover crop: sample the framed square, or the largest centered one, and scale it to 128×128.
+      const side = area?.width ?? Math.min(bitmap.width, bitmap.height)
+      const sx = area?.x ?? (bitmap.width - side) / 2
+      const sy = area?.y ?? (bitmap.height - side) / 2
       const canvas = document.createElement('canvas')
       canvas.width = ENTITY_IMAGE_DIMENSION
       canvas.height = ENTITY_IMAGE_DIMENSION
@@ -292,7 +301,8 @@ export async function prepareEntityImageBytes(file: File): Promise<Uint8Array<Ar
       if (!blob) throw new Error('toBlob returned null')
       return new Uint8Array(await blob.arrayBuffer())
     } finally {
-      bitmap.close()
+      if (bitmap instanceof HTMLImageElement) URL.revokeObjectURL(bitmap.src)
+      else bitmap.close()
     }
   } catch (error) {
     logger.error('Failed to process entity image', error as Error)
@@ -883,12 +893,12 @@ export const captureScrollableIframeAsBlob = async (
 export const svgToCanvas = async (svgElement: SVGElement, scale = 3): Promise<HTMLCanvasElement> => {
   // 获取 SVG 尺寸信息
   // 优先使用 viewBox；ECharts 等 SVG 渲染器可能直接设置 width/height 属性且没有 viewBox
-  const viewBox = svgElement.getAttribute('viewBox')?.split(' ').map(Number) || []
+  const viewBox = svgElement instanceof SVGSVGElement ? svgElement.viewBox.baseVal : null
   const attrWidth = parseFloat(svgElement.getAttribute('width') || '')
   const attrHeight = parseFloat(svgElement.getAttribute('height') || '')
   const rect = svgElement.getBoundingClientRect()
-  const width = viewBox[2] || svgElement.clientWidth || rect.width || attrWidth
-  const height = viewBox[3] || svgElement.clientHeight || rect.height || attrHeight
+  const width = viewBox?.width || svgElement.clientWidth || rect.width || attrWidth
+  const height = viewBox?.height || svgElement.clientHeight || rect.height || attrHeight
 
   // 序列化 SVG 内容
   const svgData = new XMLSerializer().serializeToString(svgElement)
@@ -962,6 +972,99 @@ export const svgToSvgBlob = (svgElement: SVGElement): Blob => {
 }
 
 const INTRINSIC_SVG_LENGTH = /^\s*\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:px|pt|pc|mm|cm|in|q|em|ex)?\s*$/i
+const COMMA_ALPHA_COLOR = /^(?:rgba|hsla)\([^)]*,\s*([\d.]+)(%?)\s*\)$/i
+const SLASH_ALPHA_COLOR = /^[a-z]+\([^)]*\/\s*([\d.]+)(%?)\s*\)$/i
+const HEX_ALPHA_COLOR = /^#(?:[0-9a-f]{3}([0-9a-f])|[0-9a-f]{6}([0-9a-f]{2}))$/i
+
+type ColorProbeContext = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
+
+let colorProbe: ColorProbeContext | null | undefined
+
+const getColorProbe = (): ColorProbeContext | null => {
+  if (colorProbe !== undefined) return colorProbe
+  const ctx =
+    typeof OffscreenCanvas === 'function'
+      ? new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
+      : null
+  colorProbe =
+    ctx &&
+    typeof ctx.clearRect === 'function' &&
+    typeof ctx.fillRect === 'function' &&
+    typeof ctx.getImageData === 'function'
+      ? ctx
+      : null
+  return colorProbe
+}
+
+const parseFallbackAlpha = (color: string): number => {
+  if (!color || color.toLowerCase() === 'transparent') return 0
+  const alphaMatch = COMMA_ALPHA_COLOR.exec(color) ?? SLASH_ALPHA_COLOR.exec(color)
+  if (alphaMatch) {
+    const value = Number.parseFloat(alphaMatch[1])
+    if (!Number.isFinite(value)) return 0
+    return Math.min(1, Math.max(0, alphaMatch[2] ? value / 100 : value))
+  }
+  const hexMatch = HEX_ALPHA_COLOR.exec(color)
+  if (hexMatch) {
+    const channel = hexMatch[1] ? `${hexMatch[1]}${hexMatch[1]}` : hexMatch[2]
+    return Number.parseInt(channel, 16) / 255
+  }
+  return 1
+}
+
+const readColorAlpha = (color: string): number => {
+  const trimmed = color.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'transparent') return 0
+  const probe = getColorProbe()
+  if (!probe) return parseFallbackAlpha(trimmed)
+  probe.clearRect(0, 0, 1, 1)
+  probe.fillStyle = 'rgba(0, 0, 0, 0)'
+  probe.fillStyle = trimmed
+  probe.fillRect(0, 0, 1, 1)
+  return probe.getImageData(0, 0, 1, 1).data[3] / 255
+}
+
+const paintOpaqueColor = (layers: string[]): string => {
+  const probe = getColorProbe()
+  if (!probe) {
+    for (let index = layers.length - 1; index >= 0; index -= 1) {
+      const layer = layers[index].trim()
+      if (parseFallbackAlpha(layer) > 0) return layer
+    }
+    return '#ffffff'
+  }
+  probe.clearRect(0, 0, 1, 1)
+  for (const layer of layers) {
+    probe.fillStyle = 'rgba(0, 0, 0, 0)'
+    probe.fillStyle = layer
+    probe.fillRect(0, 0, 1, 1)
+  }
+  const [r, g, b] = probe.getImageData(0, 0, 1, 1).data
+  return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
+}
+
+const getParentAcrossShadow = (element: Element): Element | null => {
+  if (element.parentElement) return element.parentElement
+  const root = element.getRootNode()
+  return root instanceof ShadowRoot ? root.host : null
+}
+
+/**
+ * Resolves the opaque background colour painted behind `element`, crossing Shadow DOM
+ * boundaries and falling back to the document `--background` token.
+ */
+export const resolveElementSurfaceBackground = (element: Element): string => {
+  const layers: string[] = []
+  for (let node: Element | null = element; node; node = getParentAcrossShadow(node)) {
+    const color = getComputedStyle(node).backgroundColor
+    const alpha = readColorAlpha(color)
+    if (alpha === 0) continue
+    layers.push(color)
+    if (alpha >= 1) break
+  }
+  const page = getComputedStyle(document.documentElement).getPropertyValue('--background').trim() || '#ffffff'
+  return paintOpaqueColor(['#ffffff', page, ...layers.reverse()])
+}
 
 const hasPositiveIntrinsicSvgLength = (value: string | null): boolean => {
   if (value === null || !INTRINSIC_SVG_LENGTH.test(value)) return false
@@ -975,9 +1078,38 @@ const hasPositiveIntrinsicSvgLength = (value: string | null): boolean => {
  * Percentage/missing dimensions give that standalone image the browser's small
  * default intrinsic size, so the viewer's fit and zoom geometry starts from the
  * wrong box. Give only the preview clone an intrinsic vector size.
+ *
+ * The inline diagram is typically stretched to the chat width (e.g. a `200x80`
+ * viewBox shown at `~600px`), while the preview viewer never enlarges past the
+ * natural size (`fitScale <= 1`) and zooms via a rasterized CSS transform. A `1x`
+ * viewBox restore therefore looks shrunken and blurs on zoom/retina. Scale the
+ * restored size up (matching the `3x` PNG export) with a long-edge target so
+ * small diagrams fill the fullscreen dialog, capped for memory safety.
  */
-const createStandaloneSvgPreview = (svgElement: SVGElement): SVGElement => {
+const PREVIEW_UPSCALE = 3
+const PREVIEW_TARGET_LONG_EDGE = 2400
+const PREVIEW_MAX_LONG_EDGE = 4096
+
+const roundPreviewDimension = (value: number): number => Math.max(1, Math.round(value))
+
+const createStandaloneSvgPreview = (svgElement: SVGElement, options: ImagePreviewOptions = {}): SVGElement => {
   const clone = svgElement.cloneNode(true) as SVGElement
+  // Responsive inline styles would constrain the standalone `<img>`; the
+  // width/height attributes below govern the preview instead.
+  clone.style.removeProperty('max-width')
+  clone.style.removeProperty('max-height')
+  clone.style.removeProperty('width')
+  clone.style.removeProperty('height')
+
+  // Inline diagrams render transparently onto their host surface; bake an opaque
+  // backdrop into the standalone preview so the dark lightbox scrim cannot bleed through.
+  if (readColorAlpha(clone.style.backgroundColor) < 1) {
+    const backgroundColor = options.backgroundColor?.trim() || resolveElementSurfaceBackground(svgElement)
+    if (readColorAlpha(backgroundColor) > 0) {
+      clone.style.setProperty('background-color', backgroundColor)
+    }
+  }
+
   if (
     hasPositiveIntrinsicSvgLength(clone.getAttribute('width')) ||
     hasPositiveIntrinsicSvgLength(clone.getAttribute('height'))
@@ -991,8 +1123,19 @@ const createStandaloneSvgPreview = (svgElement: SVGElement): SVGElement => {
     .split(/[\s,]+/)
     .map(Number)
   if (viewBox?.length === 4 && viewBox.every(Number.isFinite) && viewBox[2] > 0 && viewBox[3] > 0) {
-    clone.setAttribute('width', String(viewBox[2]))
-    clone.setAttribute('height', String(viewBox[3]))
+    const viewWidth = viewBox[2]
+    const viewHeight = viewBox[3]
+    const scale = Math.max(PREVIEW_UPSCALE, PREVIEW_TARGET_LONG_EDGE / Math.max(viewWidth, viewHeight))
+    let width = roundPreviewDimension(viewWidth * scale)
+    let height = roundPreviewDimension(viewHeight * scale)
+    const longest = Math.max(width, height)
+    if (longest > PREVIEW_MAX_LONG_EDGE) {
+      const downscale = PREVIEW_MAX_LONG_EDGE / longest
+      width = roundPreviewDimension(width * downscale)
+      height = roundPreviewDimension(height * downscale)
+    }
+    clone.setAttribute('width', String(width))
+    clone.setAttribute('height', String(height))
   }
 
   return clone
@@ -1004,6 +1147,7 @@ export interface ImagePreviewOptions {
   format?: 'svg' | 'png' | 'jpeg'
   scale?: number
   quality?: number
+  backgroundColor?: string
 }
 
 /**
@@ -1014,7 +1158,7 @@ export const imageInputToPreviewUrl = async (input: ImageInput, options: ImagePr
   if (input instanceof SVGElement) {
     const blob =
       options.format === 'svg'
-        ? svgToSvgBlob(createStandaloneSvgPreview(input))
+        ? svgToSvgBlob(createStandaloneSvgPreview(input, options))
         : await svgToPngBlob(input, options.scale || 3)
     return URL.createObjectURL(blob)
   }
@@ -1307,11 +1451,8 @@ function assertImageBlob(blob: Blob, src: string): Blob {
 }
 
 export async function copyImageToClipboard(src: string): Promise<void> {
-  const blob = await getImageBlobFromSource(src)
-  const pngBlob = await convertImageToPng(blob)
-  const item = new ClipboardItem({
-    'image/png': pngBlob
-  })
-
-  await navigator.clipboard.write([item])
+  // Start the write while the document still has focus from the copy action.
+  const png = getImageBlobFromSource(src).then(convertImageToPng)
+  const item = new ClipboardItem({ 'image/png': png })
+  await Promise.all([png, navigator.clipboard.write([item])])
 }

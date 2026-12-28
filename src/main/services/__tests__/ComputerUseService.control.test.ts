@@ -1,7 +1,14 @@
+import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ComputerUse, type ComputerUseClient, type ClosedEvent, type Snapshot } from '@cherrystudio/computer-use'
+import {
+  ComputerUse,
+  type Action,
+  type ComputerUseClient,
+  type ClosedEvent,
+  type Snapshot
+} from '@cherrystudio/computer-use'
 import type * as ComputerUseModule from '@cherrystudio/computer-use'
 import { BaseService } from '@main/core/lifecycle'
 
@@ -13,6 +20,12 @@ vi.mock('@cherrystudio/computer-use', async (original) => ({
 }))
 
 class TestService extends ComputerUseService {
+  override createTask(ownerId: string, label: string, signal?: AbortSignal) {
+    return super.createTask(ownerId, label, signal, {
+      current: () => ({ sessionId: ownerId, topicId: ownerId, bypass: true }),
+      waiting: () => {}
+    })
+  }
   init() {
     this.onInit()
   }
@@ -24,7 +37,11 @@ class TestService extends ComputerUseService {
 function backend(overrides: Partial<ComputerUseClient> = {}) {
   const events: string[] = []
   let sequence = 0
-  let closed: ((event: ClosedEvent) => void) | undefined
+  const listeners = new Set<(event: ClosedEvent) => void>()
+  const disconnect = (event: ClosedEvent) => {
+    for (const listener of listeners) listener(event)
+    listeners.clear()
+  }
   const snapshot: Snapshot = {
     id: 'snapshot',
     appSessionId: 'app-1',
@@ -35,7 +52,14 @@ function backend(overrides: Partial<ComputerUseClient> = {}) {
     screenshot: { status: 'unavailable', reason: { code: 'CAPTURE_FAILED', message: 'No capture' } }
   }
   const client: ComputerUseClient = {
-    ...{ resolveApp: vi.fn(), resolveAppIdentity: vi.fn(), perform: vi.fn() },
+    resolveApp: vi.fn(),
+    resolveAppIdentity: vi.fn(),
+    perform: vi.fn(),
+    listWindows: vi.fn(),
+    getWindowInventory: vi.fn(),
+    queryControls: vi.fn(),
+    query: vi.fn(),
+    getAppIcon: async () => ({ status: 'unavailable' }),
     getCapabilities: async () => ({ platform: 'darwin', capabilities: [] }),
     getPermissionStatus: async () => ({ permissions: [] }),
     requestPermissions: async () => ({ permissions: [] }),
@@ -55,18 +79,16 @@ function backend(overrides: Partial<ComputerUseClient> = {}) {
       return { status: 'completed', observation: { status: 'available', snapshot } }
     },
     onClosed: (listener) => {
-      closed = listener
-      return () => {
-        closed = undefined
-      }
+      listeners.add(listener)
+      return () => listeners.delete(listener)
     },
     close: async () => {
       events.push('close')
-      closed?.({ cleanup: 'complete' })
+      disconnect({ cleanup: 'complete' })
     },
     ...overrides
   }
-  return { client, events, disconnect: (event: ClosedEvent) => closed?.(event) }
+  return { client, events, disconnect }
 }
 
 beforeEach(() => {
@@ -77,6 +99,37 @@ beforeEach(() => {
 })
 
 describe('desktop control ownership and user stop', () => {
+  it('serializes input across owners and drops a stopped app before its queued dispatch', async () => {
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const first = backend({
+      perform: async (input) => {
+        entered.resolve()
+        await resume.promise
+        return { status: 'completed', appSessionId: input.appSessionId }
+      }
+    })
+    const second = backend()
+    vi.mocked(ComputerUse.start).mockResolvedValueOnce(first.client).mockResolvedValueOnce(second.client)
+    const service = new TestService()
+    const a = service.createTask('first', 'First')
+    const b = service.createTask('other', 'Other')
+    const left = await service.openApp(a, 'editor')
+    const right = await service.openApp(b, 'mail')
+    const click = (appSessionId: string): Action => ({ type: 'click', elementId: 'ok', appSessionId, snapshotId: 's' })
+    const writing = service.perform(a, click(left.id))
+    await entered.promise
+    const queued = service.act(b, click(right.id))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(second.events).toEqual(['open:mail'])
+    await service.stopApp('other', 'mail')
+    resume.resolve()
+    await writing
+    await expect(queued).rejects.toMatchObject({ code: 'UNKNOWN_APP_SESSION' })
+    expect(second.events).not.toContain('click:' + right.id)
+    await service.stop()
+  })
+
   it.each(['com.example.editor', '/Applications/Editor.app'])(
     'rejects a stopped app alias before launch: %s',
     async (query) => {
@@ -168,6 +221,81 @@ describe('desktop control ownership and user stop', () => {
     await service.stop()
   })
 
+  it('retains unconfirmed negotiation cleanup across REPL release until acknowledged', async () => {
+    const native = backend({
+      getCapabilities: async () => {
+        throw new Error('Discovery failed')
+      },
+      close: async () => {
+        native.disconnect({ cleanup: 'unconfirmed' })
+        throw new Error('Shutdown failed')
+      }
+    })
+    vi.mocked(ComputerUse.start).mockResolvedValueOnce(native.client).mockResolvedValue(backend().client)
+    const service = new TestService()
+    const task = service.createTask('owner', 'Conversation')
+    await expect(service.listApps(task)).rejects.toThrow('Shutdown failed')
+    await service.finishTask(task)
+    expect(service.getControls()).toContainEqual(expect.objectContaining({ ownerId: 'owner', status: 'unconfirmed' }))
+    const next = service.createTask('owner', 'Conversation')
+    await expect(service.listApps(next)).rejects.toMatchObject({ code: 'CLEANUP_UNCONFIRMED' })
+    service.allowControl('owner')
+    await expect(service.listApps(next)).resolves.toHaveProperty('apps')
+    await service.stop()
+  })
+
+  it.each(['drain', 'acknowledge'])(
+    'requires both peer cleanup and user acknowledgement after group failure (%s first)',
+    async (firstStep) => {
+      const coordinated = () =>
+        backend({
+          getCapabilities: async () => ({
+            platform: 'darwin',
+            capabilities: [
+              { name: 'getWindowInventory', availability: { status: 'available' } },
+              { name: 'windowSelection', availability: { status: 'available' } }
+            ]
+          })
+        })
+      const a = coordinated()
+      const b = coordinated()
+      const draining = Promise.withResolvers<void>()
+      const close = b.client.close
+      b.client.close = async () => {
+        await draining.promise
+        await close()
+      }
+      const fresh = coordinated()
+      vi.mocked(ComputerUse.start)
+        .mockResolvedValueOnce(a.client)
+        .mockResolvedValueOnce(b.client)
+        .mockResolvedValue(fresh.client)
+      const service = new TestService()
+      const first = service.createTask('first', 'First')
+      const peer = service.createTask('peer', 'Peer')
+      await service.openApp(first, 'one')
+      await service.openApp(peer, 'two')
+      a.disconnect({ cleanup: 'unconfirmed' })
+      expect(peer.closed).toBe(true)
+      expect(service.getControls()).not.toContainEqual(expect.objectContaining({ status: 'active' }))
+      const drain = async () => {
+        draining.resolve()
+        await service.finishTask(peer)
+      }
+      if (firstStep === 'drain') await drain()
+      else service.allowControl('first')
+      const next = service.createTask('peer', 'Peer')
+      await expect(service.openApp(next, 'app')).rejects.toMatchObject({ code: 'CLEANUP_UNCONFIRMED' })
+      if (firstStep === 'drain') service.allowControl('first')
+      else await drain()
+      const session = await service.openApp(next, 'app')
+      await service.getAppState(next, { appSessionId: session.id })
+      await service.act(next, { type: 'click', appSessionId: session.id, snapshotId: 'snapshot', elementId: 'button' })
+      expect(fresh.events).toContain('click:app-1')
+      await service.stop()
+    }
+  )
+
   it('reports an unexpected unconfirmed native exit separately from user stop and recovers when the user allows control again', async () => {
     const native = backend({
       close: async () => {
@@ -194,14 +322,17 @@ describe('desktop control ownership and user stop', () => {
   it('restores permission queries after a service restart without reviving stopped tasks', async () => {
     const native = backend()
     vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
-    const service = new ComputerUseService()
+    const service = new TestService()
     await service._doInit()
     const task = service.createTask('owner', 'Conversation')
     await service.openApp(task, 'app')
     await service._doStop()
     await service._doInit()
     try {
-      await expect(service.getPermissionStatus()).resolves.toEqual({ permissions: [] })
+      await expect(service.getPermissionStatus()).resolves.toEqual({
+        permissions: [],
+        ...(process.platform === 'darwin' && { features: { pointerActivity: false, lockedUse: false } })
+      })
       await expect(service.listApps(task)).rejects.toMatchObject({ code: 'TASK_CLOSED' })
       await expect(service.listApps(service.createTask('owner', 'Conversation'))).rejects.toMatchObject({
         code: 'USER_STOPPED'
@@ -219,7 +350,7 @@ describe('desktop control ownership and user stop', () => {
   it('delivers control state changes to existing and new subscribers after a service restart', async () => {
     const native = backend()
     vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
-    const service = new ComputerUseService()
+    const service = new TestService()
     await service._doInit()
     await service.openApp(service.createTask('owner', 'Conversation'), 'app')
     let existingView = service.getControls()
@@ -233,8 +364,14 @@ describe('desktop control ownership and user stop', () => {
       newView = service.getControls()
     })
     try {
-      expect(existingView).toMatchObject([{ ownerId: 'owner', status: 'stopped' }])
-      expect(newView).toMatchObject([{ ownerId: 'owner', status: 'stopped' }])
+      expect(existingView).toMatchObject([
+        { ownerId: 'owner', status: 'stopped' },
+        { ownerId: 'owner', appId: 'app', status: 'stopped' }
+      ])
+      expect(newView).toMatchObject([
+        { ownerId: 'owner', status: 'stopped' },
+        { ownerId: 'owner', appId: 'app', status: 'stopped' }
+      ])
       service.allowControl('owner')
       expect(existingView).toEqual([])
       expect(newView).toEqual([])
@@ -334,10 +471,15 @@ describe('desktop control ownership and user stop', () => {
   it('drains pending startup on stop-all and does not allow a new target through a replacement task', async () => {
     const starting = Promise.withResolvers<ComputerUseClient>()
     const native = backend()
-    vi.mocked(ComputerUse.start).mockReturnValue(starting.promise)
+    const entered = Promise.withResolvers<void>()
+    vi.mocked(ComputerUse.start).mockImplementation(() => {
+      entered.resolve()
+      return starting.promise
+    })
     const service = new TestService()
     const task = service.createTask('owner', 'Conversation')
     const opening = service.openApp(task, 'app').catch((error) => error.code)
+    await entered.promise
     const stopping = service.stopAll()
     expect(service.getControls().some((row) => row.status === 'stopping')).toBe(true)
     starting.resolve(native.client)
@@ -402,6 +544,169 @@ describe('desktop control ownership and user stop', () => {
     await service.stop()
   })
 
+  it('sends the user global input choice to SDK act and perform calls', async () => {
+    const flags: boolean[] = []
+    const snapshot: Snapshot = {
+      id: 'snapshot',
+      appSessionId: 'app-1',
+      app: { id: 'app', name: 'Editor' },
+      window: { id: 'window', title: 'Document' },
+      inputChannel: { kind: 'accessibility' },
+      tree: { status: 'available', elements: [], truncated: [] },
+      screenshot: { status: 'unavailable', reason: { code: 'CAPTURE_FAILED', message: 'No capture' } }
+    }
+    const native = backend({
+      act: async (input) => {
+        flags.push(input.allowGlobalInput ?? false)
+        return { status: 'completed', observation: { status: 'available', snapshot } }
+      },
+      perform: async (input) => {
+        flags.push(input.allowGlobalInput ?? false)
+        return { status: 'completed', appSessionId: input.appSessionId }
+      }
+    })
+    vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
+    const service = new TestService()
+    const task = service.createTask('owner', 'Conversation')
+    const app = await service.openApp(task, 'app')
+    const click: Action = { appSessionId: app.id, snapshotId: 'snapshot', elementId: 'button', type: 'click' }
+    await service.act(task, click)
+    await service.perform(task, click)
+    expect(flags).toEqual([false, false])
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.global_input', true)
+    await service.act(task, click)
+    await service.perform(task, click)
+    expect(flags).toEqual([false, false, true, true])
+    await service.stop()
+  })
+
+  it('retains named apps after stop-all while live cleanup takes precedence and allow remains owner-scoped', async () => {
+    const closing = Promise.withResolvers<void>()
+    const native = backend({
+      openAppSession: async ({ appId }) => ({
+        id: appId,
+        app: { id: appId, name: appId === 'one' ? 'Editor' : 'Browser' },
+        status: 'active'
+      }),
+      close: async () => {
+        await closing.promise
+      }
+    })
+    vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
+    const service = new TestService()
+    const task = service.createTask('owner', 'Conversation')
+    await service.openApp(task, 'one')
+    await service.openApp(task, 'two')
+    const stopping = service.stopAll()
+    expect(
+      service
+        .getControls()
+        .filter((row) => row.appId)
+        .map(({ appName, status }) => [appName, status])
+    ).toEqual([
+      ['Editor', 'stopping'],
+      ['Browser', 'stopping']
+    ])
+    closing.resolve()
+    await stopping
+    expect(
+      service
+        .getControls()
+        .filter((row) => row.appId)
+        .map(({ appName, status }) => [appName, status])
+    ).toEqual([
+      ['Editor', 'stopped'],
+      ['Browser', 'stopped']
+    ])
+    service.allowControl('owner', 'one')
+    expect(service.getControls().map((row) => row.appName)).toEqual([undefined, 'Browser'])
+    await expect(service.openApp(service.createTask('owner', 'Conversation'), 'one')).rejects.toMatchObject({
+      code: 'USER_STOPPED'
+    })
+    service.allowControl('owner')
+    expect(service.getControls()).toEqual([])
+  })
+
+  it('keeps stop-all cleanup failures unconfirmed instead of exposing remembered stopped rows', async () => {
+    const native = backend({
+      close: async () => {
+        throw new Error('cleanup failed')
+      }
+    })
+    vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
+    const service = new TestService()
+    await service.openApp(service.createTask('owner', 'Conversation'), 'app')
+    await service.stopAll()
+    expect(service.getControls()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ownerId: 'owner', status: 'unconfirmed' }),
+        expect.objectContaining({ appId: 'app', status: 'unconfirmed' })
+      ])
+    )
+  })
+
+  it('broadcasts snapshots for service changes and does not duplicate the bridge after restart', async () => {
+    const stopped = Promise.withResolvers<void>()
+    const native = backend({
+      stopAppSession: async ({ appSessionId }) => {
+        await stopped.promise
+        return { appSessionId, status: 'stopped', cleanup: 'complete' }
+      }
+    })
+    vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
+    const broadcast = defaultServiceInstances.IpcApiService.broadcast
+    const service = new TestService()
+    await service._doInit()
+    const task = service.createTask('owner', 'Conversation')
+    await service.openApp(task, 'app')
+    const stopping = service.stopApp('owner', 'app')
+    stopped.resolve()
+    await stopping
+    const snapshots = broadcast.mock.calls.map(([, rows]) => rows as { status: string; appId?: string }[])
+    expect(snapshots.map((rows) => rows.find((row) => row.appId === 'app')?.status)).toEqual(
+      expect.arrayContaining(['opening', 'active', 'stopping', 'stopped'])
+    )
+    expect(broadcast.mock.calls.every(([event]) => event === 'computer_use.controls_changed')).toBe(true)
+    await service._doStop()
+    await service._doInit()
+    broadcast.mockClear()
+    await service.stopApp('owner', 'missing')
+    expect(broadcast.mock.calls).toHaveLength(1)
+    expect(broadcast.mock.calls[0][1]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ appId: 'missing', status: 'stopped' })])
+    )
+    service.allowControl('owner')
+    const normal = service.createTask('normal', 'Normal')
+    await service.openApp(normal, 'another')
+    await service.finishTask(normal)
+    expect(broadcast.mock.calls.at(-1)?.[1]).toEqual([])
+    await service._doStop()
+    await service._doDestroy()
+  })
+
+  it('broadcasts an unconfirmed snapshot when stop-all cleanup fails', async () => {
+    const native = backend({
+      close: async () => {
+        throw new Error('cleanup failed')
+      }
+    })
+    vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
+    const service = new TestService()
+    await service._doInit()
+    await service.openApp(service.createTask('owner', 'Conversation'), 'app')
+    await service.stopAll()
+    expect(defaultServiceInstances.IpcApiService.broadcast.mock.calls).toEqual(
+      expect.arrayContaining([
+        [
+          'computer_use.controls_changed',
+          expect.arrayContaining([expect.objectContaining({ appId: 'app', status: 'unconfirmed' })])
+        ]
+      ])
+    )
+    await service._doStop()
+    await service._doDestroy()
+  })
+
   it('cancels and closes owned resources when the task signal ends', async () => {
     const abort = new AbortController()
     const native = backend()
@@ -415,4 +720,24 @@ describe('desktop control ownership and user stop', () => {
     expect(service.getControls()).toEqual([])
     await expect(service.listApps(task)).rejects.toMatchObject({ code: 'TASK_CLOSED' })
   })
+})
+
+it('exposes stable app identity for control-list presentation before and after stopping', async () => {
+  const app = { id: 'finder', name: 'Finder', identity: 'com.apple.finder' }
+  const native = backend({ openAppSession: async () => ({ id: 'finder-session', app, status: 'active' }) })
+  vi.mocked(ComputerUse.start).mockResolvedValue(native.client)
+  const service = new TestService()
+  service.init()
+  try {
+    await service.openApp(service.createTask('owner', 'Agent'), app.id, undefined, app)
+    expect(service.getControls()).toContainEqual(
+      expect.objectContaining({ appId: app.id, appIdentity: app.identity, status: 'active' })
+    )
+    await service.stopApp('owner', app.id)
+    expect(service.getControls()).toContainEqual(
+      expect.objectContaining({ appId: app.id, appIdentity: app.identity, status: 'stopped' })
+    )
+  } finally {
+    await service.stop()
+  }
 })

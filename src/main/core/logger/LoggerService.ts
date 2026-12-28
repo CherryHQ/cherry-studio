@@ -1,3 +1,4 @@
+/* oxlint-disable syntax/no-restricted-syntax */
 import os from 'os'
 import path from 'path'
 import { isMainThread } from 'worker_threads'
@@ -6,14 +7,14 @@ import { app, ipcMain } from 'electron'
 import winston from 'winston'
 import DailyRotateFile from 'winston-daily-rotate-file'
 
-/* eslint-disable no-restricted-syntax */
 import { DIAGNOSTICS_ENABLED } from '@main/core/diagnostics'
 import { LOGS_DIR } from '@main/core/paths/constants'
 import { isDev } from '@main/core/platform'
 import { IpcChannel } from '@shared/IpcChannel'
+import type { ErrorObservation } from '@shared/types/errorReporting'
 import type { LogContextData, LogLevel, LogSourceWithContext } from '@shared/types/logger'
 import { LEVEL, LEVEL_MAP, MAX_LOG_RETENTION_DAYS } from '@shared/types/logger'
-import { redactSecretText } from '@shared/utils/redaction'
+import { maskSecretTokens, redactSecretText } from '@shared/utils/redaction'
 
 const ANSICOLORS = {
   RED: '\x1b[31m',
@@ -49,26 +50,36 @@ const MAX_ERROR_MESSAGE_CHARS = 500
 const MAX_ERROR_STACK_CHARS = 4000
 const MAX_SAFE_ERROR_TAG_CHARS = 100
 const MAX_NESTED_SANITIZE_DEPTH = 5
+const AUTH_HEADER_KEY_RE = /^(?:proxy-)?authorization$/i
+
+function maskAuthHeaderValue(headerName: string, value: string): string {
+  return maskSecretTokens(`${headerName}: ${value}`).slice(headerName.length + 2)
+}
+
+function safeText(value: unknown): string {
+  return maskSecretTokens(redactSecretText(String(value ?? '')))
+}
 
 function safeErrorText(value: unknown): string {
-  const redacted = redactSecretText(String(value ?? ''))
+  const redacted = safeText(value)
   return redacted.length > MAX_ERROR_MESSAGE_CHARS ? `${redacted.slice(0, MAX_ERROR_MESSAGE_CHARS)}…` : redacted
 }
 
 function toSafeError(error: Error): Record<string, unknown> {
   const safe: Record<string, unknown> = {
-    name: redactSecretText(String(error.name ?? 'Error')).slice(0, MAX_SAFE_ERROR_TAG_CHARS),
+    name: safeText(error.name ?? 'Error').slice(0, MAX_SAFE_ERROR_TAG_CHARS),
     message: safeErrorText(error.message)
   }
-  if (typeof error.stack === 'string') safe.stack = redactSecretText(error.stack).slice(0, MAX_ERROR_STACK_CHARS)
+  if (typeof error.stack === 'string') safe.stack = safeText(error.stack).slice(0, MAX_ERROR_STACK_CHARS)
   const source = error as unknown as Record<string, unknown>
+  if (source.reportingHandled === true) safe.reportingHandled = true
   if (typeof source.code === 'string' && source.code.length <= MAX_SAFE_ERROR_TAG_CHARS) {
-    safe.code = redactSecretText(source.code)
+    safe.code = safeText(source.code)
   }
   if (typeof source.statusCode === 'number') safe.statusCode = source.statusCode
   if (typeof source.status === 'number') safe.status = source.status
   if (typeof source.reason === 'string' && source.reason.length <= MAX_SAFE_ERROR_TAG_CHARS) {
-    safe.reason = redactSecretText(source.reason)
+    safe.reason = safeText(source.reason)
   }
   if (typeof source.isRetryable === 'boolean') safe.isRetryable = source.isRetryable
   return safe
@@ -76,13 +87,29 @@ function toSafeError(error: Error): Record<string, unknown> {
 
 function sanitizeLogValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
   if (value instanceof Error) return toSafeError(value)
+  if (typeof value === 'string') return maskSecretTokens(value)
   if (value === null || typeof value !== 'object') return value
   if (seen.has(value)) return '[Circular]'
   if (depth >= MAX_NESTED_SANITIZE_DEPTH) return '[Truncated]'
   seen.add(value)
-  if (Array.isArray(value)) return value.map((item) => sanitizeLogValue(item, depth + 1, seen))
+  if (Array.isArray(value)) {
+    if (
+      value.length === 2 &&
+      typeof value[0] === 'string' &&
+      typeof value[1] === 'string' &&
+      AUTH_HEADER_KEY_RE.test(value[0])
+    ) {
+      return [value[0], maskAuthHeaderValue(value[0], value[1])]
+    }
+    return value.map((item) => sanitizeLogValue(item, depth + 1, seen))
+  }
   const out: Record<string, unknown> = {}
-  for (const [key, nested] of Object.entries(value)) out[key] = sanitizeLogValue(nested, depth + 1, seen)
+  for (const [key, nested] of Object.entries(value)) {
+    out[key] =
+      typeof nested === 'string' && AUTH_HEADER_KEY_RE.test(key)
+        ? maskAuthHeaderValue(key, nested)
+        : sanitizeLogValue(nested, depth + 1, seen)
+  }
   return out
 }
 
@@ -102,6 +129,16 @@ const DEFAULT_LEVEL = DEV_LOGGING ? LEVEL.SILLY : LEVEL.INFO
  *   Chinese: `docs/technical/how-to-use-logger-zh.md`
  */
 export class LoggerService {
+  private readonly reporting: { observer?: (observation: ErrorObservation) => void; active: boolean } = {
+    active: false
+  }
+
+  setErrorReporter(observer: (observation: ErrorObservation) => void): () => void {
+    this.reporting.observer = observer
+    return () => {
+      if (this.reporting.observer === observer) this.reporting.observer = undefined
+    }
+  }
   private logger: winston.Logger
 
   // env variables, only used in dev / diagnostics (CS_DIAGNOSTICS) mode
@@ -157,7 +194,8 @@ export class LoggerService {
     // Daily rotate file transport for general logs
     transports.push(
       new DailyRotateFile({
-        filename: path.join(this.logsDir, 'app.%DATE%.log'),
+        filename: path.join(this.logsDir, 'app.%DATE%'),
+        extension: '.log',
         datePattern: 'YYYY-MM-DD',
         maxSize: '10m',
         maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
@@ -168,7 +206,8 @@ export class LoggerService {
     transports.push(
       new DailyRotateFile({
         level: 'warn',
-        filename: path.join(this.logsDir, 'app-error.%DATE%.log'),
+        filename: path.join(this.logsDir, 'app-error.%DATE%'),
+        extension: '.log',
         datePattern: 'YYYY-MM-DD',
         maxSize: '10m',
         maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
@@ -297,7 +336,7 @@ export class LoggerService {
     // `format.splat()` configured), so collapse caller data + source into one meta.
     const entry: Record<string, unknown> = {}
     const rest: unknown[] = []
-    let fileMessage = message
+    let fileMessage = maskSecretTokens(message)
 
     const [first, ...others] = meta
     if (first instanceof Error) {
@@ -305,12 +344,12 @@ export class LoggerService {
       // enumerable props (e.g. AI SDK requestBodyValues) never reach disk (#20363).
       Object.assign(entry, toSafeError(first))
       entry.errorMessage = entry.message
-      fileMessage = `${message} ${String(entry.message)}`
+      fileMessage = `${fileMessage} ${String(entry.message)}`
     } else if (first !== null && typeof first === 'object') {
       Object.assign(entry, sanitizeLogValue(first) as Record<string, unknown>)
-      if (typeof entry.errorMessage === 'string') fileMessage = `${message} ${entry.errorMessage}`
+      if (typeof entry.errorMessage === 'string') fileMessage = `${fileMessage} ${entry.errorMessage}`
     } else if (first !== undefined) {
-      rest.push(first)
+      rest.push(sanitizeLogValue(first))
     }
     for (const item of others) {
       rest.push(sanitizeLogValue(item))
@@ -346,6 +385,23 @@ export class LoggerService {
     }
 
     this.logger.log(level, fileMessage, entry)
+    if (
+      source.process === 'main' &&
+      (level === LEVEL.ERROR ||
+        entry.failure ||
+        rest.some((item) => item !== null && typeof item === 'object' && 'failure' in item))
+    ) {
+      if (!this.reporting.active) {
+        this.reporting.active = true
+        try {
+          this.reporting.observer?.({ error: first instanceof Error ? first : undefined, entry: { ...entry, level } })
+        } catch {
+          // Error observation must never interrupt local logging or the caller.
+        } finally {
+          this.reporting.active = false
+        }
+      }
+    }
   }
 
   /**
@@ -425,6 +481,25 @@ export class LoggerService {
    */
   public getLevel(): LogLevel {
     return this.logger.level as LogLevel
+  }
+
+  /**
+   * Check whether a log level will actually be emitted by either Winston or dev console.
+   */
+  public isLevelEnabled(level: LogLevel): boolean {
+    if (this.logger.isLevelEnabled(level)) {
+      return true
+    }
+    if (!DEV_LOGGING) {
+      return false
+    }
+    if (this.envLevel !== LEVEL.NONE && LEVEL_MAP[level] < LEVEL_MAP[this.envLevel]) {
+      return false
+    }
+    if (this.module && this.envShowModules.length > 0 && !this.envShowModules.includes(this.module)) {
+      return false
+    }
+    return true
   }
 
   /**

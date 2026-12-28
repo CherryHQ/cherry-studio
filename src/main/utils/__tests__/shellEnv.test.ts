@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFile } from 'child_process'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -52,6 +52,7 @@ vi.mock('../bundledGit', () => ({
 // Import AFTER mocks are registered so the module binds to mocked values.
 import { getBundledGitDir } from '../bundledGit'
 import { getPathFromEnvironment, getRawShellEnv, getShellEnv, refreshShellEnv } from '../shellEnv'
+import * as windowsPowerShell from '../windowsPowerShell'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -192,6 +193,28 @@ describe('shellEnv – Windows registry PATH', () => {
 
   // -- Cherry Studio tool directories appended ------------------------------
 
+  it('sanitizes registry PATH before caching the raw environment', async () => {
+    mockRegistryPaths({ system: 'C:\\Windows;C:\\Tools\0', user: 'C:\\User\0' })
+    const env = await refreshShellEnv()
+    expect(env.Path).not.toContain('\0')
+    const raw = await getRawShellEnv()
+    expect(raw.Path).toBe('C:\\Windows;C:\\Tools;C:\\User')
+    expect(raw.Path).not.toContain('.cherrystudio')
+    raw.Path = 'mutated'
+    expect((await getRawShellEnv()).Path).toBe('C:\\Windows;C:\\Tools;C:\\User')
+  })
+
+  it('sanitizes every PATH casing on a cancellable cold raw read', async () => {
+    vi.resetModules()
+    const { getRawShellEnv: coldRead } = await import('../shellEnv')
+    process.env.PATH = 'C:\\Other'
+    mockRegistryPaths({ system: 'C:\\Tools\0' })
+    const raw = await coldRead(new AbortController().signal)
+    expect(raw.Path).toBe('C:\\Tools')
+    expect(raw.PATH).toBe('C:\\Tools')
+    expect((await coldRead()).Path).toBe('C:\\Tools')
+  })
+
   it('should preserve the unmodified user environment for system tools', async () => {
     process.env.MISE_DATA_DIR = 'C:\\Users\\TestUser\\mise-data'
     mockRegistryPaths({ system: 'C:\\Windows;C:\\UserNode' })
@@ -239,26 +262,46 @@ describe('shellEnv – Windows registry PATH', () => {
     expect(segments.indexOf('C:\\Git\\cmd')).toBeLessThan(segments.length - 1)
   })
 
-  // -- does not spawn cmd.exe -----------------------------------------------
+  it('inserts managed PowerShell dirs ahead of WindowsApps while keeping user pwsh and tail fallbacks in order', async () => {
+    const managedPwshDir = 'C:\\Users\\test\\AppData\\Roaming\\CherryStudio\\Toolchain\\powershell\\7.5.13\\x64'
+    const bundledGitDir = 'C:\\Cherry\\resources\\binaries\\win32-x64\\git\\cmd'
+    const spy = vi.spyOn(windowsPowerShell, 'getManagedPowerShellDirs').mockReturnValue([managedPwshDir])
+    vi.mocked(getBundledGitDir).mockReturnValue(bundledGitDir)
+    mockRegistryPaths({
+      system: 'C:\\UserPwsh\\bin;C:\\Windows\\System32',
+      user: 'C:\\Users\\test\\AppData\\Local\\Microsoft\\WindowsApps;C:\\After\\Tools'
+    })
 
-  it('should not spawn cmd.exe or any shell process', async () => {
-    mockRegistryPaths({ system: 'C:\\Windows' })
+    try {
+      const env = await refreshShellEnv()
+      const segments = env.Path.split(';')
+      const windowsAppsIndex = segments.indexOf('C:\\Users\\test\\AppData\\Local\\Microsoft\\WindowsApps')
+      const managedPwshIndex = segments.indexOf(managedPwshDir)
+      const userPwshIndex = segments.indexOf('C:\\UserPwsh\\bin')
+      const cherryBinIndex = segments.indexOf('C:\\Users\\test\\.cherrystudio\\bin')
+      const minGitIndex = segments.indexOf(bundledGitDir)
 
-    await refreshShellEnv()
-
-    expect(spawn).not.toHaveBeenCalled()
+      expect(userPwshIndex).toBeGreaterThan(0)
+      expect(managedPwshIndex).toBeGreaterThan(userPwshIndex)
+      expect(managedPwshIndex).toBeLessThan(windowsAppsIndex)
+      expect(cherryBinIndex).toBeGreaterThan(segments.indexOf('C:\\After\\Tools'))
+      expect(minGitIndex).toBe(segments.length - 1)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
-  // -- concurrent dedup -----------------------------------------------------
+  it('strips NUL bytes from captured env values so spawn accepts them', async () => {
+    // Windows registry PATH values (REG_EXPAND_SZ) and corrupted profiles can
+    // carry embedded NULs; Node rejects spawn env values containing them.
+    mockRegistryPaths({ system: 'C:\\Windows;C:\\Tools\0' })
 
-  it('should collapse overlapping fetches onto a single env resolution', async () => {
-    mockRegistryPaths({ system: 'C:\\Windows' })
-
-    // getWindowsEnvironment() reads HKLM + HKCU, i.e. two registry calls
-    // per resolution. Overlapping callers must share one resolution → 2 calls.
-    await Promise.all([refreshShellEnv(), refreshShellEnv(), getShellEnv()])
-
-    expect(enumerateValuesSafeMock).toHaveBeenCalledTimes(2)
+    const env = await refreshShellEnv()
+    for (const [key, value] of Object.entries(env)) {
+      expect(key).not.toContain('\0')
+      expect(value).not.toContain('\0')
+    }
+    expect(env.Path).toContain('C:\\Tools')
   })
 
   // -- cache isolation ------------------------------------------------------

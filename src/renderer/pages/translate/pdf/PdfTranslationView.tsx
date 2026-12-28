@@ -9,6 +9,7 @@ import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { LoadingState } from '@renderer/components/chat/primitives'
 import { FilePreview } from '@renderer/components/FilePreview'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -327,16 +328,16 @@ const PdfTranslationView = ({
         <PdfPane
           header={
             <>
-              <span className="truncate font-medium text-foreground text-sm" title={file.name}>
-                {file.name}
-              </span>
+              <OverflowTitle title={file.name}>
+                <span className="truncate font-medium text-foreground text-sm">{file.name}</span>
+              </OverflowTitle>
               <span className="flex-1" />
               <Tooltip content={t('translate.pdf.action.close')} delay={800}>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="shrink-0 text-foreground-muted hover:text-foreground"
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
                   aria-label={t('translate.pdf.action.close')}
                   onClick={close}>
                   <X size={14} />
@@ -359,7 +360,7 @@ const PdfTranslationView = ({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="shrink-0"
+                    className="shrink-0 text-muted-foreground"
                     aria-label={t('translate.pdf.action.export')}
                     onClick={() => void exportOutput()}>
                     <Download size={14} />
@@ -530,10 +531,10 @@ const PdfPane = ({
   <section
     className={
       bordered
-        ? 'flex min-h-0 min-w-0 flex-col border-border-muted border-t lg:border-t-0 lg:border-l'
+        ? 'flex min-h-0 min-w-0 flex-col border-border border-t-[0.5px] lg:border-t-0 lg:border-l-[0.5px]'
         : 'flex min-h-0 min-w-0 flex-col'
     }>
-    <div className="flex min-h-10 shrink-0 items-center gap-3 border-border-muted border-b px-3 py-1.5">{header}</div>
+    <div className="flex min-h-10 shrink-0 items-center gap-3 border-border border-b-[0.5px] px-3 py-1.5">{header}</div>
     <div className="min-h-0 flex-1">{children}</div>
   </section>
 )

@@ -1,10 +1,11 @@
-import { Bot, CircleSlash, Folder, TextQuote, X } from 'lucide-react'
+import { Bot, CircleSlash, TextQuote, X } from 'lucide-react'
 import type { Dispatch, FC, ReactNode, SetStateAction } from 'react'
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import ComposerSurface, { type ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 import { ComposerToolRuntimeProvider } from '@renderer/components/composer/ComposerToolRuntime'
 import {
@@ -13,6 +14,7 @@ import {
 } from '@renderer/components/composer/quoteToken'
 import type { ComposerDraftToken, ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useSelectionAgents } from '@renderer/hooks/useSelectionAgents'
 import { ClaudeCodeDownloadStatus } from '@renderer/pages/agents/ClaudeCodeDownloadStatus'
@@ -77,6 +79,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
 }) => {
   const { t } = useTranslation()
   const [fontSize] = usePreference('chat.message.font_size')
+  const [renderInputMessageAsMarkdown] = usePreference('chat.message.render_as_markdown')
   const [enableSpellCheck] = usePreference('app.spell_check.enabled')
   const [storedSendShortcut] = usePreference('chat.input.send_message_shortcut')
   const [hasQuote, setHasQuote] = useState(Boolean(selectedText))
@@ -124,7 +127,13 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
             <span
               aria-hidden="true"
               className="inline-flex size-4.5 shrink-0 items-center justify-center rounded-sm bg-muted text-[11px] leading-none">
-              {getAgentAvatarFromConfiguration(agent.configuration)}
+              <AssistantAvatarImage
+                src={agent.avatarSrc}
+                alt=""
+                size={18}
+                className="rounded-sm object-cover"
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
+              />
             </span>
           ) : (
             <Bot className="size-3.5 text-muted-foreground" />
@@ -138,7 +147,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           workspaceId === null ? (
             <CircleSlash className="size-3.5 text-muted-foreground" />
           ) : (
-            <Folder className="size-3.5 text-muted-foreground" />
+            <WorkspaceIcon icon={workspace?.icon} size={14} className="text-muted-foreground" />
           )
         }
         label={
@@ -177,6 +186,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
         </div>
         {binary.blocked && <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} />}
         <ComposerSurface
+          markdownLivePreview={renderInputMessageAsMarkdown}
           text={text}
           onTextChange={onTextChange}
           tokens={[]}
@@ -259,7 +269,7 @@ const SelectionQuote: FC<SelectionQuoteProps> = ({ text, onRemove }) => {
         showArrow={false}
         contentProps={{ className: QUOTE_TOOLTIP_CONTENT_CLASS_NAME }}
         triggerProps={{ tabIndex: 0, 'aria-label': t('selection.action.builtin.quote') }}>
-        <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground text-sm">
           <TextQuote className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate">{text.replace(/\s+/g, ' ').trim()}</span>
         </div>

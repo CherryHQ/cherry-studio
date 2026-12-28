@@ -28,6 +28,28 @@ describe('useWindowScopedPersistCache', () => {
     windowFrameMock.mode = 'embedded'
   })
 
+  it('recaptures the seed when the key pair changes without following later broadcasts', () => {
+    windowFrameMock.mode = 'window'
+    cacheService.delete('ui.window.chat.artifact_pane.width')
+    cacheService.delete('ui.window.chat.browser_pane.width')
+    cacheService.setPersist('ui.chat.artifact_pane.width', 430)
+    cacheService.setPersist('ui.chat.browser_pane.width', 510)
+    const { result, rerender } = renderHook(
+      ({ browser }) =>
+        browser
+          ? useWindowScopedPersistCache('ui.chat.browser_pane.width', 'ui.window.chat.browser_pane.width')
+          : useWindowScopedPersistCache('ui.chat.artifact_pane.width', 'ui.window.chat.artifact_pane.width'),
+      { initialProps: { browser: false } }
+    )
+    expect(result.current[0]).toBe(430)
+    rerender({ browser: true })
+    expect(result.current[0]).toBe(510)
+    act(() => cacheService.set('ui.window.chat.browser_pane.width', null))
+    expect(result.current[0]).toBeNull()
+    act(() => cacheService.setPersist('ui.chat.browser_pane.width', 600))
+    expect(result.current[0]).toBeNull()
+  })
+
   it('reads and writes the persisted key in the embedded main window', () => {
     cacheService.setPersist('ui.agent.session.expansion.agent', ['session:agent:a'])
 
@@ -97,5 +119,28 @@ describe('useWindowScopedPersistCache', () => {
     act(() => cacheService.setPersist('ui.agent.session.expansion.agent', ['session:agent:x']))
 
     expect(result.current[0]).toBeNull()
+  })
+
+  it('seeds a key bound later in a detached window from that key, not from the first one', () => {
+    windowFrameMock.mode = 'window'
+    cacheService.setPersist('ui.chat.artifact_pane.width', 280)
+    cacheService.setPersist('ui.chat.profile_pane.width', 400)
+    cacheService.delete('ui.window.chat.artifact_pane.width')
+    cacheService.delete('ui.window.chat.profile_pane.width')
+
+    type Key = 'ui.chat.artifact_pane.width' | 'ui.chat.profile_pane.width'
+    const windowKey = {
+      'ui.chat.artifact_pane.width': 'ui.window.chat.artifact_pane.width',
+      'ui.chat.profile_pane.width': 'ui.window.chat.profile_pane.width'
+    } as const
+    const { result, rerender } = renderHook(
+      ({ cacheKey }: { cacheKey: Key }) => useWindowScopedPersistCache(cacheKey, windowKey[cacheKey]),
+      { initialProps: { cacheKey: 'ui.chat.artifact_pane.width' as Key } }
+    )
+    expect(result.current[0]).toBe(280)
+
+    rerender({ cacheKey: 'ui.chat.profile_pane.width' })
+
+    expect(result.current[0]).toBe(400)
   })
 })

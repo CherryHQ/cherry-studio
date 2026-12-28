@@ -218,10 +218,19 @@ describe('markdown', () => {
       expect(updateCodeBlock('Run npm i once.\n\n```sh\nnpm  i\n```', 'npm i', 'pnpm i')).toBeNull()
     })
 
-    it('still updates a block nested in a blockquote', () => {
-      const result = updateCodeBlock('> ```js\n> const a = 1\n> ```', 'const a = 1', 'const a = 2')
+    it.each([
+      ['> ```sh\n> old\n> ```', '> ```sh\n> one\n>\n> two\n> ```'],
+      ['> 1. ```sh\n>    old\n>    ```', '> 1. ```sh\n>    one\n>\n>    two\n>    ```'],
+      ['    old', '```\none\n\ntwo\n```']
+    ])('edits %j without rewriting the surrounding message', (block, edited) => {
+      const message = (code: string) => `Formula: \\(a_i\\)\n\n${code}\n\n- [x] Checked`
+      expect(updateCodeBlock(message(block), 'old', 'one\n\ntwo')).toBe(message(edited))
+    })
 
-      expect(result).toBe('> ```js\n> const a = 2\n> ```\n')
+    it('keeps code indentation after a compact quote marker in a CRLF message', () => {
+      expect(updateCodeBlock('Intro\n\n>```py\r\n>pass\r\n>```', 'pass', 'if ready:\n    run()')).toBe(
+        'Intro\n\n>```py\r\n> if ready:\r\n>     run()\r\n> ```'
+      )
     })
   })
 
@@ -234,6 +243,23 @@ describe('markdown', () => {
     it('should remove code blocks', () => {
       const codeBlock = '```javascript\nconst x = 1;\n```'
       expect(markdownToPlainText(codeBlock)).toBe('const x = 1;') // remove-markdown keeps code content
+    })
+
+    it('keeps the contents of fenced and inline code', () => {
+      const code = '# load\nList<String> names = dp[i][j];\ndef __init__(self): return x ** 2 + y ** 2'
+
+      expect(markdownToPlainText(`**Run** it:\n\n\`\`\`python\n${code}\n\`\`\`\n\nDone`)).toBe(
+        `Run it:\n\n${code}\n\nDone`
+      )
+      expect(markdownToPlainText('Use **`Map<string, T>`** and `__init__`')).toBe('Use Map<string, T> and __init__')
+    })
+
+    it('keeps a code block that sits between a stray < and > in prose', () => {
+      expect(markdownToPlainText('If x < 5:\n\n```js\nf()\n```\n\nelse y > 5')).toBe('If x < 5:\n\nf()\n\nelse y > 5')
+    })
+
+    it('keeps relative indentation of code nested in a list', () => {
+      expect(markdownToPlainText('- Step:\n\n  ~~~yaml\n  a:\n    - b: 1\n  ~~~')).toBe('Step:\n\na:\n  - b: 1')
     })
 
     it('should handle a mix of markdown elements', () => {

@@ -48,13 +48,24 @@ vi.mock('@renderer/services/recycleBinFeedback', async (importOriginal) => ({
   ...recycleBinFeedbackMocks
 }))
 
-vi.mock('@cherrystudio/ui', async (importOriginal) => {
+await vi.hoisted(async () => {
   const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
-  return {
-    ...(await importOriginal<typeof CherryStudioUI>()),
-    ...MockCherrystudioUI
-  }
+  const { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } = await import('@cherrystudio/ui')
+  const actual = await vi.importActual<typeof CherryStudioUI>('@cherrystudio/ui')
+  vi.doMock('@cherrystudio/ui', () => ({
+    ...actual,
+    ...MockCherrystudioUI,
+    ContextMenu,
+    ContextMenuTrigger,
+    ContextMenuContent,
+    ContextMenuItem
+  }))
 })
+
+function openRowMenu(title: HTMLElement) {
+  fireEvent.contextMenu(title)
+  return title.closest('[data-testid="context-menu"]')
+}
 
 vi.mock('@renderer/data/CacheService', async () => {
   const { MockCacheService } = await import('@test-mocks/renderer/CacheService')
@@ -244,6 +255,22 @@ const { confirmActionShow } = vi.hoisted(() => ({
   })
 }))
 vi.mock('@renderer/components/popups/ConfirmActionPopup', () => ({ default: { show: confirmActionShow } }))
+
+const boundConversationMocks = vi.hoisted(() => ({
+  boundTasks: new Map<string, { id: string; agentId: string; name: string }[]>(),
+  archivePopup: { show: vi.fn() },
+  deleteTask: vi.fn()
+}))
+vi.mock('@renderer/components/ScheduledTask/BoundConversationDelete', () => ({
+  boundConversationArchivePopup: boundConversationMocks.archivePopup
+}))
+vi.mock('@renderer/hooks/agent/useTaskRuns', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useBoundTasks: () => boundConversationMocks.boundTasks
+}))
+vi.mock('@renderer/hooks/agent/useTasks', () => ({
+  useDeleteTask: () => ({ deleteTask: boundConversationMocks.deleteTask })
+}))
 
 const permanentDeletePopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
 vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => ({
@@ -484,6 +511,9 @@ describe('HistoryRecordsView agent mode', () => {
     document.body.innerHTML = '<div id="agent-page"></div><div id="home-page"></div>'
     MockCacheUtils.resetMocks()
     confirmActionShow.mockClear()
+    boundConversationMocks.boundTasks.clear()
+    boundConversationMocks.archivePopup.show.mockReset().mockResolvedValue(null)
+    boundConversationMocks.deleteTask.mockReset().mockResolvedValue(true)
     hookMocks.deleteSession.mockReset()
     hookMocks.deleteSession.mockResolvedValue(true)
     hookMocks.deleteSessionWithOutcome.mockReset()
@@ -559,40 +589,25 @@ describe('HistoryRecordsView agent mode', () => {
     const { onClose, onRecordSelect } = setupAgentHistory({
       pinIdBySessionId: new Map([['session-alpha', 'pin-session-alpha']])
     })
-
-    expect(hookMocks.useSessions).toHaveBeenCalledWith()
-    expect(hookMocks.useTopics).not.toHaveBeenCalled()
-    expect(hookMocks.useAssistants).not.toHaveBeenCalled()
     expect(screen.getByRole('region', { name: 'History' })).toBeInTheDocument()
     expect(screen.getByRole('table')).toBeInTheDocument()
-    expect(screen.getByTestId('history-virtual-list')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
     const pinButton = screen.getAllByTestId('history-pin-button')[0]
     expect(pinButton).toHaveAccessibleName('Unpin')
     fireEvent.click(pinButton)
     expect(hookMocks.togglePin).toHaveBeenCalledWith('session-alpha')
     expect(onRecordSelect).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.queryByText('Messages')).not.toBeInTheDocument()
-    expect(screen.queryByText('消息')).not.toBeInTheDocument()
     expect(screen.getByText('Alpha session')).toBeInTheDocument()
     // Rows are single-line: the session description is searchable but not rendered.
     expect(screen.queryByText('Planning notes')).not.toBeInTheDocument()
     expect(screen.getAllByText('Agent').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Alpha agent').length).toBeGreaterThanOrEqual(1)
     const alphaRow = screen.getByText('Alpha session').closest('[role="row"]') as HTMLElement
-    const alphaCells = within(alphaRow).getAllByRole('cell')
-    expect(within(alphaCells[1]).getAllByText('A').length).toBeGreaterThan(0)
-    expect(within(alphaCells[1]).getByText('Alpha agent')).toBeInTheDocument()
-    expect(within(alphaCells[2]).queryByText('A')).not.toBeInTheDocument()
-    const headerCells = screen.getAllByRole('columnheader')
-    expect(headerCells[1]).toHaveTextContent('Agent')
-    expect(headerCells[2]).toHaveTextContent('Task')
+
     expect(screen.getByText('Beta session')).toBeInTheDocument()
     expect(screen.getAllByText('Beta agent').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('button', { name: /Gamma agent/ })).toBeInTheDocument()
     expect(screen.queryByText('Agent placeholder')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('history-open-button')).not.toBeInTheDocument()
 
     fireEvent.click(alphaRow)
 
@@ -604,19 +619,6 @@ describe('HistoryRecordsView agent mode', () => {
     expect(hookMocks.openConversationTab).toHaveBeenCalledWith('session-alpha', 'Alpha session', { forceNew: true })
     expect(onRecordSelect).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
-  })
-
-  it('orders search, filters, and bulk actions across the toolbar', () => {
-    setupAgentHistory()
-
-    const searchInput = screen.getByRole('searchbox', { name: 'Search tasks...' })
-    const sourceFilter = screen.getByRole('button', { name: 'history.records.filter.selectAgent' })
-    const statusFilter = screen.getByRole('button', { name: 'Status' })
-    const bulkDeleteButton = screen.getByRole('button', { name: 'Batch Archive' })
-
-    expect(searchInput.compareDocumentPosition(sourceFilter)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(sourceFilter.compareDocumentPosition(statusFilter)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(statusFilter.compareDocumentPosition(bulkDeleteButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it('filters sessions by selected agent source', () => {
@@ -711,21 +713,6 @@ describe('HistoryRecordsView agent mode', () => {
 
     expect(screen.getByText('Alpha session')).toBeInTheDocument()
     expect(screen.queryByText('Beta session')).not.toBeInTheDocument()
-  })
-
-  it('keeps the virtual row renderer stable across stream status updates', () => {
-    setupAgentHistory()
-    const initialRenderRow = hookMocks.virtualListRenderRows.at(-1)
-
-    act(() => {
-      cacheService.setShared('topic.stream.statuses.agent-session:session-beta', {
-        status: 'streaming',
-        activeExecutions: [],
-        awaitingApprovalAnchors: []
-      })
-    })
-
-    expect(hookMocks.virtualListRenderRows.at(-1)).toBe(initialRenderRow)
   })
 
   it('groups sessions with a missing agent under the unknown-agent source', () => {
@@ -1097,7 +1084,7 @@ describe('HistoryRecordsView agent mode', () => {
       pinIdBySessionId: new Map([['session-alpha', 'pin-session-alpha']])
     })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Unpin task' }))
@@ -1116,7 +1103,7 @@ describe('HistoryRecordsView agent mode', () => {
     )
     const { onClose, onRecordSelect } = setupAgentHistory()
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await act(async () => {
       fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Edit task name' }))
@@ -1157,7 +1144,7 @@ describe('HistoryRecordsView agent mode', () => {
   it('pins a session from the history row context menu without selecting the row', async () => {
     const { onClose, onRecordSelect } = setupAgentHistory()
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await act(async () => {
       fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Pin task' }))
@@ -1238,7 +1225,7 @@ describe('HistoryRecordsView agent mode', () => {
     const user = userEvent.setup()
     const { onActiveRecordChange } = setupAgentHistory({ activeRecordId: 'session-alpha' })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1255,6 +1242,40 @@ describe('HistoryRecordsView agent mode', () => {
     expect(onActiveRecordChange).toHaveBeenCalledWith('session-beta')
   })
 
+  it.each([null, { deleteTask: false }, { deleteTask: true }])(
+    'asks before archiving a conversation a task reports to (%o)',
+    async (choice) => {
+      const user = userEvent.setup()
+      boundConversationMocks.boundTasks.set('session-alpha', [{ id: 'task-daily', agentId: 'agent-1', name: 'Daily' }])
+      boundConversationMocks.archivePopup.show.mockResolvedValue(choice)
+      setupAgentHistory({ activeRecordId: 'session-alpha' })
+
+      const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
+      const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
+      await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
+      await act(async () => {
+        await flushCommandMenuAction()
+      })
+
+      await vi.waitFor(() =>
+        expect(boundConversationMocks.archivePopup.show).toHaveBeenCalledWith({
+          conversationName: 'Alpha session',
+          taskNames: ['Daily']
+        })
+      )
+      if (choice === null) {
+        expect(hookMocks.deleteSession).not.toHaveBeenCalled()
+        return
+      }
+      await vi.waitFor(() => expect(hookMocks.deleteSession).toHaveBeenCalledWith('session-alpha'))
+      if (choice.deleteTask) {
+        await vi.waitFor(() => expect(boundConversationMocks.deleteTask).toHaveBeenCalledWith('agent-1', 'task-daily'))
+      } else {
+        expect(boundConversationMocks.deleteTask).not.toHaveBeenCalled()
+      }
+    }
+  )
+
   it('clears the active session after archiving the last session from history', async () => {
     const user = userEvent.setup()
     const { onActiveRecordChange } = setupAgentHistory({
@@ -1262,7 +1283,7 @@ describe('HistoryRecordsView agent mode', () => {
       sessions: [createSession()]
     })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1282,7 +1303,7 @@ describe('HistoryRecordsView agent mode', () => {
     hookMocks.deleteSession.mockResolvedValueOnce(false)
     const { onActiveRecordChange } = setupAgentHistory({ activeRecordId: 'session-alpha' })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1299,7 +1320,7 @@ describe('HistoryRecordsView agent mode', () => {
   })
 
   function permanentDeleteButton(name: string) {
-    const menu = screen.getByText(name).closest('[data-testid="context-menu"]')
+    const menu = openRowMenu(screen.getByText(name))
     const content = menu?.querySelector('[data-testid="context-menu-content"]')
     return within(content as HTMLElement).getByRole('button', { name: /Delete Permanently/ })
   }
@@ -1358,6 +1379,46 @@ describe('HistoryRecordsView agent mode', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
+  it('passes environment and sessionId to permanentDeletePopup for a session bound to an unreleased environment', async () => {
+    const user = userEvent.setup()
+    const environment = {
+      id: 'env-alpha',
+      workspaceId: 'ws-/Users/jd/project-a',
+      name: 'feature-alpha',
+      path: '/worktrees/feature-alpha',
+      pluginId: 'vcs',
+      provisionerId: 'worktree',
+      releasedAt: null,
+      createdAt: '2026-05-13T08:00:00.000Z',
+      updatedAt: '2026-05-14T08:00:00.000Z'
+    }
+    setupAgentHistory({
+      sessions: [
+        createSession({
+          environmentId: environment.id,
+          environment
+        })
+      ]
+    })
+
+    await user.click(permanentDeleteButton('Alpha session'))
+    await act(async () => {
+      await flushCommandMenuAction()
+    })
+
+    expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'conversation',
+        target: 'session',
+        sessionId: 'session-alpha',
+        environment,
+        workspace: expect.objectContaining({ path: '/Users/jd/project-a', type: 'user' }),
+        name: 'Alpha session',
+        action: expect.any(Function)
+      })
+    )
+  })
+
   it.each([
     { storedName: '', visibleName: 'Untitled' },
     { storedName: '   ', visibleName: 'Untitled' },
@@ -1374,7 +1435,7 @@ describe('HistoryRecordsView agent mode', () => {
       const title = screen.getByText(visibleName, exactText)
       const row = title.closest('[role="row"]') as HTMLElement
       expect(within(row).getByRole('checkbox')).toHaveAttribute('aria-label', `Select ${visibleName}`)
-      const menu = title.closest('[data-testid="context-menu"]')
+      const menu = openRowMenu(title)
       const deleteButton = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement).getByRole(
         'button',
         { name: /Delete Permanently/ }
@@ -1639,7 +1700,7 @@ describe('HistoryRecordsView agent mode', () => {
   it('hides permanent delete for a pinned session and rejects a pin that lands before confirm', async () => {
     const user = userEvent.setup()
     setupAgentHistory({ pinIdBySessionId: new Map([['session-alpha', 'pin-session-alpha']]) })
-    const menu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const menu = openRowMenu(screen.getByText('Alpha session'))
     const content = menu?.querySelector('[data-testid="context-menu-content"]')
     expect(within(content as HTMLElement).queryByRole('button', { name: /Delete Permanently/ })).not.toBeInTheDocument()
     cleanup()

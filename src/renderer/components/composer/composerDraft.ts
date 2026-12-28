@@ -1,5 +1,4 @@
 import type { Editor, JSONContent } from '@tiptap/core'
-import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 
 import { isComposerInputTokenKind, isComposerMessageTokenKind } from '@renderer/utils/composerTokenPolicy'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -11,11 +10,11 @@ import type {
 } from '@shared/data/types/uiParts'
 import { FileTypeSchema } from '@shared/types/file'
 
+import { createComposerLineParagraphs } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME } from './ComposerTokenNode'
 import { createPromptVariableContent } from './promptVariables'
-import { getComposerInputLeafText } from './quickPanel'
 import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
-import { normalizeComposerTokenAttrs } from './tokens'
+import { getComposerTokenSerializedText, normalizeComposerTokenAttrs } from './tokens'
 
 export { COMPOSER_INPUT_MAX_LENGTH } from './composerLimits'
 
@@ -36,17 +35,6 @@ function appendTextContent(nodes: JSONContent[], text: string) {
     if (line) nodes.push({ type: 'text', text: line })
   })
 }
-
-function getRestoredTextSuffix(payload: unknown): string {
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return ''
-
-  const restoredTextSuffix = (payload as Record<string, unknown>).restoredTextSuffix
-  return typeof restoredTextSuffix === 'string' ? restoredTextSuffix : ''
-}
-
-/** The serialized text a composer token contributes: its prompt text plus any restored suffix. */
-const composerTokenText = (token: ComposerDraftToken): string =>
-  (token.promptText ?? '') + getRestoredTextSuffix(token.payload)
 
 function readPayloadObject(payload: unknown): Record<string, unknown> | undefined {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return undefined
@@ -101,6 +89,7 @@ function createComposerTokenNode(
     label: token.label,
     ...(token.icon && { icon: token.icon }),
     ...(token.description && { description: token.description }),
+    ...(token.sourceMessageId && { sourceMessageId: token.sourceMessageId }),
     ...(token.promptText && { promptText: token.promptText }),
     ...(payload && { payload })
   }
@@ -123,10 +112,7 @@ function createComposerContent(
 
   if (!tokens.length) {
     appendTextContent(nodes, text)
-    return {
-      type: 'doc',
-      content: [{ type: 'paragraph', ...(nodes.length > 0 && { content: nodes }) }]
-    }
+    return { type: 'doc', content: createComposerLineParagraphs(nodes) }
   }
 
   let cursor = 0
@@ -142,7 +128,9 @@ function createComposerContent(
     if (promptText && !promptTextMatches) return
 
     const restoredTextSuffix =
-      promptTextMatches && token.kind === 'quote' ? getRestorableQuoteTextSuffix(text, offset + promptText.length) : ''
+      promptTextMatches && (token.kind === 'quote' || token.kind === 'reply')
+        ? getRestorableQuoteTextSuffix(text, offset + promptText.length)
+        : ''
 
     nodes.push(createComposerTokenNode(token, restoredTextSuffix))
 
@@ -155,10 +143,7 @@ function createComposerContent(
     appendTextContent(nodes, text.slice(cursor))
   }
 
-  return {
-    type: 'doc',
-    content: [{ type: 'paragraph', ...(nodes.length > 0 && { content: nodes }) }]
-  }
+  return { type: 'doc', content: createComposerLineParagraphs(nodes) }
 }
 
 export function createComposerDocumentContent(text: string, composer?: ComposerMessageSnapshot): JSONContent {
@@ -167,10 +152,12 @@ export function createComposerDocumentContent(text: string, composer?: ComposerM
 
 export function createComposerDraftContent(
   draft: { text: string; tokens: readonly ComposerSerializedToken[] },
-  options: { tokenizeVariables?: boolean } = {}
+  options: { tokenizeVariables?: boolean; literalFencedCode?: boolean } = {}
 ): JSONContent {
   const inputTokens = draft.tokens.filter((token) => isComposerInputTokenKind(token.kind))
-  if (!inputTokens.length && options.tokenizeVariables !== false) return createPromptVariableContent(draft.text)
+  if (!inputTokens.length && options.tokenizeVariables !== false) {
+    return createPromptVariableContent(draft.text, { literalFencedCode: options.literalFencedCode })
+  }
 
   return createComposerContent(draft.text, inputTokens, isComposerInputTokenKind)
 }
@@ -221,7 +208,7 @@ export function serializeComposerDocument(source: ComposerSerializableSource): C
         index: tokens.length,
         textOffset: text.length
       })
-      text += composerTokenText(token)
+      text += getComposerTokenSerializedText(token)
       return
     }
 
@@ -241,19 +228,6 @@ export function serializeComposerDocument(source: ComposerSerializableSource): C
   visitNode(json)
 
   return { text, tokens }
-}
-
-/**
- * The text `serializeComposerDocument` attributes to a leaf node. For any length measured
- * against the serialized draft — a replacement budget over a selection — a token atom must
- * count by its prompt text; the plain leaf callback counts it as empty and undercharges the
- * text the replacement removes.
- */
-export function getComposerSerializedLeafText(node: ProseMirrorNode): string {
-  if (node.type.name === COMPOSER_TOKEN_NODE_NAME) {
-    return composerTokenText(normalizeComposerTokenAttrs(node.attrs ?? {}))
-  }
-  return getComposerInputLeafText(node)
 }
 
 /**
@@ -398,7 +372,7 @@ export function createComposerMessageSnapshot(draft: ComposerSerializedDraft): C
   return {
     version: COMPOSER_MESSAGE_SNAPSHOT_VERSION,
     tokens: visibleTokens.map((token) => {
-      const { id, kind, label, icon, description, index, textOffset, promptText } = token
+      const { id, kind, label, icon, description, index, textOffset, promptText, sourceMessageId } = token
       const payload = createDisplayFileTokenPayload(token)
 
       return {
@@ -407,6 +381,7 @@ export function createComposerMessageSnapshot(draft: ComposerSerializedDraft): C
         label,
         ...(icon && { icon }),
         ...(description && { description }),
+        ...(sourceMessageId && { sourceMessageId }),
         index,
         textOffset,
         ...(promptText && { promptText }),

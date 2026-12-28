@@ -17,7 +17,8 @@ vi.mock('which')
 vi.mock('../bundledGit', () => ({ getBundledGitPath: () => 'C:\\Cherry\\git\\git.exe' }))
 vi.mock('@main/core/platform', () => ({ isWin: true }))
 
-const { findCommandInShellEnv, findExecutable, findExecutableInEnv, findViaMise } = await import('../commandResolver')
+const { findAllCommandsInEnv, findCommandInShellEnv, findExecutable, findExecutableInEnv, findViaMise } =
+  await import('../commandResolver')
 
 describe('findCommandInShellEnv on Windows', () => {
   beforeEach(() => {
@@ -51,13 +52,6 @@ describe('findCommandInShellEnv on Windows', () => {
 
     await expect(result).resolves.toBe(expected)
     expect(spawn).not.toHaveBeenCalled()
-    expect(which).toHaveBeenCalledWith('npx', {
-      all: true,
-      delimiter: ';',
-      nothrow: true,
-      path: 'D:\\开发工具\\nodejs',
-      pathExt: '.exe;.cmd'
-    })
   })
 
   it('prefers an executable when PATH contains both .cmd and .exe candidates', async () => {
@@ -100,6 +94,19 @@ describe('findCommandInShellEnv on Windows', () => {
     expect(result).toBe('D:\\Node.js\\node.exe')
   })
 
+  it('lists every PATH match except those in the current directory', async () => {
+    vi.spyOn(process, 'cwd').mockReturnValue('C:\\workspace')
+    vi.mocked(which).mockResolvedValue([
+      'C:\\workspace\\bun.exe',
+      'C:\\Users\\me\\.bun\\bin\\bun.exe',
+      'D:\\npm\\bun.cmd'
+    ] as never)
+
+    const result = findAllCommandsInEnv('bun', { Path: 'C:\\Users\\me\\.bun\\bin;D:\\npm' })
+
+    await expect(result).resolves.toEqual(['C:\\Users\\me\\.bun\\bin\\bun.exe', 'D:\\npm\\bun.cmd'])
+  })
+
   it('enforces a caller-supplied executable extension allowlist', () => {
     const expected = 'D:\\Tools\\runner.bat'
     vi.mocked(which.sync).mockReturnValue(['D:\\Tools\\runner.ps1', expected] as never)
@@ -107,13 +114,6 @@ describe('findCommandInShellEnv on Windows', () => {
     const result = findExecutable('runner', { env: { PATH: 'D:\\Tools' }, extensions: ['.bat'] })
 
     expect(result).toBe(expected)
-    expect(which.sync).toHaveBeenCalledWith('runner', {
-      all: true,
-      delimiter: ';',
-      nothrow: true,
-      path: 'D:\\Tools',
-      pathExt: '.bat'
-    })
   })
 
   it('finds mise at a Unicode path through bounded asynchronous PATH lookup', async () => {

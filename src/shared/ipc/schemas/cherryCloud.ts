@@ -19,9 +19,78 @@ export const cherryCloudModelFeatureSchema = z.enum(['agent', 'chat', 'translate
 
 export type CherryCloudModelFeature = z.infer<typeof cherryCloudModelFeatureSchema>
 
+const cherryCloudPlanModelSchema = z.looseObject({
+  id: z.string(),
+  display_name: z.string().min(1),
+  capabilities: z.array(z.string()).optional(),
+  available_features: z.array(cherryCloudModelFeatureSchema)
+})
+
+/** An AMD model the account must authorize; `activation_endpoint` is the same-origin path that issues its entry link. */
+const cherryCloudAmdModelSchema = cherryCloudPlanModelSchema.extend({ activation_endpoint: z.string().optional() })
+
+export const cherryCloudAutoProfileSchema = z.enum(['chat', 'agent', 'translate', 'quick'])
+
+export type CherryCloudAutoProfile = z.infer<typeof cherryCloudAutoProfileSchema>
+
+const cherryCloudAutoCandidateSchema = z.strictObject({
+  /** The Cloud model ID, without the provider prefix. */
+  modelId: z.string().min(1),
+  displayName: z.string().min(1),
+  endpointType: z.string(),
+  health: z.enum(['healthy', 'degraded']),
+  isFree: z.boolean(),
+  capabilities: z.array(z.string()),
+  contextWindow: z.number().int().positive(),
+  maxOutputTokens: z.number().int().positive(),
+  minContextTokens: z.number().int().nonnegative().nullable(),
+  maxContextTokens: z.number().int().nonnegative().nullable(),
+  requiredCapabilities: z.array(z.string()),
+  whenReasoning: z.enum(['required', 'preferred', 'avoid']).nullable()
+})
+
+export type CherryCloudAutoCandidate = z.infer<typeof cherryCloudAutoCandidateSchema>
+
+/** The enabled Auto model policy the Cloud API publishes for the current identity. */
+export const cherryCloudAutoPolicySchema = z.strictObject({
+  /** `scope/plan_id/revision`; stickiness compares it, while `policyHash` also changes with health. */
+  version: z.string(),
+  policyHash: z.string(),
+  autoModel: z.strictObject({
+    displayName: z.string().min(1),
+    description: z.string().nullable(),
+    isDefault: z.boolean(),
+    isFree: z.boolean(),
+    capabilities: z.array(z.string()),
+    contextWindow: z.number().int().positive(),
+    maxOutputTokens: z.number().int().positive(),
+    availableFeatures: z.array(cherryCloudModelFeatureSchema)
+  }),
+  defaultProfile: cherryCloudAutoProfileSchema,
+  stickiness: z.strictObject({
+    mode: z.enum(['upgrade_only', 'conversation', 'none']),
+    resetOnRevisionChange: z.boolean()
+  }),
+  fallback: z.strictObject({
+    maxAttempts: z.number().int().positive(),
+    retryOnErrors: z.array(z.string())
+  }),
+  profiles: z.partialRecord(
+    cherryCloudAutoProfileSchema,
+    z.strictObject({
+      candidates: z.array(cherryCloudAutoCandidateSchema),
+      fallbackModelIds: z.array(z.string().min(1))
+    })
+  )
+})
+
+export type CherryCloudAutoPolicy = z.infer<typeof cherryCloudAutoPolicySchema>
+
 const cherryCloudModelSyncResultSchema = z.strictObject({
   entitledModelIds: z.array(UniqueModelIdSchema),
   freeModelIds: z.array(UniqueModelIdSchema),
+  /** The catalog's administrator-selected default when this account can use it; otherwise null. */
+  defaultModelId: UniqueModelIdSchema.nullable(),
   /**
    * `agent` lists models for Work; `general` lists models for every other module. The server always
    * grants chat and translate together, so the client has no chat-only or translate-only state.
@@ -30,7 +99,17 @@ const cherryCloudModelSyncResultSchema = z.strictObject({
     agent: z.array(UniqueModelIdSchema),
     general: z.array(UniqueModelIdSchema)
   }),
-  quotaExhaustedModelIds: z.array(UniqueModelIdSchema)
+  quotaExhaustedModelIds: z.array(UniqueModelIdSchema),
+  /** AMD models the account can use only after authorizing AMD; they stay out of the model table until then. */
+  amdActivationRequiredModels: z.array(cherryCloudAmdModelSchema),
+  /** Standalone models that need only a Cherry AI sign-in; empty once signed in. */
+  signInRequiredModels: z.array(cherryCloudPlanModelSchema),
+  /** Every model the server lists, usable or not; null when the catalog could not be read. */
+  catalogModelIds: z.array(UniqueModelIdSchema).nullable(),
+  /** Entitled models the server opens to the API gateway; null when that catalog could not be read, which opens none. */
+  gatewayAvailableModelIds: z.array(UniqueModelIdSchema).nullable(),
+  /** The enabled Auto policy; null when Auto is off, unsupported or not published for this identity. */
+  autoPolicy: cherryCloudAutoPolicySchema.nullable()
 })
 
 export type CherryCloudModelSyncResult = z.infer<typeof cherryCloudModelSyncResultSchema>
@@ -40,13 +119,6 @@ const cherryCloudSubscriptionPriceSchema = z.looseObject({
   currency: z.string(),
   interval: z.string(),
   unit_amount: z.number().int().nonnegative()
-})
-
-const cherryCloudPlanModelSchema = z.looseObject({
-  id: z.string(),
-  display_name: z.string().min(1),
-  capabilities: z.array(z.string()).optional(),
-  available_features: z.array(cherryCloudModelFeatureSchema)
 })
 
 const cherryCloudPlanSummarySchema = z.looseObject({
@@ -76,6 +148,18 @@ export const cherryCloudPublicPlanCatalogSchema = z.looseObject({
     })
   )
 })
+
+/** `GET /api/v1/amd/desktop/status`: what the signed-in account must do next to use AMD models. */
+export const cherryCloudAmdStatusSchema = z.looseObject({
+  status: z.string(),
+  /** `register`, `login` (link or re-verify), `continue`, `wait`, `contact_support` or `none`. */
+  action: z.string(),
+  activated: z.boolean(),
+  registration_enabled: z.boolean().optional(),
+  reference: z.string().optional()
+})
+
+export type CherryCloudAmdStatus = z.infer<typeof cherryCloudAmdStatusSchema>
 
 const cherryCloudQuotaWindowSchema = z.looseObject({
   /** `subscription_month` follows the billing period and resets at `period_end`. */
@@ -119,70 +203,6 @@ export type CherryCloudAccountPlans = z.infer<typeof cherryCloudAccountPlansSche
 export type CherryCloudPlanModel = z.infer<typeof cherryCloudPlanModelSchema>
 export type CherryCloudPublicPlanCatalog = z.infer<typeof cherryCloudPublicPlanCatalogSchema>
 
-const subscriptionEntrySourceSchema = z.enum([
-  'selector_locked_row',
-  'selector_header',
-  'account_panel',
-  'settings',
-  'quota_notice',
-  'avatar_dot'
-])
-const quotaModelTypeSchema = z.enum(['free', 'paid'])
-// One id per Subscribe click, also handed to the account portal so web and server events of the same purchase can be joined.
-const subscriptionFlowIdSchema = z.uuid()
-
-/**
- * Allow-listed subscription usage insights; none carries a price. Names shared with the China subscription web page
- * and server (`subscription_entry_clicked`, `subscription_entitlement_refresh_result`) follow their contract.
- */
-export const cherryCloudAnalyticsEventSchema = z.discriminatedUnion('event', [
-  z.strictObject({ event: z.literal('subscription_entry_view'), source: subscriptionEntrySourceSchema }),
-  z.strictObject({
-    event: z.literal('subscription_entry_clicked'),
-    source: subscriptionEntrySourceSchema,
-    flowId: subscriptionFlowIdSchema,
-    signedIn: z.boolean(),
-    modelId: z.string().max(200).optional()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_sign_in_result'),
-    flowId: subscriptionFlowIdSchema,
-    // `not_completed`: the browser sign-in ended without a session (closed, cancelled, expired, or rejected).
-    result: z.enum(['success', 'failed', 'not_completed']),
-    reason: z.enum(['upgrade_required', 'service_unavailable', 'other']).optional()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_portal_open'),
-    source: subscriptionEntrySourceSchema,
-    flowId: subscriptionFlowIdSchema,
-    result: z.enum(['success', 'failed'])
-  }),
-  z.strictObject({
-    event: z.literal('subscription_entitlement_refresh_result'),
-    result: z.literal('succeeded'),
-    planId: z.uuid(),
-    detectedBy: z.enum(['focus_refresh', 'notification']),
-    sinceClick: z.enum(['under_5m', 'under_30m', 'under_24h', 'over_24h', 'none']),
-    flowId: subscriptionFlowIdSchema.optional()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_quota_exhausted_view'),
-    modelType: quotaModelTypeSchema,
-    subscribed: z.boolean()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_quota_action'),
-    action: z.enum(['subscribe', 'view_usage', 'switch_model']),
-    modelType: quotaModelTypeSchema
-  }),
-  z.strictObject({ event: z.literal('subscription_usage_view'), subscribed: z.boolean() }),
-  z.strictObject({ event: z.literal('subscription_manage_click') }),
-  z.strictObject({ event: z.literal('subscription_faq_click'), subscribed: z.boolean() })
-])
-
-export type CherryCloudAnalyticsEvent = z.infer<typeof cherryCloudAnalyticsEventSchema>
-export type SubscriptionEntrySource = z.infer<typeof subscriptionEntrySourceSchema>
-
 const cherryCloudLoginResultSchema = z.strictObject({
   outcome: z.enum(['signed-in', 'cancelled', 'expired', 'rejected', 'stopped']),
   status: cherryCloudStatusSchema
@@ -204,7 +224,13 @@ function endpointFactSchema<TSchema extends z.ZodType>(value: TSchema) {
 
 export type CherryCloudEndpointFact<T> = z.infer<ReturnType<typeof endpointFactSchema<z.ZodType<T>>>>
 
-export const cherryCloudRefreshReasonSchema = z.enum(['initial', 'focus_refresh', 'notification', 'models'])
+export const cherryCloudRefreshReasonSchema = z.enum([
+  'initial',
+  'focus_refresh',
+  'notification',
+  'models',
+  'quota_refusal'
+])
 export type CherryCloudRefreshReason = z.infer<typeof cherryCloudRefreshReasonSchema>
 
 export const cherryCloudAccountReceiptSchema = z.strictObject({
@@ -215,7 +241,12 @@ export const cherryCloudAccountReceiptSchema = z.strictObject({
     z.strictObject({ freshness: z.enum(['unknown', 'stale']), error: z.string().nullable() })
   ]),
   models: endpointFactSchema(cherryCloudModelSyncResultSchema),
-  plans: endpointFactSchema(cherryCloudAccountPlansSchema)
+  plans: endpointFactSchema(cherryCloudAccountPlansSchema),
+  /**
+   * Whether `models.value.autoPolicy` comes from a policy read that started after the latest plans read
+   * answered, so a plan change shown in `plans` is reflected in it. False while that read is pending or failed.
+   */
+  autoPolicyFollowsPlans: z.boolean()
 })
 export type CherryCloudAccountReceipt = z.infer<typeof cherryCloudAccountReceiptSchema>
 
@@ -230,12 +261,9 @@ export const cherryCloudRequestSchemas = {
   'cherry_cloud.status.get': defineRoute({ input: z.void(), output: cherryCloudStatusSchema }),
   'cherry_cloud.account_origin.get': defineRoute({ input: z.void(), output: z.url() }),
   'cherry_cloud.login.start': defineRoute({ input: z.void(), output: cherryCloudLoginResultSchema }),
-  'cherry_cloud.subscription.start': defineRoute({
-    input: z.strictObject({
-      source: subscriptionEntrySourceSchema,
-      flowId: subscriptionFlowIdSchema,
-      modelId: z.string().max(200).optional()
-    }),
+  'cherry_cloud.subscription.start': defineRoute({ input: z.void(), output: z.void() }),
+  'cherry_cloud.amd_entry.open': defineRoute({
+    input: z.strictObject({ modelId: z.string().min(1).max(200) }),
     output: z.void()
   }),
   'cherry_cloud.login.cancel': defineRoute({ input: z.void(), output: cherryCloudStatusSchema }),
@@ -250,17 +278,16 @@ export const cherryCloudRequestSchemas = {
     output: cherryCloudAccountRefreshResultSchema
   }),
   'cherry_cloud.account_portal.open': defineRoute({
-    input: z.strictObject({
-      scopeId: z.string(),
-      entrySource: z.union([subscriptionEntrySourceSchema, z.literal('manage')]).optional(),
-      flowId: subscriptionFlowIdSchema.optional()
-    }),
+    input: z.strictObject({ scopeId: z.string() }),
     output: z.strictObject({ outcome: z.enum(['opened', 'superseded']) })
   }),
   'cherry_cloud.public_plans.get': defineRoute({ input: z.void(), output: cherryCloudPublicPlanCatalogSchema }),
-  'cherry_cloud.analytics.track': defineRoute({
-    input: z.strictObject({ payload: cherryCloudAnalyticsEventSchema, scopeId: z.string().nullable().optional() }),
-    output: z.void()
+  'cherry_cloud.amd_status.get': defineRoute({ input: z.void(), output: cherryCloudAmdStatusSchema.nullable() }),
+  'cherry_cloud.notifications.active.get': defineRoute({ input: z.void(), output: z.boolean() }),
+  /** Moves defaults still on Cherry-provided models to the catalog default; resolves whether any changed. */
+  'cherry_cloud.default_model.adopt': defineRoute({
+    input: z.strictObject({ modelId: UniqueModelIdSchema }),
+    output: z.boolean()
   })
 }
 

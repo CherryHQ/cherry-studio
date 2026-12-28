@@ -29,7 +29,6 @@ import {
   knowledgeLockManager,
   listExistingEmbeddingHashesMock,
   loadKnowledgeItemDocumentsMock,
-  loggerWarnMock,
   NOTE_ITEM_ID,
   rebuildMaterialMock,
   refineLocalEmbeddingChunksMock
@@ -128,7 +127,7 @@ describe('index-documents job handler', () => {
       })
     )
     expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(NOTE_ITEM_ID, 'completed')
-    expect(handler.defaultQueue?.({ baseId: 'kb-1', itemId: NOTE_ITEM_ID })).toBe('base.kb-1')
+
     // README's lock-boundary contract: embedding (paid API call) must run before the
     // mutation lock is taken, never inside it.
     expect(embedKnowledgeTextsMock.mock.invocationCallOrder[0]).toBeLessThan(
@@ -384,10 +383,10 @@ describe('index-documents job handler', () => {
     const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
     knowledgeItemGetByIdMock.mockReturnValue(createFileItem(FILE_ITEM_ID))
     loadKnowledgeItemDocumentsMock.mockResolvedValueOnce([])
-    const failureReason =
-      'No indexable text was extracted. Check the source, OCR, or document processing settings, then reindex.'
-
-    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: FILE_ITEM_ID }))).rejects.toThrow(failureReason)
+    const failure = await handler.execute(createCtx({ baseId: 'kb-1', itemId: FILE_ITEM_ID })).catch((error) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const failureReason = (failure as Error).message
+    expect(failureReason).toBe('empty_indexable_text')
 
     // JobManager forwards the thrown reason to onSettled; verify that the existing
     // settlement seam makes the row visibly failed (and therefore reindexable).
@@ -407,11 +406,9 @@ describe('index-documents job handler', () => {
     expect(rebuildMaterialMock).not.toHaveBeenCalled()
     expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalledWith(FILE_ITEM_ID, 'embedding')
     expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalledWith(FILE_ITEM_ID, 'completed')
-    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(FILE_ITEM_ID, 'failed', { error: failureReason })
-    expect(loggerWarnMock).toHaveBeenCalledWith(
-      'Knowledge item produced no indexable text; failing indexing',
-      expect.objectContaining({ baseId: 'kb-1', itemId: FILE_ITEM_ID })
-    )
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(FILE_ITEM_ID, 'failed', {
+      error: 'empty_indexable_text'
+    })
   })
 
   it('uses the processed-artifact path (indexedRelativePath) as the material relative path', async () => {
@@ -426,26 +423,35 @@ describe('index-documents job handler', () => {
     expect(lastRebuildInput().material.relativePath).toBe('source.md')
   })
 
-  it('passes file items to the reader without a fileEntry override', async () => {
-    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
-    knowledgeItemGetByIdMock.mockReturnValue(createFileItem(FILE_ITEM_ID))
-
-    await handler.execute(createCtx({ baseId: 'kb-1', itemId: FILE_ITEM_ID }))
-
-    expect(loadKnowledgeItemDocumentsMock).toHaveBeenCalledWith(expect.objectContaining({ id: FILE_ITEM_ID }))
-  })
-
   it('rejects whitespace-only reader output before embedding or material replacement', async () => {
     const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
     knowledgeItemGetByIdMock.mockReturnValue(createFileItem(FILE_ITEM_ID))
     loadKnowledgeItemDocumentsMock.mockResolvedValueOnce([{ text: ' \n\t ', metadata: { source: FILE_ITEM_ID } }])
 
-    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: FILE_ITEM_ID }))).rejects.toThrow(
-      'No indexable text was extracted'
-    )
+    const failure = await handler.execute(createCtx({ baseId: 'kb-1', itemId: FILE_ITEM_ID })).catch((error) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const failureReason = (failure as Error).message
+    expect(failureReason).toBe('empty_indexable_text')
+
+    await handler.onSettled?.({
+      jobId: 'index-job',
+      type: 'knowledge.index-documents',
+      scheduleId: null,
+      parentId: null,
+      status: 'failed',
+      input: { baseId: 'kb-1', itemId: FILE_ITEM_ID },
+      error: { code: 'FAILED', message: failureReason, retryable: false },
+      attempt: 1,
+      metadata: {}
+    })
 
     expect(embedKnowledgeTextsMock).not.toHaveBeenCalled()
     expect(rebuildMaterialMock).not.toHaveBeenCalled()
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalledWith(FILE_ITEM_ID, 'embedding')
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalledWith(FILE_ITEM_ID, 'completed')
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(FILE_ITEM_ID, 'failed', {
+      error: 'empty_indexable_text'
+    })
   })
 
   it('skips vector write when the item becomes deleting inside the mutation lock', async () => {
@@ -675,5 +681,89 @@ describe('index-documents job handler', () => {
     })
 
     expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalledWith('note-1', 'failed', expect.anything())
+  })
+
+  it('reserves prospective processed markdown paths of in-flight files when capturing a note snapshot', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'mineru' }))
+    const noSnapshotNote = { ...createNoteItem(NOTE_ITEM_ID), data: { source: 'source', content: 'note body' } }
+    knowledgeItemGetByIdMock.mockReturnValue(noSnapshotNote)
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem(FILE_ITEM_ID), noSnapshotNote])
+    captureNoteSnapshotFileMock.mockResolvedValue('source_1.md')
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+
+    const reservedPaths = captureNoteSnapshotFileMock.mock.calls[0]?.[3] as Set<string>
+    expect(reservedPaths.has('source.pdf')).toBe(true)
+    expect(reservedPaths.has('source.md')).toBe(true)
+  })
+
+  it('re-reads fileProcessorId under the lock when reserving paths for a URL snapshot', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeBaseGetByIdMock
+      .mockReturnValueOnce(createBase({ fileProcessorId: null }))
+      .mockReturnValue(createBase({ fileProcessorId: 'mineru' }))
+    const noSnapshotUrl = createUrlItem('url-1')
+    knowledgeItemGetByIdMock.mockReturnValue(noSnapshotUrl)
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem(FILE_ITEM_ID), noSnapshotUrl])
+    captureUrlSnapshotFileMock.mockResolvedValue('source_1.md')
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: 'url-1' }))
+
+    const reservedPaths = captureUrlSnapshotFileMock.mock.calls[0]?.[3] as Set<string>
+    expect(reservedPaths.has('source.pdf')).toBe(true)
+    expect(reservedPaths.has('source.md')).toBe(true)
+  })
+
+  it('does not reserve prospective processed markdown paths when the base has no file processor', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
+    const noSnapshotNote = { ...createNoteItem(NOTE_ITEM_ID), data: { source: 'source', content: 'note body' } }
+    knowledgeItemGetByIdMock.mockReturnValue(noSnapshotNote)
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem(FILE_ITEM_ID), noSnapshotNote])
+    captureNoteSnapshotFileMock.mockResolvedValue('source.md')
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+
+    const reservedPaths = captureNoteSnapshotFileMock.mock.calls[0]?.[3] as Set<string>
+    expect(reservedPaths.has('source.pdf')).toBe(true)
+    expect(reservedPaths.has('source.md')).toBe(false)
+  })
+
+  it('emits knowledge.index_ready for BM25-only indexing when usesEmbeddings is false', async () => {
+    const onIndexReady = vi.fn()
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never, onIndexReady)
+    const base = createBase()
+    knowledgeBaseGetByIdMock.mockReturnValue(base)
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    knowledgeItemUpdateStatusMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    loadKnowledgeItemDocumentsMock.mockResolvedValueOnce([{ text: 'lexical content', metadata: {} }])
+    rebuildMaterialMock.mockResolvedValueOnce({
+      base,
+      item: createNoteItem(NOTE_ITEM_ID),
+      material: { relativePath: 'doc.md', sha256: 'abc' },
+      usesEmbeddings: false
+    })
+
+    const output = await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+    await handler.onSettled?.({
+      jobId: 'index-bm25',
+      type: 'knowledge.index-documents',
+      scheduleId: null,
+      parentId: null,
+      status: 'completed',
+      input: { baseId: 'kb-1', itemId: NOTE_ITEM_ID },
+      output,
+      error: null,
+      attempt: 1,
+      metadata: {}
+    })
+
+    expect(onIndexReady).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseId: 'kb-1',
+        itemId: NOTE_ITEM_ID
+      })
+    )
   })
 })

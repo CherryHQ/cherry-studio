@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import * as React from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -10,6 +10,7 @@ import {
   type ImagePreviewItem,
   type ImagePreviewTransform,
   ImagePreviewTrigger,
+  ImagePreviewViewport,
   useImagePreviewTransform
 } from '../index'
 
@@ -29,6 +30,17 @@ const LABELS = {
   rotateRight: 'Rotate right',
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out'
+}
+
+// jsdom has no PointerEvent, so fired pointer events would carry neither pointerId nor pointerType.
+class TestPointerEvent extends MouseEvent {
+  readonly pointerId: number
+  readonly pointerType: string
+  constructor(type: string, init: MouseEventInit & { pointerId?: number; pointerType?: string } = {}) {
+    super(type, init)
+    this.pointerId = init.pointerId ?? 1
+    this.pointerType = init.pointerType ?? 'mouse'
+  }
 }
 
 beforeAll(() => {
@@ -151,6 +163,34 @@ describe('useImagePreviewTransform', () => {
   })
 })
 
+describe('ImagePreviewViewport', () => {
+  it('owns Ctrl-wheel image zoom while plain wheel still bubbles to the window', () => {
+    function Preview() {
+      const controls = useImagePreviewTransform()
+      return (
+        <>
+          <ImagePreviewViewport item={ITEMS[0]} transformControls={controls} />
+          <output aria-label="Image zoom">{controls.transform.zoom}</output>
+        </>
+      )
+    }
+    const windowWheel = vi.fn()
+    window.addEventListener('wheel', windowWheel, { capture: false })
+    try {
+      render(<Preview />)
+      const viewport = screen.getByTestId('image-preview-viewport')
+      fireEvent.wheel(viewport, { ctrlKey: true, deltaY: -100 })
+      expect(Number(screen.getByLabelText('Image zoom').textContent)).toBeGreaterThan(1)
+      expect(windowWheel).not.toHaveBeenCalled()
+
+      fireEvent.wheel(viewport, { deltaY: -100 })
+      expect(windowWheel).toHaveBeenCalledOnce()
+    } finally {
+      window.removeEventListener('wheel', windowWheel, { capture: false })
+    }
+  })
+})
+
 describe('ImagePreviewDialog', () => {
   it('renders the active item and switches between images', () => {
     function Demo() {
@@ -178,36 +218,20 @@ describe('ImagePreviewDialog', () => {
     expect(screen.getByAltText('One')).toHaveAttribute('src', ITEMS[0].src)
   })
 
-  it('renders all view transform controls', () => {
+  it('fades the full-screen preview and overlay without moving the image', () => {
     render(<ImagePreviewDialog open items={ITEMS} labels={LABELS} onOpenChange={vi.fn()} />)
 
-    expect(
-      screen
-        .getAllByRole('button')
-        .map((button) => button.getAttribute('aria-label'))
-        .filter((label) => label !== LABELS.previous && label !== LABELS.next && label !== LABELS.close)
-    ).toEqual([
-      LABELS.zoomOut,
-      LABELS.zoomIn,
-      LABELS.rotateLeft,
-      LABELS.rotateRight,
-      LABELS.flipHorizontal,
-      LABELS.flipVertical,
-      LABELS.reset
-    ])
-  })
-
-  it('uses a plain close icon and disables preview motion', () => {
-    render(<ImagePreviewDialog open items={ITEMS} labels={LABELS} onOpenChange={vi.fn()} />)
-
-    const closeButton = screen.getByRole('button', { name: LABELS.close })
-    expect(closeButton).toHaveClass('rounded-none', 'bg-transparent', 'shadow-none', 'transition-none')
-    expect(closeButton).not.toHaveClass('rounded-full')
-    expect(screen.getByTestId('image-preview-dialog')).toHaveClass('data-[state=open]:animate-none')
-    expect(document.querySelector('[data-slot="dialog-overlay"]')).toHaveClass(
-      'data-[state=closed]:animate-none',
-      'data-[state=open]:animate-none'
+    // Full-screen previews share the Dialog fade contract without directional translation.
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveClass('data-[state=open]:fade-in-0', 'data-[state=closed]:fade-out-0')
+    expect(dialog).not.toHaveClass('data-[state=open]:animate-none', 'data-[state=closed]:animate-none')
+    expect(dialog).not.toHaveClass(
+      'data-[state=open]:slide-in-from-bottom-4',
+      'data-[state=closed]:slide-out-to-bottom-4'
     )
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]')
+    expect(overlay).toHaveClass('data-[state=open]:fade-in-0', 'data-[state=closed]:fade-out-0')
+    expect(overlay).not.toHaveClass('data-[state=open]:animate-none', 'data-[state=closed]:animate-none')
     expect(screen.getByAltText('One')).not.toHaveClass('transition-transform')
   })
 
@@ -243,6 +267,103 @@ describe('ImagePreviewDialog', () => {
     })
 
     getBoundingClientRect.mockRestore()
+  })
+
+  it.each([
+    ['diagram.SVG?version=1#chart', 732, 600],
+    ['data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E', 732, 600],
+    ['thumbnail.png?source=diagram.svg', 183, 150]
+  ] as const)('fits a small vector preview without enlarging raster thumbnails (%s)', (src, width, height) => {
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600))
+    try {
+      render(<ImagePreviewDialog open items={[{ id: 'chart', src, alt: 'Chart' }]} onOpenChange={vi.fn()} />)
+      const image = screen.getByAltText('Chart')
+      Object.defineProperties(image, { naturalWidth: { value: 183 }, naturalHeight: { value: 150 } })
+      fireEvent.load(image)
+
+      const scale = Number(image.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+      expect(parseFloat(image.style.width) * scale).toBeCloseTo(width, 0)
+      expect(parseFloat(image.style.height) * scale).toBeCloseTo(height, 0)
+    } finally {
+      bounds.mockRestore()
+    }
+  })
+
+  describe('blob preview sizing', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    function loadPreview(mediaType?: string, width = 160, height = 100, src = 'blob:opaque') {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600))
+      render(<ImagePreviewDialog open items={[{ id: 'chart', src, mediaType, alt: 'Chart' }]} onOpenChange={vi.fn()} />)
+      const image = screen.getByAltText('Chart')
+      Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } })
+      fireEvent.load(image)
+      return image
+    }
+
+    function expectSize(image: HTMLElement, width: number, height: number) {
+      expect(image).toBeVisible()
+      const scale = Number(image.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+      expect(parseFloat(image.style.width) * scale).toBeCloseTo(width)
+      expect(parseFloat(image.style.height) * scale).toBeCloseTo(height)
+    }
+
+    it.each([
+      ['image/svg+xml', 'blob:opaque', 800, 500],
+      [' IMAGE/SVG+XML; charset=utf-8 ', 'blob:opaque', 800, 500],
+      ['image/png', 'blob:opaque', 160, 100],
+      ['image/png', 'diagram.svg', 160, 100],
+      [undefined, 'diagram.svg', 800, 500],
+      [undefined, 'data:image/svg+xml,%3Csvg%2F%3E', 800, 500]
+    ] as const)('fits %s from %s without probing', (type, src, width, height) => {
+      const fetch = vi.fn()
+      vi.stubGlobal('fetch', fetch)
+      expectSize(loadPreview(type, 160, 100, src), width, height)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['header', () => new Response(null, { headers: { 'Content-Type': 'image/svg+xml;charset=utf-8' } }), 800, 500],
+      ['body', () => ({ blob: async () => new Blob([], { type: 'image/svg+xml' }) }), 800, 500],
+      ['raster', () => new Response(null, { headers: { 'Content-Type': 'image/png' } }), 160, 100],
+      ['revoked', () => Promise.reject(new Error('revoked')), 160, 100]
+    ] as const)(
+      'waits for blob MIME resolution before showing the image (%s)',
+      async (source, response, width, height) => {
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async () => response())
+        )
+        const image = loadPreview(source === 'body' ? 'application/octet-stream' : undefined)
+        expect(image).not.toBeVisible()
+        await waitFor(() => expectSize(image, width, height))
+      }
+    )
+
+    it('retains the natural layout of oversized SVG blobs', () => {
+      const image = loadPreview('image/svg+xml', 5000, 3000)
+      expect(image).toHaveStyle({ width: '5000px', height: '3000px' })
+      expectSize(image, 800, 480)
+    })
+
+    it('clamps dragging to all four fitted SVG blob corners at double zoom', () => {
+      vi.stubGlobal('PointerEvent', TestPointerEvent)
+      const image = loadPreview('image/svg+xml')
+      expect(image).toHaveStyle({ width: '4096px', height: '2560px' })
+      fireEvent.doubleClick(image, { clientX: 400, clientY: 300 })
+      expectSize(image, 1600, 1000)
+      for (const x of [-1, 1]) {
+        for (const y of [-1, 1]) {
+          fireEvent.pointerDown(image, { pointerId: 1, button: 0, clientX: 400, clientY: 300 })
+          fireEvent.pointerMove(image, { pointerId: 1, clientX: x * 2000, clientY: y * 2000 })
+          fireEvent.pointerUp(image, { pointerId: 1 })
+          expect(image.style.transform).toContain(`translate3d(${400 * x}px, ${200 * y}px, 0)`)
+        }
+      }
+    })
   })
 
   it('runs injected toolbar actions with the active item', async () => {
@@ -295,16 +416,6 @@ describe('ImagePreviewDialog', () => {
   })
 
   it('pinch-zooms with two touch points instead of panning', () => {
-    // jsdom has no PointerEvent, so fired pointer events would carry neither pointerId nor pointerType.
-    class TestPointerEvent extends MouseEvent {
-      readonly pointerId: number
-      readonly pointerType: string
-      constructor(type: string, init: MouseEventInit & { pointerId?: number; pointerType?: string } = {}) {
-        super(type, init)
-        this.pointerId = init.pointerId ?? 1
-        this.pointerType = init.pointerType ?? 'mouse'
-      }
-    }
     vi.stubGlobal('PointerEvent', TestPointerEvent)
     render(<ImagePreviewDialog open items={ITEMS} labels={LABELS} onOpenChange={vi.fn()} />)
 

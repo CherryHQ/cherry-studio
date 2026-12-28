@@ -7,8 +7,6 @@ import { ConfirmDialog } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
 import {
   buildTopicMessageFlowGraph,
   layoutTopicMessageFlowGraph,
@@ -16,7 +14,7 @@ import {
   TopicMessageFlowCanvas,
   type TopicMessageFlowLiveState
 } from '@renderer/components/chat/flow'
-import { CommandContextMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import { toast } from '@renderer/services/toast'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
@@ -73,14 +71,81 @@ const TopicBranchPanel: FC<Props> = ({
   }, [open, topicId])
   const messagesCachePath = `/topics/${topicId}/messages` as const
   const treeCachePath = `/topics/${topicId}/tree` as const
-  const { data, error, isLoading, refetch } = useQuery('/topics/:topicId/tree', {
+  const { data, error, isLoading, isRefreshing, refetch } = useQuery('/topics/:topicId/tree', {
     enabled: open,
     params: { topicId }
   })
+  const refreshCycleRef = useRef<{
+    id: number
+    topicId: string
+    focusKey: Props['focusKey']
+    cached: boolean
+  } | null>(null)
+  const [cycleRefresh, setCycleRefresh] = useState<{
+    cycle: NonNullable<typeof refreshCycleRef.current>
+    settled: boolean
+    sawRevalidating: boolean
+    failed?: boolean
+    ready: boolean
+  } | null>(null)
+
+  const refreshTree = useCallback(async () => {
+    const cycle = refreshCycleRef.current
+    if (!cycle) return
+    let failed = false
+    try {
+      await refetch()
+    } catch {
+      failed = true
+    } finally {
+      if (refreshCycleRef.current === cycle) {
+        setCycleRefresh((previous) => {
+          if (!previous || previous.cycle !== cycle || previous.ready) return previous
+          return { ...previous, settled: true, failed }
+        })
+      }
+    }
+  }, [refetch])
+
+  useEffect(() => {
+    if (!open) return
+    if (refreshCycleRef.current?.topicId === topicId && refreshCycleRef.current.focusKey === focusKey) return
+    const cycle = { id: (refreshCycleRef.current?.id ?? 0) + 1, topicId, focusKey, cached: data !== undefined }
+    refreshCycleRef.current = cycle
+    setCycleRefresh({ cycle, settled: false, sawRevalidating: isRefreshing, ready: false })
+    if (data !== undefined) void refreshTree()
+  }, [open, topicId, focusKey, data, isRefreshing, refreshTree])
+
+  useEffect(() => {
+    if (!cycleRefresh || cycleRefresh.ready || cycleRefresh.cycle !== refreshCycleRef.current) return
+    if (isRefreshing) {
+      if (!cycleRefresh.sawRevalidating) setCycleRefresh({ ...cycleRefresh, sawRevalidating: true })
+      return
+    }
+    const hasResult = data !== undefined || !!error
+    const unobservedRevalidation =
+      !cycleRefresh.sawRevalidating && (cycleRefresh.settled || (!cycleRefresh.cycle.cached && !isLoading && hasResult))
+    if (
+      (cycleRefresh.sawRevalidating && hasResult) ||
+      (!cycleRefresh.sawRevalidating && (cycleRefresh.failed || error)) ||
+      unobservedRevalidation
+    ) {
+      setCycleRefresh({ ...cycleRefresh, ready: true })
+    }
+  }, [cycleRefresh, data, error, isLoading, isRefreshing])
+
+  const focusReady =
+    open &&
+    !isRefreshing &&
+    cycleRefresh?.cycle.topicId === topicId &&
+    cycleRefresh.cycle.focusKey === focusKey &&
+    cycleRefresh.cycle === refreshCycleRef.current &&
+    cycleRefresh.ready
+
   useDataChange(
     '/topics/:topicId/tree',
     () => {
-      if (open) void refetch()
+      if (open) void refreshTree()
     },
     { routeParams: { topicId } }
   )
@@ -209,61 +274,43 @@ const TopicBranchPanel: FC<Props> = ({
       const canShowStartBranch = selectedNode?.data.role === 'assistant'
       const deletionPlan = planBranchDeletion(data ?? emptyTree, messageId)
 
-      const actions: ResolvedAction[] = [
-        {
-          id: 'topic-flow.start-branch',
-          commandId: 'message.newBranch',
-          label: t('chat.message.new.branch.label'),
-          icon: <GitBranch size={14} />,
-          group: 'branch',
-          danger: false,
-          availability: {
-            visible: canShowStartBranch,
-            enabled: canShowStartBranch
+      const items: MenuAction[] = []
+      if (canShowStartBranch)
+        items.push(
+          {
+            type: 'command',
+            id: 'topic-flow.start-branch',
+            label: t('chat.message.new.branch.label'),
+            icon: <GitBranch size={14} />,
+            run: () => void handleStartNodeBranch(messageId)
           },
-          children: []
-        },
-        {
-          id: 'topic-flow.copy-topic',
-          label: t('chat.message.flow.copy_topic.label'),
-          icon: <CopyPlus size={14} />,
-          group: 'copy',
-          danger: false,
-          availability: {
-            visible: true,
-            enabled: true
-          },
-          children: []
-        },
-        {
-          id: 'topic-flow.delete-branch',
-          label: t('chat.message.flow.delete_branch.label'),
-          icon: <DeleteIcon size={14} />,
-          group: 'delete',
-          danger: true,
-          availability: {
-            visible: !deletionPlan.reason || deletionPlan.reason === 'pending',
-            enabled: !deletionPlan.reason,
-            reason: deletionPlan.reason === 'pending' ? t('message.delete.generating_unavailable') : undefined
-          },
-          children: []
-        }
-      ]
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        if (!action.availability.enabled) return
-        if (action.id === 'topic-flow.start-branch') {
-          void handleStartNodeBranch(messageId)
-          return
-        }
-        if (action.id === 'topic-flow.copy-topic') {
-          void handleCopyBranchToNewTopic(messageId)
-          return
-        }
-        if (action.id === 'topic-flow.delete-branch') {
-          setDeletionTarget({ topicId, messageId, awaitingInputOnly: deletionPlan.awaitingInputOnly })
-        }
+          { type: 'separator' }
+        )
+      items.push({
+        type: 'command',
+        id: 'topic-flow.copy-topic',
+        label: t('chat.message.flow.copy_topic.label'),
+        icon: <CopyPlus size={14} />,
+        run: () => void handleCopyBranchToNewTopic(messageId)
       })
+      if (!deletionPlan.reason || deletionPlan.reason === 'pending')
+        items.push(
+          { type: 'separator' },
+          {
+            type: 'command',
+            id: 'topic-flow.delete-branch',
+            label: t('chat.message.flow.delete_branch.label'),
+            icon: <DeleteIcon size={14} />,
+            destructive: true,
+            enabled: !deletionPlan.reason,
+            description: deletionPlan.reason === 'pending' ? t('message.delete.generating_unavailable') : undefined,
+            run: () => {
+              if (!deletionPlan.reason)
+                setDeletionTarget({ topicId, messageId, awaitingInputOnly: deletionPlan.awaitingInputOnly })
+            }
+          }
+        )
+      return items
     },
     [data, graph.nodes, handleCopyBranchToNewTopic, handleStartNodeBranch, t, topicId]
   )
@@ -274,7 +321,7 @@ const TopicBranchPanel: FC<Props> = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
-      <div className="flex min-h-10 shrink-0 items-center gap-2 border-border-subtle border-b px-3 text-xs">
+      <div className="flex min-h-10 shrink-0 items-center gap-2 border-border border-b-[0.5px] px-3 text-xs">
         {topicName && (
           <>
             <span className="min-w-0 max-w-55 truncate text-foreground-tertiary">{topicName}</span>
@@ -290,23 +337,26 @@ const TopicBranchPanel: FC<Props> = ({
         </span>
       </div>
       <div className="min-h-0 flex-1">
-        {error ? (
+        {error && !data ? (
           <div className="flex h-full min-h-80 items-center justify-center text-destructive text-sm" role="alert">
             {t('common.error')}
           </div>
-        ) : isLoading ? (
+        ) : isLoading && !data ? (
           <div className="flex h-full min-h-80 items-center justify-center text-foreground-tertiary text-sm">
             {t('common.loading')}
           </div>
         ) : (
           <CommandContextMenu
-            location="webcontents.context"
-            getExtraItems={getNodeContextMenuItems}
+            location="topic.branch.context"
+            target={{ topicId }}
+            contentClassName="z-[90]"
+            resolveContributions={getNodeContextMenuItems}
             onOpenChange={handleContextMenuOpenChange}>
             <div className="h-full min-h-0">
               <TopicMessageFlowCanvas
                 className="h-full min-h-0 rounded-none border-0"
-                focusKey={focusKey}
+                focusKey={cycleRefresh?.cycle.id}
+                focusReady={focusReady}
                 graph={graph}
                 layoutReady={layoutReady}
                 onNodeContextMenu={handleNodeContextMenu}

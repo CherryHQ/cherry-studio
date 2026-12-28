@@ -85,6 +85,7 @@ export function PromptTargetPopover({
         type="button"
         variant="outline"
         size="sm"
+        className="h-8"
         aria-label={t('settings.prompts.binding.manageTargets', { title: prompt.title })}
         onClick={() => void onRetry()}>
         {t('common.retry')}
@@ -105,7 +106,7 @@ export function PromptTargetPopover({
       emptyText={targets.length === 0 ? t('settings.prompts.binding.noTargets') : t('common.no_results')}
       popoverAlign="end"
       popoverClassName="w-80 max-w-[calc(100vw-2rem)]"
-      className="min-w-0 max-w-52"
+      className="h-8 min-w-0 max-w-52"
       renderValue={(_value, options) => {
         if (isLoadingBindings || isLoadingTargets) return <Skeleton className="h-4 w-14 rounded-full" />
 

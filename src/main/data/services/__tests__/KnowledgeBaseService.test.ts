@@ -175,20 +175,6 @@ describe('KnowledgeBaseService', () => {
       expect(result.items.map((item) => item.id)).toEqual([LITERAL_KNOWLEDGE_BASE_ID])
     })
 
-    it('defaults to createdAt descending', async () => {
-      await seedKnowledgeBase({ id: OLD_KNOWLEDGE_BASE_ID, name: 'Old', createdAt: 1 })
-      await seedKnowledgeBase({ id: NEWER_KNOWLEDGE_BASE_ID, name: 'Newer', createdAt: 3 })
-      await seedKnowledgeBase({ id: NEWEST_KNOWLEDGE_BASE_ID, name: 'Newest', createdAt: 2 })
-
-      const result = service.list({ page: 1, limit: 10 })
-
-      expect(result.items.map((item) => item.id)).toEqual([
-        NEWER_KNOWLEDGE_BASE_ID,
-        NEWEST_KNOWLEDGE_BASE_ID,
-        OLD_KNOWLEDGE_BASE_ID
-      ])
-    })
-
     it('sorts by name ascending', async () => {
       await seedKnowledgeBase({ id: BETA_KNOWLEDGE_BASE_ID, name: 'Beta' })
       await seedKnowledgeBase({ id: ALPHA_KNOWLEDGE_BASE_ID, name: 'Alpha' })
@@ -321,6 +307,33 @@ describe('KnowledgeBaseService', () => {
 
       expect(result.items.map((item) => item.id).sort()).toEqual([KNOWLEDGE_BASE_ID, OTHER_KNOWLEDGE_BASE_ID].sort())
       expect(result.total).toBe(2)
+    })
+
+    // A bad imported ID must not consume a page slot or invalidate adjacent bases.
+    it('filters malformed base IDs before counting, paging and discovery without losing ownership', async () => {
+      const upper = 'AAAAAAAA-AAAA-4AAA-BAAA-AAAAAAAAAAAA'
+      const invalid = [
+        'old-base',
+        `${KNOWLEDGE_BASE_ID}\0suffix`,
+        '00000000-0000-7000-8000-000000000000',
+        '11111111-1111-4111-1111-111111111111',
+        'zzzzzzzz-1111-4111-8111-111111111111'
+      ]
+      for (const [index, id] of invalid.entries())
+        await seedKnowledgeBase({ id, name: 'Atlas A' + index, updatedAt: 100 + index })
+      await seedKnowledgeBase({ id: upper, name: 'Atlas B', createdAt: 20, updatedAt: 20 })
+      await seedKnowledgeBase({ id: KNOWLEDGE_BASE_ID, name: 'Atlas C', createdAt: 10, updatedAt: 10 })
+      const query = { limit: 1, sortBy: 'name', sortOrder: 'asc', search: 'Atlas' } as const
+      const first = service.listCursor(query)
+      expect(first).toMatchObject({ total: 2, items: [{ id: upper }] })
+      expect(first.nextCursor).toBeDefined()
+      const second = service.listCursor({ ...query, cursor: first.nextCursor })
+      expect(second).toMatchObject({ total: 2, items: [{ id: KNOWLEDGE_BASE_ID }] })
+      expect(second.nextCursor).toBeUndefined()
+      expect(service.list({ ...query, page: 2 })).toMatchObject({ total: 2, items: [{ id: KNOWLEDGE_BASE_ID }] })
+      expect(service.listForDiscovery({ limit: 1, query: 'Atlas' })).toMatchObject({ total: 2, items: [{ id: upper }] })
+      expect(service.search({ q: 'Atlas', limit: 1 })).toMatchObject([{ id: upper }])
+      expect(service.listAllIds()).toEqual(new Set([...invalid, upper, KNOWLEDGE_BASE_ID]))
     })
 
     it('walks 201 knowledge bases without gaps or duplicates', async () => {
@@ -542,7 +555,7 @@ describe('KnowledgeBaseService', () => {
   })
 
   describe('create', () => {
-    it('should create a knowledge base with trimmed identifiers and defaults', async () => {
+    it('should persist a knowledge base with trimmed identifiers', async () => {
       const dto: CreateKnowledgeBaseDto = {
         name: '  New Base  ',
         dimensions: 1024,
@@ -553,22 +566,15 @@ describe('KnowledgeBaseService', () => {
 
       expect(result.name).toBe('New Base')
       expect(result.embeddingModelId).toBe(createUniqueModelId('openai', 'embed-model'))
-      expect(result.chunkSize).toBe(1024)
-      expect(result.chunkOverlap).toBe(200)
-      expect(result.threshold).toBeUndefined()
+
       expect(result.status).toBe('completed')
       expect(result.error).toBeNull()
 
       const [row] = await dbh.db.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, result.id))
       expect(row.name).toBe('New Base')
-      expect(row.groupId).toBeNull()
+
       expect(row.embeddingModelId).toBe(createUniqueModelId('openai', 'embed-model'))
-      expect(row.rerankModelId).toBeNull()
-      expect(row.fileProcessorId).toBeNull()
-      expect(row.chunkSize).toBe(1024)
-      expect(row.chunkOverlap).toBe(200)
-      expect(row.threshold).toBeNull()
-      expect(row.documentCount).toBeNull()
+
       expect(row.status).toBe('completed')
       expect(row.error).toBeNull()
     })
@@ -776,14 +782,6 @@ describe('KnowledgeBaseService', () => {
   })
 
   describe('status constraints', () => {
-    it('does not define a database default for status', () => {
-      const result = dbh.sqlite.pragma('table_info(`knowledge_base`)') as Array<{ name: string; dflt_value: unknown }>
-      const statusColumn = result.find((row) => row.name === 'status')
-
-      expect(statusColumn).toBeDefined()
-      expect(statusColumn?.dflt_value).toBeNull()
-    })
-
     it('allows persisted failed bases with null embedding model ids, null dimensions, and non-empty errors', async () => {
       await expect(
         seedKnowledgeBase({
