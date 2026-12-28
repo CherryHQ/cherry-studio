@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 
+import { parse as parseScript, tokTypes } from 'acorn'
 import { list } from 'tar'
 import * as z from 'zod'
 
-import { namespace, nativeEntries } from './contracts'
-import { parseOfficialManifest, type PluginTarget, readOfficialJson } from './manifest'
+import { maxWorkerBytes, namespace, nativeEntries, workerEntries } from './contracts'
+import { parseCommunityManifest, parseOfficialManifest, type PluginTarget, readOfficialJson } from './manifest'
 
 export const maxArchiveBytes = 32 * 1024 * 1024
 export const maxArchiveEntries = 4096
@@ -28,6 +29,8 @@ export function entryGuard() {
       (path.startsWith(namespace + '/') &&
         (nativeEntries.server === './' + path ||
           nativeEntries.ui === './' + path ||
+          workerEntries.summary === './' + path ||
+          workerEntries.header === './' + path ||
           relative === 'ui/styles.css' ||
           resource.test(relative)))
     if (!allowed || path.length > 240 || devices.test(path.split('/').at(-1)!)) throw new Error('Invalid package path')
@@ -37,12 +40,44 @@ export function entryGuard() {
   }
 }
 
-export function validateFiles(files: ReadonlyMap<string, Uint8Array>, target?: PluginTarget) {
+export type PackageChannel = 'official' | 'community'
+
+export function validateFiles(
+  files: ReadonlyMap<string, Uint8Array>,
+  target?: PluginTarget,
+  channel: PackageChannel = 'official'
+) {
   const raw = files.get(manifestPath)
   if (!raw) throw new Error('Missing plugin.json')
-  const manifest = parseOfficialManifest(raw, target)
-  const { native } = manifest.extension
-  const entries = new Set(Object.values(native).map((path) => path.slice(2)))
+  const parse = channel === 'community' ? parseCommunityManifest : parseOfficialManifest
+  const manifest = parse(raw, target)
+  const { native, workers } = manifest.extension
+  const entries = new Set(Object.values(native).flatMap((path) => (path ? [path.slice(2)] : [])))
+  for (const slot of ['summary', 'header'] as const) {
+    const worker = workers?.[slot]
+    if (!worker) continue
+    const path = worker.entry.slice(2)
+    const bytes = files.get(path)
+    if (!bytes || !bytes.length || bytes.length > maxWorkerBytes)
+      throw new Error('Missing or oversized Worker: ' + path)
+    // A packaging invariant for reviewed code. Browser APIs still require explicit host trust.
+    parseScript(new TextDecoder('utf-8', { fatal: true }).decode(bytes), {
+      sourceType: 'module',
+      ecmaVersion: 'latest',
+      onToken(token) {
+        const { type } = token
+        if (
+          type === tokTypes._import ||
+          type === tokTypes._export ||
+          (type === tokTypes.name &&
+            'value' in token &&
+            (token.value === 'importScripts' || token.value === 'Worker' || token.value === 'SharedWorker'))
+        )
+          throw new Error('Expected a self-contained Worker')
+      }
+    })
+    entries.add(path)
+  }
   for (const path of entries) {
     if (!files.has(path)) throw new Error(`Missing declared entry: ${path}`)
   }
@@ -64,8 +99,26 @@ export function npmPackage({ pluginId }: { pluginId: string }) {
   return `@cherrystudio/official-${pluginId.slice('cherry.'.length)}`
 }
 
+export function communityPackage(pluginId: string) {
+  const dot = pluginId.indexOf('.')
+  return `@${pluginId.slice(0, dot)}/cherry-plugin-${pluginId.slice(dot + 1)}`
+}
+
+interface ArchiveOptions {
+  integrity?: string
+  target?: PluginTarget
+}
+
+export function readCommunityArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
+  return readArchive(bytes, options, 'community')
+}
+
 /** Authenticate supplied integrity before decoding. Local tooling can also inspect unsigned builds. */
-export function readOfficialArchive(bytes: Uint8Array, options: { integrity?: string; target?: PluginTarget } = {}) {
+export function readOfficialArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
+  return readArchive(bytes, options, 'official')
+}
+
+function readArchive(bytes: Uint8Array, options: ArchiveOptions, channel: PackageChannel) {
   if (!bytes.length || bytes.length > maxTarballBytes) throw new Error('Invalid archive length')
   const hash = createHash('sha512').update(bytes).digest()
   const integrity = 'sha512-' + hash.toString('base64')
@@ -104,10 +157,11 @@ export function readOfficialArchive(bytes: Uint8Array, options: { integrity?: st
   const raw = files.get('package.json')
   if (!raw) throw new Error('Missing npm metadata')
   files.delete('package.json')
-  const manifest = validateFiles(files, options.target)
+  const manifest = validateFiles(files, options.target, channel)
   const metadata = readOfficialJson(raw, 4096)
+  const expected = channel === 'community' ? communityPackage(manifest.pluginId) : npmPackage(manifest)
   const result = identity.safeParse(metadata)
-  if (!result.success || result.data.name !== npmPackage(manifest) || result.data.version !== manifest.version)
+  if (!result.success || result.data.name !== expected || result.data.version !== manifest.version)
     throw new Error('Unexpected npm package identity')
   return { manifest, integrity, digest: hash.toString('hex'), metadata, files: Object.fromEntries(files) }
 }

@@ -48,7 +48,7 @@ export function Toolbar({
         {children}
       </div>
       {trailing && (
-        <div data-slot="chat-toolbar-trailing" className="flex shrink-0 items-center gap-1">
+        <div data-slot="chat-toolbar-trailing" className="flex shrink-0 items-center gap-1 empty:hidden">
           {trailing}
         </div>
       )}

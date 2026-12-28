@@ -1,0 +1,474 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GitHub</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #22252b;
+        --dim: #626b78;
+        --rule: #dce0e5;
+        --accent: #155cc1;
+        --surface: #fafbfc;
+        --bg: #fff;
+      }
+      :root.dark {
+        color-scheme: dark;
+        --ink: #e0e4ea;
+        --dim: #a2acb9;
+        --rule: #353b44;
+        --accent: #81b4ff;
+        --surface: #21252b;
+        --bg: #17191d;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font: 13px/1.5 system-ui;
+        margin: 0 auto;
+        max-width: 960px;
+        padding: 16px;
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        font-size: 17px;
+        letter-spacing: -0.02em;
+        line-height: 1.35;
+        margin: 4px 0 12px;
+      }
+      p {
+        white-space: pre-wrap;
+        margin: 10px 0;
+      }
+      small {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      strong {
+        font-weight: 550;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      button,
+      input,
+      textarea {
+        color: inherit;
+        background: var(--bg);
+        font: inherit;
+        border: 1px solid var(--rule);
+        border-radius: 7px;
+        padding: 6px 9px;
+      }
+      button {
+        cursor: pointer;
+        font-weight: 500;
+      }
+      input:not([type='checkbox']),
+      textarea {
+        display: block;
+        width: 100%;
+        margin: 6px 0 12px;
+      }
+      textarea {
+        min-height: 140px;
+        resize: vertical;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      article {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--rule);
+        display: grid;
+        gap: 3px;
+      }
+      article strong {
+        font-size: 14px;
+      }
+      code {
+        color: var(--accent);
+        font:
+          12px ui-monospace,
+          monospace;
+      }
+      pre {
+        overflow: auto;
+        background: var(--surface);
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        font:
+          12px/1.65 ui-monospace,
+          monospace;
+      }
+      pre span {
+        display: block;
+        padding: 0 8px;
+        min-width: max-content;
+        min-height: 1lh;
+      }
+      .add {
+        background: rgb(27 176 95 / 0.14);
+      }
+      .remove {
+        background: rgb(243 62 62 / 0.13);
+      }
+      .hunk {
+        color: var(--accent);
+        background: rgb(39 120 244 / 0.08);
+      }
+      .path {
+        font-weight: bold;
+        border-top: 1px solid var(--rule);
+        padding-block: 5px;
+      }
+      .toolbar {
+        position: sticky;
+        top: 0;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 0;
+        background: var(--bg);
+        z-index: 1;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 4em 4em 1fr;
+        padding: 0 6px 0 0;
+      }
+      .row button {
+        font: inherit;
+        color: var(--dim);
+        padding: 0 6px;
+        text-align: right;
+        border: 0;
+        background: transparent;
+        border-radius: 0;
+        user-select: none;
+      }
+      .row button:hover,
+      .row button[aria-pressed='true'] {
+        color: var(--accent);
+        background: rgb(39 120 244 / 0.14);
+      }
+      .chosen {
+        background: rgb(39 120 244 / 0.16);
+      }
+      .action {
+        background: var(--accent);
+        color: var(--bg);
+        border-color: transparent;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      summary {
+        padding: 8px 0;
+        cursor: pointer;
+        font-weight: 550;
+      }
+      details {
+        border-top: 1px solid var(--rule);
+      }
+      form button {
+        display: block;
+        margin-top: 14px;
+      }
+      .check {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 6px 0;
+      }
+      .check b {
+        font-weight: 500;
+        font-size: 12px;
+      }
+      .failure,
+      .cancelled {
+        color: light-dark(#b42318, #ff9288);
+      }
+      .success {
+        color: light-dark(#167044, #72d6a0);
+      }
+      .pending {
+        color: light-dark(#905800, #f9c56b);
+      }
+    </style>
+  </head>
+  <body>
+    <main aria-busy="true"><progress></progress></main>
+    <script type="module">
+      const root = document.querySelector('main')
+      function el(tag, text, cls) {
+        const node = document.createElement(tag)
+        if (text != null) node.textContent = text
+        if (cls) node.className = cls
+        return node
+      }
+      async function readModel(query = '', signal) {
+        const url = query ? '/model?' + new URLSearchParams({ query }) : '/model'
+        const response = await fetch(url, { cache: 'no-store', signal })
+        if (!response.ok) throw new Error()
+        return response.json()
+      }
+      function list(route, data, refresh) {
+        const { labels } = data
+        const search = el('input')
+        search.type = 'search'
+        search.maxLength = 256
+        search.placeholder = labels[route + '.search_placeholder']
+        search.setAttribute('aria-label', search.placeholder)
+        const result = el('section')
+        function show({ items, failedCategories }) {
+          result.replaceChildren()
+          if (failedCategories?.length) {
+            const categories = failedCategories.map((category) => labels['inbox.category.' + category]).join(', ')
+            result.append(el('p', labels['inbox.partial_load_warning'].replace('{{categories}}', categories)))
+          } else if (!items.length) result.append(el('p', labels[route + '.empty']))
+          for (const item of items) {
+            const row = el('article')
+            row.append(el('small', item.nameWithOwner + ' · #' + item.number), el('strong', item.title))
+            result.append(row)
+          }
+        }
+        let pending
+        let timer
+        function update(delay = 0) {
+          clearTimeout(timer)
+          pending?.abort()
+          pending = new AbortController()
+          const { signal } = pending
+          result.replaceChildren(el('progress'))
+          timer = setTimeout(async () => {
+            try {
+              const model = await readModel(search.value.trim(), signal)
+              if (!signal.aborted) show(model.data)
+            } catch {
+              if (signal.aborted) return
+              const retry = el('button', labels['common.retry'])
+              retry.onclick = () => update()
+              result.replaceChildren(retry)
+            }
+          }, delay)
+        }
+        search.oninput = () => update(300)
+        refresh.onclick = () => update()
+        root.append(search, result)
+        show(data)
+      }
+      async function propose(button, modelId, intent, canSubmit = () => true) {
+        button.disabled = true
+        button.setAttribute('aria-busy', 'true')
+        try {
+          const response = await fetch('/intent', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ modelId, intent })
+          })
+          if (!response.ok) throw new Error()
+        } catch {
+          button.textContent = button.dataset.retry
+        } finally {
+          button.removeAttribute('aria-busy')
+          button.disabled = !canSubmit()
+        }
+      }
+      function detail(data, modelId, previewLimit) {
+        const { labels } = data
+        root.append(el('code', data.baseRefOid.slice(0, 8) + ' … ' + data.headRefOid.slice(0, 8)))
+        if (data.body) root.append(el('p', data.body))
+        const rollup = data.checksSummary
+        const total = Math.max(data.checks.length, rollup?.total ?? 0)
+        if (total || (rollup && rollup.state !== 'NONE')) {
+          const checks = el('details')
+          const heading = el('summary', labels['pr.checks.section_title'] + ' · ' + total)
+          if (rollup && rollup.state !== 'NONE') {
+            const state = rollup.state.toLowerCase()
+            heading.append(' · ', el('b', labels['pr.checks.state.' + state], state))
+          }
+          checks.append(heading)
+          if (rollup?.truncated || data.checks.length < total)
+            checks.append(
+              el(
+                'p',
+                labels['pr.checks.truncated_hint'].replace('{{loaded}}', data.checks.length).replace('{{total}}', total)
+              )
+            )
+          for (const check of data.checks) {
+            const row = el('div', null, 'check')
+            const state = check.normalizedState.toLowerCase()
+            row.append(
+              el('span', check.name),
+              el('b', labels['pr.checks.state.' + state] ?? check.normalizedState, state)
+            )
+            checks.append(row)
+          }
+          root.append(checks)
+        }
+        if (data.truncated) root.append(el('p', labels['inbox.diff_truncated']))
+        if (data.rowLimit) root.append(el('p', labels['inbox.diff_rows_truncated'].replace('{{count}}', data.rowLimit)))
+        if (!data.files.length) {
+          if (!data.truncated) root.append(el('p', labels['inbox.no_diff']))
+          return
+        }
+        const toolbar = el('div', null, 'toolbar')
+        const caption = el('small')
+        caption.setAttribute('role', 'status')
+        const quote = el('button', labels['inbox.code.quote'], 'action')
+        quote.dataset.retry = labels['common.retry']
+        quote.disabled = true
+        toolbar.append(caption, quote)
+        if (data.files.some((file) => file.lines.some((line) => line.left || line.right))) root.append(toolbar)
+        let selected
+        let anchor
+        let valid = false
+        const ref = data.host + '/' + data.owner + '/' + data.repo + '#' + data.number
+        const comparison = data.baseRefOid + '...' + data.headRefOid
+        const controls = []
+        const select = (file, side, line, extend) => {
+          if (!extend || selected?.file !== file || selected.side !== side) anchor = line
+          const start = Math.min(line, anchor),
+            end = Math.max(line, anchor)
+          selected = { file, side, start, end }
+          const path = side === 'left' ? data.files[file].previous : data.files[file].path
+          const source = [ref, comparison, JSON.stringify(path), side.toUpperCase(), 'L' + start + '–' + end]
+          let size = source.join(' ').length
+          let count = 0
+          for (const item of controls) {
+            const chosen = item.file === file && item.side === side && item.line >= start && item.line <= end
+            item.button.setAttribute('aria-pressed', String(chosen))
+            if (chosen) {
+              count++
+              // The approved excerpt replaces each diff marker with a newline.
+              size += item.length
+            }
+          }
+          for (const item of controls)
+            item.row.classList.toggle('chosen', !!item.row.querySelector('[aria-pressed=true]'))
+          valid = count === end - start + 1 && count <= 100 && size <= previewLimit
+          quote.disabled = quote.hasAttribute('aria-busy') || !valid
+          quote.textContent = labels['inbox.code.quote']
+          caption.textContent = (side === 'left' ? '−' : '+') + ' L' + start + (end === start ? '' : '–' + end)
+          caption.classList.toggle('failure', size > previewLimit)
+          if (size > previewLimit) caption.append(el('br'), size + ' / ' + previewLimit)
+        }
+        quote.onclick = () => propose(quote, modelId, selected, () => valid)
+        data.files.forEach(({ path, lines }, file) => {
+          const section = el('details')
+          section.append(el('summary', path.trim() === path ? path : JSON.stringify(path)))
+          const render = () => {
+            const diff = el('pre')
+            for (const { text, left, right } of lines) {
+              if (!left && !right) {
+                diff.append(el('span', text, 'hunk'))
+                continue
+              }
+              const row = el('span', null, 'row ' + (!left ? 'add' : !right ? 'remove' : ''))
+              for (const [side, line] of [
+                ['left', left],
+                ['right', right]
+              ]) {
+                if (!line) {
+                  row.append(el('i'))
+                  continue
+                }
+                const button = el('button', line)
+                button.setAttribute('aria-label', (side === 'left' ? '−' : '+') + ' L' + line)
+                button.setAttribute('aria-pressed', 'false')
+                button.onclick = (event) => select(file, side, line, event.shiftKey)
+                controls.push({ button, row, file, side, line, length: text.length })
+                row.append(button)
+              }
+              row.append(document.createTextNode(text))
+              diff.append(row)
+            }
+            section.append(diff)
+          }
+          if (file === 0) {
+            section.open = true
+            render()
+          } else section.addEventListener('toggle', render, { once: true })
+          root.append(section)
+        })
+      }
+      function create(data, modelId) {
+        const { labels } = data
+        if (data.existing)
+          return root.append(el('p', labels['dialog.create_pr.exists'].replace('{{number}}', data.existing)))
+        if (!data.ready) return root.append(el('p', labels['dialog.create_pr.sync']))
+        root.append(el('code', data.branch + ' → ' + data.targetBranch))
+        const form = el('form')
+        function field(tag, key, max) {
+          const label = el('label', labels['dialog.pr_' + key + '_label'])
+          const input = el(tag)
+          input.maxLength = max
+          input.placeholder = labels['dialog.pr_' + key + '_placeholder']
+          label.append(input)
+          form.append(label)
+          return input
+        }
+        const title = field('input', 'title', 256)
+        title.required = true
+        const body = field('textarea', 'body', 6000)
+        const draft = el('input')
+        draft.type = 'checkbox'
+        draft.checked = !!data.prDefaultDraft
+        const label = el('label', labels['dialog.pr_draft_label'])
+        label.prepend(draft)
+        const submit = el('button', labels['dialog.create_pr.submit'], 'action')
+        submit.dataset.retry = labels['common.retry']
+        form.append(label, submit)
+        form.onsubmit = (event) => {
+          event.preventDefault()
+          void propose(submit, modelId, { title: title.value, body: body.value, draft: draft.checked })
+        }
+        root.append(form)
+      }
+      async function load() {
+        root.replaceChildren(el('progress'))
+        try {
+          const { route, locale, dark, data, modelId, previewLimit } = await readModel()
+          document.documentElement.lang = locale
+          document.documentElement.classList.toggle('dark', dark)
+          const { labels } = data
+          const header = el('header')
+          const refresh = el('button', labels['common.refresh'])
+          refresh.onclick = load
+          header.append(el('small', data.repo ? data.owner + '/' + data.repo : 'GitHub'), refresh)
+          root.replaceChildren(
+            header,
+            el(
+              'h1',
+              route === 'detail'
+                ? data.title + ' #' + data.number
+                : labels[route === 'create' ? 'dialog.create_pr.title' : route + '.sidebar.title']
+            )
+          )
+          if (route === 'detail') detail(data, modelId, previewLimit)
+          else if (route === 'create') create(data, modelId)
+          else list(route, data, refresh)
+        } catch {
+          const retry = el('button', '↻ GitHub')
+          retry.onclick = load
+          root.replaceChildren(retry)
+        }
+        root.setAttribute('aria-busy', 'false')
+      }
+      void load()
+    </script>
+  </body>
+</html>

@@ -6,14 +6,17 @@ import i18next from 'i18next'
 import { Activity, type ComponentProps, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ScheduledRunReportCard } from '@renderer/components/chat/messages/blocks/ScheduledRunReportCard'
 import type ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { CommandProvider } from '@renderer/components/command/CommandProvider'
+import type { TaskFormDialogProps } from '@renderer/components/ScheduledTask/TaskFormDialog'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import { useCommandRuntime } from '@renderer/hooks/command'
 import type * as TabHooks from '@renderer/hooks/tab'
 import { TabIdContext } from '@renderer/hooks/tab/useCurrentTab'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { ipcApi } from '@renderer/ipc'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
@@ -36,7 +39,8 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
 }))
 vi.mock('@tanstack/react-router', () => ({
   getRouteApi: () => ({ useSearch: () => state.search }),
-  useNavigate: () => state.navigate
+  useNavigate: () => state.navigate,
+  useRouter: () => ({ state: { location: { pathname: '/app/scheduled-tasks' } }, navigate: state.navigate })
 }))
 vi.mock('@renderer/hooks/agent/useTasks', () => ({
   TASKS_PAGE_LIMIT: 50,
@@ -48,15 +52,32 @@ vi.mock('@renderer/hooks/agent/useTasks', () => ({
   useUpdateTask: () => ({ updateTask: vi.fn() }),
   useDeleteTask: () => ({ deleteTask: vi.fn() })
 }))
+vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({ useMessageListActions: () => ({}) }))
 vi.mock('../AgentConversation', () => ({
   default: ({ sessionId, initialMessageId }: { sessionId: string; initialMessageId?: string }) => (
     <section aria-label="Embedded conversation">
       {sessionId}/{initialMessageId ?? 'latest'}
       <textarea aria-label="Follow-up draft" />
+      {initialMessageId && (
+        <ScheduledRunReportCard
+          message={{
+            id: 'original',
+            role: 'user',
+            topicId: sessionId,
+            createdAt: '2026-01-01T00:00:00Z',
+            status: 'success'
+          }}
+          delivery={undefined}
+          scheduledRun={{ taskId: 'task', runId: 'older-run', firedAt: '2026-01-01T00:00:00Z' }}
+        />
+      )}
     </section>
   )
 }))
 vi.mock('../components/ScheduledTaskSidebar', () => ({ ScheduledTaskGroup: () => null }))
+vi.mock('@renderer/components/ScheduledTask/SelectableTaskFormDialog', () => ({
+  SelectableTaskFormDialog: ({ open, agentNotice }: TaskFormDialogProps) => (open ? agentNotice : null)
+}))
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   default: ({ pane, paneOpen, topBar, center }: ComponentProps<typeof ConversationShell>) => (
     <>
@@ -452,6 +473,29 @@ it('follows a running run in its process dialog until it settles', async () => {
   expect(processPolling()).toBe(0)
 })
 
+it.each(['window', 'embedded'] as const)('opens Work from %s when there are no agents', async (mode) => {
+  const user = userEvent.setup()
+  const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
+  state.search = {}
+  renderPage(
+    <WindowFrameContext value={{ mode }}>
+      <TabIdContext value="task-tab">
+        <ScheduledTasksPage />
+      </TabIdContext>
+    </WindowFrameContext>
+  )
+
+  await user.click(screen.getByRole('button', { name: i18next.t('scheduledTasks.add') }))
+  await user.click(await screen.findByRole('button', { name: i18next.t('title.work') }))
+  if (mode === 'window') {
+    expect(request).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/app/agents' })
+    expect(state.navigate).not.toHaveBeenCalled()
+  } else {
+    expect(state.navigate).toHaveBeenCalledWith({ to: '/app/agents' })
+    expect(request).not.toHaveBeenCalledWith('navigation.open_route_in_main', expect.anything())
+  }
+})
+
 function ToggleCommand() {
   const runtime = useCommandRuntime()
   return (
@@ -523,6 +567,7 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
         agentId: 'agent-1',
         name: 'Later task',
         status: 'active',
+        trigger: { kind: 'cron', expr: '0 * * * *' },
         nextRun: '2099-01-02T09:00:00.000Z'
       }
     ],
@@ -535,6 +580,7 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
         agentId: 'agent-2',
         name: 'Earliest page-2 task',
         status: 'active',
+        trigger: { kind: 'cron', expr: '0 * * * *' },
         nextRun: '2099-01-01T08:00:00.000Z'
       }
     ],
@@ -560,4 +606,44 @@ it('queries globally earliest upcoming active tasks when active tasks exceed one
   )
   expect(screen.getByText('Earliest page-2 task')).toBeInTheDocument()
   expect(screen.getByText('Helper Agent')).toBeInTheDocument()
+})
+
+it('preserves the history position on Back but re-centers each explicit View run request', async () => {
+  const user = userEvent.setup()
+  const original = Element.prototype.scrollIntoView
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  state.search = { taskId: 'task', runId: 'older-run' }
+  state.selectedTask = task()
+  queryData.set('/agent-task-runs', {
+    items: [
+      run({ id: 'older-run', result: 'Original target' }),
+      run({ id: 'other', result: 'Another report', report: 'relayed', reportSessionId: 'conv', reportMessageId: 'msg' })
+    ],
+    total: 2,
+    page: 1
+  })
+  try {
+    renderTaskTab()
+    const other = await screen.findByText('Another report')
+    expect(scroll).toHaveBeenCalledTimes(1)
+    const history = screen.getByText('Original target')
+    await user.click(other)
+    await user.click(await screen.findByRole('button', { name: i18next.t('common.back') }))
+    expect(other).toBeVisible()
+    expect(scroll).toHaveBeenCalledTimes(1)
+    for (let n = 2; n <= 3; n++) {
+      await user.click(other)
+      await user.click(
+        await screen.findByRole('button', { name: i18next.t('agent.session_delivery.scheduled_run.open') })
+      )
+      expect(state.navigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: { taskId: 'task', runId: 'older-run' } })
+      )
+      expect(scroll).toHaveBeenCalledTimes(n)
+      expect(scroll.mock.contexts.at(-1)).toContainElement(history)
+    }
+  } finally {
+    Element.prototype.scrollIntoView = original
+  }
 })

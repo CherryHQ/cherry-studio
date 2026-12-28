@@ -19,7 +19,12 @@ import { createToolInvokeTool } from '@main/ai/tools/adapters/aiSdk/meta/toolInv
 import { createToolSearchTool } from '@main/ai/tools/adapters/aiSdk/meta/toolSearch'
 import { ToolRegistry } from '@main/ai/tools/adapters/aiSdk/registry'
 import { serializeError } from '@main/ai/utils/serializeError'
-import { isPortableSchemaPattern, stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
+import {
+  hasSchemaResourceId,
+  isPortableSchemaPattern,
+  resolveLocalPointer,
+  stripIncompatibleSchemaPatterns
+} from '@main/ai/utils/toolSchema'
 import { t } from '@main/i18n'
 import { readFileInputSchema } from '@shared/ai/builtinTools'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
@@ -38,6 +43,7 @@ const GEMINI_MODEL: Model = {
 }
 
 type TestScope = {
+  registry?: ToolRegistry
   aiSdkProviderId?: string
   endpointType?: EndpointType
   runtimeProviderId?: string
@@ -46,6 +52,7 @@ type TestScope = {
 
 async function getMiddleware(scope: TestScope = {}): Promise<LanguageModelMiddleware> {
   const [plugin] = toolSchemaCompatibilityFeature.contributeModelAdapters!({
+    registry: new ToolRegistry(),
     ...scope,
     model: scope.model ?? { ...GEMINI_MODEL, id: 'custom::gpt-4o', apiModelId: 'gpt-4o', name: 'GPT-4o' },
     sdkConfig: { providerId: scope.runtimeProviderId ?? scope.aiSdkProviderId ?? 'openai-compatible' }
@@ -2169,7 +2176,7 @@ describe('toolSchemaCompatibilityFeature', () => {
     const string = { type: 'string' } as const
     const number = { type: 'number' } as const
 
-    async function captureGoogleTools() {
+    async function captureGoogleTools(registry = new ToolRegistry()) {
       type Declaration = { name: string; parameters?: JSONSchema7; parametersJsonSchema?: JSONSchema7 }
       const requests: {
         tools: { functionDeclarations?: Declaration[] }[]
@@ -2186,10 +2193,38 @@ describe('toolSchemaCompatibilityFeature', () => {
       }
       const model = wrapLanguageModel({
         model: createGoogleGenerativeAI({ apiKey: 'test-key', fetch })('gemini-4-hydrogen'),
-        middleware: await getMiddleware(googleScope)
+        middleware: await getMiddleware({ ...googleScope, registry })
       })
       return { model, requests }
     }
+
+    it('identifies skipped MCP tools by their registered names and keeps wire IDs in the event key', async () => {
+      const registry = new ToolRegistry()
+      const alias = 'mcp__catalog__missingLookup_a03cb14334f1d76392ed'
+      const broken = { type: 'object', properties: { value: { $ref: '#/$defs/missing' } } } as const
+      const lookup = tool({
+        inputSchema: jsonSchema(broken),
+        metadata: { cherry: { tool: { type: 'mcp', serverName: 'Catalog', name: 'missing_lookup' } } }
+      })
+      registry.register({ name: alias, namespace: 'mcp:catalog', description: 'Lookup', defer: 'auto', tool: lookup })
+      const { model, requests } = await captureGoogleTools(registry)
+      mockNotificationService.publish.mockClear()
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          [alias]: lookup,
+          plain_lookup: tool({ inputSchema: jsonSchema(broken) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const warning = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(warning?.message).toContain('Catalog / missing_lookup, plain_lookup')
+      expect(warning?.message).not.toContain(alias)
+      expect(warning?.eventKey).toBe(`gemini-schema:schema-test:${alias},plain_lookup`)
+    })
 
     it.each(['#/$defs/missing', 'https://example.test/schema.json', '#/properties/absent/value'])(
       'continues without a tool whose reference %s cannot be converted and names it in a notification',
@@ -2576,6 +2611,271 @@ describe('toolSchemaCompatibilityFeature', () => {
       const notification = mockNotificationService.publish.mock.calls[0]?.[0]
       expect(notification?.message).toContain('scoped')
       expect(notification?.message).not.toContain('metadata_only')
+    })
+
+    it('treats malformed nested resource ids as boundaries instead of throwing', () => {
+      expect(hasSchemaResourceId({ $id: 'http://[::1' })).toBe(true)
+      expect(hasSchemaResourceId({ id: 'https://example.com:invalid/schema' })).toBe(true)
+      for (const nestedId of [{ $id: 'http://[::1' }, { id: 'https://example.com:invalid/schema' }]) {
+        const schema = {
+          type: 'object',
+          properties: {
+            nested: {
+              ...nestedId,
+              type: 'object',
+              properties: { value: string }
+            }
+          }
+        }
+        expect(
+          resolveLocalPointer(schema, '#/properties/nested/properties/value', { stopAtNestedResource: true })
+        ).toBeUndefined()
+      }
+    })
+
+    it.each(['$id', 'id'] as const)(
+      'keeps reference-free Gemini tools whose nested %s is a malformed URI',
+      async (idKey) => {
+        const { model, requests } = await captureGoogleTools()
+        mockNotificationService.publish.mockClear()
+        const nestedId = idKey === '$id' ? { $id: 'http://[::1' } : { id: 'http://[::1' }
+        const schema = {
+          type: 'object',
+          properties: {
+            nested: {
+              ...nestedId,
+              type: 'object',
+              properties: { value: string }
+            }
+          }
+        } as JSONSchema7
+        const result = await generateText({
+          model,
+          prompt: 'Answer',
+          tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) }
+        })
+        expect(result.text).toBe('ok')
+        expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['lookup'])
+        expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.nested).toEqual({
+          type: 'object',
+          properties: { value: string }
+        })
+        expect(mockNotificationService.publish).not.toHaveBeenCalled()
+      }
+    )
+
+    it('omits only the tool whose malformed nested resource id scopes a local reference', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const brokenSchema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          value: number,
+          nested: {
+            $id: 'http://[::1',
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        }
+      }
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          broken_lookup: tool({ inputSchema: jsonSchema(brokenSchema) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('broken_lookup')
+      expect(notification?.message).not.toContain('working_lookup')
+    })
+
+    it('ignores $id and $ref data inside annotation keywords on recursive Gemini tools', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const schema = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          payload: {
+            type: 'object',
+            default: { $id: 'http://[::1', $ref: '#/$defs/Node' },
+            examples: [{ nested: { $id: 'http://[::1', $ref: '#/$defs/Node' } }]
+          }
+        },
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: { recursive_lookup: tool({ inputSchema: jsonSchema(schema) }) }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['recursive_lookup'])
+      expect(mockNotificationService.publish).not.toHaveBeenCalled()
+    })
+
+    it('still omits a recursive Gemini tool when a malformed $id scopes a $ref in schema positions', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const schema = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          nested: {
+            $id: 'http://[::1',
+            type: 'object',
+            patternProperties: { '^x-': { $ref: '#/$defs/Node' } }
+          }
+        },
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          broken_recursive: tool({ inputSchema: jsonSchema(schema) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('broken_recursive')
+    })
+
+    it.each([false, true])(
+      'omits a shared subschema under a malformed scope regardless of branch order (%s)',
+      async (malformedFirst) => {
+        const { model, requests } = await captureGoogleTools()
+        mockNotificationService.publish.mockClear()
+        const sharedRef: JSONSchema7 = { $ref: '#/$defs/Node' }
+        const cleanBranch = { patternProperties: { '^a-': sharedRef } }
+        const malformedBranch = { $id: 'http://[::1', type: 'object', patternProperties: { '^b-': sharedRef } }
+        const branches = malformedFirst ? { malformedBranch, cleanBranch } : { cleanBranch, malformedBranch }
+        const schema = {
+          type: 'object',
+          properties: {
+            recursive: { $ref: '#/$defs/Node' },
+            ...branches
+          },
+          $defs: {
+            Node: {
+              type: 'object',
+              properties: { next: { $ref: '#/$defs/Node' } }
+            }
+          }
+        } as JSONSchema7
+        const result = await generateText({
+          model,
+          prompt: 'Use a tool',
+          tools: {
+            broken_shared_scope: tool({ inputSchema: jsonSchema(schema) }),
+            working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+          }
+        })
+        expect(result.text).toBe('ok')
+        expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+        const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+        expect(notification?.message).toContain('broken_shared_scope')
+      }
+    )
+
+    it('handles deep unevaluatedProperties chains on recursive Gemini tools without overflowing the stack', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const makeDeepChain = (tail: Record<string, unknown>) => {
+        let current: Record<string, unknown> = tail
+        for (let i = 0; i < 15_000; i++) {
+          current = { type: 'object', unevaluatedProperties: current }
+        }
+        return current
+      }
+      const validDeepSchema = {
+        type: 'object',
+        properties: { recursive: { $ref: '#/$defs/Node' } },
+        unevaluatedProperties: makeDeepChain({ type: 'string' }),
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const brokenDeepSchema = {
+        type: 'object',
+        properties: { recursive: { $ref: '#/$defs/Node' } },
+        unevaluatedProperties: makeDeepChain({ $id: 'http://[::1', $ref: '#/$defs/Node' }),
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          valid_deep: tool({ inputSchema: jsonSchema(validDeepSchema) }),
+          broken_deep: tool({ inputSchema: jsonSchema(brokenDeepSchema) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      // Neither 15k-deep chain may throw a stack overflow in the iterative scan before the depth budget omits both.
+      expect(requests[0].tools).toBeUndefined()
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('valid_deep')
+      expect(notification?.message).toContain('broken_deep')
+    })
+
+    it('omits a tool whose recursive property precedes a malformed nested resource id with a local reference', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const brokenSchema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          value: number,
+          nested: {
+            $id: 'http://[::1',
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        },
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: { next: { $ref: '#/$defs/Node' } }
+          }
+        }
+      }
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          broken_lookup: tool({ inputSchema: jsonSchema(brokenSchema) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('broken_lookup')
+      expect(notification?.message).not.toContain('working_lookup')
     })
 
     it('preserves a pointer into an object before its nullable type array is expanded', async () => {
@@ -3255,5 +3555,57 @@ describe('toolSchemaCompatibilityFeature', () => {
     expect(isPortableSchemaPattern(123)).toBe(false)
     expect(isPortableSchemaPattern('trailing\\')).toBe(false)
     expect(isPortableSchemaPattern('^\\\\\\uD800$')).toBe(false)
+  })
+
+  it('preserves own dependency names while stripping incompatible patterns', () => {
+    const schema = JSON.parse('{"dependencies":{"__proto__":["body"],"body":{"type":"string","pattern":"[unclosed"}}}')
+    const transformed = stripIncompatibleSchemaPatterns(schema)
+    expect(Object.keys(transformed.dependencies)).toEqual(['__proto__', 'body'])
+    expect(Object.hasOwn(transformed.dependencies, '__proto__')).toBe(true)
+    expect(transformed.dependencies.__proto__).toEqual(['body'])
+    expect(transformed.dependencies.body).toEqual({ type: 'string' })
+    expect(schema.dependencies.body.pattern).toBe('[unclosed')
+  })
+
+  it('strips non-portable regex patterns nested under dependencies schemas', async () => {
+    const schema: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        body: { type: 'string' },
+        label: { type: 'string' }
+      },
+      dependencies: {
+        body: {
+          properties: {
+            label: { type: 'string', pattern: '^[^\\uD800-\\uDFFF]*$', description: 'label' }
+          }
+        },
+        label: ['body']
+      }
+    }
+
+    const result = await transform({
+      prompt: [],
+      tools: [{ type: 'function', name: 'lookup', inputSchema: schema }]
+    })
+    const transformed = result.tools?.[0]
+    expect(transformed?.type).toBe('function')
+    if (transformed?.type !== 'function') throw new Error('Expected function tool')
+
+    expect(transformed.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        body: { type: 'string' },
+        label: { type: 'string' }
+      },
+      dependencies: {
+        body: {
+          properties: {
+            label: { type: 'string', description: 'label' }
+          }
+        },
+        label: ['body']
+      }
+    })
   })
 })

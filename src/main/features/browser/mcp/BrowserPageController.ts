@@ -1,6 +1,6 @@
 import type TurndownService from 'turndown'
 
-import { applyTableRules } from '@main/utils/htmlToMarkdown'
+import { applyPageRules } from '@main/utils/htmlToMarkdown'
 
 import { type BrowserScreenshot, captureScreenshot, type ScreenshotOptions } from '../actions/screenshot'
 import type { BrowserActionOptions, BrowserPointerFeedback } from '../BrowserCursor'
@@ -33,7 +33,7 @@ export abstract class BrowserPageController {
 
   private getTurndownService(): Promise<TurndownService> {
     return (this.turndownServicePromise ??= import('turndown').then(({ default: TurndownService }) =>
-      applyTableRules(new TurndownService())
+      applyPageRules(new TurndownService())
     ))
   }
 

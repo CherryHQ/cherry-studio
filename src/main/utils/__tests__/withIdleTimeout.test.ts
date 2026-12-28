@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { IdleTimeoutController } from '../IdleTimeoutController'
 import { withIdleTimeout } from '../withIdleTimeout'
 
 /**
@@ -190,5 +191,74 @@ describe('withIdleTimeout', () => {
     vi.advanceTimersByTime(1001)
     expect(controller.signal.aborted).toBe(true)
     expect((controller.signal.reason as DOMException).name).toBe('TimeoutError')
+  })
+
+  it('disables the idle timer on idle.reset(null) and rearms on the next chunk', async () => {
+    const src = makeControllableStream<number>()
+    const controller = new AbortController()
+
+    const { stream: out, idle } = withIdleTimeout(src.stream, controller, 1000)
+    const reader = out.getReader()
+
+    src.push(1)
+    await reader.read()
+
+    idle.reset(null)
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000)
+    expect(controller.signal.aborted).toBe(false)
+
+    src.push(2)
+    await reader.read()
+    vi.advanceTimersByTime(1000)
+    expect(controller.signal.aborted).toBe(true)
+    expect((controller.signal.reason as DOMException).name).toBe('TimeoutError')
+  })
+
+  it('disables the idle timer on idle.reset(null) until explicitly rearmed with idle.reset()', async () => {
+    const src = makeControllableStream<number>()
+    const controller = new AbortController()
+
+    const { stream: out, idle } = withIdleTimeout(src.stream, controller, 1000)
+    const reader = out.getReader()
+
+    src.push(1)
+    await reader.read()
+
+    idle.reset(null)
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000)
+    expect(controller.signal.aborted).toBe(false)
+
+    idle.reset()
+    vi.advanceTimersByTime(1000)
+    expect(controller.signal.aborted).toBe(true)
+  })
+
+  it('clamps durations exceeding 32-bit setTimeout max instead of overflowing to 1ms', async () => {
+    const src = makeControllableStream<number>()
+    const controller = new AbortController()
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
+
+    const { stream: out, idle } = withIdleTimeout(src.stream, controller, 1000)
+    const reader = out.getReader()
+
+    src.push(1)
+    await reader.read()
+
+    idle.reset(3_000_000_000)
+    expect(setTimeoutSpy.mock.calls.at(-1)?.[1]).toBe(2_147_483_647)
+    vi.advanceTimersByTime(100)
+    expect(controller.signal.aborted).toBe(false)
+
+    idle.cleanup()
+    setTimeoutSpy.mockRestore()
+  })
+
+  it('does not start a timer when constructed with zero, negative, or non-finite duration', () => {
+    for (const duration of [0, -1, Number.POSITIVE_INFINITY, Number.NaN]) {
+      const idle = new IdleTimeoutController(duration)
+      vi.advanceTimersByTime(24 * 60 * 60 * 1000)
+      expect(idle.signal.aborted).toBe(false)
+      idle.cleanup()
+    }
   })
 })

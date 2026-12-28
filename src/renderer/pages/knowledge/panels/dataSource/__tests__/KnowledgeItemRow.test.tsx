@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -104,6 +105,7 @@ vi.mock('@cherrystudio/ui', async () => {
       />
     ),
     NormalTooltip,
+    ScrollArea: MockCherrystudioUI.ScrollArea,
     Tooltip
   }
 })
@@ -227,6 +229,7 @@ vi.mock('react-i18next', () => ({
         'knowledge.data_source.actions.preview_source': '预览原文',
         'knowledge.data_source.actions.view_chunks': '查看 Chunks',
         'knowledge.data_source.actions.reindex': '重新索引',
+        'knowledge.data_source.actions.force_reindex': '强制重新索引',
         'knowledge.data_source.actions.delete': '删除',
         'knowledge.data_source.delete_failed': '删除数据源失败',
         'knowledge.data_source.preview.failed': '预览原文失败',
@@ -247,7 +250,7 @@ vi.mock('react-i18next', () => ({
 const defaultHandlers = {
   selected: false,
   onToggleSelect: () => undefined,
-  onClick: () => undefined,
+  onClick: vi.fn(),
   onDelete: () => undefined,
   onPreviewSource: () => undefined,
   onReindex: () => undefined,
@@ -1031,7 +1034,10 @@ describe('KnowledgeItemRow', () => {
   it('keeps the complete failure reason accessible from the status badge', async () => {
     const user = userEvent.setup()
     const failureReason =
-      'Embedding request failed for /documents/research/library/quarterly-analysis-22396.pdf: provider quota exceeded. Request ID 273b923e-0bbc-4b84-a97b-f89a8306717e. Check the provider quota and retry indexing after the quota is available.'
+      'Local OCR produced no readable text for 3 pages (rendered 3/3, recognized 0/3). ' +
+      'The scan may be blank, too low-contrast, handwritten, or in an unsupported language. ' +
+      'If the pages contain readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex. ' +
+      'Note: System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }
 
     render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
@@ -1052,7 +1058,22 @@ describe('KnowledgeItemRow', () => {
       await user.tab()
 
       expect(badge).toHaveFocus()
-      expect(await screen.findByRole('tooltip')).toHaveTextContent(failureReason)
+      const tooltip = await screen.findByRole('tooltip')
+      expect(tooltip).toHaveTextContent(failureReason)
+      const panel = tooltip.closest('[data-slot="tooltip-content"]') as HTMLElement
+      const body = within(panel).getByText(failureReason, {
+        ignore: '[role="tooltip"], [data-slot="tooltip-content"]'
+      })
+      const scrollArea = body.closest('[data-slot="scroll-area"]') as HTMLElement
+      const viewport = scrollArea.querySelector('[data-slot="scroll-area-viewport"]') as HTMLElement
+
+      // #27337 requires viewport-based height and internal scrolling. jsdom cannot verify geometry.
+      expect(scrollArea).toHaveClass('max-h-(--radix-tooltip-content-available-height)')
+      expect(viewport).toHaveClass('overscroll-contain')
+      expect(body).toHaveClass('rounded-md', 'px-3', 'py-1.5')
+
+      await user.click(body)
+      expect(defaultHandlers.onClick).not.toHaveBeenCalled()
     } finally {
       matchesSpy.mockRestore()
     }
@@ -1601,6 +1622,47 @@ describe('KnowledgeItemRow', () => {
       expect(handleReindex).toHaveBeenCalledTimes(1)
     })
     expect(handleClick).not.toHaveBeenCalled()
+  })
+
+  it('forces a reindex only from the force reindex action', async () => {
+    const handleReindex = vi.fn()
+    render(
+      <KnowledgeItemRow
+        item={createUrlItem({ id: 'url-1', source: 'https://example.com/product-docs' })}
+        {...defaultHandlers}
+        onReindex={handleReindex}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    fireEvent.click(screen.getByRole('button', { name: '重新索引' }))
+    expect(handleReindex).toHaveBeenLastCalledWith(undefined)
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    fireEvent.click(screen.getByRole('button', { name: '强制重新索引' }))
+    expect(handleReindex).toHaveBeenLastCalledWith({ force: true })
+  })
+
+  it('offers no force reindex for a folder, whose reindex already embeds everything again', () => {
+    render(<KnowledgeItemRow item={createDirectoryItem({ id: 'directory-1' })} {...defaultHandlers} />)
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
+  })
+
+  it('offers no force reindex when canForceReindex is false (BM25-only base)', () => {
+    render(
+      <KnowledgeItemRow
+        item={createUrlItem({ id: 'url-1', source: 'https://example.com/product-docs' })}
+        canForceReindex={false}
+        {...defaultHandlers}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
   })
 
   it('shows a failure toast when reindex rejects', async () => {

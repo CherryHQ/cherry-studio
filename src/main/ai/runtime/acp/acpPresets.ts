@@ -11,6 +11,7 @@ import type {
   AcpModelSelection,
   AcpModelSelectionContext
 } from '@cherrystudio/agent-runtime-acp/profile'
+import { extractAcpTextFromOutput, projectAcpToolInput } from '@cherrystudio/agent-runtime-acp/tools'
 import {
   readNegotiatedAcpUsage,
   type AcpAccountReader,
@@ -493,6 +494,25 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
         )
       },
       protocol: {
+        projectToolCall(tool, output) {
+          if (tool.kind !== 'edit' || tool.status !== 'completed') return
+          const edit = projectAcpToolInput(tool, output)
+          if (edit.kind !== 'edit' || !edit.filePath || !edit.newString || edit.replaceAll) return
+          const text = extractAcpTextFromOutput(output ?? tool.content)
+          const header = `Edited ${edit.filePath} (1 replacement)\n\n`
+          if (!text?.startsWith(header)) return
+          // Only a complete numbered file can establish that the replacement is unique.
+          const [summary, ...lines] = text.slice(header.length).split('\n')
+          if (
+            summary !== `Snippet (lines 1-${lines.length} of ${lines.length}):` ||
+            !lines.every((line, i) => line.startsWith(`${i + 1}\t`))
+          )
+            return
+          const file = lines.map((line) => line.slice(line.indexOf('\t') + 1)).join('\n')
+          const offset = file.indexOf(edit.newString)
+          if (offset < 0 || offset !== file.lastIndexOf(edit.newString)) return
+          return { ...edit, newStartLine: file.slice(0, offset).split('\n').length }
+        },
         bind: () => ({
           // Command Code reserves this namespace for Skills that need a distinct name.
           describeCommand: ({ name, input }) => {
@@ -551,6 +571,22 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: {
         bind: () => ({
           describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined)
+        })
+      }
+    }
+  ],
+  [
+    'maki',
+    {
+      // Maki titles an MCP approval `<server>.<tool>: <input JSON>`, and a subagent's `<its name>: <tool>: <input>`.
+      automationName(name) {
+        const tool = /^automation\.(js|reset): \{/.exec(name)?.[1]
+        return tool && 'mcp__automation__' + tool
+      },
+      protocol: {
+        bind: () => ({
+          // Besides compact, Maki only lists custom commands and MCP prompts, and those start a model turn.
+          describeCommand: ({ name }) => (name === 'compact' ? { argsAsMessage: true } : { submitAsMessage: true })
         })
       }
     }

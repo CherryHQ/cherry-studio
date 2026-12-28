@@ -371,4 +371,18 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       content: '++ header\n++ body'
     })
   })
+
+  it('truncates a long command title without cutting a surrogate pair', () => {
+    const splitTitle = projectCodexToolCall('cmd-emoji-split', 'commandExecution', {
+      command: `${'a'.repeat(94)}😀tail`,
+      status: 'completed'
+    })
+    expect(splitTitle).toMatchObject({ kind: 'shell', title: `${'a'.repeat(94)}…` })
+
+    const intactTitle = projectCodexToolCall('cmd-emoji-intact', 'commandExecution', {
+      command: `${'a'.repeat(93)}😀tail`,
+      status: 'completed'
+    })
+    expect(intactTitle).toMatchObject({ kind: 'shell', title: `${'a'.repeat(93)}😀…` })
+  })
 })
