@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -10,6 +10,16 @@ import type { MiniApp } from '@shared/data/types/miniApp'
 
 const logger = loggerService.withContext('useMiniAppVisibility')
 
+/** A failed visibility change shown inside the open display-settings panel. */
+export interface MiniAppVisibilityFailure {
+  readonly title: string
+  /** Localized explanation, such as how many rows of a bulk change failed. */
+  readonly info?: string
+  /** Set for server faults only; the panel offers Details with this raw cause. */
+  readonly error?: unknown
+  readonly operation: string
+}
+
 /**
  * Surface partial-failure errors from `setAppStatusBulk` /
  * `updateAppStatus` / `reorderMiniAppsByStatus` to the user. Without this,
@@ -18,7 +28,12 @@ const logger = loggerService.withContext('useMiniAppVisibility')
  * snaps back to the cache value with no toast, leaving the user wondering
  * what happened.
  */
-function reportFailure(t: (key: string) => string, fallbackKey: string, operation: string) {
+function reportFailure(
+  t: (key: string) => string,
+  fallbackKey: string,
+  operation: string,
+  showInline: (failure: MiniAppVisibilityFailure) => boolean
+) {
   return (err: unknown) => {
     const e = toDataApiError(err)
     if (isDataApiError(e)) {
@@ -28,10 +43,15 @@ function reportFailure(t: (key: string) => string, fallbackKey: string, operatio
     }
     // A bulk write is always a 400; the row failure it carries decides whether this is a fault.
     const failure = isDataApiError(e.cause) ? e.cause : e
+    const reason = (e.details as { reason?: unknown } | undefined)?.reason
     if (failure.isClientError) {
+      const info = typeof reason === 'string' ? reason : e.message
+      if (showInline({ title: t(fallbackKey), info, operation })) return
       toast.error({ title: t(fallbackKey), description: e.message, data: { suppressDetail: true } })
       return
     }
+    const info = typeof reason === 'string' ? reason : undefined
+    if (showInline({ title: t(fallbackKey), info, error: e, operation })) return
     toastAppError(t(fallbackKey), e, { source: 'miniapp', operation })
   }
 }
@@ -47,9 +67,25 @@ function reportFailure(t: (key: string) => string, fallbackKey: string, operatio
  * difference against the full enabled set and would sweep CN-only apps into
  * `disabled` whenever the user touched the Global view.
  */
-export function useMiniAppVisibility() {
+export function useMiniAppVisibility(open: boolean) {
   const { t } = useTranslation()
   const { miniApps, disabled, updateAppStatus, setAppStatusBulk, reorderMiniAppsByStatus } = useMiniApps()
+  // The panel is modal and traps focus, so its failures stay inside it; once it closes they go to the toast.
+  const [failure, setFailure] = useState<MiniAppVisibilityFailure | null>(null)
+  const openRef = useRef(open)
+  useLayoutEffect(() => {
+    openRef.current = open
+    if (!open) setFailure(null)
+  }, [open])
+  const showInline = useCallback((next: MiniAppVisibilityFailure) => {
+    if (!openRef.current) return false
+    setFailure(next)
+    return true
+  }, [])
+  const report = useCallback(
+    (fallbackKey: string, operation: string) => reportFailure(t, fallbackKey, operation, showInline),
+    [t, showInline]
+  )
 
   const [visible, setVisible] = useState<MiniApp[]>(miniApps)
   const [hidden, setHidden] = useState<MiniApp[]>(disabled || [])
@@ -88,8 +124,8 @@ export function useMiniAppVisibility() {
     setAppStatusBulk([
       ...movingToHidden.map((a) => ({ appId: a.appId, status: 'disabled' as const })),
       ...hidden.map((a) => ({ appId: a.appId, status: 'enabled' as const }))
-    ]).catch(reportFailure(t, 'miniApps.update_partial_failure_generic', 'miniapp.update_status_bulk'))
-  }, [hidden, visible, setAppStatusBulk, t])
+    ]).catch(report('miniApps.update_partial_failure_generic', 'miniapp.update_status_bulk'))
+  }, [hidden, visible, setAppStatusBulk, report])
 
   const reset = useCallback(() => {
     const newVisible = [...visible, ...hidden]
@@ -98,26 +134,26 @@ export function useMiniAppVisibility() {
     // Promote everything currently hidden back to enabled — visible rows are
     // already enabled / pinned and are not touched.
     setAppStatusBulk(hidden.map((a) => ({ appId: a.appId, status: 'enabled' as const }))).catch(
-      reportFailure(t, 'miniApps.update_partial_failure_generic', 'miniapp.update_status_bulk')
+      report('miniApps.update_partial_failure_generic', 'miniapp.update_status_bulk')
     )
-  }, [visible, hidden, setAppStatusBulk, t])
+  }, [visible, hidden, setAppStatusBulk, report])
 
   const hide = useCallback(
     (app: MiniApp) => {
       setVisible((v) => v.filter((a) => a.appId !== app.appId))
       setHidden((h) => [...h, app])
-      updateAppStatus(app.appId, 'disabled').catch(reportFailure(t, 'miniApp.hide_failed', 'miniapp.update_status'))
+      updateAppStatus(app.appId, 'disabled').catch(report('miniApp.hide_failed', 'miniapp.update_status'))
     },
-    [updateAppStatus, t]
+    [updateAppStatus, report]
   )
 
   const show = useCallback(
     (app: MiniApp) => {
       setHidden((h) => h.filter((a) => a.appId !== app.appId))
       setVisible((v) => [...v, app])
-      updateAppStatus(app.appId, 'enabled').catch(reportFailure(t, 'miniApp.show_failed', 'miniapp.update_status'))
+      updateAppStatus(app.appId, 'enabled').catch(report('miniApp.show_failed', 'miniapp.update_status'))
     },
-    [updateAppStatus, t]
+    [updateAppStatus, report]
   )
 
   const reorderVisible = useCallback(
@@ -127,9 +163,9 @@ export function useMiniAppVisibility() {
       const [moved] = next.splice(oldIndex, 1)
       next.splice(newIndex, 0, moved)
       setVisible(next)
-      reorderMiniAppsByStatus('visible', next).catch(reportFailure(t, 'miniApp.reorder_failed', 'miniapp.reorder'))
+      reorderMiniAppsByStatus('visible', next).catch(report('miniApp.reorder_failed', 'miniapp.reorder'))
     },
-    [visible, reorderMiniAppsByStatus, t]
+    [visible, reorderMiniAppsByStatus, report]
   )
 
   const reorderHidden = useCallback(
@@ -139,12 +175,14 @@ export function useMiniAppVisibility() {
       const [moved] = next.splice(oldIndex, 1)
       next.splice(newIndex, 0, moved)
       setHidden(next)
-      reorderMiniAppsByStatus('disabled', next).catch(reportFailure(t, 'miniApp.reorder_failed', 'miniapp.reorder'))
+      reorderMiniAppsByStatus('disabled', next).catch(report('miniApp.reorder_failed', 'miniapp.reorder'))
     },
-    [hidden, reorderMiniAppsByStatus, t]
+    [hidden, reorderMiniAppsByStatus, report]
   )
 
-  return { visible, hidden, swap, reset, hide, show, reorderVisible, reorderHidden }
+  const dismissFailure = useCallback(() => setFailure(null), [])
+
+  return { visible, hidden, swap, reset, hide, show, reorderVisible, reorderHidden, failure, dismissFailure }
 }
 
 export type MiniAppVisibility = ReturnType<typeof useMiniAppVisibility>

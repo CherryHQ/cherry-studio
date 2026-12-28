@@ -98,7 +98,7 @@ const MiniAppsPage: FC = () => {
     const app = miniAppsRef.current.find((candidate) => candidate.appId === appId)
     if (app) setEditingApp(app)
   }, [])
-  const visibility = useMiniAppVisibility()
+  const visibility = useMiniAppVisibility(settingsOpen)
   const droppedInstall = useMiniAppInstallPreview(() => undefined)
   const droppedPreview = useExitPresence(droppedInstall.preview)
   const packageDropzone = useMiniAppPackageDrop(droppedInstall.settle)

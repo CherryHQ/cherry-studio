@@ -3,13 +3,24 @@ import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, PageSidePanelSection, Separator } from '@cherrystudio/ui'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 
 import MiniAppListColumn from './MiniAppListColumn'
 import type { MiniAppVisibility } from './useMiniAppVisibility'
 
 type Props = Pick<
   MiniAppVisibility,
-  'visible' | 'hidden' | 'hide' | 'show' | 'reorderVisible' | 'reorderHidden' | 'swap' | 'reset'
+  | 'visible'
+  | 'hidden'
+  | 'hide'
+  | 'show'
+  | 'reorderVisible'
+  | 'reorderHidden'
+  | 'swap'
+  | 'reset'
+  | 'failure'
+  | 'dismissFailure'
 >
 
 /**
@@ -18,7 +29,18 @@ type Props = Pick<
  * actions. State is supplied by the caller (via `useMiniAppVisibility`) so this
  * stays a pure view.
  */
-const MiniAppListPair: FC<Props> = ({ visible, hidden, hide, show, reorderVisible, reorderHidden, swap, reset }) => {
+const MiniAppListPair: FC<Props> = ({
+  visible,
+  hidden,
+  hide,
+  show,
+  reorderVisible,
+  reorderHidden,
+  swap,
+  reset,
+  failure,
+  dismissFailure
+}) => {
   const { t } = useTranslation()
   return (
     <PageSidePanelSection
@@ -57,6 +79,24 @@ const MiniAppListPair: FC<Props> = ({ visible, hidden, hide, show, reorderVisibl
           emptyText={t('settings.miniApps.empty')}
         />
       </div>
+      {failure ? (
+        <ErrorNotice
+          className="mt-2"
+          title={failure.title}
+          info={failure.info}
+          onDismiss={dismissFailure}
+          detail={
+            failure.error ? (
+              <ErrorDetailAction
+                error={failure.error}
+                message={failure.title}
+                operation={failure.operation}
+                source="miniapp"
+              />
+            ) : undefined
+          }
+        />
+      ) : null}
     </PageSidePanelSection>
   )
 }
