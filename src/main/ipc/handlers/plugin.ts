@@ -135,6 +135,23 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.clear_cache': async ({ pluginId }) => application.get('PluginManagerService').clearCache(pluginId),
   'plugin.clear_data': async ({ pluginId, includeSecrets }) =>
     application.get('PluginManagerService').clearData(pluginId, { includeSecrets }),
+  'plugin.official.list': async (_, ctx) =>
+    withSendingWindow(ctx.senderId, () => application.get('PluginManagerService').listOfficialPlugins()),
+  'plugin.official.preview': async ({ pluginId, version }, ctx) =>
+    withSendingWindow(ctx.senderId, async (sender, signal) => {
+      const { previewId, capabilityDigest, hostAccess } = await application
+        .get('PluginManagerService')
+        .previewOfficialInstall(pluginId, version, sender, { signal, installOnly: true })
+      return { pluginId, version, previewId, capabilityDigest, hostAccess }
+    }),
+  'plugin.official.confirm': async ({ previewId, capabilityDigest }, ctx) =>
+    withSendingWindow(ctx.senderId, (sender) =>
+      application.get('PluginManagerService').confirmOfficialInstall(previewId, sender, capabilityDigest)
+    ),
+  'plugin.official.cancel': async ({ previewId }, ctx) =>
+    withSendingWindow(ctx.senderId, async (sender) =>
+      application.get('PluginManagerService').cancelOfficialInstall(previewId, sender)
+    ),
   'plugin.install.preview': async (input, ctx) =>
     application.get('PluginManagerService').previewInstall(input, ctx.senderId),
   'plugin.install.preview_archive': async ({ buffer, fileName }, ctx) =>

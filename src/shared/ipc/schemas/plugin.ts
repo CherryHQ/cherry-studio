@@ -126,6 +126,19 @@ export const pluginInstallPreviewSchema = z.object({
 })
 
 export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>
+const officialTarget = z.strictObject({
+  pluginId: z
+    .string()
+    .max(64)
+    .regex(/^cherry\.[a-z0-9][a-z0-9.-]*$/),
+  version: z.string().min(1).max(256)
+})
+const officialRelease = officialTarget.extend({ tarballLength: z.int().positive() })
+const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
+const officialPreview = officialConsent.extend({ ...officialTarget.shape, hostAccess: z.array(z.string()) })
+export type OfficialPluginRelease = z.infer<typeof officialRelease>
+export type OfficialPluginPreview = z.infer<typeof officialPreview>
+
 export type PluginInstallPreview = z.infer<typeof pluginInstallPreviewSchema>
 export type PluginInstallSourceRequest = z.infer<typeof pluginInstallSourceInputSchema>
 
@@ -298,6 +311,10 @@ export const pluginRequestSchemas = {
       .strict(),
     output: pluginClearResultSchema
   }),
+  'plugin.official.list': defineRoute({ input: z.void(), output: z.array(officialRelease) }),
+  'plugin.official.preview': defineRoute({ input: officialTarget, output: officialPreview }),
+  'plugin.official.confirm': defineRoute({ input: officialConsent, output: pluginDescriptorSummarySchema }),
+  'plugin.official.cancel': defineRoute({ input: officialConsent.pick({ previewId: true }), output: z.void() }),
   'plugin.install.preview': defineRoute({
     input: pluginInstallSourceInputSchema,
     output: pluginInstallPreviewSchema

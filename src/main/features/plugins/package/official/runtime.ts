@@ -1,16 +1,35 @@
 import { createHash } from 'node:crypto'
 
+import { app } from 'electron'
+
 import { application } from '@application'
 import * as server from '@cherrystudio/plugin-sdk/server'
 import { getBuiltinServerPlugins, officialServerBinding } from '@main/services/plugins/registerBuiltinPlugins'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
-import { namespace } from './contracts'
+import { catalog, namespace } from './contracts'
 import { linkPluginEntry, serverHostModules } from './link'
-import type { VerifiedPackage } from './OfficialPluginClient'
+import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
+import { pinnedCatalogKey } from './trust'
 
 const modules = new Map(Object.entries(serverHostModules))
+
+export function officialHost(): OfficialHost | undefined {
+  const platform = catalog.shape.releases.element.shape.platform.safeParse(process.platform + '-' + process.arch)
+  if (!platform.success || platform.data === 'universal') return
+  return {
+    platform: platform.data,
+    channel: 'stable',
+    cherry: app.getVersion(),
+    sdk: '1.2.0'
+  }
+}
+
+export function createOfficialClient() {
+  const host = officialHost()
+  return host && new OfficialPluginClient(pinnedCatalogKey(), host)
+}
 
 /** Only trusted bootstrap can approve a reviewed archive for the renderer's Worker environment. */
 export async function prepareOfficialServer(
