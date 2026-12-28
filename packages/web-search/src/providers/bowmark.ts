@@ -25,11 +25,7 @@ const BowmarkSearchResponseSchema = BowmarkRunStatusSchema.extend({
 function checkBowmarkError(context: ProtocolContext, value: unknown): void {
   const parsed = BowmarkRunStatusSchema.safeParse(value)
   if (parsed.success && parsed.data.ok) return
-  throw protocolError(
-    context,
-    'provider_error',
-    (parsed.success && parsed.data.error) || 'Bowmark reported a failure'
-  )
+  throw protocolError(context, 'provider_error', (parsed.success && parsed.data.error) || 'Bowmark reported a failure')
 }
 
 export const bowmark: WebSearchProviderModule = {
