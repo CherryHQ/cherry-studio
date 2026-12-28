@@ -166,6 +166,15 @@ export function mergeInstallProxyEnv(
   return merged
 }
 
+const MAX_ERROR_DETAIL_CHARS = 2000
+
+function keepErrorDetailTail(text: string): string {
+  const start = Math.max(0, text.length - MAX_ERROR_DETAIL_CHARS)
+  const first = text.charCodeAt(start)
+  // A low surrogate at the cut starts mid-pair; drop it so the tail stays well-formed UTF-16.
+  return text.slice(start + (start > 0 && first >= 0xdc00 && first <= 0xdfff ? 1 : 0))
+}
+
 export function formatInstallErrorDetail(raw: string): string {
   const redacted = redactSecretText(raw)
   const lines = redacted.split(/\r?\n/)
@@ -173,7 +182,7 @@ export function formatInstallErrorDetail(raw: string): string {
   const filtered = hasNpmError
     ? lines.filter((line) => !/^npm (?:warn|WARN) cleanup(?:\s|$)/.test(line.trimStart()))
     : lines
-  return filtered.join('\n').trim().slice(-2000)
+  return keepErrorDetailTail(filtered.join('\n').trim())
 }
 
 function classifyInstallFailureReason(detail: string): 'package_resolution' | 'incompatible_runtime' | 'failed' {
@@ -1102,7 +1111,7 @@ export class LocalAgentInstallService extends BaseService {
       }
       return { ok: true }
     } catch (error) {
-      const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+      const detail = keepErrorDetailTail(redactSecretText(error instanceof Error ? error.message : String(error)))
       logger.warn('Local agent uninstall failed', { presetId: preset.id, detail })
       return {
         ok: false,

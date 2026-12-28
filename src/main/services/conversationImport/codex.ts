@@ -8,6 +8,7 @@ import { application } from '@application'
 import { formatCodexHistoryText, formatCodexTool, isCodexContextText } from '@data/services/importedCodexText'
 import { loggerService } from '@logger'
 import type { MessageData } from '@shared/data/types/message'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { CODEX_HISTORY_DB, databaseCandidates, readDatabaseSession } from './codexDatabase'
 import { discoverJsonl, readJsonl } from './files'
@@ -319,13 +320,13 @@ async function readCodexSession(
       continue
     }
     if (!result.title && role === 'user') {
-      result.title = parts
+      const title = parts
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
         .join(' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, 255)
+      result.title = title.slice(0, clampSurrogateBoundary(title, 255))
     }
     if (!parts.length) {
       result.skippedRecords++
