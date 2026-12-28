@@ -84,7 +84,7 @@ describe('RedactionAuditService', () => {
     expect(detail?.hits[0].canReveal).toBe(true)
     expect(JSON.stringify(detail)).not.toContain(email)
 
-    const values = redactionAuditService.listDistinctValues({ days: 7, search: 'alice' })
+    const values = redactionAuditService.listDistinctValues({ days: 7 }, 'alice')
     expect(values).toHaveLength(1)
     expect(values[0].valueHash).toBe(emailHash)
     expect(JSON.stringify(values)).not.toContain(email)
