@@ -18,12 +18,18 @@ import {
   messagePartsAt,
   PartOverrides
 } from '@renderer/utils/message/messagePartRows'
-import type { AgentSessionTaskEvents } from '@shared/ai/agentSessionBackgroundTasks'
+import {
+  type AgentSessionTaskEvents,
+  type AgentTaskFlowKind,
+  resolveAgentTaskFlowKind
+} from '@shared/ai/agentSessionBackgroundTasks'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { LocalAgentPlanSchema } from '@shared/ai/localAgent'
 import { type DeferredToolResultRef, isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { type AgentTaskEventPartData, readCherryCallMeta, readCherryMeta } from '@shared/data/types/uiParts'
+
+export { type AgentTaskFlowKind, resolveAgentTaskFlowKind }
 
 export interface AgentToolFlowOpenInput {
   toolCallId: string
@@ -31,6 +37,7 @@ export interface AgentToolFlowOpenInput {
   title?: string
   agentId?: string
   role?: string
+  flowKind?: AgentTaskFlowKind
 }
 
 export interface AgentToolFlowSourceMeta {
@@ -57,19 +64,60 @@ export interface AgentToolFlowProjection {
   partsByMessageId: Record<string, CherryMessagePart[]>
 }
 
+export type AgentShellOutputSource =
+  | { readonly type: 'inline-stream'; readonly text: string; readonly truncated?: boolean }
+  | { readonly type: 'deferred-result'; readonly ref: DeferredToolResultRef }
+  | { readonly type: 'none' }
+
 export interface AgentShellFlowProjection {
-  command?: string
-  cwd?: string
-  description?: string
-  output?: string
-  errorText?: string
-  status: AgentRunTask['status']
-  exitCode?: number
-  signal?: string
-  truncated?: boolean
-  summary?: string
-  durationMs?: number
+  readonly command?: string
+  readonly cwd?: string
+  readonly description?: string
+  readonly outputSource: AgentShellOutputSource
+  readonly errorText?: string
+  readonly status: AgentRunTask['status']
+  readonly exitCode?: number
+  readonly signal?: string
+  readonly truncated?: boolean
+  readonly summary?: string
+  readonly durationMs?: number
 }
+
+interface AgentTaskInspectorBase {
+  readonly toolCallId: string
+  readonly title: string
+  readonly taskId?: string
+  readonly canStop?: boolean
+}
+
+export type AgentShellTaskInspectorModel = AgentTaskInspectorBase &
+  AgentShellFlowProjection & {
+    readonly kind: 'shell'
+  }
+
+export type AgentWorkflowTaskInspectorModel = AgentTaskInspectorBase & {
+  readonly kind: 'workflow'
+  readonly status: AgentRunTask['status']
+  readonly workflowName?: string
+  readonly activeText?: string
+  readonly summary?: string
+}
+
+export type AgentSubagentTaskInspectorModel = AgentTaskInspectorBase & {
+  readonly kind: 'subagent'
+  readonly status?: AgentRunTask['status']
+  readonly agentId?: string
+  readonly role?: string
+}
+
+/**
+ * Discriminated inspector model shared by workbench tab chrome and the right-pane body so
+ * non-conversation tasks (shell, workflow) never fall through into the subagent MessageList.
+ */
+export type AgentTaskInspectorModel =
+  | AgentSubagentTaskInspectorModel
+  | AgentShellTaskInspectorModel
+  | AgentWorkflowTaskInspectorModel
 
 /**
  * An item on the main agent's own plan, projected onto `data-agent-plan` entries by
@@ -672,6 +720,45 @@ function deriveShellFlowStatus(
   return task?.status ?? 'pending'
 }
 
+function resolveShellOutputSource(
+  terminal: { output?: string; truncated?: boolean } | undefined,
+  partOutput: unknown,
+  selectedToolOutput: unknown,
+  canonicalOutput: unknown
+): AgentShellOutputSource {
+  const terminalText = nonBlankText(terminal?.output)
+  if (terminalText) {
+    return {
+      type: 'inline-stream',
+      text: terminalText,
+      ...(terminal?.truncated !== undefined && { truncated: terminal.truncated })
+    }
+  }
+  if (selectedToolOutput !== undefined) {
+    const resolvedText = extractShellOutputText(selectedToolOutput)
+    if (resolvedText) {
+      return {
+        type: 'inline-stream',
+        text: resolvedText,
+        ...(terminal?.truncated !== undefined && { truncated: terminal.truncated })
+      }
+    }
+    return { type: 'none' }
+  }
+  if (isDeferredToolOutput(partOutput)) {
+    return { type: 'deferred-result', ref: partOutput.$deferredToolResult }
+  }
+  const inlineText = extractShellOutputText(partOutput !== undefined ? partOutput : canonicalOutput)
+  if (inlineText) {
+    return {
+      type: 'inline-stream',
+      text: inlineText,
+      ...(terminal?.truncated !== undefined && { truncated: terminal.truncated })
+    }
+  }
+  return { type: 'none' }
+}
+
 export function buildAgentShellFlowProjection(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows,
@@ -696,10 +783,9 @@ export function buildAgentShellFlowProjection(
     nonEmptyString(shellCanonical?.description) ?? (isRecord(input) ? nonEmptyString(input.description) : undefined)
   const description = rawDescription && rawDescription !== command ? rawDescription : undefined
   const terminal = shellCanonical?.terminal
-  const rawOutput =
-    selectedToolOutput !== undefined ? selectedToolOutput : part && 'output' in part ? part.output : undefined
-  const effectiveOutput = rawOutput !== undefined ? rawOutput : shellCanonical?.output
-  const output = nonBlankText(terminal?.output) ?? extractShellOutputText(effectiveOutput)
+  const partOutput = part && 'output' in part ? part.output : undefined
+  const rawOutput = selectedToolOutput !== undefined ? selectedToolOutput : partOutput
+  const outputSource = resolveShellOutputSource(terminal, partOutput, selectedToolOutput, shellCanonical?.output)
   const errorText = part && 'errorText' in part ? nonEmptyString(part.errorText) : undefined
   const exitCode =
     terminal?.exitCode ??
@@ -712,7 +798,7 @@ export function buildAgentShellFlowProjection(
     ...(command && { command }),
     ...(cwd && { cwd }),
     ...(description && { description }),
-    ...(output && { output }),
+    outputSource,
     ...(errorText && { errorText }),
     status,
     ...(exitCode !== undefined && { exitCode }),
@@ -720,6 +806,69 @@ export function buildAgentShellFlowProjection(
     ...(terminal?.truncated !== undefined && { truncated: terminal.truncated }),
     ...(summary && { summary }),
     ...(task?.usage?.durationMs !== undefined && { durationMs: task.usage.durationMs })
+  }
+}
+
+export function buildAgentTaskInspectorModel({
+  tab,
+  messages,
+  partsByMessageId,
+  selectedToolOutput,
+  task,
+  liveBackgroundTaskId
+}: {
+  tab: {
+    readonly toolCallId: string
+    readonly title: string
+    readonly flowKind: AgentTaskFlowKind
+    readonly status?: AgentRunTask['status']
+    readonly agentId?: string
+    readonly role?: string
+  }
+  messages: CherryUIMessage[]
+  partsByMessageId: MessagePartRows
+  selectedToolOutput?: unknown
+  task?: AgentRunTask
+  liveBackgroundTaskId?: string
+}): AgentTaskInspectorModel {
+  const base: AgentTaskInspectorBase = {
+    toolCallId: tab.toolCallId,
+    title: tab.title,
+    ...(task?.id || liveBackgroundTaskId ? { taskId: task?.id ?? liveBackgroundTaskId } : {}),
+    ...(task?.canStop !== undefined ? { canStop: task.canStop } : {})
+  }
+
+  switch (tab.flowKind) {
+    case 'shell':
+      return {
+        ...base,
+        kind: 'shell',
+        ...buildAgentShellFlowProjection(
+          messages,
+          partsByMessageId,
+          tab.toolCallId,
+          selectedToolOutput,
+          task,
+          tab.title
+        )
+      }
+    case 'workflow':
+      return {
+        ...base,
+        kind: 'workflow',
+        status: task?.status ?? tab.status ?? (liveBackgroundTaskId ? 'in_progress' : 'pending'),
+        ...(task?.workflowName && { workflowName: task.workflowName }),
+        ...(task?.activeText && { activeText: task.activeText }),
+        ...(task?.summary && { summary: task.summary })
+      }
+    case 'subagent':
+      return {
+        ...base,
+        kind: 'subagent',
+        ...(tab.status && { status: tab.status }),
+        ...(tab.agentId && { agentId: tab.agentId }),
+        ...(tab.role && { role: tab.role })
+      }
   }
 }
 

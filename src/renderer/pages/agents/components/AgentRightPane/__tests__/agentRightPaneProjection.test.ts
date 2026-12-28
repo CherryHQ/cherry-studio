@@ -7,10 +7,12 @@ import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/mess
 import {
   buildAgentRightPaneStatus,
   buildAgentShellFlowProjection,
+  buildAgentTaskInspectorModel,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
   findAgentToolFlowMeta,
-  isAgentStatusPart
+  isAgentStatusPart,
+  resolveAgentTaskFlowKind
 } from '../agentRightPaneProjection'
 
 const message = (id: string, parts: CherryMessagePart[]): CherryUIMessage =>
@@ -1425,6 +1427,18 @@ describe('findAgentToolFlowMeta', () => {
   })
 })
 
+describe('resolveAgentTaskFlowKind', () => {
+  it('maps runtime task types to the closed inspector kind union', () => {
+    expect(resolveAgentTaskFlowKind('local_bash')).toBe('shell')
+    expect(resolveAgentTaskFlowKind('shell')).toBe('shell')
+    expect(resolveAgentTaskFlowKind('local_workflow')).toBe('workflow')
+    expect(resolveAgentTaskFlowKind('subagent')).toBe('subagent')
+    expect(resolveAgentTaskFlowKind('local_agent')).toBe('subagent')
+    expect(resolveAgentTaskFlowKind('unknown_custom')).toBeUndefined()
+    expect(resolveAgentTaskFlowKind(undefined)).toBeUndefined()
+  })
+})
+
 describe('buildAgentShellFlowProjection', () => {
   it('projects a running ACP run_command without output as in_progress with command and cwd', () => {
     const part = toolPart('cmd-1', 'run_command', undefined, 'input-available', {
@@ -1435,6 +1449,7 @@ describe('buildAgentShellFlowProjection', () => {
     expect(buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-1')).toEqual({
       command: 'PATH="/opt/node/bin:$PATH" pnpm test',
       cwd: '/workspace/app',
+      outputSource: { type: 'none' },
       status: 'in_progress'
     })
   })
@@ -1464,7 +1479,11 @@ describe('buildAgentShellFlowProjection', () => {
     expect(buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-live')).toEqual({
       command: 'pnpm dev',
       cwd: '/workspace',
-      output: '  ready on http://localhost:3000\n',
+      outputSource: {
+        type: 'inline-stream',
+        text: '  ready on http://localhost:3000\n',
+        truncated: true
+      },
       status: 'in_progress',
       truncated: true
     })
@@ -1491,7 +1510,34 @@ describe('buildAgentShellFlowProjection', () => {
     ).toEqual({
       command: 'sleep 300',
       description: 'Wait in background',
+      outputSource: { type: 'none' },
       status: 'in_progress'
+    })
+  })
+
+  it('tracks unresolved deferred shell tool outputs as deferred-result instead of stringifying refs', () => {
+    const ref = { topicId: 'topic-1', messageId: 'm1', toolCallId: 'cmd-def' }
+    const part = toolPart(
+      'cmd-def',
+      'Bash',
+      undefined,
+      'output-available',
+      { command: 'cat large.log' },
+      { $deferredToolResult: ref }
+    )
+
+    expect(buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-def')).toEqual({
+      command: 'cat large.log',
+      outputSource: { type: 'deferred-result', ref },
+      status: 'completed'
+    })
+
+    expect(
+      buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-def', { stdout: 'resolved lines' })
+    ).toEqual({
+      command: 'cat large.log',
+      outputSource: { type: 'inline-stream', text: 'resolved lines' },
+      status: 'completed'
     })
   })
 
@@ -1516,7 +1562,7 @@ describe('buildAgentShellFlowProjection', () => {
       })
     ).toEqual({
       command: 'pnpm lint',
-      output: 'ok\n1 warning',
+      outputSource: { type: 'inline-stream', text: 'ok\n1 warning' },
       status: 'completed',
       exitCode: 0,
       durationMs: 4200
@@ -1535,6 +1581,7 @@ describe('buildAgentShellFlowProjection', () => {
 
     expect(buildAgentShellFlowProjection([message('m1', [failedPart])], { m1: [failedPart] }, 'cmd-err')).toEqual({
       command: 'false',
+      outputSource: { type: 'none' },
       errorText: 'Command exited with code 1',
       status: 'error'
     })
@@ -1550,7 +1597,75 @@ describe('buildAgentShellFlowProjection', () => {
       })
     ).toEqual({
       command: 'tail -f log',
+      outputSource: { type: 'none' },
       status: 'stopped'
+    })
+  })
+})
+
+describe('buildAgentTaskInspectorModel', () => {
+  it('builds distinct discriminated models for shell, workflow, and subagent tabs', () => {
+    const shellPart = toolPart('cmd-1', 'run_command', undefined, 'input-available', { CommandLine: 'pnpm build' })
+    const shellModel = buildAgentTaskInspectorModel({
+      tab: { toolCallId: 'cmd-1', title: 'pnpm build', flowKind: 'shell', status: 'in_progress' },
+      messages: [message('m1', [shellPart])],
+      partsByMessageId: { m1: [shellPart] },
+      liveBackgroundTaskId: 'bg-shell-1'
+    })
+    expect(shellModel).toMatchObject({
+      kind: 'shell',
+      toolCallId: 'cmd-1',
+      taskId: 'bg-shell-1',
+      command: 'pnpm build',
+      status: 'in_progress',
+      outputSource: { type: 'none' }
+    })
+
+    const workflowModel = buildAgentTaskInspectorModel({
+      tab: { toolCallId: 'wf-1', title: 'Audit', flowKind: 'workflow', status: 'in_progress' },
+      messages: [],
+      partsByMessageId: {},
+      task: {
+        id: 'task-wf-1',
+        toolUseId: 'wf-1',
+        title: 'Audit',
+        workflowName: 'Nightly audit',
+        activeText: 'Scanning packages',
+        status: 'in_progress',
+        taskType: 'local_workflow',
+        canStop: true
+      }
+    })
+    expect(workflowModel).toEqual({
+      kind: 'workflow',
+      toolCallId: 'wf-1',
+      title: 'Audit',
+      taskId: 'task-wf-1',
+      canStop: true,
+      status: 'in_progress',
+      workflowName: 'Nightly audit',
+      activeText: 'Scanning packages'
+    })
+
+    const subagentModel = buildAgentTaskInspectorModel({
+      tab: {
+        toolCallId: 'sub-1',
+        title: 'Code Review',
+        flowKind: 'subagent',
+        status: 'in_progress',
+        agentId: 'agent-1',
+        role: 'Reviewer'
+      },
+      messages: [],
+      partsByMessageId: {}
+    })
+    expect(subagentModel).toEqual({
+      kind: 'subagent',
+      toolCallId: 'sub-1',
+      title: 'Code Review',
+      status: 'in_progress',
+      agentId: 'agent-1',
+      role: 'Reviewer'
     })
   })
 })

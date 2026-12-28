@@ -3475,6 +3475,102 @@ describe('AgentRightPane', () => {
     expect(screen.queryByTestId('message-list')).toBeNull()
   })
 
+  it.each([
+    {
+      label: 'running empty',
+      state: 'input-available',
+      taskStatus: 'in_progress' as const,
+      expectedStatus: 'message.tools.agent_background',
+      expectedTabStatus: 'message.tools.status.running'
+    },
+    {
+      label: 'completed empty',
+      state: 'output-available',
+      taskStatus: 'completed' as const,
+      expectedStatus: 'common.completed',
+      expectedTabStatus: 'common.completed'
+    },
+    {
+      label: 'stopped',
+      state: 'cancelled',
+      taskStatus: 'stopped' as const,
+      expectedStatus: 'message.tools.cancelled',
+      expectedTabStatus: 'message.tools.cancelled'
+    },
+    {
+      label: 'error',
+      state: 'output-error',
+      taskStatus: 'error' as const,
+      errorText: 'Command exited with code 2',
+      expectedStatus: 'message.tools.status.error',
+      expectedTabStatus: 'message.tools.status.error'
+    }
+  ])(
+    'keeps tab chrome and shell inspector aligned for $label without mounting MessageList or thinking',
+    ({ state, taskStatus, errorText, expectedStatus, expectedTabStatus }) => {
+      const shellPart = {
+        type: 'dynamic-tool',
+        toolCallId: `cmd-matrix-${taskStatus}`,
+        toolName: 'run_command',
+        state,
+        input: { CommandLine: 'pnpm build' },
+        ...(errorText ? { errorText } : {})
+      } as unknown as CherryMessagePart
+      const taskEvent = {
+        type: 'data-agent-task-event',
+        data: {
+          event: taskStatus === 'in_progress' ? 'started' : 'notification',
+          taskId: `task-matrix-${taskStatus}`,
+          toolUseId: `cmd-matrix-${taskStatus}`,
+          taskType: 'local_bash',
+          title: 'pnpm build',
+          status: taskStatus,
+          canStop: taskStatus === 'in_progress'
+        }
+      } as unknown as CherryMessagePart
+      backgroundTasksState.value =
+        taskStatus === 'in_progress'
+          ? [
+              {
+                id: `task-matrix-${taskStatus}`,
+                type: 'local_bash',
+                description: 'pnpm build',
+                toolCallId: `cmd-matrix-${taskStatus}`
+              }
+            ]
+          : []
+      const messages = [
+        {
+          id: 'm1',
+          role: 'assistant',
+          parts: [shellPart, taskEvent],
+          metadata: { status: taskStatus === 'in_progress' ? 'pending' : 'success' }
+        }
+      ] as CherryUIMessage[]
+
+      render(
+        <TestAgentRightPane
+          sessionId="session-a"
+          workspacePath="/workspace"
+          messages={messages}
+          partsByMessageId={{ m1: [shellPart, taskEvent] }}>
+          <OpenFlowButton label="open shell matrix" title="pnpm build" toolCallId={`cmd-matrix-${taskStatus}`} />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'open shell matrix' }))
+
+      expect(activeWorkbenchTab()).toHaveTextContent(expectedTabStatus)
+      const shellView = screen.getByTestId('agent-shell-flow-view')
+      expect(shellView).toHaveTextContent(expectedStatus)
+      expect(shellView).toHaveTextContent('pnpm build')
+      if (errorText) expect(shellView).toHaveTextContent(errorText)
+      expect(screen.queryByTestId('message-list')).toBeNull()
+      expect(screen.queryByText('stream.thinking')).toBeNull()
+    }
+  )
+
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
     const initialPlan = planPart(
       [
