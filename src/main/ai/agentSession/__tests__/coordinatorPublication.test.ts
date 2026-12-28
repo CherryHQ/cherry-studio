@@ -12,11 +12,13 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messageTable } from '@data/db/schemas/agentSessionMessage'
+import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { readAssignmentTx } from '@data/services/assistantAssignments'
+import { readCoordinatedMaterialDeliveryTx, recordCoordinatorArtifactsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
@@ -701,5 +703,56 @@ describe('Personal Assistant public conversation', () => {
     expect(publications.work(work.workRef)).toMatchObject({ status: 'blocked', blocker: 'unavailable', artifacts: [] })
     expect(await listWork(origin)).toEqual([])
     expect(() => publications.work('never-granted')).toThrow()
+  })
+
+  it('keeps previously published worker attachments visible after a newer revision is accepted', async () => {
+    const start = input('start', 'Generate report')
+    const work = await dispatchWork(start, { message: 'Write report v1' })
+    const answer = messages.saveMessage({
+      sessionId: work.sessionId,
+      parentId: work.deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'v1 ready' }] } }
+    })
+    messages.linkReply(work.sessionId, [work.deliveryId], answer.id)
+    messages.claimSessionDeliveryTx(dbh.db, work.sessionId, work.deliveryId, answer.id)
+    const file = dbh.db.transaction((tx) => {
+      const artifact = tx
+        .insert(fileEntryTable)
+        .values({ origin: 'internal', name: 'report-v1', ext: 'md', size: 42 })
+        .returning()
+        .get()
+      const delivery = readCoordinatedMaterialDeliveryTx(tx, work.sessionId, answer.id)!
+      recordCoordinatorArtifactsTx(tx, delivery, [
+        { fileEntryId: artifact.id, mediaType: 'text/markdown', url: 'cherry-file://' + artifact.id, path: 'report.md' }
+      ])
+      return artifact
+    })
+    const receipt = messages.finalizeSessionDelivery({
+      requestSessionId: work.sessionId,
+      requestMessageId: work.deliveryId,
+      assistantMessageId: answer.id,
+      outcome: 'success'
+    })!
+    const feedback = host.receive(receipt.id)
+    const published = await publishToUser(feedback, {
+      message: 'First version attached.',
+      attachments: [{ delivery_id: work.deliveryId, file_entry_id: file.id }]
+    })
+    settle(feedback)
+    expect(publications.conversation().entries.find((entry) => entry.id === published.messageId)?.attachments).toEqual([
+      expect.objectContaining({ fileEntryId: file.id, name: 'report-v1.md' })
+    ])
+
+    const revise = input('revise', 'Revise the report', { workRef: work.workRef, expectedRevision: work.revision })
+    const next = await dispatchWork(revise, {
+      message: 'Write report v2',
+      workRef: work.workRef,
+      expectedRevision: work.revision
+    })
+    expect(next.revision).toBe(2)
+    expect(publications.work(work.workRef).revision).toBe(2)
+    expect(publications.conversation().entries.find((entry) => entry.id === published.messageId)?.attachments).toEqual([
+      expect.objectContaining({ fileEntryId: file.id, name: 'report-v1.md' })
+    ])
   })
 })

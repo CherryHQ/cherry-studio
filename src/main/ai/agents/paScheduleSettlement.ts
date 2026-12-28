@@ -70,6 +70,7 @@ function recordToolDecision(origin: TrustedTurn, decision: ManagedPlanDelivery):
     if (!current || current.run.id !== authenticated.id || current.plan.delivery === 'silent') unavailable()
     if (current.plan.delivery === 'always' && decision.kind !== 'requested') unavailable()
     if (current.plan.execution === 'coordinate' && hasScheduledWorkTx(tx, current.run)) unavailable()
+    if (decision.kind === 'requested' && !validFilesTx(tx, current.run, decision.attachments)) unavailable()
     const prior = current.run.requestedDelivery
     if (prior && JSON.stringify(prior) === JSON.stringify(decision)) return
     if (!runs.requestManagedDeliveryTx(tx, current.run, decision)) unavailable()

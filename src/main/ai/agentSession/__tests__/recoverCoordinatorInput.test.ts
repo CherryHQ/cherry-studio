@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai'
-import { type ConversationId, createRegistry } from '@earendil-works/pi-durable'
+import { type ConversationId, createRegistry, InboxDoc } from '@earendil-works/pi-durable'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -107,7 +107,14 @@ describe('recoverCoordinatorInput', () => {
   })
 
   async function bindInput(
-    state: 'before-submit' | 'accepted' | 'queued' | 'aborted' | 'foreign-thread' | 'missing-store'
+    state:
+      | 'before-submit'
+      | 'accepted'
+      | 'queued'
+      | 'stranded-followup'
+      | 'aborted'
+      | 'foreign-thread'
+      | 'missing-store'
   ) {
     const original = prepareDurableBranch(sessionId)
     const root = await prepareDurableRoot(original.id)
@@ -147,17 +154,20 @@ describe('recoverCoordinatorInput', () => {
           .poll(() => runtime.lookupInput(handle.thread, draft.inputId))
           .toMatchObject({ inputId: id, outcome: 'completed' })
         nativeInputId = (await runtime.lookupInput(handle.thread, draft.inputId))?.nativeInput?.id
-      } else if (state === 'queued' || state === 'aborted') {
-        const native = await runtime.durable.commit(
-          (tx) =>
-            tx.createSubmission({
-              conversationId: Number(handle.thread.id) as ConversationId,
-              type: 'input',
-              requestId: draft.inputId,
-              ...(state === 'aborted' ? { status: 'unanswered', reason: 'aborted' } : { status: 'queued' })
-            }),
-          BACKGROUND_CONTEXT
-        )
+      } else if (state === 'queued' || state === 'stranded-followup' || state === 'aborted') {
+        const native = await runtime.durable.commit(async (tx) => {
+          const created = await tx.createSubmission({
+            conversationId: Number(handle.thread.id) as ConversationId,
+            type: 'input',
+            requestId: draft.inputId,
+            ...(state === 'aborted' ? { status: 'unanswered', reason: 'aborted' } : { status: 'queued' })
+          })
+          if (state === 'stranded-followup') {
+            const inbox = await tx.doc(InboxDoc, Number(handle.thread.id) as ConversationId)
+            inbox.items.push({ id: created.id, mode: 'followUp', content: 'Unsettled steer' })
+          }
+          return created
+        }, BACKGROUND_CONTEXT)
         nativeInputId = String(native.id)
         const observed = await runtime.lookupInput(handle.thread, draft.inputId)
         expect(observed?.outcome).toBe(state === 'aborted' ? 'aborted' : undefined)
@@ -283,6 +293,17 @@ describe('recoverCoordinatorInput', () => {
 
     expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId })
     expect(messages.getCoordinatorInputOwner(sessionId)).toBeUndefined()
+  })
+
+  it('marks a stranded idle coordinator follow-up unsent and releases ownership on offline recovery', async () => {
+    const { contextId, inputId } = await bindInput('stranded-followup')
+    const service = new AgentSessionRuntimeService()
+
+    await service.reconcileCoordinatorInput(sessionId)
+
+    expect(messages.getSessionMessage(sessionId, inputId).status).toBe('paused')
+    expect(messages.getCoordinatorInputOwner(sessionId)).toBeUndefined()
+    expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId: null })
   })
 
   it.each(['queued', 'foreign-thread', 'missing-store'] as const)(

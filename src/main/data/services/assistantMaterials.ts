@@ -185,11 +185,15 @@ export function verifyMaterialWorkTx(tx: DbOrTx, work: AssistantWorkRow): void {
   verifyMaterialWorkRevisionTx(tx, work, true)
 }
 
-export function authorizedMaterialWorkTx(tx: DbOrTx, requestId: string): AssistantWorkRow | undefined {
+export function authorizedMaterialWorkTx(
+  tx: DbOrTx,
+  requestId: string,
+  requireCurrent = true
+): AssistantWorkRow | undefined {
   const work = assistantWorkService.byDeliveryTx(tx, requestId)
   if (!work) return
   try {
-    verifyMaterialWorkTx(tx, work)
+    verifyMaterialWorkRevisionTx(tx, work, requireCurrent)
     return work
   } catch (error) {
     if (isUnavailableMaterial(error)) return
@@ -344,8 +348,8 @@ export function recordCoordinatorArtifactsTx(
     .run()
 }
 
-export function coordinatorResultFilePartsTx(tx: DbOrTx, requestId: string): FileUIPart[] {
-  if (!authorizedMaterialWorkTx(tx, requestId)) return []
+export function coordinatorResultFilePartsTx(tx: DbOrTx, requestId: string, requireCurrent = true): FileUIPart[] {
+  if (!authorizedMaterialWorkTx(tx, requestId, requireCurrent)) return []
   const data = tx.select({ data: messages.data }).from(messages).where(eq(messages.id, requestId)).get()?.data
   return (data?.coordinatorArtifacts ?? []).flatMap(({ fileEntryId, mediaType, url }) => {
     const entry = readMaterialFileEntryTx(tx, fileEntryId)

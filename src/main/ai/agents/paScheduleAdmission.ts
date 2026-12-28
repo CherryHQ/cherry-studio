@@ -142,6 +142,8 @@ export async function startManagedScheduleTurn(input: {
   subscriber: StreamListener
   stillNext: (tx: DbOrTx) => boolean
 }): Promise<boolean> {
+  if (application.getExisting('ComposerFollowupQueueService')?.hasRunnableItemsForSession?.(input.sessionId))
+    return false
   const db = application.get('DbService')
   const draft = db.getDb()
   const candidate = eligibleScheduledRunTx(draft, input.sessionId)
@@ -173,7 +175,11 @@ export async function startManagedScheduleTurn(input: {
     trustedNotifyChannels: [],
     requireIdle: { expectedAgentId: candidate.plan.targetAgentId },
     beforePersist: (tx) => {
-      if (!tx || !input.stillNext(tx))
+      if (
+        !tx ||
+        !input.stillNext(tx) ||
+        application.getExisting('ComposerFollowupQueueService')?.hasRunnableItemsForSession?.(input.sessionId)
+      )
         throw DataApiErrorFactory.resourceLocked('Schedule run', input.runId, 'a higher priority input')
       assertScheduledReservationTx(tx, input.sessionId, input.runId)
     },

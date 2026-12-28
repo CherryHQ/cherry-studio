@@ -1218,6 +1218,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private applyRuntimeStateEvent(entry: AgentSessionRuntimeEntry, event: RuntimeStateEvent): void {
     if (!this.isCurrentEntry(entry)) return
+    const wasIdle = entry.runtimeState.execution.kind === 'idle'
     const transition = transitionAgentSessionRuntime(entry.runtimeState, event)
     entry.runtimeState = transition.state
     if (this.runtimeStatus(entry) !== 'idle' || hasAgentSessionRuntimeBackgroundWork(entry.runtimeState))
@@ -1225,6 +1226,9 @@ export class AgentSessionRuntimeService extends BaseService {
     this.syncRuntimeActivity()
     for (const effect of transition.effects) this.applyRuntimeStateEffect(entry, effect)
     this.flushDeferredPlacements(entry)
+    if (!wasIdle && entry.runtimeState.execution.kind === 'idle' && this.hasCoordinatorNativeInput(entry)) {
+      this.resumeCoordinatorInput(entry.sessionId)
+    }
   }
 
   private flushDeferredPlacements(entry: AgentSessionRuntimeEntry): void {
@@ -2904,6 +2908,7 @@ export class AgentSessionRuntimeService extends BaseService {
         )
           return
         assertSessionAccess(sessionId, { kind: 'coordinator-input' })
+        let unsentChange: 'membership' | 'projection' | undefined
         application.get('DbService').withWriteTx((tx) => {
           const latest = agentSessionMessageService.getCoordinatorInputOwnerTx(tx, sessionId)
           if (latest?.id !== input.id || latest.contextId !== context.id || latest.updatedAt !== input.updatedAt) return
@@ -2924,10 +2929,13 @@ export class AgentSessionRuntimeService extends BaseService {
               context.id,
               result.nativeInputId
             )
+          } else if (result.kind === 'stranded') {
+            unsentChange = agentSessionMessageService.markUserMessageUnsentTx(tx, sessionId, input.id, context.id)
           } else {
             agentSessionMessageService.releaseInputBindingTx(tx, sessionId, input.id, context.id)
           }
         })
+        if (unsentChange) agentSessionMessageService.notifyUnsentMessageChange(sessionId, input.id, unsentChange)
       })
     } catch (error) {
       logger.warn('Failed to verify the original coordinator input', { sessionId, error })
@@ -4179,6 +4187,17 @@ export class AgentSessionRuntimeService extends BaseService {
         if (pending.coordinatorReceipt && input.inputId !== inputId) continue
         if (input.outcome || input.facts.includes('locally-handled')) {
           this.resolvePendingInput(entry, pending.contextId, input)
+          continue
+        }
+        if (
+          pending.coordinatorReceipt &&
+          entry.runtimeState.execution.kind === 'idle' &&
+          input.facts.includes('queued') &&
+          !input.facts.includes('placed')
+        ) {
+          agentSessionMessageService.markUserMessageUnsent(entry.sessionId, inputId, pending.contextId)
+          await connection.changeFollowups?.({ type: 'withdraw', inputId }).catch(() => false)
+          this.removePendingInput(entry, inputId)
           continue
         }
         if (
@@ -6094,11 +6113,11 @@ export class AgentSessionRuntimeService extends BaseService {
       )
     // An input withdrawn before native placement has no reply to settle.
     else if (
-      input.outcome === 'aborted' &&
+      (input.outcome === 'aborted' || input.outcome === 'unanswered') &&
       !input.facts.includes('placed') &&
       !agentSessionMessageService.replyTo(entry.sessionId, input.inputId)
     )
-      agentSessionMessageService.markUserMessageUnsent(entry.sessionId, input.inputId)
+      agentSessionMessageService.markUserMessageUnsent(entry.sessionId, input.inputId, contextId)
   }
 
   private correctFollowedRun(

@@ -2723,6 +2723,81 @@ describe('desktop Pi Durable connection', () => {
       expect(history).not.toContain('正在核对数据')
     })
 
+    it('withdraws an accepted coordinator follow-up after permanent turn failure without stalling later inputs', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const first = message('Initial coordinator request')
+      recordCoordinatorInput(first.id)
+      const failure = gate()
+      script = respondingModel(() =>
+        failure.wait({ ...assistantReply('', 'error'), errorMessage: '402 Insufficient Balance' })
+      )
+
+      const { service, settled, listeners } = await mainTurn(first, 'bypassPermissions')
+      let followUpId = ''
+      try {
+        await failure.reached
+        const contextId = messages.inputBinding(input.sessionId, first.id)?.contextId
+        if (!contextId) throw new Error('Initial coordinator input did not bind')
+        const followUp = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          coordinatorInput: { followUp: true },
+          message: {
+            id: uuid(),
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'Queued next turn' }] }
+          }
+        })
+        followUpId = followUp.id
+        recordCoordinatorInput(followUp.id)
+        service.enqueueUserMessage(input.sessionId, followUp, { coordinatorInput: true, followUp: true })
+        await expect
+          .poll(() => lookupNativeInput(input.sessionId, contextId, followUp.id), CHILD_WAIT)
+          .toMatchObject({ status: 'confirmed', value: { found: true } })
+      } finally {
+        failure.open()
+      }
+
+      const result = await settled
+      const error = result.threw?.error
+      expect(error).toMatchObject({ message: expect.stringContaining('402 Insufficient Balance') })
+      const failed = { status: 'error' as const, finalMessage: result.finalMessage, error: serializeError(error) }
+      for (const listener of listeners) await listener.onError(failed, error)
+
+      await expect
+        .poll(() => ({
+          status: messages.getSessionMessage(input.sessionId, followUpId).status,
+          owner: messages.getCoordinatorInputOwner(input.sessionId),
+          busy: service.isSessionBusy(input.sessionId),
+          entryState: assistantPublicationService.conversation().entries.find((entry) => entry.id === followUpId)?.state
+        }))
+        .toEqual({
+          status: 'paused',
+          owner: undefined,
+          busy: false,
+          entryState: 'retry'
+        })
+
+      const next = message('Continue after failure')
+      recordCoordinatorInput(next.id)
+      setScript([
+        assistantReply(
+          [toolCallPart('ok', 'mcp__workspace__send_to_user', { message: 'Recovered cleanly.', end_turn: true })],
+          'toolUse'
+        )
+      ])
+      const resumed = beginMainTurn(service, next, 'bypassPermissions', false)
+      const resumedResult = await resumed.settled
+      expect(resumedResult.threw).toBeUndefined()
+      for (const listener of resumed.listeners)
+        await listener.onDone({ status: 'success', finalMessage: resumedResult.finalMessage })
+      expect(assistantPublicationService.conversation().entries.filter(({ kind }) => kind === 'answer')).toEqual([
+        expect.objectContaining({ text: 'Recovered cleanly.' })
+      ])
+    })
+
     it.each([false, true])('honors end_turn on a single direct answer (explicit kind=%s)', async (explicit) => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true

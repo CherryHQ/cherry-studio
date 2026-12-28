@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
@@ -6,6 +8,8 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
@@ -14,12 +18,18 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
-import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { createTrustedTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { verifyPaPlanTx } from '../paSchedulePolicy'
-import { flushScheduledPublications, settleReadyPaReminder, settleRunTx } from '../paScheduleSettlement'
+import { readManagedScheduleTx, requireScheduledScopeTx } from '../paScheduleRuns'
+import {
+  flushScheduledPublications,
+  requestPlanDelivery,
+  settleReadyPaReminder,
+  settleRunTx
+} from '../paScheduleSettlement'
 
 vi.mock('../paSchedulePolicy', () => ({ verifyPaPlanTx: vi.fn() }))
 
@@ -439,5 +449,98 @@ describe('managed schedule settlement', () => {
     expect(claimMissingResponses([origin])).toEqual([])
     await publishToUser(origin, { kind: 'notice', message: 'The reminder has been set.' })
     expect(publications.conversation().entries[0]).not.toHaveProperty('state')
+  })
+
+  it('rejects unowned attachment UUIDs before consuming the write-once scheduled delivery decision', async () => {
+    MockApplicationUtils.setService('AgentJobsService', {
+      readManagedScheduleTx,
+      requireScheduledScopeTx
+    })
+    const id = 'run-invalid-attachment'
+    const userMessageId = 'sched-input-invalid-attachment'
+    const assistantMessageId = 'sched-reply-invalid-attachment'
+    const contextId = randomUUID()
+    const durableStoreId = randomUUID()
+    const sessionId = plan.targetSessionId!
+    const agentId = plan.targetAgentId!
+    application.get('DbService').withWriteTx((tx) => {
+      runs.recordManagedQueuedTx(
+        tx,
+        { jobId: id, taskId, agentId, trigger: 'schedule', scheduledAt: NOW, createdAt: NOW },
+        { revision: plan.revision, targetSessionId: sessionId }
+      )
+      runs.acceptManagedHandoffTx(tx, id, NOW)
+      expect(
+        runs.claimManagedRunTx(tx, runs.getManagedRunTx(tx, id)!, { userMessageId, assistantMessageId }, NOW)
+      ).toBe(true)
+      runs.markManagedExecutionStartedTx(tx, id, userMessageId, NOW)
+      const scope = requireScheduledScopeTx(tx, sessionId, id)
+      tx.insert(agentDurableStoreTable)
+        .values({ id: durableStoreId, fileName: durableStoreId + '.sqlite', state: 'bound' })
+        .run()
+      tx.insert(agentSessionContextTable)
+        .values({
+          id: contextId,
+          sessionId,
+          runtimeKind: 'pi-durable',
+          status: 'active',
+          nativeThreadId: '9841',
+          durableStoreId,
+          projectionState: { managedSchedule: { v: 1, ...scope } }
+        })
+        .run()
+    })
+    insertAgentSessionMessages(dbh.db, [
+      {
+        id: userMessageId,
+        sessionId,
+        role: 'user',
+        status: 'success',
+        contextId,
+        inputContextId: contextId,
+        replyId: assistantMessageId,
+        data: { coordinatedWork: true, managedScheduleRunId: id, parts: [{ type: 'text', text: plan.instruction }] }
+      },
+      {
+        id: assistantMessageId,
+        parentId: userMessageId,
+        sessionId,
+        role: 'assistant',
+        status: 'pending',
+        contextId,
+        data: { coordinatedWork: true, managedScheduleRunId: id, parts: [] }
+      }
+    ])
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      inspect: () => ({ status: 'active', assistantMessageId }),
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+    })
+    const scheduledTurn = createTrustedTurn({
+      contextId,
+      sessionId,
+      agentId,
+      nativeRoot: '9841',
+      sourceRef: userMessageId,
+      turnRef: assistantMessageId,
+      headless: true,
+      checkPermission: () => true,
+      permission: { callId: 'delivery-call-1' }
+    })
+    expect(scheduledTurn?.scheduledRun?.id).toBe(id)
+
+    await expect(
+      requestPlanDelivery(scheduledTurn!, {
+        message: 'Valid notice',
+        attachments: ['00000000-0000-4000-8000-000000000999']
+      })
+    ).rejects.toThrow('Schedule delivery')
+    expect(record(id)?.requestedDelivery).toBeNull()
+
+    await requestPlanDelivery(scheduledTurn!, { message: 'Valid notice' })
+    expect(record(id)?.requestedDelivery).toMatchObject({
+      kind: 'requested',
+      text: 'Valid notice',
+      attachments: []
+    })
   })
 })

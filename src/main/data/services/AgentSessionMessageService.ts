@@ -4531,35 +4531,47 @@ export class AgentSessionMessageService {
   }
 
   /** A `paused` user message is one the runtime withdrew before the agent received it. */
-  markUserMessageUnsent(sessionId: string, messageId: string, contextId?: string | null): void {
-    const change = application.get('DbService').withWriteTx((tx) => {
-      const changed = tx
-        .update(sessionMessagesTable)
-        .set({ status: 'paused', updatedAt: Date.now() })
-        .where(
-          and(
-            eq(sessionMessagesTable.sessionId, sessionId),
-            eq(sessionMessagesTable.id, messageId),
-            eq(sessionMessagesTable.role, 'user'),
-            eq(sessionMessagesTable.status, 'success'),
-            contextId
-              ? and(
-                  eq(sessionMessagesTable.inputContextId, contextId),
-                  isNull(sessionMessagesTable.replyId),
-                  isNull(sessionMessagesTable.deliveryStatus)
-                )
-              : contextId === null
-                ? isNull(sessionMessagesTable.inputContextId)
-                : undefined
-          )
+  markUserMessageUnsentTx(
+    tx: DbOrTx,
+    sessionId: string,
+    messageId: string,
+    contextId?: string | null
+  ): 'membership' | 'projection' | undefined {
+    const changed = tx
+      .update(sessionMessagesTable)
+      .set({ status: 'paused', updatedAt: Date.now() })
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.id, messageId),
+          eq(sessionMessagesTable.role, 'user'),
+          eq(sessionMessagesTable.status, 'success'),
+          contextId
+            ? and(
+                eq(sessionMessagesTable.inputContextId, contextId),
+                isNull(sessionMessagesTable.replyId),
+                isNull(sessionMessagesTable.deliveryStatus)
+              )
+            : contextId === null
+              ? isNull(sessionMessagesTable.inputContextId)
+              : undefined
         )
-        .run()
-      if (!changed.changes) return
-      return this.publishStagedFollowupTx(tx, sessionId, messageId, contextId ?? undefined)
-        ? 'membership'
-        : 'projection'
-    })
-    if (change) this.publishDeliveryChange(sessionId, messageId, change)
+      )
+      .run()
+    if (!changed.changes) return
+    return this.publishStagedFollowupTx(tx, sessionId, messageId, contextId ?? undefined) ? 'membership' : 'projection'
+  }
+
+  notifyUnsentMessageChange(sessionId: string, messageId: string, change: 'membership' | 'projection'): void {
+    this.publishDeliveryChange(sessionId, messageId, change)
+    notifyDataApiDataChange([{ endpoint: '/pa/conversation' }])
+  }
+
+  markUserMessageUnsent(sessionId: string, messageId: string, contextId?: string | null): void {
+    const change = application
+      .get('DbService')
+      .withWriteTx((tx) => this.markUserMessageUnsentTx(tx, sessionId, messageId, contextId))
+    if (change) this.notifyUnsentMessageChange(sessionId, messageId, change)
   }
 
   private rowToEntity(

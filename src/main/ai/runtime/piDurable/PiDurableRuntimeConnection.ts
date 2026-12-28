@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { ImageContent, Usage } from '@earendil-works/pi-ai'
-import type { EntryId } from '@earendil-works/pi-durable'
+import type { ConversationId, EntryId } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import {
@@ -226,9 +226,26 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (opened.status !== 'confirmed') throw new Error(opened.error.message)
     this.handle = opened.value
     this.context = contexts.bindContext(this.context.id, this.handle.thread.id)
-    const restored = this.handle.durable.followups()
+    let restored = this.handle.durable.followups()
     if (this.managedSchedule && (restored.length || recoverChildren.length))
       throw new Error('Unexpected queued work on private native root')
+    if (root.desktop.coordinatorRoot && restored.length) {
+      const [{ BACKGROUND_CONTEXT }, { LiveDoc }] = await Promise.all([
+        import('@earendil-works/chord/context'),
+        import('@earendil-works/pi-durable')
+      ])
+      const threadId = Number(this.handle.thread.id) as ConversationId
+      const hasActiveRun = await this.runtime.durable.commit(
+        async (tx) => Boolean((await tx.doc(LiveDoc, threadId)).run),
+        BACKGROUND_CONTEXT
+      )
+      if (!hasActiveRun) {
+        for (const { inputId } of restored) {
+          await this.handle.durable.changeFollowups({ type: 'withdraw', inputId })
+        }
+        restored = this.handle.durable.followups()
+      }
+    }
     for (const { inputId } of restored) this.stagedFollowups.add(inputId)
     this.publishFollowups(restored, this.handle.durable.followupsPaused(), true)
     await saveDurableRequest(this.runtime, this.handle.thread.id, this.input)

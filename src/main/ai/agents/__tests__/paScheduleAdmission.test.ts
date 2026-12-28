@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -261,5 +262,52 @@ describe('managed schedule admission', () => {
     expect(readScheduledTurnTx(dbh.db, 'another-session', 'bound-input', 'bound-reply')).toBeNull()
     vi.mocked(verifyPaPlanTx).mockReturnValue(false)
     expect(readScheduledTurnTx(dbh.db, target, 'bound-input', 'bound-reply')).toBeNull()
+  })
+
+  it('yields due managed schedules to runnable composer follow-ups on the target session', async () => {
+    const taskId = seedRun('due-run')
+    await handoffRun('due-run', taskId)
+    let runnable = true
+    MockApplicationUtils.setService('ComposerFollowupQueueService', {
+      hasRunnableItemsForSession: (sessionId: string) => runnable && sessionId === target
+    })
+
+    expect(coordinatorService.nextBackgroundInputTx(dbh.db, target)).toMatchObject({ source: 'user' })
+    runnable = false
+    const chosen = coordinatorService.nextBackgroundInputTx(dbh.db, target)
+    expect(isScheduledCandidateSource(chosen?.source)).toBe(true)
+    expect(chosen?.ref).toBe('due-run')
+  })
+
+  it('does not let an audit-only missed row demote an already queued run behind newer work', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t0 = readyAt
+      vi.setSystemTime(t0)
+      const olderPlan = seedRun('older-run', undefined, t0)
+      await handoffRun('older-run', olderPlan)
+
+      vi.setSystemTime(t0 + 1_000)
+      const newerPlan = seedRun('newer-run', undefined, t0 + 1_000)
+      await handoffRun('newer-run', newerPlan)
+
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          taskId: olderPlan,
+          agentId: 'worker',
+          trigger: 'missed',
+          status: 'missed',
+          planRevision: plan.revision,
+          scheduledAt: t0 + 2_000,
+          missedCount: 1,
+          finishedAt: t0 + 10_000
+        })
+        .run()
+
+      expect(eligibleScheduledRunTx(dbh.db, target)?.run.id).toBe('older-run')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

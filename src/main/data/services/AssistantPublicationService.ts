@@ -163,8 +163,8 @@ function fileTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
   }
 }
 
-function resultsTx(tx: DbOrTx, work: AssistantWorkRow, receiptId: string): WorkArtifact[] {
-  return coordinatorResultFilePartsTx(tx, work.deliveryId).flatMap((part) => {
+function resultsTx(tx: DbOrTx, work: AssistantWorkRow, receiptId: string, requireCurrent = true): WorkArtifact[] {
+  return coordinatorResultFilePartsTx(tx, work.deliveryId, requireCurrent).flatMap((part) => {
     const id = readCherryMeta(part)?.fileEntryId
     if (!id || !hasMaterialFileRefTx(tx, receiptId, id)) return []
     return [{ fileEntryId: id, name: part.filename || 'file', mediaType: part.mediaType }]
@@ -544,6 +544,7 @@ class AssistantPublicationService {
     const inputs = tx
       .select({
         id: messages.id,
+        userStatus: messages.status,
         replyId: messages.replyId,
         status: replies.status,
         data: messages.data,
@@ -584,7 +585,7 @@ class AssistantPublicationService {
       }
       return registered.has(fileEntryId) && hasMaterialFileRefTx(tx, sourceId, fileEntryId)
     }
-    for (const { id, replyId, status, data, at } of inputs) {
+    for (const { id, userStatus, replyId, status, data, at } of inputs) {
       const admission = data.paInput!
       const parts = readMaterialPartsTx(tx, sessionId, id)
       const text = parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
@@ -607,7 +608,9 @@ class AssistantPublicationService {
         entry.revision = admission.revision
       }
       if (!covered.has(id)) {
-        entry.state = (replyId ? status === 'pending' : !!data.coordinatorInput) ? 'processing' : 'retry'
+        entry.state = (replyId ? status === 'pending' : userStatus === 'success' && !!data.coordinatorInput)
+          ? 'processing'
+          : 'retry'
         if (replyId && entry.state === 'processing')
           entry.activity = application
             .getExisting('AgentSessionRuntimeService')
@@ -615,11 +618,18 @@ class AssistantPublicationService {
       }
       entries.push(entry)
     }
-    const retiredDelivery = memoize((id: string) => {
+    const historicalDelivery = memoize((id: string) => {
       const target = works.byDeliveryTx(tx, id)
-      if (target?.ownerSessionId !== sessionId) return
+      if (!target || target.ownerSessionId !== sessionId || target.parentDeliveryId || !works.isPublicTx(tx, target))
+        return
+      if (coordinatorWorkspaceId !== undefined && target.workspaceId !== coordinatorWorkspaceId) return
+      const verified = verifiedReceiptTx(tx, target)
+      if (verified) {
+        const files = new Set(resultsTx(tx, target, verified.id, false).map((a) => a.fileEntryId))
+        if (files.size) return { target, hasFile: (fid: string) => files.has(fid) }
+      }
       const receipt = retiredReceiptTx(tx, target)
-      return receipt ? { target, receipt } : undefined
+      return receipt ? { target, hasFile: (fid: string) => hasMaterialFileRefTx(tx, receipt.id, fid) } : undefined
     })
     let group: { sourceId: string; first: AssistantEntry } | undefined
     for (const row of declared) {
@@ -638,18 +648,23 @@ class AssistantPublicationService {
               card.artifacts.some((a) => a.fileEntryId === fid)
           )
         if (!admitted && deliveryId) {
-          const retired = retiredDelivery(deliveryId)
+          const historical = historicalDelivery(deliveryId)
           admitted =
-            !!retired &&
-            attached.some((m) => m.workRef === retired.target.workRef && m.revision === retired.target.revision) &&
-            hasMaterialFileRefTx(tx, retired.receipt.id, fid)
+            !!historical &&
+            attached.some(
+              (m) => m.workRef === historical.target.workRef && m.revision === historical.target.revision
+            ) &&
+            historical.hasFile(fid)
         }
         const f = admitted && fileTx(tx, fid)
         return f ? [f] : []
       })
       if (!text && !genUi && !navigation && !attachments.length) continue
       const workspaceId =
-        own?.project?.workspaceId ?? row.workspaceId ?? work.find((w) => w.workRef === workRef)?.workspaceId
+        own?.project?.workspaceId ??
+        row.workspaceId ??
+        work.find((w) => w.workRef === workRef)?.workspaceId ??
+        (workRef && revision ? works.byRevisionTx(tx, workRef, revision)?.workspaceId : undefined)
       const entry: AssistantEntry = {
         id,
         kind,

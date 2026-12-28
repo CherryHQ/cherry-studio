@@ -500,7 +500,8 @@ export class AgentTaskRunService {
           and(
             eq(agentTaskRunTable.taskId, taskId),
             isNotNull(agentTaskRunTable.planRevision),
-            isNotNull(agentTaskRunTable.finishedAt)
+            isNotNull(agentTaskRunTable.finishedAt),
+            ne(agentTaskRunTable.status, 'missed')
           )
         )
         .get()?.finishedAt ?? null

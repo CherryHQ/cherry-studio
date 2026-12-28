@@ -281,6 +281,7 @@ class CoordinatorService {
     return Boolean(
       runtime.hasPendingCoordinatorInput?.(sessionId) ||
       application.get('AiStreamManager').hasPendingSessionUser?.(buildAgentSessionTopicId(sessionId)) ||
+      application.getExisting('ComposerFollowupQueueService')?.hasRunnableItemsForSession?.(sessionId) ||
       this.hasWaitingUser(sessionId) ||
       messages.getCoordinatorInputOwnerTx(tx, sessionId)
     )
