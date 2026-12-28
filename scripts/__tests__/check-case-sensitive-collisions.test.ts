@@ -38,6 +38,12 @@ describe('findCaseOnlyStemCollisions', () => {
     expect(findCaseOnlyStemCollisions(['src/a/planModeHint.ts', 'src/b/PlanModeHint.ts'])).toEqual([])
   })
 
+  test('flags case-only directory differences on case-insensitive filesystems', () => {
+    expect(findCaseOnlyStemCollisions(['src/Feature/PlanModeHint.ts', 'src/feature/planModeHint.tsx'])).toEqual([
+      ['src/Feature/PlanModeHint.ts', 'src/feature/planModeHint.tsx']
+    ])
+  })
+
   test('flags declaration files that collide with a differently-cased source stem', () => {
     expect(findCaseOnlyStemCollisions(['src/types/Foo.d.ts', 'src/types/foo.ts'])).toEqual([
       ['src/types/Foo.d.ts', 'src/types/foo.ts']
