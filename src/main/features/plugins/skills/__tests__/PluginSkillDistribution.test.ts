@@ -910,6 +910,208 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       }
     })
 
+    it('does not let a second save overwrite a distinct first save to the same path on rollback', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'rollback-conflict-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Rollback Conflict Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // Two editors save different versions of the same file: the first lands in the
+      // incumbent tree just before the swap (detected by the after-swap guard), the
+      // second lands in the published replacement while that guard runs. Rollback
+      // must restore the first save untouched instead of copying the second over it,
+      // and must retain the rejected tree so the second save is not deleted either.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        const originalBeforeGuard = options.beforeSwapGuard
+        const originalAfterGuard = options.afterSwapGuard
+        return originalInstall({
+          ...options,
+          beforeSwapGuard: async () => {
+            await originalBeforeGuard?.()
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo first-edit\n')
+          },
+          afterSwapGuard: async (backupDir) => {
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo second-edit\n')
+            await originalAfterGuard?.(backupDir)
+          }
+        })
+      })
+      try {
+        await expect(
+          applyLegacySkillRemoteUpdate({
+            skillId: installed.id,
+            revision: check.revision,
+            overwriteLocalChanges: false
+          })
+        ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo first-edit\n'
+        )
+        const preservedDirs = (await fs.promises.readdir(path.dirname(installedDir))).filter((entry) =>
+          entry.startsWith(`${path.basename(installedDir)}.preserved-`)
+        )
+        expect(preservedDirs).toHaveLength(1)
+        await expect(
+          fs.promises.readFile(path.join(path.dirname(installedDir), preservedDirs[0], 'scripts', 'run.sh'), 'utf-8')
+        ).resolves.toBe('echo second-edit\n')
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(installed.contentHash)
+      } finally {
+        installSpy.mockRestore()
+      }
+    })
+
+    it('retains the rejected tree instead of deleting a post-swap save that cannot merge into the backup', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'rollback-file-to-dir-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Rollback File To Dir Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      await fs.promises.writeFile(path.join(codexSkill, 'helpers'), 'helper-file-v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      // The update replaces the regular file `helpers` with a directory `helpers/`.
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      await fs.promises.rm(path.join(codexSkill, 'helpers'))
+      await fs.promises.mkdir(path.join(codexSkill, 'helpers'))
+      await fs.promises.writeFile(path.join(codexSkill, 'helpers', 'run.sh'), 'echo run-v2\n')
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // A first save triggers rejection via the backup guard; a second save lands in
+      // the replacement's new `helpers/run.sh`. The backup cannot represent that path
+      // (its `helpers` is a regular file), so the merge fails — rollback must retain
+      // the rejected tree rather than deleting the only copy of the second save.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        const originalBeforeGuard = options.beforeSwapGuard
+        const originalAfterGuard = options.afterSwapGuard
+        return originalInstall({
+          ...options,
+          beforeSwapGuard: async () => {
+            await originalBeforeGuard?.()
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo first-edit\n')
+          },
+          afterSwapGuard: async (backupDir) => {
+            await fs.promises.writeFile(path.join(installedDir, 'helpers', 'run.sh'), 'echo second-save\n')
+            await originalAfterGuard?.(backupDir)
+          }
+        })
+      })
+      try {
+        await expect(
+          applyLegacySkillRemoteUpdate({
+            skillId: installed.id,
+            revision: check.revision,
+            overwriteLocalChanges: false
+          })
+        ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+
+        await expect(fs.promises.readFile(path.join(installedDir, 'helpers'), 'utf-8')).resolves.toBe(
+          'helper-file-v1\n'
+        )
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo first-edit\n'
+        )
+        const preservedDirs = (await fs.promises.readdir(path.dirname(installedDir))).filter((entry) =>
+          entry.startsWith(`${path.basename(installedDir)}.preserved-`)
+        )
+        expect(preservedDirs).toHaveLength(1)
+        await expect(
+          fs.promises.readFile(path.join(path.dirname(installedDir), preservedDirs[0], 'helpers', 'run.sh'), 'utf-8')
+        ).resolves.toBe('echo second-save\n')
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(installed.contentHash)
+      } finally {
+        installSpy.mockRestore()
+      }
+    })
+
+    it('does not conflate nested SKILL.md and skill.md files during rollback preservation', async () => {
+      // The scenario needs a case-sensitive filesystem to hold both nested names;
+      // on a case-insensitive filesystem the two files cannot coexist at all.
+      const probeDir = await createTempDir('case-probe-')
+      await fs.promises.mkdir(path.join(probeDir, 'docs'))
+      await fs.promises.writeFile(path.join(probeDir, 'docs', 'SKILL.md'), 'upper\n')
+      await fs.promises.writeFile(path.join(probeDir, 'docs', 'skill.md'), 'lower\n')
+      if ((await fs.promises.readdir(path.join(probeDir, 'docs'))).length !== 2) return
+
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'rollback-nested-descriptor-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.mkdir(path.join(codexSkill, 'docs'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Rollback Nested Descriptor Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      await fs.promises.writeFile(path.join(codexSkill, 'docs', 'SKILL.md'), 'upper-v1\n')
+      await fs.promises.writeFile(path.join(codexSkill, 'docs', 'skill.md'), 'lower-v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // A first save to scripts/run.sh triggers rejection; a second save edits only
+      // the lowercase nested descriptor in the published replacement. Rollback must
+      // restore that edit to docs/skill.md and leave docs/SKILL.md untouched, instead
+      // of conflating the two nested names into one map entry.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        const originalBeforeGuard = options.beforeSwapGuard
+        const originalAfterGuard = options.afterSwapGuard
+        return originalInstall({
+          ...options,
+          beforeSwapGuard: async () => {
+            await originalBeforeGuard?.()
+            await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo first-edit\n')
+          },
+          afterSwapGuard: async (backupDir) => {
+            await fs.promises.writeFile(path.join(installedDir, 'docs', 'skill.md'), 'lower-second-edit\n')
+            await originalAfterGuard?.(backupDir)
+          }
+        })
+      })
+      try {
+        await expect(
+          applyLegacySkillRemoteUpdate({
+            skillId: installed.id,
+            revision: check.revision,
+            overwriteLocalChanges: false
+          })
+        ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+
+        await expect(fs.promises.readFile(path.join(installedDir, 'docs', 'SKILL.md'), 'utf-8')).resolves.toBe(
+          'upper-v1\n'
+        )
+        await expect(fs.promises.readFile(path.join(installedDir, 'docs', 'skill.md'), 'utf-8')).resolves.toBe(
+          'lower-second-edit\n'
+        )
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo first-edit\n'
+        )
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(installed.contentHash)
+      } finally {
+        installSpy.mockRestore()
+      }
+    })
+
     it('does not adopt a pre-projection edit as the baseline even when a corrective baseline write would fail', async () => {
       const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'projection-race-skill')
       await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
@@ -1162,8 +1364,12 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       // leaving both Claude and external export mirrors pointing to valid restored v1 files.
       expect(fs.readFileSync(claudeMirror, 'utf8')).toContain('# v1')
       expect(fs.readFileSync(externalMirror, 'utf8')).toContain('# v1')
-      expect(fs.realpathSync(path.dirname(claudeMirror))).toBe(fs.realpathSync(pkgDir))
-      expect(fs.realpathSync(path.dirname(externalMirror))).toBe(fs.realpathSync(pkgDir))
+      // On POSIX the mirrors are symlinks into the restored package dir; on Windows
+      // they are verified copies by design, so only their restored v1 contents hold.
+      if (process.platform !== 'win32') {
+        expect(fs.realpathSync(path.dirname(claudeMirror))).toBe(fs.realpathSync(pkgDir))
+        expect(fs.realpathSync(path.dirname(externalMirror))).toBe(fs.realpathSync(pkgDir))
+      }
       expect(fs.existsSync(path.join(tempRoot, 'claude-skills', 'relocate-tools--one'))).toBe(false)
     })
 

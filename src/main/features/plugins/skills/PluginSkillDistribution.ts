@@ -194,7 +194,7 @@ async function snapshotLocalSkillSource(canonicalPath: string): Promise<{ snapsh
     try {
       const baseName = path.basename(canonicalPath)
       const snapshotDir = path.join(tempDir, baseName && baseName !== '.' && baseName !== '..' ? baseName : 'source')
-      await copyDirectoryRecursive(canonicalPath, snapshotDir, { strict: true })
+      await copyDirectoryRecursive(canonicalPath, snapshotDir)
       // `.git` is never installed (the staged package tree strips every `.git` entry
       // recursively, and content hashes exclude `.git` at any depth) so remove all of
       // them from the immutable snapshot with the same semantics. Otherwise the
@@ -299,6 +299,13 @@ async function inspectManagedTreeOnce(installedDir: string): Promise<ManagedTree
  * pass and would be discarded by the swap that follows. Two agreeing passes prove the
  * observed tree was stable while it was read; any intervening save changes the second
  * pass and aborts as stale instead of being silently overwritten.
+ *
+ * Scope of the guarantee: this detects saves made through the tree's paths while the
+ * passes run. A writer that keeps a file descriptor open across the package rename
+ * and writes after the final inspection writes into the renamed-aside inode; path-based
+ * hashing cannot observe that write, and on a successful commit the backup holding it
+ * is removed. Rollback preservation covers the failed-commit case for path-visible
+ * writes (see `preservePostSwapEdits` in PluginManagerService).
  */
 async function inspectManagedTreeStable(installedDir: string): Promise<ManagedTreeInspection> {
   const first = await inspectManagedTreeOnce(installedDir)
@@ -618,16 +625,32 @@ async function resyncSystemSkill(
   }
   // Fresh registration check: another view may have uninstalled or re-pointed
   // this origin after the pre-lock discovery. Refuse to overwrite an unrelated registration.
-  const freshByOrigin = agentGlobalSkillService
-    .list()
-    .filter((entry) => isSkillFileSourceUrl(entry.sourceUrl))
-    .find((entry) => {
-      try {
-        return fileURLToPath(entry.sourceUrl!) === canonicalPath
-      } catch {
-        return false
+  // Compare the same way as the persisted-origin check above: `canonicalPath` is
+  // realpath-normalized, so a raw `fileURLToPath` spelling that traverses a symlink
+  // (symlinked home, `/tmp` on macOS, ...) must be realpath-resolved before comparing,
+  // otherwise a duplicate registration of the same folder slips past this guard.
+  let freshByOrigin: ReturnType<typeof agentGlobalSkillService.list>[number] | undefined
+  for (const entry of agentGlobalSkillService.list()) {
+    if (!isSkillFileSourceUrl(entry.sourceUrl)) continue
+    let rawPath: string
+    try {
+      rawPath = fileURLToPath(entry.sourceUrl!)
+    } catch {
+      continue
+    }
+    if (rawPath === canonicalPath) {
+      freshByOrigin = entry
+      break
+    }
+    try {
+      if ((await fs.promises.realpath(rawPath)) === canonicalPath) {
+        freshByOrigin = entry
+        break
       }
-    })
+    } catch {
+      // Unresolvable origin cannot be this folder; keep scanning.
+    }
+  }
   if (freshByOrigin && freshByOrigin.id !== skillId) {
     throw new Error(`System skill is already imported: ${freshByOrigin.folderName}`)
   }

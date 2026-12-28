@@ -166,12 +166,15 @@ interface PostSwapTreeFile {
 }
 
 function canonicalPostSwapTreeKey(relPath: string): string {
-  const segments = relPath.split('/')
-  const last = segments[segments.length - 1]
-  if (last && last.toLowerCase() === 'skill.md') {
-    segments[segments.length - 1] = 'SKILL.md'
+  // Only the root descriptor is renamed `skill.md` -> `SKILL.md` during reconcile,
+  // so only the root name may be canonicalized. Nested `SKILL.md`/`skill.md` files
+  // are distinct files on case-sensitive filesystems (the installer keys them by
+  // their exact nested paths); canonicalizing those would conflate two different
+  // helpers and make an edit to one invisible to rollback preservation.
+  if (!relPath.includes('/') && relPath.toLowerCase() === 'skill.md') {
+    return 'SKILL.md'
   }
-  return segments.join('/')
+  return relPath
 }
 
 async function collectPostSwapTreeFiles(rootDir: string): Promise<Map<string, PostSwapTreeFile>> {
@@ -203,36 +206,74 @@ async function postSwapFilesMatch(a: PostSwapTreeFile, b: PostSwapTreeFile): Pro
 /**
  * Preserve external edits saved into a just-published package tree when the commit is
  * rolled back. Files in the swapped tree that differ from the staged package (or that
- * the staged package lacks, or whose staged counterpart was deleted) are post-swap
- * edits: merging them into the quarantined backup restores them at the installed
- * path instead of deleting them with the rejected replacement. Identical files —
- * the unpublished-version bytes themselves — are never merged.
+ * the staged package lacks) are post-swap edits: merging them into the quarantined
+ * backup restores them at the installed path instead of deleting them with the
+ * rejected replacement. Identical files — the unpublished-version bytes themselves —
+ * are never merged.
+ *
+ * A post-swap edit is merged only when doing so cannot destroy a distinct incumbent
+ * version: the backup has no file at that path, or the backup file is byte-identical
+ * to the staged file (so overwriting it loses nothing that the staged package does
+ * not already carry). When the backup holds a different version — e.g. a first editor
+ * saved into the incumbent tree before the swap and a second editor saved a different
+ * version into the published replacement — the backup is left untouched and the
+ * swapped file is reported as unpreserved instead of being copied over the only copy
+ * of the first edit. Likewise, a merge that fails (e.g. the backup holds a regular
+ * file `helpers` where the replacement has a directory `helpers/`, so the destination
+ * directory cannot be created) marks that file unpreserved rather than aborting the
+ * remaining files. The caller retains the rejected swapped tree whenever this returns
+ * true, so unpreserved edits survive on disk instead of being deleted with it.
  */
-async function preservePostSwapEdits(swappedDir: string, stagedDir: string, backupDir: string): Promise<void> {
+async function preservePostSwapEdits(swappedDir: string, stagedDir: string, backupDir: string): Promise<boolean> {
   const [swappedFiles, stagedFiles, backupFiles] = await Promise.all([
     collectPostSwapTreeFiles(swappedDir),
     collectPostSwapTreeFiles(stagedDir),
     collectPostSwapTreeFiles(backupDir)
   ])
+  let unpreserved = false
   for (const [key, entry] of swappedFiles) {
-    const stagedEntry = stagedFiles.get(key)
-    if (stagedEntry && (await postSwapFilesMatch(entry, stagedEntry))) continue
-    const backupEntry = backupFiles.get(key)
-    const destRelPath = backupEntry ? backupEntry.relPath : entry.relPath
-    const destPath = path.join(backupDir, ...destRelPath.split('/'))
-    await fs.promises.mkdir(path.dirname(destPath), { recursive: true })
-    await fs.promises.copyFile(entry.fullPath, destPath)
-    await fs.promises.chmod(destPath, entry.mode).catch(() => undefined)
-  }
-  for (const key of stagedFiles.keys()) {
-    if (swappedFiles.has(key)) continue
-    const backupEntry = backupFiles.get(key)
-    if (backupEntry) {
-      await fs.promises
-        .rm(path.join(backupDir, ...backupEntry.relPath.split('/')), { force: true })
-        .catch(() => undefined)
+    try {
+      const stagedEntry = stagedFiles.get(key)
+      if (stagedEntry && (await postSwapFilesMatch(entry, stagedEntry))) continue
+      const backupEntry = backupFiles.get(key)
+      if (backupEntry && (await postSwapFilesMatch(entry, backupEntry))) continue
+      const canMergeIntoBackup =
+        !backupEntry || (stagedEntry !== undefined && (await postSwapFilesMatch(backupEntry, stagedEntry)))
+      if (!canMergeIntoBackup) {
+        // Both trees carry a distinct version of this path; overwriting the backup
+        // would destroy the incumbent edit. Leave the backup untouched and let the
+        // caller retain the swapped tree.
+        unpreserved = true
+        continue
+      }
+      const destRelPath = backupEntry ? backupEntry.relPath : entry.relPath
+      const destPath = path.join(backupDir, ...destRelPath.split('/'))
+      await fs.promises.mkdir(path.dirname(destPath), { recursive: true })
+      await fs.promises.copyFile(entry.fullPath, destPath)
+      await fs.promises.chmod(destPath, entry.mode).catch(() => undefined)
+    } catch {
+      // A single file that cannot be merged (path-type conflict, vanishing entry,
+      // ...) must not abort preservation of the remaining files; retain the tree.
+      unpreserved = true
     }
   }
+  for (const [key, stagedEntry] of stagedFiles) {
+    if (swappedFiles.has(key)) continue
+    // The staged file was deleted from the published replacement after the swap.
+    // Propagate that deletion to the backup only when the backup copy is identical
+    // to the staged file; a distinct incumbent version is retained instead of being
+    // deleted by a deletion it never saw.
+    const backupEntry = backupFiles.get(key)
+    if (!backupEntry) continue
+    try {
+      if (await postSwapFilesMatch(backupEntry, stagedEntry)) {
+        await fs.promises.rm(path.join(backupDir, ...backupEntry.relPath.split('/')), { force: true })
+      }
+    } catch {
+      // Retaining the backup file is the data-preserving outcome; nothing to record.
+    }
+  }
+  return unpreserved
 }
 
 function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefined {
@@ -1077,8 +1118,14 @@ export class PluginManagerService extends BaseService {
      * restores the previous package, so an external edit that landed after
      * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
      * being deleted with the backup. Edits saved into the published replacement while
-     * this guard runs are likewise preserved: rollback merges files that diverge
-     * from the staged package into the backup before restoring it.
+     * this guard runs are likewise preserved on rollback: files that diverge from the
+     * staged package are merged into the backup before restoring it, unless the backup
+     * holds a distinct version of the same path or the merge cannot be represented
+     * there, in which case the backup is restored untouched and the rejected tree is
+     * retained as a `.preserved-` sibling rather than deleted. This covers writes the
+     * guards can observe through the installed/backup paths; a write through a file
+     * descriptor held open across the rename, landing after the final inspection,
+     * cannot be detected by path-based hashing.
      */
     readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
@@ -1146,8 +1193,14 @@ export class PluginManagerService extends BaseService {
      * restores the previous package, so an external edit that landed after
      * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
      * being deleted with the backup. Edits saved into the published replacement while
-     * this guard runs are likewise preserved: rollback merges files that diverge
-     * from the staged package into the backup before restoring it.
+     * this guard runs are likewise preserved on rollback: files that diverge from the
+     * staged package are merged into the backup before restoring it, unless the backup
+     * holds a distinct version of the same path or the merge cannot be represented
+     * there, in which case the backup is restored untouched and the rejected tree is
+     * retained as a `.preserved-` sibling rather than deleted. This covers writes the
+     * guards can observe through the installed/backup paths; a write through a file
+     * descriptor held open across the rename, landing after the final inspection,
+     * cannot be detected by path-based hashing.
      */
     readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
@@ -1346,18 +1399,44 @@ export class PluginManagerService extends BaseService {
           // Preserve post-swap external edits (saved into the published replacement
           // while guards, parsing or projection ran) by merging them into the
           // quarantined backup before deleting the rejected tree, so rollback
-          // restores them at the installed path instead of erasing them.
+          // restores them at the installed path instead of erasing them. Edits that
+          // cannot be merged without overwriting a distinct incumbent version (or
+          // whose merge fails, e.g. a file-vs-directory path conflict) are not
+          // silently dropped: the rejected tree is retained next to the installed
+          // path as a `.preserved-` sibling instead of being deleted, and the backup
+          // is restored untouched for those paths.
+          let retainSwappedTree = false
           if (hasBackup) {
-            await preservePostSwapEdits(finalPackageDir, params.fetched.packageRoot, backupDir).catch(
-              (preserveError) => {
-                logger.warn('Failed to preserve post-swap edits during plugin rollback', {
-                  pluginId,
-                  error: preserveError
-                })
-              }
+            retainSwappedTree = await preservePostSwapEdits(
+              finalPackageDir,
+              params.fetched.packageRoot,
+              backupDir
+            ).catch((preserveError) => {
+              logger.warn('Failed to preserve post-swap edits during plugin rollback', {
+                pluginId,
+                error: preserveError
+              })
+              return true
+            })
+          }
+          if (!retainSwappedTree) {
+            await fs.promises.rm(finalPackageDir, { recursive: true, force: true }).catch(() => {})
+          } else {
+            const preservedDir = `${finalPackageDir}.preserved-${randomUUID()}`
+            const retained = await fs.promises
+              .rename(finalPackageDir, preservedDir)
+              .then(() => preservedDir)
+              .catch(() => null)
+            // If the rename itself fails, leave the rejected tree in place: deleting
+            // it would destroy the only copy of the unpreserved edit, and the backup
+            // restore below is skipped while the installed path is still occupied.
+            logger.warn(
+              retained
+                ? 'Retained rejected plugin package with unpreserved post-swap edits during rollback'
+                : 'Failed to retain rejected plugin package during rollback; leaving it in place',
+              { pluginId, preservedDir: retained ?? preservedDir }
             )
           }
-          await fs.promises.rm(finalPackageDir, { recursive: true, force: true }).catch(() => {})
         }
         if (hasBackup && !(await this.pathExists(finalPackageDir))) {
           await fs.promises.rename(backupDir, finalPackageDir).catch(() => {})
