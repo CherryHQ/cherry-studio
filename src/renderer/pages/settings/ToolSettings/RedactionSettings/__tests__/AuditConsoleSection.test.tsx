@@ -12,13 +12,13 @@ const { mockIpcRequest, mockIpcOn, mockToastSuccess, mockToastError, liveListene
   const listeners = new Set<(event: RedactionLiveEvent) => void>()
   return {
     liveListeners: listeners,
-    mockIpcRequest: vi.fn(async (route: string) => {
+    mockIpcRequest: vi.fn(async (route: string): Promise<unknown> => {
       if (route === 'redaction.reveal_value') return { value: 'alice@example.com' }
       if (route === 'redaction.whitelist_by_hash') return { added: true }
       return {}
     }),
-    mockIpcOn: vi.fn((_event: string, listener: (payload: RedactionLiveEvent) => void) => {
-      listeners.add(listener)
+    mockIpcOn: vi.fn((event: string, listener: (payload: RedactionLiveEvent) => void) => {
+      if (event === 'redaction.live_event') listeners.add(listener)
       return () => {
         listeners.delete(listener)
       }
@@ -186,6 +186,22 @@ describe('AuditConsoleSection', () => {
         mutate: vi.fn()
       } as never
     })
+  })
+
+  it.each(['requests', 'values'])('sends only the settled %s keyword through managed IPC', async (mode) => {
+    const user = userEvent.setup()
+    render(<AuditConsoleSection days={30} overview={overview} />)
+    if (mode === 'values') await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' }))
+    const input = screen.getByPlaceholderText('settings.redaction.audit.search_placeholder')
+    mockIpcRequest.mockResolvedValueOnce([])
+    await user.type(input, 'private')
+    for (const [, options] of mockUseQuery.mock.calls) {
+      if (options?.query) expect(options.query).not.toHaveProperty('search')
+    }
+    expect(await screen.findByText('settings.redaction.audit.empty_' + mode)).toBeInTheDocument()
+    expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('redaction.search_' + mode, { days: 30, search: 'private' })
+    await user.clear(input)
+    expect(screen.getByText(mode === 'values' ? 'a***@example.com' : 'Codex')).toBeInTheDocument()
   })
 
   it('opens request details, reveals encrypted value, and adds to whitelist', async () => {
