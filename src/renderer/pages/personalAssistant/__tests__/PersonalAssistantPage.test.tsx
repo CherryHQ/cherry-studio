@@ -16,6 +16,7 @@ import { toast } from '@renderer/services/toast'
 import type { AgentConfigChangePreview } from '@shared/ai/agentConfigToolOutput'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type {
+  AssistantConversation,
   AssistantEntry,
   ProjectScope,
   WorkArtifact,
@@ -83,6 +84,8 @@ async function openPage({
   work = [makeWork('first', 1), makeWork('second', 2)],
   works,
   hasMore,
+  nextBefore,
+  conversationPages,
   scopes = [],
   workspaces = [],
   approval,
@@ -97,6 +100,8 @@ async function openPage({
   work?: WorkCardData[]
   works?: WorkCardData[]
   hasMore?: boolean
+  nextBefore?: number
+  conversationPages?: Record<number, AssistantConversation>
   scopes?: ProjectScope[]
   workspaces?: AgentWorkspaceEntity[]
   approval?: PersonalAssistantApprovalPreview | Promise<PersonalAssistantApprovalPreview>
@@ -109,7 +114,12 @@ async function openPage({
   MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', true)
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
-  const conversation = { entries, work, ...(hasMore !== undefined ? { hasMore } : {}) }
+  const conversation = {
+    entries,
+    work,
+    ...(hasMore !== undefined ? { hasMore } : {}),
+    ...(nextBefore !== undefined ? { nextBefore } : {})
+  }
   const knownWorks = works ? [...work, ...works] : work
   const reads: Record<string, unknown> = {
     '/pa/conversation': conversation,
@@ -133,10 +143,16 @@ async function openPage({
     },
     '/providers': []
   }
-  vi.mocked(dataApiService.get).mockImplementation(async (path) => {
+  vi.mocked(dataApiService.get).mockImplementation(async (path, options) => {
     if (path === '/agents/pa' && failAgentOnce) {
       failAgentOnce = false
       throw new Error('Temporary agent lookup failure')
+    }
+    if (path === '/pa/conversation') {
+      const before = options?.query && 'before' in options.query ? options.query.before : undefined
+      if (typeof before === 'number' && conversationPages && before in conversationPages) {
+        return conversationPages[before] as never
+      }
     }
     if (!(path in reads)) throw Error('Unexpected request to ' + path)
     return reads[path] as never
@@ -1186,43 +1202,120 @@ it('renders independent /pa/works items in the sidebar and refreshes them on /pa
   expect(await within(detailPanel).findByText(en['personal_assistant.work.status.completed'])).toBeVisible()
 })
 
-it('requests paginated conversation history and loads earlier messages when hasMore is true', async () => {
+it('requests cursor-paginated conversation history, merges without duplicates, and preserves live tail updates', async () => {
   const user = userEvent.setup()
-  const latestEntry: AssistantEntry = {
-    id: 'latest',
+  const latestInput: AssistantEntry = {
+    id: 'latest-input',
     kind: 'input',
     text: 'Latest message',
     attachments: [],
     createdAt: 500
   }
-  const earlierEntry: AssistantEntry = {
-    id: 'earlier',
+  const latestProcessing: AssistantEntry = {
+    id: 'latest-reply',
+    kind: 'answer',
+    text: 'Working on it...',
+    state: 'processing',
+    attachments: [],
+    createdAt: 550
+  }
+  const middleEntry: AssistantEntry = {
+    id: 'middle',
     kind: 'input',
-    text: 'Earlier message',
+    text: 'Middle page message',
+    attachments: [],
+    createdAt: 300
+  }
+  const overlappingStaleTail: AssistantEntry = {
+    id: 'latest-input',
+    kind: 'input',
+    text: 'Stale duplicate copy',
+    attachments: [],
+    createdAt: 500
+  }
+  const oldestEntry: AssistantEntry = {
+    id: 'oldest',
+    kind: 'input',
+    text: 'Oldest page message',
     attachments: [],
     createdAt: 100
   }
   const { reads } = await openPage({
-    entries: [latestEntry],
+    entries: [latestInput, latestProcessing],
     work: [],
-    hasMore: true
+    hasMore: true,
+    nextBefore: 500,
+    conversationPages: {
+      500: {
+        entries: [middleEntry, overlappingStaleTail],
+        work: [],
+        hasMore: true,
+        nextBefore: 300
+      },
+      300: {
+        entries: [oldestEntry],
+        work: [],
+        hasMore: false
+      }
+    }
   })
 
   const loadEarlier = await screen.findByRole('button', { name: en['personal_assistant.load_earlier'] })
   expect(loadEarlier).toBeVisible()
   expect(dataApiService.get).toHaveBeenCalledWith('/pa/conversation', expect.objectContaining({ query: { limit: 50 } }))
 
-  reads['/pa/conversation'] = { entries: [earlierEntry, latestEntry], work: [], hasMore: false }
+  // Load first older page using cursor before=500.
   await user.click(loadEarlier)
-
-  expect(await screen.findByText('Earlier message')).toBeVisible()
+  expect(await screen.findByText('Middle page message')).toBeVisible()
   expect(dataApiService.get).toHaveBeenCalledWith(
     '/pa/conversation',
-    expect.objectContaining({ query: { limit: 100 } })
+    expect.objectContaining({ query: { limit: 50, before: 500 } })
+  )
+  // Live tail wins over overlapping older copy and deduplicates by id.
+  expect(screen.getAllByText('Latest message')).toHaveLength(1)
+  expect(screen.queryByText('Stale duplicate copy')).not.toBeInTheDocument()
+  // Second older page is still available.
+  const loadEarlierAgain = screen.getByRole('button', { name: en['personal_assistant.load_earlier'] })
+  expect(loadEarlierAgain).toBeVisible()
+
+  // Load second older page using cursor before=300.
+  await user.click(loadEarlierAgain)
+  expect(await screen.findByText('Oldest page message')).toBeVisible()
+  expect(dataApiService.get).toHaveBeenCalledWith(
+    '/pa/conversation',
+    expect.objectContaining({ query: { limit: 50, before: 300 } })
   )
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: en['personal_assistant.load_earlier'] })).not.toBeInTheDocument()
   )
+
+  // Live tail refetch updates processing -> answer while preserving previously loaded older pages.
+  reads['/pa/conversation'] = {
+    entries: [
+      latestInput,
+      {
+        ...latestProcessing,
+        text: 'Final settled answer',
+        state: undefined
+      }
+    ],
+    work: [],
+    hasMore: true,
+    nextBefore: 500
+  }
+  act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/conversation' }]))
+  expect(await screen.findByText('Final settled answer')).toBeVisible()
+  expect(screen.getByText('Middle page message')).toBeVisible()
+  expect(screen.getByText('Oldest page message')).toBeVisible()
+  expect(screen.queryByRole('button', { name: en['personal_assistant.load_earlier'] })).not.toBeInTheDocument()
+
+  // Verify every /pa/conversation query used limit <= 50 (never exceeding backend's 500 limit).
+  const conversationCalls = vi.mocked(dataApiService.get).mock.calls.filter(([path]) => path === '/pa/conversation')
+  expect(conversationCalls.length).toBeGreaterThanOrEqual(3)
+  for (const [, options] of conversationCalls) {
+    const limit = options?.query && 'limit' in options.query ? options.query.limit : undefined
+    expect(limit).toBe(50)
+  }
 })
 
 it('shows the 5-minute stall notice only on stalled running work without a pending approval', async () => {

@@ -20,6 +20,7 @@ import {
 } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { findProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { findCoordinatorModelTx, readSessionModelTx, resolveSessionModel } from '@data/services/coordinatorModel'
@@ -137,6 +138,25 @@ export interface AgentSessionTurnAuthority {
   wakeupKind?: 'mcp-task' | 'mcp-events'
 }
 
+export function resolveCoordinatedPermissionModeOverride(
+  db: DbOrTx,
+  deliveryMessage: Pick<AgentSessionMessageEntity, 'id' | 'delivery'>,
+  supportedModes: readonly AgentPermissionMode[]
+): AgentPermissionMode | undefined {
+  const work = assistantWorkService.byDeliveryTx(db, deliveryMessage.id)
+  const project = work?.workspaceId ? findProjectTx(db, work.workspaceId) : undefined
+  if (project && project.state !== 'active') {
+    throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', 'Project is paused or archived')
+  }
+  const rawMode =
+    project?.state === 'active'
+      ? project.policyOverride?.permissionMode
+      : project
+        ? undefined
+        : deliveryMessage.delivery?.permissionModeOverride
+  return rawMode && supportedModes.some((mode) => mode === rawMode) ? rawMode : undefined
+}
+
 export class AgentChatContextProvider implements ChatContextProvider {
   readonly name = 'agent-session'
   readonly isPersistentConversation = true
@@ -247,8 +267,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
         : undefined
     const permissionModeOverride =
       isHeadless && !coordinatorReceipt
-        ? coordinated
-          ? supportedDeliveryMode
+        ? coordinated && deliveryMessage
+          ? resolveCoordinatedPermissionModeOverride(
+              application.get('DbService').getDb(),
+              deliveryMessage,
+              supportedModes
+            )
           : (authority.permissionModeOverride ?? supportedDeliveryMode)
         : undefined
 

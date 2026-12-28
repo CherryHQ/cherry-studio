@@ -34,7 +34,6 @@ import {
   scheduledDispatchAttachmentLabels
 } from '@main/ai/messages/coordinatorAttachments'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
@@ -452,13 +451,6 @@ export async function dispatchWork(
       if (selectionIdentity && selectionIdentity.checkoutIdentity !== checkoutIdentity) conflict()
       if (prior && !input.transfer && prior.envelope.checkoutIdentity !== checkoutIdentity) conflict()
       const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
-      const rawOverride = findProjectTx(tx, target.workspaceId)?.policyOverride?.permissionMode
-      const supportedModes =
-        target.agentType in AGENT_RUNTIME_CAPABILITIES
-          ? AGENT_RUNTIME_CAPABILITIES[target.agentType as keyof typeof AGENT_RUNTIME_CAPABILITIES].permissionModes
-          : undefined
-      const permissionModeOverride =
-        rawOverride && supportedModes?.some((mode) => mode === rawOverride) ? rawOverride : undefined
       const request = messages.acceptCoordinatorDeliveryTx(tx, {
         senderAgentId: origin.agentId,
         senderSessionId: origin.sessionId,
@@ -467,7 +459,6 @@ export async function dispatchWork(
         receiverPurpose: target.purpose,
         checkoutIdentity,
         parentId: anchor,
-        ...(permissionModeOverride && { permissionModeOverride }),
         ...coordinatorMaterialPayload(materials)
       })
       const row = works.recordTx(tx, {

@@ -101,15 +101,88 @@ export function CoordinatorConversation({
   const { agent, error: agentError, revalidate: refetchAgent } = useAgent(agentId)
   const [sharedModel, setSharedModel] = usePreference('feature.personal_assistant.model_id', { optimistic: false })
   const modelId = isUniqueModelId(sharedModel) ? sharedModel : null
-  const [entryLimit, setEntryLimit] = useState(CONVERSATION_PAGE_SIZE)
   const { data, error, refetch } = useQuery('/pa/conversation', {
-    query: { limit: entryLimit },
+    query: { limit: CONVERSATION_PAGE_SIZE },
     swrOptions: {
       revalidateOnMount: true,
       keepPreviousData: true
     }
   })
   useDataChange('/pa/conversation', () => void refetch())
+  const [olderPages, setOlderPages] = useState<{
+    sessionId: string
+    entries: AssistantEntry[]
+    hasMore: boolean
+    nextBefore?: number
+    loading: boolean
+  } | null>(null)
+  const olderState = olderPages?.sessionId === binding.mainSessionId ? olderPages : null
+  const hasLoadedOlder = olderState !== null
+  const loadingOlderSessionRef = useRef<string | null>(null)
+  const mainSessionIdRef = useRef(binding.mainSessionId)
+  useEffect(() => {
+    mainSessionIdRef.current = binding.mainSessionId
+  }, [binding.mainSessionId])
+  const mergedEntries = useMemo(() => {
+    const tailEntries = data?.entries ?? []
+    if (!olderState?.entries.length) return tailEntries
+    const byId = new Map<string, AssistantEntry>()
+    for (const entry of olderState.entries) byId.set(entry.id, entry)
+    for (const entry of tailEntries) byId.set(entry.id, entry)
+    return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt)
+  }, [data?.entries, olderState?.entries])
+  const hasMore = hasLoadedOlder ? olderState.hasMore : Boolean(data?.hasMore)
+  const conversation = useMemo(
+    () => (data ? { ...data, entries: mergedEntries, hasMore } : undefined),
+    [data, hasMore, mergedEntries]
+  )
+  const handleLoadEarlier = useCallback(async () => {
+    const targetSessionId = binding.mainSessionId
+    const cursor = hasLoadedOlder ? olderState.nextBefore : data?.nextBefore
+    if (olderState?.loading || loadingOlderSessionRef.current === targetSessionId || cursor === undefined) return
+    loadingOlderSessionRef.current = targetSessionId
+    setOlderPages((prev) =>
+      prev?.sessionId === targetSessionId
+        ? { ...prev, loading: true }
+        : {
+            sessionId: targetSessionId,
+            entries: [],
+            hasMore: Boolean(data?.hasMore),
+            nextBefore: cursor,
+            loading: true
+          }
+    )
+    try {
+      const page = await dataApiService.get('/pa/conversation', {
+        query: { limit: CONVERSATION_PAGE_SIZE, before: cursor }
+      })
+      if (mainSessionIdRef.current !== targetSessionId) return
+      setOlderPages((prev) => {
+        const current = prev?.sessionId === targetSessionId ? prev : null
+        const byId = new Map<string, AssistantEntry>()
+        for (const entry of page.entries) byId.set(entry.id, entry)
+        for (const entry of current?.entries ?? []) byId.set(entry.id, entry)
+        return {
+          sessionId: targetSessionId,
+          entries: [...byId.values()],
+          hasMore: Boolean(page.hasMore),
+          nextBefore: page.nextBefore,
+          loading: false
+        }
+      })
+    } catch {
+      if (mainSessionIdRef.current === targetSessionId) {
+        setOlderPages((prev) =>
+          prev?.sessionId === targetSessionId ? (prev.entries.length ? { ...prev, loading: false } : null) : prev
+        )
+        toast.error(t('personal_assistant.load_error'))
+      }
+    } finally {
+      if (loadingOlderSessionRef.current === targetSessionId) {
+        loadingOlderSessionRef.current = null
+      }
+    }
+  }, [binding.mainSessionId, data?.hasMore, data?.nextBefore, hasLoadedOlder, olderState, t])
   const { data: worksData, refetch: refetchWorks } = useQuery('/pa/works', {
     swrOptions: {
       revalidateOnMount: true,
@@ -120,10 +193,10 @@ export function CoordinatorConversation({
   const allWork = useMemo(() => worksData ?? data?.work ?? [], [worksData, data?.work])
   const approvals = usePersonalAssistantApprovals()
   const empty = Boolean(
-    data && !data.entries.length && !data.work.length && !approvals.pending?.length && !approvals.error
+    data && !mergedEntries.length && !data.work.length && !approvals.pending?.length && !approvals.error
   )
   const hasWorkspaces = Boolean(
-    allWork.some((work) => work.workspaceId) || data?.entries.some((entry) => entry.workspaceId)
+    allWork.some((work) => work.workspaceId) || mergedEntries.some((entry) => entry.workspaceId)
   )
   const needsWorkspaces = hasWorkspaces || empty
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces', { enabled: needsWorkspaces })
@@ -149,9 +222,9 @@ export function CoordinatorConversation({
       labels.set(workspaceId, workspace ? disambiguateWorkspaceLabel(workspace, named) : `#${workspaceId.slice(-8)}`)
     }
     for (const work of allWork) register(work.workspaceId)
-    for (const entry of data?.entries ?? []) register(entry.workspaceId)
+    for (const entry of mergedEntries) register(entry.workspaceId)
     return labels
-  }, [allWork, data?.entries, workspaces])
+  }, [allWork, mergedEntries, workspaces])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(Boolean(workRef))
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('work')
@@ -364,7 +437,7 @@ export function CoordinatorConversation({
         }}
       />
     )
-  if (!data || !agent) return <Loading />
+  if (!data || !conversation || !agent) return <Loading />
 
   const groups = groupSidebarWork(allWork, pendingApprovalWorkRefs, timelineApprovals)
   const pendingCount = groups.awaiting.length
@@ -454,7 +527,7 @@ export function CoordinatorConversation({
       listRef={timelineRef}
       agent={agent}
       sessionId={binding.mainSessionId}
-      conversation={data}
+      conversation={conversation}
       approvals={timelineApprovalsState}
       pendingApprovalWorkRefs={pendingApprovalWorkRefs}
       workspaceLabels={workspaceLabels}
@@ -462,7 +535,7 @@ export function CoordinatorConversation({
       onRefresh={!modelId || continuationPending ? undefined : refetch}
       onContinue={select}
       onPreview={preview}
-      onLoadEarlier={data.hasMore ? () => setEntryLimit((prev) => prev + CONVERSATION_PAGE_SIZE) : undefined}
+      onLoadEarlier={hasMore ? () => void handleLoadEarlier() : undefined}
     />
   )
   const composer = (
@@ -478,7 +551,7 @@ export function CoordinatorConversation({
         agent={agent}
         agentId={agentId}
         sessionId={binding.mainSessionId}
-        entries={data.entries}
+        entries={mergedEntries}
         modelId={modelId}
         onSelect={setSharedModel}
         disabled={continuationPending || !modelId || !!blocked}

@@ -67,10 +67,6 @@
       {
         "id": "personal_assistant",
         "path": "/app/personal-assistant"
-      },
-      {
-        "id": "projects",
-        "path": "/app/projects"
       }
     ],
     "all": [
@@ -91,7 +87,6 @@
       "/app/notes",
       "/app/personal-assistant",
       "/app/phone-remote",
-      "/app/projects",
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",

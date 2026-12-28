@@ -13,7 +13,10 @@ import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import {
+  AgentSessionDeliveryRoutingError,
+  agentSessionMessageService as messages
+} from '@data/services/AgentSessionMessageService'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
@@ -23,7 +26,12 @@ import { ClaudeSdkConnection } from '@main/ai/runtime/claudeCode/ClaudeSdkConnec
 import { CodexSessionHost } from '@main/ai/runtime/codex/CodexSessionHost'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
+import {
+  AgentChatContextProvider,
+  resolveCoordinatedPermissionModeOverride
+} from '@main/ai/streamManager/context/AgentChatContextProvider'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 
@@ -712,9 +720,9 @@ describe('PA SOTA L2 coordinator facts, listWorkTargets, steerWork, and policyOv
     })
   })
 
-  it('passes project policyOverride.permissionMode to acceptCoordinatorDeliveryTx only when supported by runtime', async () => {
+  it('resolves project policyOverride.permissionMode live at worker turn start without snapshotting onto the delivery envelope', async () => {
     const project = pa.enableProject({ workspaceId: 'ws-active-a' })
-    pa.updateProject('ws-active-a', {
+    const withAcceptEdits = pa.updateProject('ws-active-a', {
       expectedRevision: project.revision,
       policyOverride: { permissionMode: 'acceptEdits' }
     })
@@ -722,9 +730,20 @@ describe('PA SOTA L2 coordinator facts, listWorkTargets, steerWork, and policyOv
     const turn = host.next('override-req', 'Edit files')
     const piWork = await dispatchWork(turn, { message: 'Apply edits', workspace_id: 'ws-active-a' })
     const piDelivery = messages.getSessionMessage(piWork.sessionId, piWork.deliveryId)
-    expect(piDelivery.delivery?.permissionModeOverride).toBe('acceptEdits')
+    // Must not bake a stale static permissionModeOverride onto the queued delivery envelope.
+    expect(piDelivery.delivery?.permissionModeOverride).toBeUndefined()
 
-    // Local runtime has empty permissionModes -> override is not passed.
+    const provider = new AgentChatContextProvider()
+    const piValidated = await provider.validateDispatch({
+      topicId: buildAgentSessionTopicId(piWork.sessionId),
+      trigger: 'submit-message',
+      userMessageParts: [],
+      headless: true,
+      agentDeliveryMessage: piDelivery
+    })
+    expect(piValidated.permissionModeOverride).toBe('acceptEdits')
+
+    // Local runtime has empty permissionModes -> live resolution returns undefined.
     runtimeDriverRegistry.register({
       type: 'local',
       validateSession: async () => {},
@@ -748,5 +767,73 @@ describe('PA SOTA L2 coordinator facts, listWorkTargets, steerWork, and policyOv
     })
     const localDelivery = messages.getSessionMessage(localWork.sessionId, localWork.deliveryId)
     expect(localDelivery.delivery?.permissionModeOverride).toBeUndefined()
+    const localValidated = await provider.validateDispatch({
+      topicId: buildAgentSessionTopicId(localWork.sessionId),
+      trigger: 'submit-message',
+      userMessageParts: [],
+      headless: true,
+      agentDeliveryMessage: localDelivery
+    })
+    expect(localValidated.permissionModeOverride).toBeUndefined()
+
+    // Tightening policyOverride after dispatch takes effect immediately at worker turn start.
+    const tightened = pa.updateProject('ws-active-a', {
+      expectedRevision: withAcceptEdits.revision,
+      policyOverride: { permissionMode: 'default' }
+    })
+    const tightenedValidated = await provider.validateDispatch({
+      topicId: buildAgentSessionTopicId(piWork.sessionId),
+      trigger: 'submit-message',
+      userMessageParts: [],
+      headless: true,
+      agentDeliveryMessage: piDelivery
+    })
+    expect(tightenedValidated.permissionModeOverride).toBe('default')
+
+    // Clearing policyOverride to null after dispatch clears the permission mode override at worker turn start.
+    const cleared = pa.updateProject('ws-active-a', {
+      expectedRevision: tightened.revision,
+      policyOverride: null
+    })
+    const clearedValidated = await provider.validateDispatch({
+      topicId: buildAgentSessionTopicId(piWork.sessionId),
+      trigger: 'submit-message',
+      userMessageParts: [],
+      headless: true,
+      agentDeliveryMessage: piDelivery
+    })
+    expect(clearedValidated.permissionModeOverride).toBeUndefined()
+
+    // Pausing the project after dispatch rejects worker turn start with TARGET_UNAVAILABLE.
+    pa.updateProject('ws-active-a', {
+      expectedRevision: cleared.revision,
+      state: 'paused'
+    })
+    expect(() =>
+      resolveCoordinatedPermissionModeOverride(
+        dbh.db,
+        piDelivery,
+        AGENT_RUNTIME_CAPABILITIES['pi-durable'].permissionModes
+      )
+    ).toThrow(AgentSessionDeliveryRoutingError)
+    try {
+      resolveCoordinatedPermissionModeOverride(
+        dbh.db,
+        piDelivery,
+        AGENT_RUNTIME_CAPABILITIES['pi-durable'].permissionModes
+      )
+    } catch (error) {
+      expect(error).toBeInstanceOf(AgentSessionDeliveryRoutingError)
+      expect((error as AgentSessionDeliveryRoutingError).code).toBe('TARGET_UNAVAILABLE')
+    }
+    await expect(
+      provider.validateDispatch({
+        topicId: buildAgentSessionTopicId(piWork.sessionId),
+        trigger: 'submit-message',
+        userMessageParts: [],
+        headless: true,
+        agentDeliveryMessage: piDelivery
+      })
+    ).rejects.toThrow()
   })
 })
