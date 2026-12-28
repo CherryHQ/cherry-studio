@@ -90,7 +90,7 @@ describe('McpResourcePreview restart recovery', () => {
       )
       view.unmount()
       view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
-      expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+      expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('file_preview.load_error.title'))
       expect(screen.queryByText(body)).not.toBeInTheDocument()
 
       rateLimited = false

@@ -290,10 +290,10 @@ export function maskSecretTokens(text: string): string {
   return redactSecretTokens(text, maskRecognizedToken).replace(URL_BASIC_AUTH_PATTERN, `$1${REDACTED}@`)
 }
 
-// The look-behind skips URL paths such as example.com/home/x; only the Windows branch ignores case. Separators may be
-// JSON-escaped; later username words must precede one that does not open prose: a number run (`5/6/2026`) or `read/write `.
+// Skips URL paths like example.com/home/x; only the Windows branch ignores case, and separators may be JSON-escaped.
+// Later username words stay masked unless prose follows: `5/6/2026`, a lowercase `read/write.`, or `read/write ` after `\`.
 const HOME_DIRECTORY_PATTERN =
-  /(?<![\w.-])(?:\/(?:Users|home)\/[^/\\\s'"`]+|[A-Za-z]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+[^\\/:;|=,+*?<>"'`[\]\s]+(?:(?: [^\\/:;|=,+*?<>"'`[\]\s]+)+(?=[\\/])(?!(?<= \d+)(?:[\\/]\d+)+(?![\w\\/]|\.\w))(?!\/[^\\/:;|=,+*?<>"'`[\]\s.]+[.,;:?]*\s))?)/g
+  /(?<![\w.-])(?:\/(?:Users|home)\/[^/\\\s'"`]+|[A-Za-z]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+[^\\/:;|=,+*?<>"'`[\]\s]+(?:(?: [^\\/:;|=,+*?<>"'`[\]\s]+)+(?=[\\/])(?!(?<= \d+)(?:[\\/]\d+)+(?![\w\\/]|\.\w))(?!\/[a-z]+[.,;:?!]+(?![\w\\/]))(?!(?<=[Ss]\\[^\\/]*)\/[a-z]+[.,;:?!]*\s))?)/g
 
 /** Local home directories (`/Users/x`, `/home/x`, `C:\Users\x`) replaced by `~`. */
 export function redactHomeDirectories(text: string): string {
@@ -362,12 +362,32 @@ function unescapeJsonLayer(layer: DecodedLayer): DecodedLayer {
   return { text: decoded, starts: decodedStarts, ends: decodedEnds }
 }
 
-// A provider can echo a credential inside JSON (escaped by any encoder, possibly serialized again) or a URL.
-// Each secret is searched in the text and in each JSON-unescaped layer, and hits map back to original spans.
+// Percent escapes are case-insensitive (`%2f` = `%2F`); uppercasing them keeps every index in place.
+const normalizePercentEscapes = (text: string) => text.replace(/%[0-9a-f]{2}/gi, (escape) => escape.toUpperCase())
+
+// A lone UTF-16 surrogate or a stray `%` makes the URI codecs throw; that spelling then cannot occur.
+function uriSpellings(secret: string): string[] {
+  const spellings = [secret]
+  for (const convert of [encodeURIComponent, decodeURIComponent]) {
+    try {
+      spellings.push(convert(secret))
+    } catch {
+      // Keep the spellings that exist.
+    }
+  }
+  return spellings
+}
+
+// A provider can echo a credential inside JSON (escaped by any encoder, possibly serialized again) or a URL
+// (encoded, decoded, any hex case). Each spelling is searched in the text and in each JSON-unescaped layer,
+// and hits map back to original spans.
 function literalSpans(text: string, secrets: readonly string[]): Array<[number, number]> {
-  const needles = [...new Set(secrets.flatMap((secret) => (secret ? [secret, encodeURIComponent(secret)] : [])))]
+  const needles = [
+    ...new Set(secrets.flatMap((secret) => (secret ? uriSpellings(secret).map(normalizePercentEscapes) : [])))
+  ]
   const spans: Array<[number, number]> = []
-  const collect = (haystack: string, toSpan: (at: number, length: number) => [number, number]) => {
+  const collect = (source: string, toSpan: (at: number, length: number) => [number, number]) => {
+    const haystack = normalizePercentEscapes(source)
     for (const needle of needles) {
       for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
         spans.push(toSpan(at, needle.length))

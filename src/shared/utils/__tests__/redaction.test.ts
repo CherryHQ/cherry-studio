@@ -410,7 +410,11 @@ describe('redactDiagnosticText', () => {
     ['read C:\\Users\\Jane 123\\prefs.json', 'read ~\\prefs.json'],
     ['read C:/Users/Jane 123/prefs.json', 'read ~/prefs.json'],
     ['read C:\\Users\\Jane 123\\2024\\x.log', 'read ~\\2024\\x.log'],
-    ['{"path":"C:\\\\Users\\\\Jane 123\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}']
+    ['{"path":"C:\\\\Users\\\\Jane 123\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}'],
+    ['open C:/Users/Jane Doe/My Documents/file.txt', 'open ~/My Documents/file.txt'],
+    ['C:/Users/Jane Doe/Documents is missing', '~/Documents is missing'],
+    ['C:/Users/Jane Doe/projects is missing', '~/projects is missing'],
+    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.']
   ])('replaces the home directory in %s', (text, expected) => {
     expect(redactDiagnosticText(text)).toBe(expected)
   })
@@ -427,6 +431,19 @@ describe('redactDiagnosticText', () => {
     expect(redactDiagnosticText('Cannot open C:\\Users\\bob for read/write access')).toBe(
       'Cannot open ~ for read/write access'
     )
+  })
+
+  it.each([
+    ['Cannot open C:/Users/bob for read/write.', 'Cannot open ~ for read/write.'],
+    ['Cannot open C:/Users/bob for read/write, then retry', 'Cannot open ~ for read/write, then retry'],
+    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}']
+  ])('keeps a sentence-ending slash expression after a Windows home directory in %s', (text, expected) => {
+    expect(redactDiagnosticText(text)).toBe(expected)
+  })
+
+  it('masks the whole account name when a forward-slash path could continue into prose', () => {
+    // `bob for read/write access` reads like `Jane Doe/projects is missing`; leaking a surname costs more than prose.
+    expect(redactDiagnosticText('Cannot open C:/Users/bob for read/write access')).toBe('Cannot open ~/write access')
   })
 
   it('still masks a multi-word username when a backslash path follows it in prose', () => {
@@ -521,6 +538,19 @@ describe('redactSecretLiterals', () => {
   it('masks an escaped echo that ends the text after raw and escaped surrogate pairs', () => {
     const text = '😀 \\uD83D\\uDE00 key gw7\\u0022Qx\\u005C9'
     expect(redactSecretLiterals(text, ['gw7"Qx\\9'])).toBe(`😀 \\uD83D\\uDE00 key ${REDACTED}`)
+  })
+
+  // Percent escapes are case-insensitive and a server may quote a URL decoded.
+  it.each([
+    ['lowercase escapes', 'sig=Opaque%2fCredential'],
+    ['decoded', 'sig=Opaque/Credential'],
+    ['lowercase escapes inside JSON', '{\\"url\\":\\"sig=Opaque%2fCredential\\"}']
+  ])('masks a percent-encoded secret echoed with %s', (_label, echo) => {
+    expect(redactSecretLiterals(`read ${echo} failed`, ['sig=Opaque%2FCredential'])).not.toContain('Credential')
+  })
+
+  it('masks a secret holding a lone surrogate instead of throwing', () => {
+    expect(redactSecretLiterals('key sig=\uD800 rejected', ['sig=\uD800'])).toBe(`key ${REDACTED} rejected`)
   })
 })
 

@@ -2,14 +2,23 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { contextFromUnknown } from '@renderer/services/AppErrorContextService'
 import type { MermaidRenderRequest } from '@renderer/types/mermaid'
+import { projectAppErrorContext } from '@shared/utils/appErrorSnapshot'
 
 import MermaidPreview from '../MermaidPreview'
 
-const mocks = vi.hoisted(() => ({ resolveMermaidTheme: vi.fn() }))
+const mocks = vi.hoisted(() => ({ resolveMermaidTheme: vi.fn(), detailError: vi.fn() }))
 
 vi.mock('@cherrystudio/ui/mermaid', () => ({
   resolveMermaidTheme: mocks.resolveMermaidTheme
+}))
+
+vi.mock('@renderer/components/ErrorDetailAction', () => ({
+  ErrorDetailAction: ({ error }: { error: unknown }) => {
+    mocks.detailError(error)
+    return null
+  }
 }))
 
 vi.mock('@renderer/components/ActionTools', () => ({
@@ -145,4 +154,32 @@ describe('MermaidPreview', () => {
 
     expect(detachedHost.shadowRoot?.querySelector('svg')?.textContent).toBeUndefined()
   })
+
+  // Messages from the pinned Merman 0.11.0 parser for the sources below.
+  it.each([
+    {
+      diagram: 'pie title Budget\n  "PRIVATE_MARKER salary" : abc',
+      parserError: 'Diagram parse error (pie): unexpected pie statement: "PRIVATE_MARKER salary" : abc',
+      uploaded: 'Diagram parse error (pie)'
+    },
+    {
+      diagram: 'sequenceDiagram\n  Alice->>Bob: hi\n  ))) PRIVATE_MARKER',
+      parserError: 'Diagram parse error (sequence): Unexpected character at 34',
+      uploaded: 'Diagram parse error (sequence) at 34'
+    }
+  ])(
+    'keeps the diagram source out of an uploaded render failure: $uploaded',
+    async ({ diagram, parserError, uploaded }) => {
+      render(<MermaidPreview>{diagram}</MermaidPreview>)
+      startRender()
+      await act(async () => FakeWorker.current.reply({ error: parserError }))
+
+      const cause = mocks.detailError.mock.lastCall?.[0]
+      const context = contextFromUnknown(cause, { source: 'preview', operation: 'preview.render' })
+      const upload = projectAppErrorContext(context, 'upload')
+
+      expect(JSON.stringify(upload)).not.toContain('PRIVATE_MARKER')
+      expect(upload.message).toBe(uploaded)
+    }
+  )
 })

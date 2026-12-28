@@ -552,9 +552,8 @@ describe('AppUpdaterService', () => {
       vi.mocked(autoUpdater.downloadUpdate).mockImplementation(() => {
         if (libraryDownload) return libraryDownload as never
         let rejectDownload: (error: unknown) => void = () => undefined
-        const created = new Promise((resolve, reject) => {
+        const created = new Promise((_, reject) => {
           rejectDownload = reject
-          void resolve
         })
         const tracked = created.finally(() => {
           libraryDownload = null
@@ -636,9 +635,8 @@ describe('AppUpdaterService', () => {
         releaseOld = resolve
       })
       let rejectOldDownload: (error: unknown) => void = () => undefined
-      const oldDownload = new Promise((resolve, reject) => {
+      const oldDownload = new Promise((_, reject) => {
         rejectOldDownload = reject
-        void resolve
       })
       const oldToken = {
         cancel: vi.fn(() => {
