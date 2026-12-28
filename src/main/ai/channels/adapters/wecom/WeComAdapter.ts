@@ -33,6 +33,7 @@ import {
   CHANNEL_HANDSHAKE_TIMEOUT_MS,
   ChannelAdapter,
   type ChannelAdapterConfig,
+  ChannelAuthError,
   type ChannelRecovery,
   type ChannelStreamOutcome,
   type SendMessageOptions
@@ -139,8 +140,11 @@ export class WeComAdapter extends ChannelAdapter {
       logger: { debug() {}, info() {}, warn() {}, error() {} }
     })
     this.client = client
+    let authenticated = false
+    let startupAuthError: ChannelAuthError | undefined
     client.on('authenticated', () => {
       if (!this.alive || this.client !== client) return
+      authenticated = true
       this.markConnected()
       this.log.info('WeCom authenticated')
       for (const context of this.responses.values()) {
@@ -154,11 +158,13 @@ export class WeComAdapter extends ChannelAdapter {
     })
     client.on('error', (error) => {
       if (!this.alive) return
-      if (error instanceof WSAuthFailureError || error instanceof WSReconnectExhaustedError) {
-        this.retire(
-          t('common.wecom_connection_failed'),
-          error instanceof WSReconnectExhaustedError ? 'restart' : 'manual'
-        )
+      if (error instanceof WSAuthFailureError) {
+        // Before the first authentication the caller is still waiting. Later SDK recovery has no caller.
+        const message = t('common.wecom_connection_failed')
+        if (!authenticated) startupAuthError = new ChannelAuthError(message)
+        this.retire(message, authenticated ? 'manual' : undefined)
+      } else if (error instanceof WSReconnectExhaustedError) {
+        this.retire(t('common.wecom_connection_failed'), 'restart')
       } else {
         this.log.warn('WeCom transport error')
       }
@@ -172,10 +178,10 @@ export class WeComAdapter extends ChannelAdapter {
       client.connect()
       await connected
     } catch {
-      // A terminal SDK event already retired the client and classified the failure.
       const retired = !this.alive
       if (!retired) this.retire(t('common.wecom_connection_failed'))
       await connected.catch(() => {})
+      if (startupAuthError) throw startupAuthError
       if (retired) return
       throw new Error(t('common.wecom_connection_failed'))
     }

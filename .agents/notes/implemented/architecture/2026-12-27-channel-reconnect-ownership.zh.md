@@ -38,7 +38,7 @@ Status: implemented
 
 明确的凭据错误、Discord 致命关闭码和企微连接被顶替需要用户处理，联网和唤醒不会触发重试。飞书在换取令牌时，若平台明确拒绝应用 ID 或密钥（包括应用不存在或已停用的 [10014](https://open.feishu.cn/document/server-docs/api-call-guide/generic-error-code)），则停止自动重试。SDK 也会把限频和 HTTP 403 归为 `permission_denied`，因此只收到这个标记时仍会重试。SDK 自行恢复和交互式扫码不消耗次数。钉钉在五分钟内未恢复时将重试交还运行时，企微在 SDK 耗尽传输重试次数时交还。
 
-Telegram 注册命令时如果凭据被拒，调用方会收到失败。Slack 在两个启动接口收到 `not_allowed_token_type` 时都视为凭据错误。企微首次订阅被拒就停止。SDK 默认的认证重试累计等待 31 秒，超过 30 秒的启动期限，会让运行时在 SDK 报告失败前重新创建客户端。
+Telegram 注册命令时如果凭据被拒，调用方会收到失败。Slack 在两个启动接口收到 `not_allowed_token_type` 时都视为凭据错误。企微收到订阅拒绝后立即停止。如果调用方仍在等待鉴权，本次连接会返回凭据错误。后续 SDK 自行恢复时若鉴权失败，频道通过连接状态报告错误。SDK 默认的认证重试累计等待 31 秒，超过 30 秒的启动期限，会让运行时在 SDK 报告失败前重新创建客户端。
 
 如果 QQ 以 `INVALID_SESSION` 或[关闭码 4006、4007](https://github.com/tencent-connect/bot-docs/blob/645787a45937e5d9c4f0f61afefdffde0f38696e/docs/develop/api-v2/dev-prepare/error-trace/websocket.md) 拒绝 `RESUME`，适配器会清除旧会话，立即向同一网关新建连接并尝试一次 `IDENTIFY`。重新登录沿用原握手期限。再次被拒后按正常策略退避。
 
@@ -69,4 +69,4 @@ Telegram 注册命令时如果凭据被拒，调用方会收到失败。Slack �
 - AC1 — `ChannelRuntime.test.ts` 验证随机退避、低频重试和稳定连接时长。`ChannelManager.test.ts` 验证退避和连接期间的联网恢复、系统唤醒，以及满两小时后的首次失败才触发提醒。`FeishuAdapter.test.ts` 验证长时间断网后即使没有网络事件也能恢复。
 - AC2 — `ChannelRuntime.test.ts` 验证合并请求、旧连接清理失败、适配器加载失败和连接意图读取失败后的恢复，以及重试期间的状态、停用和销毁。`ChannelManager.test.ts` 验证重试前检查 Agent 归档状态。`FeishuAdapter.test.ts` 验证配置变更能替换卡住的重试。
 - AC3 — Discord、QQ 和 Slack 适配器测试验证网关请求和握手超时、会话延续及消息重投。QQ 测试覆盖会话恢复被拒后只立即重新登录一次。`FeishuSdkLifecycle.test.ts` 验证限频、原因不明的 HTTP 错误和应用凭据被拒的处理差异。明确的凭据错误会停止重试，包括 Discord 网关的 HTTP 401。
-- AC4 — `TelegramAdapter.test.ts` 覆盖轮询冲突、唤醒和取消。`ChannelManager.test.ts` 验证 grammY 启动时收到唤醒信号会等旧轮询结束。飞书和微信的适配器测试覆盖 SDK 自恢复和二维码过期。钉钉和企微的适配器测试验证中途断开时会保留恢复信号，直到 SDK 交还重试权。企微测试还在本机 WebSocket 服务上拒绝真实 SDK 的订阅，验证不会再创建客户端。
+- AC4 — `TelegramAdapter.test.ts` 覆盖轮询冲突、唤醒和取消。`ChannelManager.test.ts` 验证 grammY 启动时收到唤醒信号会等旧轮询结束。飞书和微信的适配器测试覆盖 SDK 自恢复和二维码过期。钉钉和企微的适配器测试验证中途断开时会保留恢复信号，直到 SDK 交还重试权。本机 WebSocket 服务接受企微 SDK 的首次订阅，拒绝下一次订阅。测试验证手动重连返回失败，且不会自动重试。另一项测试验证 SDK 自行恢复时若鉴权失败，也会停止重试。

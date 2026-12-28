@@ -1,7 +1,7 @@
 import { createCipheriv } from 'node:crypto'
 import { once } from 'node:events'
 
-import { WSClient, WSReconnectExhaustedError } from '@wecom/aibot-node-sdk'
+import { WSAuthFailureError, WSClient, WSReconnectExhaustedError } from '@wecom/aibot-node-sdk'
 import type * as WeComSdk from '@wecom/aibot-node-sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
@@ -350,40 +350,59 @@ describe('WeCom channel contract', () => {
     expect(runtime.adapter?.connected).toBe(true)
   })
 
-  it('stops on a rejected SDK subscription before the startup deadline can restart the client', async () => {
+  it('rejects an explicit reconnect when WeCom refuses the SDK subscription and stops automatic retries', async () => {
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
     await once(server, 'listening')
     const address = server.address()
     if (typeof address === 'string' || !address) throw new Error('Expected a TCP address')
+    let subscriptions = 0
     server.on('connection', (socket) => {
       socket.once('message', (data) => {
         const { headers } = JSON.parse(data.toString())
-        socket.send(JSON.stringify({ headers, errcode: 40001, errmsg: 'invalid credential' }))
+        const errcode = ++subscriptions === 1 ? 0 : 40001
+        socket.send(JSON.stringify({ headers, errcode }))
       })
     })
     const { WSClient: RealClient } = await vi.importActual<typeof WeComSdk>('@wecom/aibot-node-sdk')
     const closed = Promise.withResolvers<void>()
-    vi.mocked(WSClient).mockImplementationOnce(function (options) {
+    vi.mocked(WSClient).mockImplementation(function (options) {
       const client = new RealClient({ ...options, wsUrl: `ws://127.0.0.1:${address.port}` })
       client.on('disconnected', () => closed.resolve())
       return client
     })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const first = createAdapter()
-    const connecting = connectWithRuntime(first, createAdapter)
+    const replacement = createAdapter()
     try {
+      const runtime = await connectWithRuntime(createAdapter(), () => replacement)
+      expect(runtime.adapter?.connected).toBe(true)
+      const reconnect = runtime.reconcile()
       await closed.promise
-      expect(first.isStreamListenerAlive()).toBe(false)
-      const runtime = await connecting
+      expect(replacement.isStreamListenerAlive()).toBe(false)
+      await expect(reconnect).rejects.toThrow(t('common.wecom_connection_failed'))
       runtime.retryNow()
       await vi.advanceTimersByTimeAsync(60_000)
-      expect(WSClient).toHaveBeenCalledOnce()
-      expect(first.connected).toBe(false)
+      expect(WSClient).toHaveBeenCalledTimes(2)
+      expect(subscriptions).toBe(2)
+      expect(runtime.adapter).toBeUndefined()
     } finally {
-      await first.disconnect()
+      vi.mocked(WSClient).mockReset()
+      await replacement.disconnect()
       for (const socket of server.clients) socket.terminate()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
+  })
+
+  it('stops if the SDK loses authentication while recovering an established connection', async () => {
+    vi.useFakeTimers()
+    const runtime = await connectWithRuntime(createAdapter(), createAdapter)
+    const client = sdk.clients[0]
+    client.emit('disconnected')
+    client.emit('error', new WSAuthFailureError(0))
+    runtime.retryNow()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(runtime.adapter).toBeUndefined()
+    expect(client.disconnect).toHaveBeenCalledOnce()
+    expect(sdk.clients).toHaveLength(1)
   })
 
   it('waits for authentication rather than accepting the socket-open event', async () => {
