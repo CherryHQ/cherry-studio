@@ -88,6 +88,8 @@ const editFailureKeys: Record<AgentSessionEditFailureReason, string> = {
 }
 
 const logger = loggerService.withContext('useAgentChatRuntimeState')
+const EMPTY_UI_MESSAGES: CherryUIMessage[] = []
+const EMPTY_PERSISTED_PARTS: Record<string, CherryMessagePart[]> = {}
 
 function sameDelivery(previous: QueuedSessionDeliveryItem, next: QueuedSessionDeliveryItem): boolean {
   return (
@@ -271,6 +273,8 @@ export interface AgentChatRuntimeState {
   streamingLayers: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId: Record<string, unknown>
   isLoading: boolean
+  isStale: boolean
+  pagesBelongToSession: boolean
   hasOlder?: boolean
   loadOlder?: () => void
   selectAllPagination?: MessageListSelectAllPagination
@@ -398,8 +402,10 @@ export function useAgentChatRuntimeState({
     historyActions,
     getMessageSiblings,
     setActiveBranch,
-    persistedPartsByMessageId,
+    persistedPartsByMessageId: rawPersistedPartsByMessageId,
     isLoading,
+    isStale: rawIsStale,
+    pagesBelongToSession: rawPagesBelongToSession,
     hasOlder,
     loadOlder,
     selectAllPagination,
@@ -412,8 +418,12 @@ export function useAgentChatRuntimeState({
     enabled: sessionMessagesEnabled,
     fetchOnMount: sessionHistoryFetchOnMount
   })
-  const latestUiMessagesRef = useRef(uiMessages)
-  latestUiMessagesRef.current = uiMessages
+  const pagesBelongToSession = rawPagesBelongToSession ?? !isLoading
+  const isStale = rawIsStale ?? !pagesBelongToSession
+  const scopedUiMessages = pagesBelongToSession ? uiMessages : EMPTY_UI_MESSAGES
+  const persistedPartsByMessageId = pagesBelongToSession ? rawPersistedPartsByMessageId : EMPTY_PERSISTED_PARTS
+  const latestUiMessagesRef = useRef(scopedUiMessages)
+  latestUiMessagesRef.current = scopedUiMessages
 
   useLayoutEffect(() => {
     if (!sessionMessagesEnabled || reservedMessages.length === 0) return
@@ -583,8 +593,8 @@ export function useAgentChatRuntimeState({
   }, [])
 
   const displayMessages = useMemo(
-    () => optimisticMessages ?? mergeLiveReplies(uiMessages, liveAssistants, displayIndex, 'omit'),
-    [displayIndex, liveAssistants, optimisticMessages, uiMessages]
+    () => optimisticMessages ?? mergeLiveReplies(scopedUiMessages, liveAssistants, displayIndex, 'omit'),
+    [displayIndex, liveAssistants, optimisticMessages, scopedUiMessages]
   )
 
   const respondToolApproval = useCallback(
@@ -812,12 +822,15 @@ export function useAgentChatRuntimeState({
     [toolApprovalComposerOverrides]
   )
 
-  const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
-  const suggestSubscriptionModel = shouldSuggestSubscriptionModel(displayMessages)
+  const providerQuotaExhausted = useMemo(
+    () => (pagesBelongToSession ? endsWithProviderQuotaError(displayMessages) : false),
+    [displayMessages, pagesBelongToSession]
+  )
+  const suggestSubscriptionModel = pagesBelongToSession && shouldSuggestSubscriptionModel(displayMessages)
   // Deliveries live on user messages, which live replies never change; avoid rescanning on every chunk.
-  const queuedSessionDeliveries = useStableDeliveries(optimisticMessages ?? uiMessages)
+  const queuedSessionDeliveries = useStableDeliveries(optimisticMessages ?? scopedUiMessages)
   // Prompt suggestions only apply to an idle conversation; the composer never needs streaming chunks.
-  const promptSuggestionMessages = isPending ? undefined : displayMessages
+  const promptSuggestionMessages = isPending || !pagesBelongToSession ? undefined : displayMessages
 
   const errorToasts = useConversationErrorToasts(streamTopicId, {
     trimContext: canCompact
@@ -840,6 +853,8 @@ export function useAgentChatRuntimeState({
     streamingLayers,
     optimisticAskUserQuestionInputsByToolCallId,
     isLoading,
+    isStale,
+    pagesBelongToSession,
     hasOlder,
     loadOlder,
     selectAllPagination,

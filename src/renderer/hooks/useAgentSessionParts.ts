@@ -16,6 +16,7 @@ import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@renderer/data/hooks/useCache'
 import {
   type InfiniteQueryOptions,
+  prefetch,
   useDataChange,
   useMutation,
   useReadCache,
@@ -142,6 +143,14 @@ function dropSessionMessageFromPages(
     return { ...page, items }
   })
   return mutated ? nextPages : pages
+}
+
+export function prefetchAgentSessionHistory(sessionId: string): Promise<unknown> {
+  if (!sessionId) return Promise.resolve()
+  return prefetch('/agent-sessions/:sessionId/messages', {
+    params: { sessionId },
+    query: { ...HISTORY_QUERY, limit: PAGE_SIZE }
+  }).catch(() => undefined)
 }
 
 export function useAgentSessionHistoryQuery(
@@ -351,6 +360,15 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   )
   const { messages, persistedPartsByMessageId, historyActions } = useHistoryPageProjection(pages, build, replace)
 
+  const pagesBelongToSession = useMemo(
+    () =>
+      !enabled ||
+      (pages.length > 0 &&
+        pages.every((page) => page.items.every((row) => row.sessionId === undefined || row.sessionId === sessionId))),
+    [enabled, pages, sessionId]
+  )
+  const isStale = enabled && (!pagesBelongToSession || (fetchOnMount && (isLoading || isRefreshing)))
+
   const refresh = useCallback(async () => {
     if (enabled) await refreshPages({ throwOnError: true })
   }, [enabled, refreshPages])
@@ -431,6 +449,8 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     setActiveBranch,
     persistedPartsByMessageId,
     isLoading: enabled && isLoading,
+    isStale,
+    pagesBelongToSession,
     hasOlder: hasNext,
     loadOlder: loadNext,
     selectAllPagination,

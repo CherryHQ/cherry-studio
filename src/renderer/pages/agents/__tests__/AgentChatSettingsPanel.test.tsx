@@ -170,6 +170,7 @@ vi.mock('@renderer/data/hooks/useCache', async () => {
 })
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useDataChange: vi.fn(),
   useInvalidateCache: () => vi.fn(),
   useMutation: () => ({
     trigger: vi.fn(),

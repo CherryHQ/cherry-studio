@@ -8228,4 +8228,101 @@ describe('AgentComposer', () => {
 
     expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
   })
+
+  it('reuses ComposerSurface in place across session switches, resets ProseMirror history, and isolates drafts and in-flight sends', async () => {
+    let resolveSession1Send!: (sent: boolean) => void
+    const sendMessage = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSession1Send = resolve
+        })
+    )
+    const drafts = new Map<string, unknown>([
+      [
+        'agent.composer_draft.session_session-2',
+        {
+          text: 'draft in session 2',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          workspaceKey: 'system',
+          agentId: 'agent-1'
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+
+    const view = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const initialSurfaceNode = screen.getByTestId('composer-left-controls')
+
+    // Type text in session-1 and start an in-flight direct send before switching away.
+    act(() => {
+      mocks.surfaceProps?.onTextChange('hello from session 1')
+    })
+    mocks.getDraft.mockReturnValue({ text: 'hello from session 1', tokens: [] })
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'hello from session 1', tokens: [] }))
+    })
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mocks.surfaceProps?.editable).toBe(false))
+
+    // Switch to session-2 while session-1 send is still in flight.
+    mocks.replaceDraft.mockClear()
+    view.rerender(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-2"
+        sendMessage={sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    // Same ComposerSurface DOM instance stays mounted (zero ProseMirror teardown/remount).
+    expect(screen.getByTestId('composer-left-controls')).toBe(initialSurfaceNode)
+    expect(mocks.replaceDraft).toHaveBeenCalledWith(
+      { text: 'draft in session 2', tokens: [] },
+      { emitUpdate: false, resetHistory: true }
+    )
+    expect(mocks.surfaceProps?.text).toBe('draft in session 2')
+    // Session-1's in-flight send must not lock session-2's composer.
+    expect(mocks.surfaceProps?.editable).toBe(true)
+
+    // Settling session-1's send after switching must not wipe session-2's draft.
+    mocks.getDraft.mockReturnValue({ text: 'draft in session 2', tokens: [] })
+    await act(async () => {
+      resolveSession1Send(true)
+      await sendPromise
+    })
+    expect(mocks.surfaceProps?.text).toBe('draft in session 2')
+
+    // Switching back to session-1 restores its persisted draft in place with history reset.
+    mocks.replaceDraft.mockClear()
+    view.rerender(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    expect(screen.getByTestId('composer-left-controls')).toBe(initialSurfaceNode)
+    expect(mocks.replaceDraft).toHaveBeenCalledWith(
+      { text: 'hello from session 1', tokens: [] },
+      { emitUpdate: false, resetHistory: true }
+    )
+  })
 })

@@ -253,6 +253,7 @@ interface AgentMessageListParams {
   assistantId?: string
   providerErrorSettingsPath?: string
   isLoading: boolean
+  isMessagesStale?: boolean
   hasOlder?: boolean
   loadOlder?: () => void
   selectAllPagination?: MessageListSelectAllPagination
@@ -338,6 +339,7 @@ export function useAgentMessageListProviderValue({
   assistantId,
   providerErrorSettingsPath,
   isLoading,
+  isMessagesStale = false,
   hasOlder = false,
   loadOlder,
   selectAllPagination,
@@ -774,7 +776,8 @@ export function useAgentMessageListProviderValue({
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
       messageFooters,
       turnDiffStore,
-      isInitialLoading: isLoading && messageItems.length === 0,
+      isInitialLoading: isLoading && (messageItems.length === 0 || isMessagesStale),
+      isMessagesStale,
       hasOlder,
       messageNavigation,
       ...DEFAULT_MESSAGE_LIST_CONFIG,
@@ -796,6 +799,7 @@ export function useAgentMessageListProviderValue({
       timeline.rows,
       hasOlder,
       isLoading,
+      isMessagesStale,
       leafCapabilities,
       menuConfig,
       messageUiStateCache.getMessageUiState,

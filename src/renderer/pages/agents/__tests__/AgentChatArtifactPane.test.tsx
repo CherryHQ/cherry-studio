@@ -1207,7 +1207,11 @@ describe('AgentChat artifact pane', () => {
     rerenderAgentChat(rerender, { pane: <SessionPane />, paneOpen: true, panePosition: 'left' })
 
     expect(screen.getByRole('button', { name: 'session-6' })).toBeInTheDocument()
-    expect(screen.getByTestId('agent-messages')).toHaveAttribute('data-session-id', 'session-6')
+    const visibleMessages = screen
+      .getAllByTestId('agent-messages')
+      .filter((node) => !node.closest('[style*="display: none"]'))
+    expect(visibleMessages).toHaveLength(1)
+    expect(visibleMessages[0]).toHaveAttribute('data-session-id', 'session-6')
   })
 
   it('shows the pending created session while the active session query catches up', () => {
@@ -1226,7 +1230,11 @@ describe('AgentChat artifact pane', () => {
     }
     rerenderAgentChat(rerender, { pane: <aside data-testid="session-pane" />, paneOpen: true, panePosition: 'left' })
 
-    expect(screen.getByTestId('agent-messages')).toHaveAttribute('data-session-id', 'pending-session-1')
+    const visibleMessages = screen
+      .getAllByTestId('agent-messages')
+      .filter((node) => !node.closest('[style*="display: none"]'))
+    expect(visibleMessages).toHaveLength(1)
+    expect(visibleMessages[0]).toHaveAttribute('data-session-id', 'pending-session-1')
     expect(screen.getByTestId('agent-composer')).toHaveAttribute('data-send-disabled', 'false')
   })
 

@@ -1,6 +1,6 @@
 import { Clock3 } from 'lucide-react'
 import type { MouseEvent } from 'react'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentSessionScope, AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -37,6 +37,7 @@ import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIco
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { prefetchAgentSession } from '@renderer/hooks/agent/useSession'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
@@ -57,6 +58,7 @@ import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
 import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
 const SESSION_AGENT_ICON_SIZE = 16
+const SESSION_HOVER_PREFETCH_DELAY_MS = 80
 const EMPTY_SIDEBAR_BADGE_ENTRIES: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[] = []
 const HIDE_FOR_ROW_ACTIONS_CLASS =
   'group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
@@ -403,13 +405,47 @@ const SessionItem = ({
     [active, handleOpenInNewTab, onOpenInNewTab, onPress, session.id]
   )
 
+  const hoverPrefetchTimerRef = useRef<number | null>(null)
+  const clearHoverPrefetch = useCallback(() => {
+    if (hoverPrefetchTimerRef.current !== null) {
+      window.clearTimeout(hoverPrefetchTimerRef.current)
+      hoverPrefetchTimerRef.current = null
+    }
+  }, [])
+  useEffect(() => clearHoverPrefetch, [clearHoverPrefetch])
+
+  const prefetchModelId =
+    session.model ?? (agent && 'model' in agent && typeof agent.model === 'string' ? agent.model : null)
+  const triggerSessionPrefetch = useCallback(() => {
+    if (isActive || rowState.renaming) return
+    prefetchAgentSession({
+      sessionId: session.id,
+      agentId: session.agentId,
+      modelId: prefetchModelId
+    })
+  }, [isActive, prefetchModelId, rowState.renaming, session.agentId, session.id])
+
+  const handleMouseEnter = useCallback(() => {
+    if (isActive || rowState.renaming) return
+    clearHoverPrefetch()
+    hoverPrefetchTimerRef.current = window.setTimeout(() => {
+      hoverPrefetchTimerRef.current = null
+      triggerSessionPrefetch()
+    }, SESSION_HOVER_PREFETCH_DELAY_MS)
+  }, [clearHoverPrefetch, isActive, rowState.renaming, triggerSessionPrefetch])
+
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
-  const handleMiddleMouseDown = useCallback(
+  const handleMouseDown = useCallback(
     (event: MouseEvent) => {
+      if (event.button === 0 && !isActive && !rowState.renaming) {
+        clearHoverPrefetch()
+        triggerSessionPrefetch()
+        return
+      }
       if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
       event.preventDefault()
     },
-    [canOpenInNewTab, rowState.renaming]
+    [canOpenInNewTab, clearHoverPrefetch, isActive, rowState.renaming, triggerSessionPrefetch]
   )
 
   // Cancel the release to stop Blink's Linux PRIMARY-selection paste.
@@ -487,7 +523,9 @@ const SessionItem = ({
       )}
       style={{ cursor: 'pointer' }}
       onClick={handlePress}
-      onMouseDown={handleMiddleMouseDown}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={clearHoverPrefetch}
+      onMouseDown={handleMouseDown}
       onMouseUp={handleMiddleMouseUp}
       onAuxClick={handleAuxClick}>
       {showLeadingSlot && (

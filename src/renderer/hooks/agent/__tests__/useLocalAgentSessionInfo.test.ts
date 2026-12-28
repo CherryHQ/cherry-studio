@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentSessionInfo, LocalAgentSessionView } from '@shared/ai/localAgent'
 
-import { useLocalAgentSessionInfo, useLocalAgentSessionInfoSelector } from '../useLocalAgentSessionInfo'
+import {
+  __testing as localSessionInfoTesting,
+  useLocalAgentSessionInfo,
+  useLocalAgentSessionInfoSelector
+} from '../useLocalAgentSessionInfo'
 
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn(), on: vi.fn() } }))
 
@@ -30,6 +34,7 @@ const idle = {
 let publish: (event: { sessionId: string } & LocalAgentSessionView) => void
 
 beforeEach(() => {
+  localSessionInfoTesting.clearCache()
   vi.mocked(ipcApi.request).mockReset()
   vi.mocked(ipcApi.on).mockImplementation((_name, handler) => {
     publish = handler
@@ -117,5 +122,35 @@ describe('local agent session controls', () => {
     })
     expect(selectedRenders).toBe(selectedAfterFirst)
     expect(whole.result.current?.info?.activeModel?.id).toBe('model-a')
+  })
+
+  it('deduplicates concurrent session_info requests and paints cached state immediately on revisit', async () => {
+    const read = Promise.withResolvers<LocalAgentSessionView>()
+    vi.mocked(ipcApi.request).mockReturnValueOnce(read.promise)
+
+    const first = renderHook(() => useLocalAgentSessionInfo('session-dedupe', true))
+    const second = renderHook(() =>
+      useLocalAgentSessionInfoSelector('session-dedupe', true, (view) => view?.info?.thoughtLevel?.currentValue)
+    )
+    expect(ipcApi.request).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      read.resolve({ info: connection })
+      await read.promise
+    })
+    expect(first.result.current?.info).toEqual(connection)
+    expect(second.result.current).toBe('high')
+
+    first.unmount()
+    second.unmount()
+
+    // Revisit should render cached state synchronously on frame 0 while revalidating in background.
+    const revalidate = Promise.withResolvers<LocalAgentSessionView>()
+    vi.mocked(ipcApi.request).mockReturnValueOnce(revalidate.promise)
+    const revisited = renderHook(() =>
+      useLocalAgentSessionInfoSelector('session-dedupe', true, (view) => view?.info?.thoughtLevel?.currentValue)
+    )
+    expect(revisited.result.current).toBe('high')
+    expect(ipcApi.request).toHaveBeenCalledTimes(2)
   })
 })

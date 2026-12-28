@@ -14,6 +14,7 @@ import type { GetAgentResponse } from '@renderer/types/agent'
 import type { Citation } from '@renderer/types/message'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
@@ -25,6 +26,7 @@ interface AgentChatMainProps {
   placement: ConversationComposerPlacement
   sessionMessagesEnabled: boolean
   agentId?: string
+  session?: AgentSessionEntity
   sessionId: string
   workspacePath?: string
   messages: CherryUIMessage[]
@@ -34,6 +36,7 @@ interface AgentChatMainProps {
   streamingLayers: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId: Record<string, unknown>
   isLoading: boolean
+  isMessagesStale?: boolean
   hasOlder?: boolean
   loadOlder?: () => void
   selectAllPagination?: MessageListSelectAllPagination
@@ -59,6 +62,7 @@ export default function AgentChatMain({
   placement,
   sessionMessagesEnabled,
   agentId,
+  session,
   sessionId,
   workspacePath,
   messages,
@@ -68,6 +72,7 @@ export default function AgentChatMain({
   streamingLayers,
   optimisticAskUserQuestionInputsByToolCallId,
   isLoading,
+  isMessagesStale,
   hasOlder,
   loadOlder,
   selectAllPagination,
@@ -104,6 +109,7 @@ export default function AgentChatMain({
       <div className="min-h-0 flex-1">
         <AgentSessionMessagesWithAgentRightPaneAction
           agentId={agentId}
+          session={session}
           sessionId={sessionId}
           workspacePath={workspacePath}
           messages={messages}
@@ -113,6 +119,7 @@ export default function AgentChatMain({
           streamingLayers={streamingLayers}
           optimisticAskUserQuestionInputsByToolCallId={optimisticAskUserQuestionInputsByToolCallId}
           isLoading={isLoading}
+          isMessagesStale={isMessagesStale}
           hasOlder={hasOlder}
           loadOlder={loadOlder}
           selectAllPagination={selectAllPagination}
