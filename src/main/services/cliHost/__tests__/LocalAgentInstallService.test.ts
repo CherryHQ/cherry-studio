@@ -2080,9 +2080,9 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     await service.getVersion('kilo', true, { autoUpgrade: true })
     await vi.waitFor(async () => {
       expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+      expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
     })
     expect(await installCalls()).toHaveLength(2)
-    expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
 
     await service._doStop()
   })
