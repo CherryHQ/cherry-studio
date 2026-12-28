@@ -4,13 +4,18 @@ import { net } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 
 import { customFetch } from '@main/ai/utils/customFetch'
+import { attachErrorAttribution } from '@main/ai/utils/errorAttribution'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import {
   classifyAiSdkFailure,
   isPreOutputTransportRetryable,
+  isUpstreamHttp2StreamFailure,
   MissingFinishReasonError,
-  recoverableModelTransportFailure
+  normalizeUpstreamTransportError,
+  recoverableModelTransportFailure,
+  UPSTREAM_STREAM_INTERRUPTED_MESSAGE
 } from '../failureFacts'
 import { createRetryableWrap } from '../retry/createRetryableWrap'
 
@@ -151,6 +156,74 @@ describe('AI SDK failure classification', () => {
     expect(isPreOutputTransportRetryable(new Error('Upstream HTTP/2 stream failed'))).toBe(true)
     expect(isPreOutputTransportRetryable(new Error('net::ERR_CONNECTION_RESET'))).toBe(true)
     expect(isPreOutputTransportRetryable(new Error('network failure'))).toBe(false)
+  })
+
+  it('excludes RetryError-exhausted failures from the pre-output retry while keeping them recoverable', () => {
+    // The pinned retry layers only wrap in `RetryError` after more than one
+    // attempt, so the configured budget is already spent; re-running the
+    // execution would double it (max_attempts=1 -> four requests, not two).
+    const exhausted = new RetryError({
+      message: 'Failed after 2 attempts. Last error: Upstream HTTP/2 stream failed',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        }),
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        })
+      ]
+    })
+    expect(recoverableModelTransportFailure(exhausted)).toBe('interrupted')
+    expect(isPreOutputTransportRetryable(exhausted)).toBe(false)
+  })
+
+  it('recognizes plain-object provider SSE errors as upstream HTTP/2 failures', () => {
+    // `@ai-sdk/openai-compatible` emits `chunk.value.error` as a plain object
+    // for a `data: {"error":{...}}` frame; the predicates must not require an
+    // `Error` instance to classify or retry it.
+    const direct = { message: 'Upstream HTTP/2 stream failed' }
+    const nested = { error: { message: 'Upstream HTTP/2 stream failed', type: 'server_error' } }
+    for (const error of [direct, nested]) {
+      expect(isUpstreamHttp2StreamFailure(error)).toBe(true)
+      expect(recoverableModelTransportFailure(error)).toBe('interrupted')
+      expect(isPreOutputTransportRetryable(error)).toBe(true)
+      expect(classifyAiSdkFailure(error)).toMatchObject({ source: 'provider', kind: 'expected', reason: 'stream' })
+    }
+    // A plain object carrying a definitive HTTP status is not an interruption.
+    expect(isPreOutputTransportRetryable({ message: 'nope', status: 503 })).toBe(false)
+    expect(isPreOutputTransportRetryable({ message: 'nope', statusCode: 401 })).toBe(false)
+  })
+
+  it('normalizes a plain-object HTTP/2 error without losing its shape or fallback attribution', () => {
+    const plain = { error: { message: 'Upstream HTTP/2 stream failed' } }
+    attachErrorAttribution(plain, { providerId: 'fallback-provider', modelId: 'fallback-model' })
+    const normalized = normalizeUpstreamTransportError(plain)
+    expect(normalized).toBeInstanceOf(Error)
+    expect(normalized).toMatchObject({ message: UPSTREAM_STREAM_INTERRUPTED_MESSAGE })
+    expect((normalized as Error).cause).toBe(plain)
+    expect(serializeError(normalized as Error)).toMatchObject({
+      providerId: 'fallback-provider',
+      modelId: 'fallback-model',
+      providerErrorCategory: 'stream'
+    })
+  })
+
+  it('carries fallback attribution attached to the original error onto the normalized replacement', () => {
+    const original = new Error('Upstream HTTP/2 stream failed')
+    attachErrorAttribution(original, { providerId: 'fallback-provider', modelId: 'fallback-model' })
+    const normalized = normalizeUpstreamTransportError(original)
+    expect(normalized).not.toBe(original)
+    expect(serializeError(normalized as Error)).toMatchObject({
+      providerId: 'fallback-provider',
+      modelId: 'fallback-model'
+    })
   })
 
   it('does not mistake application bugs for provider failures from their text or causes', () => {

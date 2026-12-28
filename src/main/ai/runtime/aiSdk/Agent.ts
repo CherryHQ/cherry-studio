@@ -543,7 +543,11 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           // Missing-finish-reason failures are excluded by the predicate: an
           // empty/keepalive-only stream deterministically has no finish
           // reason, so this loop must not issue a second identical request.
-          const recoverable = isPreOutputTransportRetryable(terminal)
+          // The predicate receives the original error, not the unwrapped
+          // terminal: a `RetryError` means the configured chat-retry/fallback
+          // budget already ran (wrappers only wrap after >1 attempt), and
+          // re-running `execution.stream` would spend that budget twice.
+          const recoverable = isPreOutputTransportRetryable(error)
           // Caller-owned requests (gateway object transports for Pi) delegate
           // transport recovery to the Harness/object layer
           // (`onModelTransportFailure`): retrying here as well would double

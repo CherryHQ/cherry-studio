@@ -11,6 +11,7 @@ import {
 
 import { providerFailureFacts } from '@main/ai/errorReporting'
 import { ProviderTransportError } from '@main/ai/utils/customFetch'
+import { attachErrorAttribution, getAttachedErrorAttribution } from '@main/ai/utils/errorAttribution'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
@@ -55,12 +56,58 @@ function isUpstreamHttp2StreamFailureText(text: string): boolean {
 export const UPSTREAM_STREAM_INTERRUPTED_MESSAGE =
   'Connection interrupted while receiving the response. Retry the turn.'
 
-export function isUpstreamHttp2StreamFailure(error: unknown): boolean {
-  for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
-    if (typeof current.message === 'string' && isUpstreamHttp2StreamFailureText(current.message)) return true
-    current = current.cause
+function errorRecord(node: unknown): Record<string, unknown> | undefined {
+  return typeof node === 'object' && node !== null ? (node as Record<string, unknown>) : undefined
+}
+
+function errorNodeMessage(node: unknown): string | undefined {
+  if (typeof node === 'string') return node
+  const record = errorRecord(node)
+  return record && typeof record.message === 'string' ? record.message : undefined
+}
+
+/**
+ * Flatten an error chain for classification/retry predicates. Providers do
+ * not always throw `Error` instances: an OpenAI-compatible HTTP 200 SSE
+ * `data: {"error":{...}}` frame surfaces as a plain object (preserved by the
+ * provider error boundary and handed to `onError` as-is), so the walk must
+ * follow plain-object `cause`/`error`/`errors` links — and string values —
+ * not only `Error.cause`. `RetryError.lastError`/`errors` entries come first
+ * so the terminal attempt keeps the precedence the `Error`-only walk had.
+ * Cycles and self-references are visited once.
+ */
+function errorChainNodes(error: unknown): unknown[] {
+  const nodes: unknown[] = []
+  const seen = new Set<object>()
+  const queue: unknown[] = [error]
+  for (let index = 0; index < queue.length && nodes.length < 24; index++) {
+    const node = queue[index]
+    const record = errorRecord(node)
+    if (record) {
+      if (seen.has(node)) continue
+      seen.add(node)
+    }
+    nodes.push(node)
+    if (!record) continue
+    if (RetryError.isInstance(node)) {
+      if ('lastError' in record) queue.push(record.lastError)
+      if (Array.isArray(record.errors)) queue.push(...record.errors)
+      if ('cause' in record) queue.push(record.cause)
+    } else {
+      if ('cause' in record) queue.push(record.cause)
+      if ('lastError' in record) queue.push(record.lastError)
+      if ('error' in record) queue.push(record.error)
+      if (Array.isArray(record.errors)) queue.push(...record.errors)
+    }
   }
-  return false
+  return nodes
+}
+
+export function isUpstreamHttp2StreamFailure(error: unknown): boolean {
+  return errorChainNodes(error).some((node) => {
+    const message = errorNodeMessage(node)
+    return message !== undefined && isUpstreamHttp2StreamFailureText(message)
+  })
 }
 
 /**
@@ -73,23 +120,47 @@ export function isUpstreamHttp2StreamFailure(error: unknown): boolean {
 export function normalizeUpstreamTransportError(error: unknown): unknown {
   if (!isUpstreamHttp2StreamFailure(error)) return error
   if (isCancellation(error)) return error
-  const normalized = new Error(UPSTREAM_STREAM_INTERRUPTED_MESSAGE, {
-    cause: error instanceof Error ? error : new Error(String(error))
-  })
+  // Keep the original value (including a plain-object provider error) as
+  // `cause` so its message/shape survives for logs instead of collapsing to
+  // `[object Object]`.
+  const normalized = new Error(UPSTREAM_STREAM_INTERRUPTED_MESSAGE, { cause: error })
   ;(normalized as unknown as Record<string, unknown>).providerErrorCategory = 'stream'
   ;(normalized as unknown as Record<string, unknown>).isRetryable = true
+  // Trusted fallback attribution is keyed by the original error object's
+  // identity (see `attachErrorAttribution`); a fresh replacement would lose
+  // it and `serializeError` would fall back to the primary provider/model.
+  // Carry the first attribution found along the chain onto the replacement.
+  for (const node of errorChainNodes(error)) {
+    const attribution = getAttachedErrorAttribution(node)
+    if (attribution) {
+      attachErrorAttribution(normalized, attribution)
+      break
+    }
+  }
   return normalized
 }
 
 export function recoverableModelTransportFailure(error: unknown): RecoverableModelTransportFailure | undefined {
-  for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
+  for (const current of errorChainNodes(error)) {
     if (isCancellation(current)) return undefined
     if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return 'interrupted'
-    if (typeof current.message === 'string' && isUpstreamHttp2StreamFailureText(current.message)) return 'interrupted'
+    const message = errorNodeMessage(current)
+    if (message !== undefined && isUpstreamHttp2StreamFailureText(message)) return 'interrupted'
     if (APICallError.isInstance(current) && current.statusCode !== undefined && current.statusCode >= 400)
       return undefined
-    const code = 'code' in current && typeof current.code === 'string' ? current.code : undefined
-    const chromiumCode = /^net::(ERR_[A-Z0-9_]+)$/.exec(current.message)?.[1]
+    const record = errorRecord(current)
+    // Plain-object provider errors carry the same HTTP status gate as an
+    // `APICallError`: a 4xx/5xx payload is a definitive refusal, not a
+    // transport interruption, unless its own text matched HTTP/2 above.
+    if (
+      record &&
+      !(current instanceof Error) &&
+      ((typeof record.statusCode === 'number' && record.statusCode >= 400) ||
+        (typeof record.status === 'number' && record.status >= 400))
+    )
+      return undefined
+    const code = record && typeof record.code === 'string' ? record.code : undefined
+    const chromiumCode = message ? /^net::(ERR_[A-Z0-9_]+)$/.exec(message)?.[1] : undefined
     switch (code ?? chromiumCode) {
       case 'ERR_INTERNET_DISCONNECTED':
       case 'ERR_NETWORK_IO_SUSPENDED':
@@ -109,17 +180,16 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
       case 'UND_ERR_SOCKET':
         return 'interrupted'
     }
-    current = RetryError.isInstance(current) ? current.lastError : current.cause
   }
   return undefined
 }
 
 function isMissingFinishReasonFailure(error: unknown): boolean {
-  for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
-    if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return true
-    current = RetryError.isInstance(current) ? current.lastError : current.cause
-  }
-  return false
+  return errorChainNodes(error).some((node) => node instanceof MissingFinishReasonError || isMissingFinishReason(node))
+}
+
+function isRetryExhaustedFailure(error: unknown): boolean {
+  return errorChainNodes(error).some((node) => RetryError.isInstance(node))
 }
 
 /**
@@ -131,9 +201,20 @@ function isMissingFinishReasonFailure(error: unknown): boolean {
  * deterministically ends without a finish reason, so retrying would issue a
  * second identical request (and a second provider exchange) for a response
  * shape the provider just proved it will repeat.
+ *
+ * A `RetryError` wrapper also makes the failure ineligible: both retry
+ * layers (the AI SDK core and the chat-retry `ai-retry` wrapper) only wrap
+ * once more than one attempt was made, so the configured retry/fallback
+ * budget is already spent. Re-running the whole execution from here would
+ * start that budget over (e.g. `max_attempts = 1` becomes four provider
+ * requests instead of two).
  */
 export function isPreOutputTransportRetryable(error: unknown): boolean {
-  return recoverableModelTransportFailure(error) !== undefined && !isMissingFinishReasonFailure(error)
+  return (
+    !isRetryExhaustedFailure(error) &&
+    recoverableModelTransportFailure(error) !== undefined &&
+    !isMissingFinishReasonFailure(error)
+  )
 }
 
 export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {

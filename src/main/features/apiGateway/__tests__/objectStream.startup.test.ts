@@ -536,6 +536,30 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
     expect(retryEvents).toEqual([expect.objectContaining({ state: 'retrying', attempt: 2 }), { state: 'settled' }])
   })
 
+  it('retries a plain-object upstream HTTP/2 startup failure once', async () => {
+    // An OpenAI-compatible HTTP 200 SSE `data: {"error":{...}}` frame reaches
+    // the listener as a plain object; the startup retry must recognize it
+    // without requiring an `Error` instance.
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const first = captured.listener!
+    captured.listener = undefined
+    const plain = { error: { message: 'Upstream HTTP/2 stream failed' } }
+    await first.onError({ status: 'error', error: serializeError(plain) } as never, plain)
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const second = captured.listener!
+    second.onChunk({ type: 'text-delta', id: 't1', delta: 'hello' })
+    await second.onDone({} as never)
+
+    const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
+    expect(response.status).toBe(200)
+    expect(JSON.stringify(await collectEvents(response.events))).toContain('hello')
+    expect(mockStreamPrompt).toHaveBeenCalledTimes(2)
+  })
+
   it.each([
     { transportKind: 'openai-completions', prefix: 'chatcmpl-', doublePrefix: 'chatcmpl-chatcmpl-' },
     { transportKind: 'openai-responses', prefix: 'resp_', doublePrefix: 'resp_resp_' }

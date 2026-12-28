@@ -392,8 +392,10 @@ async function openObjectMessage<T>(
       const candidate = rawStartupError ?? error
       // Same eligibility as the Agent loop: missing-finish-reason failures
       // (empty/keepalive-only SSE) do not retry here either.
-      const recoverable =
-        !delegated && !config.signal?.aborted && isPreOutputTransportRetryable(getTerminalModelError(candidate))
+      // Pass the unwrapped candidate through the predicate as-is (not via
+      // `getTerminalModelError`): the predicate walks `RetryError` chains
+      // itself and excludes failures whose retry budget is already spent.
+      const recoverable = !delegated && !config.signal?.aborted && isPreOutputTransportRetryable(candidate)
       if (recoverable && attempt === 0) {
         manager.abort(streamId, 'object model transport retry')
         continue

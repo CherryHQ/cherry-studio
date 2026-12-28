@@ -1,5 +1,5 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { APICallError, InvalidResponseDataError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
+import { APICallError, InvalidResponseDataError, type ModelMessage, RetryError, tool, type UIMessageChunk } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -1227,6 +1227,113 @@ describe('Agent', () => {
     await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
     await expect(reader.read()).rejects.toMatchObject({ name: 'MissingFinishReasonError' })
     expect(calls).toBe(1)
+  })
+
+  it('does not retry a RetryError-exhausted HTTP/2 failure (budget already spent)', async () => {
+    // With chat retry enabled (`max_attempts = 1`) the model retry wrapper
+    // makes two requests and exhausts in a `RetryError`. This loop must not
+    // re-run the execution and spend that budget a second time.
+    const exhausted = new RetryError({
+      message: 'Failed after 2 attempts. Last error: Upstream HTTP/2 stream failed',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        }),
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        })
+      ]
+    })
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      let pulled = false
+      return {
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: 'response-1' })
+            },
+            pull(controller) {
+              if (!pulled) {
+                pulled = true
+                controller.error(exhausted)
+              }
+            }
+          }),
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await expect(reader.read()).rejects.toMatchObject({
+      message: 'Connection interrupted while receiving the response. Retry the turn.'
+    })
+    expect(calls).toBe(1)
+  })
+
+  it('retries a plain-object upstream HTTP/2 stream error before semantic output', async () => {
+    // OpenAI-compatible providers surface an SSE `data: {"error":{...}}`
+    // frame as a plain object, not an `Error`; the loop must still retry it.
+    const plainError = { error: { message: 'Upstream HTTP/2 stream failed' } }
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) {
+        let pulled = false
+        return {
+          toUIMessageStream: () =>
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue({ type: 'start', messageId: 'response-1' })
+              },
+              pull(controller) {
+                if (!pulled) {
+                  pulled = true
+                  controller.error(plainError)
+                }
+              }
+            }),
+          steps: Promise.resolve([])
+        }
+      }
+      return {
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: 'response-1' })
+              controller.enqueue({ type: 'text-delta', id: 't1', delta: 'hello' })
+              controller.enqueue({ type: 'finish', finishReason: 'stop' })
+              controller.close()
+            }
+          }),
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+    const chunks: UIMessageChunk[] = []
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+    }
+
+    expect(calls).toBe(2)
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'hello' }))
   })
 
   it('does not retry after semantic output was already forwarded', async () => {
