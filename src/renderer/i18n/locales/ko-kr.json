@@ -7176,6 +7176,8 @@
   "settings.provider.copilot.step_get_code_desc": "기기 인증 코드 생성",
   "settings.provider.copilot.toggle_headers_editor_json": "JSON 편집기로 전환",
   "settings.provider.copilot.toggle_headers_editor_list": "헤더 목록으로 전환",
+  "settings.provider.create_custom.endpoint_fields.complete_path.help": "[to be translated]:Send requests to this exact URL without appending the endpoint path",
+  "settings.provider.create_custom.endpoint_fields.complete_path.label": "[to be translated]:Use URL as-is",
   "settings.provider.create_custom.endpoint_fields.default_chat": "기본값",
   "settings.provider.create_custom.endpoint_fields.label": "엔드포인트 설정",
   "settings.provider.create_custom.endpoint_fields.more": "추가 옵션",

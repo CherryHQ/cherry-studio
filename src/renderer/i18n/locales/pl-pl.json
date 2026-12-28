@@ -7288,6 +7288,8 @@
   "settings.provider.copilot.step_get_code_desc": "Wygeneruj kod autoryzacji urządzenia",
   "settings.provider.copilot.toggle_headers_editor_json": "Przełącz na edytor JSON",
   "settings.provider.copilot.toggle_headers_editor_list": "Przełącz na listę nagłówków",
+  "settings.provider.create_custom.endpoint_fields.complete_path.help": "[to be translated]:Send requests to this exact URL without appending the endpoint path",
+  "settings.provider.create_custom.endpoint_fields.complete_path.label": "[to be translated]:Use URL as-is",
   "settings.provider.create_custom.endpoint_fields.default_chat": "Domyślny",
   "settings.provider.create_custom.endpoint_fields.label": "Ustawienia punktu końcowego",
   "settings.provider.create_custom.endpoint_fields.more": "Więcej opcji",

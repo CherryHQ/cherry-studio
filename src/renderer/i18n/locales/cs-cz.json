@@ -7182,6 +7182,8 @@
   "settings.provider.copilot.step_get_code_desc": "Vygenerujte autorizační kód zařízení",
   "settings.provider.copilot.toggle_headers_editor_json": "Přepnout na editor JSON",
   "settings.provider.copilot.toggle_headers_editor_list": "Přepnout na seznam hlaviček",
+  "settings.provider.create_custom.endpoint_fields.complete_path.help": "[to be translated]:Send requests to this exact URL without appending the endpoint path",
+  "settings.provider.create_custom.endpoint_fields.complete_path.label": "[to be translated]:Use URL as-is",
   "settings.provider.create_custom.endpoint_fields.default_chat": "Výchozí",
   "settings.provider.create_custom.endpoint_fields.label": "Nastavení koncového bodu",
   "settings.provider.create_custom.endpoint_fields.more": "Další možnosti",
