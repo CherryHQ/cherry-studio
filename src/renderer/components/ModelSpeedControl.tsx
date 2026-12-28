@@ -507,19 +507,17 @@ export function ModelSpeedControl({
             className={SPEED_TRIGGER_CLASS}
             aria-label={t('agent.speed.title')}>
             {!summary.supportsReasoning && !summary.supportsServiceTier && !summary.fastActive ? (
-              <Zap size={12} aria-hidden className="shrink-0" />
+              <Zap aria-hidden className="size-3 shrink-0" />
             ) : null}
             <span>{summary.compactLabel}</span>
             {summary.fastActive ? (
               <Zap
-                size={12}
                 fill="currentColor"
                 aria-label={t('agent.speed.fast')}
                 data-testid="model-speed-trigger-fast"
-                className="shrink-0 text-primary"
+                className="size-3 shrink-0 text-primary"
               />
             ) : null}
-            <ChevronDown size={12} aria-hidden className="shrink-0" />
           </Button>
         ) : (
           <Button
@@ -610,7 +608,6 @@ export function ReasoningEffortControl({
             className={SPEED_TRIGGER_CLASS}
             aria-label={t('agent.speed.title')}>
             <span>{effortLabel}</span>
-            <ChevronDown size={12} aria-hidden className="shrink-0" />
           </Button>
         ) : (
           <Button

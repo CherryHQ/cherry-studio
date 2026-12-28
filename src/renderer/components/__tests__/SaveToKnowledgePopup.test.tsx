@@ -3,15 +3,20 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { FileEditSessionContext } from '@renderer/hooks/useFileEditSession'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
+import { FileEditSessionManager } from '@renderer/services/fileEdit/FileEditSessionManager'
 import { analyzeMessagesContent, processMessagesContent } from '@renderer/services/knowledgeContent'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { NotesTreeNode } from '@shared/types/note'
+
+import { createEditTransport } from '../../../../tests/helpers/file/editTransport'
 
 const mocks = vi.hoisted(() => ({
   getMessageTitle: vi.fn(),
@@ -135,7 +140,6 @@ vi.mock('@cherrystudio/ui', () => ({
     closeOnOverlayClick,
     ...props
   }: React.ComponentProps<'div'> & { closeOnOverlayClick?: boolean }) => {
-    void closeOnOverlayClick
     return <div {...props}>{children}</div>
   },
   DialogFooter: ({ children, ...props }: React.ComponentProps<'div'>) => <div {...props}>{children}</div>,
@@ -161,11 +165,17 @@ function renderPopup(source: MessageExportView) {
   return { promise }
 }
 
-async function saveNote(readNote: (path: string) => Promise<string>) {
-  mocks.ipcRequest.mockImplementationOnce(async (_route: string, input: { path: string }) => readNote(input.path))
+async function saveNote(readNote: (path: string) => Promise<string>, manager: FileEditSessionManager | null = null) {
+  mocks.ipcRequest.mockImplementation(async (route: string, input: { path: string }) =>
+    route === 'file.read_text' ? readNote(input.path) : undefined
+  )
   const note = { id: 'note-1', name: 'My note', externalPath: '/notes/my-note.md' } as NotesTreeNode
 
-  render(<PopupHost />)
+  render(
+    <FileEditSessionContext value={manager}>
+      <PopupHost />
+    </FileEditSessionContext>
+  )
   let promise!: ReturnType<typeof SaveToKnowledgePopup.showForNote>
   act(() => {
     promise = SaveToKnowledgePopup.showForNote(note)
@@ -663,6 +673,29 @@ describe('SaveToKnowledgePopup', () => {
     expect(toast.warning).not.toHaveBeenCalled()
     await expect(promise).resolves.toEqual({ success: false, savedCount: 0 })
   })
+
+  it.each([
+    ['/notes/my-note.md', 'Monday'],
+    ['/other/my-note.md', 'Friday']
+  ])('only exports a failed-save draft from the matching note (%s)', async (path, expected) => {
+    const manager = new FileEditSessionManager()
+    const content = new TextEncoder().encode('Friday')
+    mocks.ipcRequest.mockImplementation(
+      createEditTransport(async (route) => {
+        if (route === 'file.edit.write') throw new Error('No space left on device')
+        return { content, version: { mtime: 1, size: content.length } }
+      })
+    )
+    const lease = await manager.acquire('notes', { kind: 'path', path: AbsoluteFilePathSchema.parse(path) })
+    lease.acceptEdit('Monday')
+    await expect(lease.flush()).rejects.toThrow('No space')
+    await saveNote(async () => 'Friday', manager)
+    expect(mocks.submitKnowledgeItems).toHaveBeenCalledWith([
+      { type: 'note', data: { source: 'My note', content: expected } }
+    ])
+    lease.release()
+  })
+
   it('shows a translated error instead of raw English when the note is empty', async () => {
     const result = await saveNote(vi.fn().mockResolvedValue('   \n'))
 

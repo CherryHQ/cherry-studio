@@ -92,6 +92,33 @@ describe('searchWithCursor', () => {
     ])
   })
 
+  it('unwraps an email autolink when the query also contains a comparison operator', () => {
+    const row = {
+      id: 'email-autolink-after-comparison',
+      createdAt: 100,
+      searchableText: 'Rule 41<42. Contact <919mcv19qa@example.invalid>.'
+    }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: '41<42 919mcv19qa@example.invalid',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([
+      {
+        id: 'email-autolink-after-comparison',
+        createdAt: 100,
+        snippet: 'Rule 41<42. Contact 919mcv19qa@example.invalid.'
+      }
+    ])
+  })
+
   it('rejects an empty raw cursor before fetching rows', async () => {
     const fetchRows = vi.fn(() => [])
 

@@ -7,6 +7,48 @@ import { useStreamCommands } from '../useStreamCommands'
 
 afterEach(() => vi.restoreAllMocks())
 
+it('does not attach to a projection for command-only consumers', async () => {
+  const ipc = projectionIpc()
+  const hook = renderHook(() => useStreamCommands('command-only'))
+  await act(async () => {
+    await hook.result.current.stop()
+  })
+  expect(ipc.attachments).toHaveLength(0)
+  hook.unmount()
+})
+
+it.each(['paused', 'rejected'])('reports a %s submit without waiting for a stream', async (reason) => {
+  const ipc = projectionIpc()
+  ipc.request.mockImplementationOnce(async () => {
+    if (reason === 'rejected') throw new Error('No model configured')
+    return { ok: true, data: { mode: 'blocked', reason: 'paused' } }
+  })
+  const onError = vi.fn()
+  const hook = renderHook(() => useStreamCommands('quick', onError))
+  expect(await hook.result.current.sendMessage({ text: 'question' })).toBe(false)
+  // Dispatch failures have no stored error part, so the cause is the error itself.
+  const [error, cause, executionId] = onError.mock.calls[0]
+  expect(error).toBeInstanceOf(Error)
+  expect(cause).toBe(error)
+  expect(executionId).toBeUndefined()
+  hook.unmount()
+})
+
+it('updates the visible reply without replacing the current topic commands', async () => {
+  const ipc = projectionIpc()
+  const hook = renderHook(() => useChatWithHistory('visible', async () => {}))
+  const { sendMessage, regenerate, stop } = hook.result.current
+  const messages = [{ id: 'reply', role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Hello' }] }]
+  await act(async () => {
+    ipc.attachments[0].resolve({ kind: 'topic', topicId: 'visible', revision: 1, executions: [], messages })
+  })
+  expect(hook.result.current.projection?.messages).toEqual(messages)
+  expect(hook.result.current.sendMessage).toBe(sendMessage)
+  expect(hook.result.current.regenerate).toBe(regenerate)
+  expect(hook.result.current.stop).toBe(stop)
+  hook.unmount()
+})
+
 // Dropping body selections would silently call a different model or lose the branch anchor.
 it('sends explicit user input and request controls without opening a chunk stream', async () => {
   const ipc = projectionIpc()
@@ -72,7 +114,7 @@ it('fences old dispatch errors and waits for the Main stop barrier', async () =>
   const hook = renderHook(({ topic }) => useStreamCommands(topic, onError), {
     initialProps: { topic: 'old-command' }
   })
-  let sent!: Promise<void>
+  let sent!: Promise<boolean>
   act(() => {
     sent = hook.result.current.sendMessage({ text: 'old input' })
   })

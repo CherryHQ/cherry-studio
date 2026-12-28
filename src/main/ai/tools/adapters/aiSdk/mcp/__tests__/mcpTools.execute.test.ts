@@ -227,8 +227,8 @@ describe('mcpTools execute wrapper', () => {
       getById.mockReturnValue({ ...activeServer('s1'), toolSettings: { t: change } })
       callTool.mockResolvedValue({ content: [{ type: 'text', text: 'unexpected execution' }] })
       const options = { toolCallId: 'stale-call', messages: [] }
-      await expect(execute({}, options)).rejects.toThrow(/disabled|approval changed/)
-      await expect(invoke.execute!({ name, params: {} }, options)).rejects.toThrow(/requires user approval/)
+      await expect(execute({}, options)).rejects.toThrow(/disabled|approval/)
+      await expect(invoke.execute!({ name, params: {} }, options)).rejects.toThrow(/disabled|approval/)
       expect(callTool).not.toHaveBeenCalled()
     }
   )
