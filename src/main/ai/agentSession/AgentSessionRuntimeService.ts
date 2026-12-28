@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
@@ -17,6 +18,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { hasRunningCoordinatedDeliveryTx, isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
@@ -439,6 +441,8 @@ type AgentSessionRun = {
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
   continuedInBackground?: boolean
   recoveredDeliveryContextId?: string
+  startedAt?: number
+  lastActivityAt?: number
 }
 
 type QueuedAgentSessionInput = {
@@ -1092,6 +1096,46 @@ export class AgentSessionRuntimeService extends BaseService {
     return Iterator.from(this.allEntries()).some(
       (entry) => entry.sessionId === sessionId && entry.stopping?.input?.replyId === turnRef
     )
+  }
+
+  isDeliveryStalled(sessionId: string, turnRef: string, thresholdMs = 300_000): boolean {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.stopping || isAgentSessionRuntimeCompacting(entry.runtimeState)) return false
+    const turn = this.liveTurn(entry)
+    if (!turn || turn.runId !== turnRef || turn.headless !== true) return false
+    return Date.now() - (turn.lastActivityAt ?? turn.startedAt ?? Date.now()) >= thresholdMs
+  }
+
+  activeWorkspaceTurnCounts(workspaceId: string): { ordinary: number; worker: number } {
+    let targetPath: string | undefined
+    try {
+      targetPath = canonicalPath(agentWorkspaceService.getById(workspaceId).path)
+    } catch {
+      targetPath = undefined
+    }
+    let ordinary = 0
+    let worker = 0
+    for (const [sessionId, entry] of this.entries) {
+      if (entry.closing || entry.stopping || !this.liveTurn(entry) || !this.isSessionBusy(sessionId)) continue
+      let session: ReturnType<typeof agentSessionService.getById>
+      let purpose: ReturnType<typeof personalAssistantService.getPurpose>
+      try {
+        session = agentSessionService.getById(sessionId)
+        purpose = personalAssistantService.getPurpose(sessionId)
+      } catch {
+        continue
+      }
+      if (purpose === 'coordinator') continue
+      const matches =
+        session.workspaceId === workspaceId ||
+        (targetPath !== undefined &&
+          (canonicalPath(entry.localWorkingDirectory) === targetPath ||
+            canonicalPath(getSessionWorkingDirectory(session)) === targetPath))
+      if (!matches) continue
+      if (purpose === 'worker') worker++
+      else ordinary++
+    }
+    return { ordinary, worker }
   }
 
   private currentTurn(entry: AgentSessionRuntimeEntry): AgentSessionRun | undefined {
@@ -2545,6 +2589,58 @@ export class AgentSessionRuntimeService extends BaseService {
       ])
     } finally {
       clearTimeout(timer)
+    }
+  }
+
+  async steerDelivery(
+    sessionId: string,
+    turnRef: string,
+    text: string
+  ): Promise<{ steered: boolean; reason?: string }> {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping || this.isShuttingDown || this.isWriteQuiesced)
+      return { steered: false, reason: 'not-running' }
+    const turn = this.liveTurn(entry)
+    if (
+      !turn ||
+      turn.runId !== turnRef ||
+      !turn.headless ||
+      !turn.userMessage.delivery ||
+      !this.isTurnLive(entry, turn)
+    )
+      return { steered: false, reason: 'not-running' }
+    const connection = this.currentConnection(entry)
+    const steerSubmit = connection?.threadInput?.steer?.submit
+    if (!steerSubmit || !connection.contextId) return { steered: false, reason: 'unsupported' }
+    const rawId = uuidv7()
+    const inputId = runtimeId<'input'>(rawId)
+    const now = new Date().toISOString()
+    const message: AgentSessionMessageEntity = {
+      id: rawId,
+      sessionId,
+      role: 'user',
+      data: { parts: [{ type: 'text', text }] },
+      status: 'success',
+      searchableText: text,
+      modelId: null,
+      messageSnapshot: null,
+      stats: null,
+      createdAt: now,
+      updatedAt: now
+    }
+    try {
+      const result = await steerSubmit({ inputId, message, systemReminder: true })
+      if (result.status === 'acknowledged') {
+        turn.lastActivityAt = Date.now()
+        return { steered: true }
+      }
+      return {
+        steered: false,
+        reason: result.status === 'rejected' ? (result.error?.code ?? 'rejected') : result.status
+      }
+    } catch (error) {
+      logger.warn('Could not steer Session delivery', { sessionId, turnRef, error })
+      return { steered: false, reason: 'failed' }
     }
   }
 
@@ -4258,6 +4354,8 @@ export class AgentSessionRuntimeService extends BaseService {
     event: AgentRuntimeEvent,
     connection = this.currentConnection(entry)
   ): void | Promise<void> {
+    const activeTurn = this.liveTurn(entry)
+    if (activeTurn) activeTurn.lastActivityAt = Date.now()
     if (connection?.managedSchedule) {
       switch (event.type) {
         case 'resume-token':
@@ -7351,16 +7449,35 @@ function runInputOutcome(inputs: readonly NativeInputState[]): NativeInputState 
   )
 }
 
+function canonicalPath(path: string | undefined): string | undefined {
+  if (!path) return undefined
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
 function createSessionRun(
   input: Omit<
     AgentSessionRun,
-    'turnId' | 'runId' | 'abortController' | 'activeToolIds' | 'controller' | 'projection'
+    | 'turnId'
+    | 'runId'
+    | 'abortController'
+    | 'activeToolIds'
+    | 'controller'
+    | 'projection'
+    | 'startedAt'
+    | 'lastActivityAt'
   > & { runId?: string }
 ): AgentSessionRun {
+  const now = Date.now()
   return {
     ...input,
     turnId: crypto.randomUUID(),
     runId: input.runId ?? uuidv7(),
+    startedAt: now,
+    lastActivityAt: now,
     // oxlint-disable-next-line no-restricted-globals -- Detach per-turn model/settings metadata from the caller-owned turn input.
     messageSnapshot: input.messageSnapshot ? structuredClone(input.messageSnapshot) : undefined,
     abortController: new AbortController(),

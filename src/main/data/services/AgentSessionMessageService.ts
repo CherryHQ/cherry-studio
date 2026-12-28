@@ -129,6 +129,7 @@ import {
   isPersistedToolOutput
 } from '@shared/ai/transport'
 import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type {
   AgentSessionMessageEntity,
   AgentSessionMessageReadQuery,
@@ -5482,6 +5483,7 @@ export class AgentSessionMessageService {
       receiverPurpose: 'worker' | 'ordinary'
       checkoutIdentity?: string
       parentId?: string
+      permissionModeOverride?: AgentPermissionMode
     } & DeliveryPayload
   ) {
     return this.acceptSessionDeliveryTx(
@@ -5492,9 +5494,39 @@ export class AgentSessionMessageService {
         senderMessageId: input.senderMessageId,
         receiverSessionId: input.receiverSessionId,
         replyPolicy: 'completion',
-        parts: this.normalizeDeliveryParts(input)
+        parts: this.normalizeDeliveryParts(input),
+        ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
       },
       { purpose: input.receiverPurpose, parentId: input.parentId, checkoutIdentity: input.checkoutIdentity }
+    )
+  }
+
+  consumeCoveredSiblingReceiptTx(
+    tx: DbOrTx,
+    sessionId: string,
+    receiptId: string,
+    assistantMessageId: string
+  ): boolean {
+    const m = sessionMessagesTable
+    return (
+      tx
+        .update(m)
+        .set({
+          deliveryStatus: 'consumed',
+          replyId: assistantMessageId,
+          deliveryTurnRef: null,
+          delivery: sql`json_set(${m.delivery}, '$.statusAt', ${new Date().toISOString()})`
+        })
+        .where(
+          and(
+            eq(m.id, receiptId),
+            eq(m.sessionId, sessionId),
+            eq(m.deliveryStatus, 'accepted'),
+            isNotNull(m.deliveryInReplyTo),
+            coordinatedDeliverySql(m.delivery)
+          )
+        )
+        .run().changes === 1
     )
   }
 
@@ -6077,6 +6109,17 @@ export class AgentSessionMessageService {
         kind: index === 0 ? ('projection' as const) : ('membership' as const)
       })),
       [sessionId]
+    )
+  }
+
+  publishDeliveryProjections(sessionId: string, messageIds: readonly string[]): void {
+    if (messageIds.length === 0) return
+    this.publishDeliveryMutation(
+      messageIds.map((messageId) => ({
+        sessionId,
+        messageId,
+        kind: 'projection' as const
+      }))
     )
   }
 

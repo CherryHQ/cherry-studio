@@ -1,6 +1,9 @@
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
@@ -27,6 +30,8 @@ import type { WindowId } from '@shared/ipc/types'
 
 import { publishCoordinatorEvent } from './coordinatorEvents'
 import { type Candidate, COORDINATOR_WAIT_MS, pickNext } from './coordinatorScheduler'
+
+export const COORDINATOR_FANIN_HOLD_MS = 15_000
 
 type Input = Pick<
   Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
@@ -239,11 +244,13 @@ class CoordinatorService {
     }
   }
 
-  /** Choose among receipts whose original branch and responsibility can advance. */
-  nextReceiptTx(db: DbOrTx, sessionId: string, accepted: readonly AgentSessionMessageEntity[]) {
-    if (!accepted.length) return undefined
-    const head = getAgentSessionHead(db, sessionId)
-    const eligible = accepted.filter((message) => {
+  private eligibleReceiptsTx(
+    db: DbOrTx,
+    sessionId: string,
+    accepted: readonly AgentSessionMessageEntity[],
+    head: string | null
+  ) {
+    return accepted.filter((message) => {
       if (messages.branchTip(sessionId, message.id, db) !== head) return false
       if (message.delivery?.coordinated) {
         try {
@@ -256,12 +263,92 @@ class CoordinatorService {
       }
       return true
     })
+  }
+
+  /** Hold a successful completion receipt briefly while an unblocked sibling work is still running. */
+  siblingFanInHoldUntilTx(
+    tx: DbOrTx,
+    sessionId: string,
+    receipt: AgentSessionMessageEntity,
+    now = Date.now()
+  ): number | undefined {
+    if (
+      !receipt.delivery?.coordinated ||
+      !receipt.delivery.inReplyTo ||
+      receipt.delivery.outcome !== 'success' ||
+      receipt.delivery.projectEvent
+    ) {
+      return undefined
+    }
+    const work = assistantWorkService.byDeliveryTx(tx, receipt.delivery.inReplyTo)
+    if (!work || work.ownerSessionId !== sessionId) return undefined
+    const createdAt = Date.parse(receipt.createdAt)
+    if (!Number.isFinite(createdAt) || now - createdAt >= COORDINATOR_FANIN_HOLD_MS) return undefined
+
+    const activeSiblings = tx
+      .select({
+        deliveryId: assistantWorkTable.deliveryId,
+        delivery: agentSessionMessageTable.delivery
+      })
+      .from(assistantWorkTable)
+      .innerJoin(
+        agentSessionMessageTable,
+        and(
+          eq(agentSessionMessageTable.id, assistantWorkTable.deliveryId),
+          eq(agentSessionMessageTable.sessionId, assistantWorkTable.sessionId)
+        )
+      )
+      .where(
+        and(
+          eq(assistantWorkTable.ownerSessionId, work.ownerSessionId),
+          eq(assistantWorkTable.sourceId, work.sourceId),
+          work.parentDeliveryId
+            ? eq(assistantWorkTable.parentDeliveryId, work.parentDeliveryId)
+            : isNull(assistantWorkTable.parentDeliveryId),
+          ne(assistantWorkTable.deliveryId, work.deliveryId),
+          inArray(agentSessionMessageTable.deliveryStatus, ['accepted', 'delivering'])
+        )
+      )
+      .all()
+
+    const runtime = application.getExisting('AgentSessionRuntimeService')
+    const hasUnblockedSibling = activeSiblings.some(
+      (sibling) => !sibling.delivery?.approvalUnavailable && !runtime?.pendingWorkInteraction?.(sibling.deliveryId)
+    )
+    return hasUnblockedSibling ? createdAt + COORDINATOR_FANIN_HOLD_MS : undefined
+  }
+
+  /** Choose among receipts whose original branch and responsibility can advance. */
+  nextReceiptTx(db: DbOrTx, sessionId: string, accepted: readonly AgentSessionMessageEntity[], now = Date.now()) {
+    if (!accepted.length) return undefined
+    const head = getAgentSessionHead(db, sessionId)
+    const eligible = this.eligibleReceiptsTx(db, sessionId, accepted, head).filter(
+      (message) => this.siblingFanInHoldUntilTx(db, sessionId, message, now) === undefined
+    )
     if (eligible.length < 2) return eligible[0]
     const first = pickNext(
       eligible.map((item, order) => this.deliveryCandidateTx(db, item, order)),
       COORDINATOR_WAIT_MS
     )
     return first ? eligible[first.order] : undefined
+  }
+
+  nextHeldReceiptWakeDelayMsTx(
+    db: DbOrTx,
+    sessionId: string,
+    accepted: readonly AgentSessionMessageEntity[],
+    now = Date.now()
+  ): number | undefined {
+    if (!accepted.length) return undefined
+    const head = getAgentSessionHead(db, sessionId)
+    let minDelay: number | undefined
+    for (const message of this.eligibleReceiptsTx(db, sessionId, accepted, head)) {
+      const holdUntil = this.siblingFanInHoldUntilTx(db, sessionId, message, now)
+      if (holdUntil === undefined) continue
+      const delay = Math.max(1, holdUntil - now)
+      if (minDelay === undefined || delay < minDelay) minDelay = delay
+    }
+    return minDelay
   }
 
   /** The delivery owner calls this inside its existing lock, including after any awaited validation. */

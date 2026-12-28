@@ -1,4 +1,5 @@
 const RESULT_STATUSES = ['completed', 'failed', 'cancelled', 'partial'] as const
+const ACTIVE_WORK_STATUSES = ['accepted', 'running', 'blocked'] as const
 
 type WorkVersion = { readonly workId: string; readonly revision: number }
 type DeliveryFact = { readonly inputId: string; readonly deliveryId: string } & Partial<WorkVersion>
@@ -10,6 +11,22 @@ export type CoordinatorFact =
   | ({ readonly kind: 'assignment'; readonly inputId: string; readonly assignmentId: string } & WorkVersion)
   | ({ readonly kind: 'result'; readonly status: (typeof RESULT_STATUSES)[number] } & DeliveryFact)
   | ({ readonly kind: 'pending' } & DeliveryFact)
+  | ({
+      readonly kind: 'active_work'
+      readonly deliveryId: string
+      readonly status: (typeof ACTIVE_WORK_STATUSES)[number]
+    } & WorkVersion)
+  | ({
+      readonly kind: 'sibling_result'
+      readonly deliveryId: string
+      readonly status: (typeof RESULT_STATUSES)[number]
+    } & WorkVersion)
+  | {
+      readonly kind: 'active_workspace'
+      readonly workspaceId: string
+      readonly ordinaryTurns: number
+      readonly workerTurns: number
+    }
 
 function validId(id: string) {
   return typeof id === 'string' && /^[A-Za-z0-9_.:-]+$/.test(id)
@@ -17,6 +34,10 @@ function validId(id: string) {
 
 function validRevision(revision: number) {
   return Number.isSafeInteger(revision) && revision > 0
+}
+
+function validNonNegativeCount(count: number) {
+  return Number.isSafeInteger(count) && count >= 0
 }
 
 /** Render newly relevant facts already authorized by Main for the intended coordinator root. */
@@ -56,6 +77,46 @@ export function buildCoordinatorReminder(facts: readonly CoordinatorFact[]): str
         }
         const status = fact.kind === 'result' ? ` status="${fact.status}"` : ''
         lines.add(`  <${fact.kind} input_id="${fact.inputId}"${work} delivery_id="${fact.deliveryId}"${status} />`)
+        break
+      }
+      case 'active_work': {
+        if (
+          !validId(fact.workId) ||
+          !validRevision(fact.revision) ||
+          !validId(fact.deliveryId) ||
+          !ACTIVE_WORK_STATUSES.includes(fact.status)
+        )
+          break
+        lines.add(
+          `  <active_work work_id="${fact.workId}" revision="${fact.revision}" delivery_id="${fact.deliveryId}" status="${fact.status}" />`
+        )
+        break
+      }
+      case 'sibling_result': {
+        if (
+          !validId(fact.workId) ||
+          !validRevision(fact.revision) ||
+          !validId(fact.deliveryId) ||
+          !RESULT_STATUSES.includes(fact.status)
+        )
+          break
+        lines.add(
+          `  <sibling_result work_id="${fact.workId}" revision="${fact.revision}" delivery_id="${fact.deliveryId}" status="${fact.status}" />`
+        )
+        break
+      }
+      case 'active_workspace': {
+        if (
+          !validId(fact.workspaceId) ||
+          !validNonNegativeCount(fact.ordinaryTurns) ||
+          !validNonNegativeCount(fact.workerTurns) ||
+          fact.ordinaryTurns + fact.workerTurns === 0
+        )
+          break
+        lines.add(
+          `  <active_workspace workspace_id="${fact.workspaceId}" ordinary_turns="${fact.ordinaryTurns}" worker_turns="${fact.workerTurns}" />`
+        )
+        break
       }
     }
   }

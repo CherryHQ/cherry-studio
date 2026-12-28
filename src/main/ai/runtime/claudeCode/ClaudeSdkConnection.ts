@@ -354,7 +354,7 @@ export abstract class ClaudeSdkConnection<
   get threadInput(): AgentRuntimeInput | undefined {
     const handle = this.handle
     const steer = handle?.claude.input?.steer
-    if (!handle || !steer || this.closing || this.input.headless) return
+    if (!handle || !steer || this.closing) return
     return {
       steer: {
         whenIdle: 'may-start',
