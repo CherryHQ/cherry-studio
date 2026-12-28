@@ -52,7 +52,11 @@ sources:
 
 [外部插件包加载器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取 UI 扩展声明，不会为已安装的 UI 插件解析任意 npm 导入。若要独立分发，插件需要自行打包内部依赖，并通过兼容的宿主解析共享模块及其子路径。
 
-[GitHub 独立构建](../../../../plugins/github/vite.config.ts)把私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。详情页使用 `com.cherryai.studio/apps/` 下的本地 HTML，由独立的 WebView 显示。包内没有供宿主渲染进程加载的 React 入口或样式表。隔离试跑验证功能一致前，生产环境保留内置注册。
+[GitHub 独立构建](../../../../plugins/github/vite.config.ts)把私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
+
+插件用服务端 TSX 在同一份快照中编排概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。在声明中指定 `header.route` 可显示固定入口。省略它时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
+
+详情页使用 `com.cherryai.studio/apps/` 下的本地 HTML，由独立的 WebView 显示。包内没有供宿主渲染进程加载的 React 入口或样式表。隔离试跑验证功能一致前，生产环境保留内置注册。
 
 ### 试跑打包后的 GitHub 插件
 

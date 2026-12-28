@@ -1,6 +1,6 @@
 # Agent Note: GenUI composition and interaction across chat and plugins
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-27-gen-ui-composition.zh.md)
 
@@ -12,19 +12,19 @@ The protocol must preserve meaning across streaming, replay and platform changes
 
 ## Current behavior and evidence
 
-The [protocol core](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md) optimizes for a portable answer and a form that sends a message. Probes against [the write schema](../../../../packages/gen-ui-protocol/src/schema.ts) at `18b96e454b4e` isolated three limits.
+The [protocol core](2026-12-14-gen-ui-protocol-core-module.md) optimizes for a portable answer and a form that sends a message. Probes against [the write schema](../../../../packages/gen-ui-protocol/src/schema.ts) at `18b96e454b4e` isolated three limits.
 
-| Control that works | Change that fails | Reason |
+| Original control | Rejected at `18b96e454b4e` | Reason at that revision |
 | --- | --- | --- |
 | Standalone `Badge`, scalar `Table` | Put the badge in a cell or a `List` item | Cells accept strings, numbers or null. Items accept strings. Neither leaf has a place for child IDs. |
 | Two equal `Grid` columns | Add `widths` for content and remaining space | Column count carries no sizing intent. |
 | `Button` with label and message | Replace the message with `actionRef` | The only defined effect is sending text. |
 
-The [catalog](../../../../packages/gen-ui-protocol/src/catalog.ts) closes each prop shape. The [desktop adapter](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx) flattens cells, identifies tabs by position and passes button messages to chat. [Form state](../../../../packages/gen-ui-protocol/src/form.ts) resolves placeholders, with no relationship between a field and the visible rows. Relaxing validation alone leaves the reader, adapter and text export without semantics.
+At that revision the [catalog](../../../../packages/gen-ui-protocol/src/catalog.ts) closed each prop shape. The [desktop adapter](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx) flattened cells, identified tabs by position and passed button messages to chat. [Form state](../../../../packages/gen-ui-protocol/src/form.ts) resolved placeholders, with no relationship between a field and the visible rows. Relaxing validation alone leaves the reader, adapter and text export without semantics.
 
 ### Why adding widgets keeps exposing the same limits
 
-The catalog uses `container` to distinguish leaves from ordered children. Generic containers express order but lack child roles. Tables encode columns and rows in props, while tabs rely on special parent checks. A model can identify every component and still have no legal place to put it. Prompting helps choose existing components but cannot expand the set of representable structures.
+The original catalog used `container` to distinguish leaves from ordered children. Generic containers expressed order but lacked child roles. Tables encoded columns and rows in props, while tabs relied on special parent checks. A model can identify every component and still have no legal place to put it. Prompting helps choose existing components but cannot expand the set of representable structures.
 
 Data can also be the limiting factor. A `Chart` takes categories and equal-length series. A scatter plot with independent x coordinates per point cannot preserve its numeric spacing under that contract. Nesting it in a more flexible container cannot supply the missing coordinate semantics.
 
@@ -85,9 +85,9 @@ A PR table and a task list should share row composition, filtering and ordering.
 
 A widget per use case grows the tool schema and repeats behavior. Free HTML sacrifices portable rendering. [OpenAI Intelligent UI](https://openai.com/index/how-we-built-intelligent-ui/) demonstrates interactive streaming with sandboxed programs. Requiring a compiler and runtime on every client now would also require a new execution and replay contract.
 
-## Proposal
+## Decision
 
-The common contract is the document and its allowed transitions. Retain Cherry’s protocol and desktop renderer. Use OpenUI as a comparison for authoring and evaluation.
+The common contract is the document and its allowed transitions. Cherry retains its protocol and desktop renderer. OpenUI remains a reference for authoring and evaluation.
 
 ### Input syntax, execution and deployment
 
@@ -108,9 +108,9 @@ flowchart TD
   UI -->|explicit action| Dispatch[Host checks binding]
 ```
 
-- Plugin tooling parses TSX and lowers tags to SDK node constructor calls. The build only transforms syntax. An authorized plugin constructs nodes from live data at runtime. Accept only static data without execution rights. The abstract syntax tree (AST) stays in the build. Only protocol data crosses the boundary. Reject React elements, closures and module paths.
+- Plugin tooling parses TSX and lowers tags to [SDK node constructor calls](../../../../packages/plugin-sdk/src/server/genUi.ts). The build only transforms syntax. An authorized plugin constructs nodes from live data at runtime. Accept only static data without execution rights. The abstract syntax tree (AST) stays in the build. Only protocol data crosses the boundary. Reject React elements, closures and module paths.
 - Structured model input already encodes tree relationships. No JSX conversion is needed. During streaming, the client previews with tolerant `readGenUi` and enables only complete, verifiable local controls. On completion the [tool entry](../../../../src/main/ai/tools/adapters/aiSdk/builtin/GenUiTool.ts) validates strictly and returns structural errors. History retains original input without compiler ASTs or live action bindings.
-- Desktop [toRenderSpec](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx) currently forwards only types, props and children. Keep [json-render](https://github.com/vercel-labs/json-render) and the host registry. Local probes of `0.23.2` confirmed state reads, binding paths and conditional visibility. Map validated bindings alone to these capabilities. Never forward arbitrary model objects to expression resolution. Give each value one state owner and test cross-platform behavior against the protocol.
+- The desktop [adapter and registry](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx) project validated nodes into [json-render](https://github.com/vercel-labs/json-render). The adapter orders cells and passes display values and child IDs. Model objects cannot supply expressions. The renderer keeps field values, selected tab IDs and sort choices local to each mount. The [protocol](../../../../packages/gen-ui-protocol/src/table.ts) determines visible row order.
 
 ### When an AST or sandbox helps
 
@@ -126,28 +126,28 @@ Hiding successful rows needs only local state. Evaluate programmable execution w
 2. Add a primitive when reusable data semantics or native behavior are missing. A new chart kind needs coordinates, units, missing-value rules and a text alternative. Keep business nouns in the data instead of adding a PR node.
 3. Use a plugin WebView for author CSS, continuous selection, virtualization and editor lifetimes. Fixed-size slots accept only the property subset declared by the host.
 
-**P0.** Keep compact scalar tables and lists. Add composable rows with stable IDs, ordered cells and child ID references. Use one representation per table. Require one cell per column and reject cycles, duplicate ownership and dangling references on completion. Give rows content-sized and flexible tracks, wrapping and truncation with an accessible full label. Keep visual defaults in the host.
+**Composition.** A `Table` accepts scalar `rows` or `TableRow` children, never both. A `List` accepts strings or subtrees. Authors can hide markers, set a preview count and name the local expand and collapse controls. A `Button` can combine `Icon`, `Text` and `Badge` children while keeping its full `label` for assistive technology and older readers. Validation rejects broken references, cycles, multiple parents and rows whose cell count differs from the column count. Grids and tables support content and flexible tracks. Narrow tables wrap controls and retain the full accessible label when text is truncated.
 
-For example, row `pr-42` has cells referencing `title-42`, `status-42` and `open-42`. These resolve to text, a badge and a button. Exactly one effect applies per button. Keep legacy message submission, local interaction and host-bound actions distinct. Missing bindings disable the action without sending a substitute message.
+For example, row `pr-42` can reference `title-42`, `status-42` and `open-42` in column order. These resolve to text, a badge and a button. A button declares either a message or an `actionRef`. A missing binding disables the action. A copied reference in chat never sends a substitute message.
 
-**P1.** Let a selection filter rows by a declared data key and let a column sort typed values. Derive both from the original snapshot. Keep selection and expansion local. A plugin TSX adapter can lower author syntax to the same validated document. No callbacks cross the wire.
+**Local interaction.** A filter compares a field selection with a declared data key. Text and numeric sorts preserve the source order of ties and put missing values last. Neither operation rewrites the snapshot. The plugin SDK produces the same data from TSX without serializing callbacks.
 
-**P2, research only.** Evaluate isolated computation for interactions that still cannot be expressed. Do not add an expression language, network access or script evaluation to the current reader.
+**Execution boundary.** Programmable computation remains a research question. The reader has no expression language, network access or script evaluator.
 
 ## Compatibility and migration
 
-Offer richer shapes only to capable consumers. Keep strict tool writes and tolerant history reads separate. Preserve original inputs. Supply readable text for rich cells in exports and when targeting older readers. An unknown node cannot hide recognized siblings.
+Chat tools reject plugin-only action references and filters that can hide their own controls. History retains the original input. If a saved document exceeds the structural limits, the reader keeps up to 65,536 characters of display text with no actions. Unreadable cell references leave their column empty. Copy and Markdown export preserve rich-cell order. Nested tables flatten to text before the outer table escapes the cell once.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — A rich row renders its label, badge and button. Broken references and mixed row shapes fail final validation. (verification: protocol tests)
-- AC2 — A narrow row keeps its action reachable and full title accessible. A later chunk and reorder preserve typed text and the selected tab. (verification: renderer tests)
-- AC3 — Filtering and sorting change visible rows without a model call or message. Unbound actions stay inert and legacy buttons send the original filled message once. (verification: renderer tests)
-- AC4 — Replay retains the original snapshot and known siblings. Markdown preserves cell readings in column order. (verification: protocol fixtures)
-- AC5 — Equivalent model and TSX inputs produce the same visible task list, with host actions available only to the registered plugin. (verification: SDK and renderer tests)
-- AC6 — Loaded data remains filterable offline. Unknown bindings cannot trigger host actions. Built plugin views display without a new compiler service. (verification: offline Electron and SDK tests)
-- AC7 — Two windows filter one document independently. Replaying three original failures still yields three after live data drops to one. A malformed refresh preserves the last valid reading. (verification: protocol and renderer integration tests)
+Portable documents can describe a row without knowing its business domain. A new value type or child role still requires changes in validation, reading, rendering and export. Node and depth limits bound the work. Generation cost and invalid-output rates with larger schemas still need measurement against compact inputs.
 
-## Risks
+## Verification
 
-Larger schemas can reduce generation accuracy. Track invalid outputs and token cost against compact inputs. Bound nesting and node count before rendering and retain a readable fallback on overflow.
+- AC1 — `packages/gen-ui-protocol/tests/composition.test.ts` checks rich cells and button content and rejects nested controls, dangling references, invalid roles and mixed representations.
+- AC2 — `packages/ui/src/components/composites/gen-ui/__tests__/composition.test.tsx` exercises input and tab identity across streaming and reordering, local list expansion and keyboard activation of composed buttons. A 380 px Electron view kept the full title accessible and the action in reach.
+- AC3 — `packages/ui/src/components/composites/gen-ui/__tests__` covers local filtering and sorting, disabled unbound controls and one legacy submission with filled values. `GenUiTool.test.ts` and `MessageGenUi.test.tsx` follow a corrected table from chat validation to a single explicit send.
+- AC4 — `packages/gen-ui-protocol/tests/fixtures.test.ts` and `composition.test.ts` check tolerant replay, original values, readable siblings and Markdown cell order. `messageMenuBarActions.test.tsx` and `find.test.ts` check that copy and export retain task statuses and omit action bindings.
+- AC5 — `packages/plugin-sdk/tests/genUi.test.tsx` matches TSX output to the shared `tasks.json` fixture. `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` exercises the live binding and its inert replay.
+- AC6 — `packages/plugin-cli/tests/vite.test.ts` builds and runs the plugin authoring path without a compiler service. The same task fixture remained filterable in offline Electron with no dispatch from unbound buttons.
+- AC7 — `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` models two windows with independent mounts. History retains three failures when the live count drops to one. A failed refresh keeps the last reading and disables its actions.
