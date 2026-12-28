@@ -198,12 +198,13 @@ the filter and present unrelated sessions.
 
 ### Task mutations and execution controls
 
-`connection.hello.agentTaskMutationsVersion: 1` advertises seven task mutation and
-execution-control methods under the existing Agent grant: `agent.tasks.pause`,
-`agent.tasks.resume`, `agent.tasks.run`, `agent.tasks.runs.cancel`,
-`agent.tasks.create`, `agent.tasks.update`, and `agent.tasks.delete`. All request
-schemas are strict (`z.strictObject`) and reject Desktop-private fields such as
-`channelIds` and client-supplied `agentId` on by-`taskId` operations.
+Seven task mutation and execution-control methods are exposed under the existing
+Agent grant without adding a new `connection.hello` capability flag (matching
+read-only Task queries): `agent.tasks.pause`, `agent.tasks.resume`,
+`agent.tasks.run`, `agent.tasks.runs.cancel`, `agent.tasks.create`,
+`agent.tasks.update`, and `agent.tasks.delete`. All request schemas are strict
+(`z.strictObject`) and reject Desktop-private fields such as `channelIds` and
+client-supplied `agentId` on by-`taskId` operations.
 
 - `agent.tasks.pause` and `agent.tasks.resume` accept `{ taskId }` and return
   `{ task: TaskDetail }`. Both enforce strict scheduling state transitions
@@ -240,9 +241,10 @@ schemas are strict (`z.strictObject`) and reject Desktop-private fields such as
 7 days); omission on `create` applies the host default and omission on `update`
 preserves the existing value. Command methods encode canonical payload identity
 independent of `commandId`, so retrying a `commandId` with altered parameters
-produces an idempotency conflict. `agentTaskMutationsVersion` is an optional v1
-capability; hosts without it retain read-only task queries and older v1 clients
-remain compatible without changes.
+produces an idempotency conflict. No new `connection.hello` capability flag is
+added, matching read-only Task queries: older hosts return JSON-RPC
+`METHOD_NOT_FOUND` for unsupported methods while older v1 clients remain
+compatible without changes.
 
 ## Paged message summaries
 

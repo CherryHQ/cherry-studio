@@ -91,7 +91,6 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
   let channel: SecureChannel
   let remote: RemoteConnection
   let pairedDeviceId: string
-  let helloResult: Record<string, unknown>
 
   const isSessionBusyForArchive = vi.fn<(sessionId: string) => boolean>(() => false)
 
@@ -260,7 +259,6 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
 
     const helloResp = await exchangeRaw('connection.hello', { protocolVersions: [1] })
     if ('error' in helloResp) throw new Error(JSON.stringify(helloResp.error))
-    helloResult = helloResp.result as Record<string, unknown>
 
     const authResp = await exchangeRaw('connection.authenticate', { deviceId: pairedDeviceId })
     if ('error' in authResp) throw new Error(JSON.stringify(authResp.error))
@@ -278,10 +276,6 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
     await jobManager._doStop()
     await scheduler._doStop()
     BaseService.resetInstances()
-  })
-
-  it('advertises agentTaskMutationsVersion: 1 in connection.hello', () => {
-    expect(helloResult.agentTaskMutationsVersion).toBe(1)
   })
 
   it('creates tasks atomically with idempotent replay, IDEMPOTENCY_CONFLICT, and durable domain rejections', async () => {

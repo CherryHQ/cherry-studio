@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { connectionMethods, remoteAuthorizationSchema } from '../src'
 import {
   agentMethods,
   encodeAgentCommand,
@@ -215,15 +214,5 @@ describe('Task public contract', () => {
         )
       )
     ).toBe(false)
-  })
-
-  it('advertises optional agentTaskMutationsVersion in connection.hello', () => {
-    const hello = connectionMethods(remoteAuthorizationSchema)['connection.hello'].result
-    const base = { protocolVersion: 1, limits: { recordBytes: 65_536 }, heartbeatMs: 20_000 }
-    expect(hello.parse(base).agentTaskMutationsVersion).toBeUndefined()
-    expect(hello.parse({ ...base, agentTaskMutationsVersion: 1 }).agentTaskMutationsVersion).toBe(1)
-    for (const agentTaskMutationsVersion of [0, -1, 1.5, '1']) {
-      expect(hello.safeParse({ ...base, agentTaskMutationsVersion }).success).toBe(false)
-    }
   })
 })

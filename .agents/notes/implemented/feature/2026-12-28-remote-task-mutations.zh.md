@@ -12,7 +12,7 @@ Status: implemented
 
 ## 决策
 
-在既有智能体授权下，将可选能力 `connection.hello.agentTaskMutationsVersion: 1` 作为向后兼容的 v1 扩展发布，继续以 `packages/remote-protocol/src/agent/tasks.ts` 作为严格传输层 schema 的单一来源，并新增七项 RPC：
+在既有智能体授权下新增七项定时任务变更与执行控制 RPC 作为向后兼容的 v1 扩展，不新增任何 `connection.hello` 能力标志（与[远程任务 API 与结果发现](2026-11-12-remote-task-api.md)保持一致），继续以 `packages/remote-protocol/src/agent/tasks.ts` 作为严格传输层 schema 的单一来源：
 
 - 直接幂等 RPC：`agent.tasks.pause`、`agent.tasks.resume`（执行严格调度状态校验，拒绝 `completed` 和 `missed` 状态任务）以及 `agent.tasks.update`（局部更新，要求至少提供一个可变字段，支持可选 `expectedUpdatedAt` 乐观并发校验，并保留桌面端 `channelIds` 订阅且不暴露于传输层契约）。
 - 持久化 `commandId` 命令 RPC：`agent.tasks.run`、`agent.tasks.runs.cancel`、`agent.tasks.create` 和 `agent.tasks.delete`（支持可选 `deleteConversations`）。规范化命令编码防止携带不同参数的 `commandId` 重用。
@@ -26,17 +26,20 @@ Status: implemented
 
 ## 备选方案
 
-直接调用原有 `AgentJobsService.runTask` 并从 `listTaskRuns` 猜测最新运行记录被否决，因为并发的定时触发或手动触发会产生竞态并破坏 `commandId` 幂等性。在远程契约中暴露桌面端 `channelIds` 被否决，因为渠道路由归桌面端所有且涉及独立配置范围。将任务变更拆分为新的配对授权或升级协议至 v2 被否决，因为既有智能体授权与可选 `connection.hello` 能力协商即可保持完整的 v1 兼容性。
+- 在 `connection.hello` 中新增扁平的按特性任务变更版本标志被否决，以与[远程任务 API 与结果发现](2026-11-12-remote-task-api.md)（"不新增 hello 标志"）保持一致并避免 `connection.hello` 标志膨胀；客户端在旧版主机上依赖 JSON-RPC `METHOD_NOT_FOUND`。
+- 直接调用原有 `AgentJobsService.runTask` 并从 `listTaskRuns` 猜测最新运行记录被否决，因为并发的定时触发或手动触发会产生竞态并破坏 `commandId` 幂等性。
+- 在远程契约中暴露桌面端 `channelIds` 被否决，因为渠道路由归桌面端所有且涉及独立配置范围。
+- 将任务变更拆分为新的配对授权或升级协议至 v2 被否决，因为既有智能体授权与增量 RPC 方法即可保持完整的 v1 兼容性。
 
 ## 验证
 
-- AC1 — `packages/remote-protocol/src/connection.ts`、`packages/remote-protocol/src/agent/tasks.ts`、`packages/remote-protocol/src/agent.ts`、`src/main/services/remoteAccess/RemoteConnection.ts` 与 `packages/remote-protocol/tests/tasks.test.ts` 验证 `connection.hello.agentTaskMutationsVersion: 1` 声明、严格 schema（`timeoutMinutes` 为 `0` 或 `[1..10080]`、拒绝私有字段）及规范化命令标识编码。
+- AC1 — `packages/remote-protocol/src/agent/tasks.ts`、`packages/remote-protocol/src/agent.ts` 与 `packages/remote-protocol/tests/tasks.test.ts` 在不改动 `connection.hello` 的前提下验证严格 schema（`timeoutMinutes` 为 `0` 或 `[1..10080]`、拒绝私有字段）及规范化命令标识编码。
 - AC2 — `src/main/ai/agents/AgentJobsService.ts`、`src/main/services/remoteAccess/agentTaskMutations.ts`、`src/main/ai/agents/__tests__/AgentJobsService.test.ts` 与 `src/main/services/remoteAccess/__tests__/agentTaskMutations.test.ts` 验证 `runTaskTx` 原子入队与排队审计行写入，确保 `agent.tasks.run` 返回的权威 `runId` 可立即由 `agent.tasks.runs.get` 读取且满足 `commandId` 重放幂等性。
 - AC3 — `src/main/ai/agents/AgentJobsService.ts`、`src/main/services/remoteAccess/agentTaskMutations.ts`、`src/main/ai/agents/__tests__/AgentJobsService.test.ts` 与 `src/main/services/remoteAccess/__tests__/agentTaskMutations.test.ts` 验证串行化 `cancelTaskRun` 归属校验、非任务作业拒绝以及 `agent.tasks.runs.cancel` 对非活跃运行的 `CONFLICT` 处理。
 - AC4 — `src/main/ai/agents/AgentJobsService.ts`、`src/main/data/services/AgentTaskService.ts`、`src/main/data/services/AgentChannelService.ts`、`src/main/ipc/handlers/ai.ts`、`src/main/services/remoteAccess/agentTaskMutations.ts`、`src/main/ai/agents/__tests__/AgentJobsService.test.ts` 与 `src/main/services/remoteAccess/__tests__/agentTaskMutations.test.ts` 验证 `createTaskTx`/`afterTaskCreated`、`updateTask`（`expectedUpdatedAt` 冲突检测与桌面端 `channelIds` 保留）、严格 `pauseTask`/`resumeTask` 状态转换以及 `deleteTask` 在 `deleteConversations` 会话忙碌时的 `CONFLICT`。
 - AC5 — `src/main/ai/agents/AgentJobsService.ts`、`src/main/data/services/AgentTaskService.ts`、`src/main/services/remoteAccess/agentTaskMutations.ts`、`src/main/services/remoteAccess/agentHandlers.ts`、`src/main/ai/agents/__tests__/AgentJobsService.test.ts` 与 `src/main/services/remoteAccess/__tests__/agentTaskMutations.test.ts` 验证 12 码 `AgentTaskDomainError` 映射、`notDoctorAgent` 与本地智能体启用状态守卫、事务内工作区校验、服务端 `agentId` 解析以及 `await` 后的 `requireAgent()` 强制校验。
-- AC6 — `packages/remote-protocol/README.md`、`.changeset/remote-protocol-task-mutations.md`、`src/main/services/remoteAccess/__tests__/agentTaskQueries.test.ts` 与 `src/main/ipc/handlers/__tests__/ai.test.ts` 保持向后兼容的 v1 能力协商、只读任务查询、桌面端 IPC 错误映射及协议发布文档。
+- AC6 — `packages/remote-protocol/README.md`、`.changeset/remote-protocol-task-mutations.md`、`src/main/services/remoteAccess/__tests__/agentTaskQueries.test.ts` 与 `src/main/ipc/handlers/__tests__/ai.test.ts` 保持向后兼容的 v1 协议行为（不新增 `connection.hello` 标志，旧版主机返回 `METHOD_NOT_FOUND`）、只读任务查询、桌面端 IPC 错误映射及协议发布文档。
 
 ## 后果
 
-远程客户端无法查看或修改任务的桌面端渠道订阅，未来若需渠道管理必须显式扩展协议契约。未携带 `expectedUpdatedAt` 的直接 `agent.tasks.update` 采用后写覆盖语义，需要冲突检测的客户端必须传入上次读取的 `updatedAt`。消费这些方法的移动端客户端必须以 `connection.hello.agentTaskMutationsVersion >= 1` 作为界面入口条件，并与 `@cherrystudio/remote-protocol` 次版本发布协调落地。
+远程客户端无法查看或修改任务的桌面端渠道订阅，未来若需渠道管理必须显式扩展协议契约。未携带 `expectedUpdatedAt` 的直接 `agent.tasks.update` 采用后写覆盖语义，需要冲突检测的客户端必须传入上次读取的 `updatedAt`。由于不新增 `connection.hello` 能力标志，旧版主机对这七项方法会返回 JSON-RPC `METHOD_NOT_FOUND`；移动端客户端应与 `@cherrystudio/remote-protocol` 次版本发布协调落地，并在旧版主机上妥善处理 `METHOD_NOT_FOUND`。
