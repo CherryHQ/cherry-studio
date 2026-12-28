@@ -1,6 +1,9 @@
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/sqlite-core'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessagePartTable, agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
@@ -13,6 +16,7 @@ import { assertProjectWorkAllowedTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { AgentSessionDeliveryEnvelopeSchema } from '@shared/ai/agentSessionDelivery'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
@@ -71,9 +75,121 @@ export function assertOrdinarySessionTopic(topicId: string): void {
   if (isAgentSessionTopic(topicId)) assertSessionAccess(extractAgentSessionId(topicId), ordinarySessionAccess)
 }
 
+function isVerifiedCoordinatorEventWakeTx(
+  tx: DbOrTx,
+  sessionId: string,
+  inputId: string,
+  expectedStatus: 'accepted' | 'delivering',
+  turnRef?: string
+): boolean {
+  const binding = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
+  if (!binding) return false
+  if (binding.workspaceId !== undefined) {
+    try {
+      assertProjectWorkAllowedTx(tx, binding.workspaceId)
+    } catch (error) {
+      if (isDataApiError(error)) return false
+      throw error
+    }
+  }
+  const row = tx
+    .select({
+      status: agentSessionMessageTable.deliveryStatus,
+      turnRef: agentSessionMessageTable.deliveryTurnRef,
+      inReplyTo: agentSessionMessageTable.deliveryInReplyTo,
+      senderSessionId: agentSessionMessageTable.deliverySenderSessionId,
+      replyId: agentSessionMessageTable.replyId,
+      data: agentSessionMessageTable.data,
+      envelope: agentSessionMessageTable.delivery,
+      agentId: agentTable.id,
+      purpose: agentSessionTable.purpose
+    })
+    .from(agentSessionMessageTable)
+    .innerJoin(agentSessionTable, eq(agentSessionTable.id, agentSessionMessageTable.sessionId))
+    .innerJoin(agentTable, eq(agentTable.id, agentSessionTable.agentId))
+    .where(
+      and(
+        eq(agentSessionMessageTable.id, inputId),
+        eq(agentSessionMessageTable.sessionId, sessionId),
+        eq(agentSessionMessageTable.role, 'user'),
+        eq(agentSessionMessageTable.status, 'success'),
+        isNull(agentSessionTable.deletedAt),
+        isNull(agentTable.deletedAt)
+      )
+    )
+    .get()
+  if (!row || row.purpose !== 'coordinator' || row.agentId !== binding.agentId) return false
+  if (row.status !== expectedStatus || row.inReplyTo !== null || row.senderSessionId !== sessionId) return false
+  if (row.data.locallyHandled || row.data.stagedFollowup || row.data.managedScheduleRunId) return false
+  if (
+    expectedStatus === 'delivering' &&
+    (!row.turnRef || row.replyId !== row.turnRef || (turnRef && row.turnRef !== turnRef))
+  )
+    return false
+  const parsed = AgentSessionDeliveryEnvelopeSchema.safeParse(row.envelope)
+  if (!parsed.success) return false
+  const env = parsed.data
+  return (
+    env.wakeupKind === 'mcp-events' &&
+    env.replyPolicy === 'none' &&
+    !env.coordinated &&
+    !env.delegation &&
+    !env.scheduledRun &&
+    !env.projectEvent &&
+    env.sourceMessageId === null &&
+    env.sender.sessionId === sessionId &&
+    env.sender.agentId === binding.agentId &&
+    env.receiver.sessionId === sessionId &&
+    env.receiver.agentId === binding.agentId
+  )
+}
+
+function isVerifiedCoordinatorEventWakePiTurnTx(
+  db: DbOrTx,
+  live: Pick<TurnIdentity<unknown>, 'agentId' | 'sessionId' | 'contextId' | 'nativeRoot' | 'turnRef' | 'sourceRef'>
+): boolean {
+  const { agentId, sessionId, contextId, nativeRoot, turnRef, sourceRef } = live
+  const binding = personalAssistantService.getCoordinatorBindingTx(db, sessionId)
+  if (!binding || binding.agentId !== agentId) return false
+  if (!isVerifiedCoordinatorEventWakeTx(db, sessionId, sourceRef, 'delivering', turnRef)) return false
+  const replyMessages = alias(agentSessionMessageTable, 'event_wake_reply')
+  const match = db
+    .select({ id: agentSessionMessageTable.id })
+    .from(agentSessionMessageTable)
+    .innerJoin(agentSessionTable, eq(agentSessionTable.id, agentSessionMessageTable.sessionId))
+    .innerJoin(agentTable, eq(agentTable.id, agentSessionTable.agentId))
+    .innerJoin(agentSessionContextTable, eq(agentSessionContextTable.id, agentSessionMessageTable.inputContextId))
+    .innerJoin(replyMessages, eq(replyMessages.id, agentSessionMessageTable.replyId))
+    .where(
+      and(
+        eq(agentSessionTable.id, sessionId),
+        eq(agentTable.id, agentId),
+        eq(agentTable.type, 'pi-durable'),
+        isNull(agentSessionTable.deletedAt),
+        isNull(agentTable.deletedAt),
+        eq(agentSessionContextTable.id, contextId),
+        eq(agentSessionContextTable.sessionId, sessionId),
+        eq(agentSessionContextTable.runtimeKind, 'pi-durable'),
+        eq(agentSessionContextTable.status, 'active'),
+        eq(agentSessionContextTable.nativeThreadId, nativeRoot),
+        isNull(agentSessionContextTable.parentContextId),
+        eq(agentSessionMessageTable.id, sourceRef),
+        eq(replyMessages.id, turnRef),
+        eq(replyMessages.sessionId, sessionId),
+        eq(replyMessages.role, 'assistant'),
+        eq(replyMessages.status, 'pending'),
+        or(isNull(replyMessages.contextId), eq(replyMessages.contextId, contextId))
+      )
+    )
+    .get()
+  return Boolean(match)
+}
+
 /** Recheck the committed completion inside the same transaction that claims it. */
 export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?: DbOrTx): void {
-  personalAssistantService.assertCoordinatorClaimTx(tx ?? application.get('DbService').getDb(), sessionId, inputId)
+  const db = tx ?? application.get('DbService').getDb()
+  if (isVerifiedCoordinatorEventWakeTx(db, sessionId, inputId, 'accepted')) return
+  personalAssistantService.assertCoordinatorClaimTx(db, sessionId, inputId)
 }
 
 function hasCompactionPartTx(db: DbOrTx, sessionId: string, messageId: string): boolean {
@@ -315,6 +431,7 @@ type TurnIdentity<Permission> = {
   turnRef: string
   sourceRef: string
   sourceRefs?: readonly string[]
+  isEventWake?: true
   scheduledRun?: Readonly<{
     id: string
     taskId: string
@@ -341,78 +458,89 @@ export function createTrustedTurn<Permission extends object>(
   if (runtime.getInteractionState(sessionId, contextId).currentTurn !== (headless ? 'headless' : 'interactive'))
     return undefined
 
+  let isEventWake = false
   const source = personalAssistantService.getPiTurnSource(live)
-  if (!source || source.data.locallyHandled || source.data.stagedFollowup || source.data.wakeupKind) return undefined
-
-  const scheduled = headless
-    ? readScheduledTurnTx(application.get('DbService').getDb(), sessionId, sourceRef, turnRef)
-    : null
-  if (source.data.managedScheduleRunId && source.data.managedScheduleRunId !== scheduled?.run.id) return undefined
-  try {
-    if (scheduled) {
-      const { execution, targetAgentId } = scheduled.plan
-      if (
-        source.envelope ||
-        source.status !== null ||
-        source.inReplyTo !== null ||
-        targetAgentId !== agentId ||
-        execution === 'remind' ||
-        (execution === 'coordinate'
-          ? source.purpose !== 'coordinator'
-          : source.purpose !== 'ordinary' && source.purpose !== 'worker')
-      )
-        return undefined
-    } else if (source.purpose === 'coordinator') {
-      const tx = application.get('DbService').getDb()
-      const binding = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
-      if (!binding || binding.agentId !== agentId) return undefined
-      if (headless) {
-        const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef, tx)
-        if (receipt?.status !== 'delivering' || receipt.turnRef !== turnRef) return undefined
-        // A receipt already claimed before pausing may still settle at its original outlet.
-        if (binding.workspaceId && !personalAssistantService.projectTurnTx(tx, sessionId, sourceRef, turnRef)) {
-          const work = assistantWorkService.byDeliveryTx(tx, receipt.requestId)
-          if (
-            !work ||
-            work.ownerSessionId !== sessionId ||
-            work.parentDeliveryId ||
-            !personalAssistantService.isProjectUserInputTx(tx, binding, work.sourceId)
-          )
-            return undefined
-        }
-      } else {
-        if (source.envelope || source.status !== null || source.inReplyTo !== null) return undefined
-        if (binding.workspaceId) {
-          if (!personalAssistantService.isProjectUserInputTx(tx, binding, sourceRef)) return undefined
-          assertProjectWorkAllowedTx(tx, binding.workspaceId)
-        }
-      }
-    } else if (source.purpose === 'worker' || (source.purpose === 'ordinary' && source.envelope?.coordinated)) {
-      if (
-        !headless ||
-        source.status !== 'delivering' ||
-        source.deliveryTurnRef !== turnRef ||
-        source.inReplyTo !== null
-      )
-        return undefined
-      if (source.envelope?.coordinated) {
-        const tx = application.get('DbService').getDb()
-        const work = assistantWorkService.byDeliveryTx(tx, sourceRef)
-        const binding = work && personalAssistantService.getCoordinatorBindingTx(tx, work.ownerSessionId)
-        if (!work || !binding || source.envelope.sender.agentId !== binding.agentId || work.agentId !== agentId)
-          return undefined
-        personalAssistantService.assertWorkDeliveryTx(tx, sessionId, sourceRef, 'delivering')
-      } else assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
-    } else {
+  if (!source) {
+    if (!headless || !isVerifiedCoordinatorEventWakePiTurnTx(application.get('DbService').getDb(), live)) {
       return undefined
     }
-  } catch (error) {
-    if (
-      isDataApiError(error) &&
-      [ErrorCode.NOT_FOUND, ErrorCode.CONFLICT, ErrorCode.RESOURCE_LOCKED].some((code) => code === error.code)
-    )
-      return undefined
-    throw error
+    isEventWake = true
+  } else if (source.data.locallyHandled || source.data.stagedFollowup || source.data.wakeupKind) {
+    return undefined
+  }
+
+  const scheduled =
+    !isEventWake && headless
+      ? readScheduledTurnTx(application.get('DbService').getDb(), sessionId, sourceRef, turnRef)
+      : null
+  if (source?.data.managedScheduleRunId && source.data.managedScheduleRunId !== scheduled?.run.id) return undefined
+  if (!isEventWake && source) {
+    try {
+      if (scheduled) {
+        const { execution, targetAgentId } = scheduled.plan
+        if (
+          source.envelope ||
+          source.status !== null ||
+          source.inReplyTo !== null ||
+          targetAgentId !== agentId ||
+          execution === 'remind' ||
+          (execution === 'coordinate'
+            ? source.purpose !== 'coordinator'
+            : source.purpose !== 'ordinary' && source.purpose !== 'worker')
+        )
+          return undefined
+      } else if (source.purpose === 'coordinator') {
+        const tx = application.get('DbService').getDb()
+        const binding = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
+        if (!binding || binding.agentId !== agentId) return undefined
+        if (headless) {
+          const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef, tx)
+          if (receipt?.status !== 'delivering' || receipt.turnRef !== turnRef) return undefined
+          // A receipt already claimed before pausing may still settle at its original outlet.
+          if (binding.workspaceId && !personalAssistantService.projectTurnTx(tx, sessionId, sourceRef, turnRef)) {
+            const work = assistantWorkService.byDeliveryTx(tx, receipt.requestId)
+            if (
+              !work ||
+              work.ownerSessionId !== sessionId ||
+              work.parentDeliveryId ||
+              !personalAssistantService.isProjectUserInputTx(tx, binding, work.sourceId)
+            )
+              return undefined
+          }
+        } else {
+          if (source.envelope || source.status !== null || source.inReplyTo !== null) return undefined
+          if (binding.workspaceId) {
+            if (!personalAssistantService.isProjectUserInputTx(tx, binding, sourceRef)) return undefined
+            assertProjectWorkAllowedTx(tx, binding.workspaceId)
+          }
+        }
+      } else if (source.purpose === 'worker' || (source.purpose === 'ordinary' && source.envelope?.coordinated)) {
+        if (
+          !headless ||
+          source.status !== 'delivering' ||
+          source.deliveryTurnRef !== turnRef ||
+          source.inReplyTo !== null
+        )
+          return undefined
+        if (source.envelope?.coordinated) {
+          const tx = application.get('DbService').getDb()
+          const work = assistantWorkService.byDeliveryTx(tx, sourceRef)
+          const binding = work && personalAssistantService.getCoordinatorBindingTx(tx, work.ownerSessionId)
+          if (!work || !binding || source.envelope.sender.agentId !== binding.agentId || work.agentId !== agentId)
+            return undefined
+          personalAssistantService.assertWorkDeliveryTx(tx, sessionId, sourceRef, 'delivering')
+        } else assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
+      } else {
+        return undefined
+      }
+    } catch (error) {
+      if (
+        isDataApiError(error) &&
+        [ErrorCode.NOT_FOUND, ErrorCode.CONFLICT, ErrorCode.RESOURCE_LOCKED].some((code) => code === error.code)
+      )
+        return undefined
+      throw error
+    }
   }
 
   const turn = Object.freeze({
@@ -423,6 +551,7 @@ export function createTrustedTurn<Permission extends object>(
     turnRef,
     sourceRef,
     ...(live.sourceRefs && { sourceRefs: Object.freeze([...live.sourceRefs]) }),
+    ...(isEventWake && { isEventWake: true as const }),
     ...(scheduled &&
       scheduled.plan.execution !== 'remind' && {
         scheduledRun: Object.freeze({
