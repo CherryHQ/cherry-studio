@@ -1186,6 +1186,24 @@ describe('Topics', () => {
     expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-c' }))
   })
 
+  it.each(['{Enter}', '[Space]'])(
+    'opens the active conversation exactly once with %s from the listbox',
+    async (key) => {
+      const user = userEvent.setup()
+      const { setActiveTopic } = renderTopicList()
+      const listbox = screen.getByRole('listbox')
+      const target = getTopicRow('Gamma topic')
+      listbox.focus()
+      for (let step = 0; step < 5 && listbox.getAttribute('aria-activedescendant') !== target.id; step++) {
+        await user.keyboard('{ArrowDown}')
+      }
+      expect(listbox).toHaveAttribute('aria-activedescendant', target.id)
+      expect(setActiveTopic).not.toHaveBeenCalled()
+      await user.keyboard(key)
+      expect(setActiveTopic).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'topic-c' }))
+    }
+  )
+
   it('shows a new conversation placeholder for empty topic names', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     mockUseInfiniteQuery.mockReturnValue({
