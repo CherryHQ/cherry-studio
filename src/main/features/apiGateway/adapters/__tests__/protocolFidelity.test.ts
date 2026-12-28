@@ -239,7 +239,7 @@ describe('gateway protocol fidelity', () => {
     })
   })
 
-  it('preserves a reported zero cache write without inventing a cache-read breakdown', () => {
+  it('preserves a reported zero cache write and keeps the Responses details complete', () => {
     const chunks: UIMessageChunk[] = [
       {
         type: 'message-metadata',
@@ -251,7 +251,10 @@ describe('gateway protocol fidelity', () => {
     expect(chat?.usage?.prompt_tokens_details).toEqual({ cache_write_tokens: 0 })
     const response = new AiSdkToOpenAiResponsesSse({ model: 'test' })
     events(response, chunks)
-    expect(response.buildNonStreamingResponse().usage?.input_tokens_details).toEqual({ cache_write_tokens: 0 })
+    expect(response.buildNonStreamingResponse().usage?.input_tokens_details).toEqual({
+      cached_tokens: 0,
+      cache_write_tokens: 0
+    })
   })
 
   it.each([

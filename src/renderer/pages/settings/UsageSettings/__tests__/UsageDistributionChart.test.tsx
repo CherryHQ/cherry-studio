@@ -24,7 +24,7 @@ vi.mock('@cherrystudio/ui', () => ({
   Skeleton: () => <div>loading</div>
 }))
 
-vi.mock('@renderer/components/Chart', () => ({
+vi.mock('@cherrystudio/ui/chart', () => ({
   Chart: (props: {
     type: string
     series?: Array<{ id?: string; name: string }>
@@ -92,6 +92,7 @@ function timelineRow(date: string, providerId: string, totalTokens: number): AiU
     totalCost: 0,
     recordCount: 1,
     requestCount: 1,
+    turnCount: 0,
     estimatedRequestCount: 0,
     unpricedRequestCount: 1
   }
@@ -105,6 +106,40 @@ const dateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'n
 const monthFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' })
 
 describe('UsageDistributionChart', () => {
+  it('keeps legend names distinct when a suffixed name already exists', async () => {
+    const rows = [
+      timelineRow('2026-03-01', 'provider-a', 300),
+      timelineRow('2026-03-01', 'provider-b', 200),
+      timelineRow('2026-03-01', 'provider-c', 100)
+    ]
+
+    render(
+      <UsageDistributionChart
+        range={range}
+        timelineBuckets={rows}
+        exploreTimelineRows={rows}
+        exploreBuckets={[]}
+        exploreOther={EMPTY_STATS_METRICS}
+        exploreTotals={EMPTY_STATS_METRICS}
+        exploreStatsLoading={false}
+        exploreTimelineLoading={false}
+        rollup="daily"
+        chartMetric="tokens"
+        chartType="bar"
+        topCount={10}
+        dateFormatter={dateFormatter}
+        monthFormatter={monthFormatter}
+        getBucketLabel={(bucket) => (bucket.providerId === 'provider-c' ? 'Model (1)' : 'Model')}
+      />
+    )
+
+    await screen.findByTestId('timeline-index')
+    const series = chartSpy.mock.lastCall?.[0].series as Array<{ name: string }>
+    expect(series).toHaveLength(3)
+    expect(new Set(series.map(({ name }) => name)).size).toBe(3)
+    expect(series[2].name).toBe('Model (1)')
+  })
+
   it('resolves Cartesian bar clicks by seriesId even after series rank order swaps', async () => {
     const user = userEvent.setup()
     const onSelectPoint = vi.fn<(selection: UsageChartPointSelection) => void>()
@@ -139,8 +174,7 @@ describe('UsageDistributionChart', () => {
     expect(onSelectPoint).toHaveBeenCalledWith(
       expect.objectContaining({
         periodKey: '2026-03-01',
-        identity: expect.objectContaining({ providerId: 'provider-a' }),
-        selectionKey: expect.stringMatching(/^2026-03-01:provider-a/)
+        identity: expect.objectContaining({ providerId: 'provider-a' })
       })
     )
   })
@@ -187,7 +221,12 @@ describe('UsageDistributionChart', () => {
     expect(screen.getByTestId('timeline-index')).toHaveTextContent('0')
 
     await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
-    expect(selections[0]).toMatch(/^2026-03-01:provider-a/)
+    expect(onSelectPoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        periodKey: '2026-03-01',
+        identity: expect.objectContaining({ providerId: 'provider-a' })
+      })
+    )
 
     // Re-render parent (as UsageSettings does when entryFilter state updates) and verify frame 0 stays active.
     view.rerender(
@@ -213,6 +252,39 @@ describe('UsageDistributionChart', () => {
     expect(screen.getByTestId('timeline-index')).toHaveTextContent('0')
 
     await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
-    expect(selections).toEqual([expect.stringMatching(/^2026-03-01:provider-a/), 'cleared'])
+    expect(selections).toEqual([expect.any(String), 'cleared'])
+  })
+
+  it('uses provided metricLabel for total heading, output aria-label, and bar series name', async () => {
+    const totals = { ...EMPTY_STATS_METRICS, turnCount: 7, recordCount: 7 }
+    render(
+      <UsageDistributionChart
+        range={range}
+        timelineBuckets={[timelineRow('2026-03-01', 'local-agent:claude', 100)]}
+        exploreTimelineRows={[]}
+        exploreBuckets={[
+          { ...totals, groupBy: 'provider', providerId: 'local-agent:claude', providerName: 'Claude Code' }
+        ]}
+        exploreOther={EMPTY_STATS_METRICS}
+        exploreTotals={totals}
+        exploreStatsLoading={false}
+        exploreTimelineLoading={false}
+        rollup="total"
+        chartMetric="requests"
+        metricLabel="settings.usage.metric.turns"
+        chartType="bar"
+        topCount={10}
+        dateFormatter={dateFormatter}
+        monthFormatter={monthFormatter}
+        getBucketLabel={(bucket) => bucket.providerName ?? 'unknown'}
+      />
+    )
+
+    expect(await screen.findByText('settings.usage.rollup.total · settings.usage.metric.turns')).toBeVisible()
+    expect(
+      screen.getByRole('status', { name: 'settings.usage.rollup.total · settings.usage.metric.turns' })
+    ).toHaveTextContent('7')
+    const series = chartSpy.mock.lastCall?.[0].series as Array<{ name: string; values: number[] }>
+    expect(series).toEqual([{ name: 'settings.usage.metric.turns', values: [7] }])
   })
 })

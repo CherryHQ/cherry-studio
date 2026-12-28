@@ -126,7 +126,7 @@ export function createBraveSearchServer(apiKey: string): McpServer {
 
   server.registerTool(
     'brave_web_search',
-    { description: WEB_SEARCH_DESCRIPTION, inputSchema: WebSearchArgsSchema },
+    { title: 'Search the web with Brave', description: WEB_SEARCH_DESCRIPTION, inputSchema: WebSearchArgsSchema },
     async ({ query, count, offset }) => {
       const results = await fetchSearchResults(apiKey, query, count, { offset: String(offset) })
       return { content: [{ type: 'text', text: formatWebResults(results) }] }
@@ -135,7 +135,11 @@ export function createBraveSearchServer(apiKey: string): McpServer {
 
   server.registerTool(
     'brave_local_search',
-    { description: LOCAL_SEARCH_DESCRIPTION, inputSchema: LocalSearchArgsSchema },
+    {
+      title: 'Search nearby places with Brave',
+      description: LOCAL_SEARCH_DESCRIPTION,
+      inputSchema: LocalSearchArgsSchema
+    },
     async ({ query, count }) => {
       const results = await fetchSearchResults(apiKey, query, count, {
         search_lang: 'en',

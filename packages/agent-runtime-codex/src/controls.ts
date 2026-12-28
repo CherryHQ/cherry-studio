@@ -1,4 +1,7 @@
 import type { CodexAppServerClient, CodexRequestParams } from './appServerClient'
+import type { CodexThreadGoal } from './responses'
+
+export const goalControls = ['pause', 'resume', 'clear'] as const
 
 export class CodexControls {
   plan = false
@@ -38,19 +41,36 @@ export class CodexControls {
     }
   }
 
-  async goalCommand(client: CodexAppServerClient, threadId: string, args: string) {
+  async goalCommand(
+    client: CodexAppServerClient,
+    threadId: string,
+    args: string,
+    publish: (goal: CodexThreadGoal | null) => void
+  ) {
     if (args === 'clear') {
-      const { cleared } = await client.request('thread/goal/clear', { threadId, origin: 'user' })
+      const { cleared } = await client.request('thread/goal/clear', { threadId, origin: 'user' }, () => publish(null))
       return cleared ? 'Goal cleared.' : 'No goal set.'
     }
+    const onReply = ({ goal }: { goal: CodexThreadGoal | null }) => {
+      if (goal && goal.threadId !== threadId) throw new Error('Codex returned another thread’s goal')
+      publish(goal)
+    }
     const { goal } = !args
-      ? await client.request('thread/goal/get', { threadId })
-      : await client.request('thread/goal/set', {
-          threadId,
-          origin: 'user',
-          ...(args === 'pause' ? { status: 'paused' } : args === 'resume' ? { status: 'active' } : { objective: args })
-        })
-    if (goal && goal.threadId !== threadId) throw new Error('Codex returned another thread’s goal')
+      ? await client.request('thread/goal/get', { threadId }, onReply)
+      : await client.request(
+          'thread/goal/set',
+          {
+            threadId,
+            origin: 'user',
+            ...(args === 'pause'
+              ? { status: 'paused' }
+              : args === 'resume'
+                ? { status: 'active' }
+                : { objective: args })
+          },
+          onReply
+        )
+    if (args === 'resume' && goal?.status !== 'active') throw new Error('Codex did not resume the goal')
     return goal ? `${goal.objective} (${goal.status})` : 'No goal set.'
   }
 }

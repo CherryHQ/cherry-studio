@@ -13,7 +13,7 @@ import type { SWRInfiniteKeyedMutator } from 'swr/infinite'
 
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
-import { useDataChange, useWriteInfinitePage } from '@renderer/data/hooks/useDataApi'
+import { useDataChange, useWriteInfiniteCache, useWriteInfinitePage } from '@renderer/data/hooks/useDataApi'
 import type { MessageListSelectAllPagination } from '@renderer/types/message'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
@@ -156,6 +156,7 @@ export interface UseTopicMessagesResult {
   pathMessages: SharedMessage[]
   isLoading: boolean
   isStale: boolean
+  pagesBelongToTopic: boolean
   refresh: () => Promise<void>
   activeNodeId: string | null
   /** Load the next (older) page of branch history. */
@@ -173,6 +174,8 @@ export interface UseTopicMessagesResult {
    * form (`mutate((pages) => next, { revalidate: false })`).
    */
   mutate: SWRInfiniteKeyedMutator<BranchMessagesResponse[]>
+  /** Topic-pinned cache writer that stays bound to `topicId` across in-place topic switches. */
+  writeCache: ReturnType<typeof useWriteInfiniteCache<'/topics/:topicId/messages'>>
 }
 
 export function useTopicMessages(
@@ -344,6 +347,11 @@ export function useTopicMessages(
     setReadyTopicId(topicId)
   }, [enabled, isLoading, isRefreshing, pagesBelongToTopic, topicId])
 
+  const writeCache = useWriteInfiniteCache('/topics/:topicId/messages', {
+    params: { topicId },
+    query: { includeSiblings: true },
+    limit: pageSize
+  })
   const writePage = useWriteInfinitePage('/topics/:topicId/messages', {
     params: { topicId },
     query: { includeSiblings: true },
@@ -394,12 +402,14 @@ export function useTopicMessages(
     siblingsMap,
     isLoading: enabled && (isLoading || isStale),
     isStale,
+    pagesBelongToTopic,
     refresh,
     activeNodeId,
     loadOlder: loadNext,
     hasOlder: hasNext,
     selectAllPagination,
-    mutate: mutate
+    mutate: mutate,
+    writeCache
   }
 }
 

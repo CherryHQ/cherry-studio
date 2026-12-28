@@ -56,7 +56,8 @@ export function parseMcpInstallProtocolUrl(url: URL): ProtocolMcpServerInstall[]
     return null
   }
 
-  const data = url.searchParams.get('servers')
+  // URLSearchParams treats a literal '+' as a space, but it is part of the Base64 alphabet.
+  const data = new URLSearchParams(url.search.replaceAll('+', '%2B')).get('servers')
   if (!data) return null
 
   const jsonConfig = JSON.parse(Buffer.from(data, 'base64').toString('utf8'))

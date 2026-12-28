@@ -124,7 +124,7 @@ it('surfaces the trailing text detail when an error finish carries no data-error
   )
 })
 
-it('falls back to the stream diagnosis only when an error finish carries no detail at all', async () => {
+it('reports an unknown error when an error finish carries no detail', async () => {
   const ipc = projectionIpc()
   const topic = 'unstructured-error-bare'
   const { result } = renderHook(() => {
@@ -138,7 +138,7 @@ it('falls back to the stream diagnosis only when an error finish carries no deta
   await act(async () => ipc.attachments[0].resolve(view))
   await waitFor(() =>
     expect(toast.errorFromException).toHaveBeenCalledWith(
-      expect.objectContaining({ message: '响应传输中断，请检查网络稳定性或重试' }),
+      expect.objectContaining({ message: '发生未知错误' }),
       expect.anything()
     )
   )

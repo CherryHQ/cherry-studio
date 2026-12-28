@@ -5,7 +5,7 @@
  * cost N × cap and nothing bounded the total — the request could overflow the
  * window it was nominally sized against. This prices what the request already
  * spends (system prompt, tool definitions, history, native media) against the
- * model's window and hands the remainder to the attachments as one shared pool.
+ * model's input limit and hands the remainder to the attachments as one shared pool.
  *
  * Every number here is an estimate with a safety ratio on top, not a ledger:
  * erring small costs a `read_file` page, erring large fails the request.
@@ -44,12 +44,16 @@ export interface AttachmentBudgetInput {
 }
 
 /**
- * `null` when no budget can be computed — the model declares no context window,
+ * `null` when no budget can be computed — neither input limit nor context window is known,
  * or the history could not be priced. Callers fall back to their flat cap.
  */
 export async function resolveAttachmentBudget(input: AttachmentBudgetInput): Promise<AttachmentBudget | null> {
   const window = resolveContextWindow(input.model.contextWindow)
-  if (window === null) return null
+  const maxInput = resolveContextWindow(input.model.maxInputTokens)
+  if (window === null && maxInput === null) return null
+
+  const windowRoom = window === null ? Infinity : resolveInputRoom(window, input.maxOutputTokens)
+  const inputRoom = Math.min(windowRoom, maxInput ?? Infinity)
 
   const dialect = resolveModelTokenDialect(input.provider, input.model)
   const tokenizer = await getTextTokenizer(dialect)
@@ -64,7 +68,7 @@ export async function resolveAttachmentBudget(input: AttachmentBudgetInput): Pro
   spent += tokenizer.count(input.system ?? '')
   spent += await countToolSetTokens(input.tools, tokenizer)
 
-  const usable = Math.floor(resolveInputRoom(window, input.maxOutputTokens) * ATTACHMENT_INPUT_SAFETY_RATIO)
+  const usable = Math.floor(inputRoom * ATTACHMENT_INPUT_SAFETY_RATIO)
   return { tokens: Math.max(0, usable - spent) }
 }
 
@@ -72,15 +76,10 @@ export async function resolveAttachmentBudget(input: AttachmentBudgetInput): Pro
  * The definitions actually sent this request. `serializeToolSchema` normalizes
  * Zod / `jsonSchema()` wrappers to the schema the model receives.
  */
-export async function countToolSetTokens(
-  tools: ToolSet | undefined,
-  tokenizer: TextTokenizer,
-  activeTools?: readonly string[]
-): Promise<number> {
+async function countToolSetTokens(tools: ToolSet | undefined, tokenizer: TextTokenizer): Promise<number> {
   if (!tools) return 0
-  const entries = Object.entries(tools).filter(([name]) => activeTools?.includes(name) ?? true)
   const perTool = await Promise.all(
-    entries.map(async ([name, tool]) => {
+    Object.entries(tools).map(async ([name, tool]) => {
       const schema = await serializeToolSchema((tool as { inputSchema?: unknown }).inputSchema)
       return countToolTokens({ name, description: (tool as { description?: string }).description, schema }, tokenizer)
     })

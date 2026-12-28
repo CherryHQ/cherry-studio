@@ -2,8 +2,8 @@
  * Auto-generated icon exports
  * Do not edit manually
  *
- * Generated at: 2026-11-26T19:00:51.342Z
- * Total icons: 49
+ * Generated at: 2026-12-24T10:59:13.207Z
+ * Total icons: 51
  */
 
 export { AddCategory } from './add-category'
@@ -13,6 +13,7 @@ export { AiPrompt } from './ai-prompt'
 export { Aicon27 } from './aicon-27'
 export { AmpCli } from './amp-cli'
 export { AntigravityCli } from './antigravity-cli'
+export { AtomcodeCli } from './atomcode-cli'
 export { AuggieCli } from './auggie-cli'
 export { Brain } from './brain'
 export { BrainCircuit } from './brain-circuit'
@@ -40,6 +41,7 @@ export { JunieCli } from './junie-cli'
 export { KiloCli } from './kilo-cli'
 export { KimiCli } from './kimi-cli'
 export { KiroCli } from './kiro-cli'
+export { MakiCli } from './maki-cli'
 export { MessageAi1 } from './message-ai-1'
 export { MessageBalloonAi1 } from './message-balloon-ai-1'
 export { MistralVibeCli } from './mistral-vibe-cli'

@@ -1,8 +1,13 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const kimiCli = {
+  processSharing: 'session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'replace' } },
   nativeCliInstall: true,
-  modelConfig: { target: 'kimi-config', overrides: ['KIMI_CODE_HOME'] },
+  legacyCliId: 'kimi-code',
+  modelConfig: { tool: 'kimi-code', target: 'kimi-config', overrides: ['KIMI_CODE_HOME'] },
+  modelSupport: { endpoints: ['openai-chat-completions', 'openai-responses'] },
+  launchBinding: { kind: 'overlay-home', variable: 'KIMI_CODE_HOME' },
   id: 'kimi',
   permissionMode: {
     values: { default: 'default', plan: 'plan', auto: 'auto', yolo: 'bypassPermissions' }

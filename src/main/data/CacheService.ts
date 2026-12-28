@@ -499,6 +499,26 @@ export class CacheService extends BaseService {
     return true
   }
 
+  /** Removes every shared cache key matching `prefix` and broadcasts deletion tombstones. */
+  deleteSharedByPrefix(prefix: string): number {
+    let removed = 0
+    for (const key of [...this.sharedCache.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      const oldValue = this.peekShared(key)
+      this.sharedCache.delete(key)
+      this.broadcastSync({
+        type: 'shared',
+        key,
+        value: undefined
+      })
+      if (oldValue !== undefined) {
+        this.sharedNotifier.notify(key, undefined, oldValue)
+      }
+      removed += 1
+    }
+    return removed
+  }
+
   /**
    * Subscribe to internal cache changes for an exact key.
    *
@@ -794,6 +814,13 @@ export class CacheService extends BaseService {
     }
   }
 
+  private sharedWriteValidator?: (key: string, value: unknown) => boolean
+
+  /** Registers an optional Main-side guard that can reject stale renderer shared-cache sync writes. */
+  setSharedWriteValidator(validator?: (key: string, value: unknown) => boolean): void {
+    this.sharedWriteValidator = validator
+  }
+
   // ============ IPC Handlers for Cache Synchronization ============
 
   /**
@@ -821,6 +848,24 @@ export class CacheService extends BaseService {
 
       // Update Main's sharedCache when receiving shared type sync
       if (message.type === 'shared') {
+        if (this.sharedWriteValidator && !this.sharedWriteValidator(message.key, message.value)) {
+          // Reconcile the sending renderer's optimistic local copy back to Main's authoritative state.
+          let authoritativeEntry = this.sharedCache.get(message.key)
+          if (authoritativeEntry?.expireAt !== undefined && Date.now() > authoritativeEntry.expireAt) {
+            this.sharedCache.delete(message.key)
+            this.broadcastSync({ type: 'shared', key: message.key, value: undefined }, senderWindowId)
+            authoritativeEntry = undefined
+          }
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IpcChannel.Cache_Sync, {
+              type: 'shared',
+              key: message.key,
+              value: authoritativeEntry?.value,
+              ...(authoritativeEntry?.expireAt !== undefined ? { expireAt: authoritativeEntry.expireAt } : {})
+            })
+          }
+          return
+        }
         // Capture pre-change value (TTL-aware) so subscribers see a consistent oldValue.
         // This path bypasses setShared/deleteShared and must notify independently.
         const oldValue = this.peekShared(message.key)

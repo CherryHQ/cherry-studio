@@ -44,6 +44,20 @@ describe('useReindexKnowledgeItem', () => {
     expect(result.current.isReindexing).toBe(false)
   })
 
+  it('requests a forced reindex of one item', async () => {
+    const { result } = renderHook(() => useReindexKnowledgeItem('base-1'))
+
+    await act(async () => {
+      await result.current.reindexItem(createNoteItem({ id: 'note-1', content: '会议纪要' }), { force: true })
+    })
+
+    expect(mockIpcRequest).toHaveBeenCalledWith('knowledge.reindex_items', {
+      baseId: 'base-1',
+      itemIds: ['note-1'],
+      force: true
+    })
+  })
+
   it('reindexes multiple knowledge items through one orchestration IPC request and one cache refresh', async () => {
     const { result } = renderHook(() => useReindexKnowledgeItem('base-1'))
 
@@ -60,7 +74,7 @@ describe('useReindexKnowledgeItem', () => {
     expect(mockInvalidateCache).toHaveBeenCalledWith(['/knowledge-bases/base-1/items', '/knowledge-bases'])
   })
 
-  it('splits more than 100 items into valid orchestration batches and refreshes once', async () => {
+  it('sends all 101 items in one request before refreshing once', async () => {
     const itemIds = Array.from({ length: 101 }, (_, index) => `note-${index + 1}`)
     const { result } = renderHook(() => useReindexKnowledgeItem('base-1'))
 
@@ -68,17 +82,41 @@ describe('useReindexKnowledgeItem', () => {
       await expect(result.current.reindexItems(itemIds)).resolves.toBeUndefined()
     })
 
-    expect(mockIpcRequest).toHaveBeenCalledTimes(2)
-    expect(mockIpcRequest).toHaveBeenNthCalledWith(1, 'knowledge.reindex_items', {
-      baseId: 'base-1',
-      itemIds: itemIds.slice(0, 100)
-    })
-    expect(mockIpcRequest).toHaveBeenNthCalledWith(2, 'knowledge.reindex_items', {
-      baseId: 'base-1',
-      itemIds: itemIds.slice(100)
-    })
+    expect(mockIpcRequest).toHaveBeenCalledTimes(1)
+    expect(mockIpcRequest).toHaveBeenCalledWith('knowledge.reindex_items', { baseId: 'base-1', itemIds })
     expect(mockInvalidateCache).toHaveBeenCalledTimes(1)
-    expect(mockIpcRequest.mock.invocationCallOrder[1]).toBeLessThan(mockInvalidateCache.mock.invocationCallOrder[0])
+    expect(mockIpcRequest.mock.invocationCallOrder[0]).toBeLessThan(mockInvalidateCache.mock.invocationCallOrder[0])
+  })
+
+  it('exposes the rejection of all 101 items and refreshes once', async () => {
+    const itemIds = Array.from({ length: 101 }, (_, index) => `note-${index + 1}`)
+    const error = new Error('Protected directory')
+    mockIpcRequest.mockRejectedValueOnce(error)
+    const { result } = renderHook(() => useReindexKnowledgeItem('base-1'))
+
+    await act(async () => {
+      await expect(result.current.reindexItems(itemIds)).rejects.toBe(error)
+    })
+
+    expect(mockIpcRequest).toHaveBeenCalledTimes(1)
+    expect(mockIpcRequest).toHaveBeenCalledWith('knowledge.reindex_items', { baseId: 'base-1', itemIds })
+    expect(result.current.error).toBe(error)
+    expect(result.current.isReindexing).toBe(false)
+    expect(mockInvalidateCache).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips IPC and cache refresh for an empty selection', async () => {
+    const { result } = renderHook(() => useReindexKnowledgeItem('base-1'))
+    await act(async () => {
+      await expect(result.current.reindexItems([])).resolves.toBeUndefined()
+    })
+    expect(mockIpcRequest).not.toHaveBeenCalled()
+    expect(mockInvalidateCache).not.toHaveBeenCalled()
+  })
+
+  it('requires a base even for an empty selection', async () => {
+    const { result } = renderHook(() => useReindexKnowledgeItem(''))
+    await expect(result.current.reindexItems([])).rejects.toThrow('Knowledge base id is required')
   })
 
   it('keeps reindex rejected, refreshes items, and exposes inline error when orchestration rejects', async () => {
