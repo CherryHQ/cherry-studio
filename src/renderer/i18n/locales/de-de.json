@@ -7407,8 +7407,6 @@
   "settings.redaction.hero.source_summary_redacted": "{{checked}} geprüft · {{redacted}} maskiert · {{ruleOnly}} nur Regeln",
   "settings.redaction.hero.sparkline_label": "Täglicher Maskierungstrend",
   "settings.redaction.hero.stat_unrestored": "Nicht wiederhergestellt",
-  "settings.redaction.hero.subtitle": "Jede Anfrage wird lokal vor dem Senden maskiert und in Antworten wiederhergestellt.",
-  "settings.redaction.hero.title": "Vor Anbietern geschützt",
   "settings.redaction.hero.today": "Heute",
   "settings.redaction.layers.local_model.badge": "Ab Welle 3",
   "settings.redaction.layers.local_model.desc": "Optionales lokales ONNX-NER-Modell (~35 MB) für kontextbezogene Namen, Adressen und Zugangsdaten.",

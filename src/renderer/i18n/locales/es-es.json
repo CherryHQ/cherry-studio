@@ -7408,8 +7408,6 @@
   "settings.redaction.hero.source_summary_redacted": "{{checked}} revisadas · {{redacted}} enmascaradas · {{ruleOnly}} solo reglas",
   "settings.redaction.hero.sparkline_label": "Tendencia diaria de enmascaramiento",
   "settings.redaction.hero.stat_unrestored": "Sin restaurar",
-  "settings.redaction.hero.subtitle": "Cada solicitud se enmascara localmente antes de salir y se restaura en las respuestas.",
-  "settings.redaction.hero.title": "Oculto a los proveedores",
   "settings.redaction.hero.today": "Hoy",
   "settings.redaction.layers.local_model.badge": "Oleada 3",
   "settings.redaction.layers.local_model.desc": "Modelo local opcional ONNX NER (~35 MB) para nombres, direcciones y credenciales según el contexto.",

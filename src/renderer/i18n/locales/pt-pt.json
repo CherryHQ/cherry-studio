@@ -7408,8 +7408,6 @@
   "settings.redaction.hero.source_summary_redacted": "Pedidos verificados {{checked}} · Com ocultação {{redacted}} · Apenas por regras {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Evolução diária da ocultação",
   "settings.redaction.hero.stat_unrestored": "Por repor",
-  "settings.redaction.hero.subtitle": "Os dados de cada pedido são ocultados neste dispositivo antes do envio e repostos nas respostas.",
-  "settings.redaction.hero.title": "Dados ocultos aos fornecedores",
   "settings.redaction.hero.today": "Hoje",
   "settings.redaction.layers.local_model.badge": "Coming in Wave 3",
   "settings.redaction.layers.local_model.desc": "Optional local ONNX NER model (~35 MB) for context-aware names, addresses, and credentials.",

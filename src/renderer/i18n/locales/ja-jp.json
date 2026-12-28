@@ -7407,8 +7407,6 @@
   "settings.redaction.hero.source_summary_redacted": "{{checked}} 件を検査 · {{redacted}} 件をマスク · ルールのみ {{ruleOnly}} 件",
   "settings.redaction.hero.sparkline_label": "日次マスク推移",
   "settings.redaction.hero.stat_unrestored": "未復元",
-  "settings.redaction.hero.subtitle": "すべてのリクエストは送信前にローカルでマスクされ、応答時に復元されます。",
-  "settings.redaction.hero.title": "プロバイダに見せなかった情報",
   "settings.redaction.hero.today": "今日",
   "settings.redaction.layers.local_model.badge": "第3段階",
   "settings.redaction.layers.local_model.desc": "文脈に応じた氏名・住所・認証情報を検出するオプションのローカル ONNX NER モデル（約 35 MB）。",

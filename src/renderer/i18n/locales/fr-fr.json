@@ -7408,8 +7408,6 @@
   "settings.redaction.hero.source_summary_redacted": "{{checked}} vérifiées · {{redacted}} masquées · {{ruleOnly}} par règles",
   "settings.redaction.hero.sparkline_label": "Tendance quotidienne de masquage",
   "settings.redaction.hero.stat_unrestored": "Non restaurés",
-  "settings.redaction.hero.subtitle": "Chaque requête est masquée localement avant envoi, puis restaurée dans les réponses.",
-  "settings.redaction.hero.title": "Masqué aux fournisseurs",
   "settings.redaction.hero.today": "Aujourd'hui",
   "settings.redaction.layers.local_model.badge": "Prévu vague 3",
   "settings.redaction.layers.local_model.desc": "Modèle ONNX NER local optionnel (~35 Mo) pour les noms, adresses et identifiants en contexte.",
