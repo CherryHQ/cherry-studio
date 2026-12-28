@@ -5608,7 +5608,7 @@ describe('ChatComposer', () => {
     expect(await screen.findByText('late transcript')).toBeVisible()
   })
 
-  describe('non-chat model submission', () => {
+  describe('submission with the real editor', () => {
     beforeEach(async ({ onTestFinished }) => {
       const createRange = document.createRange.bind(document)
       const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
@@ -5619,6 +5619,44 @@ describe('ChatComposer', () => {
       })
       onTestFinished(() => rangeSpy.mockRestore())
       mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    })
+
+    it.each([true, false])('shows pause only after the stream starts (send accepted: %s)', async (accepted) => {
+      const user = userEvent.setup()
+      const submission = createDeferred<boolean>()
+      const onSend = vi.fn(() => submission.promise)
+      const composer = () => (
+        <QuickPanelProvider>
+          <ChatComposer topic={topic} onSend={onSend} />
+        </QuickPanelProvider>
+      )
+      const view = render(composer())
+      await user.click(screen.getByRole('textbox'))
+      const editor = await findDraftEditor(view.container)
+      act(() => editor.focus())
+      await user.paste('Check the chat send control')
+      await user.click(screen.getByRole('button', { name: 'chat.input.send' }))
+      await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+
+      expect(screen.queryByRole('button', { name: 'chat.input.pause' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'true')
+
+      await act(async () => submission.resolve(accepted))
+      expect(screen.queryByRole('button', { name: 'chat.input.pause' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', String(accepted))
+      if (!accepted) {
+        expect(editor).toHaveTextContent('Check the chat send control')
+        return
+      }
+
+      mocks.topicPending = true
+      view.rerender(composer())
+      expect(screen.getByRole('button', { name: 'chat.input.pause' })).toBeEnabled()
+      mocks.topicPending = false
+      mocks.topicFulfilled = true
+      view.rerender(composer())
+      expect(screen.queryByRole('button', { name: 'chat.input.pause' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'true')
     })
 
     // Catches model loading pausing or dropping a queued draft instead of retrying when ready.

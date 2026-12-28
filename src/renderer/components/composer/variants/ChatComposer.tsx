@@ -1149,7 +1149,8 @@ const ChatComposerInner = ({
     }
   }, [draftCacheScopeKey, isPending])
 
-  const loading = isPending || isSending || awaitingApproval
+  const isTurnActive = isPending || awaitingApproval
+  const loading = isTurnActive || isSending
   const clearContextDisabled =
     loading ||
     Boolean(editingMessageForCurrentTopic) ||
@@ -2538,7 +2539,8 @@ const ChatComposerInner = ({
               ? t('common.loading')
               : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage))
           }
-          isLoading={loading}
+          // Submission can resolve before the stream status arrives; only an active turn is pausable.
+          isLoading={isTurnActive}
           onSendDraft={handleSendDraft}
           editingState={
             editingMessageForCurrentTopic
