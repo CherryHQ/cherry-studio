@@ -2,6 +2,7 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, SlidersHorizontal } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SWRConfig } from 'swr'
 
 import { Button, Switch, Tooltip } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
@@ -20,6 +21,15 @@ import './redactionAnimations.css'
 const redactionRoute = getRouteApi('/settings/redaction')
 
 export function RedactionSettings() {
+  // Drop the cache containing rule text and whitelist values when leaving the settings page.
+  return (
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <RedactionSettingsContent />
+    </SWRConfig>
+  )
+}
+
+function RedactionSettingsContent() {
   const navigate = useNavigate()
   const { panel } = redactionRoute.useSearch<AppRouter>()
   const configOpen = panel === 'config'
@@ -35,7 +45,7 @@ export function RedactionSettings() {
     void navigate({ to: '/settings/redaction', search: open ? { panel: 'config' } : {}, replace: true })
   }
   const { t } = useTranslation()
-  const controller = useRedactionSettings()
+  const controller = useRedactionSettings(configOpen)
   const { enabled, retentionDays } = controller.settings
   const [days, setDays] = useState<RedactionRetentionDays>(retentionDays)
   const {

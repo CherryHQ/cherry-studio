@@ -16,7 +16,7 @@ function requestUpdate(change: InputFor<'redaction.update_settings'>) {
   return ipcApi.request('redaction.update_settings', change)
 }
 
-export function useRedactionSettings() {
+export function useRedactionSettings(loadEntries = true) {
   const { t } = useTranslation()
   const [preferences] = usePreference('feature.redaction.settings')
   const { data: entries, refetch } = useQuery('/redaction/entries', { enabled: loadEntries })

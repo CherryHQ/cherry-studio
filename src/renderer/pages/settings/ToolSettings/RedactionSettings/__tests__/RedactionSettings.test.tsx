@@ -329,10 +329,13 @@ describe('RedactionSettings', () => {
     expect(mockIpcRequest).toHaveBeenCalledTimes(2)
     expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', { action: 'addRule', rule })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
-      ...DEFAULT_REDACTION_SETTINGS,
-      customRules: [{ ...rule, id: 'rule' }]
-    })
+    mockUseQuery.mockImplementation((path) => ({
+      data: path === '/redaction/entries' ? { customRules: [{ ...rule, id: 'rule' }], whitelist: [] } : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(),
+      mutate: vi.fn()
+    }))
     rerender(<Config />)
     expect(screen.getByRole('switch', { name: 'InternalID' })).toBeChecked()
     expect(screen.getByText('PROJ-\\d+')).toBeInTheDocument()
@@ -364,10 +367,16 @@ describe('RedactionSettings', () => {
       note: 'Test fixture'
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
-      ...DEFAULT_REDACTION_SETTINGS,
-      whitelist: [{ id: 'item', value: 'safe-token', note: 'Test fixture', createdAt: 1 }]
-    })
+    mockUseQuery.mockImplementation((path) => ({
+      data:
+        path === '/redaction/entries'
+          ? { whitelist: [{ id: 'item', value: 'safe-token', note: 'Test fixture', createdAt: 1 }], customRules: [] }
+          : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(),
+      mutate: vi.fn()
+    }))
     rerender(<Config />)
     expect(screen.getByText('safe-token')).toBeInTheDocument()
     await user.click(open)
