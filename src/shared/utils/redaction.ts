@@ -362,12 +362,32 @@ function unescapeJsonLayer(layer: DecodedLayer): DecodedLayer {
   return { text: decoded, starts: decodedStarts, ends: decodedEnds }
 }
 
-// A provider can echo a credential inside JSON (escaped by any encoder, possibly serialized again) or a URL.
-// Each secret is searched in the text and in each JSON-unescaped layer, and hits map back to original spans.
+// Percent escapes are case-insensitive (`%2f` = `%2F`); uppercasing them keeps every index in place.
+const normalizePercentEscapes = (text: string) => text.replace(/%[0-9a-f]{2}/gi, (escape) => escape.toUpperCase())
+
+// A lone UTF-16 surrogate or a stray `%` makes the URI codecs throw; that spelling then cannot occur.
+function uriSpellings(secret: string): string[] {
+  const spellings = [secret]
+  for (const convert of [encodeURIComponent, decodeURIComponent]) {
+    try {
+      spellings.push(convert(secret))
+    } catch {
+      // Keep the spellings that exist.
+    }
+  }
+  return spellings
+}
+
+// A provider can echo a credential inside JSON (escaped by any encoder, possibly serialized again) or a URL
+// (encoded, decoded, any hex case). Each spelling is searched in the text and in each JSON-unescaped layer,
+// and hits map back to original spans.
 function literalSpans(text: string, secrets: readonly string[]): Array<[number, number]> {
-  const needles = [...new Set(secrets.flatMap((secret) => (secret ? [secret, encodeURIComponent(secret)] : [])))]
+  const needles = [
+    ...new Set(secrets.flatMap((secret) => (secret ? uriSpellings(secret).map(normalizePercentEscapes) : [])))
+  ]
   const spans: Array<[number, number]> = []
-  const collect = (haystack: string, toSpan: (at: number, length: number) => [number, number]) => {
+  const collect = (source: string, toSpan: (at: number, length: number) => [number, number]) => {
+    const haystack = normalizePercentEscapes(source)
     for (const needle of needles) {
       for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
         spans.push(toSpan(at, needle.length))

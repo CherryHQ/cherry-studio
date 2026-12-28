@@ -96,11 +96,16 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
     }
   }, [serverId, uri, revision])
 
-  // A missing-resource error echoes the URI; a signed query or fragment must not reach Details.
+  // A missing-resource error echoes the URI, whole or without its fragment; a signed query or fragment
+  // must not reach Details, and a part echoed on its own is masked as well.
   const detailError = useMemo(() => {
     const route = uri.split(/[?#]/, 1)[0]
     if (!failure || route === uri) return failure
-    return redactSecretLiterals(diagnosticErrorFromUnknown(failure) ?? failure, [uri], route)
+    const hash = uri.indexOf('#')
+    const withoutFragment = hash === -1 ? uri : uri.slice(0, hash)
+    const parts = [withoutFragment.slice(route.length), hash === -1 ? '' : uri.slice(hash)]
+    const echoed = redactSecretLiterals(diagnosticErrorFromUnknown(failure) ?? failure, [uri, withoutFragment], route)
+    return redactSecretLiterals(echoed, parts)
   }, [failure, uri])
 
   return (

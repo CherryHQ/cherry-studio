@@ -539,6 +539,19 @@ describe('redactSecretLiterals', () => {
     const text = '😀 \\uD83D\\uDE00 key gw7\\u0022Qx\\u005C9'
     expect(redactSecretLiterals(text, ['gw7"Qx\\9'])).toBe(`😀 \\uD83D\\uDE00 key ${REDACTED}`)
   })
+
+  // Percent escapes are case-insensitive and a server may quote a URL decoded.
+  it.each([
+    ['lowercase escapes', 'sig=Opaque%2fCredential'],
+    ['decoded', 'sig=Opaque/Credential'],
+    ['lowercase escapes inside JSON', '{\\"url\\":\\"sig=Opaque%2fCredential\\"}']
+  ])('masks a percent-encoded secret echoed with %s', (_label, echo) => {
+    expect(redactSecretLiterals(`read ${echo} failed`, ['sig=Opaque%2FCredential'])).not.toContain('Credential')
+  })
+
+  it('masks a secret holding a lone surrogate instead of throwing', () => {
+    expect(redactSecretLiterals('key sig=\uD800 rejected', ['sig=\uD800'])).toBe(`key ${REDACTED} rejected`)
+  })
 })
 
 describe('maskSecretTokens', () => {
