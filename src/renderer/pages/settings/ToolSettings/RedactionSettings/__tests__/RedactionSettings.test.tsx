@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -129,7 +129,7 @@ describe('RedactionSettings', () => {
     const download = vi.fn(async () => true)
     const cancel = vi.fn(async () => {})
     const removal = Promise.withResolvers<{ removed: boolean }>()
-    const remove = () => removal.promise
+    const remove = vi.fn(() => removal.promise)
 
     MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
       ...DEFAULT_REDACTION_SETTINGS,
@@ -170,6 +170,13 @@ describe('RedactionSettings', () => {
     rerender(page())
     const removeButton = screen.getByRole('button', { name: en['settings.redaction.layers.local_model.remove_model'] })
     await user.click(removeButton)
+    await user.click(screen.getByRole('button', { name: en['common.cancel'] }))
+    expect(remove).not.toHaveBeenCalled()
+
+    await user.click(removeButton)
+    const dialog = within(screen.getByRole('dialog'))
+    await user.click(dialog.getByRole('button', { name: en['settings.dependencies.localModels.uninstall'] }))
+    expect(remove).toHaveBeenCalledTimes(1)
     expect(removeButton).toBeDisabled()
 
     // Main disables the layer using the latest settings, including another window's retention change.

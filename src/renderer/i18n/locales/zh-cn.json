@@ -7453,7 +7453,6 @@
   "settings.redaction.hero.sparkline_label": "每日脱敏趋势",
   "settings.redaction.hero.stat_unrestored": "未恢复",
   "settings.redaction.hero.today": "今天",
-  "settings.redaction.layers.local_model.badge": "第三波上线",
   "settings.redaction.layers.local_model.desc": "可选本地 ONNX NER 模型（约 35 MB），识别上下文中的人名、地址与非标准凭证。",
   "settings.redaction.layers.local_model.download_failed": "下载失败",
   "settings.redaction.layers.local_model.download_model": "下载模型",

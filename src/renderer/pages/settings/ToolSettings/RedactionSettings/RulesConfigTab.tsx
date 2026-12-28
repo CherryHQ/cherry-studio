@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Badge,
   Button,
+  ConfirmDialog,
   HelpTooltip,
   Input,
   SegmentedControl,
@@ -63,6 +64,7 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
   const [whitelistValue, setWhitelistValue] = useState('')
   const [whitelistNote, setWhitelistNote] = useState('')
   const [isClearing, setIsClearing] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const [isRemovingModel, setIsRemovingModel] = useState(false)
 
   const handleDownloadModel = async () => {
@@ -217,7 +219,7 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
                 className="size-8"
                 disabled={isRemovingModel}
                 aria-label={t('settings.redaction.layers.local_model.remove_model')}
-                onClick={() => void handleRemoveModel()}>
+                onClick={() => setConfirmRemove(true)}>
                 <Trash2 className="size-4" />
               </Button>
             ) : null}
@@ -229,6 +231,19 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
             />
           </div>
         </SettingRow>
+        <ConfirmDialog
+          open={confirmRemove}
+          onOpenChange={setConfirmRemove}
+          destructive
+          title={t('settings.redaction.layers.local_model.remove_model')}
+          description={t('settings.dependencies.localModels.uninstallConfirm', {
+            name: t('settings.redaction.layers.local_model.title')
+          })}
+          cancelText={t('common.cancel')}
+          confirmText={t('settings.dependencies.localModels.uninstall')}
+          confirmDisabled={localModel.status !== 'ready'}
+          onConfirm={handleRemoveModel}
+        />
         {localModel.status === 'downloading' ? (
           <LocalModelDownloadProgress percent={localModel.percent} className="mt-2 pb-2" />
         ) : null}
