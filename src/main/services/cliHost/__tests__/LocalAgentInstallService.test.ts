@@ -1413,6 +1413,36 @@ else process.exit(1);
     expect(calls).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
   })
 
+  it('installs DSH globally through installCli even when a managed copy is broken (#19313)', async () => {
+    // installCli is the global-install entry (cli_install tool / CodeCliService):
+    // a broken managed tree must not route it through BinaryManager's managed
+    // repair, which would report success without installing DSH on the user's
+    // PATH. The Code page Install action (install()) owns the managed repair.
+    state.name = 'dsh'
+    const binaryManager = application.get('BinaryManager') as any
+    const installByName = vi.fn(async () => {
+      throw new Error('managed repair must not run for global installCli requests')
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        // Preserve the filesystem-probed availability (none before install,
+        // system after) while proving a broken managed tree exists.
+        return {
+          ...base,
+          dsh: { ...base.dsh, name: 'dsh', application: { status: 'broken' } }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const result = await new LocalAgentInstallService().installCli({ name: 'dsh' })
+    expect(installByName).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ ok: true, reused: false })
+    const calls = await installCalls()
+    expect(calls).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
+  })
+
   it('keeps npm-owned system DSH upgrades on the system path, not managed (#19313)', async () => {
     // With an npm-owned system DSH and a newer published version, Code Upgrade
     // passes an explicit target. BinaryManager rejects that target when no

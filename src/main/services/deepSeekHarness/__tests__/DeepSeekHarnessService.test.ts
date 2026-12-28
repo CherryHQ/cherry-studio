@@ -790,6 +790,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     const result = await new DeepSeekHarnessService().start(startInput)
@@ -828,6 +829,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
@@ -872,6 +874,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     const result = await new DeepSeekHarnessService().start(startInput)
@@ -905,6 +908,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     spawnChild((child) => child.stdout.write('dsh web: http://127.0.0.1:43123\n'))
@@ -940,6 +944,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     spawnChild((child) => child.stdout.write('dsh web: http://127.0.0.1:43123\n'))
@@ -977,6 +982,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     const result = await new DeepSeekHarnessService().start(startInput)
@@ -1018,6 +1024,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     const result = await new DeepSeekHarnessService().start(startInput)
@@ -1055,6 +1062,7 @@ describe('DeepSeekHarnessService', () => {
       }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     const result = await new DeepSeekHarnessService().start(startInput)

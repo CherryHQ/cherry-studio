@@ -315,7 +315,13 @@ export class LocalAgentInstallService extends BaseService {
     const cli = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]
     if (!cli) return Promise.resolve({ ok: false, reason: 'unsupported' })
     this.failedAutoUpgradeVersions.delete(getLocalAgentPresetByCliTool(cli.id)?.id ?? cli.id)
-    return this.installTarget({ id: cli.id, executable: name, cli }, targetVersion)
+    // `installCli` is the global-install entry (cli_install tool, CodeCliService,
+    // binary.install_tool): Code CLI presets install into the user's system, so
+    // it must stay systemOnly. The managed DSH repair in performInstall is owned
+    // by the Code page Install/Upgrade actions (install() with systemOnly false);
+    // routing a global request through it would succeed via a managed mise copy
+    // (installByName) without installing DSH globally (#19313).
+    return this.installTarget({ id: cli.id, executable: name, cli }, targetVersion, true)
   }
 
   private bumpExecutableRevision(executable: string): void {
