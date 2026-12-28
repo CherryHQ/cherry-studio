@@ -17,7 +17,8 @@ import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveModelTokenDialect } from '@main/ai/tokens/dialect'
 import { countToolTokens, estimateModelMessagesSync } from '@main/ai/tokens/footprint'
-import { getTextTokenizer } from '@main/ai/tokens/profiles'
+import type { ImageDims } from '@main/ai/tokens/imageTokens'
+import { getTextTokenizer, imageTokensFor } from '@main/ai/tokens/profiles'
 import type { TextTokenizer } from '@main/ai/tokens/textTokenizer'
 import { serializeToolSchema } from '@main/ai/tools/adapters/aiSdk/meta/schemaStub'
 import type { Model } from '@shared/data/types/model'
@@ -26,9 +27,11 @@ import type { Provider } from '@shared/data/types/provider'
 import type { MediaCapabilities } from './messageCapabilities'
 import { toModelMessages } from './messageRules'
 
-/** What one request may still spend on inlined attachment text. */
+/** What one request may still spend on attachment text and rendered PDF pages. */
 export interface AttachmentBudget {
   tokens: number
+  /** Tokens for a text part, plus the image it labels when `image` is given. */
+  price: (text: string, image?: ImageDims) => number
 }
 
 export interface AttachmentBudgetInput {
@@ -69,7 +72,10 @@ export async function resolveAttachmentBudget(input: AttachmentBudgetInput): Pro
   spent += await countToolSetTokens(input.tools, tokenizer)
 
   const usable = Math.floor(inputRoom * ATTACHMENT_INPUT_SAFETY_RATIO)
-  return { tokens: Math.max(0, usable - spent) }
+  return {
+    tokens: Math.max(0, usable - spent),
+    price: (text, image) => tokenizer.count(text) + (image ? imageTokensFor(dialect, image) : 0)
+  }
 }
 
 /**

@@ -89,7 +89,7 @@ const run = (
     attachments: collectFileAttachments(messages),
     nativeSupport: ns,
     isToolCapable: opts.isToolCapable ?? true,
-    budget: opts.cap === undefined ? undefined : { tokens: opts.cap }
+    budget: opts.cap === undefined ? undefined : { tokens: opts.cap, price: () => 0 }
   })
 }
 
@@ -354,7 +354,7 @@ describe('prepareChatMessages — routing', () => {
       attachments: collectFileAttachments(messages),
       nativeSupport: NONE,
       isToolCapable: true,
-      budget: { tokens: 60 }
+      budget: { tokens: 60, price: () => 0 }
     })
 
     // b.txt fits whole, so a.txt takes the 40 it leaves behind rather than half.
