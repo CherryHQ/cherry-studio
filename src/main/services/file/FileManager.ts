@@ -557,12 +557,13 @@ export interface IFileManager {
 
   /**
    * Rename (change display name).
-   * - internal: updates DB name only (UUID-based physical path doesn't change)
+   * - internal: updates the display stem. With includeExtension, an explicit
+   *   extension also updates ext and moves the UUID-based blob.
    * - external: `fs.rename(externalPath, newPath)` + update DB (externalPath, name)
    *   where `newPath = path.join(dirname(externalPath), newName + ext)`.
    * Throws if FS rename fails (target exists, permission denied, etc.).
    */
-  rename(id: FileEntryId, newName: string): Promise<FileEntry>
+  rename(id: FileEntryId, newName: string, includeExtension?: boolean): Promise<FileEntry>
 
   // ─── Copy ───
 
@@ -1281,8 +1282,8 @@ export class FileManager extends BaseService implements IFileManager {
     ])
   }
 
-  async rename(id: FileEntryId, newName: string): Promise<FileEntry> {
-    return internalRename(this.deps, id, newName)
+  async rename(id: FileEntryId, newName: string, includeExtension = false): Promise<FileEntry> {
+    return internalRename(this.deps, id, newName, includeExtension)
   }
 
   async copy(params: { id: FileEntryId; newName?: string }): Promise<FileEntry> {

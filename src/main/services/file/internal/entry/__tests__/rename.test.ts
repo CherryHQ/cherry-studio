@@ -17,6 +17,8 @@ const { application } = await import('@application')
 const { fileEntryService } = await import('@data/services/FileEntryService')
 const { fileRefService } = await import('@data/services/FileRefService')
 const { rename } = await import('../rename')
+const { read } = await import('../../content/read')
+const { writeIfUnchanged } = await import('../../content/write')
 const { createInternal, ensureExternal } = await import('../create')
 
 import { KeyedMutex } from '@shared/utils/async'
@@ -79,6 +81,117 @@ describe('internal/entry/rename', () => {
     const physical = path.join(filesDir, `${created.id}.txt`)
     const buf = await readFile(physical)
     expect(buf.length).toBe(1)
+  })
+
+  it('keeps content readable while changing an internal extension and changing it back', async () => {
+    const created = await createInternal(deps, {
+      source: 'bytes',
+      data: new TextEncoder().encode('payload'),
+      name: 'blob',
+      ext: 'bin',
+      cleanupPolicy: 'manual'
+    })
+
+    const snapshot = await read(deps, created.id)
+    const renamed = await rename(deps, created.id, 'blob.txt', true)
+    expect(renamed).toMatchObject({ name: 'blob', ext: 'txt', size: 7 })
+    expect(fileEntryService.getById(created.id)).toMatchObject({ name: 'blob', ext: 'txt' })
+    await expect(
+      writeIfUnchanged(
+        deps,
+        created.id,
+        'stale edit',
+        snapshot.version,
+        undefined,
+        path.join(filesDir, `${created.id}.bin`) as AbsoluteFilePath
+      )
+    ).rejects.toMatchObject({ code: 'FILE_EDIT_TARGET_CHANGED' })
+    await expect(read(deps, created.id)).resolves.toMatchObject({ content: 'payload', mime: 'text/plain' })
+    expect(await readFile(path.join(filesDir, `${created.id}.txt`), 'utf8')).toBe('payload')
+    await expect(readFile(path.join(filesDir, `${created.id}.bin`))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    const restored = await rename(deps, created.id, 'blob.bin', true)
+    expect(restored).toMatchObject({ name: 'blob', ext: 'bin', size: 7 })
+    expect(await readFile(path.join(filesDir, `${created.id}.bin`), 'utf8')).toBe('payload')
+    await expect(readFile(path.join(filesDir, `${created.id}.txt`))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('repairs an extension-bearing stored name even when the input matches that name', async () => {
+    const created = await createInternal(deps, {
+      source: 'bytes',
+      data: new Uint8Array([0x01]),
+      name: 'blob.txt',
+      ext: 'bin',
+      cleanupPolicy: 'manual'
+    })
+
+    const renamed = await rename(deps, created.id, 'blob.txt', true)
+    expect(renamed).toMatchObject({ name: 'blob', ext: 'txt' })
+    expect(await readFile(path.join(filesDir, `${created.id}.txt`))).toEqual(Buffer.from([0x01]))
+  })
+
+  it('preserves dotted display stems for existing main-process callers', async () => {
+    const created = await createInternal(deps, {
+      source: 'bytes',
+      data: new Uint8Array([0x01]),
+      name: 'translated',
+      ext: 'pdf',
+      cleanupPolicy: 'manual'
+    })
+
+    const renamed = await rename(deps, created.id, 'research paper.zh-CN')
+    expect(renamed).toMatchObject({ name: 'research paper.zh-CN', ext: 'pdf' })
+    expect(await readFile(path.join(filesDir, `${created.id}.pdf`))).toEqual(Buffer.from([0x01]))
+  })
+
+  it('rejects an occupied internal extension target without changing either file or the row', async () => {
+    const created = await createInternal(deps, {
+      source: 'bytes',
+      data: new TextEncoder().encode('source'),
+      name: 'blob',
+      ext: 'bin',
+      cleanupPolicy: 'manual'
+    })
+    const target = path.join(filesDir, `${created.id}.txt`)
+    await writeFile(target, 'occupied')
+
+    await expect(rename(deps, created.id, 'blob.txt', true)).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(fileEntryService.getById(created.id)).toMatchObject({ name: 'blob', ext: 'bin' })
+    expect(await readFile(path.join(filesDir, `${created.id}.bin`), 'utf8')).toBe('source')
+    expect(await readFile(target, 'utf8')).toBe('occupied')
+  })
+
+  it('restores the original internal path when the metadata update fails', async () => {
+    const created = await createInternal(deps, {
+      source: 'bytes',
+      data: new TextEncoder().encode('source'),
+      name: 'blob',
+      ext: 'bin',
+      cleanupPolicy: 'manual'
+    })
+    const error = new Error('DB write failed')
+    vi.spyOn(deps.fileEntryService, 'update').mockImplementationOnce(() => {
+      throw error
+    })
+
+    await expect(rename(deps, created.id, 'blob.txt', true)).rejects.toBe(error)
+    expect(fileEntryService.getById(created.id)).toMatchObject({ name: 'blob', ext: 'bin' })
+    expect(await readFile(path.join(filesDir, `${created.id}.bin`), 'utf8')).toBe('source')
+    await expect(readFile(path.join(filesDir, `${created.id}.txt`))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('rejects an invalid extension before changing the internal file or row', async () => {
+    const created = await createInternal(deps, {
+      source: 'bytes',
+      data: new Uint8Array([0x01]),
+      name: 'blob',
+      ext: 'bin',
+      cleanupPolicy: 'manual'
+    })
+
+    await expect(rename(deps, created.id, 'blob.bad ext', true)).rejects.toThrow()
+    expect(fileEntryService.getById(created.id)).toMatchObject({ name: 'blob', ext: 'bin' })
+    expect(await readFile(path.join(filesDir, `${created.id}.bin`))).toEqual(Buffer.from([0x01]))
   })
 
   it('treats unchanged internal names as a no-op (no DB write)', async () => {

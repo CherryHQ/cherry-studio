@@ -243,7 +243,7 @@ export const fileRequestSchemas = {
     output: batchMutationResultSchema
   }),
   'file.rename': defineRoute({
-    input: z.strictObject({ id: FileEntryIdSchema, newName: SafeNameSchema }),
+    input: z.strictObject({ id: FileEntryIdSchema, newName: SafeNameSchema, includeExtension: z.boolean().optional() }),
     output: FileEntrySchema
   }),
   // Create-only raw-path copy: an existing destination rejects with EEXIST,

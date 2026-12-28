@@ -253,7 +253,9 @@ not retry blindly.
   requires runtime retention, removes the physical blob first, and deletes the row only after the
   blob is gone. An unlink failure therefore leaves the entry tracked and retryable.
 - Batch delete/trash operations return per-ID successes and failures.
-- Internal rename changes display metadata; its UUID-based physical path is unchanged.
+- Internal rename changes the display stem. The Files UI opts into full filenames so an explicit
+  extension change also moves the UUID-based blob and updates `name` and `ext` together. Main-process
+  stem-only callers preserve the extension. A failed DB update best-effort restores the original blob path.
 - External rename moves the file inside its current parent and updates path/name in the DB. On a
   DB failure, the implementation best-effort moves the file back.
 

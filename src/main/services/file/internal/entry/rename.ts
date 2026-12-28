@@ -1,8 +1,8 @@
 /**
  * Entry rename — change the display `name` (and FS basename for external).
  *
- * - Internal: physical path is UUID-based, so renaming is a DB-only update of
- *   `name` (and `ext` if the new name carries a different extension).
+ * - Internal: stem changes update display metadata. An opted-in extension
+ *   change also moves the UUID-based blob and updates `ext`.
  * - External: `fs.rename(externalPath, newPath)` runs, then a single DB update
  *   atomically rewrites `externalPath` and `name`. If the FS rename fails
  *   (target exists, permission denied, etc.) the DB is **not** touched.
@@ -15,19 +15,33 @@ import { logFailure } from '@main/core/logger/logFailure'
 import { exists, isSameFile, move as fsMove } from '@main/utils/file'
 import type { FileEntry, FileEntryId } from '@shared/data/types/file'
 import { SafeNameSchema } from '@shared/data/types/file'
+import { SafeExtSchema } from '@shared/types/file'
 import { canonicalizeFilePath } from '@shared/utils/file'
 
 import { classifyFileFailure } from '../../failureFacts'
 import { runPathMutationExclusive } from '../../pathMutationLock'
+import { resolvePhysicalPath } from '../../utils/pathResolver'
 import type { FileManagerDeps } from '../deps'
 
 const logger = loggerService.withContext('internal/entry/rename')
 
-export async function rename(deps: FileManagerDeps, id: FileEntryId, newName: string): Promise<FileEntry> {
-  return deps.contentWriteLock.runExclusive(id, () => runPathMutationExclusive(() => renameLocked(deps, id, newName)))
+export async function rename(
+  deps: FileManagerDeps,
+  id: FileEntryId,
+  newName: string,
+  includeExtension = false
+): Promise<FileEntry> {
+  return deps.contentWriteLock.runExclusive(id, () =>
+    runPathMutationExclusive(() => renameLocked(deps, id, newName, includeExtension))
+  )
 }
 
-async function renameLocked(deps: FileManagerDeps, id: FileEntryId, newName: string): Promise<FileEntry> {
+async function renameLocked(
+  deps: FileManagerDeps,
+  id: FileEntryId,
+  newName: string,
+  includeExtension: boolean
+): Promise<FileEntry> {
   // Up-front name validation rejects path separators, `..`, null bytes, and
   // over-length input before any FS or DB side effect. Pairs with the
   // service-level guard in FileEntryService.update / setExternalPathAndName;
@@ -35,10 +49,40 @@ async function renameLocked(deps: FileManagerDeps, id: FileEntryId, newName: str
   // the service would reject anyway.
   SafeNameSchema.parse(newName)
   const entry = deps.fileEntryService.getById(id)
-  if (entry.name === newName) return entry
   if (entry.origin === 'internal') {
-    return deps.fileEntryService.update(id, { name: newName })
+    const suffix = includeExtension ? path.extname(newName) : ''
+    const name = suffix ? newName.slice(0, -suffix.length) : newName
+    const ext = suffix ? SafeExtSchema.parse(suffix.slice(1)) : entry.ext
+    SafeNameSchema.parse(name)
+    if (entry.name === name && entry.ext === ext) return entry
+    if (entry.ext === ext) return deps.fileEntryService.update(id, { name })
+
+    const oldPath = resolvePhysicalPath(entry)
+    const target = resolvePhysicalPath({ ...entry, ext })
+    try {
+      if ((await exists(target)) && !(await isSameFile(target, oldPath))) {
+        throw Object.assign(new Error(`rename: target path already exists: ${target}`), { code: 'EEXIST' })
+      }
+      await fsMove(oldPath, target)
+    } catch (error) {
+      logFailure(logger, 'File rename failed', error, 'file.rename', classifyFileFailure(error, false))
+      throw error
+    }
+    let renamed: FileEntry
+    try {
+      renamed = deps.fileEntryService.update(id, { name, ext })
+    } catch (error) {
+      try {
+        await fsMove(target, oldPath)
+      } catch (rollbackError) {
+        logger.warn('Internal rename rollback failed', { id, oldPath, target, error, rollbackError })
+      }
+      throw error
+    }
+    deps.versionCache.invalidate(id)
+    return renamed
   }
+  if (entry.name === newName) return entry
   // entry.origin === 'external' from here on; the schema discriminator
   // guarantees externalPath is present as `AbsoluteFilePathSchema` (no `null`
   // branch exists on ExternalEntrySchema), so the prior defensive

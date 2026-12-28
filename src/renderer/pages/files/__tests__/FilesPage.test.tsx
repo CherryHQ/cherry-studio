@@ -1835,7 +1835,7 @@ describe('FilesPage file operations', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).not.toHaveBeenCalled()
   })
 
-  it('strips the current extension when renaming inline', async () => {
+  it('sends the full internal filename so dotted stems and extensions stay distinct', async () => {
     renderFilesPage()
 
     selectFileAt(0)
@@ -1845,7 +1845,49 @@ describe('FilesPage file operations', () => {
     fireEvent.blur(input)
 
     await waitFor(() => {
-      expect(ipcMocks.request).toHaveBeenCalledWith('file.rename', { id: entry.id, newName: 'summary' })
+      expect(ipcMocks.request).toHaveBeenCalledWith('file.rename', {
+        id: entry.id,
+        newName: 'summary.md',
+        includeExtension: true
+      })
+    })
+  })
+
+  it.each([
+    { name: 'blob', ext: 'bin', displayed: 'blob.bin', target: 'blob.txt' },
+    { name: 'blob.txt', ext: 'bin', displayed: 'blob.txt.bin', target: 'blob.txt' },
+    { name: 'report.v2', ext: 'md', displayed: 'report.v2.md', target: 'report.v3.md' }
+  ])('preserves the full rename input $target for an internal file', async ({ name, ext, displayed, target }) => {
+    renderFilesPage([{ ...entry, name, ext }])
+
+    selectFileAt(0)
+    fireEvent.keyDown(document, { key: 'Enter' })
+    const input = screen.getByDisplayValue(displayed)
+    fireEvent.change(input, { target: { value: target } })
+    fireEvent.blur(input)
+
+    await waitFor(() => {
+      expect(ipcMocks.request).toHaveBeenCalledWith('file.rename', {
+        id: entry.id,
+        newName: target,
+        includeExtension: true
+      })
+      expect(input).not.toBeInTheDocument()
+    })
+  })
+
+  it('keeps the existing stem-only rename contract for external files', async () => {
+    renderFilesPage([externalEntry])
+
+    selectFileAt(0)
+    fireEvent.keyDown(document, { key: 'Enter' })
+    const input = screen.getByDisplayValue('external.txt')
+    fireEvent.change(input, { target: { value: 'renamed.txt' } })
+    fireEvent.blur(input)
+
+    await waitFor(() => {
+      expect(ipcMocks.request).toHaveBeenCalledWith('file.rename', { id: externalEntry.id, newName: 'renamed' })
+      expect(input).not.toBeInTheDocument()
     })
   })
 
