@@ -8006,6 +8006,29 @@ describe('AgentComposer', () => {
       expect(mocks.surfaceProps?.text).toBe('from selection')
     })
 
+    it('keeps a handoff behind an empty queue edit when editing a withdrawn message', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      await edit(originals[0].id)
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      act(() => handOffAgentDraft('session-1', { text: 'from selection', tokens: [], files: [], knowledgeBaseIds: [] }))
+
+      await act(async () => {
+        await EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
+          topicId: 'agent-session:session-1',
+          messageId: 'unsent-1',
+          parts: [{ type: 'text', text: 'withdrawn' }],
+          send: false
+        })
+      })
+
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('from selection')
+      expect(toast.warning).toHaveBeenCalledWith('agent.unsent_message.input_not_empty')
+      expect(dock().items[0].editing).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      await act(async () => dock().onRemove(originals[0].id))
+      expect(mocks.surfaceProps?.text).toBe('from selection')
+    })
+
     it.each(['idle', 'rejected'])('keeps a confirmed prefill after releasing a queued edit (%s)', async (mode) => {
       const { originals, edit, dock } = await setup(['queued'])
       await edit(originals[0].id)

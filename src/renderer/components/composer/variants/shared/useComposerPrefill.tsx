@@ -10,6 +10,7 @@ import type { CacheComposerDraftBase } from '@shared/data/cache/cacheValueTypes'
 
 import { useComposerLayerActive } from '../../ComposerContext'
 import type { ComposerSurfaceActions } from '../../ComposerSurfaceRuntime'
+import type { ComposerSerializedDraft } from '../../tokens'
 
 type PrefillActions = Pick<ComposerSurfaceActions, 'getDraft' | 'focus'>
 
@@ -19,6 +20,18 @@ type ComposerPrefillOptions = {
   revision?: object
   hiddenDraft?: CacheComposerDraftBase
   replaceDraft: (text: string) => void
+}
+
+// An empty queue editor can still cover a draft that the replacement would overwrite.
+export function hasDraftToReplace(visible: ComposerSerializedDraft, stored?: CacheComposerDraftBase) {
+  return Boolean(
+    visible.text.trim() ||
+    visible.tokens.length ||
+    stored?.text.trim() ||
+    stored?.tokens.length ||
+    stored?.files.length ||
+    stored?.knowledgeBaseIds.length
+  )
 }
 
 /**
@@ -60,14 +73,7 @@ export function useComposerPrefill(
     const focusComposer = () => {
       if (generation.current === target) actionsRef.current.focus('end')
     }
-    const hasDraft =
-      draft.text.trim() ||
-      draft.tokens.length ||
-      hiddenDraft?.text.trim() ||
-      hiddenDraft?.tokens.length ||
-      hiddenDraft?.files.length ||
-      hiddenDraft?.knowledgeBaseIds.length
-    if (hasDraft && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
+    if (hasDraftToReplace(draft, hiddenDraft) && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
       let hideNextTime = false
       const confirmed = await popup.confirm({
         title: t('chat.input.prefill.replace_title'),

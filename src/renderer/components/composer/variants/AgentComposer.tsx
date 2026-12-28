@@ -188,7 +188,7 @@ import { type ComposerToolbarCustomTool, ComposerToolbarShortcuts } from './shar
 import { useComposerDraftBinding, useComposerDraftSnapshot } from './shared/useComposerDraftBinding'
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities'
 import { useComposerKnowledgeBaseScope } from './shared/useComposerKnowledgeBaseScope'
-import { useComposerPrefill } from './shared/useComposerPrefill'
+import { hasDraftToReplace, useComposerPrefill } from './shared/useComposerPrefill'
 import { useComposerSelectionReferenceInsertion } from './shared/useComposerSelectionReferenceInsertion'
 import { useComposerToolbarPinnedTools } from './shared/useComposerToolbarPinnedTools'
 import { useEntityReferenceMentionItems } from './shared/useEntityReferenceMentionSource'
@@ -2273,7 +2273,8 @@ const AgentComposerInner = ({
         )
         return
       }
-      if (actionsRef.current.getDraft().text.trim() || filesRef.current.length > 0) {
+      const storedDraft = draftPersistenceEnabled ? composerDraftService.read(draftCacheKey) : undefined
+      if (filesRef.current.length > 0 || hasDraftToReplace(actionsRef.current.getDraft(), storedDraft)) {
         toast.warning(t('agent.unsent_message.input_not_empty'))
         return
       }
