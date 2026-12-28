@@ -180,6 +180,29 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps @cherry/grades opt-in with OAuth sign-in and prompts before anything that sends or changes data', () => {
+    const server = preset(BuiltinMcpServerNames.grades)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://mcp.grades.com/mcp', isActive: false })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(Object.keys(server.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('authorization')
+    const installed = { ...server, id: 'grades', isActive: true }
+    for (const tool of [
+      'review_request_send',
+      'reply_review',
+      'delete_reply',
+      'draft_reply',
+      'report_file_for_me',
+      'billing_change_plan',
+      'company_members_invite',
+      'review_remove'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['company_list', 'review_list', 'review_search', 'review_stats', 'reviews_summary_period']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.
