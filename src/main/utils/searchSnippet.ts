@@ -13,8 +13,10 @@ const EMAIL_AUTOLINK_REGEX =
 const MARKDOWN_SYNTAX_CHAR_REGEX = /[`[*#<]|~~~/
 const CODE_FENCE = /^ {0,3}(?<fence>`{3,}|~{3,})[^\r\n`~]*\r?\n([\s\S]*?)^ {0,3}\k<fence>[ \t]*$/
 const CODE_SPAN = /(?<!`)(?<ticks>`+)(?!`)(.+?)(?<!`)\k<ticks>(?!`)/
+// Only an odd-length backslash run escapes a backtick.
+const ESCAPED_BACKTICK = /(?<!\\)(?:\\\\)*\\`/
 // Protect literal marker characters in the same pass so user text cannot reference a code slot.
-const CODE_OR_MARKER = new RegExp(`${CODE_FENCE.source}|${CODE_SPAN.source}|\uE000`, 'gm')
+const CODE_OR_MARKER = new RegExp(`${CODE_FENCE.source}|${ESCAPED_BACKTICK.source}|${CODE_SPAN.source}|\uE000`, 'gm')
 
 export function stripMarkdownFormatting(text: string) {
   if (!MARKDOWN_SYNTAX_CHAR_REGEX.test(text)) return text
