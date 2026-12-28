@@ -17,6 +17,18 @@
       "types": "./src/shared/hostImports.ts",
       "default": "./src/shared/hostImports.ts"
     },
+    "./gen-ui": {
+      "types": "./src/server/genUi.ts",
+      "default": "./src/server/genUi.ts"
+    },
+    "./gen-ui/jsx-runtime": {
+      "types": "./src/server/genUi.ts",
+      "default": "./src/server/genUi.ts"
+    },
+    "./gen-ui/jsx-dev-runtime": {
+      "types": "./src/server/genUi.ts",
+      "default": "./src/server/genUi.ts"
+    },
     "./host": {
       "cherry-host": {
         "types": "./src/host/index.ts",
@@ -45,6 +57,7 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json"
   },
   "dependencies": {
+    "@cherrystudio/gen-ui-protocol": "workspace:*",
     "@cherrystudio/protocol": "workspace:*",
     "@orpc/client": "1.17.3",
     "@orpc/contract": "1.17.3",
