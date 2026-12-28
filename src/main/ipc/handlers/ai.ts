@@ -8,6 +8,8 @@ import { agentService } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { recordProjectRuleProposal } from '@data/services/assistantPlaybookProposals'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
@@ -531,7 +533,23 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       return answered ? { ok: true } : { ok: false, reason: 'rejected' }
     }
     if (updatedInput || (approved && !pending.canApprove())) return { ok: false, reason: 'rejected' }
-    return application.get('AgentSessionRuntimeService').respondToolApproval(approvalId, { approved, reason })
+    const result = application.get('AgentSessionRuntimeService').respondToolApproval(approvalId, { approved, reason })
+    if (result.ok !== false && !approved && reason?.trim() && pending.worker) {
+      try {
+        const work = assistantWorkService.byDeliveryTx(application.get('DbService').getDb(), pending.worker.deliveryId)
+        if (work?.workspaceId) {
+          recordProjectRuleProposal({
+            workspaceId: work.workspaceId,
+            source: 'approval_denied',
+            proposedRule: reason.trim(),
+            workRef: pending.worker.source.workRef
+          })
+        }
+      } catch {
+        // Proposal capture is best-effort and must not disrupt approval handling.
+      }
+    }
+    return result
   },
   'ai.stream.open': async (request, { senderId }) => {
     if (!senderId) throw new Error('ai.stream.open requires a managed window')

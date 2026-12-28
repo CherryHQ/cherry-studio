@@ -36,6 +36,7 @@ import type {
   EnableProject,
   PersonalAssistantBinding,
   ProjectScope,
+  ResolveProjectRuleProposal,
   UpdateProject
 } from '@shared/data/api/schemas/personalAssistant'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
@@ -54,6 +55,7 @@ import {
   normalizePolicyOverride,
   readAssignmentTx
 } from './assistantAssignments'
+import { resolveProjectRuleProposal } from './assistantPlaybookProposals'
 import {
   assertProjectWorkAllowedTx,
   type BindingInspection,
@@ -141,6 +143,10 @@ class PersonalAssistantService {
 
   resolveProject(workspaceId: string): ProjectScope {
     return readProjectTx(application.get('DbService').getDb(), workspaceId).scope
+  }
+
+  resolveProjectProposal(workspaceId: string, proposalId: string, input: ResolveProjectRuleProposal): ProjectScope {
+    return resolveProjectRuleProposal(workspaceId, proposalId, input)
   }
 
   private insertProjectTx(

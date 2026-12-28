@@ -231,3 +231,100 @@ it('sends null policyOverride when resetting to inherit without other overrides,
     })
   )
 })
+
+it('reviews pending rule proposals, edits and accepts one, and dismisses another without submitting the form', async () => {
+  const steerProposal = {
+    id: 'prop-steer',
+    source: 'steer' as const,
+    proposedRule: 'Use pnpm instead of npm',
+    workRef: 'work-1',
+    createdAt: 100
+  }
+  const deniedProposal = {
+    id: 'prop-denied',
+    source: 'approval_denied' as const,
+    proposedRule: 'Never run git push --force',
+    workRef: 'work-2',
+    createdAt: 200
+  }
+  let scopes: ProjectScope[] = [{ ...project, ruleProposals: [steerProposal, deniedProposal] }]
+
+  const { user, instructions, name, onSubmit, onOpenChange } = await openSettings(scopes, () => {
+    vi.mocked(dataApiService.get).mockImplementation(async (path) => {
+      if (path === '/pa/scopes') return scopes as never
+      throw new Error(`Unexpected GET request: ${path}`)
+    })
+    vi.mocked(dataApiService.post).mockImplementation(async (path, options) => {
+      if (path === '/pa/projects/ws-a/proposals/prop-steer') {
+        const body = options?.body as { ruleText?: string }
+        const updated: ProjectScope = {
+          ...project,
+          instructions: `${project.instructions}\n- ${body.ruleText ?? steerProposal.proposedRule}`,
+          revision: 5,
+          ruleProposals: [deniedProposal]
+        }
+        scopes = [updated]
+        return updated as never
+      }
+      if (path === '/pa/projects/ws-a/proposals/prop-denied') {
+        const updated: ProjectScope = {
+          ...scopes[0],
+          ruleProposals: undefined
+        }
+        scopes = [updated]
+        return updated as never
+      }
+      throw new Error(`Unexpected POST request: ${path}`)
+    })
+  })
+
+  // Dirty the form so any missing type="button" on proposal controls would submit the dialog.
+  await user.type(name, ' 2026')
+  const region = await screen.findByRole('region', { name: en['personal_assistant.project.proposals_title'] })
+  expect(within(region).getByText(en['personal_assistant.project.proposal_source_steer'])).toBeVisible()
+  expect(within(region).getByText(en['personal_assistant.project.proposal_source_denied'])).toBeVisible()
+
+  const steerInput = within(region).getByRole('textbox', {
+    name: en['personal_assistant.project.proposal_source_steer']
+  })
+  expect(steerInput).toHaveValue('Use pnpm instead of npm')
+  await user.clear(steerInput)
+  await user.type(steerInput, 'Always use pnpm')
+  await user.click(within(region).getAllByRole('button', { name: en['personal_assistant.project.proposal_accept'] })[0])
+
+  await waitFor(() =>
+    expect(dataApiService.post).toHaveBeenCalledWith(
+      '/pa/projects/ws-a/proposals/prop-steer',
+      expect.objectContaining({
+        body: { action: 'accept', ruleText: 'Always use pnpm', expectedRevision: 4 }
+      })
+    )
+  )
+  await waitFor(() => expect(instructions).toHaveValue('Use CSV\n- Always use pnpm'))
+  expect(onSubmit).not.toHaveBeenCalled()
+  expect(onOpenChange).not.toHaveBeenCalled()
+  expect(dataApiService.put).not.toHaveBeenCalled()
+
+  // Dismiss the remaining proposal and confirm the proposals region disappears.
+  await waitFor(() =>
+    expect(
+      within(region).getAllByRole('button', { name: en['personal_assistant.project.proposal_dismiss'] })
+    ).toHaveLength(1)
+  )
+  await user.click(within(region).getByRole('button', { name: en['personal_assistant.project.proposal_dismiss'] }))
+
+  await waitFor(() =>
+    expect(dataApiService.post).toHaveBeenCalledWith(
+      '/pa/projects/ws-a/proposals/prop-denied',
+      expect.objectContaining({ body: { action: 'dismiss' } })
+    )
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('region', { name: en['personal_assistant.project.proposals_title'] })
+    ).not.toBeInTheDocument()
+  )
+  expect(instructions).toHaveValue('Use CSV\n- Always use pnpm')
+  expect(onSubmit).not.toHaveBeenCalled()
+  expect(onOpenChange).not.toHaveBeenCalled()
+})
