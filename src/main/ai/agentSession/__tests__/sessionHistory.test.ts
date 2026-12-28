@@ -553,3 +553,27 @@ it('does not replay product history into a fresh Pi Durable branch whose only in
   })
   expect(await readSessionHistory(sessionId, followup.id, ctx.id)).toBeUndefined()
 })
+
+it('omits UI-only fork markers and error metadata from reference history', async () => {
+  save('assistant', [
+    { type: 'data-agent-session-fork', data: { sourceSessionId: 'parent-session' } },
+    { type: 'data-error', data: { name: 'Error', message: 'Rate limited' } },
+    { type: 'text', text: 'Visible answer' }
+  ])
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const content = buildAgentUserContent(current, await readSessionHistory('session', current.id))
+  expect(content).toContain('Visible answer')
+  expect(content).not.toContain('data-agent-session-fork')
+  expect(content).not.toContain('Rate limited')
+})
+
+it('omits withdrawn paused user inputs from reference history', async () => {
+  const paused = messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'paused', data: { parts: [{ type: 'text', text: 'WITHDRAWN_SECRET' }] } }
+  })
+  expect(paused.id).toBeTruthy()
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const content = buildAgentUserContent(current, await readSessionHistory('session', current.id))
+  expect(content).not.toContain('WITHDRAWN_SECRET')
+})

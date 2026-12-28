@@ -25,14 +25,6 @@ describe('built-in plugin presets', () => {
   const read = (pluginId: string = id) => getBuiltinComponentAccess(pluginId)
   const approval = { kind: 'tool', field: 'autoApprove', server, name: 'kb_manage' } as const
 
-  it.each(['builtin.github', 'builtin.vcs'])('starts %s disabled and preserves an explicit opt-in', (pluginId) => {
-    initializeBuiltinPlugins([pluginId])
-    expect(builtinPluginState.get(pluginId).enabled).toBe(false)
-    builtinPluginState.update(pluginId, { kind: 'plugin', enabled: true })
-    initializeBuiltinPlugins([pluginId])
-    expect(builtinPluginState.get(pluginId).enabled).toBe(true)
-  })
-
   it('isolates an earlier installed package that now shares a preset ID', () => {
     const installed = 'builtin.files'
     dbh.db.transaction((tx) =>

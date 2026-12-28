@@ -21,6 +21,7 @@ import type { DbType } from '@data/db/types'
 import {
   clearDeletedCompressionModelPreferenceTx,
   clearSessionsUsingLocalModelsTx,
+  getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -113,17 +114,6 @@ const PRESET_DELTA_FIELD_SET: ReadonlySet<string> = new Set(PRESET_DELTA_FIELDS)
 
 function isPresetDeltaField(field: string): field is PresetDeltaField {
   return PRESET_DELTA_FIELD_SET.has(field)
-}
-
-/** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate). */
-function getUserDefaultModelIds(): Set<string> {
-  const preferenceService = application.get('PreferenceService')
-  const ids = [
-    preferenceService.get('chat.default_model_id'),
-    preferenceService.get('feature.quick_assistant.model_id'),
-    preferenceService.get('feature.translate.model_id')
-  ].filter((id): id is string => typeof id === 'string' && id.length > 0)
-  return new Set(ids)
 }
 
 /** Throw INVALID_OPERATION if the model is currently set as a user default. */

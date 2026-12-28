@@ -58,6 +58,11 @@ import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
 import { resolveClaudeBranchResumeToken } from './claudeContext'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
 import { createClaudeCodeQueryOptions, resolveClaudeConfigDirectory } from './queryOptions'
+import {
+  buildClaudeRefusalAttribution,
+  type ClaudeRefusalAttribution,
+  type ClaudeRefusalSlotAttribution
+} from './refusalPresentation'
 import { withSandboxedEnvDenied } from './sandboxSettings'
 import {
   buildClaudeCodeSessionSettings,
@@ -75,6 +80,7 @@ export interface ClaudeCodeAgentSessionQueryRequest extends WarmQueryRequest {
   sdkModelId: string
   contextWindow?: { model: string; tokens: number; outputReservation?: number }
   usageCapture: AgentSessionUsageCapture
+  refusalAttribution: ClaudeRefusalAttribution
 }
 
 interface RuntimeModelRef {
@@ -116,6 +122,7 @@ interface ClaudeCodeRuntimeRoute extends ClaudeCodeRouteFacts {
   apiKey?: string
   customHeaders?: string | Readonly<Record<string, string>>
   usageCapture: AgentSessionUsageCapture
+  refusalAttribution: ClaudeRefusalAttribution
 }
 
 /** The gateway is local even when it binds a non-default loopback address such as 127.0.0.2. */
@@ -537,9 +544,12 @@ function captureMcpServerSnapshots(mcpIds: string[] | null | undefined): McpServ
   return snapshots
 }
 
+// The warm query manager resolves the current branch immediately before reserving its context.
+const DEFER_RESUME = Symbol('defer resume to warm query manager')
+
 export async function buildClaudeCodeQueryRequestForAgentSession(
   sessionId: string,
-  effectiveResume?: string | null,
+  effectiveResume?: string | null | typeof DEFER_RESUME,
   /** Connection-scoped model override: a live turn runs on the model captured at its creation,
    *  which may differ from the agent's latest model after a mid-window edit. Defaults to the
    *  agent's current model (prewarm and turn-less connections). */
@@ -678,12 +688,15 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     headless,
     useAgentDefaultModel
   )
-  const resumeSessionId = resolveClaudeBranchResumeToken(
-    session.id,
-    resolveClaudeConfigDirectory(settings.env),
-    requestedResume,
-    branchHead
-  )
+  const resumeSessionId =
+    requestedResume === DEFER_RESUME
+      ? undefined
+      : resolveClaudeBranchResumeToken(
+          session.id,
+          resolveClaudeConfigDirectory(settings.env),
+          requestedResume,
+          branchHead
+        )
   const querySettings = resumeSessionId ? { ...settings, resume: resumeSessionId } : settings
   const sdkModelId = route.modelIds.primary
   const options = createClaudeCodeQueryOptions({
@@ -718,7 +731,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
           }
         }
       : {}),
-    usageCapture: route.usageCapture
+    usageCapture: route.usageCapture,
+    refusalAttribution: route.refusalAttribution
   }
 }
 
@@ -769,6 +783,38 @@ function supportsGatewaySlotDocuments(
   )
 }
 
+interface RouteModelRefs {
+  primary: RuntimeModelRef
+  opus: RuntimeModelRef
+  sonnet: RuntimeModelRef
+  haiku: RuntimeModelRef
+}
+
+function resolveRouteModelRefs(
+  primaryProvider: Provider,
+  primaryModel: Model,
+  primaryModelId: string,
+  planModel: UniqueModelId | null | undefined,
+  smallModel: UniqueModelId | null | undefined
+): RouteModelRefs {
+  const primary: RuntimeModelRef = {
+    providerId: primaryProvider.id,
+    modelId: primaryModelId,
+    apiModelId: primaryModel.apiModelId ?? primaryModelId,
+    contextWindow: primaryModel.contextWindow,
+    provider: primaryProvider,
+    model: primaryModel
+  }
+  // Captured turns pin background slots to their original primary; later edits cannot redirect them.
+  const sonnet = resolveRuntimeModelRef(planModel, primary)
+  const haiku = resolveRuntimeModelRef(smallModel, primary)
+  if (isExternalCliProvider(primaryProvider)) {
+    const pinToPrimary = (ref: RuntimeModelRef) => (ref.providerId === primaryProvider.id ? ref : primary)
+    return { primary, opus: primary, sonnet: pinToPrimary(sonnet), haiku: pinToPrimary(haiku) }
+  }
+  return { primary, opus: primary, sonnet, haiku }
+}
+
 /**
  * Pure (read-only) half of the route resolution: branch decision, model-id slots, baseUrl and the
  * credentials fingerprint — everything the staleness signature needs. MUST stay side-effect free:
@@ -782,20 +828,12 @@ function deriveRouteFacts(
   primaryModelId: string,
   primaryBaseUrl: string,
   planModel: UniqueModelId | null | undefined,
-  smallModel: UniqueModelId | null | undefined
+  smallModel: UniqueModelId | null | undefined,
+  precomputedRefs?: RouteModelRefs
 ): ClaudeCodeRouteFacts {
-  const primaryRef: RuntimeModelRef = {
-    providerId: primaryProvider.id,
-    modelId: primaryModelId,
-    apiModelId: primaryModel.apiModelId ?? primaryModelId,
-    contextWindow: primaryModel.contextWindow,
-    provider: primaryProvider,
-    model: primaryModel
-  }
-  const opusRef = primaryRef
-  // Captured turns pin background slots to their original primary; later edits cannot redirect them.
-  const sonnetRef = resolveRuntimeModelRef(planModel, primaryRef)
-  const haikuRef = resolveRuntimeModelRef(smallModel, primaryRef)
+  const refs =
+    precomputedRefs ?? resolveRouteModelRefs(primaryProvider, primaryModel, primaryModelId, planModel, smallModel)
+  const { primary: primaryRef, opus: opusRef, sonnet: sonnetRef, haiku: haikuRef } = refs
 
   // ToolSearch is gated on the *primary* model only: it is the only one that can emit ToolSearch
   // calls, and every dynamically-loaded tool declaration lands in the shared conversation the
@@ -807,30 +845,23 @@ function deriveRouteFacts(
   // Subscription login cannot serve another provider or authenticate against the internal gateway.
   // Pin incompatible background slots to the primary instead of exporting subscription credentials.
   if (isExternalCliProvider(primaryProvider)) {
-    const pinToPrimary = (ref: RuntimeModelRef) => (ref.providerId === primaryProvider.id ? ref : primaryRef)
-    const externalRefs = {
-      primary: primaryRef,
-      opus: primaryRef,
-      sonnet: pinToPrimary(sonnetRef),
-      haiku: pinToPrimary(haikuRef)
-    }
     const modelIds = {
-      primary: externalRefs.primary.apiModelId,
-      opus: externalRefs.opus.apiModelId,
-      sonnet: externalRefs.sonnet.apiModelId,
-      haiku: externalRefs.haiku.apiModelId
+      primary: refs.primary.apiModelId,
+      opus: refs.opus.apiModelId,
+      sonnet: refs.sonnet.apiModelId,
+      haiku: refs.haiku.apiModelId
     }
     return {
       branch: 'external-cli',
       credentialsFingerprint: 'external-cli',
       toolSearchCompatible,
-      supportsDocuments: Object.values(externalRefs).every((ref) => supportsAnthropicDocumentModel(ref.model)),
+      supportsDocuments: Object.values(refs).every((ref) => supportsAnthropicDocumentModel(ref.model)),
       modelIds,
       usageModels: buildUsageModels([
-        { sdkModelId: modelIds.primary, ref: externalRefs.primary },
-        { sdkModelId: modelIds.opus, ref: externalRefs.opus },
-        { sdkModelId: modelIds.sonnet, ref: externalRefs.sonnet },
-        { sdkModelId: modelIds.haiku, ref: externalRefs.haiku }
+        { sdkModelId: modelIds.primary, ref: refs.primary },
+        { sdkModelId: modelIds.opus, ref: refs.opus },
+        { sdkModelId: modelIds.sonnet, ref: refs.sonnet },
+        { sdkModelId: modelIds.haiku, ref: refs.haiku }
       ])
     }
   }
@@ -854,6 +885,39 @@ function deriveRouteFacts(
   }
 }
 
+/** Builds per-slot refusal attribution outside rebuild facts so warm-query signatures stay stable. */
+function buildRouteRefusalAttribution(
+  branch: ClaudeCodeRouteFacts['branch'],
+  modelIds: ClaudeCodeRouteFacts['modelIds'],
+  primaryRef: RuntimeModelRef,
+  primaryBaseUrl: string,
+  refs: RouteModelRefs
+): ClaudeRefusalAttribution {
+  const slotInfo = (ref: RuntimeModelRef): ClaudeRefusalSlotAttribution => ({
+    isFirstPartyAnthropic:
+      branch === 'external-cli' ||
+      (isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl) && Boolean(ref.model && isAnthropicModel(ref.model))),
+    providerId: ref.providerId,
+    ...(ref.provider?.name ? { providerName: ref.provider.name } : {}),
+    modelId: ref.modelId,
+    ...(ref.model?.name ? { modelName: ref.model.name } : {})
+  })
+  const primary = slotInfo(refs.primary)
+  const slotEntries: Array<[string | undefined, ClaudeRefusalSlotAttribution]> = []
+  for (const [alias, ref] of [
+    [modelIds.primary, refs.primary],
+    [modelIds.opus, refs.opus],
+    [modelIds.sonnet, refs.sonnet],
+    [modelIds.haiku, refs.haiku]
+  ] as const) {
+    const info = slotInfo(ref)
+    slotEntries.push([alias, info])
+    slotEntries.push([`${ref.providerId}:${ref.apiModelId}`, info])
+    slotEntries.push([`${ref.providerId}:${ref.modelId}`, info])
+  }
+  return buildClaudeRefusalAttribution(primary, slotEntries)
+}
+
 /** Effectful half: materializes the credentials for the branch {@link deriveRouteFacts} picked. */
 async function resolveClaudeCodeRuntimeRoute(
   sessionId: string,
@@ -865,11 +929,28 @@ async function resolveClaudeCodeRuntimeRoute(
   smallModel: UniqueModelId | null | undefined,
   source: SourceSnapshot
 ): Promise<ClaudeCodeRuntimeRoute> {
-  const facts = deriveRouteFacts(primaryProvider, primaryModel, primaryModelId, primaryBaseUrl, planModel, smallModel)
+  const refs = resolveRouteModelRefs(primaryProvider, primaryModel, primaryModelId, planModel, smallModel)
+  const facts = deriveRouteFacts(
+    primaryProvider,
+    primaryModel,
+    primaryModelId,
+    primaryBaseUrl,
+    planModel,
+    smallModel,
+    refs
+  )
+  const refusalAttribution = buildRouteRefusalAttribution(
+    facts.branch,
+    facts.modelIds,
+    refs.primary,
+    primaryBaseUrl,
+    refs
+  )
   switch (facts.branch) {
     case 'external-cli':
       return {
         ...facts,
+        refusalAttribution,
         usageCapture: {
           owner: 'agent-sdk',
           credentialReceipt: { attribution: 'auth', method: 'external-cli' },
@@ -883,6 +964,7 @@ async function resolveClaudeCodeRuntimeRoute(
       const gateway = await resolveApiGatewayRuntime(sessionId)
       return {
         ...facts,
+        refusalAttribution,
         baseUrl: gateway.baseUrl,
         apiKey: gateway.apiKey,
         customHeaders: gateway.usageHeaders,
@@ -1051,7 +1133,7 @@ export async function buildClaudeCodeWarmQueryRequestForAgentSession(
   // Prewarm interactive use of the agent default. Headless turns reconcile their own options.
   const request = await buildClaudeCodeQueryRequestForAgentSession(
     sessionId,
-    undefined,
+    DEFER_RESUME,
     agent.model ?? undefined,
     'default',
     false,

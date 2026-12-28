@@ -230,14 +230,16 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(mocks.resolveClaudeBranchResumeToken).toHaveBeenCalledWith('session-1', expect.any(String), '1', undefined)
   })
 
-  it('does not prewarm with a foreign persisted resume token', async () => {
+  it('leaves resume resolution to the warm query manager when prewarming', async () => {
     mocks.getLastRuntimeResumeToken.mockReturnValue('1')
-    mocks.resolveClaudeBranchResumeToken.mockReturnValue(undefined)
+    mocks.resolveClaudeBranchResumeToken.mockReturnValue('would-be-discarded')
 
     const request = await buildClaudeCodeWarmQueryRequestForAgentSession('session-1')
 
+    expect(request).toBeDefined()
     expect(request?.options.resume).toBeUndefined()
-    expect(mocks.resolveClaudeBranchResumeToken).toHaveBeenCalledWith('session-1', '/claude-config', '1', undefined)
+    expect(mocks.getLastRuntimeResumeToken).not.toHaveBeenCalled()
+    expect(mocks.resolveClaudeBranchResumeToken).not.toHaveBeenCalled()
   })
 
   it('passes the per-turn knowledge selection into settings and the warm signature', async () => {

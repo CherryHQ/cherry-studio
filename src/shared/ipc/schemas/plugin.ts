@@ -2,6 +2,16 @@ import * as z from 'zod'
 
 import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
+import {
+  pageActionPreviewLimit,
+  pageRoute,
+  surfaceOwner,
+  surfaceReading,
+  surfaceScope,
+  surfaceStatus,
+  workspaceChoice,
+  type workspaceProgress
+} from '@shared/utils/pluginSurfaces'
 
 import { defineRoute } from '../define'
 
@@ -116,6 +126,19 @@ export const pluginInstallPreviewSchema = z.object({
 })
 
 export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>
+const officialTarget = z.strictObject({
+  pluginId: z
+    .string()
+    .max(64)
+    .regex(/^cherry\.[a-z0-9][a-z0-9.-]*$/),
+  version: z.string().min(1).max(256)
+})
+const officialRelease = officialTarget.extend({ tarballLength: z.int().positive() })
+const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
+const officialPreview = officialConsent.extend({ ...officialTarget.shape, hostAccess: z.array(z.string()) })
+export type OfficialPluginRelease = z.infer<typeof officialRelease>
+export type OfficialPluginPreview = z.infer<typeof officialPreview>
+
 export type PluginInstallPreview = z.infer<typeof pluginInstallPreviewSchema>
 export type PluginInstallSourceRequest = z.infer<typeof pluginInstallSourceInputSchema>
 
@@ -159,6 +182,9 @@ const pluginClearResultSchema = z
   })
   .strict()
 
+const publicationOwner = surfaceOwner.omit({ instance: true })
+const workspaceOperation = publicationOwner.extend({ operationId: z.string().min(1).max(256) })
+
 export const pluginRequestSchemas = {
   'plugin.host.call': defineRoute({
     input: z
@@ -195,6 +221,50 @@ export const pluginRequestSchemas = {
   'plugin.rpc.cancel': defineRoute({
     input: z.object({ callId: z.string().min(1).max(128) }).strict(),
     output: z.object({ cancelled: z.boolean() })
+  }),
+  'plugin.surface.status': defineRoute({
+    input: publicationOwner.extend({ locale: surfaceScope.shape.locale }),
+    output: surfaceStatus
+  }),
+  'plugin.surface.read': defineRoute({
+    input: surfaceOwner.extend({ scope: surfaceScope }),
+    output: surfaceReading
+  }),
+  'plugin.surface.select': defineRoute({
+    input: surfaceOwner.extend({ revision: z.int().positive(), ref: z.string().min(1).max(256) }),
+    output: z.uuid()
+  }),
+  'plugin.workspace.list': defineRoute({
+    input: publicationOwner.extend({ cursor: z.string().max(2048).optional() }),
+    output: z.strictObject({ items: z.array(workspaceChoice).max(100), next: z.string().max(2048).optional() })
+  }),
+  'plugin.workspace.resolve': defineRoute({
+    input: workspaceOperation.extend({ token: z.uuid(), phase: z.enum(['preflight', 'prepare']) }),
+    output: z.discriminatedUnion('status', [
+      z.strictObject({ status: z.literal('ready'), path: z.string().min(1).max(4096) }),
+      z.strictObject({ status: z.literal('background') })
+    ])
+  }),
+  'plugin.workspace.cancel': defineRoute({ input: workspaceOperation, output: z.void() }),
+  'plugin.page.open': defineRoute({
+    input: publicationOwner.extend({ route: pageRoute, dark: z.boolean() }),
+    output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
+  }),
+  'plugin.page.decide': defineRoute({
+    input: z.strictObject({ id: z.uuid(), token: z.uuid(), accept: z.boolean() }),
+    output: z.discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('quote'),
+        sessionId: z.string().min(1),
+        selectedText: z.string().min(1).max(pageActionPreviewLimit)
+      }),
+      z.strictObject({ kind: z.literal('done') })
+    ])
+  }),
+  'plugin.page.close': defineRoute({ input: z.strictObject({ id: z.uuid() }), output: z.void() }),
+  'plugin.surface.release': defineRoute({
+    input: surfaceOwner,
+    output: z.void()
   }),
   'plugin.ui_manifest': defineRoute({
     input: z.strictObject({ pluginId: z.string().min(1).max(128) }),
@@ -241,6 +311,10 @@ export const pluginRequestSchemas = {
       .strict(),
     output: pluginClearResultSchema
   }),
+  'plugin.official.list': defineRoute({ input: z.void(), output: z.array(officialRelease) }),
+  'plugin.official.preview': defineRoute({ input: officialTarget, output: officialPreview }),
+  'plugin.official.confirm': defineRoute({ input: officialConsent, output: pluginDescriptorSummarySchema }),
+  'plugin.official.cancel': defineRoute({ input: officialConsent.pick({ previewId: true }), output: z.void() }),
   'plugin.install.preview': defineRoute({
     input: pluginInstallSourceInputSchema,
     output: pluginInstallPreviewSchema
@@ -310,6 +384,10 @@ export type PluginEventSchemas = {
     readonly scope?: Readonly<Record<string, string>>
   } & PluginEventMeta
   'plugin.access_changed': { readonly pluginId?: string }
+  'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
+  'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
+  'plugin.page.closed': { id: string }
+  'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

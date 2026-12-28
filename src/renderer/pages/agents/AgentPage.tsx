@@ -45,6 +45,7 @@ import { formatErrorMessage, formatErrorMessageWithPrefix } from '@renderer/util
 import { isEmoji } from '@renderer/utils/naming'
 import { getDefaultRouteTitle } from '@renderer/utils/routeTitle'
 import { cn } from '@renderer/utils/style'
+import { localAgentTabIcon } from '@renderer/utils/tabIcons'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { ConcreteApiPaths } from '@shared/data/api/paths'
@@ -380,9 +381,13 @@ const AgentPage = () => {
     visibleConversationId: visibleSession?.id
   })
   const visibleAgent = conversationBootstrap.resources.agent
-  const agentAvatar = visibleAgent?.configuration?.avatar || undefined
+  const localAgentIcon =
+    visibleAgent?.type === 'local' || visibleAgent?.localRuntime
+      ? localAgentTabIcon(visibleAgent.localRuntime?.presetId)
+      : undefined
+  const agentAvatar = localAgentIcon ? undefined : visibleAgent?.configuration?.avatar || undefined
   const agentGlyph = agentAvatar && (isEmoji(agentAvatar) || isCherryIpAvatar(agentAvatar)) ? agentAvatar : undefined
-  // Label this tab with its agent emoji + session name so multiple Work tabs are distinguishable.
+  // Label this tab with its agent avatar + session name so multiple Work tabs are distinguishable.
   const preserveTabVisuals = !!targetSessionId && visibleSession?.id !== targetSessionId
 
   useEffect(() => {
@@ -1092,7 +1097,7 @@ const AgentPage = () => {
       <AgentTabRuntime
         title={visibleSession?.name?.trim() || visibleAgent?.name?.trim() || getDefaultRouteTitle('/app/agents')}
         emoji={agentGlyph}
-        icon={visibleAgent?.avatarSrc || (agentGlyph ? undefined : agentAvatar)}
+        icon={localAgentIcon ?? (visibleAgent?.avatarSrc || (agentGlyph ? undefined : agentAvatar))}
         preserveVisuals={preserveTabVisuals}
         activeSessionId={activeSession?.id}
         activeSessionSource={activeSessionSource}
