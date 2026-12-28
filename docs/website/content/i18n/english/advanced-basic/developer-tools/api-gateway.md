@@ -43,7 +43,38 @@ First, request the model list or send a short text according to the API document
 
 ## Use Case: Calling Models from Local Scripts
 
-First, confirm that the model can converse normally in [Settings] → [Model Provider], then start the Unified Gateway. The script should only store the local gateway address and key. Start by requesting the model list, then send a short text. Before integrating the full program, ensure the client supports OpenAI or Anthropic-compatible interfaces.
+Open **Launchpad → Unified Gateway → API Documentation** to check the paths, parameters, and response formats your version supports. External clients can list models and send chat requests through the gateway. Internal desktop interfaces are for the app’s own use. Before integrating an experimental feature, check whether it has a documented public endpoint.
+
+Save the code below as `gateway.py` and run it with Python 3 on the same computer as Cherry Studio. Enter the local port and **gateway API key** shown in Unified Gateway. For a local URL of `http://127.0.0.1:23333/v1`, enter `23333` as the port.
+
+```python
+import json
+from getpass import getpass
+from urllib.request import Request, urlopen
+
+port = int(input("Gateway port: "))
+base = f"http://127.0.0.1:{port}/v1"
+headers = {"Authorization": "Bearer " + getpass("Gateway API key: ")}
+with urlopen(Request(f"{base}/models", headers=headers), timeout=10) as response:
+    ids = [model["id"] for model in json.load(response)["data"]]
+
+print(*ids, sep="\n")
+model = input("Text model ID (Enter to stop): ").strip()
+if not model:
+    raise SystemExit
+if model not in ids:
+    raise SystemExit("Copy a full ID from the list.")
+
+body = {"model": model, "messages": [{"role": "user", "content": "Reply with OK"}], "stream": False}
+headers["Content-Type"] = "application/json"
+request = Request(f"{base}/chat/completions", data=json.dumps(body).encode(), headers=headers)
+with urlopen(request, timeout=60) as response:
+    print(json.load(response)["choices"][0]["message"]["content"])
+```
+
+The script first calls `GET /v1/models`. To check connectivity only, press Enter at the model prompt. If the list is empty, check that the provider and model are enabled under **Settings → Model Provider**.
+
+To test generation, copy the full `id` of a chat model from the list, including the provider prefix before the colon. The script sends one message to the selected provider via `POST /v1/chat/completions` and prints the reply. The request omits the current desktop conversation’s history. This step may incur charges.
 
 | Configuration | Recommended Start | Purpose | Notes |
 | ------ | ---------- | --------- | ----------------- |
