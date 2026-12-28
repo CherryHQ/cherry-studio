@@ -3964,6 +3964,11 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const displayModeContent = await openSessionListOptions()
+    expect(
+      within(displayModeContent)
+        .getAllByRole('menuitemradio')
+        .map((item) => item.textContent)
+    ).toEqual(['Agent', 'Work directory', 'Time', 'Status'])
 
     fireEvent.click(within(displayModeContent).getByRole('menuitemradio', { name: 'Agent' }))
 

@@ -3200,7 +3200,7 @@ describe('Topics', () => {
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('menuitem', { name: /^Group by/ }))
-    await user.keyboard('{ArrowRight}{Enter}')
+    await user.keyboard('{ArrowRight}{ArrowDown}{Enter}')
     await vi.waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('topic.tab.display_mode' as never)).toBe('time')
     })
@@ -3246,7 +3246,7 @@ describe('Topics', () => {
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('menuitem', { name: /^Group by/ }))
-    await user.keyboard('{ArrowRight}{ArrowDown}{Enter}')
+    await user.keyboard('{ArrowRight}{Enter}')
 
     await vi.waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('topic.tab.display_mode' as never)).toBe('assistant')
