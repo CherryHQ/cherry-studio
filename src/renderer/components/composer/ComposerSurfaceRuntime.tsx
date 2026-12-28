@@ -1783,7 +1783,7 @@ export default function ComposerSurfaceRuntime({
         // Keep the input focusable while a send temporarily makes it read-only.
         tabindex: '0',
         class:
-          'composer-tiptap box-border block w-full rounded-none break-words whitespace-pre-wrap text-foreground transition-none! outline-none',
+          'composer-tiptap box-border block w-full min-w-0 rounded-none break-words whitespace-pre-wrap text-foreground transition-none! outline-none',
         style: 'text-align: start'
       },
       handleKeyDown: (view: EditorView, event: KeyboardEvent) => {
@@ -2717,10 +2717,10 @@ export default function ComposerSurfaceRuntime({
               ...(isCompact ? compactEditorContentStyle : editorContentStyle)
             }}
             viewportProps={{ style: isCompact ? { overflowY: 'hidden' } : undefined }}
-            contentProps={{ className: 'grid min-h-full' }}>
+            contentProps={{ className: 'grid min-h-full min-w-0 grid-cols-[minmax(0,1fr)]' }}>
             <EditorContent
               editor={editor}
-              className="grid min-w-0"
+              className="grid min-w-0 grid-cols-[minmax(0,1fr)]"
               onFocus={() => {
                 onVoiceTargetInteraction?.()
                 onFocus?.()

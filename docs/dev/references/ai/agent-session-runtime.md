@@ -1616,9 +1616,12 @@ Operation snapshots, latest-operation pointers and per-source publication receip
 records. The importer ID and archive digest identify retries, which reuse the original Agent.
 Agent creation and the pending-creation marker commit atomically; preview, cancellation
 before creation and source validation failure create no Agent. Different archives get
-separate Agents, and a deleted destination is not silently recreated. A synchronous product
-transaction publishes each session, its messages, file references and receipt. Cancellation
-preserves completed sessions. Agent lifecycle pause/drain includes preparation and import.
+separate Agents, and a deleted destination is not silently recreated. When the original
+Agent is available, selecting the same archive again lets the user confirm a new import
+of permanently deleted conversations. Existing sessions, including those in the
+Recycle Bin, are skipped. A synchronous transaction publishes each session, its messages,
+file references and receipt. Cancellation preserves completed sessions. Agent lifecycle
+pause/drain includes preparation and import.
 The original ZIP is read directly without copying, modifying or deleting it. Operations
 retain its path and digest and verify the digest before import. Hashing and parsing share
 one opened file descriptor, retaining the original bytes when the path is replaced. Entry

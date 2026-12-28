@@ -489,7 +489,10 @@ vi.mock('react-i18next', () => ({
         if (key === 'common.delete_failed') return 'Delete failed'
         if (key === 'common.error') return 'Error'
         if (key === 'common.more') return 'More'
+        if (key === 'common.open_in_menu') return 'Open in'
         if (key === 'common.open_in_new_tab') return 'Open in new tab'
+        if (key === 'common.pin') return 'Pin'
+        if (key === 'common.rename') return 'Rename'
         if (key === 'tab.open_in_new_window') return 'Open in New Window'
         if (key === 'common.cancel') return 'Cancel'
         if (key === 'recycle_bin.move.confirm_action') return 'Move to Recycle Bin'
@@ -1186,6 +1189,24 @@ describe('Topics', () => {
     expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-c' }))
   })
 
+  it.each(['{Enter}', '[Space]'])(
+    'opens the active conversation exactly once with %s from the listbox',
+    async (key) => {
+      const user = userEvent.setup()
+      const { setActiveTopic } = renderTopicList()
+      const listbox = screen.getByRole('listbox')
+      const target = getTopicRow('Gamma topic')
+      listbox.focus()
+      for (let step = 0; step < 5 && listbox.getAttribute('aria-activedescendant') !== target.id; step++) {
+        await user.keyboard('{ArrowDown}')
+      }
+      expect(listbox).toHaveAttribute('aria-activedescendant', target.id)
+      expect(setActiveTopic).not.toHaveBeenCalled()
+      await user.keyboard(key)
+      expect(setActiveTopic).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'topic-c' }))
+    }
+  )
+
   it('shows a new conversation placeholder for empty topic names', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     mockUseInfiniteQuery.mockReturnValue({
@@ -1658,9 +1679,12 @@ describe('Topics', () => {
     expect(menuContent).not.toHaveTextContent('Edit Assistant')
 
     const menu = within(menuContent as HTMLElement)
+    const clearMessages = menu.getByRole('button', { name: 'Clear messages' })
     const archive = menu.getByRole('button', { name: 'Archive' })
+    expect(clearMessages).toBeEnabled()
+    expect(clearMessages.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    expect(clearMessages.nextElementSibling).toBe(archive)
     expect(archive).toBeEnabled()
-    expect(archive.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     expect(menu.getByRole('button', { name: /Delete Permanently/ })).toBeEnabled()
   })
 
@@ -1958,11 +1982,12 @@ describe('Topics', () => {
     const menu = row.closest('[data-testid="context-menu"]')
     const getMenuContent = () => within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
     const menuContent = getMenuContent()
-    const openInTab = menuContent.getByRole('button', { name: 'Open in new tab' })
-    const openInWindow = menuContent.getByRole('button', { name: 'Open in New Window' })
-    expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    const openInTrigger = menuContent.getByRole('button', { name: 'Open in' })
+    const openInSubmenu = openInTrigger.parentElement!
+    const openInTab = within(openInSubmenu).getByRole('button', { name: 'Open in new tab' })
+    const openInWindow = within(openInSubmenu).getByRole('button', { name: 'Open in New Window' })
+    expect(openInSubmenu.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     expect(openInTab.nextElementSibling).toBe(openInWindow)
-    expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     const animationFrameCallbacks: FrameRequestCallback[] = []
     const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
       animationFrameCallbacks.push(callback)

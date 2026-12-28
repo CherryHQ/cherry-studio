@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-03-git-github-plugins.md) | 中文
 
+[宿主扩展决策](../architecture/2026-12-28-plugin-host-extensions.md)替换最初的内置 GitHub 注册方式。Git 仍为内置插件，继续负责仓库操作和工作树。
+
 ## Problem
 
 Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Codex 与 ACP 运行时执行编码任务，但缺少集成的版本控制、Git worktree 工作流、按回合变更审阅与 GitHub Pull Request 操作能力。用户必须切到终端和浏览器去按回合/暂存/提交查看 diff、追踪已审文件、排查失败 CI 日志、解决冲突、评审或合并 PR，以及管理面向目标分支的特性 worktree。
@@ -16,7 +18,7 @@ Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Co
 
 ## Decision
 
-[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-platform.md)调整 GitHub 分发方式，持久保存用于自动化的评审关联。Git 保持内置。下文的领域与工作树安全规则继续适用。
+[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)调整 GitHub 分发方式，持久保存用于自动化的评审关联。Git 保持内置。下文的领域与工作树安全规则继续适用。
 
 ### 1. 插件包目录、进程边界与 IPC 传输
 

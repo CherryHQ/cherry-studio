@@ -5,6 +5,7 @@ import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { isReferenceHistoryRow } from '@data/services/agentSessionRunHistory'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
@@ -20,6 +21,7 @@ const DELTA_HISTORY_HEADER =
   'Conversation updates handled by another agent since your last turn (reference only; historical tool calls are already completed):'
 const FULL_HISTORY_HEADER =
   'Previous conversation history (reference only; historical tool calls are already completed):'
+const MODEL_HISTORY_EXCLUDED_PART_TYPES = new Set(['data-error', 'data-agent-session-fork'])
 
 export interface ReadSessionHistoryOptions {
   readonly afterMessageId?: string
@@ -140,14 +142,6 @@ export async function readSessionHistory(
 
   const entries: SerializedHistoryEntry[] = []
   for (const row of prefix) {
-    if (
-      row.status === 'pending' ||
-      row.status === 'streaming' ||
-      (row.role === 'user' && row.status === 'paused') ||
-      (row.deliveryStatus && row.deliveryStatus !== 'consumed')
-    ) {
-      continue
-    }
     if (row.role !== 'user' && row.role !== 'assistant') {
       if (row.role === 'system' && row.provenance) {
         const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
@@ -161,10 +155,10 @@ export async function readSessionHistory(
       }
       continue
     }
+    if (!isReferenceHistoryRow(row)) continue
     const rowFiles: CherryMessagePart[] = []
     const parts = stripContextHandoffPart(row.data.parts ?? [])
-      // UI-only markers and rendered error metadata are not conversation content.
-      .filter((part) => part.type !== 'data-error' && part.type !== 'data-agent-session-fork')
+      .filter((part) => !MODEL_HISTORY_EXCLUDED_PART_TYPES.has(part.type))
       .map((part) => {
         if (part.type === 'file') rowFiles.push(part)
         if (!isToolUIPart(part)) return part

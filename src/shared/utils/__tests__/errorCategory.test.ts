@@ -1384,3 +1384,9 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
     ).toBe('content')
   })
 })
+
+describe('classifyErrorCategory refusal finish reason', () => {
+  it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
+    expect(classifyErrorCategory({ finishReason })).toBe('content')
+  })
+})

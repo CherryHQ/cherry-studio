@@ -10,7 +10,8 @@ import {
   nativeEntries,
   officialFieldsSchema,
   rootSchema,
-  schemaBase
+  schemaBase,
+  workerExtensionSchema
 } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
 
@@ -40,6 +41,10 @@ const sample = {
   name: 'cherry.sample',
   version: '1.0.0',
   extensions: { [namespace]: baseExtension }
+}
+
+export function generateWorkerSchema() {
+  return JSON.stringify({ ...workerExtensionSchema, allOf: [engineRangeSyntax] }, null, 2) + '\n'
 }
 
 export function generateSchemas(community = false): Map<string, string> {
