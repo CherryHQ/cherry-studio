@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-28-remote-task-mutations.md
+2026-12-28-remote-task-mutations.md: 7133624c555aaacb58f272f3d68717f22abe5669
+2026-12-28-remote-task-mutations.zh.md: 57ada0c1cd60b00076ce8064327337a24c27e117

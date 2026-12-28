@@ -196,6 +196,54 @@ filters. This collection is independent of each run's `resultLocation` and the
 task's current reuse target. Old hosts may reject `taskId`; do not silently drop
 the filter and present unrelated sessions.
 
+### Task mutations and execution controls
+
+`connection.hello.agentTaskMutationsVersion: 1` advertises seven task mutation and
+execution-control methods under the existing Agent grant: `agent.tasks.pause`,
+`agent.tasks.resume`, `agent.tasks.run`, `agent.tasks.runs.cancel`,
+`agent.tasks.create`, `agent.tasks.update`, and `agent.tasks.delete`. All request
+schemas are strict (`z.strictObject`) and reject Desktop-private fields such as
+`channelIds` and client-supplied `agentId` on by-`taskId` operations.
+
+- `agent.tasks.pause` and `agent.tasks.resume` accept `{ taskId }` and return
+  `{ task: TaskDetail }`. Both enforce strict scheduling state transitions
+  (`completed` and `missed` tasks fail with `CONFLICT`) and resolve task ownership
+  on Desktop.
+- `agent.tasks.run` is a durable `commandId`-backed command accepting
+  `{ commandId, taskId }`. Desktop atomically enqueues the manual run and records
+  its queued audit row in one transaction, returning the authoritative
+  `{ taskId, runId }` in the command receipt so an immediate `agent.tasks.runs.get`
+  read succeeds without racing.
+- `agent.tasks.runs.cancel` is a durable `commandId`-backed command accepting
+  `{ commandId, taskId, runId }`. Desktop verifies task visibility, run ownership,
+  and active job state before cancelling, returning `{ taskId, runId, disposition }`
+  (`cancelled` or `timed_out`) or `CONFLICT` when the run is no longer active.
+- `agent.tasks.create` is a durable `commandId`-backed command accepting
+  `{ commandId, agentId, name, prompt, trigger, workspace, timeoutMinutes?, reuse? }`
+  and returning `{ taskId }`. Inputs are bounded by `taskNameInputSchema` (trimmed,
+  1–200 UTF-16 units, no control characters or `__` prefix), `taskPromptInputSchema`
+  (non-whitespace, 1–32,768 UTF-16 units), `taskTriggerInputSchema` (`cron`,
+  `interval` with `1 <= ms <= 2_147_483_647`, or `once`), `workspaceSelectionSchema`,
+  `taskTimeoutMinutesInputSchema`, and `taskReuseInputSchema` (`fresh` or `reuse`
+  with optional nullable `sessionId`).
+- `agent.tasks.update` accepts `{ taskId, expectedUpdatedAt?, name?, prompt?, trigger?, workspace?, timeoutMinutes?, reuse? }`
+  with at least one mutable field and returns `{ task: TaskDetail }`. When
+  `expectedUpdatedAt` is supplied, Desktop rejects stale edits with `CONFLICT`.
+  Existing Desktop `channelIds` subscriptions are preserved untouched.
+- `agent.tasks.delete` is a durable `commandId`-backed command accepting
+  `{ commandId, taskId, deleteConversations? }` and returning
+  `{ taskId, deleted: true }`. Active runs are cancelled; setting
+  `deleteConversations: true` removes associated conversations or rejects with
+  `CONFLICT` if a linked conversation is busy.
+
+`timeoutMinutes` accepts `0` (meaning no timeout) or `[1..10080]` minutes (capped at
+7 days); omission on `create` applies the host default and omission on `update`
+preserves the existing value. Command methods encode canonical payload identity
+independent of `commandId`, so retrying a `commandId` with altered parameters
+produces an idempotency conflict. `agentTaskMutationsVersion` is an optional v1
+capability; hosts without it retain read-only task queries and older v1 clients
+remain compatible without changes.
+
 ## Paged message summaries
 
 `connection.hello.agentMessageSummariesVersion: 1` advertises the optional
