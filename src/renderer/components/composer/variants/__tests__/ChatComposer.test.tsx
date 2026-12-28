@@ -1349,18 +1349,36 @@ describe('ChatComposer', () => {
     expect(mocks.getNoteReferenceItems).toHaveBeenCalledWith({ query: 'daily', editor: {} })
   })
 
-  it('replaces the pending hint with a measured value without inventing a percentage', () => {
-    const view = render(
-      <ChatComposer topic={topic} contextUsage={{ contextTokens: 'pending', modelId: model.id }} onSend={vi.fn()} />
+  it('keeps the toolbar space reserved without showing stale usage during a reply handoff', () => {
+    const onSend = vi.fn()
+    const composer = (contextTokens: number | 'pending' | null) => (
+      <ChatComposer
+        topic={topic}
+        contextUsage={contextTokens === null ? null : { contextTokens, modelId: model.id }}
+        onSend={onSend}
+      />
     )
+    const view = render(composer(42))
+    // The reserved slot is the layout contract; Electron checks its rendered width.
+    const usageSlot = () => view.container.querySelector('[data-composer-context-usage]')
+    const slot = usageSlot()
+    expect(slot).toContainElement(screen.getByRole('meter', { name: 'agent.right_pane.info.context_usage 42%' }))
+
     const hint = 'chat.input.context_usage_pending'
-    expect(screen.getByRole('status', { name: hint })).toHaveAttribute('tabindex', '0')
+    view.rerender(composer('pending'))
+    const pending = screen.getByRole('status', { name: hint })
+    expect(pending).toHaveAttribute('tabindex', '0')
+    expect(slot).toContainElement(pending)
     expect(screen.queryByRole('meter')).not.toBeInTheDocument()
-    view.rerender(
-      <ChatComposer topic={topic} contextUsage={{ contextTokens: 42, modelId: model.id }} onSend={vi.fn()} />
-    )
+
+    view.rerender(composer(null))
+    expect(usageSlot()).toBe(slot)
+    expect(slot).toBeEmptyDOMElement()
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument()
+
+    view.rerender(composer(53))
     expect(screen.queryByRole('status', { name: hint })).not.toBeInTheDocument()
-    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '42')
+    expect(slot).toContainElement(screen.getByRole('meter', { name: 'agent.right_pane.info.context_usage 53%' }))
   })
 
   it('keeps the waiting hint hidden when the model has no context window', () => {
