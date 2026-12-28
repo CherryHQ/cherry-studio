@@ -655,6 +655,22 @@ describe('inLoopCompactionFeature', () => {
       expect(result?.messages).toEqual([userMessage(800), ...messages.slice(-2)])
     })
 
+    it('folds again when the next request would exceed the input window', async () => {
+      foldInto(800)
+      const { events, prepareStep } = withEvents(CONTEXT_WINDOW)
+      const usage = (messageTokens: number) =>
+        stepsWithUsage({ inputTokens: 82_000 + messageTokens, outputTokens: 0, totalTokens: 82_000 + messageTokens })
+      const messages = [userMessage(1_200), assistantMessage(100), toolMessage(50)]
+      await prepareStep({ messages, steps: usage(1_350) } as any)
+      expect(events.map((event) => event.status)).toEqual(['compacting', 'done'])
+
+      // The folded prefix frees less than twice the last summary, but ~103k does not fit the 100k window.
+      messages.push(assistantMessage(100), toolMessage(20_000))
+      const result = await prepareStep({ messages, steps: usage(950) } as any)
+      expect(compactModelMessages).toHaveBeenCalledTimes(2)
+      expect(result?.messages).toEqual([userMessage(800), ...messages.slice(-2)])
+    })
+
     it('reports tokens before and after a fold on the same basis', async () => {
       foldInto(100)
       const { events, prepareStep } = withEvents(CONTEXT_WINDOW)

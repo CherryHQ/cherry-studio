@@ -321,8 +321,8 @@ export const inLoopCompactionFeature: RequestFeature = {
         const overheadTokens = Math.max(0, estimate - candidateTokens)
         const keepBudget = Math.floor(Math.max(0, trigger - overheadTokens) * CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER)
         const { keepRecentTurns, keptTokens } = planRecentTurns(candidate, keepBudget, dialect)
-        // With a large overhead every step can stay over the trigger. Do not pay for a summary each time.
-        if (lastSummaryTokens > 0 && candidateTokens - keptTokens < 2 * lastSummaryTokens) {
+        // With a large overhead every step can stay over the trigger. Skip a small fold only while the request fits.
+        if (lastSummaryTokens > 0 && estimate <= inputRoom && candidateTokens - keptTokens < 2 * lastSummaryTokens) {
           return foldCache ? { messages: candidate } : undefined
         }
         // Same budgeting as the turn-start path: the summarize call is itself a
