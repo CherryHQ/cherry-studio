@@ -342,7 +342,9 @@ export function GitRefPickerTrigger({
         size="sm"
         disabled={meta.disabled}
         data-testid={testId}
-        className={className}>
+        // Button ships shrink-0 and Selector.Root is display:contents, so this button is what a host flex row
+        // squeezes; without min-w-0 a long ref overflows onto neighbouring controls (#30024).
+        className={`min-w-0 shrink ${className}`}>
         <GitBranch className="size-3.5 shrink-0" />
         <span className="truncate">{text}</span>
         <ChevronDown className="size-3 shrink-0" />
