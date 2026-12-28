@@ -107,7 +107,7 @@ describe('RedactionSettings', () => {
     ).toBeChecked()
   })
 
-  it('validates regex syntax and keeps the rule draft until a save succeeds', async () => {
+  it('validates regex syntax and preserves pattern whitespace across a failed save and retry', async () => {
     const user = userEvent.setup()
     render(page())
     const name = screen.getByPlaceholderText(en['settings.redaction.custom_rules.name_placeholder'])
@@ -120,18 +120,18 @@ describe('RedactionSettings', () => {
     expect(add).toBeDisabled()
 
     await user.clear(pattern)
-    await user.type(pattern, 'PROJ-\\d+')
+    await user.type(pattern, ' PROJ-\\d+ ')
     mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
     await user.click(add)
     await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(en['common.save_failed']))
     expect(name).toHaveValue('InternalID')
-    expect(pattern).toHaveValue('PROJ-\\d+')
+    expect(pattern).toHaveValue(' PROJ-\\d+ ')
     expect(mockToastSuccess).not.toHaveBeenCalled()
 
     await user.click(add)
     expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
       action: 'addRule',
-      rule: expect.objectContaining({ name: 'InternalID', pattern: 'PROJ-\\d+', isRegex: true })
+      rule: expect.objectContaining({ name: 'InternalID', pattern: ' PROJ-\\d+ ', isRegex: true })
     })
     await waitFor(() => expect(pattern).toHaveValue(''))
   })

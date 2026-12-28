@@ -11,6 +11,7 @@ import {
   type RedactionPreferences,
   type RedactionRetentionDays,
   type RedactionSettings,
+  RedactionWhitelistItemSchema,
   validateCustomRulePattern
 } from '@shared/data/types/redaction'
 import type { InputFor } from '@shared/ipc/types'
@@ -186,9 +187,11 @@ export class RedactionService {
   }
 
   async whitelistByHash(valueHash: string, note?: string): Promise<boolean> {
-    const value = redactionAuditService.revealOriginalByHash(valueHash)?.trim()
-    if (!value) return false
-    await this.updateSettings({ action: 'addWhitelistItem', value, note })
+    const value = RedactionWhitelistItemSchema.shape.value.safeParse(
+      redactionAuditService.revealOriginalByHash(valueHash)?.trim()
+    )
+    if (!value.success) return false
+    await this.updateSettings({ action: 'addWhitelistItem', value: value.data, note })
     return true
   }
 

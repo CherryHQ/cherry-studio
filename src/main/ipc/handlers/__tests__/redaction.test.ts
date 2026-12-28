@@ -56,6 +56,18 @@ describe('redaction commands', () => {
     })
   })
 
+  it('rejects oversized audit values without saving a truncated whitelist entry', async () => {
+    const value = 'x'.repeat(256)
+    const add = () => router.dispatch('redaction.whitelist_by_hash', { valueHash: 'hash' }, { senderId: 'audit' })
+    audit.revealOriginalByHash.mockReturnValueOnce(value + 'y')
+    await expect(add()).resolves.toEqual({ added: false })
+    expect(MockMainPreferenceServiceExport.preferenceService.set).not.toHaveBeenCalled()
+
+    audit.revealOriginalByHash.mockReturnValueOnce(value)
+    await expect(add()).resolves.toEqual({ added: true })
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(key)).toMatchObject({ whitelist: [{ value }] })
+  })
+
   it('edits individual layers and list entries without losing other windows or audit additions', async () => {
     const rule = { name: 'Project', pattern: 'private', enabled: true, category: 'custom', isRegex: false } as const
     MockMainPreferenceServiceUtils.setPreferenceValue(key, {

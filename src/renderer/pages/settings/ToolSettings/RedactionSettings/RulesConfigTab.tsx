@@ -67,7 +67,7 @@ export function RulesConfigTab({ controller }: { controller: RedactionController
     if (!canAddRule) return
     const saved = await controller.addCustomRule({
       name: ruleName.trim(),
-      pattern: rulePattern.trim(),
+      pattern: rulePattern,
       isRegex: ruleIsRegex,
       category: ruleCategory,
       enabled: true
