@@ -768,6 +768,17 @@ describe('privacyRedactionFeature', () => {
     )
   })
 
+  it('masks a short PIN classified as a secret while ignoring unrelated short numbers', async () => {
+    detectEntities.mockResolvedValueOnce([
+      [
+        { start: 4, end: 8, value: '4928', label: 'common_secret', score: 0.98 },
+        { start: 14, end: 18, value: '2026', label: 'private_date', score: 0.98 }
+      ]
+    ])
+    const result = await redactionService.redactTextsSafe(['PIN 4928 year 2026'], 'pin', strictSettings)
+    expect(result.results[0].redactedText).toBe('PIN [CS_TOKEN_1] year 2026')
+  })
+
   it('integrates L3 local NER hits and prefers L1/L2 on overlaps', async () => {
     const text = 'Contact 张三 at alice@example.com'
     const start = text.indexOf('张三')

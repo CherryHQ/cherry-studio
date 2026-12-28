@@ -179,7 +179,7 @@ export function restoreUnknownValue<T>(input: T, mapper: PlaceholderLookup): Res
  * Escapes quotes/newlines safely when falling back to raw string substitution.
  */
 export function restoreJsonArguments(rawArgs: string, mapper: PlaceholderLookup): RestoreValueResult<string> {
-  if (!rawArgs || !rawArgs.includes(REDACTION_PLACEHOLDER_PREFIX)) {
+  if (!rawArgs || (!rawArgs.includes(REDACTION_PLACEHOLDER_PREFIX) && !rawArgs.includes('\\u'))) {
     return { value: rawArgs, restoredCount: 0, unrestoredCount: 0, restoredByPlaceholder: {} }
   }
 
