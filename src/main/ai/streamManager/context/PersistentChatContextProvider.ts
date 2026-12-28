@@ -494,7 +494,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         retainedContext,
         clearContextMarkerId,
         compactionAnchors,
-        taskTokenBudgetExhausted
+        taskTokenBudgetExhausted,
+        turnStartFoldTokens
       } = await this.resolveCompactedHistory(
         userMessage.id,
         req.topicId,
@@ -508,7 +509,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         assistantPlaceholders[0]?.placeholder.id
       )
       const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? [])
-      const models_ = assistantPlaceholders.map(({ model, placeholder, rootSpan }) => ({
+      const models_ = assistantPlaceholders.map(({ model, placeholder, rootSpan }, index) => ({
         modelId: model.id,
         compactionAnchors: compactionAnchors?.slice(),
         request: this.buildStreamRequest(
@@ -523,7 +524,12 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           turnOptions.fastMode === true,
           retainedContext,
           clearContextMarkerId,
-          taskTokenBudgetExhausted
+          taskTokenBudgetExhausted,
+          // The fold's usage rows sit on the first placeholder, so siblings
+          // seed from the shared charge explicitly — otherwise a fold that
+          // alone reached the cap would refuse only the first model while
+          // every sibling (already launched in parallel) bills a main call.
+          index > 0 && turnStartFoldTokens > 0 ? turnStartFoldTokens : undefined
         ),
         rootSpan
       }))
@@ -1010,8 +1016,17 @@ export class PersistentChatContextProvider implements ChatContextProvider {
      * `pending` — no execution ever attaches to settle it.
      */
     taskTokenBudgetExhausted: boolean
+    /**
+     * Tokens this turn-start fold billed (its usage rows land on the first
+     * placeholder only). Multi-model siblings seed their budget from this
+     * shared charge via `taskTokenBudgetPriorUsedTokens` on their request,
+     * so a fold that reached the cap refuses every sibling pre-flight — the
+     * manager launches all executions before any async failure lands.
+     */
+    turnStartFoldTokens: number
   }> {
     let compactionAnchors: CompactionAnchor[] | undefined
+    let turnStartFoldTokens = 0
     const compactionSink: CompactionSink = (id, data) => {
       if (data.status === 'done' || data.status === 'failed') compactionAnchors = [{ id, data }]
       notify?.(id, data)
@@ -1065,7 +1080,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       retainedContext,
       clearContextMarkerId,
       compactionAnchors,
-      taskTokenBudgetExhausted: false
+      taskTokenBudgetExhausted: false,
+      turnStartFoldTokens
     })
     // NOT gated on `contextSettings.enabled`: that switch owns the overflow
     // policy, while this decides how much history is sent at all.
@@ -1077,7 +1093,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         clearContextMarkerId,
         messages: windowed.map((r) => this.toServed(r)),
         retainedContext: retainedForWindow(windowed),
-        taskTokenBudgetExhausted: false
+        taskTokenBudgetExhausted: false,
+        turnStartFoldTokens: 0
       }
     }
     if (!on) return serve(effective)
@@ -1173,6 +1190,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           sourceAssistantId: assistantId,
           onTotalTokens: (totalTokens) => {
             foldUsedTokens += totalTokens
+            turnStartFoldTokens += totalTokens
           },
           onBeforeGenerate: assertFoldWithinBudget
         }),
@@ -1265,7 +1283,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     fastMode: boolean,
     retainedContext?: RetainedContext,
     clearContextMarkerId?: string,
-    taskTokenBudgetExhausted?: boolean
+    taskTokenBudgetExhausted?: boolean,
+    taskTokenBudgetPriorUsedTokens?: number
   ): AiStreamRequest {
     return {
       conversation: {
@@ -1283,7 +1302,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       serviceTier,
       fastMode,
       ...(retainedContext ? { retainedContext } : {}),
-      ...(taskTokenBudgetExhausted ? { taskTokenBudgetExhausted: true } : {})
+      ...(taskTokenBudgetExhausted ? { taskTokenBudgetExhausted: true } : {}),
+      ...(taskTokenBudgetPriorUsedTokens ? { taskTokenBudgetPriorUsedTokens } : {})
     }
   }
 }

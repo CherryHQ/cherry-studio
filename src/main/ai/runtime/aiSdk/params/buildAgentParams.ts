@@ -6,7 +6,6 @@ import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
 import { assistantDataService } from '@data/services/AssistantService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
-import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
@@ -177,6 +176,16 @@ export interface BuildAgentParamsInput {
      * opening a billed main call.
      */
     taskTokenBudgetExhausted?: boolean
+    /**
+     * Shared turn-start fold charge carried for a multi-model sibling: the
+     * fold is persisted against the first placeholder only, so this
+     * sibling's projection seed is zero. Params building seeds from the
+     * larger of the persisted projection and this value, so a fold that
+     * alone reached the cap refuses this sibling pre-flight too — the
+     * manager launches every sibling before any one's async pre-flight
+     * failure could stop the others.
+     */
+    taskTokenBudgetPriorUsedTokens?: number
     messages?: UIMessage[]
     /** Raw-path surviving context from the chat provider (see AiStreamRequest.retainedContext). */
     retainedContext?: RetainedContext
@@ -1263,10 +1272,22 @@ function buildAgentOptions(
   // `resetAssistantForRetry` stamps the failed attempt's total as the
   // baseline, so seeding stays scoped to the current attempt; an approval
   // continuation carries its earlier streams the same way.
-  const priorUsedTokens =
+  const persistedPriorUsedTokens =
     tokenBudget !== undefined && request.contextOwner !== 'caller'
       ? resolveTaskBudgetPriorUsedTokens(request.messageId)
       : 0
+  // Multi-model sibling seed: the shared turn-start fold was charged to the
+  // first placeholder only, so this sibling's persisted projection is zero
+  // even when the fold alone exhausted the cap. Seed from the larger of the
+  // two so the sibling refuses pre-flight (and otherwise starts from the
+  // shared charge) instead of opening a billed call past the cap.
+  const sharedPriorUsedTokens =
+    typeof request.taskTokenBudgetPriorUsedTokens === 'number' &&
+    Number.isFinite(request.taskTokenBudgetPriorUsedTokens) &&
+    request.taskTokenBudgetPriorUsedTokens > 0
+      ? Math.floor(request.taskTokenBudgetPriorUsedTokens)
+      : 0
+  const priorUsedTokens = Math.max(persistedPriorUsedTokens, sharedPriorUsedTokens)
   // Refuse before the stream starts whenever the seed already exhausts the
   // cap — an approval replay, a fresh submit whose turn-start compaction
   // alone reached the cap, or a retry whose pre-stream compaction did.
@@ -1674,9 +1695,10 @@ export function resolveToolCallLimit(assistant: Assistant | undefined): number {
  *
  * Scope: Assistant chat turns only. Caller-owned requests (Pi Agent, API
  * gateway) and assistant-less calls never force confirm — they run under the
- * caller's own permission rules. Temporary topics cannot resume an approval
- * (`continue-conversation` is unsupported there), so the gates are mounted
- * only where the turn can actually resume.
+ * caller's own permission rules. Temporary topics (Quick Assistant) force
+ * confirm like any assistant turn: their approval resume runs through the
+ * temporary provider's `continue-conversation` support against the
+ * in-memory store, so a paused reply can actually resume there.
  *
  * `toolSignals` is undefined when the model cannot consume function tools
  * (or tools are disabled) — the policy still evaluates then, with empty
@@ -1694,7 +1716,6 @@ export function resolveTaskConfirmRequired(
 ): { required: boolean; masterSwitchForced: boolean } {
   const notRequired = { required: false, masterSwitchForced: false }
   if (request.contextOwner === 'caller' || !assistant) return notRequired
-  if (isTemporaryConversation(request.conversation.topicId)) return notRequired
   try {
     const preferenceService = application.get('PreferenceService')
     const confirmEnabled = preferenceService.get('chat.task.confirm_enabled') as unknown
@@ -1724,20 +1745,6 @@ export function resolveTaskConfirmRequired(
   } catch (error) {
     logger.warn('Failed to resolve task-confirm policy; allowing auto tools', { error })
     return notRequired
-  }
-}
-
-/**
- * Temporary topics (Quick Assistant, temporary chat) have no persistent
- * anchor and reject `continue-conversation`, so an approval pause there could
- * never resume. Fail-open: an unreadable registry means "not temporary".
- */
-function isTemporaryConversation(topicId: string | undefined): boolean {
-  if (!topicId) return false
-  try {
-    return temporaryChatService.hasTopic(topicId)
-  } catch {
-    return false
   }
 }
 

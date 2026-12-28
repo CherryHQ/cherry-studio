@@ -125,8 +125,8 @@ vi.mock('@main/data/services/McpServerService', () => ({
   mcpServerService: { list: listMcpServers }
 }))
 
-// Temporary topics cannot resume approvals; default to no temp topics so only
-// the dedicated test opts in.
+// Registry of temporary topic ids; default to none so only the dedicated
+// test opts in (the policy itself no longer exempts temporary topics).
 vi.mock('@data/services/TemporaryChatService', () => ({
   temporaryChatService: { hasTopic: (topicId: string) => tempTopics.has(topicId) }
 }))
@@ -3531,6 +3531,36 @@ describe('buildAgentParams web-tool routing', () => {
     ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
   })
 
+  it('refuses a multi-model sibling pre-flight when the shared fold charge alone reached the cap', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The shared turn-start fold billed 60k against the FIRST placeholder
+    // (50k cap) and succeeded, so no exhausted flag is set; this sibling's
+    // own projection is empty. The carried shared charge must seed it so
+    // the sibling refuses too — the manager launches every sibling before
+    // the first model's async pre-flight failure could stop it.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 0, inputTokens: 0, outputTokens: 0 })
+    getMessageTaskTokenBudgetBaselineMock.mockReturnValue(0)
+
+    await expect(
+      buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          messageId: 'reply-2',
+          trigger: 'submit-message',
+          taskTokenBudgetPriorUsedTokens: 60_000,
+          messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+        },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
   it('mirrors completed-step usage into the shared live state at prepareStep without compression', async () => {
     const preferences = taskBudgetPreferences()
     preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
@@ -3748,7 +3778,7 @@ describe('buildAgentParams web-tool routing', () => {
     expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(true)
   })
 
-  it('skips forced task confirm on temporary topics that cannot resume approvals', async () => {
+  it('forces task confirm on temporary topics, which resume approvals in-memory', async () => {
     tempTopics.add('temp-topic-1')
     const preferences = new Map<string, unknown>([
       ['app.developer_mode.enabled', false],
@@ -3774,10 +3804,12 @@ describe('buildAgentParams web-tool routing', () => {
       assistant
     })
 
-    // Quick Assistant / temporary chat rejects `continue-conversation`, so the
-    // confirm gates stay off and the turn cannot stall on an approval card.
-    expect(result.tools?.web_search).toBe(clientSearchEntry.tool)
-    expect(result.tools?.web_fetch).toBe(clientFetchEntry.tool)
+    // Temporary topics force confirm like any assistant turn: the paused
+    // reply resumes through the temporary provider's continue-conversation
+    // support, so the web tools wait for approval instead of auto-running.
+    expect(result.tools?.web_search).not.toBe(clientSearchEntry.tool)
+    expect(result.tools?.web_search).toMatchObject({ needsApproval: true })
+    expect(result.tools?.web_fetch).toMatchObject({ needsApproval: true })
   })
 
   it('forces approval on media tools when task confirm requires it', async () => {

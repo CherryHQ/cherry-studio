@@ -328,6 +328,62 @@ describe('TemporaryChatService', () => {
       })
     })
 
+    it('applies approval decisions in place and replaces the paused reply on continuation', async () => {
+      const topic = service.createTopic({ name: 'approval' })
+      service.appendMessage(topic.id, { role: 'user', data: mainText('search') })
+      const pausedPart = {
+        type: 'tool-web_search',
+        toolCallId: 'call-1',
+        state: 'approval-requested',
+        input: {},
+        approval: { id: 'approval-1' }
+      }
+      service.appendAssistantMessage(
+        topic.id,
+        { role: 'assistant', data: { parts: [pausedPart] } as unknown as MessageData },
+        undefined,
+        'paused-reply'
+      )
+
+      const applied = service.applyToolApprovalDecisions(topic.id, 'paused-reply', [
+        { approvalId: 'approval-1', approved: true }
+      ])
+      expect(applied?.appliedApprovalIds).toEqual(['approval-1'])
+      expect(applied?.alreadySettledApprovalIds).toEqual([])
+      expect(service.getMessage(topic.id, 'paused-reply')?.data.parts).toMatchObject([
+        { state: 'approval-responded', approval: { id: 'approval-1', approved: true } }
+      ])
+
+      // A duplicate click reports the settled id so no second continuation fires.
+      const duplicate = service.applyToolApprovalDecisions(topic.id, 'paused-reply', [
+        { approvalId: 'approval-1', approved: true }
+      ])
+      expect(duplicate?.appliedApprovalIds).toEqual([])
+      expect(duplicate?.alreadySettledApprovalIds).toEqual(['approval-1'])
+      expect(service.applyToolApprovalDecisions(topic.id, 'missing', [{ approvalId: 'x', approved: true }])).toBeNull()
+
+      // The continuation's terminal write replaces the paused row in place
+      // (same id, no duplicate assistant message in history).
+      service.appendAssistantMessage(
+        topic.id,
+        {
+          role: 'assistant',
+          data: {
+            parts: [
+              { ...pausedPart, state: 'approval-responded', approval: { id: 'approval-1', approved: true } },
+              { type: 'text', text: 'done' }
+            ]
+          } as unknown as MessageData
+        },
+        undefined,
+        'paused-reply'
+      )
+      const messages = service.listMessages(topic.id)
+      expect(messages).toHaveLength(2)
+      expect(messages[1].id).toBe('paused-reply')
+      expect(messages[1].data.parts).toMatchObject([{ state: 'approval-responded' }, { type: 'text', text: 'done' }])
+    })
+
     it('keeps the provider-reported cost when the temporary chat is kept', async () => {
       await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' })
       await dbh.db.insert(userModelTable).values({

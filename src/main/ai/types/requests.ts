@@ -167,6 +167,15 @@ export interface AiStreamRequest extends AiChatRequest {
    * of seeding only from the first placeholder's persisted projection.
    */
   taskTokenBudgetExhausted?: boolean
+  /**
+   * Main-internal: shared turn-start fold charge for a multi-model sibling.
+   * The fold's usage rows are persisted once against the first placeholder,
+   * so a sibling's own projection seed is zero; this carries the shared
+   * charge so params building seeds every sibling from it (refusing
+   * pre-flight when the fold alone reached the cap) instead of only the
+   * first model. Set only on placeholders after the first.
+   */
+  taskTokenBudgetPriorUsedTokens?: number
   runtime?: { kind: 'agent-session'; sessionId: string; turnId: string }
   /**
    * Attribution for callers with no assistant to derive it from. Neutral on purpose:

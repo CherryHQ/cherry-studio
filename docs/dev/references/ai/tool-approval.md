@@ -5,7 +5,7 @@ sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/agentSession/RootMessageProjection.ts
   - src/main/ipc/handlers/ai.ts
-  - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
+  - src/renderer/components/chat/messages/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
   - src/renderer/pages/extensions/mcp/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
@@ -152,7 +152,7 @@ base name with a root label or a generic root label if it cannot resolve the nam
    the pause atomically.
 
 3. **User decides** — the approval card renders from the part. On click,
-   `useToolApprovalBridge` (`src/renderer/pages/home/hooks/useToolApprovalBridge.ts`)
+   `useToolApprovalBridge` (`src/renderer/components/chat/messages/hooks/useToolApprovalBridge.ts`)
    calls `ipcApi.request('ai.tool.respond_approval', ...)` with `approvalId`,
    `approved`, optional `reason` / `updatedInput`, `topicId`, `anchorId`.
 
@@ -728,6 +728,6 @@ path containment and permission-prompt relay where the protocol exposes them.
 
 - IpcApi route: `src/main/ipc/handlers/ai.ts` (`ai.tool.respond_approval`)
 - Main decision owner: `src/main/ai/AiService.ts` (`respondToolApproval`)
-- Renderer bridge: `src/renderer/pages/home/hooks/useToolApprovalBridge.ts`
+- Renderer bridge: `src/renderer/components/chat/messages/hooks/useToolApprovalBridge.ts`
 - Persistent decisions: `src/renderer/pages/extensions/mcp/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
 - Status broadcast: [Stream Manager](./stream-manager.md)

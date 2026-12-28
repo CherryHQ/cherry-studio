@@ -10,6 +10,8 @@ const hasTopicMock = vi.fn()
 const appendMessageMock = vi.fn()
 const listMessagesMock = vi.fn()
 const retainAvatarMock = vi.fn()
+const getMessageMock = vi.fn()
+const applyToolApprovalDecisionsMock = vi.fn()
 
 vi.mock('@main/data/services/TemporaryChatService', () => ({
   temporaryChatService: {
@@ -17,7 +19,9 @@ vi.mock('@main/data/services/TemporaryChatService', () => ({
     getTopic: getTopicMock,
     hasTopic: hasTopicMock,
     appendMessage: appendMessageMock,
-    listMessages: listMessagesMock
+    listMessages: listMessagesMock,
+    getMessage: getMessageMock,
+    applyToolApprovalDecisions: applyToolApprovalDecisionsMock
   }
 }))
 
@@ -66,6 +70,8 @@ describe('TemporaryChatContextProvider', () => {
     appendMessageMock.mockReset()
     listMessagesMock.mockReset()
     retainAvatarMock.mockReset()
+    getMessageMock.mockReset()
+    applyToolApprovalDecisionsMock.mockReset()
     getAssistantByIdMock.mockReset()
     getByKeyMock.mockReset()
     MockMainPreferenceServiceUtils.resetMocks()
@@ -108,6 +114,82 @@ describe('TemporaryChatContextProvider', () => {
     await expect(
       provider.prepareDispatch(makeSubscriber(), openReq({ trigger: 'regenerate-message' }), { hasLiveStream: false })
     ).rejects.toThrow(/regenerate-message is not supported/i)
+  })
+
+  it('resumes a paused reply via continue-conversation against the in-memory store', async () => {
+    const requestedPart = {
+      type: 'tool-web_search',
+      toolCallId: 'call-1',
+      state: 'approval-requested',
+      input: {},
+      approval: { id: 'approval-1' }
+    }
+    const respondedPart = {
+      ...requestedPart,
+      state: 'approval-responded',
+      approval: { id: 'approval-1', approved: true }
+    }
+    const runtimeTiming = { startedAt: 1 }
+    getMessageMock.mockReturnValue({
+      id: 'reply-1',
+      role: 'assistant',
+      modelId: 'openai::gpt-4o',
+      messageSnapshot: null,
+      stats: { runtimeTiming },
+      data: { parts: [requestedPart] }
+    })
+    applyToolApprovalDecisionsMock.mockReturnValue({
+      parts: [respondedPart],
+      appliedApprovalIds: ['approval-1'],
+      alreadySettledApprovalIds: []
+    })
+    listMessagesMock.mockReturnValue([
+      { id: 'msg-u', role: 'user', data: { parts: [{ type: 'text', text: 'hi' }] } },
+      { id: 'reply-1', role: 'assistant', data: { parts: [requestedPart] } }
+    ])
+
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        topicId: '1',
+        trigger: 'continue-conversation',
+        parentAnchorId: 'reply-1',
+        approvalDecisions: [{ approvalId: 'approval-1', approved: true }]
+      } as never,
+      { hasLiveStream: false }
+    )
+
+    // No new user row is appended; the paused reply itself continues.
+    expect(appendMessageMock).not.toHaveBeenCalled()
+    expect(applyToolApprovalDecisionsMock).toHaveBeenCalledWith('1', 'reply-1', [
+      { approvalId: 'approval-1', approved: true }
+    ])
+    const request = prepared.models[0].request
+    // Internal requests normalize to submit-message (as the persistent
+    // provider's builder does); the trailing answered anchor marks the resume.
+    expect(request.trigger).toBe('submit-message')
+    expect(request.messageId).toBe('reply-1')
+    expect(request.messages?.at(-1)).toMatchObject({
+      id: 'reply-1',
+      role: 'assistant',
+      parts: [respondedPart]
+    })
+    expect(prepared.models[0].runtimeTimingSeed).toBe(runtimeTiming)
+  })
+
+  it('rejects continue-conversation while a turn is in flight', async () => {
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          topicId: '1',
+          trigger: 'continue-conversation',
+          parentAnchorId: 'reply-1',
+          approvalDecisions: [{ approvalId: 'approval-1', approved: true }]
+        } as never,
+        { hasLiveStream: true }
+      )
+    ).rejects.toThrow(/in flight/i)
   })
 
   it('rejects a submit while a turn is in flight — temp chats have no steer queue', async () => {

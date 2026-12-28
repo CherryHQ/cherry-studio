@@ -21,7 +21,7 @@ import { PersistenceListener } from '../listeners/PersistenceListener'
 import { TemporaryChatBackend } from '../persistence/backends/TemporaryChatBackend'
 import type { CherryUIMessage, StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
-import type { MainDispatchRequest } from './dispatch'
+import type { MainContinueConversationRequest, MainDispatchRequest } from './dispatch'
 import { resolveAssistantModelId, resolveModels } from './modelResolution'
 
 const logger = loggerService.withContext('TemporaryChatContextProvider')
@@ -46,7 +46,12 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       throw new Error('regenerate-message is not supported for temporary chats (immutable append-only)')
     }
     if (req.trigger === 'continue-conversation') {
-      throw new Error('continue-conversation is not supported for temporary chats (immutable append-only)')
+      // Tool-approval resume: the paused assistant reply lives in the
+      // in-memory store (the DB path cannot see it), so the continuation is
+      // prepared from that store and terminalizes by replacing the paused
+      // row in place. This is what lets task-confirm approval cards work in
+      // temporary chats instead of exempting them from confirmation.
+      return this.prepareContinueDispatch(subscriber, req, ctx)
     }
     if (req.trigger === 'steer-continuation') {
       // Never reached: steers are only enqueued for persistent topics (provider-gated in dispatch).
@@ -147,6 +152,99 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
     return {
       topicId: req.topicId,
       models: [{ modelId: model.id, request: streamRequest }],
+      listeners
+    }
+  }
+
+  /**
+   * Resume a reply paused on tool approval. Mirrors the persistent
+   * provider's continue path against the in-memory store: decisions are
+   * applied to the anchor's parts, the anchor (with its answered parts)
+   * trails the served history so the SDK accumulator seeds from it, and
+   * the terminal write replaces the paused row under the same id. A live
+   * stream here would make `send()` inject and silently discard the
+   * prepared continuation, so it is refused like a busy submit.
+   */
+  private prepareContinueDispatch(
+    subscriber: StreamListener,
+    req: MainContinueConversationRequest,
+    ctx: DispatchContext
+  ): PreparedDispatch {
+    if (ctx.hasLiveStream) {
+      throw new Error('Cannot continue a temporary chat while a turn is in flight')
+    }
+    const topic = temporaryChatService.getTopic(req.topicId)
+    if (!topic) throw new Error(`Temporary topic not found: ${req.topicId}`)
+    const anchor = temporaryChatService.getMessage(req.topicId, req.parentAnchorId)
+    if (!anchor || anchor.role !== 'assistant') {
+      throw new Error(`'continue-conversation' anchor must be an assistant message in the temporary topic`)
+    }
+    const applied = temporaryChatService.applyToolApprovalDecisions(req.topicId, anchor.id, req.approvalDecisions)
+    if (!applied) {
+      throw new Error(`'continue-conversation' anchor could not apply approval decisions`)
+    }
+
+    const { assistantId, defaultModelId } = resolveAssistantModelId(topic.assistantId)
+    const continueModelId = (anchor.modelId ?? defaultModelId) as UniqueModelId
+    const [model] = resolveModels([continueModelId], defaultModelId)
+    const assistant = assistantId ? assistantDataService.getById(assistantId) : undefined
+    const messageSnapshot = anchor.messageSnapshot ?? undefined
+
+    const contextSettings = resolveContextSettings({
+      globals: resolveGlobalContextSettings(),
+      assistant: assistant?.settings?.contextSettings
+    })
+    const history: CherryUIMessage[] = temporaryChatService
+      .listMessages(req.topicId, contextSettings.maxMessages)
+      .map((m) => ({
+        id: m.id,
+        role: toContentRole(m.role),
+        parts: m.id === anchor.id ? applied.parts : (m.data.parts ?? [])
+      }))
+    const anchorIndex = history.findIndex((m) => m.id === anchor.id)
+    const precedingUser = [...history.slice(0, anchorIndex < 0 ? undefined : anchorIndex)]
+      .reverse()
+      .find((m) => m.role === 'user')
+
+    const listeners: StreamListener[] = [
+      subscriber,
+      new PersistenceListener({
+        topicId: req.topicId,
+        modelId: model.id,
+        backend: new TemporaryChatBackend({
+          topicId: req.topicId,
+          messageId: anchor.id,
+          modelId: model.id,
+          messageSnapshot
+        }),
+        onPersistFailed: (error) =>
+          void subscriber.onError({ error, status: 'error', modelId: model.id, isTopicDone: true })
+      })
+    ]
+
+    const streamRequest: AiStreamRequest = {
+      conversation: { id: req.topicId, topicId: req.topicId },
+      // Mirrors the persistent provider's builder, which normalizes every
+      // internal request to `submit-message`; continuation is still detected
+      // downstream from the trailing approval-responded anchor.
+      trigger: 'submit-message',
+      assistantId,
+      uniqueModelId: model.id,
+      messageId: anchor.id,
+      messages: history,
+      knowledgeBaseIds: getKnowledgeBaseIdsFromParts(precedingUser?.parts ?? [])
+    }
+
+    temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)
+    return {
+      topicId: req.topicId,
+      models: [
+        {
+          modelId: model.id,
+          request: streamRequest,
+          runtimeTimingSeed: anchor.stats?.runtimeTiming
+        }
+      ],
       listeners
     }
   }

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useToolApprovalBridge } from '@renderer/components/chat/messages/hooks/useToolApprovalBridge'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useDefaultModel } from '@renderer/hooks/useModel'
@@ -126,6 +127,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     ready: isTopicReady,
     reset: resetTemporaryTopic
   } = useTemporaryTopic({ enabled: true, assistantId: chosenAssistant?.id })
+
+  // Task-confirm approval cards must be answerable here too: main resumes a
+  // temporary reply paused on approval through its in-memory store.
+  const respondToolApproval = useToolApprovalBridge(temporaryTopicId ?? '')
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()
@@ -594,6 +599,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
               messages={messageItems}
               partsByMessageId={partsByMessageId}
               sendMessage={submitText}
+              respondToolApproval={respondToolApproval}
             />
           </Suspense>
           {flowError && (

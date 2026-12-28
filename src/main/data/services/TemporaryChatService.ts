@@ -8,10 +8,13 @@
  *
  * Simplifications relative to the persistent topic / message API:
  * - Linear messages (no branching / siblings / activeNodeId).
- * - Messages are immutable once appended (no PATCH / delete-message).
+ * - Messages are append-only (no PATCH / delete-message), except an
+ *   approval continuation, which replaces its paused assistant row in
+ *   place under the same id.
  * - In-memory lifecycle only (no DB, no FTS5, no pagination).
  */
 
+import { isToolUIPart } from 'ai'
 import { eq, isNull } from 'drizzle-orm'
 import { v4 as uuidv4, v7 as uuidv7 } from 'uuid'
 
@@ -19,11 +22,18 @@ import { application } from '@application'
 import { topicTable } from '@data/db/schemas/topic'
 import { loggerService } from '@logger'
 import type { Disposable } from '@main/core/lifecycle'
+import { applyApprovalDecisions, type ApprovalDecision } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CreateMessageDto } from '@shared/data/api/schemas/messages'
 import type { CreateTopicDto } from '@shared/data/api/schemas/topics'
 import type { FileEntryId } from '@shared/data/types/file'
-import type { Message, MessageRole, MessageRuntimeStatsInput, MessageStatus } from '@shared/data/types/message'
+import type {
+  CherryMessagePart,
+  Message,
+  MessageRole,
+  MessageRuntimeStatsInput,
+  MessageStatus
+} from '@shared/data/types/message'
 import type { Topic } from '@shared/data/types/topic'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
@@ -176,6 +186,23 @@ export class TemporaryChatService {
     if (!list) {
       throw DataApiErrorFactory.notFound('TemporaryTopic', topicId)
     }
+    // Approval continuation: the resumed stream terminalizes under the same
+    // message id as the paused reply. Replace that row in place instead of
+    // appending a duplicate — history served to the model (and a later
+    // persist) must carry one assistant message, not the paused + final pair.
+    if (messageId) {
+      const existing = list.find((m) => m.id === messageId)
+      if (existing) {
+        existing.data = dto.data
+        existing.status = dto.status ?? 'success'
+        existing.modelId = dto.modelId ?? null
+        existing.messageSnapshot = dto.messageSnapshot ?? null
+        existing.stats = stats ?? null
+        existing.updatedAt = now
+        this.retainAvatar(topicId, existing.messageSnapshot?.avatarFileId)
+        return rowToMessage(existing)
+      }
+    }
     this.retainAvatar(topicId, row.messageSnapshot?.avatarFileId)
     list.push(row)
     const topic = this.topics.get(topicId)
@@ -211,6 +238,56 @@ export class TemporaryChatService {
     // structuredClone ensures outer mutation cannot affect the store's arrays.
     // oxlint-disable-next-line no-restricted-globals -- Copy only the selected user-aligned window; callers must not mutate stored message rows.
     return structuredClone(applyMaxMessagesWindow(rows, maxMessages)).map(rowToMessage)
+  }
+
+  /** Main-process internal API — one message by id (detached copy), or null when the topic/message is absent. */
+  getMessage(topicId: string, messageId: string): Message | null {
+    const row = this.messages.get(topicId)?.find((m) => m.id === messageId)
+    if (!row) return null
+    // oxlint-disable-next-line no-restricted-globals -- Detached copy; callers must not mutate the stored row.
+    return structuredClone(rowToMessage(row))
+  }
+
+  /**
+   * Apply tool-approval decisions to a paused assistant reply in place,
+   * mirroring `MessageService.applyToolApprovalDecisions` for the
+   * in-memory store: only `approval-requested` parts flip, already-settled
+   * ids are reported so duplicate clicks cannot dispatch a second
+   * continuation. Returns null when the anchor is missing or not an
+   * assistant reply (stale click).
+   */
+  applyToolApprovalDecisions(
+    topicId: string,
+    messageId: string,
+    decisions: readonly ApprovalDecision[]
+  ): {
+    parts: CherryMessagePart[]
+    appliedApprovalIds: string[]
+    alreadySettledApprovalIds: string[]
+  } | null {
+    const row = this.messages.get(topicId)?.find((m) => m.id === messageId)
+    if (!row || row.role !== 'assistant') return null
+    const parts = row.data.parts ?? []
+    const after = applyApprovalDecisions(parts, decisions)
+    const requestedIds = new Set(
+      parts
+        .filter((p) => isToolUIPart(p) && p.state === 'approval-requested')
+        .map((p) => (p as { approval?: { id?: string } }).approval?.id)
+        .filter((id): id is string => typeof id === 'string')
+    )
+    const settledIds = new Set(
+      parts
+        .filter((p) => isToolUIPart(p) && p.state !== 'approval-requested')
+        .map((p) => (p as { approval?: { id?: string } }).approval?.id)
+        .filter((id): id is string => typeof id === 'string')
+    )
+    const appliedApprovalIds = decisions.map((d) => d.approvalId).filter((id) => requestedIds.has(id))
+    const alreadySettledApprovalIds = decisions.map((d) => d.approvalId).filter((id) => settledIds.has(id))
+    if (appliedApprovalIds.length > 0) {
+      row.data = { ...row.data, parts: after }
+      row.updatedAt = Date.now()
+    }
+    return { parts: after, appliedApprovalIds, alreadySettledApprovalIds }
   }
 
   persist(topicId: string): { topicId: string; messageCount: number } {

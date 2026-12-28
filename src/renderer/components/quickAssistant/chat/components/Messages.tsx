@@ -19,12 +19,24 @@ interface Props {
   messages: MessageListItem[]
   partsByMessageId: Record<string, CherryMessagePart[]>
   sendMessage?: MessageListActions['sendMessage']
+  respondToolApproval?: MessageListActions['respondToolApproval']
 }
 
-const Messages: FC<Props> = ({ assistant, route, isOutputted, messages, partsByMessageId, sendMessage }) => {
+const Messages: FC<Props> = ({
+  assistant,
+  route,
+  isOutputted,
+  messages,
+  partsByMessageId,
+  sendMessage,
+  respondToolApproval
+}) => {
   const { renderConfig } = useMessageListRenderConfig()
   const platformActions = useMessagePlatformActions()
-  const actions = useMemo(() => ({ ...platformActions, sendMessage }), [platformActions, sendMessage])
+  const actions = useMemo(
+    () => ({ ...platformActions, sendMessage, respondToolApproval }),
+    [platformActions, sendMessage, respondToolApproval]
+  )
   const viewportRef = useRef<HTMLDivElement>(null)
   const scrollKey = assistant?.id ?? 'runtime-default'
 
