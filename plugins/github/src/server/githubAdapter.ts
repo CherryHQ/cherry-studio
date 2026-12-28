@@ -128,12 +128,14 @@ export interface WorkspaceStatusQueryOptions {
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly force?: boolean
+  /** Authorize each actual remote before reading its PR. Such reads cannot share a cached workspace result. */
+  readonly authForHost?: (host: string) => Promise<GhAuthStatus>
 }
 
 export interface GitHubAdapter {
   /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
   getCacheIdentity(): string
-  getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
+  getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
   getWorkspaceStatus(
     workspacePath: string,
     options?: AbortSignal | WorkspaceStatusQueryOptions
@@ -193,7 +195,7 @@ export interface GitHubAdapter {
     commitOid?: string,
     signal?: AbortSignal,
     force?: boolean,
-    revision?: { readonly baseRefOid?: string; readonly headRefOid?: string }
+    revision?: { readonly baseRefOid?: string; readonly headRefOid?: string; readonly pinnedHost?: string }
   ): Promise<{ readonly diff: string; readonly truncated: boolean; readonly commitOid?: string }>
   submitRepoReview(
     owner: string,
@@ -3472,9 +3474,7 @@ export function createGhCliGitHubAdapter(
     workspacePath: string,
     configuredHost: string,
     ghExecutablePath: string,
-    opts?: {
-      readonly signal?: AbortSignal
-      readonly sessionId?: string
+    opts?: WorkspaceStatusQueryOptions & {
       readonly parentFlight?: { readonly seq: number; readonly invalidate: () => void }
     }
   ): Promise<WorkspaceGitHubStatus> {
@@ -3522,7 +3522,10 @@ export function createGhCliGitHubAdapter(
 
     const remote = repo.remote
     const host = remote.host
-    const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight)
+    const authenticate =
+      opts?.authForHost ??
+      ((host: string) => cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight))
+    const auth = await authenticate(host)
     let effectiveRemote = remote
     let effectiveAuth = auth
 
@@ -3559,10 +3562,7 @@ export function createGhCliGitHubAdapter(
           const sources = repo.provisionedPr ? [{ info: remote }] : repo.githubRemotes
           for (const entry of sources) {
             const candidateHost = normalizeGitHubHost(entry.info.host)
-            const candidateAuth =
-              candidateHost === normalizeGitHubHost(host)
-                ? auth
-                : await cachedReadAuthStatus(candidateHost, ghExecutablePath, signal, false, opts?.parentFlight)
+            const candidateAuth = candidateHost === normalizeGitHubHost(host) ? auth : await authenticate(candidateHost)
             if (!candidateAuth.installed || !candidateAuth.authenticated) continue
             try {
               const res = await cli.runGh(
@@ -3642,9 +3642,10 @@ export function createGhCliGitHubAdapter(
       return `epoch-${syncEpochBoundary()}:${cacheInvalidationSeq}`
     },
 
-    async getAuthStatus(signal, force) {
+    async getAuthStatus(signal, force, host) {
       const settings = await getSettings()
-      return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
+      if (host && !isAcceptedGitHubHost(host, settings.githubHost)) throw new Error('Unknown GitHub host')
+      return cachedReadAuthStatus(host ?? settings.githubHost, settings.ghExecutablePath, signal, force)
     },
 
     async getWorkspaceStatus(workspacePath, signalOrOpts) {
@@ -3660,6 +3661,11 @@ export function createGhCliGitHubAdapter(
         prDefaultMergeMethod: settings.prDefaultMergeMethod
       })
 
+      if (queryOpts.authForHost) {
+        return withSettingDefaults(
+          await computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, queryOpts)
+        )
+      }
       const status = await workspaceStatusCache.read(
         cacheKey,
         WORKSPACE_STATUS_CACHE_TTL_MS,
@@ -5079,8 +5085,10 @@ export function createGhCliGitHubAdapter(
       const host = settings.githubHost
       const pinnedHead = commitOid === undefined ? revision?.headRefOid : undefined
       const pinnedBase = commitOid === undefined ? revision?.baseRefOid : undefined
+      if (revision?.pinnedHost !== undefined && (!pinnedBase || !pinnedHead || revision.pinnedHost !== host))
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected a fixed comparison on the configured host')
       const cacheRevision = commitOid ?? (pinnedBase && pinnedHead ? `compare:${pinnedBase}...${pinnedHead}` : 'all')
-      const cacheKey = `${host}:${owner}/${repo}#${number}@${cacheRevision}`
+      const cacheKey = `${host}:${owner}/${repo}#${number}@${cacheRevision}${revision?.pinnedHost ? ':exact' : ''}`
 
       return prDiffCache.read(
         cacheKey,
@@ -5110,7 +5118,8 @@ export function createGhCliGitHubAdapter(
                 )
                 resolvedCommitOid = pinnedHead
               } catch (compareErr) {
-                if (loadSignal?.aborted || !(compareErr instanceof CliCommandError)) throw compareErr
+                if (revision?.pinnedHost || loadSignal?.aborted || !(compareErr instanceof CliCommandError))
+                  throw compareErr
                 prNodeCache.delete(`${host}:${owner}/${repo}#${number}`)
                 const liveNode = await resolvePullRequestNode(owner, repo, number, host, loadSignal)
                 resolvedCommitOid = liveNode.headRefOid || undefined

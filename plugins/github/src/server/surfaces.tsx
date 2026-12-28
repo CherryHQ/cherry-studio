@@ -1,0 +1,271 @@
+/** @jsxImportSource @cherrystudio/plugin-sdk/gen-ui */
+import * as z from 'zod'
+
+import { genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
+import type {
+  SurfaceAction,
+  SurfaceProvider,
+  SurfaceDeclaration,
+  SurfaceSnapshot
+} from '@cherrystudio/plugin-sdk/server'
+
+import {
+  countPullRequestChecksByState,
+  getGitHubIdentityKey,
+  gitHubViewerKey,
+  reviewSettings,
+  sessionOverviewPrKey
+} from '../review'
+import type { GitHubAdapter } from './githubAdapter'
+import { ExpectedGitHubRepoSchema, type GhAuthStatus, type PullRequestSummary } from './rpcContract'
+
+export const reviewTarget = ExpectedGitHubRepoSchema.extend({ number: z.int().positive() })
+export const reviewSelection = reviewTarget
+  .extend({ account: z.string().min(1) })
+  .refine(({ host, account }) => account.startsWith(host + '::') && account.length > host.length + 2)
+export type ReviewTarget = z.infer<typeof reviewTarget>
+type Row = ReviewTarget & { current?: boolean } & Pick<
+    PullRequestSummary,
+    'title' | 'isDraft' | 'state' | 'reviewDecision' | 'checksFailed' | 'checksPending' | 'checksPassed'
+  >
+type Language = Readonly<Record<string, string>>
+type Bindings = (sessionId: string, account: string) => Promise<readonly ReviewTarget[]>
+
+function reviewTone(row: Row) {
+  if (row.state === 'MERGED') return 'info'
+  if (row.state === 'CLOSED' || row.checksFailed > 0) return 'error'
+  return row.isDraft ? 'muted' : 'success'
+}
+
+function rowLabel(row: Row, checks: string, labels: Language) {
+  const state =
+    row.state === 'CLOSED'
+      ? labels['pr.state.closed']
+      : row.state === 'MERGED'
+        ? labels['pr.state.merged']
+        : row.isDraft
+          ? labels['pr.state.draft']
+          : undefined
+  return [`#${row.number} ${row.title}`, state, checks].filter(Boolean).join(' · ')
+}
+
+function snapshot(rows: Row[], labels: Language, account: string, hasRepository: boolean): SurfaceSnapshot {
+  const entries = rows.map((row) => {
+    const { host, owner, repo, number, checksFailed, checksPending, checksPassed } = row
+    const target = { host, owner, repo, number, account }
+    const ref = host + '/' + owner + '/' + repo + '#' + number
+    const tone = checksFailed ? 'error' : checksPending ? 'warning' : checksPassed ? 'success' : 'neutral'
+    const key = checksFailed ? 'failure' : checksPending ? 'pending' : checksPassed ? 'success' : 'neutral'
+    return { row, ref, target, tone, label: labels['pr.checks.state.' + key] } as const
+  })
+  const actions: SurfaceAction[] = entries.map(({ target, ref }) => ({ ref, target, route: 'detail' }))
+  const current = entries.find(({ row }) => row.current && row.state === 'OPEN')
+  let header: SurfaceSnapshot['header']
+  if (current) {
+    const { row, tone, ref } = current
+    const status = tone === 'neutral' ? (row.reviewDecision === 'APPROVED' ? 'success' : 'info') : tone
+    const view = labels['header.quick.view_pr']
+    header = genUi(
+      <ui.Stack id="current" direction="horizontal" align="center" gap="xs">
+        <ui.Icon id="checks" name="info" symbol="dot" tone={status} />
+        <ui.Text id="number" variant="label" weight="medium" text={'PR #' + row.number} />
+        <ui.Text id="title" variant="caption" truncate text={row.title} />
+        <ui.Button id="view" label={view} variant="outline" size="sm" width="content" actionRef={ref}>
+          <ui.Icon id="view-icon" name="code" symbol="pull-request" size="sm" />
+          <ui.Text id="view-label" variant="label" weight="medium" text={view} />
+        </ui.Button>
+      </ui.Stack>
+    )
+  } else if (hasRepository) {
+    const create = labels['header.quick.create_pr']
+    actions.push({ ref: 'create', route: 'create', target: {} })
+    header = genUi(
+      <ui.Button id="create" label={create} size="sm" width="fill" actionRef="create">
+        <ui.Icon id="create-icon" name="plus" symbol="create-pull-request" size="sm" />
+        <ui.Text id="create-label" variant="label" weight="medium" text={create} />
+      </ui.Button>
+    )
+  }
+  if (!entries.length) return { header, actions }
+  const worst =
+    entries.find((item) => item.tone === 'error') ?? entries.find((item) => item.tone === 'warning') ?? entries[0]
+  const count = rows.reduce((n, row) => n + row.checksFailed, 0)
+  return {
+    header,
+    actions,
+    badge: {
+      tone: worst.tone,
+      label: count ? labels['details.pr.checks_failed'].replace('{{count}}', String(count)) : worst.label
+    },
+    summaryCount: entries.length,
+    summary: genUi(
+      <ui.List
+        id="pulls"
+        plain
+        preview={{ count: 4, more: labels['details.pr.show_all'], less: labels['details.pr.show_less'] }}>
+        {entries.map(({ ref, row, label }) => (
+          <ui.Button
+            key={ref}
+            id={ref}
+            variant="ghost"
+            width="fill"
+            align="start"
+            size="sm"
+            label={rowLabel(row, label, labels)}
+            actionRef={ref}>
+            <ui.Icon id={ref + '-state'} name="code" symbol="pull-request" size="sm" tone={reviewTone(row)} />
+            <ui.Text id={ref + '-number'} variant="label" text={'#' + row.number} />
+            <ui.Text id={ref + '-title'} variant="label" truncate text={row.title} />
+          </ui.Button>
+        ))}
+      </ui.List>
+    )
+  }
+}
+
+export function createReviewSurfaces(
+  adapter: GitHubAdapter,
+  bindings: Bindings,
+  i18n: Readonly<Record<string, Language>>
+): SurfaceProvider {
+  const declaration: SurfaceDeclaration = {
+    badge: { id: 'pr-status', label: 'sidebar.badge.pr_status.label' },
+    summary: { id: 'reviews', label: 'details.pr.list_title', icon: 'pull-request' },
+    header: { id: 'create', label: 'header.menu.aria_label', icon: 'create-pull-request' },
+    routes: [
+      { id: 'detail', label: 'panel.title' },
+      { id: 'inbox', label: 'inbox.sidebar.title', launchpad: true },
+      { id: 'issues', label: 'issues.sidebar.title', launchpad: true },
+      { id: 'create', label: 'dialog.create_pr.title' }
+    ],
+    settings: { titleKey: 'plugin.title', schema: reviewSettings },
+    i18n
+  }
+  const language = (locale: string) => i18n[locale.toLowerCase()] ?? i18n['en-us']
+  const logins = new Map<string, { account: string; credential: string }>()
+  let generation = 0
+  let configuredHost: string | undefined
+  const observe = async (signal: AbortSignal, host?: string) => {
+    const status = await adapter.getAuthStatus(signal, true, host)
+    if (host && status.host !== host) throw new Error('Wrong GitHub host')
+    const account = getGitHubIdentityKey(status)
+    const credential = account && (await adapter.getPrArtifactCredential(status.host, signal))
+    signal.throwIfAborted()
+    if (!host && status.host !== configuredHost) {
+      configuredHost = status.host
+      logins.clear()
+    }
+    const previous = logins.get(status.host)
+    if (previous && (previous.account !== account || previous.credential !== credential)) generation++
+    if (account && credential) logins.set(status.host, { account, credential })
+    else logins.delete(status.host)
+    return status
+  }
+  const workspace = async (path: string, sessionId: string, signal: AbortSignal, configured: GhAuthStatus) => {
+    const status = await adapter.getWorkspaceStatus(path, {
+      sessionId,
+      signal,
+      authForHost: async (host) => (host === configured.host ? configured : observe(signal, host))
+    })
+    const account =
+      status.host && status.host !== configured.host
+        ? logins.get(status.host)?.account
+        : getGitHubIdentityKey(configured)
+    return { status, account }
+  }
+  const detail = async (target: ReviewTarget, account: string, signal: AbortSignal, force: boolean) => {
+    const { owner, repo, number, host } = target
+    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, force, host)
+    if (
+      !result ||
+      (result.viewerLogin && gitHubViewerKey(host, result.viewerLogin) !== account) ||
+      sessionOverviewPrKey({ ...result, host: result.host ?? host }).toLowerCase() !==
+        sessionOverviewPrKey(target).toLowerCase()
+    )
+      throw new Error('Pull request changed')
+    return result
+  }
+  return {
+    declaration,
+    async identity(signal) {
+      const configured = await observe(signal)
+      // A first enterprise workspace adds a login without retiring existing views. Changing a login retires them.
+      const others = [...logins.keys()].filter((host) => host !== configured.host)
+      await Promise.all(others.map((host) => observe(signal, host)))
+      return JSON.stringify([configured.host, getGitHubIdentityKey(configured), generation])
+    },
+    async read(scope, signal) {
+      const configured = await adapter.getAuthStatus(signal)
+      let account = getGitHubIdentityKey(configured)
+      const rows: Row[] = []
+      let hasRepository = false
+      const { workspacePath, sessionId } = scope
+      if (workspacePath) {
+        const current = await workspace(workspacePath, sessionId, signal, configured)
+        const { isGitHubRepo, ghAuthenticated, pr, host, owner, repo } = current.status
+        account = current.account ?? null
+        if (account && isGitHubRepo && ghAuthenticated && owner && repo && host) {
+          hasRepository = true
+          if (pr) rows.push({ ...pr, host, owner, repo, current: true })
+        }
+      }
+      if (!account) return { actions: [] }
+      const seen = new Set(rows.map((row) => sessionOverviewPrKey(row).toLowerCase()))
+      let unavailable: unknown
+      for (const target of await bindings(sessionId, account)) {
+        const key = sessionOverviewPrKey(target).toLowerCase()
+        if (!account.startsWith(target.host + '::') || seen.has(key)) continue
+        seen.add(key)
+        try {
+          const result = await detail(target, account, signal, false)
+          rows.push({
+            ...target,
+            title: result.title,
+            state: result.state,
+            isDraft: result.isDraft,
+            reviewDecision: result.reviewDecision,
+            ...countPullRequestChecksByState(result.checks, result.checksSummary)
+          })
+        } catch (error) {
+          signal.throwIfAborted()
+          unavailable = error
+        }
+      }
+      if (!rows.length && unavailable) throw unavailable
+      return snapshot(rows, language(scope.locale), account, hasRepository)
+    },
+    async readPage({ route, scope, target, locale }, signal) {
+      const configured = await adapter.getAuthStatus(signal, true)
+      const account = getGitHubIdentityKey(configured)
+      if (!account && (route === 'inbox' || route === 'issues')) throw new Error('Sign in to GitHub')
+      const labels = language(locale)
+      if (route === 'inbox')
+        return { labels, items: (await adapter.listAccountPullRequests({ force: true }, signal)).items }
+      if (route === 'issues') return { labels, items: (await adapter.listAccountIssues({ force: true }, signal)).items }
+      if (route === 'create' && scope?.workspacePath) {
+        const { status, account: viewer } = await workspace(scope.workspacePath, scope.sessionId, signal, configured)
+        if (!status.isGitHubRepo || !status.host || !status.ghAuthenticated || !viewer)
+          throw new Error('No GitHub repository')
+        const { host, owner, repo, branch, targetBranch, prDefaultDraft } = status
+        return { labels, host, owner, repo, branch, targetBranch, prDefaultDraft }
+      }
+      const { account: issued, ...selected } = reviewSelection.parse(target)
+      const viewer = selected.host === configured.host ? account : logins.get(selected.host)?.account
+      if (route !== 'detail' || viewer !== issued) throw new Error('Invalid page')
+      const { host, owner, repo, number } = selected
+      const { baseRefOid, headRefOid, title, body, checks } = await detail(selected, issued, signal, true)
+      if (!headRefOid || !baseRefOid) throw new Error('Missing comparison')
+      const { commitOid, diff, truncated } = await adapter.getRepoPullRequestDiff(
+        owner,
+        repo,
+        number,
+        undefined,
+        signal,
+        false,
+        { baseRefOid, headRefOid, pinnedHost: host }
+      )
+      if (commitOid !== headRefOid) throw new Error('Comparison advanced')
+      return { labels, ...selected, title, body, checks, baseRefOid, headRefOid, diff, truncated }
+    }
+  }
+}
