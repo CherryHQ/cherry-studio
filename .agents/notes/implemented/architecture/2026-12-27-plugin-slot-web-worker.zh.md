@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-27-plugin-slot-web-worker.md) | 中文
 
+[首发契约提案](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md)拟将 Worker 声明并入官方扩展。独立执行审批仍然适用。
+
 ## 问题
 
 用户在会话概览中选择只看检查失败的 PR。刷新后，PR 17 取代了 PR 42。筛选条件应该保留，新点击应打开 17，迟到的旧点击不能再打开 42。另一个窗口仍应显示全部评审。插件作者希望用 React 编排这段交互，按钮、主题和焦点仍由 Cherry 管理。

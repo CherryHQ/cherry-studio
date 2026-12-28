@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-18-official-plugin-distribution-and-server.zh.md)
 
+The [first-release proposal](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md) would restrict official packages to server entries. Distribution trust and consent stay here.
+
 This record retains the December 18 distribution and server decisions. On December 27 we retired the external React loader design. Sharing host modules would tie independently released UI to renderer exports. Package verification grants no right to execute UI code inside a window. The [host extension decision](2026-12-28-plugin-host-extensions.md) replaces the initial static GitHub bootstrap and cross-owner migration with manual installation and fresh preferences. Verification, consent and repository ownership still apply. [External plugin UI](2026-12-27-plugin-ui-surfaces.md) records the independent package trial and its limits. Migration scenarios and acceptance targets below do not establish delivery.
 
 The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
