@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-28-git-official-package.zh.md)
 
-The [first-release proposal](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md) would replace the development SDK floor. Git still owns repository operations and worktree retention.
+The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) replaces the development SDK floor. Git still owns repository operations and worktree retention.
 
 ## Problem
 

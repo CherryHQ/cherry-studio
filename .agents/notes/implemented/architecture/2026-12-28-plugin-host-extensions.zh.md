@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
-[首发契约提案](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md)拟移除隐式面板与启动项。宿主仍负责展示位置和用户偏好覆盖。
+[首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)移除隐式面板与启动项。宿主仍负责展示位置和用户偏好覆盖。
 
 [Git 官方包决策](2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
@@ -113,7 +113,7 @@ ctx.registerSurfaces({
 
 ## 兼容性与迁移
 
-[发布协议](2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围读取、页面审批和已受理任务。桌面端不注册或打包这两个插件的实现。激活的插件包发布各自的入口。宿主在准入时规范化旧声明。新增字段必须声明兼容的宿主范围。
+[发布协议](2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围读取、页面审批和已受理任务。桌面端不注册或打包这两个插件的实现。激活的插件包发布各自的入口。宿主拒绝旧式插槽标签和路由标记。面板和启动入口分别由 `panel` 和 `launchpad` 显式声明。新增字段必须声明兼容的宿主范围。
 
 固定入口、徽标开关和概览布局按原插件与贡献 ID 保存。新地址使用自己的默认值。保留原有数据，不复制偏好、凭据、授权或存储。用户仓库留在宿主管理的原路径。本次收窄[分发迁移方案](2026-12-18-official-plugin-distribution-and-server.md)，并仅替换 [Git 集成决策](../feature/2026-12-03-git-github-plugins.md)中的 GitHub 启动方式。
 
@@ -136,6 +136,6 @@ ctx.registerSurfaces({
 - AC3 — `PluginSurfaceSlots.test.tsx` 验证徽标的默认值、面板标题、工作区条件和独立的概览排序。补充测试中未选中目标时面板显示摘要，页面打开次数为零。用户打开徽标后，同一次读取显示 PR 42 和两项失败的检查。
 - AC4 — 试跑构建阻止桌面端导入 GitHub。`PluginRegistryService.test.ts` 验证注册的服务端、仓库和工作树的独立目录。新用户目录只有 Git，没有 GitHub。偏好仍归原所有者。
 - AC5 — GitHub 的 `surfaces.test.ts` 区分缺少 CLI、未登录和暂时失败。登录后重新检查可见私有仓库和头像。`WorkspaceSelector.test.tsx` 验证手选图标不会被覆盖，`PluginSurfaceSlots.test.tsx` 验证账号重置后清除选择。
-- AC6 — 旧路由样例仍可打开已声明页面。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
+- AC6 — 宿主打开明确声明的页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
 - AC7 — `PluginManagerService.test.ts` 拒绝已取消、过期和来自其他窗口的预览。[安装记录](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1)显示，点击下载前只有目录请求。确认安装后开关保持关闭，直到用户主动启用。
 - AC8 — 下载前过滤不兼容版本。目录缺失或无效时没有可下载的包。恢复已签名的测试目录后重试成功。停用后重启没有恢复 GitHub。

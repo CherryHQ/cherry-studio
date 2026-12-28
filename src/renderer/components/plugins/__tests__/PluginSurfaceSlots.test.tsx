@@ -37,14 +37,12 @@ const declaration = {
     titleKey: 'title',
     schema: [{ key: 'pr.draft', type: 'boolean', labelKey: 'draft', defaultValue: false }]
   },
-  badge: { id: 'checks', label: 'Checks' },
-  summary: { id: 'summary', label: 'Reviews' },
-  header: { id: 'new', label: 'New', route: 'new' },
-  routes: [
-    { id: 'detail', label: 'Detail' },
-    { id: 'list', label: 'Inbox', launchpad: true },
-    { id: 'new', label: 'New' }
-  ]
+  badge: { id: 'checks', labelKey: 'Checks' },
+  summary: { id: 'summary', labelKey: 'Reviews' },
+  header: { id: 'new', labelKey: 'New', route: 'new' },
+  routes: [{ id: 'detail' }, { id: 'list' }, { id: 'new' }],
+  panel: { id: 'page', titleKey: 'Review details' },
+  launchpad: [{ id: 'list', route: 'list', titleKey: 'Inbox' }]
 }
 const publication = { kind: 'surfaces', pluginId: active.id, generation: 4, declaration }
 const loadSurfaces = () => import('../surfaceModule')
@@ -84,10 +82,11 @@ it('publishes the entire group atomically and retracts retired contributions', a
     generation: 5,
     declaration: {
       ...declaration,
-      badge: { ...declaration.badge, label: 'After' },
-      header: { ...declaration.header, label: 'Create' },
-      summary: { ...declaration.summary, label: 'Pulls' },
-      routes: declaration.routes.map((route) => (route.launchpad ? { ...route, label: 'Queue' } : route)),
+      badge: { ...declaration.badge, labelKey: 'After' },
+      header: { ...declaration.header, labelKey: 'Create' },
+      summary: { ...declaration.summary, labelKey: 'Pulls' },
+      panel: { ...declaration.panel, titleKey: 'Details' },
+      launchpad: [{ ...declaration.launchpad[0], titleKey: 'Queue' }],
       settings: { ...declaration.settings, titleKey: 'options' }
     }
   })
@@ -95,8 +94,8 @@ it('publishes the entire group atomically and retracts retired contributions', a
   unsubscribe()
   // Withdrawing the retired generation may publish an empty group while the next manifest loads.
   expect(snapshots.filter((group) => group.some(Boolean))).toEqual([
-    ['Checks', 'New', 'Reviews', 'Reviews', 'Inbox', 'title'],
-    ['After', 'Create', 'Pulls', 'Pulls', 'Queue', 'options']
+    ['Checks', 'New', 'Reviews', 'Review details', 'Inbox', 'title'],
+    ['After', 'Create', 'Pulls', 'Details', 'Queue', 'options']
   ])
   request.mockResolvedValueOnce(publication)
   await host.sync({ ...active, revision: 4, generation: 6 }, false, loadSurfaces)
@@ -191,7 +190,7 @@ it('does not publish a partial group or revive a disabled generation when the re
   expect(on).not.toHaveBeenCalled()
   request.mockResolvedValueOnce({
     ...publication,
-    declaration: { ...declaration, routes: [declaration.routes[0], declaration.routes[0]] }
+    declaration: { ...declaration, routes: [...declaration.routes, declaration.routes[0]] }
   })
   await host.sync({ ...active, revision: 3 }, false, loadSurfaces)
   expect(host.getExtensions(agentSessionSidebarBadgeSlot)).toHaveLength(0)
@@ -249,7 +248,14 @@ it('opens a bound page from a header without a summary and never falls back to a
   on.mockReturnValue(() => {})
   request.mockImplementation(async (name) => {
     if (name === 'plugin.ui_manifest')
-      return { ...publication, declaration: { routes: declaration.routes, header: { id: 'tasks', label: 'Tasks' } } }
+      return {
+        ...publication,
+        declaration: {
+          routes: declaration.routes,
+          panel: declaration.panel,
+          header: { id: 'tasks', labelKey: 'Tasks' }
+        }
+      }
     if (name === 'plugin.surface.read')
       return {
         revision: 1,
@@ -287,7 +293,7 @@ it('renders plugin-composed header and summary actions from the same reading, in
   on.mockReturnValue(() => {})
   request.mockImplementation(async (name) => {
     if (name === 'plugin.ui_manifest')
-      return { ...publication, declaration: { ...declaration, header: { id: 'tasks', label: 'Tasks' } } }
+      return { ...publication, declaration: { ...declaration, header: { id: 'tasks', labelKey: 'Tasks' } } }
     if (name === 'plugin.surface.read')
       return {
         revision: 7,
@@ -362,9 +368,9 @@ it('preserves literal labels in host slots when the declaration has no language 
     declaration: {
       ...declaration,
       i18n: undefined,
-      header: { ...declaration.header, label: 'Review:Status' },
-      workspace: { id: 'clone', label: 'Repo:Clone', search: 'Repo:Find', empty: 'Repo:None', more: 'Repo:More' },
-      routes: declaration.routes.map((route) => (route.launchpad ? { ...route, label: 'Review:Inbox' } : route))
+      header: { ...declaration.header, labelKey: 'Review:Status' },
+      workspace: { id: 'clone', labelKey: 'Repo:Clone', search: 'Repo:Find', empty: 'Repo:None', more: 'Repo:More' },
+      launchpad: [{ ...declaration.launchpad[0], titleKey: 'Review:Inbox' }]
     }
   })
   try {
@@ -415,7 +421,7 @@ it.each(['same login', 'different host', 'manual selection', 'account reset'])(
     const user = userEvent.setup()
     const host = new UiPluginRegistry()
     on.mockReturnValue(() => {})
-    const workspace = { id: 'clone', label: 'Clone', empty: 'None', search: 'Search', more: 'More' }
+    const workspace = { id: 'clone', labelKey: 'Clone', empty: 'None', search: 'Search', more: 'More' }
     const original = { token: 'original', label: 'org/studio', name: 'studio', path: '/enterprise/org/studio' }
     const other = { token: 'other', label: 'org/demo', name: 'demo', path: '/enterprise/org/demo' }
     request
@@ -467,7 +473,7 @@ it('materializes only the selected workspace and relays progress and cancellatio
   const host = new UiPluginRegistry()
   const off = vi.fn()
   on.mockReturnValue(off)
-  const workspace = { id: 'clone', label: 'Clone', empty: 'None', search: 'Search', more: 'More' }
+  const workspace = { id: 'clone', labelKey: 'Clone', empty: 'None', search: 'Search', more: 'More' }
   request
     .mockResolvedValueOnce({ ...publication, declaration: { ...declaration, workspace } })
     .mockResolvedValueOnce({ items: [{ token: 'only', label: 'user/project', name: 'project', path: '/repo' }] })

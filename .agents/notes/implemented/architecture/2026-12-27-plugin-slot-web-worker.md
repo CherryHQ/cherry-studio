@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-27-plugin-slot-web-worker.zh.md)
 
-The [first-release proposal](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md) would merge Worker declarations into the official extension. Separate execution approval still applies.
+The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) merges Worker declarations into the official extension. Separate execution approval still applies.
 
 ## Problem
 

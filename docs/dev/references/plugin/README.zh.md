@@ -70,7 +70,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都需
 
 停用时仍可从清单和已校验的包资源获取名称、说明和图标。插件包声明[插槽默认值](../../../../plugins/github/src/slots.ts)。用户需重新选择快捷入口和徽标。已有仓库仍保留在原处。通过[插槽 API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) 明确声明每个展示位置。
 
-插件用服务端 TSX 在同一份快照中编排侧栏徽标、概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。在声明中指定 `header.route` 可显示固定入口。省略它时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
+插件用服务端 TSX 在同一份快照中编排侧栏徽标、概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。`routes` 中的每一项只声明页面 ID。启动入口由 `launchpad` 单独声明。固定快捷入口需要 `panel`，且 `header.route` 必须指向已声明的页面。省略 `header.route` 时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
 
 详情页在隔离的 WebView 中显示 `com.cherryai.studio/apps/` 下的本地 HTML。自定义 CSS 写在页面内。官方包不接受 `native.ui`、单独的渲染进程样式表或托管 MCP 声明。
 

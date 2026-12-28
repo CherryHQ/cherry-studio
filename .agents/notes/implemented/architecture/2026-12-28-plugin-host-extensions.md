@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
-The [first-release proposal](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md) would remove implicit panels and launchers. The host still owns placement and user overrides.
+The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) removes implicit panels and launchers. The host still owns placement and user overrides.
 
 The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
@@ -113,7 +113,7 @@ The server supplies the repository choices. A single scoped read feeds the badge
 
 ## Compatibility and migration
 
-The [publication contract](2026-12-27-plugin-ui-surfaces.md) retains activation, scoped reads, page approval and accepted work. The desktop excludes both implementations from registration and bundling. Active packages publish their entries. The host normalizes legacy declarations on admission. New fields require a compatible host range.
+The [publication contract](2026-12-27-plugin-ui-surfaces.md) retains activation, scoped reads, page approval and accepted work. The desktop excludes both implementations from registration and bundling. Active packages publish their entries. The host rejects legacy slot labels and route flags. Only explicit `panel` and `launchpad` entries create those placements. New fields require a compatible host range.
 
 Pins, badge choices and overview layout stay scoped to their original plugin and contribution IDs. A new address uses its own defaults. Existing repositories stay at their host-owned paths. The host does not copy old preferences, credentials, grants or storage across owners. This narrows the earlier [distribution migration](2026-12-18-official-plugin-distribution-and-server.md) and replaces only the GitHub bootstrap in the [Git integration decision](../feature/2026-12-03-git-github-plugins.md).
 
@@ -136,6 +136,6 @@ The [desktop replay](https://github.com/CherryHQ/cherry-studio/pull/30637/artifa
 - AC3 — `PluginSurfaceSlots.test.tsx` checks badge defaults, panel title, workspace availability and independent overview order. With no selection the panel probe showed the summary and opened zero pages. Opting in showed PR 42 with two failed checks from the shared reading.
 - AC4 — The trial build rejects desktop imports of GitHub. `PluginRegistryService.test.ts` checks the registered servers and separate repository and worktree roots. A fresh profile shows Git without GitHub. Preferences stay with the original owner.
 - AC5 — GitHub's `surfaces.test.ts` distinguishes missing CLI, signed out and temporary errors. Recheck after login showed the private repository and avatar. `WorkspaceSelector.test.tsx` preserves a manual icon and `PluginSurfaceSlots.test.tsx` drops a choice on account reset.
-- AC6 — Legacy route fixtures still open declared pages. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and the independent Worker grant. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) with and without the grant.
+- AC6 — The host opens explicitly declared pages and rejects implicit placements. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and the independent Worker grant. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) with and without the grant.
 - AC7 — `PluginManagerService.test.ts` rejects cancelled, expired and cross-window previews. The [installer trace](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1) showed only catalog requests before Download. Install left the switch off until explicit enablement.
 - AC8 — Incompatible releases were filtered before download. Missing and invalid catalogs offered no package. Retry loaded the restored signed fixture. Disable and restart did not restore GitHub.
