@@ -15,9 +15,9 @@ Introduce a local, opt-in privacy redaction subsystem anchored on high availabil
 1. **High-availability invariants (P0).**
    - Default OFF with zero-overhead bypass: when disabled, the request feature exits before touching prompts, streams, or storage.
    - Non-invasive middleware: persisted chat history and database message formats stay untouched.
-   - Timeout and Fail-Open default: detector failures or timeouts degrade to passing original text through and recording `status = 'degraded'`. Users may explicitly opt into `fail-closed`.
+   - By default, incomplete scans record `degraded` and preserve completed matches. The optional `fail-closed` policy blocks the request as specified in AC8.
    - Asynchronous non-blocking audit writes: persistence and live event broadcasts never throw into or stall the AI pipeline.
-   - Prefix-buffered streaming restoration: ordinary tokens pass through immediately; only potential placeholder prefixes buffer briefly (capped length), and all buffers flush on end, error, or abort so zero characters are swallowed.
+   - Text streams buffer possible placeholder prefixes. Known unsigned adapters restore reasoning as it arrives. Where a signature may arrive later, hold at most 8,192 UTF-16 units from the first known placeholder, then preserve the remaining block verbatim on overflow.
    - Protocol-safe placeholders (`[CS_<TYPE>_<N>]`): JSON-safe tokens replace only readable text and tool string values, leaving provider encrypted/signed blocks (`providerOptions`, `thoughtSignature`, `redacted_thinking`, `reasoning_details`) untouched.
    - Session-scoped mapping: placeholder reuse stays isolated per session (`topicId` or `conversation.id` or `requestId`) inside a bounded LRU registry to prevent cross-session false-positive contamination while preserving multi-turn consistency and prompt cache stability.
    - One-click pause: a persistent master switch in the page header disables interception immediately without deleting rules or whitelists.
@@ -25,7 +25,7 @@ Introduce a local, opt-in privacy redaction subsystem anchored on high availabil
 2. **Three detection layers.**
    - L1 `secret`: vendor API keys, PEM private key blocks, JWT/Bearer tokens, credentialed connection strings, and value-only env/config secret assignments.
    - L2 `rule`: validated PII patterns (email, phone, China 18-digit ID card with ISO 7064 Mod 11-2 checksum, bank card with Luhn checksum, IPv4 excluding semver) plus user-defined literal terms and guarded regex rules, filtered by whitelist and code-context false-positive checks (line ranges, non-secret hex hashes, existing `[CS_*]` placeholders).
-   - L3 `local_model` (Wave 3): optional local ONNX INT8 token-classification model (`QuantumNous/astrlink-guard`, ~35 MB) managed through `LocalModelService`, reusing the shared `onnxruntime-node` runtime in a dedicated `utilityProcess` with a 150 ms timeout and automatic fallback to L1/L2.
+   - L3 `local_model` (Wave 3): optional local ONNX INT8 token-classification model (`QuantumNous/astrlink-guard`, ~35 MB) managed through `LocalModelService`, reusing the shared `onnxruntime-node` runtime in a dedicated `utilityProcess` with a 150 ms deadline and the failure policy in AC8.
 
 3. **Unified interception.**
    - Register `privacyRedactionFeature` in `buildAgentParams` (`INTERNAL_FEATURES`) before cache-marker and text-flattening features so one pipeline covers Cherry chat, built-in Agents, and Unified Gateway callers.
@@ -36,7 +36,7 @@ Introduce a local, opt-in privacy redaction subsystem anchored on high availabil
 4. **Single-page UX.**
    - Consolidate management and observability into a single page under **Settings › Tools › Redaction** (`/settings/redaction`).
    - Persistent top header shows the feature title, concise description, and master toggle / 1-click pause button.
-   - Two in-page tabs: **Overview & Logs** (totals, 7/30-day timeline, source-to-provider flow diagram, source breakdown, collapsible mechanism demo, and By Request / By Value / Live views with 1-click whitelist) and **Rules & Config** (layer toggles, local model lifecycle, custom rules, whitelist, exemptions, failure mode, retention, and log clearing).
+   - **Overview & Logs** shows totals, trends, a flow diagram, sources and audit views by request, value or live event. **Rules & Config** opens a subpage with layer controls, local model management, custom rules, whitelist, exemptions, failure policy, retention and log clearing.
 
 5. **Encrypted audit storage (Option B).**
    - Persist request audit summaries and value-hit rows in SQLite (`redaction_request_audit` and `redaction_value_hit`) with 7-day or 30-day automatic cleanup and manual clearing.
@@ -66,13 +66,13 @@ Introduce a local, opt-in privacy redaction subsystem anchored on high availabil
 - AC3 — L2 validates emails, phones, checksummed China ID cards, Luhn-checked bank cards, IPv4 addresses (excluding semver), and user custom literal/regex rules while rejecting invalid regex safely. (verification: main unit tests)
 - AC4 — Whitelist entries, code line ranges, non-secret hex hashes, and existing `[CS_*]` placeholders are never falsely redacted or double-masked. (verification: main unit tests)
 - AC5 — Identical sensitive values reuse the same session-scoped placeholder within one session, while separate sessions maintain isolated placeholder maps within bounded memory. (verification: main unit tests)
-- AC6 — Streaming restoration reconstructs placeholders split across arbitrary chunks without stalling ordinary tokens, flushes all buffered text on end/error/abort, and reports restored/unrestored counts accurately. (verification: main unit and integration tests)
+- AC6 — Streaming restoration reconstructs placeholders split across arbitrary chunks without stalling ordinary tokens, flushes pending text to an open reader on end, error or abort, and reports restored/unrestored counts accurately. (verification: main unit and integration tests)
 - AC7 — Tool-call arguments are restored before local or MCP tool execution without corrupting JSON syntax, while provider encrypted/signed blocks remain untouched. (verification: main integration tests)
-- AC8 — Detector exceptions or timeouts degrade safely in `fail-open` mode (forwarding original content and recording `degraded`) and block requests in `fail-closed` mode. (verification: main integration tests)
+- AC8 — If a detector fails or times out, `fail-open` records `degraded` and applies completed matches, forwarding the original text only where detection produced no match. This includes retaining L1/L2 matches when L3 times out. In `fail-closed` mode, any such failure blocks transmission. (verification: main integration tests)
 - AC9 — Audit rows persist asynchronously via SQLite migrations, enforce `safeStorage` encryption with graceful `masked_only` fallback, never leak plaintext in logs or default list responses, and support 7/30-day cleanup and manual clear. (verification: DB migration and service tests)
 - AC10 — Local providers/models are exempt by default, and explicit provider/model exemptions bypass interception while enabled. (verification: main integration tests)
-- AC11 — **Settings › Tools › Redaction** exposes the master switch, two in-page tabs, layer toggles, custom rule validation, whitelist management, exemptions, failure mode, retention, and log clearing. (verification: renderer tests and Electron)
-- AC12 — Wave 2 overview/flow/live views and Wave 3 local ONNX NER inference (`QuantumNous/astrlink-guard` with 150 ms timeout fallback) complete the full product experience. (verification: renderer, utility-process, and Electron tests in Waves 2–3)
+- AC11 — **Settings › Tools › Redaction** exposes the master switch, overview and configuration views, layer toggles, custom rule validation, whitelist management, exemptions, failure mode, retention, and log clearing. (verification: renderer tests and Electron)
+- AC12 — Wave 2 overview/flow/live views and Wave 3 local ONNX NER inference (`QuantumNous/astrlink-guard` with 150 ms timeout governed by AC8) complete the full product experience. (verification: renderer, utility-process, and Electron tests in Waves 2–3)
 
 ## Risks
 
