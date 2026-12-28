@@ -416,7 +416,6 @@
   "agent.session.agent.delete.content": "Elimina tutte le sessioni associate a questo agente. L'agente non verrà eliminato.",
   "agent.session.agent.delete.title": "Elimina tutte le sessioni",
   "agent.session.agent.delete.trigger": "Elimina tutte le sessioni",
-  "agent.session.agent_switch_disabled_busy": "Completa o interrompi l’operazione corrente prima di cambiare agente",
   "agent.session.api_retry.reason": "Richiesta non riuscita ({{error}}, HTTP {{status}}) — nuovo tentativo",
   "agent.session.api_retry.retrying": "Nuovo tentativo {{attempt}}/{{max}}…",
   "agent.session.api_retry.retrying_in": "Nuovo tentativo {{attempt}}/{{max}} tra {{seconds}}s",
