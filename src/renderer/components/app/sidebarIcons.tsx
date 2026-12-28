@@ -2,7 +2,6 @@ import type { LucideProps } from 'lucide-react'
 import {
   Archive,
   BotMessageSquare,
-  Cable,
   Clock,
   Code,
   Database,
@@ -18,7 +17,8 @@ import {
   MousePointerClick,
   NotepadText,
   Package,
-  Palette
+  Palette,
+  Unplug
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
@@ -40,7 +40,7 @@ export const SIDEBAR_ICON_COMPONENTS = {
   agents: MousePointerClick,
   scheduled_tasks: Clock,
   paintings: Palette,
-  marketplace: Cable,
+  marketplace: Unplug,
   translate: Languages,
   mini_app: LayoutGrid,
   knowledge: FileSearch,
@@ -101,8 +101,6 @@ export function SidebarIcon({
 }: LucideProps & { icon: SidebarGlyph; active?: boolean }) {
   const Outline = NAVIGATION_ICON_COMPONENTS[icon]
   if (!active) return <Outline {...props} />
-  // Filling the open cable path would close the gap between the connectors.
-  if (icon === 'marketplace') return <Outline {...props} strokeWidth={2.2} />
   if (icon === 'scheduled_tasks') {
     return (
       <Icon

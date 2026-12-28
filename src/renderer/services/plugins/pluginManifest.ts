@@ -9,6 +9,7 @@ import {
 } from '@cherrystudio/plugin-sdk'
 import { defineExtensionPoint, type ExtensionPoint } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { PluginExtension } from '@renderer/types/plugin'
 import { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 
 const pluginManifestSchema = createPluginManifestSchema(PLUGIN_ID_PATTERN)
@@ -20,11 +21,6 @@ export function getPluginManifestJsonSchema() {
   return z.toJSONSchema(pluginManifestSchema)
 }
 
-export interface Extension<T = unknown> {
-  point: ExtensionPoint<T>
-  contribution: T
-}
-
 export function parseUiManifest(source: unknown) {
   const manifest = pluginManifestSchema.parse(source)
   const { id, execution, contributes } = manifest
@@ -34,7 +30,7 @@ export function parseUiManifest(source: unknown) {
     contributes.settings?.schema.some((field) => field.key === COMMAND_REPLACEMENT_SETTING)
   )
     throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Static plugins cannot request executable capabilities')
-  const extensions: Extension[] = []
+  const extensions: PluginExtension[] = []
   function add<T>(point: ExtensionPoint<T>, contribution: T) {
     extensions.push({ point, contribution })
   }

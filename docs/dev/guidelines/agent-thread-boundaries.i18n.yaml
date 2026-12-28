@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write docs/dev/guidelines/agent-thread-boundaries.md
+agent-thread-boundaries.md: 374788407749fa56c0d19309adb38df1fcc44ce0
+agent-thread-boundaries.zh.md: 1e818bb5b4f1e749c97de90ebf9d99e13d9f6590

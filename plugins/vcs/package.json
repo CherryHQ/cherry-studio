@@ -20,10 +20,9 @@
   },
   "scripts": {
     "test": "pnpm --workspace-root test:plugins",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs/tsconfig.ui.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/vcs/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/vcs/tsconfig.ui.json"
   },
   "dependencies": {
-    "@tanstack/react-virtual": "^3.13.24",
     "lucide-react": "^0.545.0",
     "swr": "^2.3.6",
     "zod": "4.6.6"
@@ -31,9 +30,9 @@
   "devDependencies": {
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
-    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "@typescript/native": "npm:typescript@7.1.2",
     "react": "^19.3.1",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

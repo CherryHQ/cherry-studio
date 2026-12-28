@@ -24896,6 +24896,24 @@
       "providerId": "gateway"
     },
     {
+      "modelId": "gemini-helium",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "providerId": "gemini"
+    },
+    {
       "endpointTypes": ["openai-image-generation"],
       "imageGeneration": {
         "modes": {
@@ -37062,6 +37080,44 @@
       }
     },
     {
+      "apiModelId": "google/gemini-helium",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-helium",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["xhigh", "high", "medium", "low", "minimal"]
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["xhigh", "high", "medium", "low", "minimal"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "~google/gemini-hydrogen-latest",
       "modelId": "gemini-hydrogen-latest",
       "pricing": {
@@ -41863,6 +41919,47 @@
             ],
             "defaultEffort": "high",
             "supportedEfforts": ["high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "tencent/hy4.1-flash",
+      "limits": {
+        "maxOutputTokens": 65536
+      },
+      "modelId": "hy4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.035
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.1405
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["high", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["high", "none"]
           }
         }
       }
@@ -62200,5 +62297,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "df7a44f5ed054ec4"
+  "version": "5a932dea2c506708"
 }

@@ -249,6 +249,14 @@ describe('getSafeProviderErrorMessage', () => {
     expect(serialized).toHaveProperty('errors.0.message', 'provider concurrency limit reached')
     expect(JSON.stringify(serialized)).not.toMatch(/url-secret|private user prompt|header-secret|data-secret/)
   })
+
+  it('keeps surrogate pairs intact when truncating provider error messages', () => {
+    const message = `${'a'.repeat(499)}😀${'b'.repeat(100)}`
+    const truncated = `${'a'.repeat(499)}…`
+
+    expect(getSafeProviderErrorMessage({ message })).toBe(truncated)
+    expect(extractProviderErrorFromValidationValue({ error: { message } })).toMatchObject({ message: truncated })
+  })
 })
 
 describe('stripClaudeCodeRejectionPrefix', () => {
@@ -305,6 +313,39 @@ describe('structured provider error categories', () => {
   })
 })
 
+describe('Chinese quota serialization (#23588)', () => {
+  it('extracts Chinese exhaustion from a real API error without retaining private diagnostics', () => {
+    const error = new APICallError({
+      message: 'Forbidden',
+      url: 'https://api.example.com/chat?token=url-secret',
+      requestBodyValues: { prompt: 'private user prompt' },
+      statusCode: 403,
+      responseHeaders: { 'set-cookie': 'session=header-secret' },
+      responseBody: JSON.stringify({ error: { type: 'new_api_error', message: '用户额度不足, 剩余额度: ＄0.000000' } }),
+      data: { apiKey: 'data-secret' },
+      isRetryable: false
+    })
+
+    const serialized = serializeNestedProviderError(error)
+
+    expect(serialized).toMatchObject({
+      name: 'AI_APICallError',
+      message: '用户额度不足, 剩余额度: ＄0.000000',
+      providerErrorCategory: 'quota',
+      statusCode: 403,
+      stack: null,
+      url: '',
+      requestBodyValues: null,
+      responseHeaders: null,
+      responseBody: null,
+      data: null
+    })
+    expect(JSON.stringify(serialized)).not.toMatch(
+      /url-secret|private user prompt|header-secret|data-secret|new_api_error/
+    )
+  })
+})
+
 describe('Groq service-tier serialization', () => {
   it('freshly classifies actual API and retry errors as permission', () => {
     const body =
@@ -326,6 +367,28 @@ describe('Groq service-tier serialization', () => {
     expect(serializeNestedProviderError(retry)).toMatchObject({
       lastError: { message: body, statusCode: 400, providerErrorCategory: 'permission' },
       errors: [{ message: body, statusCode: 400, providerErrorCategory: 'permission' }]
+    })
+  })
+})
+
+describe('provider moderation rejection', () => {
+  it.each([
+    'This conversation was blocked by an upstream moderation rule. Start a new conversation and retry.',
+    '当前会话被上游审核规则拦截，请开启新会话后重试。'
+  ])('preserves the provider recovery instructions for %s', (message) => {
+    const error = new APICallError({
+      message: 'Response stream interrupted',
+      url: 'https://example.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { type: 'server_error', code: 'bad_request', message } })
+    })
+    const serialized = serializeNestedProviderError(error) as SerializedError
+
+    expect(toExecutionFailure(serialized)).toMatchObject({
+      message,
+      retryable: false,
+      failure: { reasonCode: 'content_filter', context: { statusCode: 400 } }
     })
   })
 })
@@ -1109,5 +1172,26 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
       statusCode: 400,
       providerErrorCategory: 'content'
     })
+  })
+
+  it('unwraps flat { code, message } provider error payloads without an outer error wrapper (#20940)', () => {
+    const payload = {
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'",
+      request_id: 'req-123'
+    }
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'"
+    })
+
+    // Non-error Responses event envelopes must not be mistaken for flat error payloads.
+    expect(
+      extractProviderErrorFromValidationValue({
+        type: 'response.output_text.delta',
+        code: 'noop',
+        message: 'not an error'
+      })
+    ).toBeUndefined()
   })
 })

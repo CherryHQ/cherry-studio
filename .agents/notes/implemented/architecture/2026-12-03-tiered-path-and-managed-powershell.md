@@ -11,7 +11,7 @@ Cherry Studio previously assembled child process `PATH` entries through separate
 1. No tier existed between the user's own `PATH` entries and `%LOCALAPPDATA%\Microsoft\WindowsApps`. Putting Cherry-managed tools in `override` (`prefixes`) preempted a user-installed `pwsh.exe` or toolchain binary, whereas putting them in `fallback` (`suffixes`) placed them *behind* Microsoft Store stub aliases (`WindowsApps\pwsh.exe`) that launch the Store instead of a working shell.
 2. Windows hosts without a real PowerShell 7 installation fell back to legacy `powershell.exe` (PowerShell 5.1 on Windows 10/11, or PowerShell 2.0 on clean Windows 7 SP1), where UTF-8 console handling, `&&`/`||` chaining, stderr exit codes, and modern cmdlets behave inconsistently or fail outright.
 
-This architecture extends [Expose native PowerShell tools on Windows](../../implemented/bug-fix/2026-11-10-pi-windows-powershell.md) without altering its Windows-only tool exposure, environment preservation, or command approval semantics.
+This architecture extends [Expose native PowerShell tools on Windows](../../archived/bug-fix/2026-11-10-pi-windows-powershell.md) without altering its Windows-only tool exposure, environment preservation, or command approval semantics.
 
 ## Decision
 

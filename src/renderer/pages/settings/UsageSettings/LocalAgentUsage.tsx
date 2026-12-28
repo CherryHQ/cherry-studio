@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, EmptyState, SegmentedControl, Skeleton, Tooltip } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useDataChange } from '@renderer/data/hooks/useDataChange'
-import { formatCompactNumber } from '@renderer/utils/number'
+import { formatCompactNumber, formatCompactNumberWithTitle } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
 import type { LocalAgentUsageAgentSummary, LocalAgentUsageQuery } from '@shared/ai/localAgentUsage'
 
@@ -96,6 +97,7 @@ function AgentTurnDrawer({ range, agentKey }: { range: BoundedTimeRange; agentKe
           const timeLabel = `${dateFormatter.format(reportedDate)} ${timeFormatter.format(reportedDate)}`
           const modelLabel = cleanModelDisplay(item.model)
           const tokenTotal = item.summary?.usage.totalTokens ?? item.legacyTokens ?? null
+          const tokenDisplay = tokenTotal === null ? undefined : formatCompactNumberWithTitle(tokenTotal, locale)
           const isGateway = item.summary?.correlation === 'gateway'
 
           return (
@@ -123,10 +125,8 @@ function AgentTurnDrawer({ range, agentKey }: { range: BoundedTimeRange; agentKe
                 </time>
               </div>
               <div className="shrink-0 text-right tabular-nums">
-                <div
-                  className="font-medium text-foreground"
-                  title={tokenTotal !== null ? tokenTotal.toLocaleString(locale) : undefined}>
-                  {tokenTotal !== null ? formatCompactNumber(tokenTotal) : unknown}
+                <div className="font-medium text-foreground" title={tokenDisplay?.title}>
+                  {tokenDisplay?.text ?? unknown}
                 </div>
                 {item.summary ? (
                   <div className="text-[11px] text-foreground-tertiary">
@@ -182,6 +182,7 @@ function AgentSummaryRow({
   locale: string | undefined
 }) {
   const { t } = useTranslation()
+  const agentTokenDisplay = formatCompactNumberWithTitle(agent.totalTokens, locale)
   const share = totalTokens > 0 ? agent.totalTokens / totalTokens : 0
   const barWidth = agent.totalTokens > 0 ? Math.max(2, Math.min(100, share * 100)) : 0
   const cacheHitRate = getCacheHitRate(agent.noCacheTokens, agent.cacheReadTokens, agent.cacheWriteTokens)
@@ -228,8 +229,8 @@ function AgentSummaryRow({
             <div className="text-right tabular-nums">
               <div
                 className="text-sm leading-5 font-semibold whitespace-nowrap text-foreground"
-                title={agent.totalTokens.toLocaleString(locale)}>
-                {formatCompactNumber(agent.totalTokens)}
+                title={agentTokenDisplay.title}>
+                {agentTokenDisplay.text}
                 <span className="ml-1 text-xs font-normal text-foreground-tertiary">
                   {t('settings.usage.metric.tokens')}
                 </span>
@@ -504,6 +505,7 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
           const fullTime = `${fullDateFormatter.format(reportedDate)} ${timeFormatter.format(reportedDate)}`
           const modelLabel = cleanModelDisplay(item.model)
           const tokenTotal = item.summary?.usage.totalTokens ?? item.legacyTokens ?? null
+          const tokenDisplay = tokenTotal === null ? undefined : formatCompactNumberWithTitle(tokenTotal, locale)
           const isGateway = item.summary?.correlation === 'gateway'
 
           return (
@@ -552,9 +554,9 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                   <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-foreground-tertiary">
                     {item.sessionName ? (
                       <>
-                        <span className="max-w-72 truncate" title={item.sessionName}>
-                          {item.sessionName}
-                        </span>
+                        <OverflowTitle title={item.sessionName}>
+                          <span className="max-w-72 truncate">{item.sessionName}</span>
+                        </OverflowTitle>
                         <span aria-hidden="true">·</span>
                       </>
                     ) : null}
@@ -573,10 +575,10 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                   <>
                     <div
                       className="text-sm leading-5 font-semibold whitespace-nowrap tabular-nums text-foreground"
-                      title={tokenTotal !== null ? tokenTotal.toLocaleString(locale) : undefined}>
-                      {tokenTotal !== null ? (
+                      title={tokenDisplay?.title}>
+                      {tokenDisplay ? (
                         <>
-                          <span>{formatCompactNumber(tokenTotal)}</span>
+                          <span>{tokenDisplay.text}</span>
                           <span className="ml-1 text-xs font-normal text-foreground-tertiary">
                             {t('settings.usage.metric.tokens')}
                           </span>

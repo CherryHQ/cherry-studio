@@ -81,13 +81,14 @@ const ImageToolbar = ({ pan, zoom, dialog, enablePanZoom = true, className }: Im
           <div className="flex w-full justify-center gap-1">
             <div className="flex-1" />
             <ImageToolButton
-              tooltip={t('preview.pan_up')}
+              label={t('preview.pan_up')}
               icon={<ChevronUp size={'1rem'} />}
               onClick={() => pan(0, -panDistance)}
               tabIndex={activeIndex === 0 ? 0 : -1}
             />
             <ImageToolButton
-              tooltip={t('preview.dialog')}
+              label={t('preview.dialog')}
+              showTooltip
               icon={<Scan size={'1rem'} />}
               onClick={dialog}
               tabIndex={activeIndex === 1 ? 0 : -1}
@@ -97,19 +98,19 @@ const ImageToolbar = ({ pan, zoom, dialog, enablePanZoom = true, className }: Im
           {/* Left, Reset, Right */}
           <div className="flex w-full justify-center gap-1">
             <ImageToolButton
-              tooltip={t('preview.pan_left')}
+              label={t('preview.pan_left')}
               icon={<ChevronLeft size={'1rem'} />}
               onClick={() => pan(-panDistance, 0)}
               tabIndex={activeIndex === 2 ? 0 : -1}
             />
             <ImageToolButton
-              tooltip={t('preview.reset')}
+              label={t('preview.reset')}
               icon={<ResetIcon size={'1rem'} />}
               onClick={handleReset}
               tabIndex={activeIndex === 3 ? 0 : -1}
             />
             <ImageToolButton
-              tooltip={t('preview.pan_right')}
+              label={t('preview.pan_right')}
               icon={<ChevronRight size={'1rem'} />}
               onClick={() => pan(panDistance, 0)}
               tabIndex={activeIndex === 4 ? 0 : -1}
@@ -119,19 +120,19 @@ const ImageToolbar = ({ pan, zoom, dialog, enablePanZoom = true, className }: Im
           {/* Down, Zoom */}
           <div className="flex w-full justify-center gap-1">
             <ImageToolButton
-              tooltip={t('preview.zoom_out')}
+              label={t('preview.zoom_out')}
               icon={<ZoomOut size={'1rem'} />}
               onClick={() => zoom(-zoomDelta)}
               tabIndex={activeIndex === 5 ? 0 : -1}
             />
             <ImageToolButton
-              tooltip={t('preview.pan_down')}
+              label={t('preview.pan_down')}
               icon={<ChevronDown size={'1rem'} />}
               onClick={() => pan(0, panDistance)}
               tabIndex={activeIndex === 6 ? 0 : -1}
             />
             <ImageToolButton
-              tooltip={t('preview.zoom_in')}
+              label={t('preview.zoom_in')}
               icon={<ZoomIn size={'1rem'} />}
               onClick={() => zoom(zoomDelta)}
               tabIndex={activeIndex === 7 ? 0 : -1}
@@ -140,7 +141,7 @@ const ImageToolbar = ({ pan, zoom, dialog, enablePanZoom = true, className }: Im
         </>
       ) : (
         <div className="flex w-full justify-center gap-1">
-          <ImageToolButton tooltip={t('preview.dialog')} icon={<Scan size={'1rem'} />} onClick={dialog} />
+          <ImageToolButton label={t('preview.dialog')} showTooltip icon={<Scan size={'1rem'} />} onClick={dialog} />
         </div>
       )}
     </div>

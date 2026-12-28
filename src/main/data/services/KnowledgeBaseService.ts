@@ -45,6 +45,14 @@ import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 const logger = loggerService.withContext('DataApi:KnowledgeBaseService')
 const SQLITE_INARRAY_CHUNK = 500
 
+// Match KnowledgeBaseIdSchema before SQL pagination so malformed legacy IDs cannot
+// invalidate a page, consume a slot or shift the cursor. Keep listAllIds unfiltered
+// because even a base that cannot be opened still owns its files.
+const hex = '[0-9a-fA-F]'
+const baseIdPattern = `${hex.repeat(8)}-${hex.repeat(4)}-4${hex.repeat(3)}-[89abAB]${hex.repeat(3)}-${hex.repeat(12)}`
+// GLOB stops at an embedded NUL, so also check the complete byte length.
+const listableBaseId = sql`length(CAST(${knowledgeBaseTable.id} AS BLOB)) = 36 AND ${knowledgeBaseTable.id} GLOB ${baseIdPattern}`
+
 type KnowledgeBaseRow = typeof knowledgeBaseTable.$inferSelect
 type KnowledgeBaseEntitySearchItem = Extract<EntitySearchItem, { type: 'knowledge-base' }>
 type KnowledgeBaseListSortBy = NonNullable<ListKnowledgeBasesQuery['sortBy']>
@@ -128,7 +136,7 @@ function buildListFilterConditions(
   query: Pick<ListKnowledgeBasesQuery, 'ids' | 'search' | 'updatedAtFrom'>,
   filters: KnowledgeBaseListFilters = {}
 ): SQL[] {
-  const conditions: SQL[] = []
+  const conditions: SQL[] = [listableBaseId]
   const search = buildSearchPredicate(query.search, filters.includeItemSourcesInSearch)
   if (search) conditions.push(search)
   if (query.updatedAtFrom !== undefined) {
@@ -215,7 +223,7 @@ export class KnowledgeBaseService {
   }
 
   search(query: { q: string; limit: number; updatedAtFrom?: number }): KnowledgeBaseEntitySearchItem[] {
-    const conditions: SQL[] = []
+    const conditions: SQL[] = [listableBaseId]
     const search = buildSearchPredicate(query.q)
     if (search) conditions.push(search)
     if (query.updatedAtFrom !== undefined) {
@@ -509,11 +517,8 @@ export class KnowledgeBaseService {
     // metadata-only updates (rename, move group) must not be blocked by them; that
     // gating lives inside `refineKnowledgeBaseInvariants` itself (only enforced
     // when `status === 'completed'`).
+    // Exclude identity, ordering and timestamps from the write candidate.
     const { orderKey: _orderKey, id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...existingConfig } = existing
-    void _id // Intentionally unused - excluding id/createdAt/updatedAt from the write candidate
-    void _orderKey
-    void _createdAt
-    void _updatedAt
     const updateCandidate = {
       ...existingConfig,
       embeddingModelId: nextEmbeddingModelId,

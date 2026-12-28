@@ -1,5 +1,5 @@
 import { EyeOff, Pin, PinOff, SlidersHorizontal } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useRef } from 'react'
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -17,6 +17,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { TooltipLabelWithShortcut } from '@renderer/components/command'
+import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 import { useAgentWorkbench, WorkbenchToolIcon, type WorkbenchToolItem } from './AgentWorkbenchContext'
@@ -53,6 +54,7 @@ function LauncherToolTile({
   tool,
   group,
   replaceTabKey,
+  showQuickKey,
   onOpen,
   onTogglePin,
   onHide,
@@ -61,6 +63,7 @@ function LauncherToolTile({
   tool: WorkbenchToolItem
   group: WorkbenchDockGroup
   replaceTabKey: string | null
+  showQuickKey: boolean
   onOpen: (
     toolId: string,
     options: { manual: boolean; group: WorkbenchDockGroup; createNew: boolean; replaceTabKey: string | null }
@@ -72,9 +75,7 @@ function LauncherToolTile({
   const { t } = useTranslation()
   const quickKey = getWorkbenchLauncherQuickKey(tool.id)
   const globalShortcut = useWorkbenchShortcutLabel(getWorkbenchToolCommandId(tool.id))
-  const accessibleLabel = tool.warningLabel ? `${tool.label} — ${tool.warningLabel}` : tool.label
-  const tooltipBaseLabel = tool.id === 'terminal' ? t('terminal.new_terminal') : tool.label
-  const tooltipLabel = tool.warningLabel ? `${tooltipBaseLabel} — ${tool.warningLabel}` : tooltipBaseLabel
+  const tooltipLabel = tool.id === 'terminal' ? t('terminal.new_terminal') : tool.label
   const tooltipContent = globalShortcut ? (
     <span className="inline-flex items-center">
       <TooltipLabelWithShortcut label={tooltipLabel} shortcutLabel={globalShortcut} />
@@ -96,7 +97,7 @@ function LauncherToolTile({
           <button
             type="button"
             data-testid={`workbench-tool-tile-${tool.id}`}
-            aria-label={accessibleLabel}
+            aria-label={tool.label}
             aria-keyshortcuts={quickKey ?? undefined}
             className={cn(
               'group relative flex w-full flex-col items-center justify-start gap-1 rounded-lg px-2 py-2 text-center transition-colors',
@@ -111,29 +112,18 @@ function LauncherToolTile({
                 {t('agent.workbench.new_badge')}
               </Badge>
             )}
-            {tool.hasWarning && (
-              <span
-                aria-hidden="true"
-                data-testid={`workbench-tile-${tool.id}-warning`}
-                className="absolute top-1.5 right-1.5 size-2 rounded-full bg-warning"
-              />
-            )}
-            <div className="flex size-10 items-center justify-center rounded-xl bg-muted/65 text-foreground transition-colors group-hover:bg-accent">
-              <WorkbenchToolIcon
-                icon={tool.icon}
-                pluginId={tool.descriptor.pluginId}
-                className={cn('size-5', tool.hasWarning && 'text-warning')}
-              />
+            <div className="relative flex size-10 items-center justify-center rounded-xl bg-muted/65 text-foreground transition-colors group-hover:bg-accent">
+              <WorkbenchToolIcon icon={tool.icon} pluginId={tool.descriptor.pluginId} className="size-5" />
+              {quickKey && showQuickKey && (
+                <Kbd
+                  aria-hidden="true"
+                  data-testid={`workbench-tool-shortcut-${tool.id}`}
+                  className="pointer-events-none absolute -right-1 -bottom-1 h-4.5 min-w-4.5 rounded-sm border border-border/60 bg-muted px-1 py-0 text-[11px] leading-none font-normal text-muted-foreground shadow-none dark:bg-muted/70">
+                  {quickKey}
+                </Kbd>
+              )}
             </div>
             <span className="w-full truncate text-xs leading-4 font-normal text-foreground">{tool.label}</span>
-            {quickKey && (
-              <Kbd
-                aria-hidden="true"
-                data-testid={`workbench-tool-shortcut-${tool.id}`}
-                className="h-4.5 min-w-4.5 rounded-sm bg-muted px-1 py-0 text-[11px] leading-none font-normal text-muted-foreground shadow-none dark:bg-muted/70">
-                {quickKey}
-              </Kbd>
-            )}
           </button>
         </ContextMenuTrigger>
       </Tooltip>
@@ -186,6 +176,38 @@ export function AgentWorkbenchLauncher({
   const launcherRef = useRef<HTMLDivElement>(null)
   const lastHandledFocusSeqRef = useRef(0)
   const focusSeq = launcherFocusSeq[group]
+  const [showQuickKeys, setShowQuickKeys] = useState(false)
+
+  useEffect(() => {
+    if (!active) {
+      setShowQuickKeys(false)
+      return
+    }
+    const modifierKey = isMac ? 'Meta' : 'Control'
+    const reset = () => setShowQuickKeys(false)
+    const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      const onlyPrimary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+      if (!onlyPrimary || event.altKey || event.shiftKey || event.isComposing || event.key !== modifierKey) {
+        reset()
+        return
+      }
+      setShowQuickKeys(true)
+    }
+    const handleWindowKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (!(isMac ? event.metaKey : event.ctrlKey)) reset()
+    }
+    window.addEventListener('keydown', handleWindowKeyDown, true)
+    window.addEventListener('keyup', handleWindowKeyUp, true)
+    window.addEventListener('blur', reset)
+    document.addEventListener('visibilitychange', reset)
+    return () => {
+      reset()
+      window.removeEventListener('keydown', handleWindowKeyDown, true)
+      window.removeEventListener('keyup', handleWindowKeyUp, true)
+      window.removeEventListener('blur', reset)
+      document.removeEventListener('visibilitychange', reset)
+    }
+  }, [active])
 
   useEffect(() => {
     if (!active || focusSeq === 0 || focusSeq === lastHandledFocusSeqRef.current) return
@@ -242,6 +264,7 @@ export function AgentWorkbenchLauncher({
                   tool={tool}
                   group={group}
                   replaceTabKey={replaceTabKey}
+                  showQuickKey={showQuickKeys}
                   onOpen={openTool}
                   onTogglePin={togglePin}
                   onHide={setToolHidden}

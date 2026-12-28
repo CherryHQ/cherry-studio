@@ -18,7 +18,8 @@ export function AgentWorkspaceOpenShortcut({ workspacePath }: { workspacePath: s
       try {
         await openTarget(selectedTarget)
       } catch (error) {
-        toast.error(formatErrorMessageWithPrefix(error, t('files.error.open_path', { path: workspacePath })))
+        const prefix = t('files.error.open_path', { path: workspacePath })
+        toast.error(formatErrorMessageWithPrefix(error, prefix, { preservePrefix: true }))
       }
     },
     { enabled: isActiveTab && !!selectedTarget }

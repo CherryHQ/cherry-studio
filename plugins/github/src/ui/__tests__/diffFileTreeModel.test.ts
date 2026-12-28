@@ -7,9 +7,36 @@ import {
   isLineInFileDiff,
   isTestFilePath,
   parseUnifiedDiffFiles
-} from '../diffFileTreeModel'
+} from '../../diffFileTreeModel'
 
 describe('diffFileTreeModel', () => {
+  it('keeps filename whitespace while discarding tab-delimited header timestamps', () => {
+    const files = parseUnifiedDiffFiles(
+      [
+        'diff --git a/name b/name',
+        '--- a/name',
+        '+++ b/name',
+        '@@ -1 +1 @@',
+        '-a',
+        '+b',
+        'diff --git a/name  b/name ',
+        '--- a/name \t',
+        '+++ b/name \t2026-01-01',
+        '@@ -1 +1 @@',
+        '-c',
+        '+d',
+        'diff --git "a/name\\t " "b/name\\t "',
+        '--- "a/name\\t "\t',
+        '+++ "b/name\\t "\t',
+        '@@ -1 +1 @@',
+        '-e',
+        '+f'
+      ].join('\n')
+    )
+    expect(files.map((file) => file.path)).toEqual(['name', 'name ', 'name\t '])
+    expect(files.map((file) => file.status)).toEqual(['M', 'M', 'M'])
+  })
+
   it('compacts single-child directory chains and sorts folders before files', () => {
     const tree = buildCompactedDiffFileTree([
       { path: 'README.md', status: 'M', additions: 2, deletions: 1 },

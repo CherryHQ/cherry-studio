@@ -1,6 +1,16 @@
 import * as z from 'zod'
 
+import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
+import {
+  pageActionPreviewLimit,
+  pageRoute,
+  surfaceOwner,
+  surfaceReading,
+  surfaceScope,
+  workspaceChoice,
+  type workspaceProgress
+} from '@shared/utils/pluginSurfaces'
 
 import { defineRoute } from '../define'
 
@@ -22,6 +32,7 @@ const pluginDescriptorSummarySchema = z.object({
   installState: z.enum(['installed-enabled', 'installed-disabled', 'updating', 'uninstalling', 'uninstalled']),
   runtimeState: z.enum(['dormant', 'activating', 'active', 'draining', 'faulted', 'disposed']),
   generation: z.number().int().nonnegative(),
+  cacheEpoch: z.number().int().nonnegative().optional(),
   revision: z.number().int().nonnegative().optional(),
   lastError: z.string().optional()
 })
@@ -150,6 +161,16 @@ const hostCallerSchema = z.discriminatedUnion('kind', [
 
 export type PluginHostCaller = z.infer<typeof hostCallerSchema>
 
+const pluginClearResultSchema = z
+  .object({
+    bootId: z.string().min(1),
+    cacheEpoch: z.number().int().nonnegative()
+  })
+  .strict()
+
+const workspaceOwner = surfaceOwner.omit({ instance: true })
+const workspaceOperation = workspaceOwner.extend({ operationId: z.string().min(1).max(256) })
+
 export const pluginRequestSchemas = {
   'plugin.host.call': defineRoute({
     input: z
@@ -187,6 +208,46 @@ export const pluginRequestSchemas = {
     input: z.object({ callId: z.string().min(1).max(128) }).strict(),
     output: z.object({ cancelled: z.boolean() })
   }),
+  'plugin.surface.read': defineRoute({
+    input: surfaceOwner.extend({ scope: surfaceScope }),
+    output: surfaceReading
+  }),
+  'plugin.surface.select': defineRoute({
+    input: surfaceOwner.extend({ revision: z.int().positive(), ref: z.string().min(1).max(256) }),
+    output: z.uuid()
+  }),
+  'plugin.workspace.list': defineRoute({
+    input: workspaceOwner.extend({ cursor: z.string().max(2048).optional() }),
+    output: z.strictObject({ items: z.array(workspaceChoice).max(100), next: z.string().max(2048).optional() })
+  }),
+  'plugin.workspace.resolve': defineRoute({
+    input: workspaceOperation.extend({ token: z.uuid(), phase: z.enum(['preflight', 'prepare']) }),
+    output: z.discriminatedUnion('status', [
+      z.strictObject({ status: z.literal('ready'), path: z.string().min(1).max(4096) }),
+      z.strictObject({ status: z.literal('background') })
+    ])
+  }),
+  'plugin.workspace.cancel': defineRoute({ input: workspaceOperation, output: z.void() }),
+  'plugin.page.open': defineRoute({
+    input: surfaceOwner.omit({ instance: true }).extend({ route: pageRoute, dark: z.boolean() }),
+    output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
+  }),
+  'plugin.page.decide': defineRoute({
+    input: z.strictObject({ id: z.uuid(), token: z.uuid(), accept: z.boolean() }),
+    output: z.discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('quote'),
+        sessionId: z.string().min(1),
+        selectedText: z.string().min(1).max(pageActionPreviewLimit)
+      }),
+      z.strictObject({ kind: z.literal('done') })
+    ])
+  }),
+  'plugin.page.close': defineRoute({ input: z.strictObject({ id: z.uuid() }), output: z.void() }),
+  'plugin.surface.release': defineRoute({
+    input: surfaceOwner,
+    output: z.void()
+  }),
   'plugin.ui_manifest': defineRoute({
     input: z.strictObject({ pluginId: z.string().min(1).max(128) }),
     output: z.unknown()
@@ -221,7 +282,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.clear_cache': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
-    output: z.void()
+    output: pluginClearResultSchema
   }),
   'plugin.clear_data': defineRoute({
     input: z
@@ -230,7 +291,7 @@ export const pluginRequestSchemas = {
         includeSecrets: z.boolean().optional()
       })
       .strict(),
-    output: z.void()
+    output: pluginClearResultSchema
   }),
   'plugin.install.preview': defineRoute({
     input: pluginInstallSourceInputSchema,
@@ -250,7 +311,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.uninstall': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), cleanupOnly: z.literal(true).optional() }).strict(),
-    output: z.void()
+    output: pluginClearResultSchema
   }),
   'plugin.settings.get': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
@@ -274,8 +335,19 @@ export const pluginRequestSchemas = {
 }
 
 export type PluginStorageClearedEvent =
-  | { readonly pluginId: string; readonly scope: 'data'; readonly generation: number }
-  | { readonly pluginId: string; readonly scope: 'cache' }
+  | {
+      readonly pluginId: string
+      readonly scope: 'data'
+      readonly generation: number
+      readonly cacheEpoch?: number
+      readonly bootId?: string
+    }
+  | {
+      readonly pluginId: string
+      readonly scope: 'cache'
+      readonly cacheEpoch: number
+      readonly bootId?: string
+    }
 
 export type PluginEventSchemas = {
   'plugin.host.progress': {
@@ -288,8 +360,12 @@ export type PluginEventSchemas = {
     readonly visibility?: 'private' | 'public'
     readonly payload: unknown
     readonly scope?: Readonly<Record<string, string>>
-  }
+  } & PluginEventMeta
   'plugin.access_changed': { readonly pluginId?: string }
+  'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
+  'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
+  'plugin.page.closed': { id: string }
+  'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

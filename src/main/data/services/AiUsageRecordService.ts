@@ -649,7 +649,6 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
         ? encodeCursor(rows[query.limit - 1].reportedAt, `${rows[query.limit - 1].scope}:${rows[query.limit - 1].id}`)
         : undefined,
     items: rows.slice(0, query.limit).map(({ payload, agentKey: _, hasProviderLink, ...row }) => {
-      void _
       const value: unknown = JSON.parse(payload)
       const summary = LocalAgentTurnUsageSchema.safeParse(value)
       const cost = AgentSessionCostSnapshotSchema.safeParse(value)
@@ -972,10 +971,19 @@ type UnifiedRawRow = {
   created_at: number
 }
 
-function parseJsonColumn<T>(value: string | T | null): T | null {
+function parseJsonColumn<T>(value: string | T | null, column: string, rowId: string): T | null {
   if (value === null) return null
   if (typeof value !== 'string') return value
-  return JSON.parse(value) as T
+  try {
+    return JSON.parse(value) as T
+  } catch (error) {
+    logger.warn('Failed to parse JSON column in ai_usage_record row', {
+      rowId,
+      column,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
 }
 
 function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
@@ -1011,8 +1019,8 @@ function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
     cost: raw.cost,
     costCurrency: raw.cost_currency,
     costSource: raw.cost_source,
-    costBreakdown: parseJsonColumn<AiUsageCostBreakdown>(raw.cost_breakdown),
-    pricingSnapshot: parseJsonColumn<AiUsagePricingSnapshot>(raw.pricing_snapshot),
+    costBreakdown: parseJsonColumn<AiUsageCostBreakdown>(raw.cost_breakdown, 'cost_breakdown', raw.id),
+    pricingSnapshot: parseJsonColumn<AiUsagePricingSnapshot>(raw.pricing_snapshot, 'pricing_snapshot', raw.id),
     timeFirstTokenMs: raw.time_first_token_ms,
     timeCompletionMs: raw.time_completion_ms,
     timeThinkingMs: raw.time_thinking_ms,

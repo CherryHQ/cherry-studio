@@ -101,6 +101,8 @@ export interface AcpHarnessAdapter {
   isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
+  /** Nonstandard tool fields must be mapped before the SDK strips unknown keys. */
+  readonly toolFields?: { readonly input?: string; readonly output?: string }
   projectToolCall?(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined
   registerRequests?(
     onRequest: <P, R>(

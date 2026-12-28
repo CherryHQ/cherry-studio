@@ -2,6 +2,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { CHERRY_FAST_MODE_HEADER, CHERRY_REASONING_EFFORT_HEADER, CHERRY_SERVICE_TIER_HEADER } from '@main/ai/constants'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import type { RoutingAttempt } from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
 import {
@@ -24,6 +25,8 @@ type InputParams = InputParamsMap[InputFormat]
 
 /** Trusted object-call state; HTTP routes never populate this field. */
 export interface AgentGatewayContext {
+  agentContextId?: string
+  cacheSessionId?: string
   agentSessionId: string
   replayRouteId?: string
   omitGeminiSignaturesFor?: ReadonlySet<number>
@@ -32,6 +35,8 @@ export interface AgentGatewayContext {
   fastMode: boolean
   onRetryEvent?: (event: RetryPartData) => void
   onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+  /** The routed attempt this step belongs to, when the Agent planes it itself. */
+  routingAttempt?: RoutingAttempt
   resolveUsage(responseId: string): InProcessUsageContext | undefined
 }
 
@@ -43,6 +48,14 @@ export interface MessageConfig {
   provider?: Provider
   /** Route-owned default when the caller did not supply internal reasoning options. */
   defaultReasoningEffort?: ReasoningEffortOption
+  /** Explicit caller override that takes precedence over internal reasoning headers. */
+  reasoningEffortOverride?: ReasoningEffortOption
+  /** Optional per-request idle timeout override (ms). */
+  idleTimeoutMs?: number
+  /** Optional per-request retry count override (defaults to 0 on gateway requests). */
+  maxRetries?: number
+  /** Opt-in to API-key failover and configured fallback models on caller-owned gateway requests. */
+  allowCallerFallbacks?: boolean
   modelId?: string
   /** Internal Agent-session hint carried by the Claude Code SDK gateway route. */
   fastMode?: boolean
@@ -107,11 +120,13 @@ export function readGatewayRequest(config: MessageConfig) {
     (!config.agentContext &&
       !!config.requestHeaders &&
       !!application.get('ApiGatewayService').getCredentialScope(config.requestHeaders))
-  const reasoningHeader = config.agentContext
-    ? config.agentContext.reasoningEffort
-    : isInternalRequest
-      ? config.requestHeaders?.get(CHERRY_REASONING_EFFORT_HEADER)
-      : null
+  const reasoningHeader =
+    config.reasoningEffortOverride ??
+    (config.agentContext
+      ? config.agentContext.reasoningEffort
+      : isInternalRequest
+        ? config.requestHeaders?.get(CHERRY_REASONING_EFFORT_HEADER)
+        : null)
   const tierHeader = config.agentContext
     ? config.agentContext.serviceTier
     : isInternalRequest
@@ -150,9 +165,11 @@ export function readGatewayRequest(config: MessageConfig) {
   }
 }
 
+export type GatewayIncoming = ReturnType<typeof readGatewayRequest>
+
 export async function resolveGatewayRequest(
   config: MessageConfig,
-  incoming: ReturnType<typeof readGatewayRequest>,
+  incoming: GatewayIncoming,
   continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string },
   resolvedTarget?: ResolvedGatewayModelAddress
 ) {

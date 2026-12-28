@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, realpath, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -14,6 +14,8 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+
+import { workspaceFileIdentity } from './workspaceFileIdentity'
 
 const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('WorkspaceEmptyCreation')
@@ -125,6 +127,11 @@ function isSameNormalizedPath(left: string, right: string): boolean {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
+async function directoryIdentityAt(target: string): Promise<string | null> {
+  const stat = await lstat(target, { bigint: true }).catch(() => null)
+  return stat?.isDirectory() && stat.ino ? workspaceFileIdentity(stat) : null
+}
+
 /** Create an empty project directory on disk, optionally run `git init`, and register it as a workspace. */
 export async function createEmptyWorkspaceOnDisk(
   input: CreateEmptyWorkspaceInput | CreateEmptyAgentWorkspaceDto,
@@ -168,10 +175,8 @@ export async function createEmptyWorkspaceOnDisk(
 
   deps.assertRegistrable(targetDir)
 
-  let createdDir = false
   try {
     await mkdir(targetDir, { recursive: false })
-    createdDir = true
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_ALREADY_EXISTS, `Directory already exists: ${targetDir}`, {
@@ -181,6 +186,9 @@ export async function createEmptyWorkspaceOnDisk(
     throw err
   }
 
+  // Capture ownership before Git or registration can yield to a replacement at the same path.
+  // If the filesystem cannot supply an identity, rollback cannot claim it.
+  const directoryIdentity = await directoryIdentityAt(targetDir)
   try {
     if (input.initGit) {
       await (deps.gitInit ?? runGitInit)(targetDir)
@@ -202,7 +210,7 @@ export async function createEmptyWorkspaceOnDisk(
 
     return workspace
   } catch (err) {
-    if (createdDir) {
+    if (directoryIdentity && (await directoryIdentityAt(targetDir)) === directoryIdentity) {
       await rm(targetDir, { recursive: true, force: true }).catch((cleanupErr) => {
         logger.warn('Failed to clean up newly created project directory after error', { targetDir, err: cleanupErr })
       })

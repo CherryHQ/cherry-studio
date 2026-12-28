@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-12-16T22:36:26.308Z
- * Total icons: 196
+ * Generated at: 2026-12-23T13:10:45.707Z
+ * Total icons: 197
  */
 export { AceIcon as Ace } from './ace'
 export { AdobeIcon as Adobe } from './adobe'
@@ -160,6 +160,7 @@ export { MenloIcon as Menlo } from './menlo'
 export { MetaIcon as Meta } from './meta'
 export { MicrosoftIcon as Microsoft } from './microsoft'
 export { MimoIcon as Mimo } from './mimo'
+export { MinicpmIcon as Minicpm } from './minicpm/minicpm'
 export { MinimaxIcon as Minimax } from './minimax'
 export { MistralIcon as Mistral } from './mistral'
 export { MoonshotIcon as Moonshot } from './moonshot'

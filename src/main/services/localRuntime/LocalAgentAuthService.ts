@@ -13,7 +13,11 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalSessionBinding } from '@main/ai/agentSession/localContext'
-import { logoutLocalAgent, resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import {
+  logoutLocalAgent,
+  readLocalAgentAccount,
+  resolveLocalRuntimeAccount
+} from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   getLocalAgentPreset,
@@ -108,6 +112,7 @@ export class LocalAgentAuthService extends BaseService {
   private readonly usageAbortControllers = new Map<string, UsageProbeAttempt>()
   private readonly usageCache = new Map<string, CachedSubscriptionUsage>()
   private readonly accountGenerations = new Map<string, number>()
+  private readonly authInvalidated = new Set<string>()
   private readonly agentGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
 
@@ -206,6 +211,7 @@ export class LocalAgentAuthService extends BaseService {
         )
         if (!updated) throw new Error('Local agent is unavailable')
       }
+      this.authInvalidated.delete(owner)
       return confirmation
     })()
     try {
@@ -257,6 +263,7 @@ export class LocalAgentAuthService extends BaseService {
         )
         if (!updated) throw new Error('Local agent is unavailable')
       }
+      this.authInvalidated.delete(owner)
     })()
     try {
       await work
@@ -268,6 +275,29 @@ export class LocalAgentAuthService extends BaseService {
       clearTimeout(timer)
       this.pending.delete(key)
     }
+  }
+
+  getAccountGeneration(config: LocalAgentConfiguration): number {
+    return this.accountGenerations.get(credentialOwner(config)) ?? 0
+  }
+
+  recordAuthenticationFailure(config: LocalAgentConfiguration): void {
+    const owner = credentialOwner(config)
+    this.authInvalidated.add(owner)
+    this.bumpAccountGeneration(owner)
+  }
+
+  clearAuthenticationFailure(config: LocalAgentConfiguration): void {
+    this.authInvalidated.delete(credentialOwner(config))
+  }
+
+  isAuthenticationInvalidated(config: LocalAgentConfiguration): boolean {
+    return this.authInvalidated.has(credentialOwner(config))
+  }
+
+  async readAccount(config: LocalAgentConfiguration): Promise<RuntimeAccountResult> {
+    if (this.authInvalidated.has(credentialOwner(config))) return { status: 'signed-out' }
+    return readLocalAgentAccount(config)
   }
 
   private bumpAccountGeneration(owner: string) {
@@ -644,6 +674,7 @@ export class LocalAgentAuthService extends BaseService {
     for (const attempt of this.usageAbortControllers.values()) attempt.controller.abort()
     this.usageAbortControllers.clear()
     this.usageCache.clear()
+    this.authInvalidated.clear()
     try {
       await Promise.all([...this.pending.values()].map((attempt) => attempt.cancel()))
       await Promise.all(this.usageRequests.values())

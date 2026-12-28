@@ -11,14 +11,17 @@ vi.mock('react-i18next', () => ({
 import RetryStatusBlock from '../RetryStatusBlock'
 
 describe('RetryStatusBlock', () => {
-  it('shows the active retry and its diagnostic reason', () => {
+  it('shows the active retry with shimmer and a visible diagnostic reason', () => {
     render(
       <RetryStatusBlock
         data={{ state: 'retrying', modelId: 'anthropic::claude', attempt: 2, reason: 'http 429: rate limited' }}
       />
     )
 
-    expect(screen.getByText('anthropic::claude:2').parentElement).toHaveAttribute('title', 'http 429: rate limited')
+    const status = screen.getByText('anthropic::claude:2')
+    expect(status.className).toContain('animation-shimmer')
+    expect(status.parentElement).toHaveAttribute('title', 'http 429: rate limited')
+    expect(screen.getByTestId('retry-status-reason')).toHaveTextContent('http 429: rate limited')
   })
 
   it('clears itself after the retry operation settles', () => {

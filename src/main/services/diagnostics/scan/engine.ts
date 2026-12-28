@@ -1,3 +1,5 @@
+import { clampSurrogateBoundary } from '@shared/utils/text'
+
 import type { DiagnosticTimeRange } from '../types'
 import { SCAN_RULES } from './rules/registry'
 import type { ErrorLogScan, Finding, FindingEvidence, LogRecord, ScanReport, ScanRule } from './types'
@@ -31,9 +33,16 @@ function matches(rule: ScanRule, record: LogRecord, text: string): boolean {
   return true
 }
 
+function truncateExcerpt(text: string, max: number): string {
+  return text.slice(0, clampSurrogateBoundary(text, max))
+}
+
 function toEvidence(record: LogRecord): FindingEvidence {
   const stackFirstLine = record.stack?.split('\n', 1)[0]
-  const excerpt = [record.message.slice(0, EXCERPT_MESSAGE_CHARS), stackFirstLine?.slice(0, EXCERPT_STACK_CHARS)]
+  const excerpt = [
+    truncateExcerpt(record.message, EXCERPT_MESSAGE_CHARS),
+    stackFirstLine ? truncateExcerpt(stackFirstLine, EXCERPT_STACK_CHARS) : undefined
+  ]
     .filter(Boolean)
     .join(' | ')
   return {

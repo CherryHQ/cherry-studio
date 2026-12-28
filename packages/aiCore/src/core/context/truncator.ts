@@ -9,7 +9,7 @@ import type {
   LanguageModelV3ToolResultPart
 } from '@ai-sdk/provider'
 
-import { Offloader, type VFSStorageAdapter } from './offloader'
+import { clampHeadBoundary, clampTailBoundary, Offloader, type VFSStorageAdapter } from './offloader'
 import { PERSISTED_OUTPUT_TAG } from './prompts'
 import type { ContextLogger } from './types'
 
@@ -179,8 +179,8 @@ export async function truncateToolResults(
       }
 
       // Without storage: simple truncation, original is discarded
-      const head = text.slice(0, effHeadChars)
-      const tail = text.slice(text.length - effTailChars)
+      const head = text.slice(0, clampHeadBoundary(text, effHeadChars))
+      const tail = text.slice(clampTailBoundary(text, text.length - effTailChars))
       const totalLines = text.split('\n').length
 
       const truncated = [head, `\n--- truncated (${totalLines} lines, ${text.length} chars total) ---\n`, tail]
@@ -258,8 +258,8 @@ async function truncateEntities(
         continue
       }
     }
-    const head = text.slice(0, budget.headChars)
-    const tail = text.slice(text.length - budget.tailChars)
+    const head = text.slice(0, clampHeadBoundary(text, budget.headChars))
+    const tail = text.slice(clampTailBoundary(text, text.length - budget.tailChars))
     const totalLines = text.split('\n').length
     texts[key] = [head, `\n--- truncated (${totalLines} lines, ${text.length} chars total) ---\n`, tail]
       .filter(Boolean)

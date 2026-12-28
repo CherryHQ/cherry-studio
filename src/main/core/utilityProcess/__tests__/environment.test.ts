@@ -76,6 +76,20 @@ describe('createUtilityProcessEnvironment', () => {
     expect(env.PATH).toBe('/usr/bin')
   })
 
+  it('strips embedded NUL bytes from inherited and additive variables', () => {
+    const env = createUtilityProcessEnvironment(
+      {
+        tempDir: 'C:\\tmp',
+        parentEnv: { Path: 'C:\\Windows\0;C:\\Tools', SystemRoot: 'C:\\Windows\0' },
+        platform: 'win32'
+      },
+      { CUSTOM_FLAG: 'enabled\0' }
+    )
+    expect(env.Path).toBe('C:\\Windows;C:\\Tools')
+    expect(env.SystemRoot).toBe('C:\\Windows')
+    expect(env.CUSTOM_FLAG).toBe('enabled')
+  })
+
   it.each([
     ['overrides the baseline', { PATH: '/evil' }],
     ['overrides the baseline case-insensitively', { path: '/evil' }],

@@ -3,18 +3,23 @@ import { visit } from 'jsonc-parser'
 import semver from 'semver'
 
 import {
+  communityFieldsSchema,
   extensionSchema,
   namespace,
   type OfficialExtension,
   type OfficialFields,
   officialFieldsSchema,
-  rootSchema
+  rootSchema,
+  workerExtensionId,
+  workerExtensionSchema
 } from './contracts'
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
 const validateRoot = ajv.compile(rootSchema)
+const validateCommunity = ajv.compile<OfficialFields>(communityFieldsSchema)
 const validateFields = ajv.compile<OfficialFields>(officialFieldsSchema)
 const validateExtension = ajv.compile<OfficialExtension>(extensionSchema)
+const validateWorkerExtension = ajv.compile<OfficialExtension>(workerExtensionSchema)
 const extensionPath = `/extensions/${namespace}`
 
 // semver compares numeric prerelease identifiers as Numbers, even when parsed as strings.
@@ -88,19 +93,38 @@ export interface PluginTarget {
 
 /** Parse untrusted data only. This cannot authorize a publisher or load a module. */
 export function parseOfficialManifest(text: string | Uint8Array, target?: PluginTarget) {
+  return parseManifest(text, 'official', target)
+}
+
+export function parseCommunityManifest(text: string | Uint8Array, target?: PluginTarget) {
+  return parseManifest(text, 'community', target)
+}
+
+function parseManifest(text: string | Uint8Array, channel: 'official' | 'community', target?: PluginTarget) {
+  const validateIdentity = channel === 'official' ? validateFields : validateCommunity
   const root = readOfficialJson(text, 256 * 1024)
   if (!validateRoot(root)) throw schemaError('root', validateRoot.errors![0])
-  if (!validateFields(root)) throw schemaError('root', validateFields.errors![0])
+  if (!validateIdentity(root)) throw schemaError('root', validateIdentity.errors![0])
   const { name, version, extensions } = root
   if (!isReleaseVersion(version))
     throw new ManifestError('root', '/version', 'Expected a canonical version with safe numeric identifiers')
   const extension = extensions[namespace]
-  if (!validateExtension(extension)) throw schemaError('extension', validateExtension.errors![0])
+  const validate =
+    channel === 'official' &&
+    extension &&
+    typeof extension === 'object' &&
+    '$schema' in extension &&
+    extension.$schema === workerExtensionId
+      ? validateWorkerExtension
+      : validateExtension
+  if (!validate(extension)) throw schemaError('extension', validate.errors![0])
 
   for (const engine of ['sdk', 'cherry'] as const) {
     const range = extension.engines[engine]
     const pointer = extensionPath + '/engines/' + engine
     if (!semver.validRange(range)) throw new ManifestError('extension', pointer, 'Invalid version range')
+    if (extension.workers && engine === 'sdk' && !semver.subset(range, '^1.1.0'))
+      throw new ManifestError('compatibility', pointer, 'Worker entries require a compatible SDK 1.1 range')
     if (target && !semver.satisfies(target[engine], range)) {
       throw new ManifestError('compatibility', pointer, 'Incompatible engine version')
     }
