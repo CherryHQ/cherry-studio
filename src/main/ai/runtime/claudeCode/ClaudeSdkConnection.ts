@@ -82,6 +82,7 @@ import {
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { type ClaudeRefusalAttribution, readRefusalOriginalModel } from './refusalPresentation'
 import { expandClaudeSkillChips } from './skillChips'
 import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
@@ -152,6 +153,8 @@ export abstract class ClaudeSdkConnection<
   protected sdkModelId?: string
   protected approvalEmitter?: ToolApprovalEmitterHolder
   protected mcpToolMetadata?: Record<string, McpToolDisplayMetadata>
+  protected refusalAttribution?: ClaudeRefusalAttribution
+  private lastRefusalOriginalModel?: string
   protected resumeToken?: string
   private readonly currentSources = new Set<string>()
 
@@ -516,7 +519,7 @@ export abstract class ClaudeSdkConnection<
   }
 
   private async observeRoot(handle: ClaudeThreadHandle): Promise<void> {
-    const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol)
+    const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol, this.refusalAttribution)
     const contextId = this.context!.id
     this.rootContexts.set(handle.thread.id, this.context!)
     let legacy: ClaudeObservation['legacy']
@@ -554,6 +557,11 @@ export abstract class ClaudeSdkConnection<
             (control.type === 'autonomous-turn-state' && control.state === 'started')
           for (const control of batch.controls ?? [])
             if (opensTurn(control)) await this.handleControl(control, contextId)
+          for (const { source, message } of batch.native) {
+            if (source !== 'live') continue
+            const originalModel = readRefusalOriginalModel(message)
+            if (originalModel) this.lastRefusalOriginalModel = originalModel
+          }
           const replaces = batch.replaces ?? {}
           for (const [previous, replacement] of Object.entries(replaces))
             if (this.currentSources.delete(previous)) this.currentSources.add(replacement)
@@ -761,10 +769,12 @@ export abstract class ClaudeSdkConnection<
       if (contextId === this.context?.id)
         this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
     } else if (control.type === 'input-boundary') {
+      this.lastRefusalOriginalModel = undefined
       this.eventQueue.push({ type: this.isRunActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'autonomous-turn-state' && control.state === 'started') {
+      this.lastRefusalOriginalModel = undefined
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'session') {
@@ -818,10 +828,18 @@ export abstract class ClaudeSdkConnection<
       if (control.terminal || failure) this.runActive = false
       if (failure) {
         this.pendingAdmissionContextId = undefined
-        const error = new ClaudeCodeResultError(failure)
+        const refusalOriginalModel = this.lastRefusalOriginalModel
+        this.lastRefusalOriginalModel = undefined
+        const normalizedFailure =
+          failure.stopReason || !control.stopReason ? failure : { ...failure, stopReason: control.stopReason }
+        const error = new ClaudeCodeResultError(normalizedFailure, {
+          refusalAttribution: this.refusalAttribution,
+          refusalOriginalModel
+        })
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }
       }
+      this.lastRefusalOriginalModel = undefined
       if (!control.terminal) return
       this.updateResumeToken(control.sessionId)
       const checkpoint = ClaudeForkCheckpointSchema.safeParse({
@@ -923,7 +941,11 @@ export abstract class ClaudeSdkConnection<
         }
         const childContext = context
         const access = handle
-        const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol)
+        const metadata = new ClaudeMessageMetadata(
+          this.mcpToolMetadata,
+          this.localAgentProtocol,
+          this.refusalAttribution
+        )
         const responseOwners = new Set<string>()
         this.observationEnds.push(
           new Promise<void>((resolve) => {

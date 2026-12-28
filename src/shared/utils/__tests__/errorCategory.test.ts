@@ -1426,3 +1426,9 @@ describe('agent-session busy rejections (#26463)', () => {
     expect(classifyErrorCategory({ text: badRequestText })).toBe('bad_request')
   })
 })
+
+describe('classifyErrorCategory refusal finish reason', () => {
+  it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
+    expect(classifyErrorCategory({ finishReason })).toBe('content')
+  })
+})

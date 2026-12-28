@@ -624,7 +624,7 @@ describe('AgentSessionForkOperations recovery', () => {
     expect(journals.has(journal.operationId)).toBe(false)
   })
 
-  it('rejects a missing checkpoint before creating fork artifacts or rebuilding history', async () => {
+  it('rejects a pending assistant message before creating fork artifacts', async () => {
     const messageId = randomUUID()
     mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
     runtimeDriverRegistry.register({
@@ -635,17 +635,17 @@ describe('AgentSessionForkOperations recovery', () => {
         throw new Error('History validation must not connect')
       },
       async fork() {
-        throw new Error('Missing checkpoints must not reach native preparation')
+        throw new Error('Pending messages must not reach native preparation')
       }
     })
     forkRecoveryMocks.read.mockReturnValue({
       agent: { id: 'fork-agent' },
-      messages: [{ id: messageId, role: 'assistant', status: 'success', data: {} }]
+      messages: [{ id: messageId, role: 'assistant', status: 'pending', data: {} }]
     })
 
     await expect(new AgentSessionForkOperations().fork(randomUUID(), messageId)).rejects.toMatchObject({
       name: 'AgentSessionForkError',
-      reason: 'legacy_history'
+      reason: 'not_turn_boundary'
     })
     await expect(lstat(forkRoot)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(lstat(workspaceRoot)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -1457,32 +1457,22 @@ describe('AgentSessionRuntimeService', () => {
 
   it('blocks edits only on the source session until its fork settles', async () => {
     const service = new AgentSessionRuntimeService()
-    mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
-    runtimeDriverRegistry.register({
-      type: 'pi-durable',
-      validateSession() {},
-      isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
-      async connect() {
-        throw new Error('History validation must not connect')
-      },
-      async fork() {
-        throw new Error('Missing checkpoints must not reach native preparation')
-      }
-    })
-    forkRecoveryMocks.read.mockReturnValueOnce({
-      agent: { id: 'fork-agent' },
-      messages: [{ id: 'assistant-1', role: 'assistant', status: 'success', data: {} }]
-    })
-    const fork = service.forkSession('session-1', 'assistant-1')
-    const settled = expect(fork).rejects.toMatchObject({ reason: 'legacy_history' })
-    expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'fork_pending' })
-    expect(service.getSessionBusyState('session-2')).toEqual({ busy: false })
-    expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
-    expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
-    expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
-    expect(() => service.assertSessionEditable('session-2')).not.toThrow()
-    await settled
-    expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    const gate = Promise.withResolvers<string>()
+    const run = vi.spyOn(service['forks'] as any, 'run').mockReturnValue(gate.promise)
+    try {
+      const fork = service.forkSession('session-1', 'assistant-1')
+      expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'fork_pending' })
+      expect(service.getSessionBusyState('session-2')).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
+      expect(() => service.assertSessionEditable('session-2')).not.toThrow()
+      gate.resolve('forked-session')
+      await fork
+      expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    } finally {
+      run.mockRestore()
+    }
   })
 
   describe('idle-required slash commands', () => {
@@ -2502,6 +2492,34 @@ describe('AgentSessionRuntimeService', () => {
 
       // The turn left the runtime state, but its reply is still unpersisted:
       // backup drain verdicts and the restore pre-flight must keep seeing it.
+      await expect(service.drainInFlight({ timeoutMs: 100 })).resolves.toEqual({ stragglerIds: ['session-1'] })
+      expect(service.listActiveWork()).toContainEqual(
+        expect.objectContaining({ id: 'session-1', summary: expect.stringContaining('retainedFailed=true') })
+      )
+    })
+
+    it('reports a secondary-root retained failed turn to drainInFlight after settling idle', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, {
+        type: 'reply-delivery-failed',
+        turn,
+        error: { name: 'Error', message: 'terminal write rejected', stack: null }
+      })
+      // A Pi Durable secondary root owns the failed turn; there is no primary
+      // entry for the session, so a drain scanning only `entries` would miss it.
+      entry.secondaryContextId = 'secondary-context'
+      service['entries'].delete('session-1')
+      service['secondaryRoots'].set('secondary-context', entry)
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+      expect(entry.retainedFailedTurns?.has(turn.turnId)).toBe(true)
+
       await expect(service.drainInFlight({ timeoutMs: 100 })).resolves.toEqual({ stragglerIds: ['session-1'] })
       expect(service.listActiveWork()).toContainEqual(
         expect.objectContaining({ id: 'session-1', summary: expect.stringContaining('retainedFailed=true') })

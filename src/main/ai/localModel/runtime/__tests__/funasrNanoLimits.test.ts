@@ -11,7 +11,12 @@ import {
 } from '../utilityEntries/funasrNanoLimits'
 
 const metadataEntry = (key: string, value: string) =>
-  Buffer.concat([Buffer.from(key, 'latin1'), Buffer.from([0x12, value.length]), Buffer.from(value, 'latin1')])
+  Buffer.concat([
+    Buffer.from([0x0a, key.length]),
+    Buffer.from(key, 'latin1'),
+    Buffer.from([0x12, value.length]),
+    Buffer.from(value, 'latin1')
+  ])
 
 const trailingEntry = Buffer.from('r\x13\n\bio_dtype\x12\x07float32', 'latin1')
 
@@ -40,6 +45,11 @@ describe('parseOnnxMetadataInt', () => {
     const outOfRange = Buffer.concat([metadataEntry('max_total_len', '8'), trailingEntry])
     expect(parseOnnxMetadataInt(outOfRange, 'max_total_len', { min: 64, max: 131_072 })).toBeUndefined()
     expect(parseOnnxMetadataInt(trailingEntry, 'max_total_len', { min: 64, max: 131_072 })).toBeUndefined()
+  })
+
+  it('does not match a suffix of a different metadata key', () => {
+    const tail = Buffer.concat([metadataEntry('previous_max_total_len', '1024'), trailingEntry])
+    expect(parseOnnxMetadataInt(tail, 'max_total_len', { min: 64, max: 131_072 })).toBeUndefined()
   })
 })
 

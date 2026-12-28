@@ -1,5 +1,5 @@
 import { CheckCircle2, ChevronLeft, ChevronRight, HelpCircle } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button } from '@cherrystudio/ui'
@@ -13,6 +13,8 @@ import {
   parseAskUserQuestionToolInput,
   parseAskUserQuestionToolOutput
 } from '../shared/agentToolTypes'
+import { matchAskUserQuestionAnswerOptions, parseAskUserQuestionOptionLabel } from '../shared/askUserQuestionOption'
+import { AskUserQuestionRecommendedIcon } from '../shared/AskUserQuestionRecommendedIcon'
 import { SkeletonValue } from '../shared/GenericTools'
 import { useAskUserQuestionOptimisticInput } from './AskUserQuestionOptimisticContext'
 
@@ -52,6 +54,8 @@ interface CompletedContentProps {
 
 function CompletedContent({ question, answer }: CompletedContentProps) {
   const { t } = useTranslation()
+  const matchedOptions = answer ? matchAskUserQuestionAnswerOptions(answer, question.options) : undefined
+
   return (
     <div className="space-y-2">
       <div className="flex min-w-0 items-center gap-2">
@@ -66,7 +70,20 @@ function CompletedContent({ question, answer }: CompletedContentProps) {
         <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           <span className="shrink-0 text-foreground text-xs">{t('agent.askUserQuestion.answered')}</span>
-          <span className="text-primary text-sm">{answer}</span>
+          <span className="min-w-0 flex-1 break-words text-primary text-sm">
+            {matchedOptions
+              ? matchedOptions.map((option, index) => {
+                  const parsed = parseAskUserQuestionOptionLabel(option.label, option.recommended)
+                  return (
+                    <Fragment key={`${option.id ?? option.label}-${index}`}>
+                      {index > 0 && ', '}
+                      {parsed.label}
+                      {parsed.recommended && <AskUserQuestionRecommendedIcon />}
+                    </Fragment>
+                  )
+                })
+              : answer}
+          </span>
         </div>
       )}
     </div>

@@ -143,6 +143,7 @@ import {
   getKnowledgeBaseIdsFromParts,
   stripContextHandoffPart
 } from '@shared/data/types/uiParts'
+import { stripEditDraftMetadata } from '@shared/data/types/uiParts'
 import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
@@ -607,7 +608,7 @@ export class AgentSessionRuntimeService extends BaseService {
       .withWriteTx((tx) => agentSessionMessageService.readEditSnapshotTx(tx, sessionId, messageId))
     const actions = readHistoryActions(sessionId, [messageId]).get(messageId)
     if (!actions || actions.edit) throw new AgentSessionEditError(actions?.edit ?? 'checkpoint_unsupported')
-    const parts = snapshot.user.data.parts ?? []
+    const parts = stripEditDraftMetadata(snapshot.user.data.parts ?? [])
     await validateEditedInput(parts)
     return { messageId, version: snapshot.version, parts, replacementScope: snapshot.replacementScope }
   }
@@ -629,7 +630,13 @@ export class AgentSessionRuntimeService extends BaseService {
   editSession<T>(
     sessionId: string,
     target: AgentSessionEditTarget,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      nativeEdit?: boolean
+    ) => T
   ): Promise<T> {
     this.assertSessionEditable(sessionId)
     const editing = this.forks.edit(
@@ -2898,11 +2905,12 @@ export class AgentSessionRuntimeService extends BaseService {
     // A failed turn settled to idle by `markTurnTerminal` leaves the runtime
     // turns but its reply is still unpersisted in `retainedFailedTurns`; a drain
     // verdict must keep reporting it or a backup snapshot could be authorized
-    // without the recoverable reply.
+    // without the recoverable reply. Secondary roots own retained replies too,
+    // so scan `allEntries()` (primary + secondary), not just `entries`.
     const retainedIds = () =>
-      [...this.entries]
+      [...this.allEntries()]
         .filter(
-          ([, entry]) =>
+          (entry) =>
             entry.closing ||
             getAgentSessionRuntimeTurns(entry.runtimeState).some(
               (turn) => getAgentSessionRuntimeReply(entry.runtimeState, turn)?.delivery.kind === 'failed'
@@ -2911,7 +2919,7 @@ export class AgentSessionRuntimeService extends BaseService {
               ({ turn }) => !entry.persistedMessageIds?.has(turn.runId)
             )
         )
-        .map(([sessionId]) => sessionId)
+        .map((entry) => entry.sessionId)
     try {
       for (;;) {
         collect()

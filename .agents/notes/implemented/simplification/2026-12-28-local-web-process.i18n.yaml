@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/simplification/2026-12-28-local-web-process.md
+2026-12-28-local-web-process.md: 10ccbc45c89007f222b32baca88fdb07742a13a5
+2026-12-28-local-web-process.zh.md: e84f06565ecd4b42b996ad37d54168e61665275c
