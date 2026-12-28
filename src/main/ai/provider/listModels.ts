@@ -266,12 +266,12 @@ function readOllamaContextLength(modelInfo: Record<string, unknown> | undefined)
  * alone overruns the window and Ollama truncates the conversation away (#18643). Its own guidance
  * puts agent and coding workloads at 64k+, which only the model's real window can satisfy.
  */
-async function fetchOllamaContextWindow(
+async function fetchOllamaModelDetails(
   baseUrl: string,
   provider: Provider,
   model: string,
   signal?: AbortSignal
-): Promise<number | undefined> {
+): Promise<{ contextWindow?: number; vision?: boolean }> {
   try {
     const { value } = await postJsonToApi({
       url: `${baseUrl}/api/show`,
@@ -285,11 +285,14 @@ async function fetchOllamaContextWindow(
       abortSignal: signal,
       fetch: modelListFetch
     })
-    return readOllamaContextLength(value.model_info)
+    return {
+      contextWindow: readOllamaContextLength(value.model_info),
+      vision: value.capabilities?.includes('vision')
+    }
   } catch (error) {
     // A model that cannot be inspected still belongs in the list; it falls back to the default window.
-    logger.warn('failed to read Ollama context length', { model, error })
-    return undefined
+    logger.warn('failed to read Ollama model details', { model, error })
+    return {}
   }
 }
 
@@ -306,19 +309,19 @@ const ollamaFetcher: ModelFetcher = {
       abortSignal: signal
     })
     const models = dedup(response.models, (m) => m.name)
-    const contextWindows = await Promise.all(
-      models.map((m) => fetchOllamaContextWindow(baseUrl, provider, m.name, signal))
-    )
+    const details = await Promise.all(models.map((m) => fetchOllamaModelDetails(baseUrl, provider, m.name, signal)))
     return listing(
       models.map((m, index) => {
+        const { contextWindow, vision } = details[index]
         const capabilities: Model['capabilities'] = []
         if (m.capabilities?.includes('thinking')) capabilities.push(MODEL_CAPABILITY.REASONING)
         if (m.capabilities?.includes('tools')) capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
         if (m.capabilities?.includes('embedding')) capabilities.push(MODEL_CAPABILITY.EMBEDDING)
+        if (vision || m.capabilities?.includes('vision')) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
         return toModel(m.name, provider, {
           ownedBy: 'ollama',
           capabilities,
-          ...(contextWindows[index] ? { contextWindow: contextWindows[index] } : {})
+          ...(contextWindow ? { contextWindow } : {})
         })
       })
     )

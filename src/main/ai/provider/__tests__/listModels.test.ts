@@ -583,15 +583,28 @@ describe('listModels — Ollama capabilities', () => {
     })
   })
 
-  it('still lists a model whose /api/show call fails', async () => {
+  it('keeps vision from /api/show alongside tools from /api/tags without enabling it for text models', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({
-      value: { models: [{ name: 'qwen3:32b', capabilities: ['completion'] }] }
+      value: { models: [{ name: 'photo-review:latest', capabilities: ['tools'] }, { name: 'writer:latest' }] }
+    })
+    aiSdkPostJsonToApiMock.mockResolvedValueOnce({ value: { capabilities: ['completion', 'vision'] } })
+
+    const { models } = await listModels(makeOllamaProvider())
+
+    expect(models[0].capabilities).toEqual([MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION])
+    expect(models[1].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  })
+
+  it('keeps vision from /api/tags when /api/show fails', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { models: [{ name: 'gemma4:latest', capabilities: ['completion', 'vision'] }] }
     })
     aiSdkPostJsonToApiMock.mockRejectedValueOnce(new Error('connection refused'))
 
     const { models } = await listModels(makeOllamaProvider())
 
     expect(models).toHaveLength(1)
+    expect(models[0].capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
     expect(models[0].contextWindow).toBeUndefined()
   })
 
