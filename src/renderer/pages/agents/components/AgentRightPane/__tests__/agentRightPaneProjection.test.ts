@@ -6,6 +6,7 @@ import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/mess
 
 import {
   buildAgentRightPaneStatus,
+  buildAgentShellFlowProjection,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
   findAgentToolFlowMeta,
@@ -1384,7 +1385,15 @@ describe('findAgentToolFlowMeta', () => {
 
   it('flags shell tool calls so background shell flows do not use a subagent avatar', () => {
     const shellPart = toolPart('shell-1', 'Bash', undefined, 'output-available', { command: 'pnpm test' })
+    const runCommandPart = toolPart('shell-2', 'run_command', undefined, 'input-available', {
+      CommandLine: 'pnpm dev'
+    })
     expect(findAgentToolFlowMeta([message('m1', [shellPart])], { m1: [shellPart] }, 'shell-1')).toEqual({
+      agentId: undefined,
+      role: undefined,
+      isShell: true
+    })
+    expect(findAgentToolFlowMeta([message('m1', [runCommandPart])], { m1: [runCommandPart] }, 'shell-2')).toEqual({
       agentId: undefined,
       role: undefined,
       isShell: true
@@ -1413,5 +1422,135 @@ describe('findAgentToolFlowMeta', () => {
         role: undefined
       }
     )
+  })
+})
+
+describe('buildAgentShellFlowProjection', () => {
+  it('projects a running ACP run_command without output as in_progress with command and cwd', () => {
+    const part = toolPart('cmd-1', 'run_command', undefined, 'input-available', {
+      CommandLine: 'PATH="/opt/node/bin:$PATH" pnpm test',
+      Cwd: '/workspace/app'
+    })
+
+    expect(buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-1')).toEqual({
+      command: 'PATH="/opt/node/bin:$PATH" pnpm test',
+      cwd: '/workspace/app',
+      status: 'in_progress'
+    })
+  })
+
+  it('prefers live canonical terminal output and metadata while the shell command is running', () => {
+    const part = {
+      type: 'dynamic-tool',
+      toolCallId: 'cmd-live',
+      toolName: 'run_command',
+      state: 'input-available',
+      input: { CommandLine: 'pnpm dev' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'shell',
+            command: 'pnpm dev',
+            cwd: '/workspace',
+            terminal: {
+              output: '  ready on http://localhost:3000\n',
+              truncated: true
+            }
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+
+    expect(buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-live')).toEqual({
+      command: 'pnpm dev',
+      cwd: '/workspace',
+      output: '  ready on http://localhost:3000\n',
+      status: 'in_progress',
+      truncated: true
+    })
+  })
+
+  it('keeps a background-promoted shell in_progress and omits raw backgroundTaskId launch receipts', () => {
+    const part = toolPart(
+      'cmd-bg',
+      'Bash',
+      undefined,
+      'output-available',
+      { command: 'sleep 300', description: 'Wait in background' },
+      { backgroundTaskId: 'task-bg-1' }
+    )
+
+    expect(
+      buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-bg', undefined, {
+        id: 'task-bg-1',
+        toolUseId: 'cmd-bg',
+        title: 'sleep 300',
+        status: 'in_progress',
+        taskType: 'local_bash'
+      })
+    ).toEqual({
+      command: 'sleep 300',
+      description: 'Wait in background',
+      status: 'in_progress'
+    })
+  })
+
+  it('projects stdout, stderr, exit code, and duration on completed shell tasks', () => {
+    const part = toolPart(
+      'cmd-done',
+      'Bash',
+      undefined,
+      'output-available',
+      { command: 'pnpm lint' },
+      { stdout: 'ok', stderr: '1 warning', exitCode: 0 }
+    )
+
+    expect(
+      buildAgentShellFlowProjection([message('m1', [part])], { m1: [part] }, 'cmd-done', undefined, {
+        id: 'task-done',
+        toolUseId: 'cmd-done',
+        title: 'pnpm lint',
+        status: 'completed',
+        taskType: 'local_bash',
+        usage: { durationMs: 4200 }
+      })
+    ).toEqual({
+      command: 'pnpm lint',
+      output: 'ok\n1 warning',
+      status: 'completed',
+      exitCode: 0,
+      durationMs: 4200
+    })
+  })
+
+  it('projects errorText and stopped status cleanly', () => {
+    const failedPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'cmd-err',
+      toolName: 'Bash',
+      state: 'output-error',
+      input: { command: 'false' },
+      errorText: 'Command exited with code 1'
+    } as unknown as CherryMessagePart
+
+    expect(buildAgentShellFlowProjection([message('m1', [failedPart])], { m1: [failedPart] }, 'cmd-err')).toEqual({
+      command: 'false',
+      errorText: 'Command exited with code 1',
+      status: 'error'
+    })
+
+    const stoppedPart = toolPart('cmd-stop', 'Bash', undefined, 'input-available', { command: 'tail -f log' })
+    expect(
+      buildAgentShellFlowProjection([message('m1', [stoppedPart])], { m1: [stoppedPart] }, 'cmd-stop', undefined, {
+        id: 'task-stop',
+        toolUseId: 'cmd-stop',
+        title: 'tail -f log',
+        status: 'stopped',
+        taskType: 'local_bash'
+      })
+    ).toEqual({
+      command: 'tail -f log',
+      status: 'stopped'
+    })
   })
 })

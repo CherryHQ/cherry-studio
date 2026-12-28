@@ -3363,6 +3363,118 @@ describe('AgentRightPane', () => {
     }
   })
 
+  it('renders a running background shell task with command and running status instead of a thinking message list', () => {
+    const shellPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'cmd-bg-1',
+      toolName: 'run_command',
+      state: 'input-available',
+      input: { CommandLine: 'PATH="/opt/node/bin:$PATH" pnpm test', Cwd: '/workspace' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'shell',
+            command: 'PATH="/opt/node/bin:$PATH" pnpm test',
+            cwd: '/workspace'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const taskEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'task-bg-1',
+        toolUseId: 'cmd-bg-1',
+        taskType: 'local_bash',
+        title: 'PATH="/opt/node/bin:$PATH" pnpm test',
+        status: 'in_progress',
+        canStop: true
+      }
+    } as unknown as CherryMessagePart
+    backgroundTasksState.value = [
+      {
+        id: 'task-bg-1',
+        type: 'local_bash',
+        description: 'PATH="/opt/node/bin:$PATH" pnpm test',
+        toolCallId: 'cmd-bg-1'
+      }
+    ]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [shellPart, taskEvent], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ m1: [shellPart, taskEvent] }}>
+        <OpenFlowButton label="open bg shell" title='PATH="/opt/node/bin:$PATH" pnpm test' toolCallId="cmd-bg-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open bg shell' }))
+
+    const shellView = screen.getByTestId('agent-shell-flow-view')
+    expect(shellView).toHaveTextContent('message.tools.agent_background')
+    expect(shellView).toHaveTextContent('PATH="/opt/node/bin:$PATH" pnpm test')
+    expect(shellView).toHaveTextContent('/workspace')
+    expect(within(shellView).getByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeVisible()
+    expect(screen.queryByTestId('message-list')).toBeNull()
+    expect(screen.queryByText('stream.thinking')).toBeNull()
+  })
+
+  it('renders a running background workflow without child messages using workflow status instead of thinking', () => {
+    const workflowPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'wf-1',
+      toolName: 'run_workflow',
+      state: 'input-available',
+      input: {}
+    } as unknown as CherryMessagePart
+    const taskEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'task-wf-1',
+        toolUseId: 'wf-1',
+        taskType: 'local_workflow',
+        workflowName: 'Nightly audit',
+        title: 'Nightly audit',
+        activeText: 'Scanning modules',
+        status: 'in_progress',
+        canStop: true
+      }
+    } as unknown as CherryMessagePart
+    backgroundTasksState.value = [
+      { id: 'task-wf-1', type: 'local_workflow', description: 'Nightly audit', toolCallId: 'wf-1' }
+    ]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [workflowPart, taskEvent], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ m1: [workflowPart, taskEvent] }}>
+        <OpenFlowButton label="open bg workflow" title="Nightly audit" toolCallId="wf-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open bg workflow' }))
+
+    const workflowView = screen.getByTestId('agent-workflow-flow-view')
+    expect(workflowView).toHaveTextContent('message.tools.agent_background')
+    expect(workflowView).toHaveTextContent('Nightly audit')
+    expect(workflowView).toHaveTextContent('Scanning modules')
+    expect(screen.queryByTestId('message-list')).toBeNull()
+  })
+
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
     const initialPlan = planPart(
       [
