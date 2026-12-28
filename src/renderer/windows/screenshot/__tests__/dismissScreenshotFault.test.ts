@@ -60,7 +60,7 @@ describe('dismissScreenshotFault', () => {
   it('reports an error whose name accessor answers once and then throws', async () => {
     const thrown = new Error('overlay boom')
     // V8 formats `stack` lazily and reads `name` while doing so; materialize it so only our reads count.
-    void thrown.stack
+    expect(thrown.stack).toContain('overlay boom')
     let reads = 0
     Object.defineProperty(thrown, 'name', {
       get() {
