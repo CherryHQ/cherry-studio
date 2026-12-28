@@ -19,6 +19,7 @@ import {
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { readPiTextSignaturePhase } from '@shared/ai/messagePhase'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { normalizeCoordinatorActivityLabel } from '@shared/data/api/schemas/personalAssistant'
 
 import {
   durableToolPolicySnapshot,
@@ -269,11 +270,11 @@ export function createDurableCoordinatorTools(
             const runtime = application.getExisting('AgentSessionRuntimeService')
             const first = api.taskId === turn.runId
             const calls = message.content.filter((part) => part.type === 'toolCall')
-            // A final answer is private, as is every later generation after a delivery or delegation attempt.
+            // A final answer is private, as is every later generation after a public delivery attempt.
             if (
               message.stopReason !== 'toolUse' ||
               !calls.length ||
-              calls.some(({ name }) => assistantDeclarationTools.includes(name) || toolsByName.get(name)?.delegation)
+              calls.some(({ name }) => assistantDeclarationTools.includes(name))
             ) {
               runtime?.updateAssistantActivity(origin, first, message.stopReason === 'error' ? '' : null)
               return
@@ -283,8 +284,7 @@ export function createDurableCoordinatorTools(
               .findLast((part) => part.type === 'text')
             const phase = readPiTextSignaturePhase(text)
             const canLabel = phase === undefined || phase === 'commentary'
-            const label =
-              text && (canLabel && text.text.trim() && !/[\r\n\u2028\u2029]/u.test(text.text) ? text.text : '')
+            const label = text && (canLabel ? normalizeCoordinatorActivityLabel(text.text) : '')
             runtime?.updateAssistantActivity(origin, first, label)
           } catch (error) {
             context.abortSignal?.throwIfAborted()
