@@ -6391,6 +6391,7 @@
   "settings.mcp.argsTooltip": "แต่ละอาร์กิวเมนต์ในบรรทัดใหม่",
   "settings.mcp.baseUrlTooltip": "URL ฐานของเซิร์ฟเวอร์ระยะไกล",
   "settings.mcp.builtinServers": "เซิร์ฟเวอร์ในตัว",
+  "settings.mcp.builtinServersDescriptions.arcmira": "ค้นหาคำพูดพร้อมเวลาอ้างอิง ผู้พูด สปอนเซอร์ และตัวติดตามการกล่าวถึงจากบทถอดเสียง YouTube และพอดแคสต์ ต้องมีบัญชี Arcmira (มีแพ็กเกจฟรี) การอ่านแบบมีค่าใช้จ่ายและการแจ้งเตือนตัวติดตามจะใช้เครดิตจากแผนของคุณ",
   "settings.mcp.builtinServersDescriptions.brave_search": "MCP server ที่รวม Brave Search API ให้ฟังก์ชันค้นหาเว็บและค้นหาในเครื่อง ต้องกำหนดค่าตัวแปรสภาพแวดล้อม BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.browser": "ควบคุมหน้าต่าง Electron แบบ headless ผ่าน Chrome DevTools Protocol เครื่องมือ: เปิด URL, รัน JS บรรทัดเดียว, รีเซ็ตเซสชัน",
   "settings.mcp.builtinServersDescriptions.cloudbase": "เซิร์ฟเวอร์ MCP ของ CloudBase สำหรับฐานข้อมูล ฟังก์ชันคลาวด์ พื้นที่จัดเก็บออบเจ็กต์ โฮสติ้งแบบสแตติก และการดีพลอย ต้องลงชื่อเข้าใช้ด้วยบัญชี CloudBase",

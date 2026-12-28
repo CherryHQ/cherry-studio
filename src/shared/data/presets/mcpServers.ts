@@ -122,6 +122,16 @@ const hypepaperManualApprovalTools = [
   'sota_alarm_ack'
 ] as const
 
+// Require confirmation before Arcmira uses credits from the account's plan, updates monitors, or submits feedback.
+// Keep arcmira_describe auto-approved because it is read-only reference discovery and bills nothing.
+const arcmiraManualApprovalTools = [
+  'arcmira_youtube_search',
+  'arcmira_youtube_transcript',
+  'arcmira_execute_read',
+  'arcmira_execute_write',
+  'arcmira_feedback'
+] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -309,6 +319,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(hypepaperManualApprovalTools),
     isActive: false,
     provider: 'HypePaper',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.arcmira,
+    reference: 'https://arcmira.com/?src=dir-cherry-studio',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.arcmira.com/mcp',
+    toolSettings: requireApproval(arcmiraManualApprovalTools),
+    isActive: false,
+    provider: 'Arcmira',
     installSource: 'builtin',
     isTrusted: true
   }

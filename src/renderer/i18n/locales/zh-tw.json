@@ -6391,6 +6391,7 @@
   "settings.mcp.argsTooltip": "每個參數佔一行",
   "settings.mcp.baseUrlTooltip": "遠端 URL 位址",
   "settings.mcp.builtinServers": "內建伺服器",
+  "settings.mcp.builtinServersDescriptions.arcmira": "搜尋 YouTube 與 Podcast 逐字稿中的時間戳記引述、說話者、贊助商及提及監控。需要 Arcmira 帳戶（提供免費方案）。付費讀取與監控通知會使用您方案中的額度。",
   "settings.mcp.builtinServersDescriptions.brave_search": "一個整合了 Brave 搜尋 API 的 MCP 伺服器實作，提供網頁與本機搜尋雙重功能。需要設定 BRAVE_API_KEY 環境變數",
   "settings.mcp.builtinServersDescriptions.browser": "透過頁面快照瀏覽網頁，點選和輸入、切換分頁及處理對話框。預設在背景執行。",
   "settings.mcp.builtinServersDescriptions.cloudbase": "騰訊雲開發 CloudBase 的 MCP 伺服器，提供資料庫、雲端函式、雲端儲存、靜態託管與部署能力。需要透過 CloudBase 帳號完成登入授權",

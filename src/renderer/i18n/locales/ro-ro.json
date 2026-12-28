@@ -6396,6 +6396,7 @@
   "settings.mcp.argsTooltip": "Fiecare argument pe o linie nouă",
   "settings.mcp.baseUrlTooltip": "URL de bază server la distanță",
   "settings.mcp.builtinServers": "Servere integrate",
+  "settings.mcp.builtinServersDescriptions.arcmira": "Caută în transcrierile YouTube și podcast citate cu marcaje temporale, vorbitori, sponsori și monitoare de mențiuni. Necesită un cont Arcmira (plan gratuit disponibil). Citirile plătite și alertele de monitorizare folosesc credite din planul tău.",
   "settings.mcp.builtinServersDescriptions.brave_search": "O implementare de server MCP care integrează API-ul Brave Search, oferind funcționalități de căutare web și locală. Necesită configurarea variabilei de mediu BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.browser": "Navighează folosind instantanee ale paginilor, apasă și introdu text în elemente, schimbă filele și gestionează dialogurile. Rulează implicit în fundal.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "Server MCP CloudBase pentru baze de date, funcții cloud, stocare de obiecte, găzduire statică și implementări. Necesită autentificare cu un cont CloudBase",
