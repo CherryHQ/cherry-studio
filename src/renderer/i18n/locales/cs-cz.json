@@ -7378,7 +7378,6 @@
   "settings.redaction.flow.empty": "Tok dat se zobrazí po kontrole požadavků.",
   "settings.redaction.flow.more_items": "+{{count}} dalších",
   "settings.redaction.hero.range_label": "Časové období",
-  "settings.redaction.hero.source_summary_clean": "Zkontrolováno {{checked}} · Nic k maskování",
   "settings.redaction.hero.source_summary_redacted": "Zkontrolováno {{checked}} · Maskováno {{redacted}} · Pouze podle pravidel {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Denní vývoj maskování",
   "settings.redaction.hero.stat_unrestored": "Neobnoveno",

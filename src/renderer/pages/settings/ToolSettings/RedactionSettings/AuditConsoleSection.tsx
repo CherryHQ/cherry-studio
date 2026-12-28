@@ -1,6 +1,7 @@
-import { ChevronRight, FileSearch, List, Radio, SearchX, Tags } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { ChevronLeft, ChevronRight, FileSearch, List, Radio, SearchX, Tags } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR, { SWRConfig } from 'swr'
 
 import {
   Badge,
@@ -14,24 +15,24 @@ import {
   SelectValue,
   Tooltip
 } from '@cherrystudio/ui'
-import { useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import {
   REDACTION_LAYERS,
   type RedactionAuditRecord,
-  type RedactionDistinctValueItem,
   type RedactionLayer,
   type RedactionLiveEvent,
   type RedactionOverviewStats,
   type RedactionRequestSourceType,
   type RedactionRetentionDays
 } from '@shared/data/types/redaction'
+import type { InputFor } from '@shared/ipc/types'
 
 import { settingsSelectContentClassName } from '../../settingsStyles'
 import { layerIndicators, RequestRoute } from './RedactionIndicators'
 import { RedactionValueRow } from './RedactionValueRow'
-import { RequestDetailDialog } from './RequestDetailDialog'
+import { auditTimestamp, RequestDetailDialog } from './RequestDetailDialog'
 
 export interface AuditConsoleSectionProps {
   days: RedactionRetentionDays
@@ -44,17 +45,20 @@ type LayerFilter = 'all' | RedactionLayer
 type SourceFilter = 'all' | RedactionRequestSourceType
 
 const MAX_LIVE_EVENTS = 50
+const PAGE_SIZE = 50
+const searchOptions = { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
 
 function RequestRow({ row, onOpen }: { row: RedactionAuditRecord; onOpen?: (id: string) => void }) {
   const { t } = useTranslation()
-  const time = new Date(row.createdAt)
+  const time = new Date(row.createdAt).toISOString()
   const content = (
     <>
       <time
-        dateTime={time.toISOString()}
+        dateTime={time}
         className="text-xs text-muted-foreground tabular-nums"
-        title={time.toLocaleString()}>
-        {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
+        title={auditTimestamp.format(row.createdAt)}>
+        {time.slice(11, 16)}
+        {!onOpen && <span className="block">UTC</span>}
       </time>
       <RequestRoute request={row} />
       <span className="col-start-2 row-start-2 flex flex-wrap items-center gap-3 @[540px]/redaction:col-auto @[540px]/redaction:row-auto">
@@ -103,62 +107,21 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [providerFilter, setProviderFilter] = useState('all')
   const [search, setSearch] = useState('')
+  const keyword = mode === 'live' ? '' : search.trim()
+  const [searchReady, setSearchReady] = useState(false)
+  useEffect(() => {
+    if (!search.trim() || mode === 'live' || searchReady) return
+    const timer = setTimeout(() => setSearchReady(true), 300)
+    return () => clearTimeout(timer)
+  }, [mode, search, searchReady])
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null)
   const [liveEvents, setLiveEvents] = useState<RedactionLiveEvent[]>([])
-  const queryParams = useMemo(
-    () => ({
-      days,
-      ...(layerFilter !== 'all' ? { layer: layerFilter } : {}),
-      ...(sourceFilter !== 'all' ? { sourceType: sourceFilter } : {}),
-      ...(providerFilter !== 'all' ? { providerId: providerFilter } : {})
-    }),
-    [days, layerFilter, sourceFilter, providerFilter]
-  )
-
-  const keyword = mode === 'live' ? '' : search.trim()
-  const requestList = useQuery('/redaction/requests', {
-    query: queryParams,
-    enabled: mode === 'requests' && !keyword
-  })
-  const valueList = useQuery('/redaction/values', {
-    query: queryParams,
-    enabled: mode === 'values' && !keyword
-  })
-
-  // Keep original-value keywords out of DataApi diagnostics and shared query caches.
-  const [retry, setRetry] = useState(0)
-  const [matches, setMatches] = useState<{
-    requests?: RedactionAuditRecord[]
-    values?: RedactionDistinctValueItem[]
-    failed?: boolean
-  }>()
-  useEffect(() => {
-    if (!keyword) return
-    let active = true
-    const timer = setTimeout(async () => {
-      const input = { ...queryParams, search: keyword }
-      try {
-        const result =
-          mode === 'requests'
-            ? { requests: await ipcApi.request('redaction.search_requests', input) }
-            : { values: await ipcApi.request('redaction.search_values', input) }
-        if (active) setMatches(result)
-      } catch {
-        if (active) setMatches({ failed: true })
-      }
-    }, 300)
-    return () => {
-      active = false
-      clearTimeout(timer)
-      setMatches(undefined)
-    }
-  }, [mode, keyword, queryParams, retry])
-
-  const pending = { isLoading: !matches, error: matches?.failed, refetch: () => setRetry((n) => n + 1) }
-  const requests = keyword ? { ...pending, data: matches?.requests } : requestList
-  const values = keyword ? { ...pending, data: matches?.values } : valueList
-  const current = mode === 'live' ? null : mode === 'requests' ? requests : values
-
+  const query = {
+    days,
+    ...(layerFilter !== 'all' ? { layer: layerFilter } : {}),
+    ...(sourceFilter !== 'all' ? { sourceType: sourceFilter } : {}),
+    ...(providerFilter !== 'all' ? { providerId: providerFilter } : {})
+  }
   useEffect(
     () =>
       ipcApi.on('redaction.live_event', (event) => {
@@ -174,19 +137,6 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
     if (providerFilter !== 'all' && !names.has(providerFilter)) names.set(providerFilter, providerFilter)
     return [...names]
   }, [overview?.flowEdges, liveEvents, providerFilter])
-
-  const groupedRequests = useMemo(() => {
-    const groups = new Map<string, RedactionAuditRecord[]>()
-    const today = new Date().toDateString()
-    for (const row of requests.data ?? []) {
-      const date = new Date(row.createdAt)
-      const label = date.toDateString() === today ? t('settings.redaction.hero.today') : date.toLocaleDateString()
-      const rows = groups.get(label) ?? []
-      rows.push(row)
-      groups.set(label, rows)
-    }
-    return [...groups]
-  }, [requests.data, t])
 
   const filteredLiveEvents = liveEvents.filter((event) => {
     if (sourceFilter !== 'all' && event.sourceType !== sourceFilter) return false
@@ -204,9 +154,6 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
     setProviderFilter('all')
   }
   const searchLabel = mode === 'live' ? t('common.search') : t('settings.redaction.audit.search_placeholder')
-  const empty = mode === 'live' ? !filteredLiveEvents.length : !current?.data?.length
-  const EmptyIcon = filtered ? SearchX : mode === 'live' ? Radio : FileSearch
-
   return (
     <section className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -282,7 +229,10 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
             aria-label={searchLabel}
             maxLength={120}
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearchReady(false)
+              setSearch(event.target.value)
+            }}
             onClear={() => setSearch('')}
             clearLabel={t('common.clear')}
           />
@@ -308,10 +258,125 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
           )
         })}
       </div>
-      {current?.error && !current.data ? (
+      {keyword && !searchReady ? (
+        <div role="status" className="py-8 text-center text-xs text-muted-foreground">
+          {t('common.loading')}
+        </div>
+      ) : (
+        <AuditResults
+          search={keyword}
+          key={JSON.stringify([mode, query, !!keyword])}
+          mode={mode}
+          filters={query}
+          filteredLiveEvents={filteredLiveEvents}
+          enabled={enabled}
+          filtered={filtered}
+          reset={reset}
+          onOpen={setSelectedRequestId}
+        />
+      )}
+      <RequestDetailDialog
+        requestId={selectedRequestId}
+        onOpenChange={(open) => {
+          if (!open) setSelectedRequestId(null)
+        }}
+      />
+    </section>
+  )
+}
+
+interface AuditResultsProps {
+  mode: AuditViewMode
+  filters: Omit<InputFor<'redaction.search_requests'>, 'search'>
+  search: string
+  filteredLiveEvents: RedactionLiveEvent[]
+  enabled: boolean
+  filtered: boolean
+  reset: () => void
+  onOpen: (id: string) => void
+}
+
+function AuditResults(props: AuditResultsProps) {
+  const [offset, setOffset] = useState(0)
+  const start = useRef<HTMLDivElement>(null)
+  // Inactive pages can miss deletions. Keep the audit cache only for the visible page.
+  return (
+    <div ref={start}>
+      <SWRConfig key={offset} value={{ provider: () => new Map() }}>
+        <AuditPage
+          {...props}
+          offset={offset}
+          onPageChange={(next) => {
+            setOffset(next)
+            start.current?.scrollIntoView({ block: 'start' })
+          }}
+        />
+      </SWRConfig>
+    </div>
+  )
+}
+
+function AuditPage({
+  mode,
+  filters,
+  search,
+  filteredLiveEvents,
+  enabled,
+  filtered,
+  reset,
+  onOpen,
+  offset,
+  onPageChange
+}: AuditResultsProps & { offset: number; onPageChange: (offset: number) => void }) {
+  const { t } = useTranslation()
+  // Fetch one extra row because the list endpoints do not return filtered totals.
+  const query = { ...filters, offset, limit: PAGE_SIZE + 1 }
+  const requestList = useQuery('/redaction/requests', { query, enabled: mode === 'requests' && !search })
+  const valueList = useQuery('/redaction/values', { query, enabled: mode === 'values' && !search })
+  // Each page owns its cache. Keep sensitive keywords out of DataApi diagnostics and SWR keys.
+  const requestSearch = useSWR(
+    mode === 'requests' && search ? 'redaction.search_requests' : null,
+    () => ipcApi.request('redaction.search_requests', { ...query, search }),
+    searchOptions
+  )
+  const valueSearch = useSWR(
+    mode === 'values' && search ? 'redaction.search_values' : null,
+    () => ipcApi.request('redaction.search_values', { ...query, search }),
+    searchOptions
+  )
+  const requests = search ? requestSearch : requestList
+  const values = search ? valueSearch : valueList
+  const current = mode === 'live' ? null : mode === 'requests' ? requests : values
+  useDataChange(['/redaction/requests', '/redaction/values'], () => void current?.mutate())
+
+  const count = current?.data?.length
+  const hasNext = (count ?? 0) > PAGE_SIZE
+  // Retention or clearing the log can remove the last page while it is open.
+  useEffect(() => {
+    if (offset && count === 0) onPageChange(0)
+  }, [offset, count, onPageChange])
+
+  const groupedRequests = useMemo(() => {
+    const groups = new Map<string, RedactionAuditRecord[]>()
+    for (const row of requests.data?.slice(0, PAGE_SIZE) ?? []) {
+      const day = new Date(row.createdAt).toISOString().slice(0, 10)
+      const rows = groups.get(day) ?? []
+      rows.push(row)
+      groups.set(day, rows)
+    }
+    return [...groups]
+  }, [requests.data])
+  const today = new Date().toISOString().slice(0, 10)
+
+  const empty = mode === 'live' ? !filteredLiveEvents.length : !current?.data?.length
+  const EmptyIcon = filtered ? SearchX : mode === 'live' ? Radio : FileSearch
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {current?.error ? (
         <div role="alert" className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
           {t('settings.redaction.audit.load_failed')}
-          <Button variant="outline" size="sm" onClick={() => void current.refetch()}>
+          <Button variant="outline" size="sm" onClick={() => void current.mutate()}>
             {t('common.retry')}
           </Button>
         </div>
@@ -342,10 +407,12 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
       ) : mode === 'requests' ? (
         groupedRequests.map(([day, rows]) => (
           <div key={day}>
-            <h3 className="px-2 pb-2 text-xs font-medium text-muted-foreground">{day}</h3>
+            <h3 className="px-2 pb-2 text-xs font-medium text-muted-foreground">
+              {day === today ? t('settings.redaction.hero.today') : day} (UTC)
+            </h3>
             <div className="divide-y divide-border-subtle border-t border-border-subtle">
               {rows.map((row) => (
-                <RequestRow key={row.id} row={row} onOpen={setSelectedRequestId} />
+                <RequestRow key={row.id} row={row} onOpen={onOpen} />
               ))}
             </div>
           </div>
@@ -353,16 +420,37 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
       ) : (
         <div className="divide-y divide-border-subtle border-t border-border-subtle">
           {mode === 'values'
-            ? values.data?.map((item) => <RedactionValueRow key={item.valueHash} item={item} />)
+            ? values.data?.slice(0, PAGE_SIZE).map((item) => <RedactionValueRow key={item.valueHash} item={item} />)
             : filteredLiveEvents.map((row) => <RequestRow key={row.id} row={row} />)}
         </div>
       )}
-      <RequestDetailDialog
-        requestId={selectedRequestId}
-        onOpenChange={(open) => {
-          if (!open) setSelectedRequestId(null)
-        }}
-      />
-    </section>
+      {current && !current.isLoading && (offset > 0 || hasNext) && (
+        <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+          {count ? (
+            <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+              {offset + 1}–{offset + Math.min(count, PAGE_SIZE)}
+            </span>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={offset === 0}
+            onClick={() => onPageChange(offset - PAGE_SIZE)}>
+            <ChevronLeft aria-hidden />
+            {t('common.previous')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!hasNext}
+            onClick={() => onPageChange(offset + PAGE_SIZE)}>
+            {t('common.next')}
+            <ChevronRight aria-hidden />
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }

@@ -1,12 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { mockDataApiService, MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import type { PropsWithChildren } from 'react'
 import { I18nextProvider } from 'react-i18next'
+import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
@@ -32,6 +33,7 @@ const { mockIpcRequest, mockToastSuccess, mockToastError, mockUseLocalModel } = 
   mockUseLocalModel: vi.fn()
 }))
 
+vi.unmock('@data/hooks/useDataApi')
 vi.unmock('@cherrystudio/ui')
 vi.unmock('react-i18next')
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest, on: vi.fn(() => () => {}) } }))
@@ -45,7 +47,11 @@ vi.mock('@renderer/hooks/useLocalModel', () => ({
 const i18n = createInstance()
 
 function Locale({ children }: PropsWithChildren) {
-  return <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
+  return (
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
+    </SWRConfig>
+  )
 }
 
 function openPage(href = route) {
@@ -105,13 +111,8 @@ describe('RedactionSettings', () => {
       sources: [],
       flowEdges: []
     }
-    mockUseQuery.mockImplementation((path) => ({
-      data: path === '/redaction/overview' ? overview : [],
-      isLoading: false,
-      isRefreshing: false,
-      refetch: vi.fn(),
-      mutate: vi.fn()
-    }))
+    MockDataApiUtils.resetMocks()
+    mockDataApiService.get.mockImplementation(async (path) => (path === '/redaction/overview' ? overview : []))
   })
 
   it('opens recorded stats while paused and sends independent edits before preferences refresh', async () => {
@@ -123,7 +124,7 @@ describe('RedactionSettings', () => {
     const master = { name: en['settings.redaction.master_toggle'] }
     const secrets = { name: en['settings.redaction.layers.secrets.title'] }
     const stats = await screen.findByRole('region', { name: en['settings.redaction.tabs.overview'] })
-    expect(within(stats).getByText('12')).toBeInTheDocument()
+    expect(await within(stats).findByText('12')).toBeInTheDocument()
     expect(screen.getByRole('switch', master)).not.toBeChecked()
     await user.click(screen.getByRole('button', config))
     expect(await screen.findByRole('switch', secrets)).toBeDisabled()
@@ -171,26 +172,46 @@ describe('RedactionSettings', () => {
 
   it('keeps the reporting period available and retries only the failed statistics when both queries fail', async () => {
     const user = userEvent.setup()
-    const retryStats = vi.fn()
-    const retryRecords = vi.fn()
-    mockUseQuery.mockImplementation((path) => ({
-      error: new Error('Unavailable'),
-      isLoading: false,
-      isRefreshing: false,
-      refetch: path === '/redaction/overview' ? retryStats : retryRecords,
-      mutate: vi.fn()
-    }))
+    mockDataApiService.get.mockRejectedValue(new Error('Unavailable'))
     openPage()
 
-    const week = await screen.findByRole('radio', { name: en['settings.redaction.reliability.retention.days_7'] })
-    await user.click(week)
-    expect(week).toBeChecked()
+    const week = { name: en['settings.redaction.reliability.retention.days_7'] }
+    await screen.findByText(en['settings.redaction.overview.load_failed'])
+    await user.click(screen.getByRole('radio', week))
     const stats = within(screen.getByRole('region', { name: en['settings.redaction.tabs.overview'] }))
-    expect(stats.getByText(en['settings.redaction.overview.load_failed'])).toBeInTheDocument()
-    expect(screen.getByText(en['settings.redaction.audit.load_failed'])).toBeInTheDocument()
+    expect(await stats.findByText(en['settings.redaction.overview.load_failed'])).toBeInTheDocument()
+    expect(stats.getByRole('radio', week)).toBeChecked()
+    expect(await screen.findByText(en['settings.redaction.audit.load_failed'])).toBeInTheDocument()
+    mockDataApiService.get.mockClear()
     await user.click(stats.getByRole('button', { name: en['common.retry'] }))
-    expect(retryStats).toHaveBeenCalledOnce()
-    expect(retryRecords).not.toHaveBeenCalled()
+    expect(mockDataApiService.get.mock.calls.map(([path]) => path)).toEqual(['/redaction/overview'])
+  })
+
+  it('withholds cleared statistics while returning from configuration and recovers after a failed refresh', async () => {
+    const user = userEvent.setup()
+    openPage()
+    const overview = { name: en['settings.redaction.tabs.overview'] }
+    expect(await within(await screen.findByRole('region', overview)).findByText('12')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.tabs.config'] }))
+    mockIpcRequest.mockResolvedValueOnce({ deletedCount: 4 })
+    const clear = { name: en['settings.redaction.reliability.clear_logs.action'] }
+    await user.click(await screen.findByRole('button', clear))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', clear))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    const pending = Promise.withResolvers<never>()
+    mockDataApiService.get.mockImplementation(async (path) => (path === '/redaction/overview' ? pending.promise : []))
+    await user.click(screen.getByRole('button', { name: en['common.back'] }))
+    const stats = within(await screen.findByRole('region', overview))
+    expect(screen.queryAllByText('12')).toHaveLength(0)
+    await act(async () => pending.reject(new Error('Unavailable')))
+    expect(await stats.findByRole('alert')).toHaveTextContent(en['settings.redaction.overview.load_failed'])
+    expect(screen.queryAllByText('12')).toHaveLength(0)
+
+    mockDataApiService.get.mockResolvedValue({ redactedCount: 0, timeline: [], sources: [], flowEdges: [] })
+    await user.click(stats.getByRole('button', { name: en['common.retry'] }))
+    expect(await stats.findByText('0')).toBeInTheDocument()
+    expect(stats.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('moves keyboard focus to Back and restores it to the configuration button on return', async () => {
@@ -405,13 +426,9 @@ describe('RedactionSettings', () => {
         authType: 'api-key',
         settings: {}
       }))
-      mockUseQuery.mockImplementation((path) => ({
-        data: path === '/providers' ? providers : path === '/models' ? models : [],
-        isLoading: false,
-        isRefreshing: false,
-        refetch: vi.fn(),
-        mutate: vi.fn()
-      }))
+      mockDataApiService.get.mockImplementation(async (path) =>
+        path === '/providers' ? providers : path === '/models' ? models : []
+      )
     }
 
     it('lets the user exempt a provider beyond the first twelve without losing existing exemptions', async () => {
@@ -457,7 +474,7 @@ describe('RedactionSettings', () => {
       mockCatalog(models)
 
       const { rerender } = render(<Config />, { wrapper: Locale })
-      const picker = screen.getByRole('combobox', { name: en['settings.redaction.exemptions.models.title'] })
+      const picker = await screen.findByRole('combobox', { name: en['settings.redaction.exemptions.models.title'] })
       await user.click(picker)
       expect(await screen.findByRole('option', { name: /id-1::shared/ })).toBeInTheDocument()
       await user.click(screen.getByRole('option', { name: /id-2::shared/ }))

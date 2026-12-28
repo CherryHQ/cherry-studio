@@ -138,13 +138,11 @@ export function RedactionFlowDiagram({ overview, enabled }: { overview?: Redacti
     name: source.sourceName,
     count: source.redactedCount,
     icon: <SourceIcon source={source.sourceType} />,
-    summary: source.redactedCount
-      ? t('settings.redaction.hero.source_summary_redacted', {
-          checked: source.checkedRequestCount,
-          redacted: source.redactedRequestCount,
-          ruleOnly: source.ruleOnlyCount
-        })
-      : t('settings.redaction.hero.source_summary_clean', { checked: source.checkedRequestCount })
+    summary: t('settings.redaction.hero.source_summary_redacted', {
+      checked: source.checkedRequestCount,
+      redacted: source.redactedRequestCount,
+      ruleOnly: source.ruleOnlyCount
+    })
   }))
   const providers = groupProviders(overview?.flowEdges ?? [])
   const hasData = sources.length > 0

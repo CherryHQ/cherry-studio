@@ -7372,7 +7372,6 @@
   "settings.redaction.flow.empty": "检查到请求后将显示脱敏流向。",
   "settings.redaction.flow.more_items": "另外 {{count}} 项",
   "settings.redaction.hero.range_label": "统计时间范围",
-  "settings.redaction.hero.source_summary_clean": "已检查 {{checked}} 个请求，未发现敏感信息。",
   "settings.redaction.hero.source_summary_redacted": "已检查 {{checked}} 个请求，其中 {{redacted}} 个已脱敏，{{ruleOnly}} 个仅匹配规则。",
   "settings.redaction.hero.sparkline_label": "每日脱敏趋势",
   "settings.redaction.hero.stat_unrestored": "未恢复",

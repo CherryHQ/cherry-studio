@@ -7372,7 +7372,6 @@
   "settings.redaction.flow.empty": "檢查到請求後將顯示脫敏流向。",
   "settings.redaction.flow.more_items": "另外 {{count}} 項",
   "settings.redaction.hero.range_label": "統計時間範圍",
-  "settings.redaction.hero.source_summary_clean": "檢查了 {{checked}} 個 · 沒有需要脫敏的內容",
   "settings.redaction.hero.source_summary_redacted": "檢查了 {{checked}} 個 · {{redacted}} 個有脫敏 · {{ruleOnly}} 個僅由規則脫敏",
   "settings.redaction.hero.sparkline_label": "每日脫敏趨勢",
   "settings.redaction.hero.stat_unrestored": "未還原",

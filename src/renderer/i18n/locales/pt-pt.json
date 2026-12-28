@@ -7373,7 +7373,6 @@
   "settings.redaction.flow.empty": "O percurso dos pedidos será apresentado após as primeiras verificações.",
   "settings.redaction.flow.more_items": "Mais {{count}}",
   "settings.redaction.hero.range_label": "Intervalo de tempo",
-  "settings.redaction.hero.source_summary_clean": "Pedidos verificados {{checked}} · Nenhum valor ocultado",
   "settings.redaction.hero.source_summary_redacted": "Pedidos verificados {{checked}} · Com ocultação {{redacted}} · Apenas por regras {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Evolução diária da ocultação",
   "settings.redaction.hero.stat_unrestored": "Por repor",

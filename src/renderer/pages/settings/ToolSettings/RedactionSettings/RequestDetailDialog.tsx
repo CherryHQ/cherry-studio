@@ -11,7 +11,7 @@ import {
   DialogTitle,
   ScrollArea
 } from '@cherrystudio/ui'
-import { useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import type { RedactionAuditStatus } from '@shared/data/types/redaction'
 
 import { RequestRoute } from './RedactionIndicators'
@@ -21,6 +21,13 @@ export interface RequestDetailDialogProps {
   requestId: string | null
   onOpenChange: (open: boolean) => void
 }
+
+export const auditTimestamp = new Intl.DateTimeFormat(undefined, {
+  timeZone: 'UTC',
+  hourCycle: 'h23',
+  dateStyle: 'medium',
+  timeStyle: 'long'
+})
 
 const statusLabels = {
   redacted: 'settings.redaction.overview.stat_redacted',
@@ -33,11 +40,15 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
   const { t } = useTranslation()
   const opener = useRef<Element | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
-  const { data, isLoading, refetch } = useQuery('/redaction/requests/:id', {
+  const { data, isLoading, error, refetch } = useQuery('/redaction/requests/:id', {
     params: { id: requestId ?? '' },
-    enabled: Boolean(requestId)
+    enabled: Boolean(requestId),
+    swrOptions: { keepPreviousData: false, dedupingInterval: 0 }
   })
-  const request = data?.request
+  useDataChange('/redaction/requests', () => {
+    if (requestId) void refetch()
+  })
+  const request = error ? undefined : data?.request
 
   return (
     <Dialog open={requestId !== null} onOpenChange={onOpenChange}>
@@ -69,7 +80,7 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
           </DialogTitle>
           <DialogDescription className="text-xs tabular-nums">
             {request
-              ? new Date(request.createdAt).toLocaleString()
+              ? auditTimestamp.format(request.createdAt)
               : isLoading
                 ? t('settings.redaction.audit.detail_loading')
                 : t('settings.redaction.audit.load_failed')}
@@ -99,13 +110,13 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
             )}
             <ScrollArea className="min-h-0 max-h-[55dvh]" contentProps={{ className: 'pr-1' }}>
               <div className="divide-y divide-border-subtle">
-                {data.hits.length === 0 ? (
-                  <div className="py-5 text-center text-xs text-muted-foreground">
-                    {t('settings.redaction.audit.no_hits')}
-                  </div>
-                ) : (
-                  data.hits.map((hit) => <RedactionValueRow key={hit.id} item={hit} />)
-                )}
+                {data.hits.length === 0
+                  ? request.status === 'clean' && (
+                      <div className="py-5 text-center text-xs text-muted-foreground">
+                        {t('settings.redaction.audit.no_hits')}
+                      </div>
+                    )
+                  : data.hits.map((hit) => <RedactionValueRow key={hit.id} item={hit} />)}
               </div>
             </ScrollArea>
           </>
