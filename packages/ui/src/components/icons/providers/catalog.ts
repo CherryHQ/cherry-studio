@@ -180,6 +180,7 @@ import { VoyageIcon } from './voyage'
 import { WenxinIcon } from './wenxin'
 import { WorkersAiIcon } from './workers-ai'
 import { XiaoyiIcon } from './xiaoyi'
+import { XinduIcon } from './xindu/xindu'
 import { XinghuoIcon } from './xinghuo'
 import { XirangIcon } from './xirang'
 import { YouIcon } from './you'
@@ -361,6 +362,7 @@ export const PROVIDER_ICON_CATALOG = {
   wenxin: WenxinIcon,
   'workers-ai': WorkersAiIcon,
   xiaoyi: XiaoyiIcon,
+  xindu: XinduIcon,
   xinghuo: XinghuoIcon,
   xirang: XirangIcon,
   you: YouIcon,

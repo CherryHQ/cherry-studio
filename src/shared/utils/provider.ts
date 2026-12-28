@@ -96,8 +96,17 @@ export function isCherryAIProvider(provider: Provider): boolean {
   return isManagedCherryProviderId(provider.id) || provider.presetProviderId === CHERRYAI_PROVIDER_ID
 }
 
-export function isNewApiProvider(provider: Provider): boolean {
-  return matchesPreset(provider, 'new-api') || matchesPreset(provider, 'cherryin') || matchesPreset(provider, 'aionly')
+export function hasNewApiAdapterFamily(provider: Pick<Provider, 'endpointConfigs'>): boolean {
+  return Object.values(provider.endpointConfigs ?? {}).some((config) => config?.adapterFamily === 'newapi')
+}
+
+export function isNewApiProvider(provider: Pick<Provider, 'id' | 'presetProviderId' | 'endpointConfigs'>): boolean {
+  return (
+    hasNewApiAdapterFamily(provider) ||
+    matchesPreset(provider, 'new-api') ||
+    matchesPreset(provider, 'cherryin') ||
+    matchesPreset(provider, 'aionly')
+  )
 }
 
 export function isAIGatewayProvider(provider: Provider): boolean {

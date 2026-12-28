@@ -4,10 +4,12 @@ import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as ModelSyncModule from '@renderer/pages/settings/ProviderSettings/utils/modelSync'
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
+import { NewApiModelsResponseSchema } from '../../../../../../main/ai/provider/listModelsSchemas'
 import { useProviderModelPullReconcile } from '../useProviderModelPullReconcile'
 
 const { reconcileTriggerMock } = vi.hoisted(() => ({
@@ -663,5 +665,104 @@ describe('useProviderModelPullReconcile', () => {
     })
 
     expect(result.current.allModels).toEqual([newFetched, localModel])
+  })
+
+  it('protects preset-backed NewAPI models from stale cleanup when real schema parsing rejects a malformed listing', async () => {
+    const { dataApiService } = await import('@data/DataApiService')
+    const { ipcApi } = await import('@renderer/ipc')
+    const actualModelSync = await vi.importActual<typeof ModelSyncModule>(
+      '@renderer/pages/settings/ProviderSettings/utils/modelSync'
+    )
+
+    const savedGpt4o = {
+      id: 'new-api::gpt-4o',
+      providerId: 'new-api',
+      apiModelId: 'gpt-4o',
+      presetModelId: 'gpt-4o',
+      name: 'GPT-4o',
+      group: 'OpenAI'
+    }
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'new-api',
+        presetProviderId: 'new-api',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        isEnabled: true
+      },
+      enableProvider: enableProviderMock
+    })
+    useModelsMock.mockReturnValue({ models: [savedGpt4o] })
+
+    let rawNewApiResponse: unknown = {
+      object: 'list',
+      data: [
+        { id: 'valid-sibling', supported_endpoint_types: ['openai'] },
+        { id: 'gpt-4o', supported_endpoint_types: 'openai' }
+      ]
+    }
+
+    const ipcRequestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (channel: string) => {
+      if (channel === 'ai.provider.model.list') {
+        const parsed = NewApiModelsResponseSchema.parse(rawNewApiResponse)
+        const seen = new Set<string>()
+        const models = parsed.data
+          .filter((item) => {
+            const id = item.id.trim()
+            if (!id || seen.has(id)) return false
+            seen.add(id)
+            return true
+          })
+          .map((item) => ({
+            id: `new-api::${item.id}`,
+            providerId: 'new-api',
+            apiModelId: item.id,
+            name: item.name || item.id,
+            group: 'OpenAI'
+          }))
+        return { models }
+      }
+      throw new Error(`Unexpected IPC channel: ${channel}`)
+    })
+    const dataApiGetSpy = vi.spyOn(dataApiService, 'get').mockResolvedValue([savedGpt4o] as any)
+    fetchResolvedProviderModelsMock.mockImplementation((providerId: string) =>
+      actualModelSync.fetchResolvedProviderModels(providerId)
+    )
+
+    try {
+      const { result } = renderHook(() => useProviderModelPullReconcile('new-api'))
+
+      act(() => {
+        result.current.openPullReconcile()
+      })
+
+      await waitFor(() => {
+        expect(result.current.loadErrorMessage).toBe('settings.models.manage.sync_pull_failed')
+      })
+      expect(result.current.staleModelCount).toBe(0)
+      expect(result.current.staleModelIds).toEqual([])
+      expect(result.current.allModels).toEqual([savedGpt4o])
+
+      await act(async () => {
+        await result.current.cleanStaleModels()
+      })
+      expect(reconcileTriggerMock).not.toHaveBeenCalled()
+      expect(deleteModelsMock).not.toHaveBeenCalled()
+
+      // When the relay instead returns empty-ID rows or numeric display metadata alongside gpt-4o,
+      // real schema parsing + deduplication retains gpt-4o so it is never treated as stale.
+      rawNewApiResponse = {
+        object: 'list',
+        data: [{ id: '' }, { id: '   ' }, { id: 'gpt-4o', name: 123, supported_endpoint_types: ['openai'] }]
+      }
+      await act(async () => {
+        await result.current.reloadModels()
+      })
+      expect(result.current.loadErrorMessage).toBeNull()
+      expect(result.current.staleModelCount).toBe(0)
+      expect(result.current.staleModelIds).toEqual([])
+    } finally {
+      ipcRequestSpy.mockRestore()
+      dataApiGetSpy.mockRestore()
+    }
   })
 })
