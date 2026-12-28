@@ -112,8 +112,10 @@ describe('Notes mention panel dismissal', () => {
       throw new Error(`Unexpected DataApi path ${path}`)
     })
     // jsdom has no layout; give the real virtual list a viewport.
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(300)
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600)
+    const getRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 600, 300) : getRect.call(this)
+    })
     vi.spyOn(window, 'scrollBy').mockImplementation(() => undefined)
     const createRange = document.createRange.bind(document)
     vi.spyOn(document, 'createRange').mockImplementation(() => {

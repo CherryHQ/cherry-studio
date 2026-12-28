@@ -5,8 +5,12 @@ import { preferenceService } from '@data/PreferenceService'
 import { restoreFromNutstore } from '../NutstoreService'
 
 const mocks = vi.hoisted(() => ({
-  decryptToken: vi.fn(),
+  ipcRequest: vi.fn(),
   restoreFromWebdav: vi.fn()
+}))
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: mocks.ipcRequest }
 }))
 
 describe('restoreFromNutstore', () => {
@@ -14,10 +18,9 @@ describe('restoreFromNutstore', () => {
     vi.clearAllMocks()
     await preferenceService.set('data.backup.nutstore.token', 'encrypted-token')
     await preferenceService.set('data.backup.nutstore.path', '/cherry-studio')
-    mocks.decryptToken.mockResolvedValue({ username: 'user', access_token: 'access-token' })
+    mocks.ipcRequest.mockResolvedValue({ username: 'user', userid: '1', access_token: 'access-token' })
     Object.assign(window.api, {
-      backup: { restoreFromWebdav: mocks.restoreFromWebdav },
-      nutstore: { decryptToken: mocks.decryptToken }
+      backup: { restoreFromWebdav: mocks.restoreFromWebdav }
     })
   })
 

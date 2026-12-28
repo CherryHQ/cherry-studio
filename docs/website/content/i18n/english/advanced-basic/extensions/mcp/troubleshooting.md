@@ -19,7 +19,7 @@ Open **Settings → MCP → MCP Servers** and check that the server is enabled a
 {% step %}
 ### 2. Runtime Environment
 
-For local servers, check the command, arguments and paths exactly as the provider documents them. Many servers need `uv` or `bun`; if the logs say a command is not found, install it in [Settings → Dependencies](../../../pre-basic/settings/env-dependencies.md).
+For local servers, check the command, arguments and paths exactly as the provider documents them. Many servers need `uv` or `bun`; if the logs say a command is not found, install it in [Settings → Tools → Local Tools](../../../pre-basic/settings/env-dependencies.md).
 {% endstep %}
 
 {% step %}
@@ -45,8 +45,8 @@ If the tool is called but the result is wrong, find the last step that worked: l
 
 | Symptom | Likely cause | What to check |
 | --- | --- | --- |
-| Server won't start | Wrong command or missing runtime | Logs, command and arguments, Settings → Dependencies |
-| `command not found` (uv, bun, npx) | Runtime not installed | Install it in Settings → Dependencies |
+| Server won't start | Wrong command or missing runtime | Logs, command and arguments, Settings → Tools → Local Tools |
+| `command not found` (uv, bun, npx) | Runtime not installed | Install it in Settings → Tools → Local Tools |
 | 401 or 403 errors | Missing or expired key | Environment variables and the provider's account |
 | Timeouts | Remote server unreachable | URL, network and proxy |
 | Server is connected, but the Agent can't find its tools | Not bound to this Agent, or tools disabled | Edit Agent → MCP, then send a new message |
@@ -68,6 +68,6 @@ First, check the logs and fix issues one by one. Only delete and recreate the se
 
 <summary>The server works in another app but not in Cherry Studio. Why?</summary>
 
-The two apps may run it with different commands, paths or environment variables. Copy the exact configuration from the working app, then check that the runtime it relies on is available in Settings → Dependencies.
+The two apps may run it with different commands, paths or environment variables. Copy the exact configuration from the working app, then check that the runtime it relies on is available in Settings → Tools → Local Tools.
 
 </details>

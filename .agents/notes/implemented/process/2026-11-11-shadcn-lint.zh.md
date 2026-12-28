@@ -23,7 +23,7 @@ Status: implemented
 
 ## 影响
 
-使用 `pnpm exec oxlint --deny-warnings <changed-files>` 执行限定范围检查。规则级别和导入识别配置位于 `.oxlintrc.json`。ScrollArea 规则继续阻塞 CI；两条 shadcn 规则目前关闭。现有已声明的基础色板 token 仍视为已声明 token；本次接入不会强制仅使用语义颜色，也不能检测滚动条位置等视觉布局问题。
+使用 `pnpm exec oxlint --deny-warnings <changed-files>` 执行限定范围检查。规则级别和导入识别配置位于 `oxlint.config.mts`。ScrollArea 规则继续阻塞 CI；两条 shadcn 规则目前关闭。现有已声明的基础色板 token 仍视为已声明 token；本次接入不会强制仅使用语义颜色，也不能检测滚动条位置等视觉布局问题。
 
 ## 验证
 

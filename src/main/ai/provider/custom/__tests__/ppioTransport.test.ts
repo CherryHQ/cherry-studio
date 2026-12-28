@@ -78,13 +78,31 @@ describe('PpioTransport', () => {
 
   it('retries a transient 5xx poll response up to the cap instead of failing fast', async () => {
     const transport = createPpioTransport({ apiKey: 'token' })
-    vi.spyOn(transport, 'getTaskResult').mockRejectedValue(new PpioApiError('PPIO API error: 503', 503))
+    const getTaskResult = vi
+      .spyOn(transport, 'getTaskResult')
+      .mockRejectedValue(new PpioApiError('PPIO API error: 503', 503))
 
     const promise = transport.pollTaskResult('task-1').catch((e) => e)
     await vi.advanceTimersByTimeAsync(60000)
     const error = await promise
 
     expect(error).toBeInstanceOf(PpioApiError)
+    expect(getTaskResult).toHaveBeenCalledTimes(10)
+  })
+
+  it('returns the completed result after a transient poll failure', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const completed = {
+      task: { task_id: 'task-1', status: 'TASK_STATUS_SUCCEED', task_type: 'image' },
+      images: []
+    } as const
+    vi.spyOn(transport, 'getTaskResult')
+      .mockRejectedValueOnce(new PpioApiError('PPIO API error: 503', 503))
+      .mockResolvedValue({ task: completed.task, images: [] })
+
+    const result = expect(transport.pollTaskResult('task-1')).resolves.toEqual(completed)
+    await vi.advanceTimersByTimeAsync(15000)
+    await result
   })
 
   it('treats a 4xx poll response as terminal (single call, no retry storm)', async () => {
@@ -393,5 +411,53 @@ describe('PpioTransport', () => {
 
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toBe('network glitch')
+  })
+
+  it('keeps a surrogate pair intact when truncating a non-2xx error body', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + '😀' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 400 }))
+
+    const error = await transport
+      .submit({
+        modelId: 'jimeng-txt2img-v3.1',
+        prompt: 'a fox',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1' },
+        providerParams: { model: 'jimeng-txt2img-v3.1' }
+      })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(PpioApiError)
+    expect((error as Error).message).toBe(`PPIO API error: 400 - ${'a'.repeat(499)}`)
+    const last = (error as Error).message.charCodeAt((error as Error).message.length - 1)
+    expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+  })
+
+  it('still truncates a non-2xx error body to 500 code units when no surrogate pair is split', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + 'b' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 400 }))
+
+    const error = await transport
+      .submit({
+        modelId: 'jimeng-txt2img-v3.1',
+        prompt: 'a fox',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1' },
+        providerParams: { model: 'jimeng-txt2img-v3.1' }
+      })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(PpioApiError)
+    expect((error as Error).message).toBe(`PPIO API error: 400 - ${'a'.repeat(499)}b`)
   })
 })

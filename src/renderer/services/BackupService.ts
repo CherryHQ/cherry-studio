@@ -15,7 +15,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { getBackupErrorTitleKey, getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { uuid } from '@renderer/utils/uuid'
-import type { AutoBackupType } from '@shared/types/backup'
+import { type AutoBackupType, BACKUP_FILENAME_TIMESTAMP_FORMAT } from '@shared/types/backup'
 
 import { notificationService } from './notification'
 
@@ -61,9 +61,9 @@ const setLocalBackupSyncState = (patch: Partial<RemoteSyncState>) => setBackupSy
 type ManualBackupOptions = { customFileName?: string }
 
 export async function backup(skipBackupFile = false) {
-  const filename = `cherry-studio.${dayjs().format('YYYYMMDDHHmm')}.zip`
-  const selectFolder = await window.api.file.selectFolder()
+  const selectFolder = await ipcApi.request('file.select_folder', {})
   if (selectFolder) {
+    const filename = `cherry-studio.${dayjs().format(BACKUP_FILENAME_TIMESTAMP_FORMAT)}.zip`
     // Use the direct compatibility archive with the selected full or slim resource set.
     await window.api.backup.backup(filename, selectFolder, skipBackupFile)
     toast.success(i18n.t('message.backup.success'))
@@ -284,7 +284,7 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
       localBackupMaxBackups: 'data.backup.local.max_backups',
       localBackupSkipBackupFile: 'data.backup.local.skip_backup_file'
     })
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
+  const localBackupDir = await ipcApi.request('app.path.resolve', localBackupDirSetting)
   const finalFileName = customFileName
     ? customFileName.endsWith('.zip')
       ? customFileName
@@ -334,7 +334,7 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
 
 export async function restoreFromLocal(fileName: string) {
   const localBackupDirSetting = await preferenceService.get('data.backup.local.dir')
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
+  const localBackupDir = await ipcApi.request('app.path.resolve', localBackupDirSetting)
   await window.api.backup.restoreFromLocalBackup(fileName, localBackupDir)
   logger.info('[LocalBackup] Backup restore staged, app will restart')
 

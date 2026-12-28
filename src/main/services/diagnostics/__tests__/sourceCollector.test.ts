@@ -236,6 +236,7 @@ describe('diagnostic source collection', () => {
     expect(JSON.stringify(inventory)).not.toContain('.dmp')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('never follows log, trace file, or trace directory symlinks', async () => {
     const now = Date.now()
     const line = `${JSON.stringify({ timestamp: new Date(now - 1_000).toISOString() })}\n`

@@ -55,20 +55,32 @@ export async function openDeepseekArchive(file: string) {
       if (entry.size > MAX_ENTRY_BYTES || total > MAX_TOTAL_BYTES)
         throw new Error('DeepSeek archive exceeds extraction limits')
     }
-    const read = async (name: string): Promise<Buffer> => {
+    const openStream = async function* (name: string): AsyncGenerator<Buffer, void, void> {
       await assertUnchanged()
       const entry = entries[name]
       if (!entry?.isFile) throw new Error(`Missing DeepSeek archive entry: ${name}`)
-      const chunks: Buffer[] = []
+      const source = await zip.stream(name)
       let size = 0
-      for await (const chunk of await zip.stream(name)) {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-        size += bytes.length
-        if (size > MAX_ENTRY_BYTES || size > entry.size) throw new Error('DeepSeek entry exceeds declared size')
-        chunks.push(bytes)
+      let completed = false
+      try {
+        for await (const chunk of source) {
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          size += bytes.length
+          if (size > MAX_ENTRY_BYTES || size > entry.size) throw new Error('DeepSeek entry exceeds declared size')
+          yield bytes
+        }
+        completed = true
+      } finally {
+        if (!completed && 'destroy' in source && typeof source.destroy === 'function') {
+          source.destroy()
+        }
       }
       if (size !== entry.size) throw new Error('Incomplete DeepSeek archive entry')
       await assertUnchanged()
+    }
+    const read = async (name: string): Promise<Buffer> => {
+      const chunks: Buffer[] = []
+      for await (const chunk of openStream(name)) chunks.push(chunk)
       return Buffer.concat(chunks)
     }
     const json = async (name: string): Promise<unknown> => JSON.parse((await read(name)).toString('utf8'))
@@ -82,6 +94,30 @@ export async function openDeepseekArchive(file: string) {
       const name = `chat_sessions/${id}.json`
       if (!sessionNames.has(name)) throw new Error('Missing DeepSeek conversation')
       const raw = await json(name)
+      // Fragments this build doesn't model yet (e.g. agent-run stage records
+      // like PATTERN/RATIO/RESULTS) are dropped before validation, so a single
+      // bad fragment cannot abort the whole import.
+      const KNOWN_FRAGMENT_TYPES = new Set([
+        'REQUEST',
+        'RESPONSE',
+        'TEMPLATE_RESPONSE',
+        'CONTENT_RISK',
+        'THINK',
+        'FILE',
+        'TOOL_OPEN',
+        'TOOL_SEARCH',
+        'TOOL_IMAGE_SEARCH'
+      ])
+      const conversation = raw as { messages?: Array<{ fragments?: unknown[] }> } | null | undefined
+      if (Array.isArray(conversation?.messages)) {
+        for (const message of conversation.messages) {
+          if (!Array.isArray(message.fragments)) continue
+          message.fragments = message.fragments.filter((fragment) => {
+            const f = fragment as { type?: string } | null
+            return f != null && KNOWN_FRAGMENT_TYPES.has(f.type ?? '')
+          })
+        }
+      }
       let value: ReturnType<typeof parseDeepseekConversation>
       try {
         value = parseDeepseekConversation(raw)
@@ -105,7 +141,6 @@ export async function openDeepseekArchive(file: string) {
         filesById.set(attachment.id, attachment)
       }
 
-      let attachmentBytes = 0
       for (const attachment of attachments) {
         const path = attachment.export_path
         if (path === null) continue
@@ -117,13 +152,10 @@ export async function openDeepseekArchive(file: string) {
         const entry = entries[path]
         if (!entry.isFile || entry.size !== attachment.file_size)
           throw new Error('Missing or invalid DeepSeek attachment')
-        attachmentBytes += entry.size
-        if (attachmentBytes > 64 * 1024 * 1024)
-          throw new Error('DeepSeek conversation attachments exceed memory limits')
       }
       return value
     }
-    return { digest, index, load, read, close: release }
+    return { digest, index, load, read, openStream, close: release }
   } catch (error) {
     await release()
     throw error

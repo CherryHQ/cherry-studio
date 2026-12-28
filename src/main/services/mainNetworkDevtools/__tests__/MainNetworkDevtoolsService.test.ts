@@ -116,6 +116,21 @@ describe('MainNetworkDevtoolsService helpers', () => {
     })
   })
 
+  it('describes raw Node header arrays without blocking requests or exposing credentials', () => {
+    const description = describeHttpRequest('http', [
+      'http://127.0.0.1:8080/',
+      {
+        headers: ['Host', '127.0.0.1:8080', 'Authorization', 'Bearer secret', 'Content-Type', 'application/json']
+      }
+    ])
+    expect(description.requestHeaders).toEqual({
+      Host: '127.0.0.1:8080',
+      Authorization: '<redacted>',
+      'Content-Type': 'application/json'
+    })
+    expect(description.requestContentType).toBe('application/json')
+  })
+
   it('describes Node http request arguments without leaking secrets', () => {
     const description = describeHttpRequest('https', [
       'https://example.com/v1/chat?token=abc',
@@ -354,6 +369,66 @@ describe('MainNetworkDevtoolsService helpers', () => {
       completedAt: expect.any(Number),
       duration: expect.any(Number)
     })
+  })
+
+  it('preserves multi-byte UTF-8 characters split across Node http request body chunks', async () => {
+    const payload = '{"text":"你好世界🚀"}'
+    const encoded = Buffer.from(payload, 'utf8')
+    // Split inside multi-byte UTF-8 sequences (CJK 3-byte char and 4-byte emoji)
+    const split1 = encoded.indexOf(0xe4) + 1
+    const split2 = encoded.indexOf(0xf0) + 2
+
+    const cases: Array<{
+      name: string
+      chunks: [Buffer | Uint8Array | ArrayBuffer, Buffer | Uint8Array | ArrayBuffer, Buffer | Uint8Array | ArrayBuffer]
+    }> = [
+      {
+        name: 'Buffer',
+        chunks: [encoded.subarray(0, split1), encoded.subarray(split1, split2), encoded.subarray(split2)]
+      },
+      {
+        name: 'Uint8Array',
+        chunks: [
+          new Uint8Array(encoded.subarray(0, split1)),
+          new Uint8Array(encoded.subarray(split1, split2)),
+          new Uint8Array(encoded.subarray(split2))
+        ]
+      },
+      {
+        name: 'ArrayBuffer',
+        chunks: [
+          encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + split1),
+          encoded.buffer.slice(encoded.byteOffset + split1, encoded.byteOffset + split2),
+          encoded.buffer.slice(encoded.byteOffset + split2, encoded.byteOffset + encoded.byteLength)
+        ]
+      }
+    ]
+
+    for (const testCase of cases) {
+      BaseService.resetInstances()
+      const service = new MainNetworkDevtoolsService()
+      const serviceState = service as unknown as {
+        events: MainNetworkDevtoolsEvent[]
+        wrapHttpMethod: (
+          originalMethod: (...args: unknown[]) => unknown,
+          source: 'http' | 'https'
+        ) => (...args: unknown[]) => unknown
+      }
+      const request = createMockClientRequest()
+      const wrappedRequest = serviceState.wrapHttpMethod(() => request, 'https')
+
+      wrappedRequest('https://example.test/v1/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' }
+      })
+
+      request.write(testCase.chunks[0])
+      request.write(testCase.chunks[1])
+      request.end(testCase.chunks[2])
+
+      await waitFor(() => Boolean(serviceState.events[0]?.requestBody))
+      expect(serviceState.events[0]?.requestBody?.text, testCase.name).toBe(payload)
+    }
   })
 })
 

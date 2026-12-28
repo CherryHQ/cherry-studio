@@ -12,6 +12,7 @@ import {
   readAskUserQuestionDraftCache,
   writeAskUserQuestionDraftCache
 } from '@renderer/components/composer/variants/askUserQuestionDraftCache'
+import { cacheService } from '@renderer/data/CacheService'
 import type * as AgentSessionPartsModule from '@renderer/hooks/useAgentSessionParts'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
 import type * as TurnControllerModule from '@renderer/hooks/useConversationTurnController'
@@ -19,12 +20,13 @@ import en from '@renderer/i18n/locales/en-us.json'
 import zh from '@renderer/i18n/locales/zh-cn.json'
 import type * as RendererIpc from '@renderer/ipc'
 import { takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type * as ToastServiceModule from '@renderer/services/toast'
 import { AutoReadService } from '@renderer/services/voice/AutoReadService'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
-import { AGENT_SESSION_CLOSING_CACHE_KEY } from '@shared/ai/agentSessionEdit'
+import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { ActiveExecution, AiStreamOpenResponse } from '@shared/ai/transport'
@@ -36,6 +38,7 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   revalidate: vi.fn(),
+  refreshReservedMessages: vi.fn(),
   deleteSessionMessage: vi.fn(),
   useAgentSessionParts: vi.fn(),
   useChatWithHistory: vi.fn(),
@@ -44,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   useTopicSpeech: vi.fn(),
   sendTurn: vi.fn(),
   streamOpen: vi.fn(),
+  runSlashCommand: vi.fn(),
   streamListeners: new Map<string, Set<(payload: unknown) => void>>(),
   editTarget: vi.fn(),
   editResend: vi.fn(),
@@ -56,7 +60,8 @@ const mocks = vi.hoisted(() => ({
   toastWarning: vi.fn(),
   autoReadUpdate: vi.fn(),
   autoReadConsume: vi.fn(async () => ({ status: 'started' })),
-  autoReadEnabled: true
+  autoReadEnabled: true,
+  isPending: false
 }))
 
 // respondToolApproval now goes through ipcApi.request('ai.tool.respond_approval', …).
@@ -72,7 +77,9 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
             ? mocks.editResend(input)
             : route === 'ai.stream.open'
               ? mocks.streamOpen(input)
-              : Promise.resolve(undefined),
+              : route === 'ai.agent.session.run_slash_command'
+                ? mocks.runSlashCommand(input)
+                : Promise.resolve(undefined),
     on: (event: string, listener: (payload: unknown) => void) => {
       const listeners = mocks.streamListeners.get(event) ?? new Set()
       mocks.streamListeners.set(event, listeners)
@@ -85,6 +92,7 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
   useAgentSessionParts: mocks.useAgentSessionParts
 }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
 vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   useChatWithHistory: mocks.useChatWithHistory
@@ -112,7 +120,7 @@ vi.mock('@renderer/hooks/useConversationTurnController', () => ({
 }))
 
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({ isPending: false })
+  useTopicStreamStatus: () => ({ isPending: mocks.isPending })
 }))
 
 vi.mock('@renderer/services/messageUiStateCache', () => ({
@@ -215,30 +223,208 @@ describe('useAgentChatRuntimeState', () => {
     vi.useRealTimers()
   })
 
-  it('blocks edit entry while the session is closing even after the stream stops', async () => {
-    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY('session-1'), true)
+  it('keeps composer inputs stable while a reply streams and settles it on completion', () => {
+    const deliveredUser = {
+      id: 'delivered-user',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Cross-session request' }],
+      metadata: {
+        delivery: {
+          status: 'accepted',
+          sender: { agentId: 'worker-1', sessionId: 'sender-session' },
+          senderSnapshot: { agentName: 'Worker', sessionName: 'Research' }
+        }
+      }
+    } as unknown as CherryUIMessage
+    const liveReply = (id: string, text: string, status = 'pending'): CherryUIMessage => ({
+      id,
+      role: 'assistant',
+      parts: [{ type: 'text', text }],
+      metadata: { status: status as 'pending' | 'success' }
+    })
+    const sessionParts = (messages: CherryUIMessage[]) => ({
+      messages,
+      persistedPartsByMessageId: Object.fromEntries(messages.map((message) => [message.id, message.parts])),
+      isLoading: false,
+      hasOlder: false,
+      loadOlder: vi.fn(),
+      refresh: mocks.refresh,
+      displayIndex: (id: string) => {
+        const index = messages.findIndex((message) => message.id === id)
+        return index < 0 ? undefined : index
+      },
+      revalidate: mocks.revalidate,
+      refreshReservedMessages: mocks.refreshReservedMessages,
+      deleteMessage: mocks.deleteSessionMessage
+    })
+
+    mocks.isPending = true
+    mocks.useAgentSessionParts.mockReturnValue(sessionParts([deliveredUser, liveReply('live-reply', 'placeholder')]))
+    mocks.useHistoryReplies.mockReturnValue([liveReply('live-reply', 'First chunk')])
+    const { result, rerender } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    const deliveries = result.current.queuedSessionDeliveries
+    expect(deliveries).toEqual([
+      {
+        id: 'delivered-user',
+        senderAgentName: 'Worker',
+        senderSessionName: 'Research',
+        senderSessionId: 'sender-session',
+        previewText: 'Cross-session request'
+      }
+    ])
+    expect(result.current.promptSuggestionMessages).toBeUndefined()
+    expect(result.current.suggestSubscriptionModel).toBe(false)
+
+    // A streamed chunk only changes the displayed reply, never the composer inputs.
+    mocks.useAgentSessionParts.mockReturnValue(
+      sessionParts([deliveredUser, liveReply('live-reply', 'placeholder persisted')])
+    )
+    mocks.useHistoryReplies.mockReturnValue([liveReply('live-reply', 'First chunk and more')])
+    rerender()
+    expect(messagePartsAt(result.current.partsByMessageId, 'live-reply')).toEqual([
+      { type: 'text', text: 'First chunk and more' }
+    ])
+    expect(result.current.queuedSessionDeliveries).toBe(deliveries)
+    expect(result.current.promptSuggestionMessages).toBeUndefined()
+    expect(result.current.suggestSubscriptionModel).toBe(false)
+
+    mocks.isPending = false
+    mocks.useHistoryReplies.mockReturnValue([])
+    mocks.useAgentSessionParts.mockReturnValue(
+      sessionParts([deliveredUser, liveReply('live-reply', 'Done', 'success')])
+    )
+    rerender()
+    expect(result.current.promptSuggestionMessages?.map((message) => message.id)).toEqual([
+      'delivered-user',
+      'live-reply'
+    ])
+    expect(result.current.queuedSessionDeliveries).toBe(deliveries)
+  })
+
+  it('offers a subscription model when the latest reply failed at another provider', () => {
+    const failedReply = {
+      id: 'failed-reply',
+      role: 'assistant',
+      parts: [{ type: 'data-error', data: { message: 'Invalid API key', statusCode: 401 } }],
+      metadata: { modelId: 'anthropic::claude-sonnet-4-5', status: 'error' }
+    } as unknown as CherryUIMessage
+    mocks.useAgentSessionParts.mockReturnValue({
+      messages: [failedReply],
+      persistedPartsByMessageId: { [failedReply.id]: failedReply.parts },
+      isLoading: false,
+      hasOlder: false,
+      loadOlder: vi.fn(),
+      refresh: mocks.refresh,
+      displayIndex: (id: string) => (id === failedReply.id ? 0 : undefined),
+      revalidate: mocks.revalidate,
+      refreshReservedMessages: mocks.refreshReservedMessages,
+      deleteMessage: mocks.deleteSessionMessage
+    })
+
     const { result } = renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
     )
 
+    expect(result.current.suggestSubscriptionModel).toBe(true)
+  })
+
+  it('blocks edit entry while the session is closing even after the stream stops', async () => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'closing'
+    })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    expect(result.current.readiness).toEqual({ busy: true, reason: 'closing' })
     expect(result.current.editBusy).toBe(true)
     await act(() => result.current.startEditing('user-1'))
     expect(mocks.editTarget).not.toHaveBeenCalled()
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
-  it('allows edit entry when the session is no longer closing', async () => {
-    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY('session-1'), false)
+  it('blocks edit entry and exposes readiness for other main-owned idle blockers', async () => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'fork_pending'
+    })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    expect(result.current.readiness).toEqual({ busy: true, reason: 'fork_pending' })
+    expect(result.current.editBusy).toBe(true)
+    await act(() => result.current.startEditing('user-1'))
+    expect(mocks.editTarget).not.toHaveBeenCalled()
+  })
+
+  it('allows edit entry when the session is ready', async () => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), { busy: false })
     const draft = { messageId: 'user-1', version: 'version-1', parts: [{ type: 'text' as const, text: 'Original' }] }
     mocks.editTarget.mockResolvedValue(draft)
     const { result } = renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
     )
 
+    expect(result.current.readiness).toEqual({ busy: false })
     expect(result.current.editBusy).toBe(false)
+    expect(result.current.turnBusy).toBe(false)
     await act(() => result.current.startEditing('user-1'))
     expect(mocks.editTarget).toHaveBeenCalledWith({ sessionId: 'session-1', messageId: 'user-1' })
     expect(result.current.editing).toMatchObject(draft)
+  })
+
+  it('keeps Trim context available when readiness is only blocked by queued_followups', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mocks.streamOpen.mockRejectedValueOnce(new Error('context window exceeded'))
+    mocks.runSlashCommand.mockResolvedValueOnce({ accepted: true })
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'queued_followups'
+    })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        agentType: 'claude-code',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    expect(result.current.editBusy).toBe(true)
+    expect(result.current.turnBusy).toBe(false)
+    await act(async () => {
+      expect(await result.current.sendMessage({ text: 'ordinary message' })).toBe(false)
+    })
+    const original = toast.getToastQueue().toasts[0]
+    await act(async () => {
+      await original.action!.onClick()
+    })
+    expect(mocks.runSlashCommand).toHaveBeenCalledWith({ sessionId: 'session-1', text: '/compact' })
+  })
+
+  it.each([
+    { reason: 'background_work' as const, expectTurnBusy: false },
+    { reason: 'closing' as const, expectTurnBusy: true },
+    { reason: 'pending_approval' as const, expectTurnBusy: true }
+  ])('maps readiness reason $reason to turnBusy=$expectTurnBusy', ({ reason, expectTurnBusy }) => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason
+    })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    expect(result.current.editBusy).toBe(true)
+    expect(result.current.turnBusy).toBe(expectTurnBusy)
   })
 
   it.each([{ reserved: [] }, { reserved: [assistantMessage] }])(
@@ -282,7 +468,6 @@ describe('useAgentChatRuntimeState', () => {
               messageSnapshot: null,
               stats: null,
               searchableText: id,
-              runtimeResumeToken: null,
               createdAt: '2026-01-01T00:00:00.000Z',
               updatedAt: '2026-01-01T00:00:00.000Z'
             })
@@ -317,7 +502,6 @@ describe('useAgentChatRuntimeState', () => {
         messageSnapshot: null,
         stats: null,
         searchableText: id,
-        runtimeResumeToken: null,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z'
       }))
@@ -638,6 +822,236 @@ describe('useAgentChatRuntimeState', () => {
     expect(result.current.editing).toBeUndefined()
   })
 
+  it('blocks retryMessage and startEditing while an edit draft is active without discarding edits', async () => {
+    const draft = { messageId: 'user-1', version: 'v1', parts: [{ type: 'text' as const, text: 'Original' }] }
+    mocks.editTarget.mockResolvedValue(draft)
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    await act(() => result.current.startEditing('user-1'))
+    expect(result.current.editing).toMatchObject({ messageId: 'user-1', version: 'v1' })
+
+    mocks.editTarget.mockClear()
+    mocks.editResend.mockClear()
+    mocks.sendTurn.mockClear()
+
+    await act(async () => expect(await result.current.retryMessage('user-1')).toBe(false))
+    await act(async () => result.current.startEditing('user-1'))
+
+    expect(result.current.editing).toMatchObject({ messageId: 'user-1', version: 'v1', parts: draft.parts })
+    expect(mocks.editTarget).not.toHaveBeenCalled()
+    expect(mocks.editResend).not.toHaveBeenCalled()
+    expect(mocks.sendTurn).not.toHaveBeenCalled()
+  })
+
+  it('strips data-handoff before edit_resend and skips confirmation when only the matching failed reply follows', async () => {
+    const confirmSpy = vi.spyOn(popup, 'confirm')
+    const draftWithHandoff = {
+      messageId: 'user-1',
+      version: 'v1',
+      replacementScope: { kind: 'failed_reply' as const, messageId: 'assistant-failed' },
+      parts: [
+        {
+          type: 'data-handoff' as const,
+          data: { mode: 'full' as const, fromAgent: { name: 'Agent A' }, toAgent: { id: 'agent-b', name: 'Agent B' } }
+        },
+        { type: 'text' as const, text: 'Original prompt' }
+      ]
+    }
+    mocks.sendTurn.mockImplementation(async (input) => {
+      const { openStream, buildStreamRequest, ensureConversation } = mocks.controllerOptions.mock.lastCall![0]
+      await openStream(buildStreamRequest(input, ensureConversation()), input)
+      return true
+    })
+    const failedReply: CherryUIMessage = {
+      id: 'assistant-failed',
+      role: 'assistant',
+      parts: [],
+      metadata: { status: 'error', parentId: 'user-1' }
+    }
+    const targetUser: CherryUIMessage = {
+      id: 'user-1',
+      role: 'user',
+      parts: draftWithHandoff.parts,
+      timeline: { pos: 1, replyId: 'assistant-failed' }
+    }
+    mocks.useAgentSessionParts.mockReturnValue({
+      ...mocks.useAgentSessionParts(),
+      messages: [targetUser, failedReply],
+      getMessageSiblings: () => null
+    })
+    mocks.editTarget.mockResolvedValue(draftWithHandoff)
+    mocks.editResend.mockResolvedValue({ mode: 'started', reservedMessages: [] })
+    confirmSpy.mockClear()
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    await act(async () => expect(await result.current.retryMessage('user-1', 'assistant-failed')).toBe(true))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(mocks.editResend).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-1',
+        target: { messageId: 'user-1', version: 'v1' },
+        userMessageParts: [{ type: 'text', text: 'Original prompt' }]
+      })
+    )
+  })
+
+  it.each([
+    {
+      name: 'trailing /clear boundary',
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'Original prompt' }],
+          timeline: { pos: 1, replyId: 'assistant-failed' }
+        },
+        { id: 'assistant-failed', role: 'assistant', parts: [], metadata: { status: 'error', parentId: 'user-1' } },
+        { id: 'clear-1', role: 'system', parts: [{ type: 'data-clear', data: {} }] as CherryMessagePart[] }
+      ] as CherryUIMessage[],
+      siblings: {} as Record<string, unknown>
+    },
+    {
+      name: 'trailing completed autonomous assistant reply',
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'Original prompt' }],
+          timeline: { pos: 1, replyId: 'assistant-failed' }
+        },
+        { id: 'assistant-failed', role: 'assistant', parts: [], metadata: { status: 'error', parentId: 'user-1' } },
+        {
+          id: 'assistant-auto',
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'Auto' }],
+          metadata: { status: 'success' }
+        }
+      ] as CherryUIMessage[],
+      siblings: {} as Record<string, unknown>
+    },
+    {
+      name: 'target missing from loaded window',
+      messages: [
+        { id: 'assistant-failed', role: 'assistant', parts: [], metadata: { status: 'error', parentId: 'user-1' } }
+      ] as CherryUIMessage[],
+      siblings: {} as Record<string, unknown>
+    },
+    {
+      name: 'failed assistant reply with sibling branches',
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'Original prompt' }],
+          timeline: { pos: 1, replyId: 'assistant-failed' }
+        },
+        { id: 'assistant-failed', role: 'assistant', parts: [], metadata: { status: 'error', parentId: 'user-1' } }
+      ] as CherryUIMessage[],
+      siblings: {
+        'assistant-failed': { group: [{ id: 'assistant-failed' }, { id: 'assistant-sibling' }], activeIndex: 0 }
+      } as Record<string, unknown>
+    }
+  ])('requires confirmation before retryMessage on $name', async ({ messages, siblings }) => {
+    const confirmSpy = vi.spyOn(popup, 'confirm')
+    const draft = {
+      messageId: 'user-1',
+      version: 'v1',
+      replacementScope: { kind: 'failed_reply' as const, messageId: 'assistant-failed' },
+      parts: [{ type: 'text' as const, text: 'Original prompt' }]
+    }
+    mocks.sendTurn.mockImplementation(async (input) => {
+      const { openStream, buildStreamRequest, ensureConversation } = mocks.controllerOptions.mock.lastCall![0]
+      await openStream(buildStreamRequest(input, ensureConversation()), input)
+      return true
+    })
+    mocks.useAgentSessionParts.mockReturnValue({
+      ...mocks.useAgentSessionParts(),
+      messages,
+      getMessageSiblings: (id: string) => siblings[id] ?? null
+    })
+    mocks.editTarget.mockResolvedValue(draft)
+    mocks.editResend.mockResolvedValue({ mode: 'started', reservedMessages: [] })
+    confirmSpy.mockReset().mockResolvedValueOnce(false)
+    mocks.editResend.mockClear()
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    await act(async () => expect(await result.current.retryMessage('user-1', 'assistant-failed')).toBe(false))
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(mocks.editResend).not.toHaveBeenCalled()
+
+    confirmSpy.mockResolvedValueOnce(true)
+    await act(async () => expect(await result.current.retryMessage('user-1', 'assistant-failed')).toBe(true))
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+    expect(mocks.editResend).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {
+      name: 'replacementScope is other (e.g. committed /clear not yet in renderer cache)',
+      replacementScope: { kind: 'other' as const }
+    },
+    {
+      name: 'replacementScope is missing (fail-safe)',
+      replacementScope: undefined
+    },
+    {
+      name: 'replacementScope points to a different failed reply ID',
+      replacementScope: { kind: 'failed_reply' as const, messageId: 'assistant-other' }
+    }
+  ])('requires confirmation on stale renderer cache when $name', async ({ replacementScope }) => {
+    const confirmSpy = vi.spyOn(popup, 'confirm')
+    const draft = {
+      messageId: 'user-1',
+      version: 'v1',
+      parts: [{ type: 'text' as const, text: 'Original prompt' }],
+      ...(replacementScope === undefined ? {} : { replacementScope })
+    }
+    mocks.sendTurn.mockImplementation(async (input) => {
+      const { openStream, buildStreamRequest, ensureConversation } = mocks.controllerOptions.mock.lastCall![0]
+      await openStream(buildStreamRequest(input, ensureConversation()), input)
+      return true
+    })
+    const failedReply: CherryUIMessage = {
+      id: 'assistant-failed',
+      role: 'assistant',
+      parts: [],
+      metadata: { status: 'error', parentId: 'user-1' }
+    }
+    const targetUser: CherryUIMessage = {
+      id: 'user-1',
+      role: 'user',
+      parts: draft.parts,
+      timeline: { pos: 1, replyId: 'assistant-failed' }
+    }
+    mocks.useAgentSessionParts.mockReturnValue({
+      ...mocks.useAgentSessionParts(),
+      messages: [targetUser, failedReply],
+      getMessageSiblings: () => null
+    })
+    mocks.editTarget.mockResolvedValue(draft)
+    mocks.editResend.mockResolvedValue({ mode: 'started', reservedMessages: [] })
+    confirmSpy.mockReset().mockResolvedValueOnce(false)
+    mocks.editResend.mockClear()
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    await act(async () => expect(await result.current.retryMessage('user-1', 'assistant-failed')).toBe(false))
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(mocks.editResend).not.toHaveBeenCalled()
+
+    confirmSpy.mockResolvedValueOnce(true)
+    await act(async () => expect(await result.current.retryMessage('user-1', 'assistant-failed')).toBe(true))
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+    expect(mocks.editResend).toHaveBeenCalledTimes(1)
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.toastError.mockReset()
@@ -646,12 +1060,14 @@ describe('useAgentChatRuntimeState', () => {
     toast.closeAll()
     mocks.controllerOptions.mockReset()
     mocks.streamOpen.mockReset()
+    mocks.runSlashCommand.mockReset().mockResolvedValue({ accepted: false })
     mocks.streamListeners.clear()
     MockCacheUtils.resetMocks()
     MockUseCacheUtils.resetMocks()
     mocks.respondToolApproval.mockResolvedValue({ ok: true })
     mocks.refresh.mockResolvedValue([assistantMessage])
     mocks.revalidate.mockResolvedValue(undefined)
+    mocks.refreshReservedMessages.mockResolvedValue(undefined)
     mocks.deleteSessionMessage.mockResolvedValue(undefined)
     mocks.chatStop.mockResolvedValue(undefined)
     mocks.sendTurn.mockReset()
@@ -659,6 +1075,7 @@ describe('useAgentChatRuntimeState', () => {
     mocks.autoReadUpdate.mockReset()
     mocks.autoReadConsume.mockClear()
     mocks.autoReadEnabled = true
+    mocks.isPending = false
     mocks.useAgentSessionParts.mockReturnValue({
       messages: [assistantMessage],
       persistedPartsByMessageId: { [assistantMessage.id]: assistantMessage.parts },
@@ -668,6 +1085,7 @@ describe('useAgentChatRuntimeState', () => {
       refresh: mocks.refresh,
       displayIndex: (id: string) => (id === assistantMessage.id ? 0 : undefined),
       revalidate: mocks.revalidate,
+      refreshReservedMessages: mocks.refreshReservedMessages,
       deleteMessage: mocks.deleteSessionMessage
     })
     mocks.useChatWithHistory.mockReturnValue({
@@ -691,7 +1109,7 @@ describe('useAgentChatRuntimeState', () => {
   it.each([
     { agentType: 'local', liveCommands: undefined, canCompact: false },
     { agentType: 'claude-code', liveCommands: undefined, canCompact: true },
-    { agentType: 'pi', liveCommands: undefined, canCompact: true },
+    { agentType: 'pi-durable', liveCommands: undefined, canCompact: true },
     {
       agentType: 'local',
       liveCommands: [{ name: 'compact', description: 'Compact context', argumentHint: '' }],
@@ -737,6 +1155,64 @@ describe('useAgentChatRuntimeState', () => {
     expect(mocks.controllerOptions.mock.lastCall?.[0].ensureConversation()).toEqual({
       topicId: 'agent-session:session-1'
     })
+  })
+
+  it.each([true, undefined])('carries a composer follow-up intent (%s) to the stream request', async (followUp) => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mocks.streamOpen.mockImplementationOnce(async (request: { followUp?: boolean }) => {
+      expect(request.followUp).toBe(followUp)
+      return { mode: 'injected', activeExecutions: [], reservedMessages: [] }
+    })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        agentType: 'pi-durable',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    await act(async () => {
+      expect(
+        await result.current.sendMessage(
+          { text: 'Next input' },
+          {
+            body: {
+              agentId: 'agent-1',
+              sessionId: 'session-1',
+              userMessageParts: [{ type: 'text', text: 'Next input' }],
+              ...(followUp ? { followUp } : {})
+            }
+          }
+        )
+      ).toBe(true)
+    })
+  })
+
+  it.each([
+    ['AGENT_PROVIDER_DISABLED', 'error.provider_disabled'],
+    ['AGENT_MODEL_DISABLED', 'settings.doctor.error_category.model']
+  ])('keeps a rejected draft unsent and opens its provider settings for %s', async (reason, title) => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mocks.streamOpen.mockRejectedValueOnce(new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, reason, { reason }))
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        modelId: 'ollama::gemma3:27b',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+    await act(async () => expect(await result.current.sendMessage({ text: 'Hello' })).toBe(false))
+    expect(mocks.toastWarning).toHaveBeenCalledWith(expect.objectContaining({ title }))
+    mocks.toastWarning.mock.lastCall![0].action.onClick()
+    expect(openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=ollama')
   })
 
   it('reports a blocked stream open as not sent', async () => {
@@ -842,13 +1318,9 @@ describe('useAgentChatRuntimeState', () => {
       expect(notification.details).toContain(error.message)
       expect(notification.action).toBeDefined()
       if (queued) {
-        mocks.streamOpen.mockResolvedValueOnce({ mode: 'blocked', reason: 'paused' })
         await act(async () => notification.action!.onClick())
-        expect(mocks.streamOpen).toHaveBeenLastCalledWith(
-          expect.objectContaining({
-            userMessageParts: [{ type: 'text', text: '/compact' }]
-          })
-        )
+        expect(mocks.runSlashCommand).toHaveBeenCalledWith({ sessionId: 'session-1', text: '/compact' })
+        expect(mocks.streamOpen).toHaveBeenCalledTimes(1)
       }
       toast.closeToast(notification.key)
       await act(async () => {
@@ -905,16 +1377,14 @@ describe('useAgentChatRuntimeState', () => {
     }
   )
 
-  it.each<{ dismissed: boolean; blocked: boolean; afterAck?: boolean }>([
-    { dismissed: false, blocked: false },
-    { dismissed: true, blocked: false },
-    { dismissed: false, blocked: true },
-    { dismissed: true, blocked: true },
-    { dismissed: false, blocked: false, afterAck: true },
-    { dismissed: true, blocked: false, afterAck: true }
+  it.each([
+    { outcome: 'success', dismiss: false },
+    { outcome: 'failure', dismiss: false },
+    { outcome: 'declined', dismiss: false },
+    { outcome: 'failure', dismiss: true }
   ])(
-    'keeps compact startup feedback in its recovery toast ($dismissed, $blocked, $afterAck)',
-    async ({ dismissed, blocked, afterAck }) => {
+    'settles compact recovery from the command receipt ($outcome, dismiss: $dismiss)',
+    async ({ outcome, dismiss }) => {
       const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
         '@renderer/hooks/useConversationTurnController'
       )
@@ -932,183 +1402,27 @@ describe('useAgentChatRuntimeState', () => {
         expect(await result.current.sendMessage({ text: 'ordinary message' })).toBe(false)
       })
       const original = toast.getToastQueue().toasts[0]
-      expect(original.action).toBeDefined()
-      let finishStartup!: () => void
-      const execution: ActiveExecution = {
-        executionId: 'provider::model',
-        attemptId: 2,
-        anchorMessageId: 'assistant-1'
-      }
-      if (afterAck) {
-        mocks.streamOpen.mockResolvedValueOnce({
-          mode: 'started',
-          activeExecutions: [execution],
-          reservedMessages: [assistantMessage]
-        })
-        mocks.revalidate.mockImplementationOnce(
-          () =>
-            new Promise((_resolve, reject) => {
-              finishStartup = () => reject(new Error('compact startup failed'))
-            })
-        )
-      } else {
-        mocks.streamOpen.mockImplementationOnce(
-          () =>
-            new Promise((resolve, reject) => {
-              finishStartup = () =>
-                blocked
-                  ? resolve({ mode: 'blocked', reason: 'agent-session-workspace', message: 'compact startup failed' })
-                  : reject(new Error('compact startup failed'))
-            })
-        )
-      }
+      const receipt = Promise.withResolvers<{ accepted: boolean }>()
+      mocks.runSlashCommand.mockReturnValueOnce(receipt.promise)
       let recovery!: Promise<void>
       await act(async () => {
         recovery = Promise.resolve(original.action!.onClick())
       })
-      await waitFor(() => expect(mocks.streamOpen).toHaveBeenCalledTimes(2))
+      expect(mocks.runSlashCommand).toHaveBeenCalledWith({ sessionId: 'session-1', text: '/compact' })
+      expect(mocks.streamOpen).toHaveBeenCalledTimes(1)
       expect(toast.getToastQueue().toasts[0]).toMatchObject({ key: original.key, type: 'loading' })
-      if (dismissed) toast.closeToast(original.key)
+      if (dismiss) toast.closeToast(original.key)
       await act(async () => {
-        finishStartup()
+        if (outcome === 'failure') receipt.reject(new Error('compact execution failed'))
+        else receipt.resolve({ accepted: outcome === 'success' })
         await recovery
-        if (afterAck) {
-          mocks.streamListeners.get('ai.stream.error')?.forEach((listener) =>
-            listener({
-              topicId: 'agent-session:session-1',
-              ...execution,
-              error: { name: 'Error', message: 'late compact failure', stack: null }
-            })
-          )
-        }
       })
-
-      if (dismissed) expect(toast.getToastQueue().toasts).toEqual([])
+      if (dismiss || outcome === 'declined') expect(toast.getToastQueue().toasts).toEqual([])
       else {
         expect(toast.getToastQueue().toasts).toEqual([
-          expect.objectContaining({
-            key: original.key,
-            type: 'error',
-            title: expect.stringContaining('compact startup failed')
-          })
+          expect.objectContaining({ key: original.key, type: outcome === 'success' ? 'success' : 'error' })
         ])
       }
-      expect(mocks.toastError).not.toHaveBeenCalled()
-      mocks.streamOpen.mockRejectedValueOnce(new Error('manual compact failed'))
-      await act(async () => {
-        expect(await result.current.sendMessage({ text: '/compact' })).toBe(false)
-      })
-      expect(toast.getToastQueue().toasts).toEqual([
-        expect.objectContaining({ type: 'error', title: expect.stringContaining('manual compact failed') })
-      ])
-    }
-  )
-
-  it.each<{
-    beforeAck: boolean
-    outcome: 'success' | 'error' | 'paused'
-    cleanup?: 'dismiss' | 'switch'
-    overlay?: boolean
-    queued?: boolean
-  }>([
-    { beforeAck: true, outcome: 'success' },
-    { beforeAck: true, outcome: 'error' },
-    { beforeAck: true, outcome: 'paused' },
-    { beforeAck: false, outcome: 'success' },
-    { beforeAck: false, outcome: 'error' },
-    { beforeAck: false, outcome: 'paused' },
-    { beforeAck: true, outcome: 'error', overlay: true },
-    { beforeAck: false, outcome: 'error', cleanup: 'dismiss' },
-    { beforeAck: true, outcome: 'error', cleanup: 'switch' },
-    { beforeAck: true, outcome: 'error', queued: true },
-    { beforeAck: false, outcome: 'success', queued: true },
-    { beforeAck: false, outcome: 'error', cleanup: 'dismiss', queued: true }
-  ])(
-    'settles compact recovery from its terminal event ($beforeAck, $outcome, $cleanup, $overlay, queued: $queued)',
-    async ({ beforeAck, outcome, cleanup, overlay, queued }) => {
-      const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
-        '@renderer/hooks/useConversationTurnController'
-      )
-      mocks.controllerOptions.mockImplementation(useConversationTurnController)
-      mocks.useChatWithHistory.mockReturnValue({ ...mocks.useChatWithHistory(), activeExecutions: [] })
-      mocks.streamOpen.mockRejectedValueOnce(new Error('context window exceeded'))
-      const { result, rerender, unmount } = renderHook(
-        ({ sessionId }) =>
-          useAgentChatRuntimeState({
-            sessionId,
-            agentType: 'claude-code',
-            sessionMessagesEnabled: true,
-            reservedMessages: []
-          }),
-        { initialProps: { sessionId: 'session-1' } }
-      )
-      await act(async () => {
-        await result.current.sendMessage({ text: 'ordinary message' })
-      })
-      const original = toast.getToastQueue().toasts[0]
-      const execution: ActiveExecution = { executionId: 'provider::model', attemptId: 2, anchorMessageId: 'compact' }
-      let acknowledge!: (ack: AiStreamOpenResponse) => void
-      mocks.streamOpen.mockImplementationOnce(() => new Promise((resolve) => (acknowledge = resolve)))
-      let recovery!: Promise<void>
-      await act(async () => {
-        recovery = Promise.resolve(original.action!.onClick())
-      })
-      await waitFor(() => expect(mocks.streamOpen).toHaveBeenCalledTimes(2))
-      if (cleanup === 'dismiss') toast.closeToast(original.key)
-      if (cleanup === 'switch') rerender({ sessionId: 'session-2' })
-      const emit = (event: string, payload: unknown) => {
-        mocks.streamListeners.get(event)?.forEach((listener) => listener(payload))
-      }
-      const error = { name: 'Error', message: 'compact execution failed', stack: null }
-      const finish = () => {
-        if (overlay) {
-          mocks.useTopicCompletion.mock.lastCall?.[2](execution.executionId, {
-            attemptId: execution.attemptId,
-            message: { id: 'compact', role: 'assistant', parts: [{ type: 'data-error', data: error }] },
-            isError: true,
-            isAbort: false
-          })
-          return
-        }
-        emit(outcome === 'error' ? 'ai.stream.error' : 'ai.stream.done', {
-          topicId: 'agent-session:session-1',
-          ...execution,
-          ...(queued ? { userMessageId: 'compact-user' } : {}),
-          ...(outcome === 'error' ? { error } : { status: outcome })
-        })
-      }
-      await act(async () => {
-        emit('ai.stream.done', { topicId: 'other-session', ...execution, status: 'success' })
-        emit('ai.stream.done', { topicId: 'agent-session:session-1', ...execution, attemptId: 1, status: 'success' })
-        if (beforeAck) finish()
-      })
-      if (!cleanup) expect(toast.getToastQueue().toasts[0]).toMatchObject({ key: original.key, type: 'loading' })
-      await act(async () => {
-        acknowledge(
-          queued
-            ? {
-                mode: 'injected',
-                activeExecutions: [],
-                reservedMessages: [{ id: 'compact-user', role: 'user', parts: [] }]
-              }
-            : { mode: 'started', activeExecutions: [execution] }
-        )
-      })
-      if (!beforeAck) {
-        if (!cleanup) expect(toast.getToastQueue().toasts[0]).toMatchObject({ key: original.key, type: 'loading' })
-        await act(async () => finish())
-      }
-      await waitFor(() => expect(toast.getToastQueue().toasts[0]?.type).not.toBe('loading'))
-      await recovery
-      if (cleanup || outcome === 'paused') expect(toast.getToastQueue().toasts).toEqual([])
-      else {
-        expect(toast.getToastQueue().toasts).toEqual([
-          expect.objectContaining({ key: original.key, type: outcome === 'error' ? 'error' : 'success' })
-        ])
-        if (outcome === 'error') expect(toast.getToastQueue().toasts[0].title).toContain('compact execution failed')
-      }
-      unmount()
-      expect([...mocks.streamListeners.values()].every((listeners) => listeners.size === 0)).toBe(true)
     }
   )
 
@@ -1448,6 +1762,57 @@ describe('useAgentChatRuntimeState', () => {
     expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
   })
 
+  it.each(['steer', 'followUp'] as const)('sends one %s after an accepted denial', async (denialDelivery) => {
+    mocks.respondToolApproval.mockResolvedValueOnce({ ok: true })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const key = 'topic.stream.statuses.agent-session:session-1'
+    const turn = { turnId: 'turn-1', activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, status: 'awaiting-approval' })
+    await act(async () => {
+      const response = result.current.respondToolApproval({
+        match: makeAskUserQuestionApproval().match,
+        approved: false,
+        reason: 'Only inspect',
+        denialDelivery
+      })
+      await Promise.resolve()
+      if (denialDelivery === 'followUp') {
+        expect(mocks.sendTurn).not.toHaveBeenCalled()
+        cacheService.setShared(key, { ...turn, status: 'aborted' })
+      }
+      await response
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Only inspect' }))
+  })
+
+  it('keeps the instruction in the draft if a different turn replaces the cancelled one', async () => {
+    takeAgentDraftHandoffs('session-1')
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const key = 'topic.stream.statuses.agent-session:session-1'
+    const turn = { activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, turnId: 'first', status: 'awaiting-approval' })
+    mocks.respondToolApproval.mockImplementationOnce(async () => {
+      cacheService.setShared(key, { ...turn, turnId: 'second', status: 'done' })
+      return { ok: true }
+    })
+    await act(async () => {
+      await expect(
+        result.current.respondToolApproval({
+          match: makeAskUserQuestionApproval().match,
+          approved: false,
+          reason: 'Only inspect',
+          denialDelivery: 'followUp'
+        })
+      ).rejects.toThrow()
+    })
+    expect(mocks.sendTurn).not.toHaveBeenCalled()
+    expect(takeAgentDraftHandoffs('session-1')).toEqual([expect.objectContaining({ text: 'Only inspect' })])
+  })
+
   it('does not replay an approval already answered in another window', async () => {
     mocks.respondToolApproval.mockResolvedValueOnce({ ok: false, reason: 'rejected' })
     const { result } = renderHook(() =>
@@ -1529,7 +1894,7 @@ describe('useAgentChatRuntimeState', () => {
     expect(currentRuntime().optimisticAskUserQuestionInputsByToolCallId).toEqual({})
   })
 
-  it('evicts the AskUserQuestion draft cache only when the persisted part settles the answers', async () => {
+  it.each(['input', 'pi-output'] as const)('retires temporary %s answers', async (source) => {
     MockCacheUtils.resetMocks()
     writeAskUserQuestionDraftCache('approval-ask', {
       selectedAnswers: { 0: ['Winston'] },
@@ -1555,7 +1920,18 @@ describe('useAgentChatRuntimeState', () => {
     })
     expect(readAskUserQuestionDraftCache('approval-ask').selectedAnswers[0]).toEqual(['Winston'])
 
-    const liveAnswer = makeAskUserQuestionPart({ state: 'output-available', input: askUserQuestionUpdatedInput })
+    const liveAnswer = makeAskUserQuestionPart(
+      source === 'input'
+        ? { state: 'output-available', input: askUserQuestionUpdatedInput }
+        : {
+            state: 'output-available',
+            output: {
+              content: [{ type: 'text', text: 'The user answered your questions.' }],
+              isError: false,
+              details: { ...askUserQuestionUpdatedInput, outcome: 'answered' }
+            }
+          }
+    )
     mocks.useAgentSessionParts.mockReturnValue({
       ...mocks.useAgentSessionParts(),
       messages: [{ ...assistantMessage, parts: [liveAnswer] }],
@@ -1563,6 +1939,7 @@ describe('useAgentChatRuntimeState', () => {
     })
     mocks.useHistoryReplies.mockReturnValue([{ ...assistantMessage, parts: [liveAnswer] }])
     rerender()
+    expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
     expect(readAskUserQuestionDraftCache('approval-ask').selectedAnswers[0]).toEqual(['Winston'])
 
     // Only the database update allows the draft to be retired.
@@ -1639,5 +2016,31 @@ describe('useAgentChatRuntimeState', () => {
       customAnswers: {},
       currentIndex: 0
     })
+  })
+
+  it('strips data-handoff parts when loading an edit target', async () => {
+    mocks.editTarget.mockResolvedValue({
+      messageId: 'user-1',
+      version: 'v1',
+      parts: [
+        {
+          type: 'data-handoff',
+          data: { mode: 'full', fromAgent: { name: 'Agent A' }, toAgent: { id: 'agent-b', name: 'Agent B' } }
+        },
+        { type: 'text', text: 'Original user message' }
+      ]
+    })
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    await act(() => result.current.startEditing('user-1'))
+
+    expect(result.current.editing?.parts).toEqual([{ type: 'text', text: 'Original user message' }])
   })
 })

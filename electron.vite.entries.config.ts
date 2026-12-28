@@ -23,11 +23,13 @@ export default {
     resolve: { alias: mainResolveAlias },
     build: {
       externalizeDeps: { include: mainExternalModules },
+      minify: 'oxc',
       emptyOutDir: true,
       outDir: resolve(__dirname, 'out/utility-process'),
       lib: {
         // Keys become `<entry>.js`, which is what a definition's `entry` resolves to.
         entry: {
+          'terminal-host': resolve(__dirname, 'src/main/services/terminal/utilityEntries/terminalHostEntry.ts'),
           'automation-repl': resolve(__dirname, 'src/main/services/automation/utilityEntries/automationRepl.ts'),
           'inference-tts': resolve(__dirname, 'src/main/ai/localModel/runtime/utilityEntries/inferenceTts.ts'),
           'inference-asr': resolve(__dirname, 'src/main/ai/localModel/runtime/utilityEntries/inferenceAsr.ts'),
@@ -36,10 +38,14 @@ export default {
             'src/main/ai/localModel/runtime/utilityEntries/inferenceEmbedding.ts'
           ),
           'inference-ocr': resolve(__dirname, 'src/main/ai/localModel/runtime/utilityEntries/inferenceOcr.ts'),
+          'inference-llm': resolve(__dirname, 'src/main/ai/localModel/runtime/utilityEntries/inferenceLlm.ts'),
           'voice-audio': resolve(__dirname, 'src/main/ai/voice/localAdapters/utilityEntries/voiceAudio.ts')
         }
       },
       rolldownOptions: {
+        experimental: {
+          nativeMagicString: true
+        },
         output: {
           entryFileNames: '[name].js',
           chunkFileNames: '[name]-[hash].js',

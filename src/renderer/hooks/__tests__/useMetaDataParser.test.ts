@@ -56,6 +56,40 @@ describe('useMetaDataParser', () => {
     })
   })
 
+  it('extracts both property and name from one meta tag and resolves relative URLs against the redirected URL', async () => {
+    axiosMock.get.mockResolvedValueOnce({
+      data: `
+        <!doctype html>
+        <html>
+          <head>
+            <meta name="twitter:image" property="og:image" content="/web-api/og/docs.png">
+          </head>
+        </html>
+      `,
+      request: {
+        responseURL: 'https://platform.claude.com/docs/en/build-with-claude/extended-thinking'
+      }
+    })
+
+    const { result } = renderHook(() =>
+      useMetaDataParser('https://docs.anthropic.com/en/docs/build-with-claude/extended-thinking', [
+        'og:image',
+        'twitter:image'
+      ] as const)
+    )
+
+    await act(async () => {
+      await result.current.parseMetadata()
+    })
+
+    await waitFor(() => {
+      expect(result.current.metadata).toEqual({
+        'og:image': 'https://platform.claude.com/web-api/og/docs.png',
+        'twitter:image': '/web-api/og/docs.png'
+      })
+    })
+  })
+
   it('keeps the loading state while a superseded request is still in flight', async () => {
     axiosMock.isCancel.mockImplementation((error: unknown) => (error as { name?: string })?.name === 'AbortError')
 

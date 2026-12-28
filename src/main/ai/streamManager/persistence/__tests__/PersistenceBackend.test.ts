@@ -258,6 +258,11 @@ describe('stripTransientStatusParts', () => {
 
     expect(result).toEqual([text])
   })
+
+  it.each([null, { percent: 62, etaMs: 6129 }])('does not persist progress status %s', (data) => {
+    const progress = { type: 'data-prompt-progress', id: 'prompt-progress', data } as unknown as CherryMessagePart
+    expect(stripTransientStatusParts([progress, textPart('answer')])).toEqual([textPart('answer')])
+  })
 })
 
 const reasoningPart = (text: string): CherryMessagePart =>
@@ -300,5 +305,28 @@ describe('dropEmptyContentParts', () => {
     const result = dropEmptyContentParts([reasoning, textPart('')])
 
     expect(result).toEqual([reasoning])
+  })
+
+  it('keeps empty or whitespace reasoning parts carrying Responses itemId or rawReasoningContent', () => {
+    const itemBacked = {
+      type: 'reasoning',
+      text: '',
+      state: 'done',
+      providerMetadata: { openai: { itemId: 'rs_1' } }
+    } as unknown as CherryMessagePart
+    const rawWhitespace = {
+      type: 'reasoning',
+      text: ' ',
+      state: 'done',
+      providerMetadata: { openai: { rawReasoningContent: true } }
+    } as unknown as CherryMessagePart
+    const rawEmpty = {
+      type: 'reasoning',
+      text: '',
+      state: 'done',
+      providerMetadata: { openai: { rawReasoningContent: true } }
+    } as unknown as CherryMessagePart
+
+    expect(dropEmptyContentParts([itemBacked, rawWhitespace, rawEmpty])).toEqual([itemBacked, rawWhitespace])
   })
 })

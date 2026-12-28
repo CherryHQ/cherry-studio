@@ -1,3 +1,5 @@
+import dayjs from 'dayjs'
+
 export const VOLATILE_PROMPT_VARIABLES = ['{{time}}', '{{datetime}}'] as const
 
 const SUPPORTED_VARIABLES = [
@@ -32,6 +34,21 @@ const SOURCED_VARIABLES = [
 export const containsSupportedVariables = (prompt: string): boolean =>
   SUPPORTED_VARIABLES.some((variable) => prompt.includes(variable))
 
+function formatPromptDateTime(now: Date): string {
+  // Day.js rounds historical system offsets to 15-minute increments.
+  const offset = -now.getTimezoneOffset()
+  // ISO offsets have minute precision. Some runtimes truncate the offset but keep local seconds.
+  if (!Number.isInteger(offset) || now.getSeconds() !== now.getUTCSeconds()) {
+    return now.toISOString()
+  }
+
+  const minutes = Math.abs(offset)
+  const hoursPart = String(Math.floor(minutes / 60)).padStart(2, '0')
+  const minutesPart = String(minutes % 60).padStart(2, '0')
+  const zone = `${offset < 0 ? '-' : '+'}${hoursPart}:${minutesPart}`
+  return `${dayjs(now).format('YYYY-MM-DDTHH:mm:ss')}${zone}`
+}
+
 export async function replacePromptVariables(
   prompt: string,
   modelName: string | undefined,
@@ -39,6 +56,7 @@ export async function replacePromptVariables(
 ): Promise<string> {
   if (typeof prompt !== 'string') return prompt
 
+  const values = new Map<string, string>()
   const now = new Date()
 
   if (prompt.includes('{{date}}')) {
@@ -48,24 +66,15 @@ export async function replacePromptVariables(
       month: 'numeric',
       day: 'numeric'
     })
-    prompt = prompt.replaceAll('{{date}}', date)
+    values.set('{{date}}', date)
   }
 
   if (prompt.includes('{{time}}')) {
-    prompt = prompt.replaceAll('{{time}}', now.toLocaleTimeString())
+    values.set('{{time}}', now.toLocaleTimeString())
   }
 
   if (prompt.includes('{{datetime}}')) {
-    const datetime = now.toLocaleString(undefined, {
-      weekday: 'short',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric'
-    })
-    prompt = prompt.replaceAll('{{datetime}}', datetime)
+    values.set('{{datetime}}', formatPromptDateTime(now))
   }
 
   for (const [variable, source, fallback] of SOURCED_VARIABLES) {
@@ -76,12 +85,13 @@ export async function replacePromptVariables(
     } catch (error) {
       sources.onError?.(variable, error)
     }
-    prompt = prompt.replaceAll(variable, value || fallback)
+    values.set(variable, value || fallback)
   }
 
   if (prompt.includes('{{model_name}}')) {
-    prompt = prompt.replaceAll('{{model_name}}', modelName ?? 'Unknown Model')
+    values.set('{{model_name}}', modelName ?? 'Unknown Model')
   }
 
-  return prompt
+  // Match the template once so dollar signs and placeholders inside a value stay literal.
+  return prompt.replace(/\{\{\w+\}\}/g, (variable) => values.get(variable) ?? variable)
 }

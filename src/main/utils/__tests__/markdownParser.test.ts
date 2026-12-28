@@ -115,6 +115,81 @@ Body`
     expect(metadata.tools).toEqual(['Read', 'Grep'])
   })
 
+  it('keeps a recovered description that contains one "key: value"', async () => {
+    vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: colon-skill
+description: Use when: the user asks for a review
+---
+
+Body`)
+
+    const skill = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/colon-skill', 'skills')
+    const plugin = await parsePluginMetadata(resolvePath('/abs/plugin.md'), 'plugins/plugin.md', 'plugins', 'agent')
+
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Recovered frontmatter using loose parser',
+      expect.anything()
+    )
+    expect(skill.description).toBe('Use when: the user asks for a review')
+    expect(plugin.description).toBe('Use when: the user asks for a review')
+  })
+
+  it.each(['{version: "1.2.3"}', '!!map {version: "1.2.3"}', '&meta {version: "1.2.3"}'])(
+    'keeps an inline flow mapping %s while recovering a description with a colon',
+    async (metadata) => {
+      vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: review
+description: Use when: the user asks for a review
+metadata: ${metadata}
+---
+
+Body`)
+
+      const skill = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/review', 'skills')
+
+      expect(skill.description).toBe('Use when: the user asks for a review')
+      expect(skill.version).toBe('1.2.3')
+    }
+  )
+
+  it('keeps the other fields when a recovered value has an escape YAML rejects', async () => {
+    vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: review
+description: Review changes
+example: "\\U00110000"
+---
+
+Body`)
+
+    const skill = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/review', 'skills')
+
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Recovered frontmatter using loose parser',
+      expect.anything()
+    )
+    expect(skill.name).toBe('review')
+    expect(skill.description).toBe('Review changes')
+  })
+
+  it.each([
+    { frontmatter: 'disable-model-invocation: true\n', expected: true },
+    { frontmatter: 'disable-model-invocation: True\n', expected: true },
+    { frontmatter: 'disable-model-invocation: TRUE\n', expected: true },
+    { frontmatter: 'disable-model-invocation: false\n', expected: undefined },
+    { frontmatter: 'disable-model-invocation: False\n', expected: undefined },
+    { frontmatter: '', expected: undefined }
+  ])('parses skill model invocation from frontmatter "$frontmatter"', async ({ frontmatter, expected }) => {
+    vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: review
+${frontmatter}---
+Instructions.
+`)
+    const metadata = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/review', 'skills')
+
+    if (expected) expect(metadata).toHaveProperty('disableModelInvocation', expected)
+    else expect(metadata).not.toHaveProperty('disableModelInvocation')
+  })
+
   it('reads skill runtime fields and nested metadata version', async () => {
     vi.mocked(fs.promises.readFile).mockResolvedValue(`---
 name: parallel-web-search

@@ -10,7 +10,7 @@
  * - `./fs` — raw file IO (`read`, `write`, `atomicWriteFile`, `stat`, `copy`,
  *   `move`, `remove`, `hash`, `download`, …).
  * - `./metadata` — content-derived classification (`getFileType(path)`,
- *   `isTextByContent`, `mimeToExt`).
+ *   `isTextByContent`, `getTextFileEncoding`, `mimeToExt`).
  * - `./path` — path predicates (`isPathInside`, `isSameOrInside`, `canWrite`, …).
  * - `./pathStatus` — `getPathStatus` + its result types.
  *
@@ -47,7 +47,12 @@
  */
 
 export { createContentHasher, hashContent, parseContentHash } from './contentHash'
-export { createPathOverlapCheck, nearestExistingRealPathSync, type PathNameBehavior } from './pathIdentity'
+export {
+  createPathContainmentCheck,
+  createPathOverlapCheck,
+  nearestExistingRealPathSync,
+  type PathNameBehavior
+} from './pathIdentity'
 export {
   assertPathVersionUnchanged,
   atomicWriteFile,
@@ -73,12 +78,14 @@ export {
   prepareAtomicCopy,
   prepareAtomicDownload,
   prepareAtomicWrite,
+  prepareAtomicWriteStream,
   type PreparedAtomicWrite,
   type PreparedAtomicWriteState,
   probeReadable,
   read,
   type ReadableFileSnapshot,
   readChunk,
+  readTailLines,
   realpath,
   remove,
   removeDir,
@@ -86,7 +93,7 @@ export {
   stat,
   write
 } from './fs'
-export { decodeTextBufferIfText, getFileType, isTextByContent, mimeToExt } from './metadata'
+export { decodeTextBufferIfText, getFileType, getTextFileEncoding, isTextByContent, mimeToExt } from './metadata'
 export {
   canonicalizePathForContainment,
   canWrite,

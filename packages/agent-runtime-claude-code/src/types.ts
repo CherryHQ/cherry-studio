@@ -6,19 +6,24 @@ import type {
   SDKPartialAssistantMessage,
   SDKUserMessage,
   SessionMessage,
+  Settings,
   WarmQuery
 } from '@anthropic-ai/claude-agent-sdk'
 
 import type {
   AgentRuntime,
+  PlacementRequest,
   LookupInput,
   BackendId,
-  BusyPolicy,
+  ThreadInput,
+  RuntimeCapabilities,
   RuntimeMessage,
   InputId,
   Observation,
   ObservationPayload,
   OperationResult,
+  RuntimeCommand,
+  RuntimeCommandInvocation,
   SubmitResult,
   Subagent,
   Thread,
@@ -42,10 +47,12 @@ export type ClaudeSessionOptions = Omit<
 > & { cwd: string }
 
 export interface ClaudeCodeRuntimeOptions {
+  readonly placement?: PlacementRequest
   readonly backendId: BackendId
   readonly configDir: string
+  readonly capabilities?: RuntimeCapabilities
   /** Authoritative capacity supplied for an externally routed model. */
-  readonly contextWindow?: { readonly model: string; readonly tokens: number }
+  readonly contextWindow?: { readonly model: string; readonly tokens: number; readonly outputReservation?: number }
   /** Resolve the configuration of this exact saved root, without starting execution. */
   readonly load?: (root: Thread) => Promise<ClaudeSessionOptions | undefined>
   readonly onError?: (error: unknown) => void
@@ -114,6 +121,16 @@ export interface ClaudeArchive {
   readonly retracted: readonly string[]
 }
 
+export interface ClaudeLoadedSettings {
+  readonly effective: Settings
+  /** Each settings tier that contributed, low to high precedence, e.g. `policySettings` or `flagSettings`. */
+  readonly sources: readonly { readonly source: string; readonly settings: Settings }[]
+}
+
+export interface ClaudeInput {
+  readonly inputId: InputId
+  readonly content: SDKUserMessage['message']['content']
+}
 export interface ClaudeThreadHandle extends ThreadHandle {
   readonly claude: {
     state(): { readonly active: boolean }
@@ -130,9 +147,14 @@ export interface ClaudeThreadHandle extends ThreadHandle {
     readonly sessionId: string
     /** Start the native connection without submitting input; a warm handoff transfers sole ownership. */
     start(warm?: { query: WarmQuery; exited: Promise<void> }): OperationResult<void>
-    supportedCommands(): Promise<OperationResult<Awaited<ReturnType<Query['supportedCommands']>>>>
+    supportedCommands(refresh?: boolean): Promise<OperationResult<RuntimeCommand[]>>
+    executeCommand?(command: RuntimeCommandInvocation): Promise<SubmitResult>
+    supportedModels(): Promise<OperationResult<Awaited<ReturnType<Query['supportedModels']>>>>
+    setEffort(effort: NonNullable<Options['effort']> | null): Promise<OperationResult<void>>
     setPermissionMode(mode: Parameters<Query['setPermissionMode']>[0]): Promise<OperationResult<void>>
-    submit(inputId: InputId, content: SDKUserMessage['message']['content'], whenBusy: BusyPolicy): Promise<SubmitResult>
+    /** The settings the running CLI loaded, as its `get_settings` control request reports them. */
+    settings(): Promise<OperationResult<ClaudeLoadedSettings>>
+    readonly input?: ThreadInput<ClaudeInput>
     observe(
       sink: ClaudeObservationSink,
       needsRecovery?: (batch: ClaudeObservation) => boolean
@@ -143,10 +165,15 @@ export interface ClaudeThreadHandle extends ThreadHandle {
   }
 }
 
-export interface ClaudeCodeRuntime extends AgentRuntime {
+export interface ClaudeCodeRuntime extends AgentRuntime<
+  ClaudeSessionOptions,
+  ClaudeSessionOptions,
+  ClaudeThreadHandle
+> {
+  readonly capabilities: RuntimeCapabilities
   readonly lookupInput: LookupInput
   /** Join admitted native input and background work without closing the owner. */
   settled(): Promise<void>
   create(options: ClaudeSessionOptions): Promise<OperationResult<ClaudeThreadHandle>>
-  open(thread: Thread): Promise<OperationResult<ClaudeThreadHandle>>
+  open(thread: Thread, options?: ClaudeSessionOptions): Promise<OperationResult<ClaudeThreadHandle>>
 }

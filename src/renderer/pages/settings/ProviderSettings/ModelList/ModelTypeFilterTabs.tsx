@@ -98,7 +98,7 @@ export function ModelTypeFilterTabs({
       onValueChange={handleValueChange}
       className={cn(modelSyncClasses.manageTabs, className)}>
       <HorizontalScrollContainer
-        className="w-full flex-none"
+        className="min-w-0"
         scrollLeftLabel={t('settings.models.filter.scroll_left')}
         scrollRightLabel={t('settings.models.filter.scroll_right')}>
         <TabsList className={cn(modelSyncClasses.manageTabsList, listClassName)}>

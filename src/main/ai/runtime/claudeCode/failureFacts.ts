@@ -19,6 +19,8 @@ export function classifyClaudeFailure(
   if (options.cancelled || isCancellation(error))
     return { ...facts, kind: 'expected', reason: 'cancelled', outcome: 'cancelled' }
   if (error instanceof ClaudeCodeResultError) {
+    if (error.startupReason) return { ...facts, kind: 'reliability', reason: error.startupReason }
+    if (error.unchecked) return { ...facts, kind: 'expected', reason: `auto_mode_unchecked_${error.unchecked}` }
     if (['error_max_turns', 'error_max_budget_usd', 'error_max_structured_output_retries'].includes(error.subtype)) {
       return { ...facts, kind: 'expected', reason: error.subtype }
     }

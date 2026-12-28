@@ -39,6 +39,11 @@ function isOutsideCodeViewport(virtualizer: {
   return offset + (virtualizer.scrollRect?.height ?? 0) < margin || offset > margin + virtualizer.getTotalSize()
 }
 
+/**
+ * @quirk tanstack-virtual-visibility-boundary: Wrap element/window offset observers to trigger React re-render whenever viewport visibility flips
+ * @why TanStack Virtual skips React notifications during ongoing scroll when a short block's [0, 0] range stays unchanged across viewport re-entry
+ * @revisit Remove wrapper if TanStack Virtual exposes visibility-change notifications independent of virtual row range deltas
+ */
 function observeCodeViewportOffset<TScroll extends Element | Window, TItem extends Element>(
   instance: Virtualizer<TScroll, TItem>,
   callback: (offset: number, isScrolling: boolean) => void
@@ -205,6 +210,16 @@ const CodeViewer = ({
   useLayoutEffect(() => {
     const root = shikiThemeRef.current
     if (!root) return
+    const isCurrentRoot = () => shikiThemeRef.current === root
+    const commitCapture = (nextCapture: typeof capture) =>
+      new Promise<void>((resolve) => {
+        captureCommitRef.current = resolve
+        setCapture(nextCapture)
+      })
+    const restoreScroll = (scrollTop: number) => {
+      const scroller = scrollerRef.current
+      if (scroller) scroller.scrollTop = scrollTop
+    }
     const prepare = async () => {
       const captureId = `${callerId}-capture`
       let captureTokens: HighlightResult | null = null
@@ -214,19 +229,13 @@ const CodeViewer = ({
       } finally {
         if (highlight) cleanupTokenizers(captureId)
       }
-      if (shikiThemeRef.current !== root) return () => {}
+      if (!isCurrentRoot()) return () => {}
       const scrollTop = scrollerRef.current?.scrollTop ?? 0
-      await new Promise<void>((resolve) => {
-        captureCommitRef.current = resolve
-        setCapture({ lines: rawLines, tokens: captureTokens })
-      })
+      await commitCapture({ lines: rawLines, tokens: captureTokens })
       return async () => {
-        if (shikiThemeRef.current !== root) return
-        await new Promise<void>((resolve) => {
-          captureCommitRef.current = resolve
-          setCapture(null)
-        })
-        if (scrollerRef.current) scrollerRef.current.scrollTop = scrollTop
+        if (!isCurrentRoot()) return
+        await commitCapture(null)
+        restoreScroll(scrollTop)
       }
     }
     const onPrepare = (event: Event) => {
@@ -424,19 +433,50 @@ const CodeViewer = ({
   const listRef = useRef<HTMLDivElement>(null)
   const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
+  const hasMeasuredScrollMarginRef = useRef(false)
+  const resolvedScrollParentRef = useRef<HTMLElement | null | undefined>(undefined)
   useLayoutEffect(() => {
     if (!expanded) {
+      hasMeasuredScrollMarginRef.current = false
+      resolvedScrollParentRef.current = undefined
       setScrollMargin(0)
       return
     }
-    let parent = scrollerRef.current?.parentElement ?? null
-    while (parent && !/(auto|scroll|overlay)/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement
-    if (parent === document.body || parent === document.documentElement) parent = null
+    let parent: HTMLElement | null
+    const cachedParent = resolvedScrollParentRef.current
+    if (
+      hasMeasuredScrollMarginRef.current &&
+      cachedParent !== undefined &&
+      (cachedParent === null
+        ? scrollerRef.current?.isConnected === true
+        : cachedParent.isConnected && Boolean(scrollerRef.current && cachedParent.contains(scrollerRef.current)))
+    ) {
+      parent = cachedParent
+    } else {
+      parent = null
+      for (
+        let candidate = scrollerRef.current?.parentElement ?? null;
+        candidate && candidate !== document.body && candidate !== document.documentElement;
+        candidate = candidate.parentElement
+      ) {
+        const overflowY =
+          candidate.dataset.slot === 'scroll-area-viewport' && candidate.style.overflowY
+            ? candidate.style.overflowY
+            : getComputedStyle(candidate).overflowY
+        if (/(auto|scroll|overlay)/.test(overflowY)) {
+          parent = candidate
+          break
+        }
+      }
+      resolvedScrollParentRef.current = parent
+    }
     setScrollParent(parent)
     let previousMargin: number | undefined
+    let marginRafId = 0
     const updateMargin = () => {
       const list = listRef.current
       if (!list) return
+      hasMeasuredScrollMarginRef.current = true
       const nextMargin =
         list.getBoundingClientRect().top -
         (parent?.getBoundingClientRect().top ?? 0) +
@@ -446,11 +486,22 @@ const CodeViewer = ({
       previousMargin = nextMargin
       setScrollMargin(nextMargin)
     }
-    updateMargin()
-    const resizeObserver = new ResizeObserver(updateMargin)
+    const scheduleUpdateMargin = () => {
+      if (marginRafId !== 0) return
+      marginRafId = requestAnimationFrame(() => {
+        marginRafId = 0
+        updateMargin()
+      })
+    }
+    if (hasMeasuredScrollMarginRef.current) {
+      scheduleUpdateMargin()
+    } else {
+      updateMargin()
+    }
+    const resizeObserver = new ResizeObserver(scheduleUpdateMargin)
     const mutationObserver = new MutationObserver((records) => {
       if (records.some((record) => record.type === 'childList')) observeLayout()
-      updateMargin()
+      scheduleUpdateMargin()
     })
     const observeLayout = () => {
       resizeObserver.disconnect()
@@ -471,6 +522,10 @@ const CodeViewer = ({
     const target = parent ?? window
     target.addEventListener('scroll', handleScroll, { passive: true })
     return () => {
+      if (marginRafId !== 0) {
+        cancelAnimationFrame(marginRafId)
+        marginRafId = 0
+      }
       resizeObserver.disconnect()
       mutationObserver.disconnect()
       target.removeEventListener('scroll', handleScroll)
@@ -523,6 +578,8 @@ const CodeViewer = ({
     overscan: 20,
     scrollMargin,
     enabled: !expanded || scrollParent !== null,
+    // Let code blocks sharing the message viewport commit in the same batch.
+    useFlushSync: !isViewportOwned(scrollParent),
     observeElementOffset: (instance, callback) => {
       const element = instance.scrollElement
       const onOffset = observeCodeViewportOffset(instance, callback)
@@ -549,6 +606,11 @@ const CodeViewer = ({
 
   // measure() drops every cached size and mounted rows never re-run measureElement, so seed
   // the rebuild from the DOM. Real deltas apply first; after measure() they are estimate error.
+  /**
+   * @quirk tanstack-virtual-measure-reseed: Observe a zero-height width probe and synchronously reseed mounted row offsetHeights after virtualizer.measure()
+   * @why TanStack measure() drops cached sizes without re-measuring mounted rows, causing CJK wrap underestimates, scrollbar oscillation, and ResizeObserver loops
+   * @revisit Remove manual DOM reseed if TanStack Virtual preserves or re-measures mounted row sizes synchronously during measure()
+   */
   const remeasureRows = useCallback(() => {
     const scroller = scrollerRef.current
     if (!scroller || capture) return
@@ -596,7 +658,13 @@ const CodeViewer = ({
 
   useLayoutEffect(() => {
     const signature = `${wrapped}:${lineNumbers}:${gutterDigits}:${fontSize}:${Boolean(json)}`
-    if (previousWrapLayoutSignatureRef.current === signature) return
+    if (previousWrapLayoutSignatureRef.current === null) {
+      previousWrapLayoutSignatureRef.current = signature
+      // Unwrapped rows share fixed rowHeight; skip synchronous initial remeasurement until wrap/layout changes.
+      if (!wrapped) return
+    } else if (previousWrapLayoutSignatureRef.current === signature) {
+      return
+    }
     previousWrapLayoutSignatureRef.current = signature
     remeasureRows()
   }, [expanded, fontSize, gutterDigits, json, lineNumbers, remeasureRows, wrapped])
@@ -901,16 +969,24 @@ const VirtualizedRow = memo(
         : [...tokens, { content: rawLine.slice(length), offset: length }]
     }, [rawLine, tokenLine])
     const indent = jsonIndent ? jsonIndentColumns(rawLine) : 0
+    // Keep most of the row available for text even when the JSON is deeply nested.
+    const guideWidth = wrapped ? `min(${indent}ch, 33cqi)` : `${indent}ch`
 
     return (
       <div
-        className="line flex min-h-[var(--line-height)] w-full items-start leading-[var(--line-height)]"
+        className={cn(
+          'line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]',
+          wrapped && indent > 0 && '@container'
+        )}
         style={{
           contain: wrapped ? 'content' : 'none',
+          // Paint containment clips to the line box; the margin keeps the fold button's focus halo whole.
+          overflowClipMargin: 3,
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
         }}>
         {showLineNumbers && (
           <span
+            data-message-search-exclude
             className="line-number mr-4 shrink-0 overflow-hidden text-right font-[inherit] tabular-nums opacity-[0.35] select-none"
             style={{ width: 'var(--gutter-width, 1.2ch)' }}>
             {index + 1}
@@ -924,7 +1000,8 @@ const VirtualizedRow = memo(
               size="icon-sm"
               aria-label={foldLabel}
               aria-expanded={!folded}
-              className="h-[var(--line-height)] w-4 select-none text-current opacity-65 hover:opacity-100 focus-visible:opacity-100"
+              // Positioned so its halo paints above the next token's forced-colors text backplate.
+              className="relative h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
               onClick={() => onToggleFold(index)}>
               {folded ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
             </Button>
@@ -947,7 +1024,8 @@ const VirtualizedRow = memo(
               ? {
                   backgroundImage: `repeating-linear-gradient(to right, color-mix(in srgb, currentColor 24%, transparent) 0 1px, transparent 1px ${jsonIndent}ch)`,
                   backgroundRepeat: 'no-repeat',
-                  backgroundSize: `${indent}ch 100%`
+                  backgroundSize: `${guideWidth} 100%`,
+                  ...(wrapped && { paddingLeft: guideWidth, textIndent: `calc(-1 * ${guideWidth})` })
                 }
               : undefined
           }>

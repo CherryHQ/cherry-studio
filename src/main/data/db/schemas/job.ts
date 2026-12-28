@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { desc, sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import type { CatchUpPolicy, Trigger } from '@shared/data/api/schemas/jobs'
@@ -85,13 +85,24 @@ export const jobTable = sqliteTable(
     metadata: text({ mode: 'json' }).$type<Record<string, unknown>>().notNull().default({}),
     timeoutMs: integer(),
     // Per-job override of the handler's startup recovery; null follows the handler.
-    recovery: text().$type<'abandon' | 'retry'>(),
+    recovery: text().$type<'abandon' | 'retry' | 'external'>(),
     ...createUpdateTimestamps
   },
   (t) => [
     check('job_status_check', sql`${t.status} IN ('pending','delayed','running','completed','failed','cancelled')`),
     index('job_queue_status_scheduled_at_idx').on(t.queue, t.status, t.scheduledAt),
+    index('job_pending_dispatch_idx')
+      .on(t.queue, t.priority, t.scheduledAt)
+      .where(sql`${t.status} = 'pending' AND ${t.cancelRequested} = 0`),
+    index('job_delayed_scheduled_at_idx')
+      .on(t.scheduledAt)
+      .where(sql`${t.status} = 'delayed'`),
     index('job_status_idx').on(t.status),
+    index('job_status_finished_at_idx').on(t.status, t.finishedAt),
+    index('job_type_status_created_id_idx').on(t.type, t.status, desc(t.createdAt), desc(t.id)),
+    index('job_type_schedule_idx')
+      .on(t.type, t.scheduleId)
+      .where(sql`${t.scheduleId} IS NOT NULL`),
     index('job_schedule_id_finished_at_idx').on(t.scheduleId, t.finishedAt),
     index('job_parent_id_idx').on(t.parentId),
     uniqueIndex('job_idempotency_key_partial_uq')

@@ -1,3 +1,6 @@
+// Chromium already selected the route for this request, including DIRECT.
+export const SKIP_GLOBAL_NODE_PROXY = Symbol.for('cherry.skipGlobalNodeProxy')
+
 export type ProxyEndpoint =
   | {
       kind: 'http'

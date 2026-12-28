@@ -14,6 +14,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import {
   type AgentTaskEventPartData,
   type CherryReasoningMeta,
+  isStaticHiddenPart,
   readCherryMeta,
   withCherryMeta
 } from '@shared/data/types/uiParts'
@@ -32,7 +33,7 @@ function isToolPart(part: CherryMessagePart): boolean {
  * Returns the same array reference when nothing was removed.
  */
 export function stripTransientStatusParts(parts: CherryMessagePart[]): CherryMessagePart[] {
-  const filtered = parts.filter((part) => part.type !== 'data-retry')
+  const filtered = parts.filter((part) => part.type !== 'data-retry' && part.type !== 'data-prompt-progress')
   return filtered.length === parts.length ? parts : filtered
 }
 
@@ -45,6 +46,9 @@ export function finalizeInterruptedParts(
   const taskError = status === 'paused' ? interruptionReason : `${interruptionReason} before task completed`
   const toolError = status === 'paused' ? interruptionReason : `${interruptionReason} before tool completed`
   return parts.map((part) => {
+    if (part.type === 'data-compaction-anchor' && part.data.status === 'compacting')
+      return { ...part, data: { ...part.data, status: 'skipped' } }
+
     // A `text` part left `streaming` by a mid-response failure renders as a still-typing
     // cursor instead of the truncated sentence the user actually received.
     if (part.type === 'text') {
@@ -106,6 +110,7 @@ export function finalizeInterruptedParts(
  * and `reasoning` parts. The AI SDK accumulator can leave these behind at step
  * boundaries (e.g. a final text step that produced no output); persisting them
  * yields invisible message blocks that still inject layout spacing on render.
+ * Empty reasoning with provider replay state must survive storage.
  *
  * Returns the original array by reference when nothing is dropped, so a clean
  * turn keeps a stable identity (matching `finalizeInterruptedParts`).
@@ -113,10 +118,62 @@ export function finalizeInterruptedParts(
 export function dropEmptyContentParts(parts: CherryMessagePart[]): CherryMessagePart[] {
   const filtered = parts.filter((part) => {
     if (part.type !== 'text' && part.type !== 'reasoning') return true
-    if (part.type === 'reasoning' && hasAnthropicThinkingCredential(part.providerMetadata)) return true
+    const reasoningDetails = part.providerMetadata?.openrouter?.reasoning_details
+    if (
+      part.type === 'reasoning' &&
+      (hasAnthropicThinkingCredential(part.providerMetadata) ||
+        (Array.isArray(reasoningDetails) && reasoningDetails.length > 0) ||
+        Object.values(part.providerMetadata ?? {}).some(
+          (entry) =>
+            entry != null &&
+            typeof entry === 'object' &&
+            ((typeof entry.reasoningEncryptedContent === 'string' && entry.reasoningEncryptedContent.length > 0) ||
+              (typeof entry.itemId === 'string' && entry.itemId.length > 0) ||
+              (entry.rawReasoningContent === true && part.text.length > 0))
+        ))
+    ) {
+      return true
+    }
     return part.text.trim().length > 0
   })
   return filtered.length === parts.length ? parts : filtered
+}
+
+/**
+ * Whether persisted parts contain any user-visible or actionable turn output.
+ * Blank text/reasoning, hidden metadata, transient retry parts, and non-manual
+ * compaction markers do not count as a completed answer.
+ */
+export function hasRenderableTurnContent(parts: readonly CherryMessagePart[] | undefined): boolean {
+  if (!parts || parts.length === 0) return false
+  for (const part of parts) {
+    const meta = 'providerMetadata' in part ? part.providerMetadata : undefined
+    const cherry =
+      meta && typeof meta === 'object' && 'cherry' in meta
+        ? (meta as { cherry?: { hidden?: boolean } }).cherry
+        : undefined
+    if (cherry?.hidden === true) continue
+    if (isStaticHiddenPart(part)) continue
+    switch (part.type) {
+      case 'text':
+      case 'reasoning':
+        if (part.text.trim().length > 0) return true
+        continue
+      case 'data-retry':
+        continue
+      case 'data-agent-plan':
+        if (!part.data.removed && Boolean(part.data.markdown?.content.trim())) return true
+        continue
+      case 'data-compaction-anchor':
+        if (part.data.phase === 'agent-session' && part.data.status === 'done' && part.data.trigger === 'manual') {
+          return true
+        }
+        continue
+      default:
+        return true
+    }
+  }
+  return false
 }
 
 export interface PersistAssistantInput {
@@ -142,6 +199,9 @@ export type PersistenceBackend<K extends keyof SavedByBackend = keyof SavedByBac
     persistAssistant(input: PersistAssistantInput): SavedByBackend[Kind] | Promise<SavedByBackend[Kind]>
   }
 }[K] & {
+  /** Pre-created assistant placeholder id owned by this backend, if any. */
+  readonly assistantMessageId?: string
+
   /**
    * True for backends that finalize a pre-created placeholder row. They must
    * still write terminal status when a stream is paused before producing chunks.
