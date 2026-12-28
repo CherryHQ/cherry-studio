@@ -268,12 +268,20 @@ export async function scheduledRunDayGrouping(app: RegressionApp, page: Page, te
     await expect(page.getByRole('heading', { level: 1, name: RECENT_RUNS, exact: true })).toBeVisible()
     const caseRows = page.locator(DAY_ROWS).filter({ hasText: taskName })
     const showMore = page.getByRole('button', { name: SHOW_MORE, exact: true })
-    await expect(caseRows.first().or(showMore)).toBeVisible()
+    const allRows = page.locator(DAY_ROWS)
+    await expect
+      .poll(async () => (await caseRows.count()) > 0 || (await showMore.isVisible()), {
+        message: 'the Recent runs list shows the seeded runs or a Show more button'
+      })
+      .toBe(true)
     // Earlier cases may leave runs in the shared profile; the case's runs are the oldest, so widen the page.
-    for (let pages = 0; pages < 9 && (await caseRows.count()) < runs.size && (await showMore.isVisible()); pages++) {
-      const before = await caseRows.count()
+    for (let pages = 0; pages < 9 && (await caseRows.count()) < runs.size; pages++) {
+      await expect(showMore, 'more runs can be loaded').toBeVisible()
+      const before = await allRows.count()
       await showMore.click()
-      await expect.poll(async () => (await caseRows.count()) > before || !(await showMore.isVisible())).toBe(true)
+      await expect
+        .poll(async () => await allRows.count(), { message: 'the run list widens after Show more' })
+        .toBeGreaterThan(before)
     }
     await expect(caseRows).toHaveCount(runs.size)
     await expectGrouping('Recent runs', true)

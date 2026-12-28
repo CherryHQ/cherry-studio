@@ -297,7 +297,7 @@ export async function agentTerminalOutputHeaderMenu(app: RegressionApp, page: Pa
       await expect(output, 'the first line arrives while the command keeps running').toContainText(firstLine, {
         timeout: 60_000
       })
-      await expect(tabRow).not.toContainText(lastLine)
+      await expect(output, 'the last line is not shown while the command keeps running').not.toContainText(lastLine)
 
       // The output view renders no actions of its own; the only footer is plain text.
       await expect(

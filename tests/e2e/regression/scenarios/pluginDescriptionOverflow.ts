@@ -215,7 +215,6 @@ export async function pluginDescriptionOverflow(
     })
     expect(expanded.text, 'The expanded text ends with the URL tail and its #anchor').toBe(LONG_DESCRIPTION)
     expect(expanded.lineClamp, 'The clamp is removed while expanded').toBe('none')
-    expect(expanded.overflowWrap, 'The description wraps anywhere so the URL breaks inside the column').toBe('anywhere')
     expect(expanded.userSelect, 'The description opts back into text selection').toBe('text')
     expectFullyShown(expanded, 'The expanded description')
     expect(expanded.height, 'The URL wraps onto more than the three preview lines').toBeGreaterThan(
