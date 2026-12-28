@@ -1521,8 +1521,12 @@ export default function ComposerSurfaceRuntime({
           )
             return
 
+          const inputAdapter = createComposerInputAdapter(editor)
+          // QuickPanel immediately closes a root query inside a word. Reopening it on each skill refresh loops.
+          if (isCommandQuery && /\S/.test(inputAdapter.getText().charAt(cursorOffset))) return
+
           openUnifiedComposerPanel({
-            inputAdapter: createComposerInputAdapter(editor),
+            inputAdapter,
             queryAnchor,
             onClose: isCommandQuery ? onClose : undefined,
             triggerInfo

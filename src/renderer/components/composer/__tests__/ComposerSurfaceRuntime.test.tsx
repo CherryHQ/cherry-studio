@@ -6,10 +6,16 @@ import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { QuickPanelProvider, useQuickPanelSession } from '@renderer/components/QuickPanel'
+import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 
 import { ComposerLayerActiveProvider } from '../ComposerContext'
 import ComposerSurface, { type ComposerSurfaceActions } from '../ComposerSurfaceRuntime'
-import { ComposerToolMenu, ComposerToolRuntimeProvider, useComposerToolDispatch } from '../ComposerToolRuntime'
+import {
+  ComposerToolMenu,
+  ComposerToolRuntimeProvider,
+  useComposerToolDispatch,
+  useComposerToolLauncherVersion
+} from '../ComposerToolRuntime'
 import { ComposerPanelSymbol } from '../quickPanel'
 import type { ComposerDraftToken } from '../tokens'
 import type { ComposerToolLauncher } from '../toolLauncher'
@@ -31,6 +37,7 @@ interface FixtureOptions {
   showScreenshot?: boolean
   promptSuggestion?: string
   hasAgentCommands?: boolean
+  commands?: typeof COMMANDS
   tools?: ({ label: string } & Pick<
     ComposerToolLauncher,
     'disabled' | 'submenu' | 'rootSearchLoading' | 'rootSearchItems'
@@ -44,6 +51,7 @@ function Composer({
   promptSuggestion,
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
   version = 1,
+  commands = COMMANDS,
   hasAgentCommands = true
 }: FixtureOptions & { select: (label: string) => void }) {
   const [text, setText] = useState('')
@@ -70,7 +78,7 @@ function Composer({
       enableSpellCheck={false}
       fontSize={14}
       narrowMode={false}
-      agentSlashCommands={hasAgentCommands ? COMMANDS : undefined}
+      agentSlashCommands={hasAgentCommands ? commands : undefined}
       toolLaunchersVersion={version}
       getToolLaunchers={() =>
         tools.map((tool) => ({
@@ -417,6 +425,89 @@ it.each([
   await user.keyboard('{Enter}')
   expect(select).toHaveBeenCalledExactlyOnceWith('Alpha')
   expect(input.textContent).toBe(draft)
+})
+
+function ComposerWithMcpSkills() {
+  const { toolsRegistry } = useComposerToolDispatch()
+  const version = useComposerToolLauncherVersion()
+  const { isVisible, symbol } = useQuickPanelSession()
+  const catalogs = useMcpSkills(['server'], isVisible && symbol === ComposerPanelSymbol.Root)
+
+  // AgentComposer registers new launchers when showing or hiding the cached skill catalog.
+  useEffect(
+    () =>
+      toolsRegistry.registerLaunchers(
+        'agent-skills',
+        catalogs.map(({ serverId }) => ({
+          id: serverId,
+          label: serverId,
+          kind: 'command',
+          icon: 'skill',
+          sources: ['root-panel']
+        }))
+      ),
+    [toolsRegistry, catalogs]
+  )
+
+  return <Composer select={vi.fn()} version={version} />
+}
+
+function moveToDraftStart(input: HTMLElement) {
+  // user-event's Home key does not handle the editor's nested paragraph.
+  act(() => {
+    document.getSelection()!.collapse(within(input).getByText('draft').firstChild, 0)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+}
+
+it.each(['/', '/z'])('keeps "%s" editable before existing text with cached MCP skills', async (prefix) => {
+  const user = userEvent.setup({ delay: 20 })
+  const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'mcp.server.list_skills') return { ok: true, data: [] }
+    if (route === 'mcp.request.cancel') return { ok: true, data: undefined }
+    throw new Error(`Unexpected route: ${route}`)
+  })
+  const { container } = render(
+    <QuickPanelProvider>
+      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+        <ComposerWithMcpSkills />
+      </ComposerToolRuntimeProvider>
+    </QuickPanelProvider>
+  )
+  const input = focusEditor(container)
+  await user.click(getPlusButton())
+  await waitFor(() => expect(request).toHaveBeenCalledWith('mcp.server.list_skills', expect.anything()))
+  await user.keyboard('{Escape}')
+  await waitForEditorFocus()
+  request.mockClear()
+
+  await user.keyboard('draft')
+  moveToDraftStart(input)
+  await user.keyboard(prefix)
+  expect(input.textContent).toBe(`${prefix}draft`)
+  // Flush the panel's scheduled updates before the next keystroke can end the query.
+  await act(async () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
+  expect(screen.getByTestId('quick-panel')).toHaveAttribute('inert')
+  await user.keyboard(' ')
+  expect(input.textContent).toBe(`${prefix} draft`)
+  expect(request).not.toHaveBeenCalledWith('mcp.server.list_skills', expect.anything())
+})
+
+it('completes a late slash command before existing text', async () => {
+  const user = userEvent.setup({ delay: 20 })
+  const select = vi.fn()
+  const { container, rerender } = render(createFixture(select, { commands: [] }))
+  const input = focusEditor(container)
+  await user.keyboard('draft')
+  moveToDraftStart(input)
+  await user.keyboard('/g')
+  expect(input.textContent).toBe('/gdraft')
+  expect(screen.getByTestId('quick-panel')).toHaveAttribute('inert')
+
+  rerender(createFixture(select))
+  expect(await within(screen.getByTestId('quick-panel')).findByText('goal')).toBeVisible()
+  await user.keyboard('{Tab}')
+  expect(input.textContent).toBe('/goal')
 })
 
 it('does not revive the old slash query after replacing it with + and closing the panel', async () => {
