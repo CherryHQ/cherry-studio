@@ -1148,6 +1148,23 @@ export function useAgentChatRuntimeState({
   })
   errorToastsRef.current = errorToasts
 
+  // Stop discards a still-queued retry in Main before it is admitted, so its
+  // terminal event never arrives and the toast waiter would spin forever.
+  // Settle queued (user-row-bound, not yet assistant-bound) retries once the
+  // stop has been processed; retries that already started keep their finish.
+  const stopSession = useCallback(async () => {
+    try {
+      await stop()
+    } finally {
+      for (const [input, pending] of pendingRetriesRef.current) {
+        if (pending.expectedUserMessageId && !pending.expectedAssistantMessageId) {
+          pendingRetriesRef.current.delete(input)
+          errorToastsRef.current?.cancelQueued(pending.expectedUserMessageId)
+        }
+      }
+    }
+  }, [stop])
+
   return {
     sessionId,
     uiMessages: displayMessages,
@@ -1162,7 +1179,7 @@ export function useAgentChatRuntimeState({
     loadOlder,
     selectAllPagination,
     isPending,
-    stop,
+    stop: stopSession,
     sendMessage,
     deleteMessage,
     respondToolApproval,

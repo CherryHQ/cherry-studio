@@ -1,5 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { v7 as uuid } from 'uuid'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -455,5 +455,38 @@ describe('message-owned native input bindings', () => {
     expect(messages.getLastRuntimeResumeToken(sessionId)).toBe('native-session')
     expect(messages.inputBinding(sessionId, messageId)).toEqual({ contextId, nativeInputId: null })
     expect(contexts.context(contextId)).toMatchObject({ status: 'active', nativeThreadId: 'native-session' })
+  })
+
+  // Crash recovery (`settleRecoveredReply`) can stamp `nativePlaced` after the
+  // durable runtime placed the input but before the host wrote its timeline
+  // position: `pos` and the native input id stay null, yet the input was
+  // admitted and its binding must never be released as unplaced (#26541).
+  it('refuses to release a crash-recovered placed input stamped nativePlaced without pos', () => {
+    prepareNativeSubmission(sessionId, messageId, contextId)
+    const controlId = uuid()
+    messages.saveMessage({
+      sessionId,
+      message: { id: controlId, role: 'user', data: { parts: [{ type: 'text', text: 'control' }] } }
+    })
+    prepareNativeSubmission(sessionId, controlId, contextId)
+    expect(
+      application
+        .get('DbService')
+        .withWriteTx((tx) => messages.releaseInputBindingTx(tx, sessionId, controlId, contextId))
+    ).toBe(true)
+
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ data: sql`json_set(${agentSessionMessageTable.data}, '$.nativePlaced', json('true'))` })
+      .where(eq(agentSessionMessageTable.id, messageId))
+      .run()
+    expect(messages.nativelyPlaced(sessionId, messageId)).toBe(true)
+    expect(messages.getSessionMessage(sessionId, messageId).pos).toBeNull()
+    expect(
+      application
+        .get('DbService')
+        .withWriteTx((tx) => messages.releaseInputBindingTx(tx, sessionId, messageId, contextId))
+    ).toBe(false)
+    expect(messages.inputBinding(sessionId, messageId)?.contextId).toBe(contextId)
   })
 })

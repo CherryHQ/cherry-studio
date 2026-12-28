@@ -310,9 +310,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
       // A natively placed input was admitted by the runtime and carries a
       // timeline position; its failure is an admitted turn's failure, never
       // a busy non-admission, whatever wording the terminal error carries.
-      // (The stored `nativePlaced` flag itself is harness-internal and is
-      // stripped from the public entity, so `pos` is the visible signal.)
+      // Crash recovery stamps `nativePlaced` without writing `pos`, so check
+      // the internal flag directly rather than treating `pos` as proof.
       unsent.pos === null &&
+      !agentSessionMessageService.nativelyPlaced(sessionId, unsent.id) &&
       !unsent.delivery
     ) {
       const replyRef = agentSessionMessageService.replyTo(sessionId, unsent.id)

@@ -84,6 +84,38 @@ it.each([
   await completion
 })
 
+// Stop discards a still-queued retry in Main before admission, so no terminal
+// event ever arrives for its reserved user row. `cancelQueued` settles the
+// waiter as not-started instead of leaving the toast Retry spinning (#26541).
+it('settles a queued waiter when cancelQueued discards it without a terminal event', async () => {
+  const { result } = renderHook(() => useConversationErrorToasts('queued-cancelled'))
+  const accepted = Promise.withResolvers<void>()
+  const outcomes: unknown[] = []
+  let completion!: Promise<void>
+  await act(async () => {
+    completion = result.current
+      .waitForFinish(async () => {
+        await accepted.promise
+        result.current.track([], queued)
+      })
+      .then(
+        (success) => {
+          outcomes.push(success)
+        },
+        (failure) => {
+          outcomes.push(failure)
+        }
+      )
+  })
+  await act(async () => accepted.resolve())
+  await act(async () => result.current.cancelQueued('queued-user'))
+  await waitFor(() => expect(outcomes).toEqual([false]))
+  await completion
+  // A second cancel is a no-op: the waiter is already settled and removed.
+  await act(async () => result.current.cancelQueued('queued-user'))
+  expect(outcomes).toEqual([false])
+})
+
 // Ordinary queued errors must show recovery feedback without any raw ai.stream.error event.
 it.each(['error', 'unresolved'] as const)('reports an ordinary queued %s failure once', async (status) => {
   const ipc = projectionIpc()

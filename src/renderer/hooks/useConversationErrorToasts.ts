@@ -222,6 +222,25 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
     [finishAttempt, state]
   )
 
+  /**
+   * Settle a still-queued recovery waiter without a terminal event. Stop can
+   * discard a queued retry before Main ever admits it, so no finish will ever
+   * arrive for its reserved user row; resolving `false` closes the loading
+   * toast instead of leaving its Retry button spinning forever.
+   */
+  const cancelQueued = useCallback(
+    (userMessageId: string) => {
+      const queued = state.queuedMessages.get(userMessageId)
+      if (!queued?.completion) return
+      const completion = queued.completion
+      queued.completion = undefined
+      state.queuedMessages.delete(userMessageId)
+      if (completion.key && state.waiting.get(completion.key) === completion) state.waiting.delete(completion.key)
+      completion.finish({ success: false })
+    },
+    [state]
+  )
+
   const onFinish = useCallback(
     (executionId: string, event: ExecutionFinishEvent) => {
       if (!state.active) return
@@ -285,5 +304,5 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
     }
   }, [onFinish, state])
 
-  return { track, report, onFinish, waitForFinish }
+  return { track, report, onFinish, waitForFinish, cancelQueued }
 }

@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentProviderService } from '@data/services/AgentProviderService'
@@ -755,6 +757,78 @@ describe('local agents on migrated SQLite', () => {
       bindingSpy.mockRestore()
       releaseSpy.mockRestore()
     }
+  })
+
+  it('does not reuse a crash-recovered placed input stamped nativePlaced without a pos (#26541)', async () => {
+    const agent = await createAgent(request())
+    const session = agentSessionService.create({
+      name: 'Crash recovered placed input',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+    const context = new AgentChatContextProvider()
+    const expectedAgent = { id: agent.id, updatedAt: agent.updatedAt, model: null, type: 'local' as const }
+    const topicId = `agent-session:${session.id}`
+    const firstValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }]
+    })
+    const first = application
+      .get('DbService')
+      .withWriteTx((tx) => context.persistDispatchTx(tx, firstValidated, expectedAgent))
+    const originalUserId = first.userMessage.id
+    // Crash-recovery window: the durable runtime placed this input, then the
+    // host crashed before writing its timeline position. `settleRecoveredReply`
+    // stamps `nativePlaced` while `pos`/native id stay null, and the recovered
+    // reply terminalizes with a status-less busy-looking error. The input was
+    // admitted, so it must never be treated as a busy non-admission.
+    application.get('DbService').withWriteTx((tx) => {
+      tx.update(agentSessionMessageTable)
+        .set({ data: sql`json_set(${agentSessionMessageTable.data}, '$.nativePlaced', json('true'))` })
+        .where(eq(agentSessionMessageTable.id, originalUserId))
+        .run()
+    })
+    expect(agentSessionMessageService.nativelyPlaced(session.id, originalUserId)).toBe(true)
+    expect(agentSessionMessageService.getSessionMessage(session.id, originalUserId).pos).toBeNull()
+    new AgentSessionMessageBackend({
+      sessionId: session.id,
+      assistantMessageId: first.assistantMessageId
+    }).persistAssistant({
+      status: 'error',
+      finalMessage: {
+        id: first.assistantMessageId,
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-error',
+            data: {
+              name: 'RequestError',
+              message: 'RequestError -32600: another turn is already in progress',
+              code: '-32600',
+              data: { code: 'turn.agent_busy' },
+              providerErrorCategory: 'busy'
+            }
+          }
+        ]
+      }
+    })
+
+    const retryValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }],
+      resendUnsentMessageId: originalUserId
+    })
+    // Placed input: Retry falls back to a fresh send and the admitted reply
+    // is retained instead of being dropped as a busy rejection.
+    expect(retryValidated.userMessageId).not.toBe(originalUserId)
+    expect(retryValidated.resendUnsent).toBeUndefined()
+    application.get('DbService').withWriteTx((tx) => context.persistDispatchTx(tx, retryValidated, expectedAgent))
+    expect(agentSessionMessageService.getSessionMessage(session.id, first.assistantMessageId)).toMatchObject({
+      role: 'assistant',
+      status: 'error'
+    })
   })
 
   it('does not reuse a busy-rejected row while a sibling branch is selected (#26541)', async () => {
