@@ -1,0 +1,315 @@
+import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { application } from '@application'
+import { pairingQrSchema, type RemoteAuthorization } from '@cherrystudio/remote-protocol'
+import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { DesktopProfile, RemoteDesktopEventSchemas } from '@shared/ipc/schemas/remoteDesktop'
+import type { InputFor } from '@shared/ipc/types'
+
+import { ClientStore, type Profile } from './clientStore'
+import { RemoteAgentClient } from './remoteAgentClient'
+import { dial } from './remoteDialer'
+import { RemoteSessionClient } from './remoteSessionClient'
+
+type Link = {
+  controller: AbortController
+  agent?: RemoteAgentClient
+  status: DesktopProfile['status']
+  timer?: NodeJS.Timeout
+  attempts: number
+}
+type View = InputFor<'remote_desktop.session_subscribe'>
+type Token = { accessToken: string; expiresAt: string; authorization: RemoteAuthorization }
+function stop(link: Link) {
+  link.controller.abort()
+  clearTimeout(link.timer)
+  link.agent?.rpc.close()
+}
+function newLink(): Link {
+  return { controller: new AbortController(), attempts: 0, status: 'connecting' }
+}
+
+@Injectable('RemoteDesktopClientService')
+@ServicePhase(Phase.WhenReady)
+export class RemoteDesktopClientService extends BaseService {
+  private store = new ClientStore()
+  private links = new Map<string, Link>()
+  private pairing?: Link
+  private views = new Map<string, { input: View; sender: string; cleanup: () => void; resume: () => Promise<void> }>()
+  private changed() {
+    application.get('IpcApiService').broadcast('remote_desktop.status_changed', undefined)
+  }
+  async list(): Promise<DesktopProfile[]> {
+    const { profiles } = await this.store.load()
+    return profiles.map(({ connectionId, name }) => {
+      const link = this.links.get(connectionId)
+      const hello = link?.agent?.rpc.hello
+      return {
+        connectionId,
+        name,
+        status: link?.status ?? 'offline',
+        models: !!hello?.agentSessionModelSelection,
+        uploads: !!hello?.agentUploadsVersion
+      }
+    })
+  }
+  async rename(id: string, name: string) {
+    await this.store.update((rows) => {
+      const row = rows.find((p) => p.connectionId === id)
+      if (row) row.name = name
+    })
+    this.changed()
+  }
+  async remove(id: string) {
+    this.disconnect(id)
+    await this.store.update((rows) => {
+      const index = rows.findIndex((p) => p.connectionId === id)
+      if (index >= 0) rows.splice(index, 1)
+    })
+    this.disconnect(id)
+  }
+  disconnect(id: string) {
+    const link = this.links.get(id)
+    this.links.delete(id)
+    if (link) stop(link)
+    this.changed()
+  }
+  cancel() {
+    if (this.pairing) stop(this.pairing)
+    this.pairing = undefined
+  }
+  async pair({ code, deviceName }: InputFor<'remote_desktop.pair_start'>) {
+    let payload: unknown
+    try {
+      payload = JSON.parse(code)
+    } catch {
+      throw new Error('Invalid invitation')
+    }
+    const parsed = pairingQrSchema.safeParse(payload)
+    if (!parsed.success || !parsed.data.protocolVersions.includes(1) || this.pairing)
+      throw new Error('Invalid invitation')
+    const qr = parsed.data
+    const link = newLink()
+    this.pairing = link
+    const signal = link.controller.signal
+    try {
+      const { identity, profiles } = await this.store.load()
+      const target = {
+        desktopIdentity: qr.desktopIdentity,
+        endpoints: qr.v === 2 ? qr.ips.map((host) => ({ host, port: qr.port, security: 'ws' as const })) : qr.endpoints,
+        relay: qr.v === 4 ? qr.relay : undefined
+      }
+      const id = profiles.find((row) => row.desktopIdentity === qr.desktopIdentity)?.connectionId ?? randomUUID()
+      const { channel, transport } = await dial(target, identity, signal)
+      const rpc = new RemoteSessionClient(channel, (error) => this.lost(id, link, error))
+      link.agent = new RemoteAgentClient(rpc)
+      signal.throwIfAborted()
+      await rpc.start()
+      const claim = await rpc.request('pairing.claim', {
+        invitationId: qr.invitationId,
+        invitationSecret: qr.invitationSecret,
+        deviceName: deviceName || hostname().slice(0, 64),
+        platform: 'desktop',
+        capabilities: ['agent']
+      })
+      const poll = async (): Promise<RemoteDesktopEventSchemas['remote_desktop.pairing_updated']> => {
+        while (Date.now() < Date.parse(claim.expiresAt)) {
+          await delay(1000, undefined, { signal })
+          const result = await rpc.request('pairing.get', { claimId: claim.claimId })
+          if (result.status === 'pending') continue
+          if (result.status !== 'approved') return result.status
+          signal.throwIfAborted()
+          const now = new Date().toISOString()
+          const profile = {
+            ...target,
+            connectionId: id,
+            name: qr.name,
+            deviceId: result.deviceId,
+            accessToken: result.accessToken,
+            expiresAt: result.expiresAt,
+            createdAt: now,
+            lastConnectedAt: now,
+            lastTransport: transport
+          }
+          if (!result.authorization.grants.some((g) => g.domain === 'agent')) return 'failed'
+          await this.store.update((rows) => {
+            signal.throwIfAborted()
+            const existing = rows.find((row) => row.connectionId === id)
+            if (existing) Object.assign(existing, profile, { name: existing.name })
+            else rows.push(profile)
+          })
+          signal.throwIfAborted()
+          this.disconnect(id)
+          this.links.set(id, link)
+          this.ready(id, link, transport, result)
+          return 'approved'
+        }
+        return 'expired'
+      }
+      void poll()
+        .catch(() => 'failed' as const)
+        .then((status) => {
+          if (this.pairing !== link) return
+          this.pairing = undefined
+          if (status !== 'approved') stop(link)
+          application.get('IpcApiService').broadcast('remote_desktop.pairing_updated', status)
+        })
+      return {
+        claimId: claim.claimId,
+        verificationCode: claim.verificationCode,
+        expiresAt: claim.expiresAt,
+        hostName: qr.name
+      }
+    } catch {
+      if (this.pairing === link) this.cancel()
+      else stop(link)
+      throw new Error('Pairing failed')
+    }
+  }
+  connect(id: string) {
+    const previous = this.links.get(id)
+    if (previous?.agent && !previous.agent.rpc.closed) return
+    if (previous) stop(previous)
+    const link = newLink()
+    this.links.set(id, link)
+    this.changed()
+    void this.open(id, link).catch((error) => this.lost(id, link, error))
+  }
+  private async open(id: string, link: Link) {
+    const { identity, profiles } = await this.store.load()
+    const row = profiles.find((p) => p.connectionId === id)
+    const signal = link.controller.signal
+    signal.throwIfAborted()
+    if (!row) {
+      this.disconnect(id)
+      return
+    }
+    const { channel, transport } = await dial(row, identity, signal)
+    const rpc = new RemoteSessionClient(channel, (error) => this.lost(id, link, error))
+    link.agent = new RemoteAgentClient(rpc)
+    if (signal.aborted) {
+      rpc.close()
+      return
+    }
+    await rpc.start()
+    const token = await rpc.request('connection.authenticate', { deviceId: row.deviceId })
+    this.ready(id, link, transport, token)
+  }
+  private lost(id: string, link: Link, error: Error) {
+    if (this.links.get(id) !== link || link.controller.signal.aborted) return
+    stop(link)
+    link.agent = undefined
+    const denied = ['GRANT_REVOKED', 'UNAUTHENTICATED', 'FORBIDDEN'].includes(error.message)
+    link.status = denied ? 'reauth' : 'offline'
+    if (!denied && link.attempts < 6) {
+      link.status = 'connecting'
+      link.timer = setTimeout(
+        () => {
+          const next = newLink()
+          next.attempts = link.attempts + 1
+          this.links.set(id, next)
+          void this.open(id, next).catch((e) => this.lost(id, next, e))
+        },
+        Math.min(30000, 1000 * 2 ** link.attempts)
+      )
+    }
+    this.changed()
+  }
+  private ready(id: string, link: Link, transport: Profile['lastTransport'], token: Token) {
+    const agent = link.agent
+    if (!agent || agent.rpc.closed || link.controller.signal.aborted) return
+    link.status = transport
+    link.attempts = 0
+    const refresh = async (current: Token) => {
+      if (!current.authorization.grants.some((g) => g.domain === 'agent')) throw new Error('FORBIDDEN')
+      const snapshot = agent.rpc.hello?.connectionEndpointsVersion
+        ? await agent.rpc.request('connection.endpoints', { domain: 'agent' }).catch(() => undefined)
+        : undefined
+      await this.store.update((rows) => {
+        link.controller.signal.throwIfAborted()
+        const row = rows.find((p) => p.connectionId === id)
+        if (!row) return
+        Object.assign(row, {
+          accessToken: current.accessToken,
+          expiresAt: current.expiresAt,
+          lastConnectedAt: new Date().toISOString(),
+          lastTransport: transport
+        })
+        if (snapshot?.desktopIdentity === row.desktopIdentity) {
+          if (snapshot.endpoints.length) row.endpoints = snapshot.endpoints
+          if (snapshot.relay) row.relay = snapshot.relay
+        }
+      })
+      if (!link.controller.signal.aborted)
+        link.timer = setTimeout(
+          () => {
+            void agent.rpc
+              .request('connection.refresh', {})
+              .then(refresh)
+              .catch((error) => agent.rpc.close(error))
+          },
+          Math.max(1000, Date.parse(current.expiresAt) - Date.now() - 60000)
+        )
+    }
+    void refresh(token).catch((error) => agent.rpc.close(error))
+    this.changed()
+    for (const view of this.views.values()) if (view.input.connectionId === id) void view.resume().catch(() => {})
+  }
+  agent(id: string) {
+    const link = this.links.get(id)
+    if (!link?.agent || link.status === 'connecting') throw new Error('Offline')
+    return link.agent
+  }
+  async subscribe(input: View, sender: string | null) {
+    const win = sender && application.get('WindowManager').getWindow(sender)
+    if (!sender || !win || this.views.has(input.viewId)) throw new Error('Invalid view')
+    let controller = new AbortController()
+    const close = () => this.unsubscribe(input.viewId, sender)
+    const windows = application.get('WindowManager')
+    const release = ({ id }: { id: string }) => {
+      if (sender === id) close()
+    }
+    const reset = windows.onWindowRendererReset(release)
+    const pool = windows.onWindowReleasedToPool(release)
+    const cleanup = () => {
+      controller.abort()
+      win.removeListener('closed', close)
+      reset.dispose()
+      pool.dispose()
+    }
+    const resume = () => {
+      controller.abort()
+      controller = new AbortController()
+      const { signal } = controller
+      return this.agent(input.connectionId).subscribe(input.sessionId, signal, (projection) => {
+        if (!signal.aborted)
+          application.get('IpcApiService').send(sender, 'remote_desktop.session_updated', { ...input, projection })
+      })
+    }
+    win.once('closed', close)
+    this.views.set(input.viewId, { sender, input, cleanup, resume })
+    try {
+      await resume()
+    } catch (error) {
+      close()
+      throw error
+    }
+  }
+  unsubscribe(viewId: string, sender: string | null) {
+    const view = this.views.get(viewId)
+    if (view && view.sender === sender) {
+      view.cleanup()
+      this.views.delete(viewId)
+    }
+  }
+  protected async onStop() {
+    this.cancel()
+    for (const view of this.views.values()) view.cleanup()
+    this.views.clear()
+    for (const link of this.links.values()) stop(link)
+    this.links.clear()
+    await this.store.flush()
+  }
+}

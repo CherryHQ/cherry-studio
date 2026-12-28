@@ -831,6 +831,19 @@ describe('AgentPage', () => {
     ipcMocks.request.mockResolvedValue(undefined)
   })
 
+  it('keeps the computer switcher hidden without pairings and switches back from an offline desktop', async () => {
+    const view = render(<AgentPage />)
+    expect(screen.queryByRole('combobox', { name: 'remoteDesktop.computer' })).toBeNull()
+    view.unmount()
+    ipcMocks.request.mockResolvedValue([{ connectionId: 'host', name: 'Studio', status: 'offline' }])
+    agentPageMocks.routeSearch = { computer: 'host' }
+    render(<AgentPage />)
+    expect(await screen.findByText('remoteDesktop.offline')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'deviceConnections.relay.connect' }))
+    expect(ipcMocks.request).toHaveBeenCalledWith('remote_desktop.connect', { connectionId: 'host' })
+    fireEvent.change(screen.getByRole('combobox', { name: 'remoteDesktop.computer' }), { target: { value: '' } })
+    expect(agentPageMocks.navigate).toHaveBeenCalledWith({ to: '/app/agents', search: { computer: undefined } })
+  })
   it('preserves the manually collapsed minimal sidebar when its home becomes visible again', () => {
     const home = (visible: boolean) => (
       <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>

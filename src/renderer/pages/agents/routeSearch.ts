@@ -1,4 +1,5 @@
 export type AgentRouteSearch = {
+  computer?: string
   agentId?: string
   intent?: 'feedback' | 'skill' | 'task'
   sessionId?: string
@@ -15,6 +16,7 @@ export function parseAgentRouteSearch(search: Record<string, unknown>): AgentRou
   const skillId = intent === 'skill' && typeof search.skillId === 'string' ? search.skillId : undefined
 
   return {
+    ...(typeof search.computer === 'string' ? { computer: search.computer } : {}),
     agentId,
     intent,
     sessionId,

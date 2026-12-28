@@ -134,6 +134,7 @@ export function buildPathRegistry() {
       'selection-panel.node'
     ),
 
+    'feature.remote_client.store_file': path.join(appUserDataRuntime, 'remote-client.json'),
     'feature.remote_access.identity_file': path.join(appUserDataRuntime, 'remote-identity.enc'),
     'feature.remote_access.staged_identity_file': path.join(appUserDataRuntime, 'remote-identity.enc.pending'),
     'feature.remote_access.identity_backup_file': path.join(appUserDataRuntime, 'remote-identity.enc.bak'),

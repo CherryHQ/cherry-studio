@@ -45,6 +45,7 @@ import { profileRequestSchemas } from './profile'
 import { providerRequestSchemas } from './provider'
 import { proxyRequestSchemas } from './proxy'
 import { type QuickAssistantEventSchemas, quickAssistantRequestSchemas } from './quickAssistant'
+import { remoteDesktopRequestSchemas, type RemoteDesktopEventSchemas } from './remoteDesktop'
 import { type ScreenshotEventSchemas, screenshotRequestSchemas } from './screenshot'
 import { screenshotChatRequestSchemas, type ScreenshotChatEventSchemas } from './screenshotChat'
 import { type SelectionEventSchemas, selectionRequestSchemas } from './selection'
@@ -75,6 +76,7 @@ export const ipcRequestSchemas = {
   ...agentRequestSchemas,
   ...voiceRequestSchemas,
   ...apiGatewayRequestSchemas,
+  ...remoteDesktopRequestSchemas,
   ...analyticsRequestSchemas,
   ...appRequestSchemas,
   ...backupRequestSchemas,
@@ -145,6 +147,7 @@ export type IpcRoute = keyof IpcRequestSchemas
 export type IpcEventSchemas = AgentEventSchemas &
   AiEventSchemas &
   ApiGatewayEventSchemas &
+  RemoteDesktopEventSchemas &
   AppEventSchemas &
   BackupEventSchemas &
   BinaryEventSchemas &

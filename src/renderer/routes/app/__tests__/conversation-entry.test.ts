@@ -31,6 +31,12 @@ beforeEach(() => {
 })
 
 describe('conversation entry route guards', () => {
+  it('opens a remote computer without resolving a local session', async () => {
+    mocks.resolveAgentEntrySessionId.mockResolvedValue('local')
+    await expect(agentBeforeLoad({ search: { computer: 'remote' } })).resolves.toBeUndefined()
+    expect(mocks.resolveAgentEntrySessionId).not.toHaveBeenCalled()
+  })
+
   it('resolves the entry target for a bare chat entry', async () => {
     mocks.resolveChatEntryTopicId.mockResolvedValue('topic-last')
 

@@ -47,6 +47,7 @@ import { profileHandlers } from './profile'
 import { providerHandlers } from './provider'
 import { proxyHandlers } from './proxy'
 import { quickAssistantHandlers } from './quickAssistant'
+import { remoteDesktopHandlers } from './remoteDesktop'
 import { screenshotHandlers } from './screenshot'
 import { screenshotChatHandlers } from './screenshotChat'
 import { selectionHandlers } from './selection'
@@ -78,6 +79,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...agentHandlers,
   ...voiceHandlers,
   ...apiGatewayHandlers,
+  ...remoteDesktopHandlers,
   ...analyticsHandlers,
   ...appHandlers,
   ...backupHandlers,

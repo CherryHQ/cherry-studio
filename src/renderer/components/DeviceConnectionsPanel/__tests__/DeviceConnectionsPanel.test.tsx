@@ -1152,6 +1152,39 @@ describe('DeviceConnectionsPanel', () => {
     ])
   })
 
+  it('copies the exact active invitation and displays the desktop verification challenge', async () => {
+    const user = userEvent.setup()
+    const original = requestMock.getMockImplementation()!
+    requestMock.mockImplementation(async (name: string) =>
+      name === 'remote_desktop.pair_start' ? { hostName: 'Studio', verificationCode: '012345' } : original(name)
+    )
+    render(<DeviceConnectionsPanel />)
+    await scanLan()
+    const qr = await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+    await user.click(screen.getByRole('button', { name: enUS['remoteDesktop.copy'] }))
+    const copied = await navigator.clipboard.readText()
+    expect(copied).toBe(qr.getAttribute('data-value'))
+    await user.click(screen.getByLabelText(enUS['remoteDesktop.code']))
+    await user.paste(copied)
+    await user.click(screen.getByRole('button', { name: 'Remote desktops · Connect' }))
+    expect(await screen.findByText('012345')).toBeVisible()
+    expect(requestMock).toHaveBeenCalledWith('remote_desktop.pair_start', { code: copied, deviceName: '' })
+    await user.click(screen.getByRole('button', { name: enUS['common.cancel'] }))
+    expect(requestMock).toHaveBeenCalledWith('remote_desktop.pair_cancel')
+  })
+
+  it('identifies a desktop claim and disconnects only the selected remote desktop', async () => {
+    requestMock.mockImplementation(async (name: string) => {
+      if (name === 'remote_desktop.list') return [{ connectionId: 'host', name: 'Studio', status: 'direct' }]
+      if (name === 'api_gateway.remote.list_claims') return [{ ...claim, platform: 'desktop' }]
+      return []
+    })
+    render(<DeviceConnectionsPanel />)
+    expect(await screen.findByText('Computer')).toBeVisible()
+    expect(await screen.findByText('Connected · Direct')).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Disconnect' }))
+    expect(requestMock).toHaveBeenCalledWith('remote_desktop.disconnect', { connectionId: 'host' })
+  })
   it('renders the QR on explicit request from the Main-owned invitation', async () => {
     invitationMock.mockResolvedValue(createInvitation('live-invitation'))
     render(<DeviceConnectionsPanel />)
