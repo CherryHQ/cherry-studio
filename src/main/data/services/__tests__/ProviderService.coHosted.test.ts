@@ -8,6 +8,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerService } from '@data/services/ProviderService'
 import { makeModel } from '@main/ai/__tests__/fixtures/model'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import { resolveSdkConfig } from '@main/ai/provider/sdkConfig'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
@@ -79,7 +80,7 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     return row?.endpointConfigs as Record<string, { baseUrl?: string }> | null
   }
 
-  it('inherits the primary override for a sibling without an explicit row override', () => {
+  it('inherits the primary override for a sibling without an explicit row override', async () => {
     seedRow({ [CHAT]: { baseUrl: CUSTOM_A } })
 
     const provider = providerService.getByProviderId('cohost')
@@ -93,10 +94,18 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       apiModelId: 'responses-model',
       endpointTypes: [RESPONSES, CHAT]
     })
-    expect(resolveEffectiveEndpoint(provider, model)).toMatchObject({
+    const endpoint = resolveEffectiveEndpoint(provider, model)
+    expect(endpoint).toMatchObject({
       endpointType: RESPONSES,
       baseUrl: CUSTOM_A
     })
+
+    // The chat pipeline continues through resolveSdkConfig (buildAgentParams):
+    // the inherited host must reach the SDK routing config, not just the
+    // endpoint resolution above.
+    const { sdkConfig } = await resolveSdkConfig(provider, model, endpoint, 'test-api-key')
+    expect(sdkConfig.providerSettings).toMatchObject({ baseURL: CUSTOM_A })
+    expect(sdkConfig.modelId).toBe('responses-model')
   })
 
   it('preserves an explicitly diverged sibling and leaves distinct hosts alone', () => {
@@ -592,5 +601,69 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       [ANTHROPIC]: { baseUrl: PRESET_BASE }
     })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('preserves a stored sibling pin equal to the promoted primary stored host when that primary moves', () => {
+    // Anthropic (distinct host) is primary, so Chat/Responses do not inherit
+    // from it. Responses was explicitly saved at CUSTOM_A — the same host
+    // Chat's row holds. Promoting Chat and moving it A -> B echoes that pin
+    // unchanged; equality with Chat's stored row is coincidence (the pin
+    // never mirrored the previous Anthropic primary), so it is not a frozen
+    // snapshot and Responses must stay pinned at A instead of inheriting B.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: CUSTOM_A } }, ANTHROPIC)
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } },
+      defaultChatEndpoint: CHAT
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_A } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+  })
+
+  it('keeps a stored sibling explicitly set to the stored primary host when promoting and moving that primary', () => {
+    // Stored-sibling variant of the promotion edit: Responses sits on its
+    // own explicit host while Anthropic is primary. Promoting Chat, moving
+    // Chat A -> B, and explicitly setting Responses to A in the same save
+    // changes the sibling, so the pin is kept even though A equals Chat's
+    // stored row.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: CUSTOM_R } }, ANTHROPIC)
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_R)
+
+    providerService.update('cohost', {
+      endpointConfigs: {
+        ...runtime.endpointConfigs,
+        [CHAT]: { baseUrl: CUSTOM_B },
+        [RESPONSES]: { baseUrl: CUSTOM_A }
+      },
+      defaultChatEndpoint: CHAT
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_A } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+  })
+
+  it('drops a frozen sibling snapshot when promotion swaps within the co-hosted group', () => {
+    // Chat is the previous primary and Responses mirrors its row. Promoting
+    // Responses and moving it A -> B while echoing Chat unchanged: Chat was
+    // the previous primary itself, so the echo is still the frozen snapshot
+    // and Chat must inherit B rather than stay pinned at A.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: CUSTOM_A } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [RESPONSES]: { baseUrl: CUSTOM_B } },
+      defaultChatEndpoint: RESPONSES
+    })
+
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: CUSTOM_B } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+    expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
   })
 })

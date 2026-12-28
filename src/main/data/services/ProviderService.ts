@@ -417,7 +417,18 @@ function projectEndpointConfigOverrides(
         // primary row (both froze at the seed-time catalog host) while the
         // primary moves. Dropping it lets read-time inheritance follow the
         // new primary instead of leaking requests to the old catalog host.
-        // A diverged stored pin, or a sibling changed in this PATCH, is kept.
+        // Mirroring is judged against the *previous* primary, not the new
+        // one: equality with the promoted endpoint's stored row is
+        // coincidence when the sibling was not co-hosted with the previous
+        // primary (e.g. Anthropic promoted out, Chat promoted back and
+        // moved), so an explicit pin at that host survives the promotion
+        // instead of silently inheriting the next primary host. A diverged
+        // stored pin, or a sibling changed in this PATCH, is kept. The
+        // exception is a within-group swap, where the sibling *was* the
+        // previous primary: its row is the primary row the new primary
+        // mirrored, so its unchanged echo is still a frozen snapshot.
+        (storedSiblingMirrorsPreviousPrimary || ep === previousPrimary) &&
+        !siblingChangedInPatch &&
         incomingPrimaryBaseUrl !== undefined &&
         storedPrimaryBaseUrl !== undefined &&
         normalizePresetBaseUrlForComparison(config.baseUrl) ===
