@@ -12,6 +12,7 @@ import { redactionAuditService, type RecordRedactionHitInput } from '@data/servi
 import { loggerService } from '@logger'
 import { hasAnthropicThinkingCredential } from '@main/ai/messages/anthropicThinking'
 import { hasGeminiSignature } from '@main/ai/messages/geminiTextSignature'
+import { identifierFieldDetector } from '@main/ai/redaction/detectors/identifierDetector'
 import { secretFieldDetector } from '@main/ai/redaction/detectors/secretDetector'
 import { redactionService } from '@main/ai/redaction/RedactionService'
 import type { RedactionHitSummary } from '@main/ai/redaction/sessionMapper'
@@ -186,7 +187,7 @@ async function maskCall(params: LanguageModelV3CallOptions, ctx: PrivacyRedactio
   const texts: string[] = []
   const fieldDetectors = new Map<number, RedactionDetector>()
   read((text, field) => {
-    const detector = field && secretFieldDetector(field)
+    const detector = field && (secretFieldDetector(field) ?? identifierFieldDetector(field))
     if (detector) fieldDetectors.set(texts.length, detector)
     texts.push(text)
     return text
