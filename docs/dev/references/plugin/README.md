@@ -61,6 +61,8 @@ The [app build](../../../../electron.vite.config.ts) includes the Git [server](.
 
 Open **Plugins → Install Plugin → Official**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the catalog and lists compatible releases. Select **Download** to fetch and verify a package. Review permissions, then select **Install**. Cancelling discards the preview. The server first runs when you turn on the plugin in **Plugins**.
 
+If the catalog is unavailable at startup, the host can resume an already enabled version from the last signed catalog even after it expires. The host rechecks the installed archive, known revocations and the minimum safe version. Installation, re-enabling and updates require a current catalog. An approved update waits for a later restart if the enabled version resumes offline with an expired catalog.
+
 The [GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into one server entry. The host supplies the SDK and GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries.
 
 The manifest and verified package assets supply the name, description and icons even while disabled. [Slot defaults](../../../../plugins/github/src/slots.ts) belong to the package. Users choose shortcuts and badges again. Existing repositories stay in place. The [slot API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) requires SDK `^1.2.0`.
