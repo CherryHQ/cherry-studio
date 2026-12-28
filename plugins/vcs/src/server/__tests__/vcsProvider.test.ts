@@ -1011,4 +1011,36 @@ describe('createGitVcsProvider', () => {
     expect(summary2.find((f) => f.path === 'tracked-link')?.contentDigest).not.toBe(trackedDigest1)
     expect(summary2.find((f) => f.path === 'untracked-link')?.contentDigest).not.toBe(untrackedDigest1)
   })
+
+  it('rejects stale untracked hints after git add or .gitignore addition while keeping live untracked fast path', async () => {
+    await writeFile(path.join(repo, 'staged-later.txt'), 'staged content\n')
+    await writeFile(path.join(repo, 'ignored-later.txt'), 'ignored content\n')
+    await writeFile(path.join(repo, 'still-untracked.txt'), 'live untracked\n')
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'unstaged' })
+    expect(summary.map((f) => f.path)).toEqual(
+      expect.arrayContaining(['staged-later.txt', 'ignored-later.txt', 'still-untracked.txt'])
+    )
+
+    // Mutate repository state after summary capture: stage one file and gitignore another.
+    sh(repo, 'add', 'staged-later.txt')
+    await writeFile(path.join(repo, '.gitignore'), 'ignored-later.txt\n')
+
+    const staleHint = { hint: { kind: 'untracked' as const, previousPath: null } }
+    await expect(provider.getFileDiff(repo, { kind: 'unstaged' }, 'staged-later.txt', staleHint)).rejects.toMatchObject(
+      { code: 'NOT_FOUND' }
+    )
+    await expect(provider.getFileDiff(repo, { kind: 'working' }, 'ignored-later.txt', staleHint)).rejects.toMatchObject(
+      { code: 'NOT_FOUND' }
+    )
+    // In working scope, the newly staged file falls back to tracked `added` diff instead of `untracked`.
+    const workingStaged = await provider.getFileDiff(repo, { kind: 'working' }, 'staged-later.txt', staleHint)
+    expect(workingStaged).toMatchObject({ path: 'staged-later.txt', kind: 'added', binary: false })
+    expect(workingStaged.patch).toContain('+staged content')
+
+    // Genuinely untracked file still succeeds on the fast path.
+    const liveUntracked = await provider.getFileDiff(repo, { kind: 'working' }, 'still-untracked.txt', staleHint)
+    expect(liveUntracked).toMatchObject({ path: 'still-untracked.txt', kind: 'untracked', binary: false })
+    expect(liveUntracked.patch).toContain('+live untracked')
+  })
 })

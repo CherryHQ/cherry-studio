@@ -277,6 +277,16 @@ async function readUntrackedStat(
   }
 }
 
+async function isPathUntracked(git: Git, root: string, filePath: string, signal?: AbortSignal): Promise<boolean> {
+  const stdout = await git
+    .run(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', filePath], {
+      cwd: root,
+      signal
+    })
+    .catch(() => '')
+  return stdout.split('\0').includes(filePath)
+}
+
 async function readUntrackedPaths(git: Git, root: string, signal?: AbortSignal): Promise<readonly string[]> {
   const entries = await readPorcelainStatus(git, root, signal)
   return entries.filter((entry) => entry.untracked).map((entry) => entry.path)
@@ -581,7 +591,7 @@ export async function readFileDiff(
     (scope.kind === 'working' || scope.kind === 'unstaged' || scope.kind === 'target')
   ) {
     const info = await lstat(path.join(root, filePath)).catch(() => null)
-    if (info?.isFile() || info?.isSymbolicLink()) {
+    if ((info?.isFile() || info?.isSymbolicLink()) && (await isPathUntracked(git, root, filePath, signal))) {
       if (info.isFile() && info.size > maxUntrackedBytes) {
         return {
           path: filePath,
