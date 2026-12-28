@@ -322,7 +322,11 @@ export class AutoBackupService extends BaseService {
   }
 
   private scheduleNext(type: AutoBackupType, mode: ScheduleMode, generation: number, delayOverride?: number): void {
-    if (!this.isCurrent(type, generation) || this.isBackupBlocked()) return
+    if (!this.isCurrent(type, generation)) return
+    if (this.isBackupBlocked()) {
+      logger.warn('Automatic backup skipped because credential vault is unavailable', { type })
+      return
+    }
 
     this.unregisterSchedule(type)
     const settings = this.getScheduleSettings(type)

@@ -480,7 +480,7 @@ export class CodeCliService extends BaseService {
               (file) =>
                 'content' in file &&
                 file.content &&
-                (file.content.includes(MASKED_VAULT_SECRET) || /\\u2022|\\U00002022/i.test(file.content))
+                file.content.replace(/\\u2022|\\U00002022/gi, '•').includes(MASKED_VAULT_SECRET)
             )
           )
             throw new Error(t('code_cli.config_changed'))

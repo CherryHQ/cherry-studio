@@ -1,5 +1,6 @@
 import type * as ChildProcess from 'node:child_process'
 import fs from 'node:fs'
+import type * as Os from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1660,14 +1661,36 @@ describe('CodeCliService', () => {
   })
 
   describe('writeConfigFiles', () => {
-    it.each(['••••••••', '\\u2022', '\\U00002022'])('rejects unresolved masks (%s)', async (value) => {
-      const { codeCliService } = await loadModules()
-      await expect(
-        codeCliService.writeConfigFiles({
-          cliTool: CodeCli.CLAUDE_CODE,
-          files: [{ target: 'claude-settings', content: '{"env":{"ANTHROPIC_AUTH_TOKEN":"' + value + '"}}' }]
-        })
-      ).rejects.toThrow(/configuration has changed/)
+    it.each(['••••••••', '\\u2022'.repeat(8), '\\U00002022'.repeat(8), '••••\\u2022\\u2022\\U00002022•'])(
+      'rejects unresolved masks (%s)',
+      async (value) => {
+        const { codeCliService } = await loadModules()
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [{ target: 'claude-settings', content: '{"env":{"ANTHROPIC_AUTH_TOKEN":"' + value + '"}}' }]
+          })
+        ).rejects.toThrow(/configuration has changed/)
+      }
+    )
+    it('allows unrelated single bullet escapes in raw config content', async () => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-bullet-'))
+      shellEnvMock.getRawShellEnv.mockResolvedValue({ CLAUDE_CONFIG_DIR: dir })
+      try {
+        const { codeCliService } = await loadModules()
+        const content = '{"note":"item \\u2022 one"}'
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [{ target: 'claude-settings', content }]
+          })
+        ).resolves.toBeUndefined()
+        expect(realFs.readFileSync(path.join(dir, 'settings.json'), 'utf8')).toBe(content)
+      } finally {
+        realFs.rmSync(dir, { recursive: true, force: true })
+      }
     })
     it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
       'enforces the %s service write guard before touching files',

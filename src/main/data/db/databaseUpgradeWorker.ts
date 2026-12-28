@@ -17,6 +17,8 @@ try {
   sqlite.pragma('temp_store = MEMORY')
   registerSqliteFunctions(sqlite)
   if (migrationsFolder === null) {
+    // Keep VACUUM temp files on disk so large databases do not duplicate into RAM.
+    sqlite.pragma('temp_store = FILE')
     sqlite.pragma('secure_delete = ON')
     vacuumDatabase(sqlite)
     parentPort!.postMessage('vacuumed')

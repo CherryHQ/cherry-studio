@@ -1271,6 +1271,8 @@ describe('McpEventSubscriptionService', () => {
     MockApplicationUtils.setService('VaultService', { status, canAccessSecrets: false })
     h.service.recoverActiveSubscriptions()
     expect(read()).toEqual(before)
+    mcpServerService.update('srv-ext', { description: `Updated while ${status}` })
+    expect(read()).toEqual(before)
   })
   it('pauses a saved watch when the server identity changed before recovery', async () => {
     const h = setupHarness()
