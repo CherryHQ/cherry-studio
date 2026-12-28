@@ -202,7 +202,12 @@ export function WorkStatusBadge({ work }: { work: WorkCardData }) {
 export function WorkNotices({ work, hasPendingApproval = false }: Pick<WorkProps, 'work' | 'hasPendingApproval'>) {
   const { t } = useTranslation()
   const suppressBlocker = hasPendingApproval && (work.blocker === 'approval' || work.blocker === 'awaiting_approval')
-  if (!work.blocker || suppressBlocker) return null
+  if (!work.blocker || suppressBlocker) {
+    if (work.status === 'running' && work.stalled && !hasPendingApproval) {
+      return <p className="text-xs leading-5 text-warning">{t('personal_assistant.work.stalled')}</p>
+    }
+    return null
+  }
   return <p className="text-xs leading-5 text-muted-foreground">{t(blockerKeys[work.blocker])}</p>
 }
 
