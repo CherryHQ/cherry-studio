@@ -59,7 +59,7 @@ src/renderer/components/plugins/
 | 回合观察者 | 主进程（插件激活） | 通过 `ctx.hooks.tap` 订阅 `agentTurnBeforeHook` 和 `agentTurnAfterHook` | [AgentSessionRuntimeService.ts](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) |
 | Agent Prompt Context 注入（`agentContextProviderHook`） | Main（启动注册） | 收集型 Hook Token，经 `ctx.hooks.tap(agentContextProviderHook, fn)` 注入 | `AgentChatContextProvider`（注入分支/目标分支/worktree/冲突状态与可选 PR 摘要） |
 | 强类型 UI Slot（`agentRightPanelSlot`、`agentDiffSourcePoint`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentWorkspaceProvisionerOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`@cherrystudio/plugin-sdk/ui/agent`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、`DiffReviewPanel.tsx`、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
-| UI Context Keys（自动冠名 `plugin.<pluginId>.<key>`，如 `plugin.cherry.git.isRepo`、`plugin.cherry.github.hasPr`） | Renderer（组件渲染） | `usePluginContextKey(pluginId, key, value)` 栈式注册（自动按插件隔离并在卸载或停用时释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
+| UI Context Keys（SDK） | 渲染进程（组件渲染） | 在测试插件 `fixture.alpha` 的作用域内，`usePluginContextKey('hasItems', active)` 设置 `plugin.fixture.alpha.hasItems`，组件卸载时释放。 | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx)。安装版 Git 和 GitHub 使用宿主插槽，未注册这类键。 |
 | 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `registerResources(...)` 写入隔离命名空间 `plugin:<pluginId>`（`plugins/*/src/locales/*.json` 接入 `i18n:sync` 与 `i18n:check` 自动校验） | `CommandProvider`、`QuickPanel`、`i18next` |
 | 会话与界面绑定 | 渲染进程（组件渲染） | `usePluginApi` 提供领域命令，`useAgentSessionScope` 访问已挂载的工作台，`useAgent` 提交回合，`useWindow` 提供界面提示与外链跳转，`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` 提供插件服务 | `PluginUiHostProvider` 和 `AgentSessionPluginProvider` |
 
@@ -86,8 +86,8 @@ src/renderer/components/plugins/
 
 用户可对两个包分别执行启用、停用、清除数据或卸载。退出登录和删除工作树是独立操作。清理全程按[归属规则](../architecture/2026-12-02-plugin-module-boundaries.md)保护用户资产。
 
-- **停用 `plugins/vcs`**：立即释放其 `DisposableStore`（卸载其通过 `agentDiffSourcePoint` 提供的 diff 作用域、顶栏/文件操作与订阅，以及顶栏分支胶囊、侧栏 worktree 徽标、`worktree` provisioner、`plugin.cherry.git.*` Context Keys、`agent.turn.*` 快照钩子、`agent.context.provide` 与 `vcsProviderToken` 提供者，同时保持宿主自有的 `Changes` 面板及内置非 VCS 回合/工具 diff 完整可用），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `agent_workspace_environment` / `plugin_entity_state` 绑定记录，重新启用后无缝恢复。
-- **停用 `plugins/github`**：立即释放 `PR` 右侧面板、停止后台 PR/CI 轮询、移除 `plugin.cherry.github.*` Context Keys、PR 上下文注入，但**保留** `plugin_kv` 账号元数据与 `plugin_secret` 凭据（仅在用户显式点击 **登出（Sign Out）** 时删除该 host 的凭据）。
+- **停用 Git** 会移除分支选择器、工作树徽标、差异范围、操作和订阅，并注销工作树提供方、回合快照钩子、提示词上下文和 `vcsProviderToken` 提供方。宿主的 Changes 面板和非 Git 差异仍然可用。重新启用时，仓库、工作树目录及其 `agent_workspace_environment` 和 `plugin_entity_state` 绑定仍在。
+- **停用 GitHub** 会关闭 PR 面板，停止 PR 和 CI 轮询，移除 PR 提示词上下文。系统保留 `plugin_kv` 账号元数据和 `plugin_secret` 凭据。用户主动登出时才会删除所选主机的凭据。
 - **清除缓存（Clear Cache）**：仅清空可丢失的 `TurnVcsSnapshot`、`ChangeReviewState` 与 PR/CI/Timeline 缓存，绝不触碰用户 worktree、`plugin_entity_state`、`plugin_kv` 或 `plugin_secret`。
 
 ### 4. 业务逻辑：Git Worktree 与 Target Branch
@@ -218,4 +218,4 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 - AC8 — `plugins/github/src/ui/GitHubPrRightPanel.tsx`、`plugins/github/src/ui/__tests__/GitHubPrRightPanel.test.tsx`、`plugins/github/src/ui/GitHubPrChecksPopover.tsx`、`plugins/github/src/ui/GitHubPrConversation.tsx`、`plugins/github/src/ui/GitHubPrActionsMenu.tsx` 与 `plugins/github/src/server/__tests__/prIdentityAndTarget.test.ts` 覆盖了 PR 发现/创建、CI 检查、评审线程、时间线、合并控制及 Git 同步操作。
 - AC9 — `plugins/github/src/ui/GitHubPrAgentDrawer.tsx`、`plugins/github/src/ui/__tests__/GitHubPrAgentDrawer.test.tsx`、`plugins/github/src/ui/gitActionsLogic.ts`、`plugins/github/src/ui/__tests__/gitActionsLogic.test.ts`、`plugins/github/src/ui/prReviewLogic.ts` 与 `plugins/github/src/ui/__tests__/prReviewLogic.test.ts` 验证了 Autofix、Resolve Conflict 与 Address with Agent 经由标准回合提交交接给智能体。
 - AC10 — `plugins/github/src/server/__tests__/githubWorkspaceMatching.test.ts`、`src/renderer/components/plugins/versionControl/__tests__/GitBranchStatusPill.test.tsx` 与 `plugins/github/src/ui/__tests__/GitHubHeaderControl.test.tsx` 验证了非 Git 工作区与非 GitHub 远端的平滑降级，且未捆绑 GitHub Skill 或 MCP 服务。
-- AC11 — `src/renderer/components/plugins/versionControl/VcsSettingsCard.tsx`、`plugins/github/src/ui/GitHubSettingsCard.tsx`、`plugins/github/src/ui/__tests__/GitHubSettingsCard.test.tsx`、`plugins/vcs/src/server/agentContext.ts`、`plugins/github/src/server/agentContext.ts` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖了插件设置页、提示词上下文注入与隔离的 UI Context Keys。
+- AC11 — `VcsSettingsCard.tsx` 和 GitHub 打包试跑覆盖设置界面。Git 和 GitHub 的 `server/agentContext.ts` 模块提供提示词上下文。[PluginHostIntegration.test.tsx](../../../../src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx) 用 `fixture.alpha` 验证 Context Key 的作用域与清理，另行验证停用版本控制提供方后移除其控件。

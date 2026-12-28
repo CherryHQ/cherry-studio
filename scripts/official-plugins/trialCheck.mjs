@@ -624,6 +624,7 @@ async function gitControls({ api, data, open }, sessionId) {
   const [turn] = await changes('turns', { sessionId })
   expect(turn).toMatchObject({ sessionId, status: 'completed', completeness: 'complete', fileCount: 0 })
   const { assistantMessageId, beforeTreeOid, afterTreeOid } = turn
+  assert.equal(afterTreeOid, beforeTreeOid)
   const scope = { kind: 'turn', assistantMessageId, beforeTreeOid, afterTreeOid }
   expect(await changes('summary', { scope })).toEqual([])
 
@@ -673,7 +674,7 @@ async function gitControls({ api, data, open }, sessionId) {
   await api('plugin.set_enabled', { pluginId: 'cherry.git', enabled: false })
   await expect(picker).toHaveCount(0)
   await expect(p.getByTestId('vcs-quick-actions')).toHaveCount(0)
-  console.log('Offline turn, checkout, working and committed diffs, and worktree creation passed')
+  console.log('Restored unchanged turn, checkout, working and committed diffs, and worktree creation passed')
   return { session, tree, marker }
 }
 
@@ -693,6 +694,7 @@ async function preserveCheckout({ api, data }, { session, tree, marker }) {
   await checkCheckout()
   expect(await providers()).toMatchObject([{ pluginId, provisionerId: 'worktree' }])
   await api('plugin.uninstall', { pluginId })
+  expect(await gitState(api)).toBeUndefined()
   expect(await providers()).toEqual([])
   await checkCheckout()
   console.log('Clear data and uninstall kept the session, worktree and untracked file')

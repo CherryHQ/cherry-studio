@@ -81,6 +81,6 @@ Git 和 GitHub 可以独立更新。桌面端上线前，签名目录中必须�
 - AC1 — `reproduce.ts` 两次构建得到相同的 Git 包。打包试跑加载了服务端和图标。`verifyOfficialRelease` 在 SDK 1.3 下接受两个包，在 SDK 1.2 和 2.0 下拒绝它们。
 - AC2 — `SurfacePublication`、`PluginRegistryService` 和 `PluginHostIntegration` 测试验证无效声明被拒绝、所选控件绑定到发布者，且路由失效时不发布控件。设置帮助和分支警告与控件同时生效和失效。
 - AC3 — [打包试跑](../../../../scripts/official-plugins/trialCheck.mjs)检查桌面产物不含两份插件实现，并验证两个独立目录条目、取消安装、安装后默认停用和单独启用。
-- AC4 — 试跑切换分支，检查工作区、提交和智能体每轮差异。克隆、设置、工作树和 GitHub 集成测试覆盖本地操作和按需查找提供方。安装 Git 前就能读取远程评审。
-- AC5 — `officialGitWorktreesMigration` 在有数据的数据库中检查目标行、无关行和归属冲突。分叉发布测试验证插件激活后重试待处理回滚，并保留冲突和无关日志。清除数据和卸载 Git 后，试跑保留工作树、未提交文件和会话。
+- AC4 — 重启后，试跑读取纯文本回合，确认回合前后的 Git 树相同、差异摘要为空。试跑还切换分支，检查工作区和提交的补丁。[回合快照测试](../../../../plugins/vcs/src/server/__tests__/turnSnapshots.test.ts) 在真实仓库中修改文件并核对变更路径。克隆、设置、工作树和 GitHub 集成测试覆盖本地操作和按需查找提供方。安装 Git 前就能读取远程评审。
+- AC5 — `officialGitWorktreesMigration` 在有数据的数据库中检查目标行、无关行和归属冲突。分叉发布测试验证插件激活后重试待处理回滚，并保留冲突和无关日志。试跑确认清除数据后 Git 仍处于启用状态，卸载后 `plugin.list` 不再列出 Git。两次操作都保留工作树、未跟踪文件和会话。
 - AC6 — 试跑离线恢复 Git 并检查停用后的入口。`PluginManagerService` 测试验证不受信任的包无法激活。
