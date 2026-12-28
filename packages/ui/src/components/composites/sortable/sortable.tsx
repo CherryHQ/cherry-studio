@@ -93,8 +93,9 @@ interface SortableProps<T> {
    * Route the drag activator to a dedicated handle instead of the whole row.
    * `renderItem` then receives `dragHandleProps`; attach its `ref` to the handle element,
    * keeping the row itself non-interactive (better for nested controls / a11y).
+   * Use `'button'` for a clickable handle so Enter clicks it and Space starts dragging.
    */
-  dragHandle?: boolean
+  dragHandle?: boolean | 'button'
   /** Localized `announcements` and `screenReaderInstructions`, so drag feedback isn't the default English + item id. */
   accessibility?: SortableAccessibility
 }

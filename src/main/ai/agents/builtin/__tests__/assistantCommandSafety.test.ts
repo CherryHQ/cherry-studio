@@ -13,12 +13,9 @@ describe('isPermanentDeletionToolName', () => {
     expect(isPermanentDeletionToolName(toolName)).toBe(true)
   })
 
-  it.each(['Bash', 'mcp__assistant-files__move_to_trash', 'mcp__cherry-tools__kb_manage'])(
-    'does not misclassify %s',
-    (toolName) => {
-      expect(isPermanentDeletionToolName(toolName)).toBe(false)
-    }
-  )
+  it.each(['Bash', 'mcp__files__move_to_trash', 'mcp__knowledge__kb_manage'])('does not misclassify %s', (toolName) => {
+    expect(isPermanentDeletionToolName(toolName)).toBe(false)
+  })
 })
 
 describe('isFeedbackSubmissionCommand', () => {
@@ -97,5 +94,13 @@ describe('isFeedbackSubmissionCommand', () => {
     'python3 -c "print(1)"'
   ])('allows non-submission command: %s', async (command) => {
     await expect(isFeedbackSubmissionCommand(command, 'bash')).resolves.toBe(false)
+  })
+
+  it('handles Object.prototype command and argument tokens without crashing or bypassing chained guards', async () => {
+    await expect(isFeedbackSubmissionCommand('rg toString src', 'bash')).resolves.toBe(false)
+    await expect(isFeedbackSubmissionCommand('constructor "$ARG" foo', 'bash')).resolves.toBe(false)
+    await expect(isFeedbackSubmissionCommand('echo toString && gh issue create --title Bug', 'bash')).resolves.toBe(
+      true
+    )
   })
 })

@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads'
 
-import { decodeTextBufferIfText, decodeTextWithAutoEncoding } from '@main/utils/textEncoding'
+import { decodeDeclaredHtml, decodeTextBufferIfText, decodeTextWithAutoEncoding } from '@main/utils/textEncoding'
 
 import { allocateInlineCaps } from './attachmentInlineBudget'
 import type { AttachmentWorkerInput } from './attachmentWorkerTypes'
@@ -16,8 +16,10 @@ const logger = {
 switch (task.type) {
   case 'decode': {
     const buffer = Buffer.from(task.input.content)
-    const text = task.input.conservative ? decodeTextBufferIfText(buffer) : decodeTextWithAutoEncoding(buffer, logger)
-    port.postMessage({ type: 'result', value: text?.trim() ?? null })
+    const text =
+      decodeDeclaredHtml(buffer, task.input.extension) ??
+      (task.input.conservative ? decodeTextBufferIfText(buffer) : decodeTextWithAutoEncoding(buffer, logger))
+    port.postMessage({ type: 'result', value: text })
     break
   }
   case 'allocate':

@@ -30,6 +30,7 @@ export async function resolveCodexLaunch(
     cwd,
     env: program.env,
     args: program.args,
-    executableOverride: config.executableOverride !== undefined
+    executableOverride: config.executableOverride !== undefined,
+    hasExplicitOpenAiEnvOverride: Boolean(config.env.OPENAI_API_KEY || config.env.OPENAI_BASE_URL)
   }
 }

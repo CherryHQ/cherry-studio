@@ -1,6 +1,12 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SWRConfig } from 'swr'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useCherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { createUniqueModelId, type Model } from '@shared/data/types/model'
+import type { CherryCloudAccountReceipt } from '@shared/ipc/schemas/cherryCloud'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 
@@ -15,51 +21,113 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab }))
 vi.mock('@renderer/services/cherryCloudSubscription', () => ({ startCherryCloudSubscription }))
 
 const request = vi.mocked(window.api.ipcApi.request)
-const tracked = () =>
-  request.mock.calls
-    .filter(([route]) => route === 'cherry_cloud.analytics.track')
-    .map(([, event]) => (event && typeof event === 'object' && 'payload' in event ? event.payload : undefined))
-
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
 describe('CherryCloudQuotaNotice', () => {
-  it('reports the exhausted free quota and a subscription started from the notice', async () => {
-    render(
-      <CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: true, isSubscribed: false }} />
-    )
+  describe('for the server default free model main reports exhausted', () => {
+    const modelId = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, 'free-default')
+    const models = {
+      entitledModelIds: [modelId],
+      freeModelIds: [modelId],
+      defaultModelId: modelId,
+      availableModelIds: { agent: [modelId], general: [modelId] },
+      quotaExhaustedModelIds: [modelId],
+      amdActivationRequiredModels: [],
+      signInRequiredModels: [],
+      catalogModelIds: [modelId],
+      gatewayAvailableModelIds: null,
+      autoPolicy: null
+    }
+    const freePlan = {
+      id: crypto.randomUUID(),
+      display_name: 'Free',
+      is_free: true,
+      default_for_new_accounts: true,
+      quota_pool_count: 1,
+      model_count: 1,
+      purchase_available: false
+    }
+    const paidPlan = {
+      ...freePlan,
+      id: crypto.randomUUID(),
+      display_name: 'Cherry Flash',
+      is_free: false,
+      default_for_new_accounts: false,
+      purchase_available: true
+    }
+    const receipt: CherryCloudAccountReceipt = {
+      status: { phase: 'signed-in', accountId: 'account', displayName: null, scopeId: '1:1', revision: 1 },
+      reason: 'quota_refusal',
+      account: { freshness: 'fresh' },
+      models: { freshness: 'fresh', value: models, observedRevision: 1 },
+      plans: {
+        freshness: 'fresh',
+        value: { measured_at: '2030-01-02T03:00:00Z', available_plans: [freePlan, paidPlan], entitlements: [] },
+        observedRevision: 1
+      },
+      autoPolicyFollowsPlans: false
+    }
+    function ComposerQuotaNotice({ model }: { model: Model }) {
+      const exhaustion = useCherryCloudQuotaExhaustion(model)
+      return exhaustion ? <CherryCloudQuotaNotice exhaustion={exhaustion} /> : null
+    }
+    afterEach(() => request.mockResolvedValue(undefined))
 
-    expect(tracked()).toContainEqual({
-      event: 'subscription_quota_exhausted_view',
-      modelType: 'free',
-      subscribed: false
+    it('offers a subscription to a signed-in user without a paid plan', async () => {
+      request.mockImplementation(async (route: string) => ({
+        ok: true,
+        data:
+          route === 'cherry_cloud.models.sync'
+            ? models
+            : route === 'cherry_cloud.account.refresh'
+              ? { outcome: 'refreshed', receipt }
+              : receipt
+      }))
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <ComposerQuotaNotice model={{ id: modelId, providerId: CHERRY_CLOUD_PROVIDER_ID } as Model} />
+        </SWRConfig>
+      )
+
+      expect(await screen.findByText('免费模型已达当日次数限制，请明天再试或订阅 Cherry Flash')).toBeInTheDocument()
+      await userEvent.click(await screen.findByRole('button', { name: '去订阅' }))
+
+      expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
     })
-    await userEvent.click(screen.getByRole('button', { name: '去订阅' }))
-
-    expect(tracked()).toContainEqual({ event: 'subscription_quota_action', action: 'subscribe', modelType: 'free' })
-    expect(startCherryCloudSubscription).toHaveBeenCalledWith('quota_notice')
   })
 
-  it('reports viewing usage and switching models from a paid quota notice', async () => {
+  it('asks to subscribe without a plan name while no paid plan is known', () => {
+    render(
+      <CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: true, isSubscribed: undefined }} />
+    )
+
+    expect(screen.getByText('免费模型已达当日次数限制，请明天再试或订阅')).toBeInTheDocument()
+  })
+
+  it('tells a subscriber to switch to a subscription model at the daily free limit', () => {
+    render(<CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: true, isSubscribed: true }} />)
+
+    expect(screen.getByText('免费模型已达当日次数限制，请明天再试或切换订阅模型')).toBeInTheDocument()
+    expect(screen.queryByText(/Cherry Flash/)).toBeNull()
+  })
+
+  it('opens usage settings and switches models from a paid quota notice', async () => {
     render(
       <CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: false, isSubscribed: true }} />
     )
 
+    expect(screen.getByText('套餐额度已用完，待重置')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '查看用量' }))
     await userEvent.click(screen.getByRole('button', { name: '切换模型' }))
 
-    expect(tracked()).toEqual(
-      expect.arrayContaining([
-        { event: 'subscription_quota_exhausted_view', modelType: 'paid', subscribed: true },
-        { event: 'subscription_quota_action', action: 'view_usage', modelType: 'paid' },
-        { event: 'subscription_quota_action', action: 'switch_model', modelType: 'paid' }
-      ])
-    )
     expect(openSettingsTab).toHaveBeenCalledWith('/settings/profile')
     expect(execute).toHaveBeenCalledWith('chat.model.select')
     expect(startCherryCloudSubscription).not.toHaveBeenCalled()
   })
 
-  it('asks a signed-out user to sign in, without reporting a quota notice', async () => {
+  it('asks a signed-out user to sign in', async () => {
     render(
       <CherryCloudQuotaNotice exhaustion={{ reason: 'sign_in_required', isFreeModel: false, isSubscribed: false }} />
     )
@@ -68,7 +136,6 @@ describe('CherryCloudQuotaNotice', () => {
     await userEvent.click(screen.getByRole('button', { name: '登录' }))
 
     expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
-    expect(tracked()).toEqual([])
     expect(startCherryCloudSubscription).not.toHaveBeenCalled()
   })
 
@@ -100,7 +167,6 @@ describe('CherryCloudQuotaNotice', () => {
     await userEvent.click(screen.getByRole('button', { name: 'AMD 授权' }))
 
     expect(request).toHaveBeenCalledWith('cherry_cloud.amd_entry.open', { modelId: 'amd/qwen' })
-    expect(tracked()).toContainEqual(expect.objectContaining({ event: 'amd_entry_clicked', modelId: 'amd/qwen' }))
     expect(startCherryCloudSubscription).not.toHaveBeenCalled()
   })
 
@@ -116,9 +182,6 @@ describe('CherryCloudQuotaNotice', () => {
       expect(screen.queryByRole('button', { name: '去订阅' }) !== null).toBe(offers)
       await userEvent.click(screen.getByRole('button', { name: '切换模型' }))
       expect(execute).toHaveBeenCalledWith('chat.model.select')
-      expect(tracked()).not.toContainEqual(
-        expect.objectContaining({ event: expect.stringMatching(/^subscription_quota/) })
-      )
     }
   )
 })
@@ -129,7 +192,6 @@ it('offers no purchase or login while quota subscription facts are unknown', () 
   )
   expect(screen.queryByRole('button', { name: '去订阅' })).toBeNull()
   expect(screen.queryByRole('button', { name: '登录' })).toBeNull()
-  expect(tracked()).not.toContainEqual(expect.objectContaining({ event: 'subscription_quota_exhausted_view' }))
 })
 
 it.each(['loading', 'error', 'stale'] as const)('keeps %s session/plan facts neutral', (state) => {

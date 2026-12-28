@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const loggerMocks = vi.hoisted(() => ({
+  info: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  debug: vi.fn(),
+  silly: vi.fn()
+}))
+
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
+    withContext: () => loggerMocks
   }
 }))
 
@@ -16,6 +24,7 @@ const mockBot = {
     },
     setMyCommands: vi.fn().mockResolvedValue(undefined),
     sendMessage: vi.fn().mockResolvedValue(undefined),
+    sendMessageDraft: vi.fn().mockResolvedValue(true),
     sendChatAction: vi.fn().mockResolvedValue(undefined),
     sendDocument: vi.fn().mockResolvedValue(undefined)
   },
@@ -39,7 +48,7 @@ vi.mock('grammy', () => {
   }
 })
 
-import { Bot, InputFile } from 'grammy'
+import { Bot, type HttpError as GrammyHttpError, InputFile } from 'grammy'
 
 import { createTelegramAdapter } from '../telegram/TelegramAdapter'
 
@@ -52,6 +61,7 @@ describe('TelegramAdapter', () => {
     mockBot.api.setMyCommands.mockClear().mockResolvedValue(undefined)
     mockBot.api.config.use.mockClear()
     mockBot.api.sendMessage.mockClear().mockResolvedValue(undefined)
+    mockBot.api.sendMessageDraft.mockClear().mockResolvedValue(true)
     mockBot.api.sendChatAction.mockClear().mockResolvedValue(undefined)
     mockBot.api.sendDocument.mockClear().mockResolvedValue(undefined)
     mockBot.catch.mockClear()
@@ -60,6 +70,11 @@ describe('TelegramAdapter', () => {
     })
     mockBot.stop.mockReset().mockResolvedValue(undefined)
     vi.mocked(Bot).mockClear()
+    loggerMocks.info.mockClear()
+    loggerMocks.error.mockClear()
+    loggerMocks.warn.mockClear()
+    loggerMocks.debug.mockClear()
+    loggerMocks.silly.mockClear()
   })
 
   afterEach(() => {
@@ -412,6 +427,86 @@ describe('TelegramAdapter', () => {
     expect(mockBot.api.sendChatAction).toHaveBeenCalledWith('123', 'typing')
   })
 
+  it('onTextUpdate() uses a stable non-zero draft_id per stream and rotates after completion or error', async () => {
+    const adapter = createAdapter({ allowed_chat_ids: ['123', '456'] })
+    await adapter.connect()
+
+    await adapter.onTextUpdate('123', 'Hello')
+    await adapter.onTextUpdate('123', 'Hello world')
+    await adapter.onTextUpdate('456', 'Other chat')
+
+    const firstChatDraftId = mockBot.api.sendMessageDraft.mock.calls[0][1]
+    const secondUpdateDraftId = mockBot.api.sendMessageDraft.mock.calls[1][1]
+    const otherChatDraftId = mockBot.api.sendMessageDraft.mock.calls[2][1]
+
+    expect(mockBot.api.sendMessageDraft.mock.calls[0]).toEqual([123, firstChatDraftId, 'Hello'])
+    expect(mockBot.api.sendMessageDraft.mock.calls[1]).toEqual([123, firstChatDraftId, 'Hello world'])
+    expect(Number.isSafeInteger(firstChatDraftId) && firstChatDraftId > 0).toBe(true)
+    expect(secondUpdateDraftId).toBe(firstChatDraftId)
+    expect(Number.isSafeInteger(otherChatDraftId) && otherChatDraftId > 0).toBe(true)
+    expect(otherChatDraftId).not.toBe(firstChatDraftId)
+
+    expect(await adapter.onStreamComplete('123', 'Hello world')).toBe(false)
+    // Completing chat 123 must not reset chat 456's active draft
+    await adapter.onTextUpdate('456', 'Other chat continued')
+    expect(mockBot.api.sendMessageDraft.mock.calls[3]).toEqual([456, otherChatDraftId, 'Other chat continued'])
+
+    // Next stream in chat 123 gets a fresh non-zero draft_id
+    await adapter.onTextUpdate('123', 'Second reply')
+    const rotatedDraftId = mockBot.api.sendMessageDraft.mock.calls[4][1]
+    expect(Number.isSafeInteger(rotatedDraftId) && rotatedDraftId > 0).toBe(true)
+    expect(rotatedDraftId).not.toBe(firstChatDraftId)
+
+    expect(await adapter.onStreamError('123', 'stream failed')).toBe(false)
+    await adapter.onTextUpdate('123', 'Third reply')
+    const postErrorDraftId = mockBot.api.sendMessageDraft.mock.calls[5][1]
+    expect(Number.isSafeInteger(postErrorDraftId) && postErrorDraftId > 0).toBe(true)
+    expect(postErrorDraftId).not.toBe(rotatedDraftId)
+  })
+
+  it('onTextUpdate() skips non-private chat IDs and empty or whitespace-only text', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    await adapter.onTextUpdate('-1001234567890', 'Group preview')
+    await adapter.onTextUpdate('0', 'Zero chat')
+    await adapter.onTextUpdate('not-a-number', 'Invalid chat')
+    await adapter.onTextUpdate('123', '')
+    await adapter.onTextUpdate('123', '   \n\t  ')
+
+    expect(mockBot.api.sendMessageDraft).not.toHaveBeenCalled()
+  })
+
+  it('onTextUpdate() truncates drafts over 4096 characters without splitting a surrogate pair', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    // 4094 ASCII chars + 2-unit emoji (indices 4094-4095) + trailing chars -> index 4095 is low surrogate
+    const emojiText = `${'a'.repeat(4094)}😀tail`
+    await adapter.onTextUpdate('123', emojiText)
+
+    expect(mockBot.api.sendMessageDraft).toHaveBeenCalledTimes(1)
+    const sentText = mockBot.api.sendMessageDraft.mock.calls[0][2] as string
+    expect(sentText.length).toBeLessThanOrEqual(4096)
+    expect(sentText.endsWith('…')).toBe(true)
+    expect(sentText).toBe(`${'a'.repeat(4094)}…`)
+  })
+
+  it('disconnect() clears active draft IDs so subsequent streams allocate new ones', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    await adapter.onTextUpdate('123', 'Before disconnect')
+    const draftIdBefore = mockBot.api.sendMessageDraft.mock.calls[0][1]
+
+    await adapter.disconnect()
+    await adapter.connect()
+    await adapter.onTextUpdate('123', 'After reconnect')
+    const draftIdAfter = mockBot.api.sendMessageDraft.mock.calls[1][1]
+
+    expect(draftIdAfter).not.toBe(draftIdBefore)
+    expect(draftIdAfter).toBeGreaterThan(0)
+  })
+
   it('auth middleware blocks unauthorized chats', async () => {
     const adapter = createAdapter({ allowed_chat_ids: ['123'] })
     await adapter.connect()
@@ -498,5 +593,85 @@ describe('TelegramAdapter', () => {
       userName: 'TestUser',
       text: 'Hello bot'
     })
+  })
+
+  it('does not log Telegram bot stopped when initial setMyCommands fails', async () => {
+    const logs: Array<{ level: string; message: string }> = []
+    mockBot.api.setMyCommands.mockRejectedValueOnce(new Error('network unavailable'))
+    const adapter = createAdapter({ bot_token: '123456:SECRET_TOKEN' })
+    adapter.on('log', (entry: { level: string; message: string }) => logs.push(entry))
+
+    await expect(adapter.connect()).rejects.toThrow('network unavailable')
+    await adapter.disconnect()
+
+    expect(mockBot.stop).not.toHaveBeenCalled()
+    expect(loggerMocks.info.mock.calls.some(([msg]) => String(msg).includes('Telegram bot stopped'))).toBe(false)
+    expect(logs.some((entry) => entry.message.includes('Telegram bot stopped'))).toBe(false)
+  })
+
+  it('logs underlying code, errno, syscall, and cause while redacting bot tokens on setMyCommands failure', async () => {
+    const { HttpError } = await vi.importActual<{ HttpError: typeof GrammyHttpError }>('grammy')
+    const socketErr = Object.assign(
+      new Error('request to https://api.telegram.org/bot123456:SECRET_TOKEN/setMyCommands failed'),
+      { code: 'ECONNRESET', errno: -54, syscall: 'read' }
+    )
+    const httpError = new HttpError("Network request for 'setMyCommands' failed!", socketErr)
+    mockBot.api.setMyCommands.mockRejectedValueOnce(httpError)
+
+    const logs: Array<{ level: string; message: string }> = []
+    const adapter = createAdapter({ bot_token: '123456:SECRET_TOKEN' })
+    adapter.on('log', (entry: { level: string; message: string }) => logs.push(entry))
+
+    await expect(adapter.connect()).rejects.toBe(httpError)
+
+    const serializedLoggerCalls = JSON.stringify(loggerMocks.error.mock.calls)
+    const serializedUiLogs = JSON.stringify(logs)
+
+    expect(serializedLoggerCalls).toContain('ECONNRESET')
+    expect(serializedLoggerCalls).toContain('-54')
+    expect(serializedLoggerCalls).toContain('read')
+    expect(serializedLoggerCalls).toContain('/bot<redacted>')
+    expect(serializedLoggerCalls).not.toContain('SECRET_TOKEN')
+    expect(serializedUiLogs).toContain('ECONNRESET')
+    expect(serializedUiLogs).toContain('/bot<redacted>')
+    expect(serializedUiLogs).not.toContain('SECRET_TOKEN')
+  })
+
+  it('logs underlying cause and redacts bot tokens on polling and reconnect failures', async () => {
+    vi.useFakeTimers()
+    const { HttpError } = await vi.importActual<{ HttpError: typeof GrammyHttpError }>('grammy')
+    const rootErr = Object.assign(
+      new Error('connect ETIMEDOUT https://api.telegram.org/bot123456:SECRET_TOKEN/getUpdates'),
+      {
+        code: 'ETIMEDOUT',
+        errno: -60,
+        syscall: 'connect'
+      }
+    )
+    const wrappedErr = new HttpError(
+      "Network request for 'getUpdates' failed!",
+      new TypeError('fetch failed', { cause: rootErr })
+    )
+    const reconnectErr = new HttpError("Network request for 'setMyCommands' failed!", rootErr)
+
+    const logs: Array<{ level: string; message: string }> = []
+    const adapter = createAdapter({ bot_token: '123456:SECRET_TOKEN' })
+    adapter.on('log', (entry: { level: string; message: string }) => logs.push(entry))
+
+    mockBot.start.mockReset().mockRejectedValueOnce(wrappedErr)
+    mockBot.api.setMyCommands.mockResolvedValueOnce(undefined).mockRejectedValueOnce(reconnectErr)
+
+    await adapter.connect()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const serializedLoggerCalls = JSON.stringify(loggerMocks.error.mock.calls)
+    const serializedUiLogs = JSON.stringify(logs)
+
+    expect(serializedLoggerCalls).toContain('ETIMEDOUT')
+    expect(serializedLoggerCalls).toContain('-60')
+    expect(serializedLoggerCalls).toContain('/bot<redacted>')
+    expect(serializedLoggerCalls).not.toContain('SECRET_TOKEN')
+    expect(serializedUiLogs).toContain('ETIMEDOUT')
+    expect(serializedUiLogs).not.toContain('SECRET_TOKEN')
   })
 })

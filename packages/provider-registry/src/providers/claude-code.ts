@@ -1,8 +1,13 @@
 import { defineProvider } from './types'
 
 const webFetchModels = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   'claude-haiku-5-5',
   'claude-sonnet-5-5',
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-fable-5',
   'claude-opus-4',
   'claude-sonnet-4',
   'claude-haiku-4',
@@ -75,6 +80,8 @@ export default defineProvider({
     }
   },
   overrides: [
+    { apiModelId: 'claude-opus-5-6', supportsFastMode: true },
+    { apiModelId: 'claude-sonnet-5-6' },
     { apiModelId: 'claude-haiku-5-5' },
     { apiModelId: 'claude-sonnet-5-5' },
     { apiModelId: 'claude-fable-5-1' },

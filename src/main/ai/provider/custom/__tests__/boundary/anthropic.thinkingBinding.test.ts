@@ -8,13 +8,10 @@ import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
-import { makeModel } from '../../../../__tests__/fixtures'
+import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
 import { omitCompactedAnthropicThinking } from '../../../../messages/anthropicThinking'
 import { toModelMessages } from '../../../../messages/messageRules'
-import {
-  anthropicThinkingBindingFeature,
-  anthropicThinkingReplayFeature
-} from '../../../../runtime/aiSdk/params/features/anthropicThinkingBinding'
+import { anthropicThinkingBindingFeature } from '../../../../runtime/aiSdk/params/features/anthropicThinkingBinding'
 import { buildContextOptions } from '../../../../runtime/aiSdk/params/features/contextBuild'
 import { conversationStateReplayFeature } from '../../../../runtime/aiSdk/params/features/conversationStateReplay'
 import type { RequestScope } from '../../../../runtime/aiSdk/params/scope'
@@ -128,7 +125,7 @@ describe('Anthropic Messages thinking binding', () => {
         sdkConfig: { modelId: wireModel, providerId: 'aihubmix', providerSettings }
       } as RequestScope
       const context = { middlewares: [] } as unknown as AiRequestContext
-      const feature = isAnthropic ? anthropicThinkingReplayFeature : conversationStateReplayFeature
+      const feature = conversationStateReplayFeature
       if (feature.applies?.(scope)) {
         for (const plugin of feature.contributeModelAdapters?.(scope) ?? []) {
           await plugin.configureContext?.(context)
@@ -291,6 +288,7 @@ describe('Anthropic Messages thinking binding', () => {
     async (providerId, wireModel, endpointType, stripsThinking) => {
       const scope = {
         aiSdkProviderId: providerId,
+        provider: makeProvider({ id: providerId, defaultChatEndpoint: endpointType }),
         endpointType,
         sdkConfig: { modelId: wireModel },
         request: { conversation: { id: 'topic' } },

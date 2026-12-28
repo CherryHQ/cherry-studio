@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSharedCacheValue } from '@data/hooks/useCache'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
@@ -102,7 +103,7 @@ const Capsule: FC<{ capsule: SelectionAgentCapsule }> = ({ capsule }) => {
         <span
           aria-hidden="true"
           className="inline-flex size-4.5 shrink-0 items-center justify-center rounded-sm bg-muted text-[11px] leading-none">
-          {capsule.agentAvatar}
+          <AssistantAvatarImage alt="" size={18} animated={false} fallback={capsule.agentAvatar} />
         </span>
         <span className="font-medium">{capsule.agentName}</span>
         {capsule.sessionTitle && (

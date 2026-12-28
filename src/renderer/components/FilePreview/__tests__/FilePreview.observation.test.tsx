@@ -7,8 +7,6 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { FilePreview } from '../FilePreview'
 
-const originalApi = window.api
-
 const fixture = vi.hoisted(() => ({
   text: 'first',
   revision: 0,
@@ -27,6 +25,7 @@ vi.mock('@renderer/ipc', () => ({
       if (route === 'file.observe.close') return
       if (route === 'file.get_metadata' && fixture.metadataUnavailable) throw new Error('Read unavailable')
       if (route === 'file.get_metadata') return { kind: 'file', type: 'text', size: 5, modifiedAt: 1 }
+      if (route === 'file.read_text') return fixture.pending ?? fixture.text
       throw new Error(route)
     },
     on: (_event: string, listener: (event: FileObservationResource) => void) => {
@@ -46,15 +45,10 @@ beforeEach(() => {
   fixture.pending = undefined
   fixture.observationUnavailable = false
   fixture.metadataUnavailable = false
-  vi.stubGlobal('api', {
-    ...originalApi,
-    fs: { ...originalApi.fs, readText: async () => fixture.pending ?? fixture.text }
-  })
 })
 afterEach(async () => {
   cleanup()
   await vi.runOnlyPendingTimersAsync()
-  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 

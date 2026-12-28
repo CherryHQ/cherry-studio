@@ -43,12 +43,18 @@ type AccordionContentProps = React.ComponentProps<typeof AccordionPrimitive.Cont
   contentClassName?: string
 }
 
+/**
+ * @quirk radix-collapsible-defer-hidden-measure: Rely on patched @radix-ui/react-collapsible and react-presence to skip closed-panel layout reads
+ * @why Unpatched Radix Collapsible and Presence synchronously measure hidden closed panels and animation styles on mount, causing layout thrash in message lists
+ * @revisit When upstream @radix-ui/react-collapsible and @radix-ui/react-presence defer measurement until open
+ */
 function AccordionContent({ className, contentClassName, children, ...props }: AccordionContentProps) {
   return (
     <AccordionPrimitive.Content
       data-slot="accordion-content"
+      // The clip only serves the height animation; its margin keeps halos of flush children visible.
       className={cn(
-        'overflow-hidden text-sm leading-5 text-foreground/60 data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
+        'overflow-clip text-sm leading-5 text-foreground/60 [overflow-clip-margin:3px] data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
         contentClassName
       )}
       {...props}>

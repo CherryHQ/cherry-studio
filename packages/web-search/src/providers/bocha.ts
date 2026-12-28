@@ -45,7 +45,7 @@ export const bocha: WebSearchProviderModule = {
       BochaSearchResponseSchema,
       (value) => checkProviderError(context, value, 'code')
     )
-    return payload.data.webPages.value.map((item) => ({
+    return payload.data.webPages.value.slice(0, call.config.maxResults).map((item) => ({
       title: item.name,
       content: item.summary || item.snippet || '',
       url: item.url,

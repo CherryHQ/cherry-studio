@@ -8,10 +8,10 @@ Select content at its source, choose a format in the common preview, then choose
 
 ## Share selected messages
 
-1. Use an answer's share action or a message menu. **Selection starts in the original conversation**, retaining the composer draft instead of opening a separate excerpt-selection page.
+1. Tap **Chat**, open the conversation and choose Share below an answer or in the message menu. **Selection starts in the original conversation**, retaining the composer draft instead of opening a separate excerpt-selection page.
 2. Select questions and answers. Selecting a question also selects its currently displayed completed answer; deselecting the question does not deselect that answer.
 3. Select all is available, with a limit of **128 exportable messages**. Alternative answers cannot be switched during selection; exit selection first.
-4. Choose **Share** to open Image, HTML, or Markdown preview.
+4. Choose **Share** and switch between **Image**, **HTML** and **Markdown** in the format bar below the preview.
 5. Inspect the range and result, then use **Save** or **Share** in the preview.
 
 Only selected content is exported, in the current conversation path's chronological order. Unfinished, missing, or changed messages may reject preparation; return to the source and reselect. Long answers can appear collapsed during selection, while HTML/Markdown read the complete selected final text.
