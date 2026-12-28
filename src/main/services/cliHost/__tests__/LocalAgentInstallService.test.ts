@@ -18,6 +18,7 @@ import { resolveRequiredRuntime } from '@main/ai/runtime/cli/runtimeDependency'
 import { resolveCodexLaunch } from '@main/ai/runtime/codex/codexLaunch'
 import { BaseService } from '@main/core/lifecycle'
 import { detectLocalAgents } from '@main/services/localRuntime/localAgentCli'
+import type * as CommandResolver from '@main/utils/commandResolver'
 import type { LocalAgentConfiguration, LocalAgentRuntime } from '@shared/ai/localAgent'
 
 import { formatInstallErrorDetail, LocalAgentInstallService, mergeInstallProxyEnv } from '../LocalAgentInstallService'
@@ -157,8 +158,12 @@ vi.mock('@main/utils/shellEnv', () => ({
   })
 }))
 vi.mock('@main/utils/commandResolver', () => ({
-  findExecutableInEnv: async (name: string) =>
-    name === 'bun'
+  findExecutableInEnv: async (name: string, options: { env: Record<string, string> }) => {
+    if (name === 'managed-kilo') {
+      const resolver = await vi.importActual<typeof CommandResolver>('@main/utils/commandResolver')
+      return resolver.findExecutableInEnv(name, options)
+    }
+    return name === 'bun'
       ? state.bun || (state.runtimeAvailable || fs.existsSync(path.join(state.root, 'bun')) ? '/user/bin/bun' : null)
       : name === 'pnpm'
         ? state.pnpm || null
@@ -167,6 +172,7 @@ vi.mock('@main/utils/commandResolver', () => ({
             ? path.join(state.root, 'amp')
             : null
           : state.manager || null
+  }
 }))
 
 describe('local agent system installation', () => {
@@ -966,6 +972,44 @@ else process.exit(1);
     expect(state.openSessions).toHaveLength(1)
   })
 
+  it.each(['direct', 'symlink', 'PATH'])(
+    'blocks uninstall for a busy %s override of the detected installation',
+    async (kind) => {
+      state.existing = path.join(state.root, 'managed-kilo')
+      await writeFile(state.existing, 'keep', { mode: 0o755 })
+      const alias = path.join(state.root, 'alias')
+      if (kind === 'symlink') await symlink(state.existing, alias)
+      const sessionId = createLocalSession('pinned-kilo', 'kilo')
+      const agent = agentService.updateAgent('pinned-kilo', {
+        localRuntime: {
+          executableOverride: kind === 'direct' ? state.existing : kind === 'symlink' ? alias : 'managed-kilo',
+          env: { PATH: state.root }
+        }
+      })
+      if (kind === 'direct') state.liveSessions[sessionId] = agent!.localRuntime!
+      state.openSessions = [sessionId]
+      state.busy = true
+
+      expect(await new LocalAgentInstallService().uninstall('kilo', state.existing)).toEqual({
+        ok: false,
+        reason: 'busy'
+      })
+      expect(await readFile(state.existing, 'utf8')).toBe('keep')
+    }
+  )
+
+  it('defers an upgrade while a busy instance pins the installed package executable', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    const sessionId = createLocalSession('pinned-upgrade', 'kilo')
+    agentService.updateAgent('pinned-upgrade', {
+      localRuntime: { executableOverride: path.join(path.dirname(packageJson), 'cli.js') }
+    })
+    state.openSessions = [sessionId]
+    state.busy = true
+    expect(await new LocalAgentInstallService().install('kilo', '7.8.1')).toMatchObject({ ok: false, reason: 'failed' })
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.7.0')
+  })
+
   it('closes only sessions using the uninstalled preset, even if their Agent switched providers', async () => {
     const matching = createLocalSession('matching-kilo', 'kilo')
     const other = createLocalSession('other-agent', 'opencode')
@@ -1252,6 +1296,19 @@ else process.exit(1);
 
     expect(formatInstallErrorDetail('npm warn cleanup only\nplain failure')).toContain('npm warn cleanup only')
     expect(formatInstallErrorDetail('npm WARN cleanup only\nplain failure')).toContain('npm WARN cleanup only')
+  })
+
+  it('does not start a truncated install error detail on a lone low surrogate', async () => {
+    const suffix = 'y'.repeat(1999)
+    const stderr = `npm error EACCES 🍎${suffix}`
+    expect(formatInstallErrorDetail(stderr)).toBe(suffix)
+    state.exit = '1'
+    state.env = { INSTALL_STDERR: stderr }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: suffix
+    })
   })
 
   it('replaces mixed-case empty shell proxy keys when app proxy provides both casings', () => {

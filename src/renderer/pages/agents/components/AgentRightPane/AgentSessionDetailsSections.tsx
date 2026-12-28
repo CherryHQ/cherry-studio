@@ -160,6 +160,7 @@ function RunTaskList({
                     onOpenFlow?.({
                       toolCallId,
                       title: task.title,
+                      flowKind: 'subagent',
                       ...(task.subagentType ? { role: task.subagentType } : {})
                     })
                   }>

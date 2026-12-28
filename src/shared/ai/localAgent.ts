@@ -85,7 +85,8 @@ export function getLocalRuntimeCapabilities(presetId: string | undefined): Local
 export function supportsPresetSubscriptionUsage(
   config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>
 ): boolean {
-  return !isAcpLocalAgentProtocol(config.presetId) || usesPresetAcpArguments(config)
+  const preset = getLocalAgentPreset(config.presetId)
+  return !!preset?.subscriptionUsage && (preset.protocol !== 'acp' || usesPresetAcpArguments(config))
 }
 
 export const LocalAgentConfigurationSchema = z.strictObject({

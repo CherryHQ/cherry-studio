@@ -37,6 +37,7 @@ import {
   LOCAL_CLI_AGENT_PRESETS,
   type LocalAgentPreset,
   type LocalCliAgentPreset,
+  type LocalAgentConfiguration,
   type LocalAgentInstallResult,
   type LocalAgentUninstallComponent,
   type LocalAgentUninstallResult
@@ -167,6 +168,15 @@ export function mergeInstallProxyEnv(
   return merged
 }
 
+const MAX_ERROR_DETAIL_CHARS = 2000
+
+function keepErrorDetailTail(text: string): string {
+  const start = Math.max(0, text.length - MAX_ERROR_DETAIL_CHARS)
+  const first = text.charCodeAt(start)
+  // A low surrogate at the cut starts mid-pair; drop it so the tail stays well-formed UTF-16.
+  return text.slice(start + (start > 0 && first >= 0xdc00 && first <= 0xdfff ? 1 : 0))
+}
+
 export function formatInstallErrorDetail(raw: string): string {
   const redacted = redactSecretText(raw)
   const lines = redacted.split(/\r?\n/)
@@ -174,7 +184,7 @@ export function formatInstallErrorDetail(raw: string): string {
   const filtered = hasNpmError
     ? lines.filter((line) => !/^npm (?:warn|WARN) cleanup(?:\s|$)/.test(line.trimStart()))
     : lines
-  return filtered.join('\n').trim().slice(-2000)
+  return keepErrorDetailTail(filtered.join('\n').trim())
 }
 
 function classifyInstallFailureReason(detail: string): 'package_resolution' | 'incompatible_runtime' | 'failed' {
@@ -427,7 +437,7 @@ export class LocalAgentInstallService extends BaseService {
     if (!preset) return
     if (this.failedAutoUpgradeVersions.get(presetId) === targetVersion) return
     if (this.removals.size || this.operations.has(preset.executable)) return
-    if (this.isPresetBusy([presetId])) {
+    if (isAgentHostRunning(presetId)) {
       logger.debug('Skipping auto-update while local agent host or session is active', { presetId, targetVersion })
       return
     }
@@ -445,6 +455,10 @@ export class LocalAgentInstallService extends BaseService {
         })
         return
       }
+      const sessions = await this.listAgentSessionIds(
+        [presetId],
+        [{ executable: preset.executable, path: installed.detected.path }]
+      )
       if (
         (this.executableRevisions.get(preset.executable) ?? 0) !== revision ||
         this.abort.signal.aborted ||
@@ -453,7 +467,8 @@ export class LocalAgentInstallService extends BaseService {
         this.removals.size ||
         this.operations.has(preset.executable) ||
         !this.findEnabledAutoUpgradablePreset(presetId) ||
-        this.isPresetBusy([presetId])
+        isAgentHostRunning(presetId) ||
+        sessions.some((id) => this.isSessionBusyForTeardown(id))
       )
         return
       const result = await this.installTarget(preset, targetVersion, false)
@@ -666,7 +681,37 @@ export class LocalAgentInstallService extends BaseService {
     return systemOnly && installed.source === 'mise' ? { source: 'none' as const } : installed
   }
 
-  private listAgentSessionIds(presetIds: readonly string[]): string[] {
+  private async usesInstallation(
+    config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'env'>,
+    components: readonly LocalAgentUninstallComponent[]
+  ): Promise<boolean> {
+    const override = config.executableOverride
+    if (!override) return true
+    const preset = LOCAL_CLI_AGENT_PRESETS.find(({ id }) => id === config.presetId)
+    if (components.some(({ executable }) => executable === preset?.terminalCli?.executable)) return true
+
+    const executable = path.isAbsolute(override)
+      ? override
+      : await findExecutableInEnv(override, {
+          env: mergeEnvironment(await getRawShellEnv(this.abort.signal), preset?.env, config.env),
+          signal: this.abort.signal
+        })
+    if (!executable) return true
+    const canonical = async (file: string) => {
+      const resolved = await resolveInstalledExecutable(file).catch(() => path.resolve(file))
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    }
+    const resolved = await canonical(executable)
+    for (const component of components) {
+      if (resolved === (await canonical(component.path))) return true
+    }
+    return false
+  }
+
+  private async listAgentSessionIds(
+    presetIds: readonly string[],
+    components: readonly LocalAgentUninstallComponent[]
+  ): Promise<string[]> {
     const targets = new Set(presetIds)
     const runtime = application.get('AgentSessionRuntimeService')
     const trackedIds = runtime.listTrackedSessionIds()
@@ -687,38 +732,43 @@ export class LocalAgentInstallService extends BaseService {
         .filter((agent) => agent.type === 'local')
         .map((agent) => [agent.id, agent])
     )
-    return trackedIds.filter((sessionId) => {
-      const connected = runtime.getConnectedLocalRuntime(sessionId)
-      if (connected) return !connected.executableOverride && targets.has(connected.presetId ?? '')
-      const agentId = agentIdBySessionId.get(sessionId)
-      const agent = agentId ? localAgentsById.get(agentId) : undefined
-      if (!agent) return false
-      const context = resolveLocalContext(sessionId)
-      const provider = context ? agentProviderService.getProviderConfiguration(context.providerId) : agent.localRuntime
-      return !provider?.executableOverride && targets.has(provider?.presetId ?? '')
-    })
+    const affected: string[] = []
+    for (const sessionId of trackedIds) {
+      let provider: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'env'> | undefined =
+        runtime.getConnectedLocalRuntime(sessionId)
+      if (!provider) {
+        const agentId = agentIdBySessionId.get(sessionId)
+        const agent = agentId ? localAgentsById.get(agentId) : undefined
+        if (!agent) continue
+        const context = resolveLocalContext(sessionId)
+        provider = context ? agentProviderService.getProviderConfiguration(context.providerId) : agent.localRuntime
+      }
+      if (provider?.presetId && targets.has(provider.presetId) && (await this.usesInstallation(provider, components))) {
+        affected.push(sessionId)
+      }
+    }
+    return affected
   }
 
   private isSessionBusyForTeardown(sessionId: string): boolean {
     return application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'teardown' }).busy
   }
 
-  private hasBusyAgentSessions(presetIds: readonly string[]): boolean {
-    return this.listAgentSessionIds(presetIds).some((sessionId) => this.isSessionBusyForTeardown(sessionId))
-  }
-
-  private isPresetBusy(presetIds: readonly string[]): boolean {
-    return presetIds.some((presetId) => isAgentHostRunning(presetId)) || this.hasBusyAgentSessions(presetIds)
-  }
-
-  private async closeIdleAgentSessions(presetIds: readonly string[]): Promise<boolean> {
-    const sessionIds = this.listAgentSessionIds(presetIds)
+  private async closeIdleAgentSessions(
+    presetIds: readonly string[],
+    components: readonly LocalAgentUninstallComponent[]
+  ): Promise<boolean> {
+    const sessionIds = await this.listAgentSessionIds(presetIds, components)
     if (sessionIds.some((sessionId) => this.isSessionBusyForTeardown(sessionId))) return false
     return application.get('AgentSessionRuntimeService').closeIdleSessions(sessionIds)
   }
 
-  private async preparePresetForUpgrade(presetId: string): Promise<LocalAgentInstallResult | undefined> {
-    if (isAgentHostRunning(presetId) || !(await this.closeIdleAgentSessions([presetId]))) {
+  private async preparePresetForUpgrade(
+    preset: InstallTarget,
+    installedPath?: string
+  ): Promise<LocalAgentInstallResult | undefined> {
+    const components = installedPath ? [{ executable: preset.executable, path: installedPath }] : []
+    if (isAgentHostRunning(preset.id) || !(await this.closeIdleAgentSessions([preset.id], components))) {
       const result: LocalAgentInstallResult = { ok: false, reason: 'failed' }
       this.busyInstallResults.add(result)
       return result
@@ -1094,7 +1144,13 @@ export class LocalAgentInstallService extends BaseService {
           ({ executable }) => executable === agent.executable || executable === agent.terminalCli?.executable
         )
       )
-      if (!(await this.closeIdleAgentSessions(agents.map((agent) => agent.id)))) return { ok: false, reason: 'busy' }
+      if (
+        !(await this.closeIdleAgentSessions(
+          agents.map((agent) => agent.id),
+          components
+        ))
+      )
+        return { ok: false, reason: 'busy' }
       for (const agent of agents) {
         const webUiId = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === agent.id)
         if (webUiId) await application.get('LocalAgentWebUiService').stop(webUiId)
@@ -1112,7 +1168,7 @@ export class LocalAgentInstallService extends BaseService {
       }
       return { ok: true }
     } catch (error) {
-      const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+      const detail = keepErrorDetailTail(redactSecretText(error instanceof Error ? error.message : String(error)))
       logger.warn('Local agent uninstall failed', { presetId: preset.id, detail })
       return {
         ok: false,
@@ -1237,7 +1293,7 @@ export class LocalAgentInstallService extends BaseService {
         const upgradePlan = await this.resolveUpgradePlan(preset, recipe, existing.path, targetVersion, env)
         if (!upgradePlan) return { ok: false, reason: 'unsupported' }
         if (preset.protocol) {
-          const deferred = await this.preparePresetForUpgrade(preset.id)
+          const deferred = await this.preparePresetForUpgrade(preset, existing.path)
           if (deferred) return deferred
         }
         this.abort.signal.throwIfAborted()
@@ -1277,7 +1333,10 @@ export class LocalAgentInstallService extends BaseService {
           return { ok: true, reused: false, path: detected.path }
         }
       } else if (targetVersion && preset.protocol) {
-        const deferred = await this.preparePresetForUpgrade(preset.id)
+        const deferred = await this.preparePresetForUpgrade(
+          preset,
+          existing.source === 'none' ? undefined : existing.path
+        )
         if (deferred) return deferred
       }
       if (!recipe) return { ok: false, reason: 'unsupported' }

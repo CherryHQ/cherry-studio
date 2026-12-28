@@ -69,6 +69,7 @@ const mockWindowManager = {
   focus: vi.fn(() => true),
   onWindowCreated: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyed: vi.fn(() => ({ dispose: vi.fn() })),
+  onWindowRendererReset: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowCreatedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowReleasedToPool: vi.fn(() => ({ dispose: vi.fn() })),
@@ -145,7 +146,11 @@ export const defaultServiceInstances = {
     acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })),
     onLocalAgentEnabled: vi.fn()
   },
-  LocalAgentWebUiService: { isRunning: vi.fn(() => false), stop: vi.fn(async () => {}) },
+  LocalAgentWebUiService: {
+    isRunning: vi.fn(() => false),
+    stop: vi.fn(async () => {}),
+    stopForAgent: vi.fn(async () => {})
+  },
   OpenClawService: {
     isRunning: vi.fn(() => false),
     stopGateway: vi.fn(async () => ({ success: true }))

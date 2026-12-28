@@ -1,10 +1,5 @@
-import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { createServer } from 'node:net'
-import { createInterface } from 'node:readline'
-import { setTimeout as delay } from 'node:timers/promises'
 
-import { Mutex } from 'async-mutex'
 import { app, session } from 'electron'
 
 import { application } from '@application'
@@ -14,15 +9,11 @@ import { getEnvironmentValue } from '@main/utils/env'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { LOCAL_AGENT_WEB_UI_IDS, type LocalAgentWebUiId, type ManagedToolStatusState } from '@shared/types/managedTool'
 
-function processId(id: LocalAgentWebUiId) {
-  return `local-agent-web-ui:${id}`
-}
+import { availableWebPort, LocalWebProcess, pollWebPage, readWebUrl } from './process'
 
 interface WebUiProcess {
-  mutex: Mutex
-  revision: number
-  child?: ChildProcess
-  startup?: AbortController
+  agentId?: string
+  web: LocalWebProcess
   status: ManagedToolStatusState
   authentication?: { origin: string; username: string; password: string }
 }
@@ -46,7 +37,7 @@ export class LocalAgentWebUiService extends BaseService {
       if (authInfo.isProxy || authInfo.scheme.toLowerCase() !== 'basic') return
       if (contents?.getType() !== 'webview' || contents.session !== session.fromPartition('persist:webview')) return
       const credentials = [...this.processes.values()].find(
-        (entry) => entry.child && entry.authentication?.origin === new URL(details.url).origin
+        (entry) => entry.web.child && entry.authentication?.origin === new URL(details.url).origin
       )?.authentication
       if (!credentials) return
       event.preventDefault()
@@ -64,7 +55,10 @@ export class LocalAgentWebUiService extends BaseService {
   isRunning(id: LocalAgentWebUiId): boolean {
     const entry = this.processes.get(id)
     return Boolean(
-      entry?.child || entry?.startup || entry?.status.status === 'starting' || entry?.status.status === 'running'
+      entry?.web.child ||
+      entry?.web.starting ||
+      entry?.status.status === 'starting' ||
+      entry?.status.status === 'running'
     )
   }
 
@@ -74,32 +68,31 @@ export class LocalAgentWebUiService extends BaseService {
       .get('CacheService')
       .setShared(
         'feature.local_agent.web_ui.status',
-        Object.fromEntries([...this.processes].map(([id, process]) => [id, process.status]))
+        Object.fromEntries(
+          [...this.processes].map(([id, process]) => [id, { status: process.status.status, agentId: process.agentId }])
+        )
       )
     return status
   }
 
-  async start(config: LocalAgentConfiguration): Promise<ManagedToolStatusState> {
+  async start(config: LocalAgentConfiguration, agentId?: string): Promise<ManagedToolStatusState> {
     const id = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === config.presetId)
     if (!id) throw new Error('Unsupported Web UI agent')
-    let entry = this.processes.get(id)
-    if (!entry) {
-      entry = { mutex: new Mutex(), revision: 0, status: { status: 'stopped' } }
-      this.processes.set(id, entry)
+    if (this.closing) throw new Error('Web UI startup cancelled')
+    const instance: WebUiProcess = this.processes.get(id) ?? {
+      web: new LocalWebProcess(`local-agent-web-ui:${id}`, 'Web UI'),
+      status: { status: 'stopped' }
     }
-    const instance = entry
-    const revision = instance.revision
-    return instance.mutex.runExclusive(async () => {
-      if (this.closing || revision !== instance.revision) throw new Error('Web UI startup cancelled')
-      if (instance.child && instance.status.status === 'running') return instance.status
-      const abort = new AbortController()
-      instance.startup = abort
+    if (this.isRunning(id) && instance.agentId !== agentId) throw new Error('Web UI belongs to another agent')
+    instance.agentId = agentId
+    this.processes.set(id, instance)
+    return instance.web.runStart(async (signal) => {
+      if (instance.web.child && instance.status.status === 'running') return instance.status
       this.publish(instance, { status: 'starting' })
       try {
-        await this.stopChild(id, instance)
-        const launch = await resolveAcpLaunch(config, abort.signal)
-        const port = await availablePort()
-        abort.signal.throwIfAborted()
+        await instance.web.stopChild()
+        const launch = await resolveAcpLaunch(config, signal)
+        const port = await availableWebPort()
         const url = new URL(`http://127.0.0.1:${port}/`)
         if (id === 'kilo') url.pathname = '/console'
         const env = { ...launch.env }
@@ -128,68 +121,49 @@ export class LocalAgentWebUiService extends BaseService {
             url.searchParams.set('server', server.href)
           }
         }
-        const child = application.get('ProcessManager').spawn(processId(id), launch.executable, args, {
+        const authentication = instance.authentication
+        const address = await instance.web.launch(signal, {
+          command: launch.executable,
+          args,
           env,
           cwd: application.getPath('sys.home'),
-          detached: process.platform !== 'win32',
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe']
-        })
-        instance.child = child
-        const exited = () => {
-          if (instance.child !== child) return
-          instance.child = undefined
-          instance.authentication = undefined
-          abort.abort()
-          this.publish(instance, { status: 'stopped' })
-        }
-        child.once('exit', exited)
-        child.once('close', exited)
-        child.on('error', (error) => abort.abort(error))
-        if (id === 'kimi' && child.stdout) {
-          createInterface({ input: child.stdout }).on('line', (line) => {
-            const address = line.match(/http:\/\/127\.0\.0\.1:\d+\/#token=[a-zA-Z0-9._~%+-]+/)?.[0]
-            if (address) url.href = address
-          })
-        } else child.stdout?.resume()
-        child.stderr?.resume()
-        const deadline = Date.now() + 30_000
-        while (Date.now() < deadline) {
-          abort.signal.throwIfAborted()
-          const response = await fetch(url, {
-            headers: instance.authentication
-              ? { Authorization: basicAuthorization(instance.authentication) }
-              : undefined,
-            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(1000)]),
-            redirect: 'error'
-          }).catch(() => undefined)
-          if (response?.ok && response.headers.get('content-type')?.includes('text/html')) {
-            await response.body?.cancel()
-            if (id === 'kimi' && !url.hash) {
-              await delay(100, undefined, { signal: abort.signal })
-              continue
+          ready: async (child, probe) => {
+            if (id === 'kimi') {
+              url.href = await readWebUrl(
+                child,
+                probe,
+                (output) => output.match(/http:\/\/127\.0\.0\.1:\d+\/#token=[a-zA-Z0-9._~%+-]+/)?.[0]
+              )
             }
-            abort.signal.throwIfAborted()
-            return this.publish(instance, { status: 'running', url: url.toString() })
+            return pollWebPage(probe, async () => {
+              const response = await fetch(url, {
+                headers: authentication ? { Authorization: basicAuthorization(authentication) } : undefined,
+                signal: AbortSignal.any([probe, AbortSignal.timeout(1000)]),
+                redirect: 'error'
+              }).catch(() => undefined)
+              await response?.body?.cancel()
+              if (response?.ok && response.headers.get('content-type')?.includes('text/html')) return url.toString()
+              return undefined
+            })
+          },
+          onExit: () => {
+            instance.authentication = undefined
+            this.publish(instance, { status: 'stopped' })
           }
-          await response?.body?.cancel()
-          await delay(300, undefined, { signal: abort.signal })
-        }
-        throw new Error('Web UI startup timed out')
+        })
+        return this.publish(instance, { status: 'running', url: address })
       } catch (error) {
-        await this.stopChild(id, instance)
+        if (!instance.web.child) instance.authentication = undefined
         this.publish(instance, { status: 'error' })
         throw error
-      } finally {
-        instance.startup = undefined
       }
     })
   }
 
-  async openUrl(id: LocalAgentWebUiId): Promise<string> {
+  async openUrl(id: LocalAgentWebUiId, agentId?: string): Promise<string> {
     const entry = this.processes.get(id)
     const url = entry?.status.status === 'running' ? entry.status.url : undefined
-    if (!entry?.child || !url) throw new Error('Web UI is not running')
+    if (!entry?.web.child || entry.agentId !== agentId || !url) throw new Error('Web UI is not running')
     const credentials = entry.authentication
     if (id !== 'opencode' || !credentials) return url
     // OpenCode 2.x's web app ignores Basic auth and signs in only through a single-use pairing link.
@@ -198,48 +172,31 @@ export class LocalAgentWebUiService extends BaseService {
       headers: { Authorization: basicAuthorization(credentials) },
       signal: AbortSignal.timeout(5000)
     }).catch(() => undefined)
-    if (!response?.ok) {
-      await response?.body?.cancel()
-      return url
-    }
-    const { code } = ((await response.json().catch(() => undefined)) ?? {}) as { code?: unknown }
+    if (!response?.ok) await response?.body?.cancel()
+    const { code } = (response?.ok ? await response.json().catch(() => undefined) : undefined) ?? {}
+    if (!entry.web.child || entry.authentication !== credentials) throw new Error('Web UI is not running')
     return typeof code === 'string'
       ? new URL(`/auth/connect/${encodeURIComponent(code)}`, credentials.origin).href
       : url
   }
 
-  async stop(id: LocalAgentWebUiId): Promise<void> {
-    const entry = this.processes.get(id)
-    if (!entry) return
-    entry.revision++
-    entry.startup?.abort()
-    await entry.mutex.runExclusive(async () => {
-      await this.stopChild(id, entry)
-      this.publish(entry, { status: 'stopped' })
-    })
+  async stopForAgent(agentId: string): Promise<void> {
+    for (const [id, entry] of this.processes) {
+      if (entry.agentId === agentId) await this.stop(id)
+    }
   }
 
-  private async stopChild(id: LocalAgentWebUiId, entry: WebUiProcess) {
-    const child = entry.child
-    if (!child) return
-    await application.get('ProcessManager').get(processId(id))?.stop()
-    if (entry.child === child) entry.child = undefined
-    entry.authentication = undefined
+  async stop(id: LocalAgentWebUiId, agentId?: string): Promise<void> {
+    const entry = this.processes.get(id)
+    if (!entry || (agentId !== undefined && entry.agentId !== agentId)) return
+    await entry.web.runStop(async () => {
+      await entry.web.stopChild()
+      entry.authentication = undefined
+      this.publish(entry, { status: 'stopped' })
+    })
   }
 }
 
 function basicAuthorization({ username, password }: { username: string; password: string }) {
   return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
-}
-
-async function availablePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const address = server.address()
-  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-  if (!address || typeof address === 'string') throw new Error('Cannot allocate Web UI port')
-  return address.port
 }

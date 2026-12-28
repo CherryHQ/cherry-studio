@@ -1,5 +1,5 @@
 import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -34,8 +34,13 @@ describe('native observation scopes', () => {
     vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
       const { agentId } = input as { agentId: string }
       if (route === 'ai.local_agents.read_account')
-        return { status: 'signed-in', account: { email: agentId + '@example.org' } }
-      return { status: 'available', readAt: 1, windows: [{ id: 'day', label: agentId + ' quota', usedRatio: 0.4 }] }
+        return { status: 'signed-in', account: { email: 'other@example.org' } }
+      return {
+        status: 'available',
+        accountEmail: agentId + '@example.org',
+        readAt: 1,
+        windows: [{ id: 'day', label: agentId + ' quota', usedRatio: 0.4 }]
+      }
     })
     render(
       <SWRConfig value={{ provider: () => new Map() }}>
@@ -48,6 +53,46 @@ describe('native observation scopes', () => {
       expect(within(section).getByText(name + ' quota')).toBeVisible()
     }
     expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.subscription_usage', { agentId: 'Disabled' })
+  })
+
+  it('skips cold OpenClaw and limits concurrent quota reads across declared and negotiated instances', async () => {
+    const items = ['openclaw', 'codex', 'antigravity-acp', 'cursor', 'claude', 'qwen'].map((presetId) => ({
+      type: 'local',
+      id: presetId,
+      name: presetId,
+      localRuntime: { presetId, providerId: presetId, enabled: true, args: [], env: {} }
+    }))
+    mockDataApiService.get.mockImplementation(async (path) =>
+      path === '/agents' ? { items } : { agents: [], totals: { totalTokens: 0 } }
+    )
+    let active = 0
+    let peak = 0
+    const gate = Promise.withResolvers<void>()
+    const probes: string[] = []
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'ai.local_agents.negotiated_usage_sessions')
+        return [{ agentId: 'qwen', providerId: 'qwen', sessionId: 'live' }]
+      const { agentId } = input as { agentId: string }
+      probes.push(agentId)
+      peak = Math.max(peak, ++active)
+      await gate.promise
+      active--
+      return { status: 'available', readAt: 1, windows: [{ id: 'day', label: agentId + ' quota', usedRatio: 0.4 }] }
+    })
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <LocalAgentUsage range={{ from: 0, to: 10 }} />
+      </SWRConfig>
+    )
+    await waitFor(() => expect(active).toBeGreaterThan(0))
+    gate.resolve()
+    for (const { id } of items.slice(1)) expect(await screen.findByText(id + ' quota')).toBeVisible()
+    expect(probes).not.toContain('openclaw')
+    expect(peak).toBeLessThanOrEqual(2)
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.subscription_usage', {
+      agentId: 'qwen',
+      sessionId: 'live'
+    })
   })
 
   it.each(['zh-cn', 'en-us'])(

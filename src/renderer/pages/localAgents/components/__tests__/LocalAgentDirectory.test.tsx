@@ -653,7 +653,7 @@ describe('local agent settings navigation', () => {
       ).toBe(false)
       if (presetId === 'opencode')
         MockUseCacheUtils.setSharedCacheValue('feature.local_agent.web_ui.status', {
-          opencode: { status: 'running', url }
+          opencode: { status: 'running', agentId: 'test-local' }
         })
       else
         MockUseCacheUtils.setSharedCacheValue('feature.codebuddy.web_ui.status', {
@@ -667,6 +667,20 @@ describe('local agent settings navigation', () => {
       expect(vi.mocked(ipcApi.request).mock.calls.filter(([method]) => method === route)).toHaveLength(1)
     }
   )
+
+  it('does not offer another instance’s running OpenCode WebUI to the new primary', async () => {
+    navigation.search = { id: 'opencode' }
+    publishAgent(localAgent('Sibling', { presetId: 'opencode' }, 'sibling'))
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.web_ui.status', {
+      opencode: { status: 'running', agentId: 'archived' }
+    })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+      route === 'ai.local_agents.detect' ? ([{ presetId: 'opencode', path: '/test/cli' }] as never) : { models: [] }
+    )
+    render(<LocalAgentDirectory />)
+    await screen.findByRole('switch', { name: '启用此智能体' })
+    expect(screen.queryByRole('button', { name: '打开 WebUI' })).toBeNull()
+  })
 
   it.each(['opencode', 'codebuddy-code'])('reports a stop failure accurately for %s WebUI', async (presetId) => {
     navigation.search = { id: presetId }
@@ -1332,7 +1346,9 @@ describe('local agent settings navigation', () => {
       })
     )
     expect(stops).toEqual(
-      stopRoute ? [stopRoute === 'ai.local_agents.web_stop' ? [stopRoute, { presetId }] : [stopRoute]] : []
+      stopRoute
+        ? [stopRoute === 'ai.local_agents.web_stop' ? [stopRoute, { presetId, agentId: agent.id }] : [stopRoute]]
+        : []
     )
     if (fails) expect(screen.getByText('停止服务失败，请重试。')).toBeVisible()
   })

@@ -1,5 +1,6 @@
 import type { LoggerService } from '@logger'
 import { mcpPackageService } from '@main/ai/mcp/McpPackageService'
+import { mergeEnvironment } from '@main/utils/env'
 import { getShellEnv } from '@main/utils/shellEnv'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -57,14 +58,14 @@ export async function resolveStdioLaunch({
   let command = server.command ?? ''
   signal?.throwIfAborted()
   let launchArgs = args
-  const serverEnv: Record<string, string> = { ...server.env }
+  let packageEnv: Record<string, string> | undefined
 
   if (server.dxtPath) {
     const resolvedConfig = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
     if (resolvedConfig) {
       command = resolvedConfig.command
       launchArgs = resolvedConfig.args
-      Object.assign(serverEnv, resolvedConfig.env)
+      packageEnv = resolvedConfig.env
       logger.debug('Using resolved package config', { command, args: launchArgs })
     } else {
       logger.warn('Failed to resolve package config, falling back to manifest values')
@@ -75,6 +76,7 @@ export async function resolveStdioLaunch({
   // a separate unshared shell per signalled connection, while still allowing this caller to abort its wait.
   signal?.throwIfAborted()
   const loginShellEnv = await awaitWithSignal(getShellEnv(), signal)
+  const serverEnv = mergeEnvironment(server.env, packageEnv)
   const launch = await resolveLaunchCommand({
     command,
     args: launchArgs,

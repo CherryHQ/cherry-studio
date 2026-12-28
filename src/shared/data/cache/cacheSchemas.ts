@@ -398,7 +398,7 @@ export type SharedCacheSchema = {
   'feature.openclaw.gateway_owned': boolean
   'feature.openclaw.gateway_status': CacheValueTypes.OpenClawGatewayStatus
   'feature.deepseek_harness.status': ManagedToolStatusState
-  'feature.local_agent.web_ui.status': Record<string, ManagedToolStatusState>
+  'feature.local_agent.web_ui.status': Record<string, Pick<ManagedToolStatusState, 'status'> & { agentId?: string }>
   'feature.local_agent.installing': Partial<Record<LocalAgentPreset['id'], { targetVersion?: string }>>
   'feature.codebuddy.web_ui.status': CodeBuddyWebUiStatus
   'feature.hermes_dashboard.status': ManagedToolStatusState

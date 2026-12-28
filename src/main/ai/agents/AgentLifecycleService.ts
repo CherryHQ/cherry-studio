@@ -743,6 +743,12 @@ export class AgentLifecycleService extends BaseService {
             : { scheduleIds: [] }
           return { result, scheduleIds }
         })
+        if (result.deleted) {
+          await application
+            .get('LocalAgentWebUiService')
+            .stopForAgent(agentId)
+            .catch((error) => logger.warn('Failed to stop archived agent Web UI', { agentId, error }))
+        }
         agentService.notifyDeleted(agentId, result)
         this.syncSchedules(scheduleIds)
         application.get('ChannelManager').reconcileAgent(agentId, true)

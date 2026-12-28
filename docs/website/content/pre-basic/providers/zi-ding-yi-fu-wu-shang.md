@@ -123,6 +123,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **Anthropic 端点地址：** `https://api.inference.net/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“获取模型列表”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `moonshotai/kimi-k3.1-pro`、`kimi-k3.1-pro-cyber`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017-cyber`、`glm-5.3` 等模型 ID。完整实时模型列表与价格可查看 [https://inference.net/models.json](https://inference.net/models.json)。
 
+## 使用 Wafer 作为自定义 AI 服务商
+
+[Wafer](https://wafer.ai/) 提供兼容 OpenAI 与 Anthropic 的托管推理 API，用于调用开放权重模型。
+
+1. **获取 API 密钥：** 登录 [app.wafer.ai](https://app.wafer.ai/)，充值后创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Wafer`
+   * **API 密钥：** 填入您的 Wafer API Key。
+   * **端点设置 → OpenAI：** `https://pass.wafer.ai/v1`
+   * **端点设置 → Anthropic：** `https://pass.wafer.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `GLM-5.3`、`Kimi-K3.1-Pro`、`DeepSeek-V4.1-Flash` 等模型 ID。实时模型列表可查看 [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models)，模型说明见 [Wafer 文档](https://docs.wafer.ai/serverless/models)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。

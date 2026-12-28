@@ -58,8 +58,8 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
           res.end('<html>Agent Web UI</html>');
         }).listen(port, '127.0.0.1', () => {
           if (args.includes('web')) {
-            process.stdout.write('Kimi server: http://127.0.0.1:' + port + '/#token=');
-            setTimeout(() => process.stdout.write(token + '\\n'), 20);
+            process.stdout.write('Kimi server: http://127.0.0.1:' + port + '/#token=' + token.slice(0, 8));
+            setTimeout(() => process.stdout.write(token.slice(8) + ' (local)\\n'), 20);
           }
         });
       `,
@@ -114,6 +114,21 @@ function webviewCredentials(url: string) {
 
 const basic = (username?: string, password?: string) =>
   `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
+
+it('keeps the OpenCode process and pairing URL private to its owner until archive stops it', async () => {
+  const launch = { ...config, presetId: 'opencode' as const }
+  const first = await service.start(launch, 'primary')
+  await expect(service.openUrl('opencode', 'sibling')).rejects.toThrow()
+  await expect(service.start(launch, 'sibling')).rejects.toThrow()
+  await service.stopForAgent('sibling')
+  expect(await service.openUrl('opencode', 'primary')).toContain('/auth/connect/')
+  await service.stopForAgent('primary')
+  expect(service.isRunning('opencode')).toBe(false)
+  await expect(fetch(first.url!)).rejects.toThrow()
+  await expect(service.openUrl('opencode', 'sibling')).rejects.toThrow()
+  await service.start(launch, 'sibling')
+  await expect(service.openUrl('opencode', 'primary')).rejects.toThrow()
+})
 
 it('protects the opencode server with a generated password when the user configured none', async () => {
   const status = await service.start({ ...config, presetId: 'opencode' })

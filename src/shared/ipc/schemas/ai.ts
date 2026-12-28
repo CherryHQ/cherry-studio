@@ -642,11 +642,11 @@ export const aiRequestSchemas = {
     output: z.custom<ManagedToolStatusState>()
   }),
   'ai.local_agents.web_stop': defineRoute({
-    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS), agentId: z.string().min(1).optional() }),
     output: z.void()
   }),
   'ai.local_agents.web_open': defineRoute({
-    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS), agentId: z.string().min(1).optional() }),
     output: z.string()
   }),
   'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
@@ -684,6 +684,10 @@ export const aiRequestSchemas = {
     }),
     output: LocalAgentInstallResultSchema
   }),
+  'ai.local_agents.negotiated_usage_sessions': defineRoute({
+    input: z.void(),
+    output: z.array(z.object({ agentId: z.string(), sessionId: z.string(), providerId: z.string() }))
+  }),
   'ai.local_agents.subscription_usage': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),
@@ -693,6 +697,7 @@ export const aiRequestSchemas = {
     output: z.discriminatedUnion('status', [
       z.object({
         status: z.literal('available'),
+        accountEmail: z.string().optional(),
         readAt: z.number(),
         balances: z
           .array(

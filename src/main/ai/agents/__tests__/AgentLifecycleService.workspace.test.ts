@@ -15,6 +15,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
+import { agentService } from '@data/services/AgentService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -143,6 +144,18 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
         })
         .run()
     }
+  })
+
+  it('stops the archived agent’s WebUI before returning to the directory', async () => {
+    agentService.createAgentWithId('primary', {
+      name: 'OpenCode',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'opencode', enabled: true }
+    })
+    const stopForAgent = vi.mocked(application.get('LocalAgentWebUiService').stopForAgent).mockClear()
+    await lifecycle.archiveAgent('primary', { archiveSessions: true })
+    expect(stopForAgent).toHaveBeenCalledExactlyOnceWith('primary')
   })
 
   it('rejects a same-workspace request once the conversation has messages', async () => {

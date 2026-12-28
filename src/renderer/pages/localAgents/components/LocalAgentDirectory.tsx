@@ -1121,7 +1121,7 @@ export function LocalAgentDetails({
         }
         try {
           const webUiId = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === configuration.presetId)
-          if (webUiId) await ipcApi.request('ai.local_agents.web_stop', { presetId: webUiId })
+          if (webUiId) await ipcApi.request('ai.local_agents.web_stop', { presetId: webUiId, agentId: agent.id })
           else if (configuration.presetId === 'codebuddy-code') await ipcApi.request('ai.codebuddy_web.stop')
           else if (configuration.presetId === 'hermes') {
             const stopped = await ipcApi.request('hermes_dashboard.stop')

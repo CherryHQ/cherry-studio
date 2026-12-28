@@ -143,6 +143,7 @@ import {
   getKnowledgeBaseIdsFromParts,
   stripContextHandoffPart
 } from '@shared/data/types/uiParts'
+import { stripEditDraftMetadata } from '@shared/data/types/uiParts'
 import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
@@ -600,7 +601,7 @@ export class AgentSessionRuntimeService extends BaseService {
       .withWriteTx((tx) => agentSessionMessageService.readEditSnapshotTx(tx, sessionId, messageId))
     const actions = readHistoryActions(sessionId, [messageId]).get(messageId)
     if (!actions || actions.edit) throw new AgentSessionEditError(actions?.edit ?? 'checkpoint_unsupported')
-    const parts = snapshot.user.data.parts ?? []
+    const parts = stripEditDraftMetadata(snapshot.user.data.parts ?? [])
     await validateEditedInput(parts)
     return { messageId, version: snapshot.version, parts, replacementScope: snapshot.replacementScope }
   }
@@ -622,7 +623,13 @@ export class AgentSessionRuntimeService extends BaseService {
   editSession<T>(
     sessionId: string,
     target: AgentSessionEditTarget,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      nativeEdit?: boolean
+    ) => T
   ): Promise<T> {
     this.assertSessionEditable(sessionId)
     const editing = this.forks.edit(
@@ -6213,9 +6220,7 @@ export class AgentSessionRuntimeService extends BaseService {
   private localViewMetadata(config?: LocalAgentRuntime, info?: LocalAgentSessionInfo) {
     if (!config) return {}
     const subscriptionUsage =
-      !config.sourceModelViaGateway &&
-      (info?.subscriptionUsage ||
-        (getLocalAgentPreset(config.presetId)?.subscriptionUsage && supportsPresetSubscriptionUsage(config)))
+      !config.sourceModelViaGateway && (info?.subscriptionUsage || supportsPresetSubscriptionUsage(config))
     return {
       providerId: config.providerId,
       presetId: config.presetId,
@@ -6311,6 +6316,18 @@ export class AgentSessionRuntimeService extends BaseService {
     if (info) return { ...this.localViewMetadata(connection.localRuntime, info), info }
     const session = agentSessionService.getById(sessionId)
     return this.localIdleView(sessionId, session?.agentId)
+  }
+
+  listNegotiatedUsageSessions() {
+    const sessions: { agentId: string; sessionId: string; providerId: string }[] = []
+    for (const { agentId, sessionId } of this.entries.values()) {
+      const connection = this.localOptionConnection(sessionId)
+      const runtime = connection?.localRuntime
+      if (runtime && !runtime.sourceModelViaGateway && connection.localSessionInfo?.subscriptionUsage) {
+        sessions.push({ agentId, sessionId, providerId: runtime.providerId })
+      }
+    }
+    return sessions
   }
 
   getConnectedLocalRuntime(sessionId: string): LocalAgentRuntime | undefined {

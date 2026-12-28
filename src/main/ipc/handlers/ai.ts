@@ -335,10 +335,14 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
   },
   'ai.local_agents.detect': detectLocalAgents,
-  'ai.local_agents.web_start': ({ agentId, ...config }) =>
-    application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
-  'ai.local_agents.web_open': ({ presetId }) => application.get('LocalAgentWebUiService').openUrl(presetId),
+  'ai.local_agents.web_start': async ({ agentId, ...config }) => {
+    if (agentId && !agentService.agentExists(agentId)) throw new Error('Local agent is unavailable')
+    return application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId), agentId)
+  },
+  'ai.local_agents.web_stop': ({ presetId, agentId }) =>
+    application.get('LocalAgentWebUiService').stop(presetId, agentId),
+  'ai.local_agents.web_open': ({ presetId, agentId }) =>
+    application.get('LocalAgentWebUiService').openUrl(presetId, agentId),
   'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
   'ai.codebuddy_web.start': ({ agentId, ...config }) =>
     application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),
@@ -361,6 +365,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
     return listLocalAgentModels(resolveLocalAgentRequest(config, agentId))
   },
+  'ai.local_agents.negotiated_usage_sessions': async () =>
+    application.get('AgentSessionRuntimeService').listNegotiatedUsageSessions(),
   'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>

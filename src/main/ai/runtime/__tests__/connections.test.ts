@@ -2836,22 +2836,28 @@ describe('local protocol processes', () => {
     )
   })
 
-  it('rejects oversized fs/read_text_file reads instead of loading or truncating the file', async () => {
+  it('rejects oversized and lossy fs/read_text_file reads while preserving valid UTF-8', async () => {
     const big = path.join(cwd, 'big.txt')
     await writeFile(big, 'line1\nline2\n')
     await truncate(big, 5 * MB + 1)
     const hugeFile = path.join(cwd, 'huge.txt')
     await writeFile(hugeFile, '')
     await truncate(hugeFile, 50 * MB + 1)
+    await writeFile(path.join(cwd, 'gbk.txt'), Buffer.from('c4e3bac3', 'hex'))
+    await writeFile(path.join(cwd, 'utf8.txt'), '\uFEFF你好\uFFFD')
     const { connection, text } = create('acp', 'fs-read-limits')
     await connection.start(cwd)
     await connection.send(input)
 
-    const [whole, paged, huge] = JSON.parse(text())
+    const [whole, paged, huge, gbk, gbkPage, utf8] = JSON.parse(text())
     expect(whole).toMatchObject({ code: -32602 })
     expect(JSON.stringify(whole)).toContain('pass line and limit')
     expect(paged).toEqual({ content: 'line2' })
     expect(huge).toMatchObject({ code: -32602 })
+    expect(gbk).toMatchObject({ code: -32602 })
+    expect(JSON.stringify(gbk)).toContain('UTF-8')
+    expect(gbkPage).toEqual(gbk)
+    expect(utf8).toEqual({ content: '\uFEFF你好\uFFFD' })
   })
 
   it('preserves speed and model_config categories without misclassifying them as mode or reasoning', async () => {

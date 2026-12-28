@@ -1,5 +1,6 @@
 import { debounce } from 'es-toolkit/compat'
 import { Bot, ChevronDown, CircleAlert } from 'lucide-react'
+import PQueue from 'p-queue'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -13,7 +14,7 @@ import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { formatCompactNumber, formatCompactNumberWithTitle } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
-import { getLocalAgentPreset, LocalAgentConfigurationSchema, type LocalAgentRuntime } from '@shared/ai/localAgent'
+import { supportsPresetSubscriptionUsage } from '@shared/ai/localAgent'
 import type { LocalAgentUsageAgentSummary, LocalAgentUsageQuery } from '@shared/ai/localAgentUsage'
 
 import { type BoundedTimeRange, displayModelId } from './usageAnalytics'
@@ -125,7 +126,7 @@ function AgentTurnDrawer({ range, agentKey }: { range: BoundedTimeRange; agentKe
                 </div>
                 <time
                   dateTime={reportedDate.toISOString()}
-                  className="mt-0.5 block text-[11px] tabular-nums text-foreground-tertiary">
+                  className="mt-0.5 block text-[11px] text-foreground-tertiary tabular-nums">
                   {timeLabel}
                 </time>
               </div>
@@ -214,14 +215,14 @@ function AgentSummaryRow({
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="truncate text-sm leading-5 font-semibold text-foreground">{agent.agentName}</span>
               {agent.nativeTurnCount > 0 ? (
-                <Tooltip content={t('settings.usage.local.unknown')}>
+                <Tooltip asChild content={t('settings.usage.local.unknown')}>
                   <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-0.5 text-[11px] leading-4 text-muted-foreground">
                     {t('settings.usage.local.agentReported')}
                   </span>
                 </Tooltip>
               ) : null}
               {agent.gatewayTurnCount > 0 ? (
-                <Tooltip content={t('settings.usage.local.correlated')}>
+                <Tooltip asChild content={t('settings.usage.local.correlated')}>
                   <span className="inline-flex shrink-0 items-center rounded-full bg-info-subtle px-2 py-0.5 text-[11px] leading-4 text-info-subtle-foreground">
                     {t('code.api_gateway.title')}
                   </span>
@@ -270,7 +271,7 @@ function AgentSummaryRow({
             {agent.sessionCosts.map((cost) => (
               <span
                 key={cost.currency}
-                className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-foreground">
+                className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium text-foreground tabular-nums">
                 {new Intl.NumberFormat(locale, {
                   style: 'currency',
                   currency: cost.currency,
@@ -280,7 +281,7 @@ function AgentSummaryRow({
             ))}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-foreground-tertiary">
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-foreground-tertiary tabular-nums">
             <span>{t('settings.usage.local.turnCount', { count: agent.turnCount })}</span>
             <span>↑ {formatCompactNumber(agent.inputTokens)}</span>
             <span>↓ {formatCompactNumber(agent.outputTokens)}</span>
@@ -307,7 +308,7 @@ function AgentSummaryRow({
                         {cleanModelDisplay(entry.model)}
                       </span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3 tabular-nums text-muted-foreground">
+                    <div className="flex shrink-0 items-center gap-3 text-muted-foreground tabular-nums">
                       <span>{t('settings.usage.local.turnCount', { count: entry.turnCount })}</span>
                       <span className="font-medium text-foreground">{formatCompactNumber(entry.totalTokens)}</span>
                       <span className="w-10 text-right">{percentFormatter.format(modelShare)}</span>
@@ -382,32 +383,32 @@ function LocalAgentSummaryPanel({ range }: { range: BoundedTimeRange }) {
       <div className="grid min-w-0 grid-cols-2 gap-px border-b border-border bg-border @[640px]/usage:grid-cols-4">
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.local.activeAgents')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">{totals.agentCount}</div>
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">{totals.agentCount}</div>
         </div>
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.local.totalTurns')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {formatCompactNumber(totals.turnCount)}
           </div>
         </div>
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.cards.totalTokens')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {formatCompactNumber(totals.totalTokens)}
           </div>
-          <div className="mt-0.5 text-[11px] tabular-nums text-foreground-tertiary">
+          <div className="mt-0.5 text-[11px] text-foreground-tertiary tabular-nums">
             ↑ {formatCompactNumber(totals.inputTokens)} · ↓ {formatCompactNumber(totals.outputTokens)}
           </div>
         </div>
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.cards.cacheHitRate')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {totalCacheHitRate !== undefined
               ? hitRateFormatter.format(totalCacheHitRate)
               : t('settings.usage.cards.none')}
           </div>
           {totalCacheHitRate !== undefined ? (
-            <div className="mt-0.5 text-[11px] tabular-nums text-foreground-tertiary">
+            <div className="mt-0.5 text-[11px] text-foreground-tertiary tabular-nums">
               {t('settings.usage.cards.cacheObservedTokens', {
                 tokens: formatCompactNumber(totals.noCacheTokens + totals.cacheReadTokens + totals.cacheWriteTokens)
               })}
@@ -540,6 +541,7 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                     ) : null}
                     {item.scope === 'turn' ? (
                       <Tooltip
+                        asChild
                         content={t(isGateway ? 'settings.usage.local.correlated' : 'settings.usage.local.unknown')}>
                         <span
                           className={cn(
@@ -579,7 +581,7 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                 {scope === 'turn' ? (
                   <>
                     <div
-                      className="text-sm leading-5 font-semibold whitespace-nowrap tabular-nums text-foreground"
+                      className="text-sm leading-5 font-semibold whitespace-nowrap text-foreground tabular-nums"
                       title={tokenDisplay?.title}>
                       {tokenDisplay ? (
                         <>
@@ -593,14 +595,14 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                       )}
                     </div>
                     {item.summary ? (
-                      <div className="mt-0.5 text-[11px] leading-4 whitespace-nowrap tabular-nums text-foreground-tertiary">
+                      <div className="mt-0.5 text-[11px] leading-4 whitespace-nowrap text-foreground-tertiary tabular-nums">
                         ↑ {formatCompactNumber(item.summary.usage.inputTokens)} · ↓{' '}
                         {formatCompactNumber(item.summary.usage.outputTokens)}
                       </div>
                     ) : null}
                   </>
                 ) : (
-                  <div className="text-sm leading-5 font-semibold whitespace-nowrap tabular-nums text-foreground">
+                  <div className="text-sm leading-5 font-semibold whitespace-nowrap text-foreground tabular-nums">
                     {item.cost
                       ? new Intl.NumberFormat(locale, {
                           style: 'currency',
@@ -636,40 +638,16 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
   )
 }
 
-function InstanceQuota({
-  agentId,
-  name,
-  runtime,
-  updatedAt
-}: {
-  agentId: string
-  name: string
-  runtime: LocalAgentRuntime
-  updatedAt: string
-}) {
-  const preset = getLocalAgentPreset(runtime.presetId)
-  const revision = JSON.stringify([runtime.providerId, runtime.providerCatalogFingerprint, runtime.nativeModel])
-  const { data: account } = useSWR(
-    preset?.account?.canReadAccount || preset?.accountProbe
-      ? ['local-agent/account', agentId, revision, updatedAt]
-      : null,
-    () =>
-      ipcApi.request('ai.local_agents.read_account', {
-        agentId,
-        ...LocalAgentConfigurationSchema.strip().parse(runtime)
-      }),
-    { shouldRetryOnError: false }
-  )
-  const email = account?.status === 'signed-in' ? account.account?.email : undefined
-  return (
-    <AgentSubscriptionUsage agentId={agentId} cacheKey={revision} instanceName={email ? `${name} · ${email}` : name} />
-  )
-}
-
 export function LocalAgentUsage({ range }: { range: BoundedTimeRange }) {
   const { t } = useTranslation()
   const [view, setView] = useState<LocalUsageView>('summary')
   const { agents } = useAgents()
+  const [queue] = useState(() => new PQueue({ concurrency: 2 }))
+  const { data: negotiated } = useSWR(
+    'local-agent/negotiated-usage-sessions',
+    () => ipcApi.request('ai.local_agents.negotiated_usage_sessions'),
+    { shouldRetryOnError: false }
+  )
   return (
     <UsageSection>
       <UsageSectionHeader>
@@ -691,11 +669,23 @@ export function LocalAgentUsage({ range }: { range: BoundedTimeRange }) {
         />
       </UsageSectionHeader>
       <div className="space-y-2 empty:hidden">
-        {agents.map(({ id, name, localRuntime, updatedAt }) =>
-          localRuntime?.enabled && localRuntime.presetId && !localRuntime.sourceModelViaGateway ? (
-            <InstanceQuota key={id} agentId={id} name={name} runtime={localRuntime} updatedAt={updatedAt} />
-          ) : null
-        )}
+        {agents.map(({ id, name, localRuntime }) => {
+          if (!localRuntime?.enabled || localRuntime.sourceModelViaGateway) return null
+          const { providerId, providerCatalogFingerprint, nativeModel } = localRuntime
+          const declared = supportsPresetSubscriptionUsage(localRuntime)
+          const session = !declared && negotiated?.find((item) => item.agentId === id && item.providerId === providerId)
+          if (!declared && !session) return null
+          return (
+            <AgentSubscriptionUsage
+              key={id}
+              agentId={id}
+              sessionId={session ? session.sessionId : undefined}
+              cacheKey={JSON.stringify([providerId, providerCatalogFingerprint, nativeModel])}
+              instanceName={name}
+              queue={queue}
+            />
+          )
+        })}
       </div>
       <UsagePanel>
         {view === 'summary' ? (

@@ -46,10 +46,10 @@ function ManagedWebUiActions({ config, agentId, disabled, id }: Props & { id: Lo
   const { openSmartMiniApp } = useMiniAppPopup()
   const statuses = useSharedCacheValue('feature.local_agent.web_ui.status')
   const [pending, setPending] = useState(false)
-  const status = statuses?.[id]
+  const status = statuses?.[id]?.agentId === agentId ? statuses?.[id] : undefined
   const open = (url: string) =>
     openSmartMiniApp({
-      appId: `local-agent-web-${id}`,
+      appId: `local-agent-web-${agentId ?? id}`,
       logo: cliTabIcon(getLocalAgentCliToolId(id) ?? id),
       name: LOCAL_AGENT_PRESETS.find((preset) => preset.id === id)!.name,
       url
@@ -58,7 +58,7 @@ function ManagedWebUiActions({ config, agentId, disabled, id }: Props & { id: Lo
     if (pending) return
     setPending(true)
     try {
-      if (stop) await ipcApi.request('ai.local_agents.web_stop', { presetId: id })
+      if (stop) await ipcApi.request('ai.local_agents.web_stop', { presetId: id, agentId })
       else await ipcApi.request('ai.local_agents.web_start', { ...config, ...(agentId && { agentId }) })
     } catch {
       toast.error(t(stop ? 'code.web_ui.stop_failed' : 'code.launch.error'))
@@ -75,7 +75,7 @@ function ManagedWebUiActions({ config, agentId, disabled, id }: Props & { id: Lo
       onStop={() => void run(true)}
       onOpen={() => {
         ipcApi
-          .request('ai.local_agents.web_open', { presetId: id })
+          .request('ai.local_agents.web_open', { presetId: id, agentId })
           .then(open)
           .catch(() => toast.error(t('code.launch.error')))
       }}

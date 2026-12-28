@@ -489,7 +489,10 @@ vi.mock('react-i18next', () => ({
         if (key === 'common.delete_failed') return 'Delete failed'
         if (key === 'common.error') return 'Error'
         if (key === 'common.more') return 'More'
+        if (key === 'common.open_in_menu') return 'Open in'
         if (key === 'common.open_in_new_tab') return 'Open in new tab'
+        if (key === 'common.pin') return 'Pin'
+        if (key === 'common.rename') return 'Rename'
         if (key === 'tab.open_in_new_window') return 'Open in New Window'
         if (key === 'common.cancel') return 'Cancel'
         if (key === 'recycle_bin.move.confirm_action') return 'Move to Recycle Bin'
@@ -1177,14 +1180,29 @@ describe('Topics', () => {
   it('renders pinned and time groups and protects pinned rows from inline delete', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     const { setActiveTopic } = renderTopicList()
-    expect(getTopicRow('Beta pinned').querySelector('[aria-label="Unpin Conversation"]')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    expect(within(getTopicRow('Beta pinned')).getByRole('button', { name: 'More' })).toBeInTheDocument()
 
     fireEvent.click(getByRowText('Gamma topic'))
     expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-c' }))
   })
+
+  it.each(['{Enter}', '[Space]'])(
+    'opens the active conversation exactly once with %s from the listbox',
+    async (key) => {
+      const user = userEvent.setup()
+      const { setActiveTopic } = renderTopicList()
+      const listbox = screen.getByRole('listbox')
+      const target = getTopicRow('Gamma topic')
+      listbox.focus()
+      for (let step = 0; step < 5 && listbox.getAttribute('aria-activedescendant') !== target.id; step++) {
+        await user.keyboard('{ArrowDown}')
+      }
+      expect(listbox).toHaveAttribute('aria-activedescendant', target.id)
+      expect(setActiveTopic).not.toHaveBeenCalled()
+      await user.keyboard(key)
+      expect(setActiveTopic).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'topic-c' }))
+    }
+  )
 
   it('shows a new conversation placeholder for empty topic names', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
@@ -1511,14 +1529,12 @@ describe('Topics', () => {
     await vi.waitFor(() => expect(rowIndex('Gamma topic')).toBeLessThan(rowIndex('Alpha topic')))
   })
 
-  it('pins from the trailing row button without selecting the topic', async () => {
-    const { getByText, setActiveTopic } = renderTopicList()
+  it('pins from the trailing row menu without selecting the topic', async () => {
+    const { setActiveTopic } = renderTopicList()
 
-    const alphaRow = getByText('Alpha topic').closest('[data-testid="topic-list-row"]')
-    const pinButton = alphaRow?.querySelector('[aria-label="Pin Conversation"]')
-    expect(pinButton ?? null).toBeInTheDocument()
-
-    fireEvent.click(pinButton as Element)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(within(getTopicRow('Alpha topic')).getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin Conversation' }))
 
     await vi.waitFor(() =>
       expect(pinMutationMocks.createPin).toHaveBeenCalledWith({
@@ -1544,14 +1560,12 @@ describe('Topics', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).toBeInTheDocument()
   })
 
-  it('unpins from the trailing row button', async () => {
-    const { getByText } = renderTopicList()
+  it('unpins from the trailing row menu', async () => {
+    renderTopicList()
 
-    const betaRow = getByText('Beta pinned').closest('[data-testid="topic-list-row"]')
-    const unpinButton = betaRow?.querySelector('[aria-label="Unpin Conversation"]')
-    expect(unpinButton ?? null).toBeInTheDocument()
-
-    fireEvent.click(unpinButton as Element)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(within(getTopicRow('Beta pinned')).getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Unpin Conversation' }))
 
     await vi.waitFor(() => expect(pinMutationMocks.deletePin).toHaveBeenCalledWith({ params: { id: 'pin-topic-b' } }))
   })
@@ -1560,16 +1574,17 @@ describe('Topics', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     pinMutationMocks.createPin.mockResolvedValue(createTopicPin())
 
-    const { getByText, rerenderTopicList } = renderTopicList()
+    const { rerenderTopicList } = renderTopicList()
     fireEvent.click(screen.getByRole('button', { name: 'Pinned' }))
     expect(queryByRowText('Alpha topic')).toBeInTheDocument()
 
-    const alphaRow = getByText('Alpha topic').closest('[data-testid="topic-list-row"]')
-    fireEvent.click(alphaRow?.querySelector('[aria-label="Pin Conversation"]') as Element)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(within(getTopicRow('Alpha topic')).getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin Conversation' }))
     await vi.waitFor(() => expect(pinMutationMocks.createPin).toHaveBeenCalled())
 
     expect(topicDataMocks.refreshTopics).not.toHaveBeenCalled()
-    expect(queryByRowText('Alpha topic')).not.toBeInTheDocument()
+    await vi.waitFor(() => expect(queryByRowText('Alpha topic')).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Pinned' }))
     rerenderTopicList()
@@ -1658,9 +1673,12 @@ describe('Topics', () => {
     expect(menuContent).not.toHaveTextContent('Edit Assistant')
 
     const menu = within(menuContent as HTMLElement)
+    const clearMessages = menu.getByRole('button', { name: 'Clear messages' })
     const archive = menu.getByRole('button', { name: 'Archive' })
+    expect(clearMessages).toBeEnabled()
+    expect(clearMessages.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    expect(clearMessages.nextElementSibling).toBe(archive)
     expect(archive).toBeEnabled()
-    expect(archive.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     expect(menu.getByRole('button', { name: /Delete Permanently/ })).toBeEnabled()
   })
 
@@ -1958,11 +1976,12 @@ describe('Topics', () => {
     const menu = row.closest('[data-testid="context-menu"]')
     const getMenuContent = () => within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
     const menuContent = getMenuContent()
-    const openInTab = menuContent.getByRole('button', { name: 'Open in new tab' })
-    const openInWindow = menuContent.getByRole('button', { name: 'Open in New Window' })
-    expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    const openInTrigger = menuContent.getByRole('button', { name: 'Open in' })
+    const openInSubmenu = openInTrigger.parentElement!
+    const openInTab = within(openInSubmenu).getByRole('button', { name: 'Open in new tab' })
+    const openInWindow = within(openInSubmenu).getByRole('button', { name: 'Open in New Window' })
+    expect(openInSubmenu.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     expect(openInTab.nextElementSibling).toBe(openInWindow)
-    expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     const animationFrameCallbacks: FrameRequestCallback[] = []
     const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
       animationFrameCallbacks.push(callback)
@@ -2802,7 +2821,7 @@ describe('Topics', () => {
     topicRow = getTopicRow('Gamma topic')
   })
 
-  it('keeps stream status and pin actions inside the shared trailing slot', () => {
+  it('keeps stream status and the menu inside the shared trailing slot', () => {
     setTopicStreamCacheStatus('topic-c', 'pending')
     let view = renderTopicList()
 
@@ -2813,7 +2832,7 @@ describe('Topics', () => {
       slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [data-testid="topic-stream-indicator"]')
     ).toBeInTheDocument()
     expect(
-      slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"] [aria-label="Pin Conversation"]')
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"] [aria-label="More"]')
     ).toBeInTheDocument()
     // Hover and focus actions replace the base layer without changing the slot width.
     expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).toHaveClass('group-hover:opacity-0')
@@ -2845,17 +2864,6 @@ describe('Topics', () => {
 
     view.unmount()
     clearTopicStreamCache('topic-c')
-  })
-
-  it('lays out a pinned topic action rail beside its slot base content', () => {
-    const view = renderTopicList()
-    const pinnedRow = getByRowText('Beta pinned').closest('[data-testid="topic-list-row"]')
-    const slot = pinnedRow?.querySelector('[data-resource-list-trailing-slot="true"]')
-    expect(slot).toHaveClass('gap-1')
-    const actions = slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')
-    expect(actions).toHaveAttribute('data-pinned', 'true')
-    expect(actions).toHaveClass('static')
-    view.unmount()
   })
 
   it('shows and clears the draft prefix before the title as draft content changes', () => {
@@ -3217,7 +3225,7 @@ describe('Topics', () => {
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('menuitem', { name: /^Group by/ }))
-    await user.keyboard('{ArrowRight}{Enter}')
+    await user.keyboard('{ArrowRight}{ArrowDown}{Enter}')
     await vi.waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('topic.tab.display_mode' as never)).toBe('time')
     })
@@ -3263,7 +3271,7 @@ describe('Topics', () => {
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('menuitem', { name: /^Group by/ }))
-    await user.keyboard('{ArrowRight}{ArrowDown}{Enter}')
+    await user.keyboard('{ArrowRight}{Enter}')
 
     await vi.waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('topic.tab.display_mode' as never)).toBe('assistant')

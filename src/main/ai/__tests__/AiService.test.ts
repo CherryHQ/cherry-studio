@@ -2782,6 +2782,41 @@ describe('AiService', () => {
     })
 
     it.each([
+      ['upscale', [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }]],
+      ['edit', [{ text: 'a banana' }, { inlineData: { mimeType: 'image/png', data: pngBase64 } }]]
+    ] as const)('sends the Vertex %s request through the image adapter', async (mode, expectedParts) => {
+      const server = await startAimockServer({
+        wireTap: () =>
+          Response.json({
+            candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] } }]
+          })
+      })
+      onTestFinished(() => server.close())
+      const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+      mockGenerateImage.mockImplementation(core.generateImage)
+      const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3', 'google-vertex')
+      resolveTransport.mockResolvedValue({
+        sdkConfig: {
+          providerId: 'google-vertex',
+          providerOptionsKey: 'vertex',
+          providerSettings: { apiKey: 'test-key', baseURL: server.url, fetch: globalThis.fetch },
+          modelId: 'gemini-nano-banana-3'
+        }
+      })
+
+      await expect(
+        generate({ mode, inputImages: [dataUrl], paramValues: { aspectRatio: '16:9', imageResolution: '2K' } })
+      ).resolves.toEqual({ files: [fileEntry] })
+
+      expect(server.wireRequests).toHaveLength(1)
+      expect(server.wireRequests[0].method).toBe('POST')
+      expect(server.wireRequests[0].body.contents).toEqual([{ role: 'user', parts: expectedParts }])
+      expect((server.wireRequests[0].body.generationConfig as Record<string, unknown>).imageConfig).toEqual(
+        mode === 'upscale' ? { imageSize: '2K', task: 'UPSCALE' } : { aspectRatio: '16:9', imageSize: '2K' }
+      )
+    })
+
+    it.each([
       [512, 512],
       [2048, 1024],
       [2049, 1000]
