@@ -3,7 +3,7 @@ icon: comment-dots
 ---
 # Channels
 
-A channel connects an Agent to an external messaging platform. You can currently configure Telegram, Discord, Slack, and QQ; each platform requires different bot credentials and session identifiers.
+A channel connects an Agent to an external messaging platform. Connection methods and session identifiers vary by platform.
 
 {% hint style="success" %}
 It is recommended to first instruct the Agent in [Work]: "Configure a Slack channel for the current Agent to receive group messages and send task results." The Agent will ask for the necessary information based on the use case, which is faster than manually filling in all platform fields. Use [Settings] → [Channels] when you need to make precise modifications.
@@ -11,13 +11,13 @@ It is recommended to first instruct the Agent in [Work]: "Configure a Slack chan
 
 ## Manual Configuration Path
 
-[Settings] → [Channels] → Select Platform → [Add].
+Open [Settings] → [Channels]. For your first channel, choose a platform directly. If you already have channels, select [Add] and choose a platform. Use the switches in the list to enable or disable channels. Open the [More] menu to edit a channel or view its logs.
 
 {% stepper %}
 {% step %}
 ### 1. Prepare Platform Account
 
-Create a bot or application according to the platform's rules, then enter the corresponding Token or application credentials.
+For WeChat, enable the channel, bind an Agent, and then scan the QR code in the channel settings. For Feishu, follow the QR registration prompts or enter the application credentials manually. For platforms that require manual setup, create the bot or application and enter the credentials shown in its configuration form.
 {% endstep %}
 
 {% step %}
@@ -60,6 +60,8 @@ Disallowed sources cannot trigger tasks; responses return to the specified group
 
 | Platform | Main Credentials | Session Scope Focus |
 | --------- | ----------------------- | ------------------ |
+| WeChat | QR sign-in | Chat ID |
+| Feishu / Lark | QR registration or App ID and App Secret | Chat ID |
 | Telegram | Bot Token | Chat ID |
 | QQ | App ID, Client Secret | DM, group, or channel identifier format |
 | Discord | Bot Token | Channel or DM ID |

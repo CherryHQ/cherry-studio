@@ -19,7 +19,9 @@ function deferred() {
 
 class ControlledAdapter extends ChannelAdapter {
   readonly started = deferred()
+  readonly disconnectStarted = deferred()
   aborted = false
+  connectCount = 0
   disconnectCount = 0
 
   constructor(
@@ -28,12 +30,14 @@ class ControlledAdapter extends ChannelAdapter {
     private readonly gate?: Promise<void>,
     private readonly connectError?: Error,
     private readonly qrUrl?: string,
-    public disconnectError?: Error
+    public disconnectError?: Error,
+    private readonly disconnectGate?: Promise<void>
   ) {
     super(config)
   }
 
   protected async performConnect(signal: AbortSignal): Promise<void> {
+    this.connectCount++
     this.started.resolve()
     if (this.qrUrl) this.emit('qr', this.qrUrl)
     if (this.connectError) throw this.connectError
@@ -55,6 +59,8 @@ class ControlledAdapter extends ChannelAdapter {
 
   protected async performDisconnect(): Promise<void> {
     this.disconnectCount++
+    this.disconnectStarted.resolve()
+    if (this.disconnectGate) await this.disconnectGate
     if (this.disconnectError) throw this.disconnectError
   }
 
@@ -313,5 +319,229 @@ describe('ChannelRuntime', () => {
     await expect(qrUrl).resolves.toBe('https://example.com/qr')
     await runtime.flush()
     await runtime.dispose()
+  })
+
+  it('does not connect or schedule retries when disposed while loadAdapter is in flight', async () => {
+    vi.useFakeTimers()
+    const loadStarted = deferred()
+    const loadGate = deferred()
+    const adapters: ControlledAdapter[] = []
+    const hooks = createHooks(
+      () => ({ kind: 'connected', channel: makeChannel(), agentId: 'agent-1' }),
+      async (channel, agentId) => {
+        loadStarted.resolve()
+        await loadGate.promise
+        const adapter = new ControlledAdapter(
+          {
+            channelId: channel.id,
+            channelType: channel.type,
+            agentId,
+            channelConfig: channel.config
+          },
+          channel.type === 'telegram' ? channel.config.bot_token : '',
+          undefined,
+          new Error('should not connect')
+        )
+        adapters.push(adapter)
+        return adapter
+      }
+    )
+    const runtime = new ChannelRuntime('ch-1', hooks)
+
+    try {
+      runtime.requestReconcile()
+      await loadStarted.promise
+      const disposePromise = runtime.dispose()
+      loadGate.resolve()
+      await disposePromise
+      await runtime.flush().catch(() => undefined)
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(adapters).toHaveLength(1)
+      expect(adapters[0].connectCount).toBe(0)
+      expect(adapters[0].disconnectCount).toBe(1)
+      expect(runtime.adapter).toBeUndefined()
+      expect(hooks.onStatus).not.toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }))
+    } finally {
+      await runtime.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for an in-flight connect to abort and disconnects once across concurrent dispose calls', async () => {
+    const connectGate = deferred()
+    const disconnectGate = deferred()
+    const channel = makeChannel()
+    const adapter = new ControlledAdapter(
+      {
+        channelId: channel.id,
+        channelType: channel.type,
+        agentId: 'agent-1',
+        channelConfig: channel.config
+      },
+      channel.config.bot_token,
+      connectGate.promise,
+      undefined,
+      undefined,
+      undefined,
+      disconnectGate.promise
+    )
+    const hooks = createHooks(
+      () => ({ kind: 'connected', channel, agentId: 'agent-1' }),
+      async () => adapter
+    )
+    const runtime = new ChannelRuntime('ch-1', hooks)
+
+    runtime.requestReconcile()
+    await adapter.started.promise
+
+    let settled = 0
+    const firstDispose = runtime.dispose().then(() => {
+      settled++
+    })
+    const secondDispose = runtime.dispose().then(() => {
+      settled++
+    })
+
+    await adapter.disconnectStarted.promise
+    await Promise.resolve()
+    expect(settled).toBe(0)
+    expect(adapter.aborted).toBe(true)
+    expect(adapter.disconnectCount).toBe(1)
+
+    disconnectGate.resolve()
+    await Promise.all([firstDispose, secondDispose])
+    await runtime.flush().catch(() => undefined)
+
+    expect(settled).toBe(2)
+    expect(adapter.disconnectCount).toBe(1)
+    expect(runtime.adapter).toBeUndefined()
+    adapter.emit('message', { chatId: 'stale', userId: 'u', userName: 'U', text: 'ignored' })
+    expect(hooks.onMessage).not.toHaveBeenCalled()
+  })
+
+  it('does not load a replacement adapter when disposed while disconnecting the previous adapter', async () => {
+    const disconnectGate = deferred()
+    let desired: ChannelRuntimeDesired = { kind: 'connected', channel: makeChannel('old'), agentId: 'agent-1' }
+    const adapters: ControlledAdapter[] = []
+    const hooks = createHooks(
+      () => desired,
+      async (channel, agentId) => {
+        const adapter = new ControlledAdapter(
+          {
+            channelId: channel.id,
+            channelType: channel.type,
+            agentId,
+            channelConfig: channel.config
+          },
+          channel.type === 'telegram' ? channel.config.bot_token : '',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          adapters.length === 0 ? disconnectGate.promise : undefined
+        )
+        adapters.push(adapter)
+        return adapter
+      }
+    )
+    const runtime = new ChannelRuntime('ch-1', hooks)
+
+    await runtime.reconcile()
+    expect(adapters).toHaveLength(1)
+
+    desired = { kind: 'connected', channel: makeChannel('new'), agentId: 'agent-1' }
+    runtime.requestReconcile()
+    await adapters[0].disconnectStarted.promise
+
+    const disposePromise = runtime.dispose()
+    disconnectGate.resolve()
+    await disposePromise
+    await runtime.flush().catch(() => undefined)
+
+    expect(adapters).toHaveLength(1)
+    expect(adapters[0].disconnectCount).toBe(1)
+    expect(runtime.adapter).toBeUndefined()
+  })
+
+  it('suppresses stale error status and retry when disposed during failed-connect teardown', async () => {
+    vi.useFakeTimers()
+    const loaded = deferred()
+    const disconnectGate = deferred()
+    let attempt = 0
+    const adapters: ControlledAdapter[] = []
+    const hooks = createHooks(
+      () => ({ kind: 'connected', channel: makeChannel(), agentId: 'agent-1' }),
+      async (channel, agentId) => {
+        attempt++
+        const adapter = new ControlledAdapter(
+          {
+            channelId: channel.id,
+            channelType: channel.type,
+            agentId,
+            channelConfig: channel.config
+          },
+          channel.type === 'telegram' ? channel.config.bot_token : '',
+          undefined,
+          new Error('network unavailable'),
+          undefined,
+          undefined,
+          disconnectGate.promise
+        )
+        adapters.push(adapter)
+        loaded.resolve()
+        return adapter
+      }
+    )
+    const runtime = new ChannelRuntime('ch-1', hooks)
+
+    try {
+      runtime.requestReconcile()
+      await loaded.promise
+      await adapters[0].disconnectStarted.promise
+
+      const disposePromise = runtime.dispose()
+      disconnectGate.resolve()
+      await disposePromise
+      await runtime.flush().catch(() => undefined)
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(attempt).toBe(1)
+      expect(adapters[0].disconnectCount).toBe(1)
+      expect(runtime.adapter).toBeUndefined()
+      expect(hooks.onStatus).not.toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }))
+    } finally {
+      disconnectGate.resolve()
+      await runtime.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects waitForQrUrl immediately and ignores requestReconcile after dispose', async () => {
+    vi.useFakeTimers()
+    const loadAdapter = vi.fn(async () => {
+      throw new Error('should not load')
+    })
+    const hooks = createHooks(() => ({ kind: 'connected', channel: makeChannel(), agentId: 'agent-1' }), loadAdapter)
+    const runtime = new ChannelRuntime('ch-1', hooks)
+
+    try {
+      await runtime.dispose()
+
+      let error: unknown
+      void runtime.waitForQrUrl('agent-1', 5_000).catch((err) => {
+        error = err
+      })
+      await Promise.resolve()
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toBe('Channel runtime disposed')
+
+      runtime.requestReconcile()
+      await runtime.flush()
+      expect(loadAdapter).not.toHaveBeenCalled()
+      expect(hooks.onStatus).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

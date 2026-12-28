@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   readText: vi.fn()
 }))
 
-// This regression depends on Streamdown invoking the supplied anchor renderer;
+// This regression depends on the markdown renderer invoking the supplied anchor renderer;
 // opt into the real shared Markdown component instead of the renderer-wide stand-in.
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
@@ -77,7 +77,12 @@ describe('MarkdownFilePreview links', () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
-        fs: { readText: mocks.readText }
+        ipcApi: {
+          request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+            if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mocks.readText(input.path) }
+          }
+        }
       }
     })
   })

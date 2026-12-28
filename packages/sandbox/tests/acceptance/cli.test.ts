@@ -169,6 +169,7 @@ it('protects read-only grants and host files outside the grant', async () => {
   expect(outsideOutcomes).toContainEqual(attempts[1])
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 it.skipIf(process.platform === 'win32')('honors explicit read and write denials inside a writable parent', async () => {
   const readDenied = await runCli([
     'run',
@@ -194,6 +195,7 @@ it.skipIf(process.platform === 'win32')('honors explicit read and write denials 
   expect(readAllowed.stdout).toBe('permitted content\n')
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 it.skipIf(process.platform !== 'win32')(
   'refuses unsupported Windows deny overrides without executing the target',
   async () => {

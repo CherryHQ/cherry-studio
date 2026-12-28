@@ -89,12 +89,36 @@ export class KnowledgeIndexStore {
     })
 
     this.driver.transaction((tx) => {
-      // 0. Capture the material's prior content hash (undefined if it doesn't exist
-      //    yet) so step 8 can tell whether this rebuild could possibly have orphaned
-      //    anything, without an extra full-table scan.
+      // 0. Capture the material's prior content/embedding hashes before deleting its
+      //    old units so step 8 can GC only hashes this rebuild could have orphaned,
+      //    avoiding full-table anti-join scans on every re-indexed material.
       const priorRow = tx.execute(`SELECT current_content_hash FROM material WHERE material_id = ?`, [materialId])
         .rows[0]
       const priorContentHash = priorRow === undefined ? undefined : (priorRow.current_content_hash as string | null)
+      const priorEmbeddingHashes: string[] = []
+      const priorContentHashes = new Set<string>()
+      if (priorRow !== undefined) {
+        if (priorContentHash !== null && priorContentHash !== undefined) {
+          priorContentHashes.add(priorContentHash)
+        }
+        const oldEmbeddingRows = tx.execute(
+          `SELECT DISTINCT st.embedding_text_hash
+           FROM search_unit su
+           JOIN search_text st
+             ON st.target_type = 'search_unit' AND st.target_id = su.unit_id
+           WHERE su.material_id = ?`,
+          [materialId]
+        ).rows
+        for (const row of oldEmbeddingRows) {
+          priorEmbeddingHashes.push(row.embedding_text_hash as string)
+        }
+        const oldContentRows = tx.execute(`SELECT DISTINCT content_hash FROM search_unit WHERE material_id = ?`, [
+          materialId
+        ]).rows
+        for (const row of oldContentRows) {
+          priorContentHashes.add(row.content_hash as string)
+        }
+      }
 
       // 1. Content is immutable by hash — keep the existing row if present.
       tx.execute(`INSERT OR IGNORE INTO content (content_hash, text, created_at) VALUES (?, ?, ?)`, [
@@ -118,7 +142,7 @@ export class KnowledgeIndexStore {
       //    explicitly while search_unit still exists to resolve the targets; the
       //    FTS index is kept in sync by the search_text delete trigger.
       this.deleteMaterialSearchText(tx, materialId)
-      const deletedUnits = tx.execute(`DELETE FROM search_unit WHERE material_id = ?`, [materialId]).changes
+      tx.execute(`DELETE FROM search_unit WHERE material_id = ?`, [materialId])
 
       // 4 & 5. Insert new units and their body search_text (FTS synced by trigger).
       for (const unit of units) {
@@ -200,19 +224,14 @@ export class KnowledgeIndexStore {
         materialId
       ])
 
-      // 8. Sweep rows this rebuild orphaned (old units' embeddings, old content the
-      //    new revision no longer references) — but only when it actually could have
-      //    orphaned something. A first-time create (no prior row) or a rebuild that
-      //    replaced zero old units AND kept the same content hash touches nothing an
-      //    earlier revision referenced, so the GC's full-table anti-join scans would
-      //    find nothing; skipping them turns a bulk index of K materials from
-      //    O(K × table) into O(K). Checking unit deletions alone is not sound — a
-      //    material that previously had zero units but a different content hash would
-      //    slip through and leave that old content row an orphan — so both conditions
-      //    are required.
-      const contentChanged = priorContentHash !== undefined && priorContentHash !== contentHash
-      if (deletedUnits > 0 || contentChanged) {
-        this.collectIndexGarbage(tx)
+      // 8. Scoped GC: sweep only the prior embedding/content hashes that this rebuild
+      //    dropped and no other row still references. First-time creates and idempotent
+      //    rebuilds produce empty candidate sets and execute zero GC statements.
+      if (priorRow !== undefined) {
+        const newEmbeddingHashes = new Set(units.map((unit) => unit.embeddingTextHash))
+        const candidateEmbeddingHashes = priorEmbeddingHashes.filter((hash) => !newEmbeddingHashes.has(hash))
+        const candidateContentHashes = [...priorContentHashes].filter((hash) => hash !== contentHash)
+        this.collectScopedIndexGarbage(tx, candidateEmbeddingHashes, candidateContentHashes)
       }
     })
   }
@@ -298,6 +317,33 @@ export class KnowledgeIndexStore {
     )
   }
 
+  /** Point-scoped GC for single-material rebuilds: checks only the hashes dropped by this material. */
+  private collectScopedIndexGarbage(
+    tx: SqliteTransaction,
+    candidateEmbeddingHashes: string[],
+    candidateContentHashes: string[]
+  ): void {
+    for (let i = 0; i < candidateEmbeddingHashes.length; i += EMBEDDING_HASH_QUERY_BATCH) {
+      const batch = candidateEmbeddingHashes.slice(i, i + EMBEDDING_HASH_QUERY_BATCH)
+      tx.execute(
+        `DELETE FROM embedding
+         WHERE embedding_text_hash IN (SELECT value FROM json_each(?))
+           AND NOT EXISTS (SELECT 1 FROM search_text st WHERE st.embedding_text_hash = embedding.embedding_text_hash)`,
+        [JSON.stringify(batch)]
+      )
+    }
+    for (let i = 0; i < candidateContentHashes.length; i += EMBEDDING_HASH_QUERY_BATCH) {
+      const batch = candidateContentHashes.slice(i, i + EMBEDDING_HASH_QUERY_BATCH)
+      tx.execute(
+        `DELETE FROM content
+         WHERE content_hash IN (SELECT value FROM json_each(?))
+           AND NOT EXISTS (SELECT 1 FROM material m WHERE m.current_content_hash = content.content_hash)
+           AND NOT EXISTS (SELECT 1 FROM search_unit su WHERE su.content_hash = content.content_hash)`,
+        [JSON.stringify(batch)]
+      )
+    }
+  }
+
   /**
    * Of the given embedding-text hashes, return those already stored. Lets the
    * indexing job skip re-embedding unchanged chunks (decision A4): only the
@@ -328,25 +374,41 @@ export class KnowledgeIndexStore {
       [materialId]
     )
 
-    return result.rows.map((row) => {
-      // rebuildMaterial writes a unit and its body row in one transaction, so a
-      // missing body is store corruption. Fail loudly: the search lanes INNER JOIN
-      // (silently excluding the unit), and fabricating '' here would give the same
-      // damage a third symptom — an existing-but-empty chunk in the UI.
-      if (row.body == null) {
-        throw new Error(`Knowledge index store is missing the body text for unit ${row.unit_id as string}`)
+    return result.rows.map(toSearchUnit)
+  }
+
+  /** Read back units (with body text) for multiple materials in batched queries, keyed by materialId. */
+  listMaterialsUnits(materialIds: string[]): Map<string, KnowledgeSearchUnit[]> {
+    const uniqueIds = [...new Set(materialIds)]
+    const unitsByMaterial = new Map<string, KnowledgeSearchUnit[]>()
+    if (uniqueIds.length === 0) {
+      return unitsByMaterial
+    }
+
+    for (let i = 0; i < uniqueIds.length; i += EMBEDDING_HASH_QUERY_BATCH) {
+      const batch = uniqueIds.slice(i, i + EMBEDDING_HASH_QUERY_BATCH)
+      const result = this.driver.execute(
+        `SELECT su.unit_id, su.material_id, su.unit_type, su.unit_index, su.title, su.char_start, su.char_end, st.text AS body
+         FROM search_unit su
+         LEFT JOIN search_text st
+           ON st.target_type = 'search_unit' AND st.target_id = su.unit_id AND st.kind = 'body'
+         WHERE su.material_id IN (SELECT value FROM json_each(?))
+         ORDER BY su.material_id, su.unit_index`,
+        [JSON.stringify(batch)]
+      )
+
+      for (const row of result.rows) {
+        const unit = toSearchUnit(row)
+        const existing = unitsByMaterial.get(unit.materialId)
+        if (existing) {
+          existing.push(unit)
+        } else {
+          unitsByMaterial.set(unit.materialId, [unit])
+        }
       }
-      return {
-        unitId: row.unit_id as string,
-        materialId: row.material_id as string,
-        unitType: row.unit_type as KnowledgeSearchUnit['unitType'],
-        unitIndex: Number(row.unit_index),
-        title: (row.title as string | null) ?? null,
-        charStart: Number(row.char_start),
-        charEnd: Number(row.char_end),
-        text: row.body as string
-      }
-    })
+    }
+
+    return unitsByMaterial
   }
 
   /**
@@ -497,23 +559,35 @@ export class KnowledgeIndexStore {
 
   /** Brute-force cosine scan over the plain-BLOB embedding column (no ANN index). */
   private vectorSearch(queryEmbedding: number[], topK: number): KnowledgeIndexSearchMatch[] {
-    // Invariant, not a check: a base's embedding model and dimensions are immutable
-    // (changing them means migrating to a new base), so `queryEmbedding` and every
-    // stored `vector_blob` share one dimension — cosine never compares mismatched lengths.
-    // `WHERE dist IS NOT NULL` drops degenerate (zero-norm) vectors: cosine distance is
-    // undefined for them, and SQLite coerces that NULL/NaN to NULL — which would otherwise
-    // sort first under `ORDER BY dist` and score `1 - Number(null) = 1`, outranking real hits.
+    // Rank live embeddings in a CTE before joining search_text/search_unit so SQLite sorts
+    // only (embedding_text_hash, dist) and fetches body text only for the top-K hits.
+    // The indexed EXISTS excludes embeddings transiently orphaned during deleteMaterials yields.
     const result = this.driver.execute(
-      `SELECT su.unit_id, su.material_id, su.unit_index, st.text AS body,
-              ${this.vectorIndex.buildDistanceExpression('e.vector_blob')} AS dist
-       FROM embedding e
+      `WITH top_embeddings AS (
+         SELECT e.embedding_text_hash,
+                ${this.vectorIndex.buildDistanceExpression('e.vector_blob')} AS dist
+         FROM embedding e
+         WHERE dist IS NOT NULL
+           AND EXISTS (
+             SELECT 1
+             FROM search_text st
+             JOIN search_unit su ON su.unit_id = st.target_id
+             WHERE st.embedding_text_hash = e.embedding_text_hash
+               AND st.target_type = 'search_unit'
+               AND st.kind = 'body'
+           )
+         ORDER BY dist
+         LIMIT ?
+       )
+       SELECT su.unit_id, su.material_id, su.unit_index, st.text AS body,
+              te.dist AS dist
+       FROM top_embeddings te
        JOIN search_text st
-         ON st.embedding_text_hash = e.embedding_text_hash AND st.target_type = 'search_unit' AND st.kind = 'body'
+         ON st.embedding_text_hash = te.embedding_text_hash AND st.target_type = 'search_unit' AND st.kind = 'body'
        JOIN search_unit su ON su.unit_id = st.target_id
-       WHERE dist IS NOT NULL
-       ORDER BY dist
+       ORDER BY te.dist
        LIMIT ?`,
-      [this.vectorIndex.bindQueryVector(queryEmbedding), topK]
+      [this.vectorIndex.bindQueryVector(queryEmbedding), topK, topK]
     )
     return result.rows.map((row) => toMatch(row, 1 - Number(row.dist)))
   }
@@ -591,15 +665,14 @@ export class KnowledgeIndexStore {
     return result.rows.map((row) => toMatch(row, -Number(row.len)))
   }
 
-  /** Of the given embedding-text hashes, return those already stored — chunked to stay well under SQLite's bound-parameter limit. */
+  /** Of the given embedding-text hashes, return those already stored via a single cached json_each statement. */
   private selectExistingEmbeddingHashes(executor: SqliteExecutor, hashes: string[]): Set<string> {
     const existing = new Set<string>()
     for (let i = 0; i < hashes.length; i += EMBEDDING_HASH_QUERY_BATCH) {
       const batch = hashes.slice(i, i + EMBEDDING_HASH_QUERY_BATCH)
-      const placeholders = batch.map(() => '?').join(', ')
       const result = executor.execute(
-        `SELECT embedding_text_hash FROM embedding WHERE embedding_text_hash IN (${placeholders})`,
-        batch
+        `SELECT embedding_text_hash FROM embedding WHERE embedding_text_hash IN (SELECT value FROM json_each(?))`,
+        [JSON.stringify(batch)]
       )
       for (const row of result.rows) {
         existing.add(row.embedding_text_hash as string)
@@ -626,6 +699,23 @@ export class KnowledgeIndexStore {
          AND target_id IN (SELECT unit_id FROM search_unit WHERE material_id = ?)`,
       [materialId]
     )
+  }
+}
+
+/** Shape a single unit row from listMaterialUnits/listMaterialsUnits, failing loud on missing body text. */
+function toSearchUnit(row: Record<string, SqlValue>): KnowledgeSearchUnit {
+  if (row.body == null) {
+    throw new Error(`Knowledge index store is missing the body text for unit ${row.unit_id as string}`)
+  }
+  return {
+    unitId: row.unit_id as string,
+    materialId: row.material_id as string,
+    unitType: row.unit_type as KnowledgeSearchUnit['unitType'],
+    unitIndex: Number(row.unit_index),
+    title: (row.title as string | null) ?? null,
+    charStart: Number(row.char_start),
+    charEnd: Number(row.char_end),
+    text: row.body as string
   }
 }
 

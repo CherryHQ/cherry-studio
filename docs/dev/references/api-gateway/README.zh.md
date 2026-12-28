@@ -1,0 +1,77 @@
+---
+description: 统一网关领域契约 — 归属权、方言模型、编译期不变量、反模式与导航
+sources:
+  - src/main/features/apiGateway
+  - src/main/ai/runtime/agentApiGateway.ts
+  - src/main/services/PdfTranslationService.ts
+  - src/renderer/components/ApiGatewayPanel.tsx
+  - src/renderer/pages/apiGateway
+  - src/renderer/routes/app/api-gateway.tsx
+  - src/renderer/hooks/useApiGateway.ts
+  - src/renderer/pages/settings/ToolSettings/ApiGatewaySettings
+  - src/renderer/components/DeviceConnectionsPanel
+  - src/renderer/routes/settings/device-connections.tsx
+  - src/renderer/pages/phoneRemote
+  - src/renderer/routes/app/phone-remote.tsx
+---
+
+# 统一网关参考
+
+[English](README.md) | 中文
+
+**统一网关（Unified Gateway）**通过本地/局域网 HTTP 服务器与进程内原生对象传输，将 Cherry Studio 已配置的提供商、模型、知识库与 MCP 服务以 OpenAI Chat、OpenAI Responses、Anthropic Messages、Gemini、Cherry REST 和 Streamable HTTP MCP 协议对外暴露。
+
+## 归属权与防腐边界
+
+- **生命周期与监听端口（`@ref src/main/features/apiGateway/ApiGatewayService.ts#ApiGatewayService`）**：公开回环/局域网监听端口（`127.0.0.1` / `::1`，或 `0.0.0.0` / `::`）、内部临时回环监听端口（供 Claude Code 与 PDF 翻译使用）、运行态对账（`createLatestReconciler`）以及内存分域凭据的唯一权威。
+- **生成执行（`@ref src/main/features/apiGateway/proxyStream.ts#processMessage`）**：将入站线协议方言转换为 AI SDK 消息/工具/覆盖参数，发起一次非持久化的 `AiStreamManager.streamPrompt` 调用（`contextOwner: 'caller'`），并将 `UIMessageChunk` 输出转换回调用方方言。
+- **进程内对象传输（`src/main/features/apiGateway/objectStream.ts`）**：供 Pi 与 Pi Durable 以强类型受信任上下文直接复用同一套转换与执行路径，无需伪造 HTTP Bearer 头。
+- **跨数据层状态划分**：持久化配置存放在 Preference（`feature.api_gateway.*`）；实时运行态与绑定端点存放在 Shared Cache（`feature.api_gateway.running`、`feature.api_gateway.lan_running`、`feature.api_gateway.endpoint`）；已配对设备通过 `ApiGatewayPairedDeviceService`（DataApi）存放在 SQLite；命令式启停控制走 IpcApi（`api_gateway.*`）。
+- **命名边界**：React 组件与生命周期服务使用 `apiGateway`；IpcApi 路由使用 `api_gateway.*`；Preference 与 Shared Cache 键使用 `feature.api_gateway.*`。
+
+## 领域模型
+
+所有生成端点在四个封闭的线协议方言之间对称映射，并在编译期强制校验（`@ref src/main/features/apiGateway/adapters/interfaces.ts#InputFormat`、`@ref src/main/features/apiGateway/adapters/interfaces.ts#OutputFormat`）：
+
+```ts type-equiv from="src/main/features/apiGateway/adapters/interfaces.ts#OutputFormat"
+type GatewayOutputFormat = 'anthropic' | 'openai' | 'openai-responses' | 'gemini'
+```
+
+```ts type-equiv from="src/main/features/apiGateway/adapters/interfaces.ts#InputFormat"
+type GatewayInputFormat = 'anthropic' | 'openai' | 'openai-responses' | 'gemini'
+```
+
+- **请求寻址**：请求体中的模型字段格式为 `"<providerId>:<modelId>"`（按首个 `:` 拆分）。虚拟路由 `cherryai-subscription:auto` 仅面向已鉴权的内部智能体会话，通过 `src/main/services/cherryCloud/auto` 解析。
+- **两阶段流式提交**：在首个语义 chunk（或干净结束）之前，失败直接返回上游 HTTP 4xx/5xx（提取到的 2xx 归一化为 502，空闲超时/中断映射为 504）；HTTP 200 提交之后，错误以对应方言的终态 SSE 错误帧输出，且绝不透明重试。
+- **用量元数据**：`@ref src/main/features/apiGateway/adapters/interfaces.ts#GatewayUsageMetadata` 携带 AI SDK v6 嵌套 `stats`（`inputTokens`、`outputTokens`、`totalTokens`、`inputTokenDetails`、`outputTokenDetails`）。
+
+## 不变量
+
+- `INV-API-GATEWAY-01` — 生成请求在 `AiStreamManager` 上作为平等、非持久化的 `promptStreamLifecycle` 订阅者运行，不广播话题状态，也不落库消息。（执行保障：`src/main/features/apiGateway/__tests__/proxyStream.stream.test.ts`）
+- `INV-API-GATEWAY-02` — 网关请求设置 `contextOwner: 'caller'`，防止 Cherry 的上下文构建截断或循环内压缩篡改调用方拥有的历史记录。（执行保障：`src/main/features/apiGateway/__tests__/proxyStream.parse.test.ts`）
+- `INV-API-GATEWAY-03` — 网关生成使用单步 SDK `streamText` / `generateText`，绝不启用 `ToolLoopAgent`、不执行本地客户端工具，也不在流提交后透明重试。（执行保障：`src/main/features/apiGateway/__tests__/toolInputRecovery.test.ts`、`src/main/features/apiGateway/__tests__/autoRouting.test.ts`）
+- `INV-API-GATEWAY-04` — 主进程在 Shared Cache（`feature.api_gateway.running`）中拥有实时运行状态；渲染进程响应式镜像，绝不直接修改或通过临时 IPC 拉取状态。（执行保障：`src/main/features/apiGateway/__tests__/ApiGatewayService.test.ts`）
+- `INV-API-GATEWAY-05` — 入站与出站生成方言及错误信封严格由路由路径决定，且错误路径将提取到的 2xx 上游状态码归一化为 HTTP 502。（执行保障：`src/main/features/apiGateway/__tests__/errors.http.test.ts`）
+- `INV-API-GATEWAY-06` — 公开非回环模型请求以及回环 MCP/知识库端点必须使用常量时间比对校验 `feature.api_gateway.api_key`，且公开监听端口拒绝内部凭据。（执行保障：`src/main/features/apiGateway/__tests__/lanGuard.test.ts`）
+- `INV-API-GATEWAY-07` — 内部临时回环启动在并发调用方共享的 3 次总预算内，对系统拒绝的 `EACCES` 绑定至多重试两次，并在每次重试前释放失败的监听句柄。（执行保障：`src/main/features/apiGateway/__tests__/ApiGatewayService.test.ts`、`src/main/features/apiGateway/__tests__/server.test.ts`）
+- `INV-API-GATEWAY-08` — 远程已配对设备的授权（`configuration`、`agent`）限定在 Noise 加密 WebSocket 域内，绝不可回退充当普通 `/v1` 或 `/v1beta` HTTP 路由的凭据。（执行保障：`src/main/features/apiGateway/__tests__/lanLifecycle.integration.test.ts`）
+- `INV-API-GATEWAY-09` — 已鉴权的 Claude Code 续传请求将待决工具续传解析回其锁定的原始路由，并保留回放检查点且不泄露凭据。（执行保障：`src/main/features/apiGateway/__tests__/agentContinuation.test.ts`）
+
+## 已废弃与反模式
+
+- **已退役 `csaas` 别名**：已从路由、偏好与组件中移除；请使用 `apiGateway` / `api_gateway.*` / `feature.api_gateway.*`。
+- **禁止状态/配置拉取 IPC**：绝不新增查询网关运行态或配置的 IPC 处理器；请读取 Shared Cache（`useSharedCacheValue`）与 Preference（`useApiGateway`）。
+- **禁止扁平 v1 用量字段**：绝不在 `GatewayUsageMetadata` 上读取 `promptTokens` / `completionTokens` / `thoughtsTokens`；见[网关方言边界指南](../../guidelines/api-gateway-dialects.md)。
+- **禁止执行客户端工具或空参数替代**：网关内部绝不执行客户端工具，也不将格式错误的工具参数替换为 `{}`。
+
+## 文档地图
+
+| 文档 | 覆盖范围 |
+| --- | --- |
+| [协议、生命周期与错误处理](./protocol-and-lifecycle.md) | 运维控制、完整文件树、HTTP 路由表、局域网与内部监听、生成流程、流式提交、Cherry Cloud Auto、鉴权与各方言错误信封 |
+| [远程连通性设计](./remote-connectivity.md) | 基于身份的发现、地址变更恢复、VPN 端点、Noise/JSON-RPC 基线与中继归属 |
+| [远程智能体访问](./remote-agent-access.md) | 移动端 WebSocket 智能体接口、设备授权、增量投递与反向隧道中继 |
+| [网关方言边界指南](../../guidelines/api-gateway-dialects.md) | `InputFormat` / `OutputFormat` 与 v6 `GatewayUsageMetadata` 的编译期 `ts bad` 反例 |
+| [AI 参考](../ai/README.md) | `AiStreamManager`、`streamPrompt`、`UIMessageChunk`、`CallOverrides` 与监听器 |
+| [服务生命周期](../lifecycle/README.md) | `BaseService`、`Activatable`、`@ServicePhase` 与 `serviceRegistry.ts` |
+| [数据层](../data/README.md) | Preference（`feature.api_gateway.*`）、Shared Cache 与已配对设备 DataApi 记录 |

@@ -1,5 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { generateText, type ModelMessage, readUIMessageStream, streamText, wrapLanguageModel } from 'ai'
 import { createOllama } from 'ollama-ai-provider-v2'
 import { expect, it } from 'vitest'
@@ -312,4 +313,231 @@ it.each([
     })
     if (baseURL === other) expect(JSON.stringify(body)).not.toContain('encrypted_content')
   }
+})
+
+it.each([
+  ['generate', ''],
+  ['generate', 'Step 1'],
+  ['stream', ''],
+  ['stream', 'Step 1']
+] as const)('marks DeepSeek %s reasoning as requiring route only when non-empty (%j)', async (mode, reasoning) => {
+  const modelId = 'deepseek-v4.1-flash'
+  const usage = {
+    inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 1, text: 1, reasoning: undefined }
+  }
+  const baseModel: LanguageModelV3 = {
+    specificationVersion: 'v3',
+    provider: 'fixture',
+    modelId,
+    supportedUrls: {},
+    doGenerate: async () => ({
+      content: [
+        { type: 'reasoning', text: reasoning },
+        { type: 'text', text: 'Visible reply' }
+      ],
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage,
+      warnings: []
+    }),
+    doStream: async () => ({
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: 'reasoning-start', id: 'r-0' })
+          controller.enqueue({ type: 'reasoning-delta', id: 'r-0', delta: reasoning })
+          controller.enqueue({ type: 'reasoning-end', id: 'r-0' })
+          controller.enqueue({ type: 'text-start', id: 't-0' })
+          controller.enqueue({ type: 'text-delta', id: 't-0', delta: 'Visible reply' })
+          controller.enqueue({ type: 'text-end', id: 't-0' })
+          controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage })
+          controller.close()
+        }
+      })
+    })
+  }
+  const wrapped = wrapLanguageModel({
+    model: baseModel,
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'fixture', modelId, origin)
+  })
+  let cherryMeta: unknown
+  if (mode === 'stream') {
+    let persisted: CherryUIMessage | undefined
+    const stream = withReasoningTimingMetadata(
+      streamText({ model: wrapped, prompt: 'First', maxRetries: 0 }).toUIMessageStream()
+    )
+    for await (const message of readUIMessageStream<CherryUIMessage>({ stream })) persisted = message
+    cherryMeta = persisted?.parts.find((part) => part.type === 'reasoning')?.providerMetadata?.cherry
+  } else {
+    const result = await generateText({ model: wrapped, prompt: 'First', maxRetries: 0 })
+    cherryMeta = result.content.find((part) => part.type === 'reasoning')?.providerMetadata?.cherry
+  }
+  const binding = reasoning.length > 0 ? 'plain-reasoning' : 'none'
+  expect(cherryMeta).toMatchObject({
+    replayRouteId: origin,
+    replayBinding: binding
+  })
+})
+
+it('does not leak replayPlainReasoning when streaming DeepSeek reasoning delivers ciphertext on end', async () => {
+  const modelId = 'deepseek-v4.1-flash'
+  const encryptedContent = 'cipher-end-1'
+  const fetch: typeof globalThis.fetch = async () => {
+    const chunks = [
+      { delta: { reasoning_content: 'Thinking summary' }, finish_reason: null },
+      {
+        delta: { content: '', reasoning_content: '', encrypted_content: encryptedContent },
+        finish_reason: null
+      },
+      { delta: { content: 'Visible reply' }, finish_reason: null },
+      { delta: {}, finish_reason: 'stop' }
+    ].map(
+      (choice) =>
+        `data: ${JSON.stringify({ id: 'reply', created: 1, model: modelId, choices: [{ index: 0, ...choice }] })}\n\n`
+    )
+    return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+  }
+  const wrapped = wrapLanguageModel({
+    model: createOpenAICompatible({ name: 'fixture', baseURL: origin, fetch })(modelId),
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'fixture', modelId, origin)
+  })
+  let persisted: CherryUIMessage | undefined
+  const stream = withReasoningTimingMetadata(
+    streamText({ model: wrapped, prompt: 'First', maxRetries: 0 }).toUIMessageStream()
+  )
+  for await (const message of readUIMessageStream<CherryUIMessage>({ stream })) persisted = message
+  const reasoningMeta = persisted?.parts.find((part) => part.type === 'reasoning')?.providerMetadata
+  expect(reasoningMeta?.cherry).toMatchObject({
+    replayRouteId: origin,
+    replayBinding: 'opaque-state'
+  })
+  expect(reasoningMeta?.openaiCompatible).toMatchObject({
+    reasoningEncryptedContent: encryptedContent
+  })
+})
+
+it('drops unstored Responses item ids when replaying a store:false conversation', async () => {
+  const modelId = 'gpt-4o-mini'
+  const requests: Array<{ input?: Array<{ id?: string; role?: string; type?: string; encrypted_content?: string }> }> =
+    []
+  const modelAt = async (baseURL: string) =>
+    wrapLanguageModel({
+      model: createOpenAI({
+        apiKey: 'test',
+        baseURL,
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          return Response.json({
+            id: 'resp_1',
+            created_at: 0,
+            model: modelId,
+            status: 'completed',
+            output: [
+              { type: 'reasoning', id: 'rs_origin', summary: [], encrypted_content: 'opaque-state' },
+              {
+                type: 'message',
+                id: 'msg_origin',
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: 'Visible reply', annotations: [] }]
+              }
+            ],
+            usage: { input_tokens: 1, output_tokens: 1 }
+          })
+        }
+      }).responses(modelId),
+      middleware: await middleware(ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', modelId, baseURL)
+    })
+  const providerOptions = { openai: { store: false } }
+  const first = await generateText({ model: await modelAt(origin), prompt: 'First', providerOptions, maxRetries: 0 })
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'First' },
+    ...first.response.messages,
+    { role: 'user', content: 'Second' }
+  ]
+  await generateText({ model: await modelAt(origin), messages, providerOptions, maxRetries: 0 })
+  const input = requests.at(-1)?.input ?? []
+  const assistant = input.find((item) => item.role === 'assistant')
+  const reasoning = input.find((item) => item.type === 'reasoning')
+  expect(assistant).toMatchObject({ content: [{ type: 'output_text', text: 'Visible reply' }] })
+  expect(assistant?.id).toBeUndefined()
+  expect(reasoning).toMatchObject({ encrypted_content: 'opaque-state' })
+  expect(reasoning).not.toHaveProperty('id')
+})
+
+it('drops unstored Responses item ids in the active tool turn', async () => {
+  const modelId = 'gpt-4o-mini'
+  const requests: Array<{ input?: Array<{ id?: string; role?: string; type?: string; encrypted_content?: string }> }> =
+    []
+  const wrapped = wrapLanguageModel({
+    model: createOpenAI({
+      apiKey: 'test',
+      baseURL: origin,
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        return Response.json({
+          id: 'resp_2',
+          created_at: 0,
+          model: modelId,
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+    }).responses(modelId),
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', modelId, origin)
+  })
+  const cherry = {
+    replayRouteId: origin,
+    replayBinding: 'opaque-state' as const,
+    responsesStore: false
+  }
+  await wrapped.doGenerate({
+    prompt: [
+      { role: 'user', content: [{ type: 'text', text: 'First' }] },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'reasoning',
+            text: '',
+            providerOptions: {
+              openai: { itemId: 'rs_origin', reasoningEncryptedContent: 'opaque-state' },
+              cherry
+            }
+          },
+          {
+            type: 'text',
+            text: 'Visible reply',
+            providerOptions: { openai: { itemId: 'msg_origin' }, cherry }
+          },
+          {
+            type: 'tool-call',
+            toolCallId: 'call_1',
+            toolName: 'lookup',
+            input: {},
+            providerOptions: { cherry }
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_1',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'result' }
+          }
+        ]
+      }
+    ],
+    providerOptions: { openai: { store: false } }
+  })
+  const input = requests.at(-1)?.input ?? []
+  const assistant = input.find((item) => item.role === 'assistant')
+  const reasoning = input.find((item) => item.type === 'reasoning')
+  expect(assistant).toMatchObject({ content: [{ type: 'output_text', text: 'Visible reply' }] })
+  expect(assistant?.id).toBeUndefined()
+  expect(reasoning).toMatchObject({ encrypted_content: 'opaque-state' })
+  expect(reasoning).not.toHaveProperty('id')
 })

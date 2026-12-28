@@ -1,19 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const { exportToWordMock, getVaultsMock, getFilesMock } = vi.hoisted(() => ({
-  exportToWordMock: vi.fn(),
-  getVaultsMock: vi.fn(),
-  getFilesMock: vi.fn()
-}))
+import ObsidianVaultService from '@main/services/ObsidianVaultService'
+
+const { exportToWordMock } = vi.hoisted(() => ({ exportToWordMock: vi.fn() }))
 
 vi.mock('@main/services/ExportService', () => ({
   ExportService: vi.fn(function ExportServiceMock() {
     return { exportToWord: exportToWordMock }
-  })
-}))
-vi.mock('@main/services/ObsidianVaultService', () => ({
-  default: vi.fn(function ObsidianVaultServiceMock() {
-    return { getVaults: getVaultsMock, getFilesByVaultName: getFilesMock }
   })
 }))
 
@@ -21,9 +14,7 @@ import { exportHandlers } from '../export'
 
 const ctx = { senderId: 'w1' }
 
-beforeEach(() => {
-  vi.clearAllMocks()
-})
+afterEach(() => vi.restoreAllMocks())
 
 describe('exportHandlers', () => {
   it('to_word delegates the markdown + filename to ExportService', async () => {
@@ -31,11 +22,13 @@ describe('exportHandlers', () => {
     expect(exportToWordMock).toHaveBeenCalledWith('# hi', 'doc', 'w1')
   })
 
-  it('get_obsidian_files queries the requested vault', async () => {
-    getFilesMock.mockResolvedValue([{ path: '/v/a.md', type: 'markdown', name: 'a.md' }])
-    expect(await exportHandlers['export.obsidian.get_files']({ vaultName: 'v' }, ctx)).toEqual([
-      { path: '/v/a.md', type: 'markdown', name: 'a.md' }
+  it('uses the registered vault ID to scan the selected folder when names match', async () => {
+    vi.spyOn(ObsidianVaultService.prototype, 'getVaults').mockReturnValue([
+      { id: 'personal', name: 'Notes', path: '/Personal/Notes' },
+      { id: 'work', name: 'Notes', path: '/Work/Notes' }
     ])
-    expect(getFilesMock).toHaveBeenCalledWith('v')
+    const scan = vi.spyOn(ObsidianVaultService.prototype, 'getVaultStructure').mockResolvedValue([])
+    await exportHandlers['export.obsidian.get_files']({ vaultId: 'work' }, ctx)
+    expect(scan).toHaveBeenCalledWith('/Work/Notes')
   })
 })

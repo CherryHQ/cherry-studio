@@ -1,18 +1,24 @@
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, createPublicKey, verify } from 'node:crypto'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
+import { AccountsPortalError } from '@cherryinternal/accounts-portal/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as GzipRequestBody from '@main/ai/utils/gzipRequestBody'
 import type { Model } from '@shared/data/types/model'
 
 import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
 import { cherryAccountCredentialStore } from '../CherryAccountCredentialStore'
 
+/** What Cherry Cloud answers an entry with: the exchange body, a refusal, or a reply still in flight. */
+type PortalEntryReply = { exchange: unknown } | Error | Promise<unknown>
+
 const mocks = vi.hoisted(() => ({
   setEdition: vi.fn(),
   resetToSystemEdition: vi.fn(),
   takeStartupCredentials: vi.fn(),
-  resolveLoginEdition: vi.fn(),
   appEdition: 'global' as 'cn' | 'global',
   appIsPackaged: false,
   broadcast: vi.fn(),
@@ -21,12 +27,23 @@ const mocks = vi.hoisted(() => ({
   loopbackReceiver: {
     dispose: vi.fn(),
     port: 49152,
+    setCompletionOrigin: vi.fn(),
     setExpiresAt: vi.fn()
+  },
+  portal: {
+    create: vi.fn(),
+    beginSignIn: vi.fn(),
+    completeSignIn: vi.fn(),
+    getRegion: vi.fn(),
+    enterCloud: vi.fn(),
+    entries: [] as Array<PortalEntryReply>,
+    regionOrigin: null as string | null
   },
   modelBulkUpdate: vi.fn(),
   modelCreate: vi.fn(),
   modelList: vi.fn(),
   notifyDataChange: vi.fn(),
+  isOnline: vi.fn(() => true),
   netFetch: vi.fn(),
   openExternal: vi.fn(),
   savedDevice: null as { publicKey: string; privateKey: string } | null,
@@ -34,8 +51,22 @@ const mocks = vi.hoisted(() => ({
   sessionClear: vi.fn(),
   sessionReplace: vi.fn(),
   showMainWindow: vi.fn(),
+  tryGzipJsonBodyOverride: null as
+    | ((body: string | Buffer<ArrayBuffer>, options?: unknown) => Promise<Uint8Array<ArrayBuffer> | null>)
+    | null,
   windowLookup: vi.fn(() => ({ isDestroyed: (): boolean => false }))
 }))
+
+vi.mock('@main/ai/utils/gzipRequestBody', async (importOriginal) => {
+  const actual = await importOriginal<typeof GzipRequestBody>()
+  return {
+    ...actual,
+    tryGzipJsonBody: (body: string | Buffer<ArrayBuffer>, options?: Parameters<typeof actual.tryGzipJsonBody>[1]) =>
+      mocks.tryGzipJsonBodyOverride
+        ? mocks.tryGzipJsonBodyOverride(body, options)
+        : actual.tryGzipJsonBody(body, options)
+  }
+})
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 vi.mock('systeminformation', () => ({
@@ -93,17 +124,19 @@ vi.mock('@application', async () => {
     ApiGatewayService: { start: mocks.gatewayStart },
     IpcApiService: { broadcast: mocks.broadcast },
     MainWindowService: { showMainWindow: mocks.showMainWindow },
-    WindowManager: { getWindow: mocks.windowLookup },
-    DesktopRegionService: {
-      getEdition: () => mocks.appEdition,
-      setEdition: mocks.setEdition,
-      resetToSystemEdition: mocks.resetToSystemEdition,
-      takeStartupCredentials: mocks.takeStartupCredentials,
-      resolveLoginEdition: mocks.resolveLoginEdition
-    }
+    WindowManager: { getWindow: mocks.windowLookup }
   }
   return mockApplicationFactory(overrides)
 })
+
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: {
+    getEdition: () => mocks.appEdition,
+    setEdition: mocks.setEdition,
+    resetToSystemEdition: mocks.resetToSystemEdition,
+    takeStartupCredentials: mocks.takeStartupCredentials
+  }
+}))
 
 vi.mock('electron', () => ({
   app: {
@@ -112,12 +145,24 @@ vi.mock('electron', () => ({
       return mocks.appIsPackaged
     }
   },
-  net: { fetch: mocks.netFetch },
+  net: { fetch: mocks.netFetch, isOnline: mocks.isOnline },
   shell: { openExternal: mocks.openExternal }
 }))
 
 vi.mock('../CherryCloudLoopbackCallback', () => ({
   CherryCloudLoopbackCallback: { open: mocks.loopbackOpen }
+}))
+
+vi.mock('../portalSignIn', () => ({
+  createPortalSignIn: (port: number) => {
+    mocks.portal.create(port)
+    return {
+      beginSignIn: mocks.portal.beginSignIn,
+      completeSignIn: mocks.portal.completeSignIn,
+      getRegion: mocks.portal.getRegion,
+      enterCloud: mocks.portal.enterCloud
+    }
+  }
 }))
 
 import { uuid } from 'systeminformation'
@@ -131,12 +176,14 @@ import {
   CherryCloudPortalOpenError,
   CherryCloudService
 } from '../CherryCloudService'
+import { CLOUD_API_ORIGINS } from '../cloudOrigin'
 
 const resolveRegistryModels = vi.spyOn(providerRegistryService, 'resolveModels')
 
-const authorizationId = '00000000-0000-4000-8000-000000000001'
 const sessionId = '00000000-0000-4000-8000-000000000010'
 const accountId = '00000000-0000-4000-8000-000000000020'
+const accountPlansEntry = (id = accountId) =>
+  `https://cloud.cherryai.com/account/login?profile=${id}&return_to=%2Faccount%2Fplans`
 const deviceId = '00000000-0000-4000-8000-000000000030'
 const token = (character: string) => character.repeat(42) + 'A'
 const accountSnapshot = {
@@ -211,6 +258,10 @@ function cloudErrorResponse(status: number, code: string): Response {
   return response
 }
 
+const AUTO_POLICY_PATH = '/v1/auto-model/policy'
+// Unless a test queues a policy, Cloud answers as a server with Auto switched off.
+const disabledAutoPolicy = { schema_version: 1, enabled: false, refresh_interval_seconds: 300, router_mode: 'policy' }
+
 type RouteReply = Response | Promise<Response> | ((init: RequestInit) => Response | Promise<Response>)
 
 const routeReplies = new Map<string, RouteReply[]>()
@@ -231,7 +282,8 @@ function installCloudRouteFixture(): void {
   mocks.netFetch.mockReset()
   mocks.netFetch.mockImplementation((input: unknown, init: RequestInit = {}) => {
     const path = requestPath(input)
-    const reply = routeReplies.get(path)?.shift()
+    const reply =
+      routeReplies.get(path)?.shift() ?? (path === AUTO_POLICY_PATH ? jsonResponse(disabledAutoPolicy) : null)
     if (!reply) throw new Error(`Unexpected Cloud request: ${path}`)
     return typeof reply === 'function' ? reply(init) : reply
   })
@@ -241,10 +293,49 @@ function requestCalls(path: string) {
   return mocks.netFetch.mock.calls.filter(([input]) => requestPath(input) === path)
 }
 
-function authorizationRequestBody(): Record<string, unknown> {
-  const request = requestCalls('/api/v1/desktop/authorizations').at(-1)
-  if (!request) throw new Error('Expected a desktop authorization request')
-  return JSON.parse(request[1].body as string)
+const portalStartUrl = 'https://accounts-portal.cherryai.com/app/start?authorize=x&switch=y'
+const portalState = 'portal-state'
+
+/** The callback the browser returns with; the SDK checks its OIDC state and issuer. */
+function portalCallback(params = `code=${token('D')}&state=${portalState}`): URL {
+  return new URL(`http://127.0.0.1/cloud-auth/callback?${params}`)
+}
+
+/** The device the latest portal entry presented to Cherry Cloud. */
+function enteredDevice(): Record<string, unknown> {
+  const device = mocks.portal.enterCloud.mock.calls.at(-1)?.[0]
+  if (!device) throw new Error('Expected a Cherry Cloud entry')
+  return device
+}
+
+/** The Cloud API origin config-service names for the region the browser signed in to. */
+function regionOrigin(): string {
+  if (mocks.portal.regionOrigin) return mocks.portal.regionOrigin
+  const configured = import.meta.env.MAIN_VITE_CHERRY_CLOUD_API_ORIGIN?.trim()
+  return configured ? new URL(configured).origin : CLOUD_API_ORIGINS[mocks.appEdition]
+}
+
+function installPortalFixture(): void {
+  mocks.portal.entries = []
+  mocks.portal.regionOrigin = null
+  mocks.portal.create.mockReset()
+  mocks.portal.beginSignIn.mockReset().mockResolvedValue({ url: portalStartUrl, redirectUris: [] })
+  mocks.portal.completeSignIn.mockReset().mockImplementation(async (resultUrl: string) => {
+    if (new URL(resultUrl).searchParams.get('state') !== portalState) {
+      throw new AccountsPortalError('state_mismatch', 'the result belongs to another sign-in')
+    }
+    const error = new URL(resultUrl).searchParams.get('error')
+    if (error) throw new AccountsPortalError(error, error)
+    return { _tag: 'signedIn' }
+  })
+  mocks.portal.getRegion.mockReset().mockImplementation(() => ({ endpoints: { cloudApiOrigin: regionOrigin() } }))
+  mocks.portal.enterCloud.mockReset().mockImplementation(async () => {
+    const reply = mocks.portal.entries.shift()
+    if (!reply) throw new Error('Unexpected Cherry Cloud entry')
+    if (reply instanceof Error) throw reply
+    if (reply instanceof Promise) return reply
+    return portalEntry(reply.exchange)
+  })
 }
 
 function loopbackCallback(): (url: URL) => Promise<void> {
@@ -295,22 +386,30 @@ function exchangeResponse(expiresIn = 600, sessionExpiresAt = '2030-02-01T03:04:
   }
 }
 
-function authorizationResponse(expiresAt = '2030-01-02T03:14:05Z') {
-  return {
-    authorization_id: authorizationId,
-    authorization_url: `http://localhost:8084/desktop/authorize?authorization_id=${authorizationId}`,
-    expires_at: expiresAt
-  }
+/** What the SDK returns from a Cherry Cloud entry. */
+function portalEntry(exchange: unknown = exchangeResponse()) {
+  const { token_set, account } = exchange as { token_set: unknown; account: unknown }
+  return { apiOrigin: regionOrigin(), tokenSet: token_set, account }
 }
 
-function mockAuthorizationFlow(authorization = authorizationResponse(), exchange = exchangeResponse()): void {
-  mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorization, 201))
-  mockCloudRoute(`/api/v1/desktop/authorizations/${authorizationId}/exchange`, jsonResponse(exchange))
+/** Queues what Cherry Cloud answers when the next sign-in enters it, optionally in another region. */
+function mockAuthorizationFlow(exchange: unknown = exchangeResponse(), apiOrigin?: string): void {
+  if (apiOrigin) mocks.portal.regionOrigin = apiOrigin
+  mocks.portal.entries.push({ exchange })
 }
 
-function mockModelSync(account: unknown = accountSnapshot, catalog: unknown = cloudModelCatalog): void {
+function gatewayCatalogOf(catalog: unknown) {
+  return { data: (catalog as { data: { id: string }[] }).data.map(({ id }) => ({ id })) }
+}
+
+function mockModelSync(
+  account: unknown = accountSnapshot,
+  catalog: unknown = cloudModelCatalog,
+  gatewayCatalog: unknown = gatewayCatalogOf(catalog)
+): void {
   mockCloudRoute('/api/v1/account', jsonResponse(account))
   mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(catalog))
+  mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalog))
 }
 
 async function createService(): Promise<CherryCloudService> {
@@ -355,12 +454,7 @@ async function createSignedInService(): Promise<CherryCloudService> {
 
   const service = await createService()
   await startAuthorization(service)
-  const createBody = authorizationRequestBody()
-  await loopbackCallback()(
-    new URL(
-      `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-    )
-  )
+  await loopbackCallback()(portalCallback())
   await service['syncEntitledModels']()
   mocks.netFetch.mockClear()
   mocks.broadcast.mockClear()
@@ -376,12 +470,13 @@ describe('CherryCloudService', () => {
     CherryCloudService.resetInstances()
     vi.clearAllMocks()
     mocks.takeStartupCredentials.mockReset().mockImplementation(() => cherryAccountCredentialStore.get())
-    mocks.resolveLoginEdition.mockReset().mockImplementation(async () => mocks.appEdition)
     installCloudRouteFixture()
+    installPortalFixture()
     mocks.appEdition = 'global'
     mocks.appIsPackaged = false
     mocks.savedDevice = null
     mocks.savedSession = null
+    mocks.tryGzipJsonBodyOverride = null
     mocks.modelList.mockReturnValue([])
     mocks.modelCreate.mockReturnValue([])
     mocks.modelBulkUpdate.mockReturnValue([])
@@ -396,81 +491,21 @@ describe('CherryCloudService', () => {
     vi.unstubAllEnvs()
   })
 
-  it('authenticates both login requests with the cloud secret and their transmitted bodies', async () => {
-    vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', 'different-qwen-secret')
-    const createPath = '/api/v1/desktop/authorizations'
-    const exchangePath = `${createPath}/${authorizationId}/exchange`
-    const verifyRequest = (path: string, response: Response) => (init: RequestInit) => {
-      const headers = new Headers(init.headers)
-      const timestamp = headers.get('X-Timestamp')
-      expect(init.method).toBe('POST')
-      expect(headers.get('X-Client-ID')).toBe('cherry-studio')
-      expect(timestamp).toMatch(/^\d+$/)
-      expect(Math.abs(Date.now() / 1000 - Number(timestamp))).toBeLessThan(5)
-      const expected = createHmac('sha256', 'cloud-login-test-secret')
-        .update(`POST\n${path}\n\ncherry-studio\n${timestamp}\n${init.body}`)
-        .digest('hex')
-      expect(headers.get('X-Signature')).toBe(expected)
-      return response
-    }
-    mockCloudRoute(createPath, verifyRequest(createPath, jsonResponse(authorizationResponse(), 201)))
-    mockCloudRoute(exchangePath, verifyRequest(exchangePath, jsonResponse(exchangeResponse())))
-    mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
+  it.each(['sign-in', 'entry'])('stays signed out when the %s is refused', async (step) => {
+    const refusal = new AccountsPortalError('AUTHORIZATION_INVALID', 'refused', { status: 400 })
+    if (step === 'sign-in') {
+      mocks.portal.completeSignIn.mockRejectedValueOnce(
+        new AccountsPortalError('invalid_grant', 'refused', { status: 400 })
+      )
+    } else mocks.portal.entries.push(refusal)
     const service = await createService()
 
     await startAuthorization(service)
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-      )
-    )
-
-    expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-    await service['syncEntitledModels']()
-    await service._doStop()
-  })
-
-  it.each(['', undefined])('does not send an unsigned login request when the cloud secret is %s', async (secret) => {
-    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', secret)
-    vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', 'available-qwen-secret')
-    const service = await createService()
-
-    await expect(service.startLogin()).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
-
-    expect(mocks.netFetch).not.toHaveBeenCalled()
-    expect(mocks.openExternal).not.toHaveBeenCalled()
-    expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
-    expect(mocks.savedSession).toBeNull()
-    await service._doStop()
-  })
-
-  it.each(['create', 'exchange'])('stays signed out when the server rejects the %s signature', async (step) => {
-    const createPath = '/api/v1/desktop/authorizations'
-    const exchangePath = `${createPath}/${authorizationId}/exchange`
-    mockCloudRoute(
-      createPath,
-      step === 'create' ? new Response(null, { status: 401 }) : jsonResponse(authorizationResponse(), 201)
-    )
-    mockCloudRoute(exchangePath, new Response(null, { status: 401 }))
-    const service = await createService()
-
-    if (step === 'create') {
-      await expect(service.startLogin()).rejects.toThrow('Cherry Cloud login request failed (401)')
-    } else {
-      await startAuthorization(service)
-      await expect(
-        loopbackCallback()(
-          new URL(
-            `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-          )
-        )
-      ).rejects.toThrow('Cherry Cloud login request failed (401)')
-    }
+    await expect(loopbackCallback()(portalCallback())).rejects.toThrow()
 
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect(mocks.savedSession).toBeNull()
-    expect(requestCalls(createPath)).toHaveLength(1)
-    expect(requestCalls(exchangePath)).toHaveLength(step === 'exchange' ? 1 : 0)
+    expect(mocks.portal.enterCloud).toHaveBeenCalledTimes(step === 'entry' ? 1 : 0)
     await service._doStop()
   })
 
@@ -487,40 +522,24 @@ describe('CherryCloudService', () => {
       displayName: null
     })
     expect(mocks.savedSession).toBeNull()
-    expect(mocks.openExternal).toHaveBeenCalledWith(
-      `http://localhost:8084/desktop/authorize?authorization_id=${authorizationId}`
-    )
-
-    const createRequest = requestCalls('/api/v1/desktop/authorizations')[0]
-    expect(createRequest[0]).toBe('https://cloud.cherryai.com/api/v1/desktop/authorizations')
-    const createBody = JSON.parse(createRequest[1].body as string)
-    expect(createBody).toMatchObject({
-      code_challenge_method: 'S256',
-      platform: process.platform === 'win32' ? 'windows' : process.platform,
-      client_version: '2.1.0'
-    })
-    expect(createBody.state).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    expect(createBody.code_challenge).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    expect(createBody.device_public_key).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    expect(createBody.callback_port).toBe(49152)
+    expect(mocks.openExternal).toHaveBeenCalledWith(portalStartUrl)
+    expect(mocks.portal.create).toHaveBeenCalledWith(49152)
+    // A forced login would ignore the account the browser is already signed in with.
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledExactlyOnceWith()
 
     const callback = loopbackCallback()
-    await callback(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-      )
-    )
+    await callback(portalCallback())
+    expect(mocks.portal.completeSignIn).toHaveBeenCalledWith(portalCallback().toString())
+    expect(enteredDevice()).toMatchObject({
+      platform: process.platform === 'win32' ? 'windows' : process.platform,
+      clientVersion: '2.1.0'
+    })
+    expect(enteredDevice().publicKey).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(enteredDevice().machineCode).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
     expect(mocks.gatewayStart).toHaveBeenCalledOnce()
     expect(mocks.showMainWindow).toHaveBeenCalledOnce()
-
-    const exchangeRequest = requestCalls(`/api/v1/desktop/authorizations/${authorizationId}/exchange`)[0]
-    expect(exchangeRequest[0]).toBe(
-      `https://cloud.cherryai.com/api/v1/desktop/authorizations/${authorizationId}/exchange`
-    )
-    const exchangeBody = JSON.parse(exchangeRequest[1].body as string)
-    expect(exchangeBody).toMatchObject({ state: createBody.state, handoff_code: token('D') })
-    expect(exchangeBody.code_verifier).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(mocks.savedSession).toMatchObject({ apiOrigin: 'https://cloud.cherryai.com' })
     await service['syncEntitledModels']()
 
     mocks.netFetch.mockClear()
@@ -529,11 +548,13 @@ describe('CherryCloudService', () => {
     CherryCloudService.resetInstances()
     const restarted = await createService()
     expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(5))
     expect(mocks.netFetch.mock.calls.map(([url]) => url)).toEqual([
       'https://cloud.cherryai.com/api/v1/product-sessions/refresh',
       'https://cloud.cherryai.com/api/v1/account',
-      'https://cloud.cherryai.com/v1/models?limit=1000&catalog=full'
+      'https://cloud.cherryai.com/v1/models?limit=1000&catalog=full',
+      'https://cloud.cherryai.com/v1/gateway/models',
+      'https://cloud.cherryai.com/v1/auto-model/policy'
     ])
   })
 
@@ -577,7 +598,7 @@ describe('CherryCloudService', () => {
       const restarted = await createService()
 
       expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
-      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
+      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(5))
       const entitlementId = '00000000-0000-4000-8000-000000000050'
       mockModelSync()
       mockCloudRoute('/api/v1/account/plans', accountPlansWith([entitlementId]))
@@ -620,9 +641,9 @@ describe('CherryCloudService', () => {
     expect(requestCalls('/api/v1/product-sessions/refresh')[0]?.[0]).toBe(`${origin}/api/v1/product-sessions/refresh`)
   })
 
-  it('uses the resolved region for login and resets it at sign-out', async () => {
+  it('uses the region the sign-in entered and resets it at sign-out', async () => {
     mocks.appEdition = 'cn'
-    mocks.resolveLoginEdition.mockResolvedValueOnce('global')
+    mocks.portal.regionOrigin = CLOUD_API_ORIGINS.global
 
     const service = await createSignedInService()
     expect(mocks.savedSession?.apiOrigin).toBe('https://cloud.cherryai.com')
@@ -708,6 +729,7 @@ describe('CherryCloudService', () => {
       expect(result).toMatchObject({
         entitledModelIds: ['cherryai-subscription::guest-model'],
         freeModelIds: ['cherryai-subscription::guest-model'],
+        defaultModelId: null,
         availableModelIds: {
           agent: ['cherryai-subscription::guest-model'],
           general: ['cherryai-subscription::guest-model']
@@ -731,6 +753,27 @@ describe('CherryCloudService', () => {
       expect(headers.get('X-Signature')).toBe(
         createHmac('sha256', 'cloud-login-test-secret')
           .update(`GET\n/v1/models\nlimit=1000&catalog=full\ncherry-studio\n${timestamp}\n`)
+          .digest('hex')
+      )
+    })
+
+    it('signs the gateway catalog with the client HMAC over its exact path and an empty query', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(guestCatalog))
+      mockCloudRoute('/v1/gateway/models', jsonResponse({ data: [{ id: 'guest-model', gateway_enabled: true }] }))
+
+      const result = await service['syncEntitledModels']()
+
+      expect(result.gatewayAvailableModelIds).toEqual(['cherryai-subscription::guest-model'])
+      const [, init] = requestCalls('/v1/gateway/models')[0]
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(init.body).toBeUndefined()
+      expect(headers.has('Authorization')).toBe(false)
+      expect(headers.has('Idempotency-Key')).toBe(false)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`GET\n/v1/gateway/models\n\ncherry-studio\n${timestamp}\n`)
           .digest('hex')
       )
     })
@@ -787,6 +830,749 @@ describe('CherryCloudService', () => {
     })
   })
 
+  describe('Auto model policy', () => {
+    const planId = '11111111-1111-4111-8111-111111111111'
+    const candidate = (modelId: string, extra: Record<string, unknown> = {}) => ({
+      model_id: modelId,
+      display_name: modelId,
+      endpoint_type: 'openai-chat-completions',
+      health: 'healthy',
+      is_free: false,
+      capabilities: ['function-call'],
+      context_window: 64_000,
+      max_output_tokens: 4_096,
+      ...extra
+    })
+    const enabledPolicy = (extra: Record<string, unknown> = {}) => ({
+      schema_version: 1,
+      enabled: true,
+      scope: 'plan',
+      plan_id: planId,
+      revision: 4,
+      policy_hash: '36e4fbf5f848abe2',
+      generated_at: '2026-12-15T12:00:00Z',
+      refresh_interval_seconds: 300,
+      router_mode: 'policy',
+      auto_model: {
+        id: 'auto',
+        display_name: 'auto',
+        description: '按当前任务自动选择模型',
+        is_default: true,
+        is_free: false,
+        context_window: 128_000,
+        max_output_tokens: 8_192,
+        capabilities: ['function-call', 'reasoning'],
+        available_features: ['chat']
+      },
+      default_profile: 'chat',
+      session_stickiness: { mode: 'upgrade_only', reset_on_policy_revision_change: false },
+      fallback: {
+        max_attempts: 3,
+        retry_on_errors: ['timeout', 'upstream_unavailable'],
+        only_before_first_token: true
+      },
+      profiles: {
+        chat: {
+          candidates: [
+            candidate('flash-chat'),
+            candidate('reason-chat', {
+              endpoint_type: 'anthropic-messages',
+              capabilities: ['function-call', 'reasoning'],
+              when_reasoning: 'required'
+            })
+          ],
+          fallback_model_ids: ['flash-chat', 'reason-chat']
+        }
+      },
+      ...extra
+    })
+    const guestPolicy = () => enabledPolicy({ scope: 'global', plan_id: null, revision: 2 })
+    const emptyCatalog = () => jsonResponse({ data: [] })
+    const guestModelCatalog = () => ({
+      data: [{ ...cloudModelCatalog.data[1], id: 'guest-model', standalone: true, requires_login: false }]
+    })
+    const policyCalls = () => requestCalls(AUTO_POLICY_PATH)
+    /** The policy is read beside model sync; this waits for that read and returns what the receipt publishes. */
+    async function publishedPolicy(service: CherryCloudService) {
+      await service['autoPolicyRead']?.promise
+      const models = service.getAccountReceipt().models
+      return models.freshness === 'unknown' ? undefined : models.value.autoPolicy
+    }
+    async function withFakeClock(run: () => Promise<void>) {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+        await run()
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+
+    it('reads the guest policy with the client HMAC over an empty body', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+
+      await service['syncEntitledModels']()
+      const policy = await publishedPolicy(service)
+
+      expect(policy).toMatchObject({
+        version: 'global//2',
+        policyHash: '36e4fbf5f848abe2',
+        autoModel: { displayName: 'auto', isDefault: true, availableFeatures: ['chat'] },
+        defaultProfile: 'chat',
+        stickiness: { mode: 'upgrade_only', resetOnRevisionChange: false },
+        fallback: { maxAttempts: 3, retryOnErrors: ['timeout', 'upstream_unavailable'] }
+      })
+      expect(policy?.profiles.chat?.candidates.map((model) => model.modelId)).toEqual(['flash-chat', 'reason-chat'])
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy?.version).toBe('global//2')
+      const headers = new Headers(policyCalls()[0][1].headers)
+      expect(headers.has('Authorization')).toBe(false)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`GET\n/v1/auto-model/policy\n\ncherry-studio\n${headers.get('X-Timestamp')}\n`)
+          .digest('hex')
+      )
+    })
+
+    it('reads the signed-in policy with the session and device signature', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+      // As after an AMD activation: the policy read at sign-in no longer describes the account.
+      service['dropModelSnapshots']()
+
+      await service['syncEntitledModels']()
+
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
+      const headers = new Headers(policyCalls()[0][1].headers)
+      expect(headers.get('Authorization')).toMatch(/^Bearer /)
+      expect(headers.get('Cherry-Request-ID')).toBeTruthy()
+      expect(headers.has('X-Signature')).toBe(false)
+    })
+
+    it('publishes models without waiting for a slow policy read', async () => {
+      const service = await createService()
+      const policyRequest = deferred<Response>()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(guestModelCatalog()))
+      mockCloudRoute(AUTO_POLICY_PATH, policyRequest.promise)
+
+      await expect(service['syncEntitledModels']()).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::guest-model'],
+        autoPolicy: null
+      })
+
+      policyRequest.resolve(jsonResponse(guestPolicy()))
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy?.version).toBe('global//2')
+    })
+
+    it('reads the policy again at its own interval, even while the model snapshot is still fresh', async () => {
+      await withFakeClock(async () => {
+        const service = await createService()
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 90 })))
+        await service['syncEntitledModels']()
+        await publishedPolicy(service)
+
+        // A new model snapshot at 61 s reuses the policy and stays fresh until 121 s.
+        await vi.advanceTimersByTimeAsync(61_000)
+        await service.syncEntitledModelsIfStale()
+        await publishedPolicy(service)
+        expect(policyCalls()).toHaveLength(1)
+
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ policy_hash: 'ff1ab731f98de3c0' })))
+        await vi.advanceTimersByTimeAsync(30_000)
+        await service.syncEntitledModelsIfStale()
+
+        expect((await publishedPolicy(service))?.policyHash).toBe('ff1ab731f98de3c0')
+        expect((await service.syncEntitledModelsIfStale()).autoPolicy?.policyHash).toBe('ff1ab731f98de3c0')
+        expect(policyCalls()).toHaveLength(2)
+      })
+    })
+
+    it('reads the policy again for the account that signs in', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+
+      const accountPolicy = deferred<Response>()
+      mockAuthorizationFlow()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, accountPolicy.promise)
+      await startAuthorization(service)
+      await loopbackCallback()(portalCallback())
+
+      // Until the account's own policy answers, the guest policy must not stand in for it.
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy).toBeNull()
+      accountPolicy.resolve(jsonResponse(enabledPolicy()))
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
+      expect(new Headers(policyCalls()[1][1].headers).get('Authorization')).toMatch(/^Bearer /)
+    })
+
+    it('reads the policy again on a full account refresh', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ revision: 5 })))
+
+      const refreshed = await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      await publishedPolicy(service)
+
+      expect(refreshed).toMatchObject({ outcome: 'refreshed' })
+      expect(service.getAccountReceipt().models).toMatchObject({
+        freshness: 'fresh',
+        value: { autoPolicy: { version: `plan/${planId}/5` } }
+      })
+      expect(policyCalls()).toHaveLength(1)
+    })
+
+    it('publishes when the refresh read answers, even with an unchanged policy, that it follows the plans', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await publishedPolicy(service)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+
+      const policyRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+      const refreshed = await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      // The plans are new, but the policy they carry was read before them.
+      expect(refreshed).toMatchObject({ receipt: { autoPolicyFollowsPlans: false } })
+      mocks.broadcast.mockClear()
+
+      policyRead.resolve(jsonResponse(enabledPolicy()))
+      await publishedPolicy(service)
+
+      expect(mocks.broadcast).toHaveBeenCalledWith(
+        'cherry_cloud.account_changed',
+        expect.objectContaining({
+          autoPolicyFollowsPlans: true,
+          models: expect.objectContaining({ value: expect.objectContaining({ autoPolicy: expect.anything() }) })
+        })
+      )
+    })
+
+    it('does not count a policy read that started before the plans read as following them', async () => {
+      const service = await createSignedInService()
+      const olderRead = deferred<Response>()
+      const refreshRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, olderRead.promise)
+      service['dropModelSnapshots']()
+      await service['syncEntitledModels']()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, refreshRead.promise)
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+
+      olderRead.resolve(jsonResponse(enabledPolicy()))
+      await vi.waitFor(() =>
+        expect(service.getAccountReceipt().models).toMatchObject({
+          value: { autoPolicy: { version: `plan/${planId}/4` } }
+        })
+      )
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(false)
+
+      refreshRead.resolve(jsonResponse(enabledPolicy({ revision: 5 })))
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/5`)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+    })
+
+    it('reads the policy for a refresh only after its plans answer', async () => {
+      const service = await createSignedInService()
+      await publishedPolicy(service)
+      const plansReply = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', plansReply.promise)
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+
+      const refresh = service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      await vi.waitFor(() => expect(requestCalls('/api/v1/account/plans')).toHaveLength(1))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // A plan activated between the two requests would otherwise be missing from the policy.
+      expect(policyCalls()).toHaveLength(0)
+
+      plansReply.resolve(accountPlansWith([]))
+      await refresh
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(1))
+      await publishedPolicy(service)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+    })
+
+    it.each(['a failed', 'a backed-off', 'an aborted'] as const)(
+      'leaves the policy behind the plans after %s read',
+      async (kind) => {
+        const service = await createSignedInService()
+        const refresh = async () => {
+          mockModelSync()
+          mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+          await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+        }
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+        await refresh()
+        await vi.waitFor(() => expect(policyCalls()).toHaveLength(1))
+        await publishedPolicy(service)
+        expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+
+        const unavailable = cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')
+        if (kind === 'a backed-off') {
+          unavailable.headers.set('Retry-After', '1200')
+          mockCloudRoute(AUTO_POLICY_PATH, unavailable)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+          await publishedPolicy(service)
+          // The next refresh moves the floor but sends no read while Retry-After lasts.
+          await refresh()
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          expect(policyCalls()).toHaveLength(2)
+        } else if (kind === 'a failed') {
+          mockCloudRoute(AUTO_POLICY_PATH, unavailable)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+        } else {
+          const policyRead = deferred<Response>()
+          mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+          // As after a quota refusal or a wake-up, which retire the pending read.
+          service['dropModelSnapshots']()
+          policyRead.resolve(jsonResponse(enabledPolicy({ revision: 5 })))
+        }
+        await publishedPolicy(service)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(service.getAccountReceipt()).toMatchObject({
+          autoPolicyFollowsPlans: false,
+          models: { value: { autoPolicy: { version: `plan/${planId}/4` } } }
+        })
+      }
+    )
+
+    it('does not republish an unchanged policy while no plans are known', async () => {
+      const service = await createService()
+      const policyRead = deferred<Response>()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+      await service['syncEntitledModels']()
+      mocks.broadcast.mockClear()
+
+      policyRead.resolve(jsonResponse(disabledAutoPolicy))
+      await publishedPolicy(service)
+
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+      expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
+    })
+
+    it('does not rebroadcast cherry_cloud.account_changed when a subsequent model sync is unchanged', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(disabledAutoPolicy))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+      const revisionAfterFirst = service.getAccountReceipt().status.revision
+      mocks.broadcast.mockClear()
+
+      mockModelSync()
+      await service['syncEntitledModels']()
+
+      expect(service.getAccountReceipt().status.revision).toBe(revisionAfterFirst)
+      expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
+    })
+
+    it('publishes a withdrawal read during a refresh whose catalog read fails', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await publishedPolicy(service)
+      const refreshWithoutCatalog = async (policyReply: Response) => {
+        mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE'))
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+        mockCloudRoute(AUTO_POLICY_PATH, policyReply)
+        await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+        await publishedPolicy(service)
+      }
+      await refreshWithoutCatalog(jsonResponse(enabledPolicy()))
+      expect(service.getAccountReceipt().models).toMatchObject({ freshness: 'stale', value: { autoPolicy: {} } })
+
+      await refreshWithoutCatalog(cloudErrorResponse(404, 'NOT_FOUND'))
+
+      expect(service.getAccountReceipt().models).toMatchObject({ freshness: 'stale', value: { autoPolicy: null } })
+    })
+
+    it('never lets an older policy read replace a newer answer', async () => {
+      const service = await createSignedInService()
+      const olderRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, olderRead.promise)
+      service['dropModelSnapshots']()
+      await service['syncEntitledModels']()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' }))
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+
+      olderRead.resolve(jsonResponse(enabledPolicy()))
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(await publishedPolicy(service)).toBeNull()
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy).toBeNull()
+    })
+
+    it.each([
+      ['a replayed request ID', cloudErrorResponse(409, 'REQUEST_REPLAYED')],
+      ['an expired access token', cloudErrorResponse(401, 'AUTH_REQUIRED')]
+    ])('retries the policy after %s', async (_label, refusal) => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
+      mockCloudRoute(AUTO_POLICY_PATH, refusal, jsonResponse(enabledPolicy()))
+
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await publishedPolicy(service)
+
+      const [first, second] = policyCalls().map(([, init]) => new Headers(init.headers))
+      expect(second.get('Cherry-Request-ID')).not.toBe(first.get('Cherry-Request-ID'))
+      expect(service.getAccountReceipt().models).toMatchObject({
+        value: { autoPolicy: { version: `plan/${planId}/4` } }
+      })
+    })
+
+    it('keeps the last policy after a failed read and waits out Retry-After', async () => {
+      await withFakeClock(async () => {
+        const service = await createService()
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog(), emptyCatalog())
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })))
+        await service['syncEntitledModels']()
+        await publishedPolicy(service)
+        const unavailable = cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')
+        unavailable.headers.set('Retry-After', '1200')
+        mockCloudRoute(AUTO_POLICY_PATH, unavailable)
+
+        await vi.advanceTimersByTimeAsync(60_001)
+        await service.syncEntitledModelsIfStale()
+        expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
+
+        // Twenty minutes requested: a read at eleven minutes still waits.
+        await vi.advanceTimersByTimeAsync(600_000)
+        await service.syncEntitledModelsIfStale()
+        expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
+        expect(policyCalls()).toHaveLength(2)
+
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' }))
+        await vi.advanceTimersByTimeAsync(600_000)
+        await service.syncEntitledModelsIfStale()
+        expect(await publishedPolicy(service)).toBeNull()
+        expect(policyCalls()).toHaveLength(3)
+      })
+    })
+
+    it('keeps the last policy when the read after a wake-up fails', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+      mockCloudRoute(AUTO_POLICY_PATH, cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE'))
+
+      service['dropModelSnapshots']()
+      await service.syncEntitledModelsIfStale()
+
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+      expect(policyCalls()).toHaveLength(2)
+    })
+
+    it('lets a model sync queued behind a full refresh finish while the policy read is slow', async () => {
+      const service = await createSignedInService()
+      const slowPolicy = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, slowPolicy.promise)
+      mockModelSync()
+
+      const refresh = service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      const queuedSync = service['syncEntitledModels']()
+
+      await expect(refresh).resolves.toMatchObject({ outcome: 'refreshed' })
+      await expect(queuedSync).resolves.toMatchObject({ autoPolicy: null })
+      slowPolicy.resolve(jsonResponse(enabledPolicy()))
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
+      expect(policyCalls()).toHaveLength(1)
+    })
+
+    it('reads the policy again after a wake-up instead of joining the read that sleep retired', async () => {
+      const service = await createService()
+      const retiredRead = deferred<Response>()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, retiredRead.promise, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+
+      service['dropModelSnapshots']()
+      await service.syncEntitledModelsIfStale()
+
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+      retiredRead.resolve(jsonResponse(enabledPolicy()))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+    })
+
+    it('keeps the Retry-After of a newer read when an older read answers after it', async () => {
+      const service = await createSignedInService()
+      const olderRead = deferred<Response>()
+      const refresh = (policyReply?: Response) => {
+        mockModelSync()
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+        if (policyReply) mockCloudRoute(AUTO_POLICY_PATH, policyReply)
+        return service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      }
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, olderRead.promise)
+      service['dropModelSnapshots']()
+      await service['syncEntitledModels']()
+      const unavailable = cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')
+      unavailable.headers.set('Retry-After', '1200')
+      await refresh(unavailable)
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+      await service['autoPolicyRead']?.promise
+
+      olderRead.resolve(jsonResponse(enabledPolicy()))
+      await vi.waitFor(() =>
+        expect(service.getAccountReceipt().models).toMatchObject({
+          value: { autoPolicy: { version: `plan/${planId}/4` } }
+        })
+      )
+      await refresh()
+
+      expect(policyCalls()).toHaveLength(2)
+    })
+
+    it('reads a due policy even when the model read fails', async () => {
+      await withFakeClock(async () => {
+        const service = await createSignedInService()
+        mockModelSync()
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })))
+        service['dropModelSnapshots']()
+        await service['syncEntitledModels']()
+        expect(await publishedPolicy(service)).not.toBeNull()
+        mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE'))
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' }))
+
+        await vi.advanceTimersByTimeAsync(60_001)
+        await expect(service['syncEntitledModels']()).rejects.toThrow()
+
+        expect(await publishedPolicy(service)).toBeNull()
+        expect(policyCalls()).toHaveLength(2)
+      })
+    })
+
+    const AUTO_ID = 'cherryai-subscription::auto'
+    const AUTO_NAME = 'chat.cherry_cloud.auto_model_name'
+    const autoCreates = () =>
+      mocks.modelCreate.mock.calls.filter(([items]) =>
+        (items as Array<{ dto: { modelId: string } }>).some((item) => item.dto.modelId === 'auto')
+      )
+
+    it('stores and lists Auto where the policy offers it, but never as a model Cloud serves', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(guestModelCatalog()))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+
+      expect(mocks.modelCreate).toHaveBeenCalledWith([
+        {
+          dto: {
+            providerId: 'cherryai-subscription',
+            modelId: 'auto',
+            // The mocked t() returns the key; users see the localized name, not the server's "auto".
+            name: AUTO_NAME,
+            description: '按当前任务自动选择模型',
+            group: 'Cherry Cloud',
+            capabilities: ['function-call', 'reasoning'],
+            // Candidates use both endpoints; Anthropic comes first for agent runtimes.
+            endpointTypes: ['anthropic-messages', 'openai-chat-completions'],
+            contextWindow: 128_000,
+            maxOutputTokens: 8_192,
+            supportsStreaming: true
+          }
+        }
+      ])
+      const models = await service.syncEntitledModelsIfStale()
+      expect(models.availableModelIds.general).toContain(AUTO_ID)
+      // `available_features` lists only chat, so Work does not offer it.
+      expect(models.availableModelIds.agent).not.toContain(AUTO_ID)
+      expect(models.catalogModelIds).toContain(AUTO_ID)
+      expect(models.entitledModelIds).not.toContain(AUTO_ID)
+      expect(service.getAccountReceipt().models).toMatchObject({
+        value: { availableModelIds: { general: expect.arrayContaining([AUTO_ID]) } }
+      })
+    })
+
+    it('stops listing Auto after a withdrawal and keeps its row for existing messages', async () => {
+      await withFakeClock(async () => {
+        const service = await createService()
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+        mockCloudRoute(
+          AUTO_POLICY_PATH,
+          jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })),
+          jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })
+        )
+        await service['syncEntitledModels']()
+        await publishedPolicy(service)
+        expect((await service.syncEntitledModelsIfStale()).availableModelIds.general).toContain(AUTO_ID)
+
+        await vi.advanceTimersByTimeAsync(60_001)
+        await service.syncEntitledModelsIfStale()
+        await publishedPolicy(service)
+
+        const models = await service.syncEntitledModelsIfStale()
+        expect(models.availableModelIds.general).not.toContain(AUTO_ID)
+        expect(models.catalogModelIds).not.toContain(AUTO_ID)
+        expect(autoCreates()).toHaveLength(1)
+        expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+      })
+    })
+
+    const storedAuto = (name: string) => ({
+      id: AUTO_ID,
+      providerId: 'cherryai-subscription',
+      name,
+      description: '按当前任务自动选择模型',
+      group: 'Cherry Cloud',
+      capabilities: ['reasoning', 'function-call'],
+      endpointTypes: ['anthropic-messages', 'openai-chat-completions'],
+      contextWindow: 128_000,
+      maxOutputTokens: 8_192,
+      supportsStreaming: true,
+      isEnabled: true
+    })
+    async function readGuestPolicyOver(stored: ReturnType<typeof storedAuto>) {
+      const service = await createService()
+      mocks.modelList.mockReturnValue([stored])
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+    }
+
+    it('renames a stored Auto row that still carries the server name', async () => {
+      await readGuestPolicyOver(storedAuto('auto'))
+
+      expect(autoCreates()).toHaveLength(0)
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledTimes(1)
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({
+          modelId: 'auto',
+          patch: expect.objectContaining({ name: AUTO_NAME, isEnabled: true })
+        })
+      ])
+    })
+
+    it('renames the stored Auto row when the app language changes', async () => {
+      await readGuestPolicyOver(storedAuto(AUTO_NAME))
+      // The row still carries the previous language's name; the cached policy is enough to rename it.
+      mocks.modelList.mockReturnValue([storedAuto('Default')])
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({ modelId: 'auto', patch: expect.objectContaining({ name: AUTO_NAME }) })
+      ])
+    })
+
+    it('leaves an up-to-date Auto row alone', async () => {
+      await readGuestPolicyOver(storedAuto(AUTO_NAME))
+
+      expect(autoCreates()).toHaveLength(0)
+      expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+    })
+
+    it('offers no Auto while its row cannot be stored', async () => {
+      const service = await createService()
+      mocks.modelCreate.mockImplementation((items: Array<{ dto: { modelId: string } }>) => {
+        if (items.some((item) => item.dto.modelId === 'auto')) throw new Error('database is read-only')
+        return []
+      })
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+
+      await service['syncEntitledModels']()
+
+      expect(await publishedPolicy(service)).toBeNull()
+      const models = await service.syncEntitledModelsIfStale()
+      expect(models.availableModelIds.general).not.toContain(AUTO_ID)
+      expect(models.catalogModelIds).not.toContain(AUTO_ID)
+    })
+
+    async function readPolicyWithoutDescriptionOver(stored: ReturnType<typeof storedAuto>) {
+      const service = await createService()
+      const policy = guestPolicy()
+      mocks.modelList.mockReturnValue([stored])
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(
+        AUTO_POLICY_PATH,
+        jsonResponse({ ...policy, auto_model: { ...policy.auto_model, description: null } })
+      )
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+    }
+
+    it('clears a description the policy dropped and refreshes readers of the selected model', async () => {
+      await readPolicyWithoutDescriptionOver(storedAuto(AUTO_NAME))
+
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({ modelId: 'auto', patch: expect.objectContaining({ description: '' }) })
+      ])
+      expect(mocks.notifyDataChange).toHaveBeenCalledWith(
+        expect.arrayContaining([{ endpoint: '/models/:uniqueModelId*' }])
+      )
+    })
+
+    it('leaves a cleared description alone', async () => {
+      await readPolicyWithoutDescriptionOver({ ...storedAuto(AUTO_NAME), description: '' })
+
+      expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['switched off', jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })],
+      ['a newer schema', jsonResponse(enabledPolicy({ schema_version: 2 }))],
+      ['a newer schema with another envelope', jsonResponse({ schema_version: 2 })],
+      ['an unsupported router', jsonResponse(enabledPolicy({ router_mode: 'hybrid_classifier' }))],
+      ['not served', cloudErrorResponse(404, 'NOT_FOUND')]
+    ])('withdraws Auto when the policy becomes %s', async (_label, reply) => {
+      await withFakeClock(async () => {
+        const service = await createService()
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })), reply)
+        await service['syncEntitledModels']()
+        expect(await publishedPolicy(service)).not.toBeNull()
+
+        await vi.advanceTimersByTimeAsync(60_001)
+        await service.syncEntitledModelsIfStale()
+
+        // Unlike a failed read, an answer that turns Auto off must not leave the previous policy in place.
+        expect(await publishedPolicy(service)).toBeNull()
+        // Routing forgets every remembered choice from before the withdrawal.
+        expect(service.getAutoPolicyEpoch()).toBe(1)
+      })
+    })
+  })
+
   describe('AMD status', () => {
     it('has no status to report while signed out', async () => {
       const service = await createService()
@@ -819,11 +1605,11 @@ describe('CherryCloudService', () => {
     await service._doStop()
     CherryCloudService.resetInstances()
     const restarted = await createService()
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
+    mockAuthorizationFlow()
     await startAuthorization(restarted)
+    await loopbackCallback()(portalCallback())
 
-    const createBody = authorizationRequestBody()
-    expect(createBody.device_public_key).toBe(firstDevicePublicKey)
+    expect(enteredDevice().publicKey).toBe(firstDevicePublicKey)
   })
 
   it('uses the current computer when restoring copied credentials and requires login after rejection', async () => {
@@ -856,21 +1642,23 @@ describe('CherryCloudService', () => {
 
   it('sends the same machine code after local credentials are deleted and a new device key is generated', async () => {
     const service = await createService()
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
+    mockAuthorizationFlow()
     await startAuthorization(service)
-    const first = authorizationRequestBody()
+    await loopbackCallback()(portalCallback())
+    const first = enteredDevice()
     await service._doStop()
     CherryCloudService.resetInstances()
     mocks.savedDevice = null
     mocks.savedSession = null
     mocks.netFetch.mockClear()
     const restarted = await createService()
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
+    mockAuthorizationFlow()
     await startAuthorization(restarted)
-    const second = authorizationRequestBody()
-    expect(second.device_public_key).not.toBe(first.device_public_key)
-    expect(second.machine_code).toBe(first.machine_code)
-    expect(second.machine_code).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    await loopbackCallback()(portalCallback())
+    const second = enteredDevice()
+    expect(second.publicKey).not.toBe(first.publicKey)
+    expect(second.machineCode).toBe(first.machineCode)
+    expect(second.machineCode).toMatch(/^[A-Za-z0-9_-]{43}$/)
   })
 
   it('does not start cloud authorization when the system machine ID is missing', async () => {
@@ -914,15 +1702,8 @@ describe('CherryCloudService', () => {
       })
     const service = await createService()
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
 
-    await expect(
-      loopbackCallback()(
-        new URL(
-          `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-        )
-      )
-    ).rejects.toThrow('database is read-only')
+    await expect(loopbackCallback()(portalCallback())).rejects.toThrow('database is read-only')
 
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect(mocks.savedSession).toBeNull()
@@ -937,24 +1718,57 @@ describe('CherryCloudService', () => {
     ['configured packaged', 'global', true, 'http://127.0.0.1:8084/', 'http://127.0.0.1:8084'],
     ['configured development', 'cn', false, 'http://127.0.0.1:8084/', 'http://127.0.0.1:8084']
   ] as const)(
-    'uses the %s origin for login requests',
+    'keeps the %s Cloud origin the sign-in entered',
     async (_label, edition, isPackaged, configuredOrigin, expectedOrigin) => {
       mocks.appEdition = edition
       mocks.appIsPackaged = isPackaged
       vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', configuredOrigin)
-      mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
+      mockAuthorizationFlow(exchangeResponse(), expectedOrigin)
       const service = await createService()
 
       await startAuthorization(service)
-
-      const request = mocks.netFetch.mock.calls.find(
-        ([input]) => requestPath(input) === '/api/v1/desktop/authorizations'
-      )
-      expect(request?.[0]).toBe(`${expectedOrigin}/api/v1/desktop/authorizations`)
-      expect(authorizationRequestBody().callback_port).toBe(49152)
+      expect(mocks.portal.create).toHaveBeenCalledWith(49152)
       expect(mocks.loopbackOpen).toHaveBeenCalledWith(expect.any(Function), expectedOrigin)
+      await loopbackCallback()(portalCallback())
+
+      expect(mocks.savedSession).toMatchObject({ apiOrigin: expectedOrigin })
+      expect(mocks.loopbackReceiver.setCompletionOrigin).toHaveBeenCalledWith(expectedOrigin)
     }
   )
+
+  it.each([
+    ['an origin outside the known regions', '', 'https://cloud.example.com'],
+    ['an official origin while a backend is configured', 'http://127.0.0.1:8084/', 'https://cloud.cherryai.com']
+  ] as const)(
+    'refuses a sign-in to %s before sending it the identity tokens',
+    async (_label, configuredOrigin, enteredOrigin) => {
+      vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', configuredOrigin)
+      mockAuthorizationFlow(exchangeResponse(), enteredOrigin)
+      const service = await createService()
+
+      await startAuthorization(service)
+      await expect(loopbackCallback()(portalCallback())).rejects.toThrow('not trusted')
+
+      expect(mocks.portal.enterCloud).not.toHaveBeenCalled()
+      expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null })
+      expect(mocks.savedSession).toBeNull()
+    }
+  )
+
+  it('switches to the CN edition when the sign-in finished in China', async () => {
+    mocks.appEdition = 'global'
+    mockAuthorizationFlow(exchangeResponse(), CLOUD_API_ORIGINS.cn)
+    const service = await createService()
+
+    await startAuthorization(service)
+    expect(mocks.loopbackOpen).toHaveBeenCalledWith(expect.any(Function), CLOUD_API_ORIGINS.global)
+    await loopbackCallback()(portalCallback())
+
+    expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+    expect(mocks.savedSession).toMatchObject({ apiOrigin: CLOUD_API_ORIGINS.cn })
+    expect(mocks.setEdition).toHaveBeenCalledWith('cn')
+    expect(mocks.loopbackReceiver.setCompletionOrigin).toHaveBeenCalledWith(CLOUD_API_ORIGINS.cn)
+  })
 
   it.each([
     ['CN production', 'cn', '', 'https://cloud.cherryai.com.cn'],
@@ -971,17 +1785,18 @@ describe('CherryCloudService', () => {
     }
   )
 
-  it('returns to signed out when browser authorization expires without a callback', async () => {
+  it('returns to signed out when browser authorization expires and allows a fresh attempt', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
       mocks.appIsPackaged = true
-      mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse('2030-01-02T03:00:05Z'), 201))
       const service = await createService()
-      await startAuthorization(service)
+      const login = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
 
-      await vi.advanceTimersByTimeAsync(5_000)
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
 
+      await expect(login).resolves.toMatchObject({ outcome: 'expired', status: { phase: 'signed-out' } })
       expect(mocks.broadcast).toHaveBeenCalledWith(
         'cherry_cloud.status_changed',
         expect.objectContaining({
@@ -990,6 +1805,11 @@ describe('CherryCloudService', () => {
           displayName: null
         })
       )
+
+      const retry = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+      await service.cancelLogin()
+      await expect(retry).resolves.toMatchObject({ outcome: 'cancelled', status: { phase: 'signed-out' } })
     } finally {
       vi.useRealTimers()
     }
@@ -1000,21 +1820,15 @@ describe('CherryCloudService', () => {
     try {
       vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
       mocks.appIsPackaged = true
-      const pendingExchange = deferred<Response>()
-      mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse('2030-01-02T03:00:05Z'), 201))
-      mockCloudRoute(`/api/v1/desktop/authorizations/${authorizationId}/exchange`, pendingExchange.promise)
+      const pendingEntry = deferred<unknown>()
+      mocks.portal.entries.push(pendingEntry.promise)
       const service = await createService()
       await startAuthorization(service)
-      const createBody = authorizationRequestBody()
 
-      const callback = loopbackCallback()(
-        new URL(
-          `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-        )
-      )
-      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
-      vi.setSystemTime(new Date('2030-01-02T03:00:06Z'))
-      pendingExchange.resolve(jsonResponse(exchangeResponse()))
+      const callback = loopbackCallback()(portalCallback())
+      await vi.waitFor(() => expect(mocks.portal.enterCloud).toHaveBeenCalledOnce())
+      vi.setSystemTime(new Date('2030-01-02T03:10:01Z'))
+      pendingEntry.resolve(portalEntry())
 
       await expect(callback).rejects.toThrow('no longer active')
       expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
@@ -1025,7 +1839,6 @@ describe('CherryCloudService', () => {
   })
 
   it('drops a pending authorization when the service restarts', async () => {
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
     const service = await createService()
     await startAuthorization(service)
 
@@ -1038,14 +1851,14 @@ describe('CherryCloudService', () => {
 
   it('does not finish a login request after the service stops', async () => {
     mocks.appIsPackaged = true
-    const pendingAuthorization = deferred<Response>()
-    mockCloudRoute('/api/v1/desktop/authorizations', pendingAuthorization.promise)
+    const pendingSignIn = deferred<unknown>()
+    mocks.portal.beginSignIn.mockReturnValueOnce(pendingSignIn.promise)
     const service = await createService()
 
     const login = service.startLogin()
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(mocks.portal.beginSignIn).toHaveBeenCalledOnce())
     await service._doStop()
-    pendingAuthorization.resolve(jsonResponse(authorizationResponse(), 201))
+    pendingSignIn.resolve({ url: portalStartUrl, redirectUris: [] })
 
     await expect(login).resolves.toMatchObject({ outcome: 'stopped' })
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
@@ -1055,11 +1868,10 @@ describe('CherryCloudService', () => {
   it('does not let an older loopback open replace the restarted login receiver', async () => {
     const oldOpen = deferred<typeof mocks.loopbackReceiver>()
     const newOpen = deferred<typeof mocks.loopbackReceiver>()
-    const oldReceiver = { dispose: vi.fn(), port: 49152, setExpiresAt: vi.fn() }
-    const newReceiver = { dispose: vi.fn(), port: 49153, setExpiresAt: vi.fn() }
+    const oldReceiver = { dispose: vi.fn(), port: 49152, setCompletionOrigin: vi.fn(), setExpiresAt: vi.fn() }
+    const newReceiver = { dispose: vi.fn(), port: 49153, setCompletionOrigin: vi.fn(), setExpiresAt: vi.fn() }
     mocks.loopbackOpen.mockReset()
     mocks.loopbackOpen.mockReturnValueOnce(oldOpen.promise).mockReturnValueOnce(newOpen.promise)
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
     const service = await createService()
 
     const oldLogin = service.startLogin()
@@ -1080,16 +1892,18 @@ describe('CherryCloudService', () => {
     expect(newReceiver.dispose).toHaveBeenCalledOnce()
   })
 
-  it('reports an upgrade requirement without opening a browser or leaving login pending', async () => {
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse({ error: { code: 'CLIENT_UPGRADE_REQUIRED' } }, 426))
+  it('reports an upgrade requirement without leaving login pending', async () => {
+    mocks.portal.entries.push(new AccountsPortalError('CLIENT_UPGRADE_REQUIRED', 'upgrade', { status: 426 }))
     const service = await createService()
+    const login = service.startLogin()
+    const failure = expect(login).rejects.toHaveProperty('name', 'CherryCloudUpgradeRequiredError')
+    await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
 
-    await expect(service.startLogin()).rejects.toHaveProperty('name', 'CherryCloudUpgradeRequiredError')
+    await expect(loopbackCallback()(portalCallback())).rejects.toHaveProperty('name', 'CherryCloudUpgradeRequiredError')
+    await failure
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
-    expect(mocks.openExternal).not.toHaveBeenCalled()
-    expect(mocks.loopbackReceiver.dispose).toHaveBeenCalled()
+    expect(mocks.savedSession).toBeNull()
 
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
     await expect(startAuthorization(service)).resolves.toMatchObject({
       phase: 'authorizing',
       accountId: null,
@@ -1097,28 +1911,57 @@ describe('CherryCloudService', () => {
     })
   })
 
-  it('reports an unavailable login service when the backend cannot be reached', async () => {
-    mockCloudRoute('/api/v1/desktop/authorizations', () => Promise.reject(new TypeError('fetch failed')))
+  it.each([
+    ['cannot be reached', new AccountsPortalError('network_error', 'config-service did not answer')],
+    ['refuses the request', new AccountsPortalError('config_unavailable', 'refused', { status: 400 })],
+    ['has no region for this app', new AccountsPortalError('region_unavailable', 'refused', { status: 404 })]
+  ])('reports an unavailable login service when config-service %s', async (_label, error) => {
+    mocks.portal.beginSignIn.mockRejectedValueOnce(error)
     const service = await createService()
 
     await expect(service.startLogin()).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
+    expect(mocks.openExternal).not.toHaveBeenCalled()
+    expect(mocks.loopbackReceiver.dispose).toHaveBeenCalled()
+  })
+
+  it('reports an unavailable login service when Cherry Cloud cannot enter the sign-in', async () => {
+    mocks.portal.entries.push(new AccountsPortalError('network_error', 'Cherry Cloud did not answer'))
+    const service = await createService()
+    const login = service.startLogin()
+    const failure = expect(login).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
+    await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+
+    await expect(loopbackCallback()(portalCallback())).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
+    await failure
+    expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
+  })
+
+  it.each([
+    ['cannot be reached', new AccountsPortalError('network_error', 'accounts-portal did not answer')],
+    ['returns a server error', new AccountsPortalError('http_503', 'http_503', { status: 503 })]
+  ])('reports an unavailable login service when accounts-portal token exchange %s', async (_label, error) => {
+    mocks.portal.completeSignIn.mockRejectedValueOnce(error)
+    const service = await createService()
+    const login = service.startLogin()
+    const failure = expect(login).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
+    await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+
+    await expect(loopbackCallback()(portalCallback())).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
+    await failure
+    expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
+    expect(mocks.portal.enterCloud).not.toHaveBeenCalled()
+    expect(mocks.savedSession).toBeNull()
   })
 
   it('clears a matching pending authorization when the user denies access', async () => {
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
     const service = await createService()
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
 
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&state=${createBody.state}&error=access_denied`
-      )
-    )
+    await loopbackCallback()(portalCallback(`state=${portalState}&error=access_denied`))
 
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
-    expect(mocks.netFetch).toHaveBeenCalledTimes(1)
+    expect(mocks.portal.enterCloud).not.toHaveBeenCalled()
     expect(mocks.savedSession).toBeNull()
     expect(mocks.broadcast).toHaveBeenCalledWith(
       'cherry_cloud.status_changed',
@@ -1138,18 +1981,13 @@ describe('CherryCloudService', () => {
     const service = await createService()
     const login = service.startLogin()
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce())
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
     await expect(login).resolves.toMatchObject({ outcome: 'signed-in', status: { phase: 'signed-in' } })
     opened.resolve()
     expect((await service.getStatus()).phase).toBe('signed-in')
   })
 
   it('coalesces concurrent login starts into one authorization and browser launch', async () => {
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
     const service = await createService()
 
     const first = service.startLogin()
@@ -1161,100 +1999,68 @@ describe('CherryCloudService', () => {
       { outcome: 'cancelled' }
     ])
 
-    expect(mocks.netFetch).toHaveBeenCalledTimes(1)
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(1)
     expect(mocks.openExternal).toHaveBeenCalledTimes(1)
   })
 
-  it('cancels an in-flight authorization request and allows a fresh login', async () => {
-    mockCloudRoute(
-      '/api/v1/desktop/authorizations',
-      (init) => {
-        return new Promise<Response>((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-        })
-      },
-      jsonResponse(authorizationResponse(), 201)
-    )
+  it('cancels a sign-in that is still being prepared and allows a fresh login', async () => {
+    const pendingSignIn = deferred<unknown>()
+    mocks.portal.beginSignIn.mockReturnValueOnce(pendingSignIn.promise)
     const service = await createService()
 
     const login = service.startLogin()
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledOnce())
-    const requestSignal = requestCalls('/api/v1/desktop/authorizations')[0][1].signal
-    expect(requestSignal).toBeInstanceOf(AbortSignal)
+    await vi.waitFor(() => expect(mocks.portal.beginSignIn).toHaveBeenCalledOnce())
     const cancellation = service.cancelLogin()
 
-    expect(requestSignal?.aborted).toBe(true)
     await expect(login).resolves.toMatchObject({ outcome: 'cancelled', status: { phase: 'signed-out' } })
     await expect(cancellation).resolves.toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect(mocks.loopbackReceiver.dispose).toHaveBeenCalled()
+    pendingSignIn.resolve({ url: portalStartUrl, redirectUris: [] })
 
     await expect(startAuthorization(service)).resolves.toMatchObject({
       phase: 'authorizing',
       accountId: null,
       displayName: null
     })
-    expect(mocks.netFetch).toHaveBeenCalledTimes(2)
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(2)
     expect(mocks.openExternal).toHaveBeenCalledOnce()
   })
 
   it('does not install a Session when a cancelled exchange responds late', async () => {
     mocks.appIsPackaged = true
-    const pendingExchange = deferred<Response>()
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
-    mockCloudRoute(`/api/v1/desktop/authorizations/${authorizationId}/exchange`, pendingExchange.promise)
+    const pendingEntry = deferred<unknown>()
+    mocks.portal.entries.push(pendingEntry.promise)
     const service = await createService()
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
 
-    const callback = loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-      )
-    )
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    const callback = loopbackCallback()(portalCallback())
+    await vi.waitFor(() => expect(mocks.portal.enterCloud).toHaveBeenCalledOnce())
     const cancellation = service.cancelLogin()
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
 
-    pendingExchange.resolve(jsonResponse(exchangeResponse()))
-    await expect(callback).resolves.toBeUndefined()
+    pendingEntry.resolve(portalEntry())
+    await expect(callback).resolves.toBeNull()
     await expect(cancellation).resolves.toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect(mocks.savedSession).toBeNull()
   })
 
-  it('bounds an authorization request without expiring the browser authorization early', async () => {
-    mocks.appIsPackaged = true
-    const timeoutController = new AbortController()
-    const retryTimeoutController = new AbortController()
-    const timeout = vi
-      .spyOn(AbortSignal, 'timeout')
-      .mockReturnValueOnce(timeoutController.signal)
-      .mockReturnValueOnce(retryTimeoutController.signal)
+  it('gives the browser ten minutes to sign in', async () => {
+    vi.useFakeTimers()
     try {
-      mockCloudRoute(
-        '/api/v1/desktop/authorizations',
-        (init) =>
-          new Promise<Response>((_resolve, reject) => {
-            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-          }),
-        jsonResponse(authorizationResponse(), 201)
-      )
-      const service = await createService()
-
-      const login = service.startLogin()
-      const loginFailure = expect(login).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
-      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledOnce())
-      expect(timeout).toHaveBeenCalledWith(30_000)
-      expect(requestCalls('/api/v1/desktop/authorizations')[0][1]).toMatchObject({ redirect: 'error' })
-      timeoutController.abort(new DOMException('The operation timed out', 'TimeoutError'))
-
-      await loginFailure
-      await expect(startAuthorization(service)).resolves.toMatchObject({
-        phase: 'authorizing',
-        accountId: null,
-        displayName: null
+      vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+      let startedAt = 0
+      mocks.portal.beginSignIn.mockImplementationOnce(async () => {
+        startedAt = Date.now()
+        return { url: portalStartUrl, redirectUris: [] }
       })
+      const service = await createService()
+      await startAuthorization(service)
+
+      expect(mocks.loopbackReceiver.setExpiresAt).toHaveBeenCalledWith(new Date(startedAt + 10 * 60_000).toISOString())
+      await vi.advanceTimersByTimeAsync(9 * 60_000)
+      expect((await service.getStatus()).phase).toBe('authorizing')
     } finally {
-      timeout.mockRestore()
+      vi.useRealTimers()
     }
   })
 
@@ -1262,67 +2068,55 @@ describe('CherryCloudService', () => {
     mockAuthorizationFlow()
     const service = await createService()
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
 
     const callback = loopbackCallback()
-    const invalidCallback = callback(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=wrong-state`
-      )
-    )
-    const validCallback = callback(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-      )
-    )
+    const invalidCallback = callback(portalCallback(`code=${token('D')}&state=wrong-state`))
+    const validCallback = callback(portalCallback())
 
     await expect(invalidCallback).rejects.toThrow('does not match')
-    await expect(validCallback).resolves.toBeUndefined()
+    await expect(validCallback).resolves.toBe(accountId)
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
   })
 
-  it('does not let a matching error callback clear an exchange in progress', async () => {
-    const pendingExchange = deferred<Response>()
-    mockCloudRoute('/api/v1/desktop/authorizations', jsonResponse(authorizationResponse(), 201))
-    mockCloudRoute(`/api/v1/desktop/authorizations/${authorizationId}/exchange`, pendingExchange.promise)
+  it.each([
+    ['without a state', `code=${token('D')}`],
+    ['for another sign-in', `code=${token('D')}&state=another-state`],
+    ['declining another sign-in', 'state=another-state&error=access_denied']
+  ])('keeps the sign-in pending after a callback %s', async (_label, params) => {
     const service = await createService()
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
+
+    await expect(loopbackCallback()(portalCallback(params))).rejects.toThrow('does not match')
+
+    expect((await service.getStatus()).phase).toBe('authorizing')
+    expect(mocks.portal.enterCloud).not.toHaveBeenCalled()
+  })
+
+  it('does not let a matching error callback clear an exchange in progress', async () => {
+    const pendingEntry = deferred<unknown>()
+    mocks.portal.entries.push(pendingEntry.promise)
+    const service = await createService()
+    await startAuthorization(service)
 
     const callback = loopbackCallback()
-    const validCallback = callback(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-      )
-    )
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
-    const errorCallback = callback(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&state=${createBody.state}&error=access_denied`
-      )
-    )
+    const validCallback = callback(portalCallback())
+    await vi.waitFor(() => expect(mocks.portal.enterCloud).toHaveBeenCalledOnce())
+    const errorCallback = callback(portalCallback(`state=${portalState}&error=access_denied`))
 
     expect(await service.getStatus()).toMatchObject({ phase: 'authorizing', accountId: null, displayName: null })
-    pendingExchange.resolve(jsonResponse(exchangeResponse()))
-    await expect(Promise.all([validCallback, errorCallback])).resolves.toEqual([undefined, undefined])
+    pendingEntry.resolve(portalEntry())
+    await expect(Promise.all([validCallback, errorCallback])).resolves.toEqual([accountId, accountId])
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
   })
 
   it('clears a matching malformed callback so login can be started again', async () => {
-    mockCloudRoute(
-      '/api/v1/desktop/authorizations',
-      jsonResponse(authorizationResponse(), 201),
-      jsonResponse(authorizationResponse(), 201)
+    mocks.portal.completeSignIn.mockRejectedValueOnce(
+      new AccountsPortalError('invalid_response', 'no authorization code')
     )
     const service = await createService()
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
 
-    await expect(
-      loopbackCallback()(
-        new URL(`http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&state=${createBody.state}`)
-      )
-    ).rejects.toThrow('missing the handoff code')
+    await expect(loopbackCallback()(portalCallback(`state=${portalState}`))).rejects.toThrow('no authorization code')
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
 
     await expect(startAuthorization(service)).resolves.toMatchObject({
@@ -1330,7 +2124,7 @@ describe('CherryCloudService', () => {
       accountId: null,
       displayName: null
     })
-    expect(mocks.netFetch).toHaveBeenCalledTimes(2)
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(2)
     expect(mocks.openExternal).toHaveBeenCalledTimes(2)
   })
 
@@ -1363,12 +2157,14 @@ describe('CherryCloudService', () => {
         data: cloudModelCatalog.data.map((model) =>
           model.id === 'deepseek-go' ? { ...model, endpoint_type: 'openai-chat-completions' } : model
         )
-      }
+      },
+      { data: [{ id: 'deepseek-go', gateway_enabled: true }] }
     )
 
     await expect(service['syncEntitledModels']()).resolves.toEqual({
       entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
       freeModelIds: ['cherryai-subscription::deepseek-free'],
+      defaultModelId: null,
       availableModelIds: {
         agent: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
         general: ['cherryai-subscription::deepseek-go']
@@ -1380,7 +2176,9 @@ describe('CherryCloudService', () => {
         'cherryai-subscription::deepseek-free',
         'cherryai-subscription::deepseek-go',
         'cherryai-subscription::deepseek-inactive'
-      ]
+      ],
+      gatewayAvailableModelIds: ['cherryai-subscription::deepseek-go'],
+      autoPolicy: null
     })
 
     expect(mocks.modelCreate).toHaveBeenCalledWith([
@@ -1621,6 +2419,7 @@ describe('CherryCloudService', () => {
     await expect(service['syncEntitledModels']()).resolves.toEqual({
       entitledModelIds: ['cherryai-subscription::deepseek-free'],
       freeModelIds: ['cherryai-subscription::deepseek-free'],
+      defaultModelId: null,
       availableModelIds: {
         agent: ['cherryai-subscription::deepseek-free'],
         general: []
@@ -1628,10 +2427,142 @@ describe('CherryCloudService', () => {
       quotaExhaustedModelIds: [],
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
-      catalogModelIds: ['cherryai-subscription::deepseek-free']
+      catalogModelIds: ['cherryai-subscription::deepseek-free'],
+      gatewayAvailableModelIds: ['cherryai-subscription::deepseek-free'],
+      autoPolicy: null
     })
     expect(mocks.modelCreate).not.toHaveBeenCalled()
     expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+  })
+
+  it('opens no model to the gateway when its catalog fails, without failing the model sync', async () => {
+    const service = await createSignedInService()
+    mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+    mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+    mockCloudRoute('/v1/gateway/models', cloudErrorResponse(404, 'NOT_FOUND'))
+
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({
+      entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+      gatewayAvailableModelIds: null
+    })
+    const headers = new Headers(requestCalls('/v1/gateway/models')[0][1].headers)
+    expect(headers.get('Authorization')).toMatch(/^Bearer /)
+    expect(headers.get('Cherry-Signature-Version')).toBe('2')
+    expect(headers.has('Idempotency-Key')).toBe(false)
+  })
+
+  it('settles the model sync without the gateway catalog when that request stalls', async () => {
+    const service = await createSignedInService()
+    const gatewayTimeout = new AbortController()
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms: number) => (ms === 5_000 ? gatewayTimeout.signal : realTimeout(ms)))
+    try {
+      mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+      mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
+
+      const sync = service['syncEntitledModels']()
+      await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
+      gatewayTimeout.abort(new DOMException('The operation timed out', 'TimeoutError'))
+
+      await expect(sync).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+        gatewayAvailableModelIds: null
+      })
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  describe('after waiting behind a slow refresh', () => {
+    // The 30 s deadline starts when a read reaches the head of the queue, so 28 s spent behind a slow refresh
+    // costs it nothing; performance.now() stays fractional, as in production.
+    async function queueBehindSlowRefresh(service: CherryCloudService, start: () => Promise<unknown>) {
+      // The clock is monotonic, so it continues from the snapshot sign-in already took.
+      let now = Math.ceil(performance.now())
+      const timers: { dueAt: number; controller: AbortController }[] = []
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        // Native AbortSignal.timeout rejects fractional delays the same way.
+        if (!Number.isInteger(ms)) throw new RangeError(`The value of "delay" is out of range. Received ${ms}`)
+        const controller = new AbortController()
+        timers.push({ dueAt: now + ms, controller })
+        return controller.signal
+      })
+      let releaseSlowRefresh!: () => void
+      void service['accountRefreshQueue'].queue(() => new Promise<void>((resolve) => (releaseSlowRefresh = resolve)))
+      mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
+
+      const pending = start()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(timers).toHaveLength(0)
+      // performance.now() is fractional, so the time left is too.
+      now += 28_000.25
+      releaseSlowRefresh()
+      await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
+      // The first timer due fires; the account, model and plan reads have already answered.
+      const next = timers.filter((timer) => !timer.controller.signal.aborted).sort((a, b) => a.dueAt - b.dueAt)[0]
+      now = next.dueAt
+      next.controller.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      return pending.finally(() => {
+        clock.mockRestore()
+        timeout.mockRestore()
+      })
+    }
+
+    it('settles the model sync without the stalled gateway catalog before the sync deadline', async () => {
+      const service = await createSignedInService()
+
+      await expect(queueBehindSlowRefresh(service, () => service['syncEntitledModels']())).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+        gatewayAvailableModelIds: null
+      })
+    })
+
+    it('settles the account refresh without the stalled gateway catalog before the refresh deadline', async () => {
+      const service = await createSignedInService()
+
+      const result = await queueBehindSlowRefresh(service, () =>
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      )
+
+      expect(result).toMatchObject({
+        outcome: 'refreshed',
+        receipt: {
+          models: {
+            freshness: 'fresh',
+            value: {
+              entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+              gatewayAvailableModelIds: null
+            }
+          }
+        }
+      })
+    })
+  })
+
+  it('reports the catalog default only when the account can use it', async () => {
+    const service = await createSignedInService()
+    const markDefault = (id: string) => ({
+      data: cloudModelCatalog.data.map((model) => ({ ...model, is_default: model.id === id }))
+    })
+
+    mockModelSync(accountSnapshot, markDefault('deepseek-go'))
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({
+      defaultModelId: 'cherryai-subscription::deepseek-go'
+    })
+
+    mockModelSync(accountSnapshot, markDefault('deepseek-inactive'))
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({ defaultModelId: null })
+
+    // An agent-only model is usable but cannot back the chat and translate defaults.
+    mockModelSync(accountSnapshot, markDefault('deepseek-free'))
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({ defaultModelId: null })
   })
 
   it('serves authorized AMD models without a plan and offers unauthorized ones as locked previews', async () => {
@@ -1655,6 +2586,7 @@ describe('CherryCloudService', () => {
     await expect(service['syncEntitledModels']()).resolves.toEqual({
       entitledModelIds: ['cherryai-subscription::amd/linked'],
       freeModelIds: ['cherryai-subscription::amd/linked'],
+      defaultModelId: null,
       availableModelIds: { agent: [], general: ['cherryai-subscription::amd/linked'] },
       quotaExhaustedModelIds: [],
       amdActivationRequiredModels: [
@@ -1666,7 +2598,9 @@ describe('CherryCloudService', () => {
         }
       ],
       signInRequiredModels: [],
-      catalogModelIds: ['cherryai-subscription::amd/linked', 'cherryai-subscription::amd/locked']
+      catalogModelIds: ['cherryai-subscription::amd/linked', 'cherryai-subscription::amd/locked'],
+      gatewayAvailableModelIds: ['cherryai-subscription::amd/linked'],
+      autoPolicy: null
     })
     const created = mocks.modelCreate.mock.calls.flatMap(([rows]) => rows.map((row: any) => row.dto.modelId))
     expect(created).toEqual(['amd/linked'])
@@ -1703,7 +2637,7 @@ describe('CherryCloudService', () => {
   })
 
   it('keeps managed models while signed out', async () => {
-    // No pre-login catalog route is mocked here, so the catalog stays unknown (null).
+    // No pre-login catalog routes are mocked here, so both catalogs stay unknown (null).
     mocks.modelList.mockReturnValue([
       {
         id: 'cherryai-subscription::deepseek-go',
@@ -1722,11 +2656,14 @@ describe('CherryCloudService', () => {
     await expect(service.syncEntitledModelsIfStale()).resolves.toEqual({
       entitledModelIds: [],
       freeModelIds: [],
+      defaultModelId: null,
       availableModelIds: { agent: [], general: [] },
       quotaExhaustedModelIds: [],
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
-      catalogModelIds: null
+      catalogModelIds: null,
+      gatewayAvailableModelIds: null,
+      autoPolicy: null
     })
     expect(mocks.modelCreate).not.toHaveBeenCalled()
     expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
@@ -1759,6 +2696,7 @@ describe('CherryCloudService', () => {
       await expect(service.syncEntitledModelsIfStale()).resolves.toEqual({
         entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
         freeModelIds: ['cherryai-subscription::deepseek-free'],
+        defaultModelId: null,
         availableModelIds: {
           agent: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
           general: ['cherryai-subscription::deepseek-go']
@@ -1770,9 +2708,11 @@ describe('CherryCloudService', () => {
           'cherryai-subscription::deepseek-free',
           'cherryai-subscription::deepseek-go',
           'cherryai-subscription::deepseek-inactive'
-        ]
+        ],
+        gatewayAvailableModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+        autoPolicy: null
       })
-      expect(mocks.netFetch).toHaveBeenCalledTimes(2)
+      expect(mocks.netFetch).toHaveBeenCalledTimes(3)
     } finally {
       vi.useRealTimers()
     }
@@ -1837,8 +2777,9 @@ describe('CherryCloudService', () => {
     const catalogRequest = deferred<Response>()
     mockCloudRoute('/api/v1/account', accountRequest.promise)
     mockCloudRoute('/v1/models?limit=1000&catalog=full', catalogRequest.promise)
+    mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalogOf(cloudModelCatalog)))
     const waiting = service['syncEntitledModels']()
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
 
     mockModelSync()
     mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
@@ -1902,7 +2843,14 @@ describe('CherryCloudService', () => {
       })
       expect(failed.receipt.status.revision).toBeGreaterThan(before)
       expect(succeeded.receipt.status.revision).toBeGreaterThan(failed.receipt.status.revision)
-      expect(service.getAccountReceipt()).toEqual(succeeded.receipt)
+      // The forced policy read starts once the plans answer and may republish this receipt with the same reason.
+      await vi.waitFor(() =>
+        expect(service.getAccountReceipt()).toEqual({
+          ...succeeded.receipt,
+          status: { ...succeeded.receipt.status, revision: expect.any(Number) },
+          autoPolicyFollowsPlans: true
+        })
+      )
     } finally {
       await service._doStop()
     }
@@ -1925,15 +2873,11 @@ describe('CherryCloudService', () => {
       const exchange = exchangeResponse()
       exchange.account.account.id = nextAccountId
       exchange.account.account.display_name = 'Next account'
-      mockAuthorizationFlow(authorizationResponse(), exchange)
+      mockAuthorizationFlow(exchange)
       const nextAccount = { ...accountSnapshot, account: { id: nextAccountId } }
       mockModelSync(nextAccount)
       await startAuthorization(service)
-      await loopbackCallback()(
-        new URL(
-          `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-        )
-      )
+      await loopbackCallback()(portalCallback())
       await service['syncEntitledModels']()
 
       for (const result of await Promise.all([first, queued])) {
@@ -1957,7 +2901,14 @@ describe('CherryCloudService', () => {
         reason: 'focus_refresh',
         plans: { freshness: 'fresh', value: { entitlements: [{ id: entitlementId }] } }
       })
-      expect(service.getAccountReceipt()).toEqual(current.receipt)
+      // The forced policy read starts once the plans answer and may republish this receipt with the same reason.
+      await vi.waitFor(() =>
+        expect(service.getAccountReceipt()).toEqual({
+          ...current.receipt,
+          status: { ...current.receipt.status, revision: expect.any(Number) },
+          autoPolicyFollowsPlans: true
+        })
+      )
     } finally {
       await service._doStop()
     }
@@ -2011,7 +2962,7 @@ describe('CherryCloudService', () => {
       outcome: 'superseded'
     })
     await expect(service.openAccountPortal(input, 'w1')).resolves.toEqual({ outcome: 'opened' })
-    expect(mocks.openExternal).toHaveBeenCalledWith('https://cloud.cherryai.com/account/plans')
+    expect(mocks.openExternal).toHaveBeenCalledWith(accountPlansEntry())
   })
 
   describe('AMD entry', () => {
@@ -2092,11 +3043,7 @@ describe('CherryCloudService', () => {
 
       const pending = service.openAmdEntry('w1', amdModelId)
       await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
-      await loopbackCallback()(
-        new URL(
-          `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-        )
-      )
+      await loopbackCallback()(portalCallback())
       await pending
 
       expect(mocks.openExternal.mock.calls.at(-1)).toEqual([entryUrl])
@@ -2175,15 +3122,12 @@ describe('CherryCloudService', () => {
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce())
     for (let index = 1; index < clicks; index++) requests.push(service.startSubscription(`w${index + 1}`))
     await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith(`w${clicks}`))
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual(['https://cloud.cherryai.com/account/plans'])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry()])
     opened.resolve()
     await Promise.all(requests)
 
     await service.startSubscription('w3')
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      'https://cloud.cherryai.com/account/plans',
-      'https://cloud.cherryai.com/account/plans'
-    ])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry(), accountPlansEntry()])
     await service._doStop()
   })
 
@@ -2195,18 +3139,11 @@ describe('CherryCloudService', () => {
     const second = service.startSubscription('w2')
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
     const login = service.startLogin()
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
     await Promise.all([first, second])
     await expect(login).resolves.toMatchObject({ outcome: 'signed-in' })
-    expect(requestCalls('/api/v1/desktop/authorizations')).toHaveLength(1)
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      `http://localhost:8084/desktop/authorize?authorization_id=${authorizationId}`,
-      'https://cloud.cherryai.com/account/plans'
-    ])
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(1)
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl, accountPlansEntry()])
     await service._doStop()
   })
 
@@ -2218,20 +3155,14 @@ describe('CherryCloudService', () => {
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
     const login = service.startLogin()
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => true })
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
     await pending
     await expect(login).resolves.toMatchObject({ outcome: 'signed-in' })
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      `http://localhost:8084/desktop/authorize?authorization_id=${authorizationId}`
-    ])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl])
     expect((await service.getStatus()).phase).toBe('signed-in')
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => false })
     await service.startSubscription('w2')
-    expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe('https://cloud.cherryai.com/account/plans')
+    expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe(accountPlansEntry())
     await service._doStop()
   })
 
@@ -2246,9 +3177,7 @@ describe('CherryCloudService', () => {
       if (end === 'cancel') await service.cancelLogin()
       else await service._doStop()
       await Promise.all([first, second])
-      expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-        `http://localhost:8084/desktop/authorize?authorization_id=${authorizationId}`
-      ])
+      expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl])
       if (end === 'cancel') await service._doStop()
     }
   )
@@ -2275,20 +3204,19 @@ describe('CherryCloudService', () => {
   })
 
   it('releases failed authentication so a later subscription can retry', async () => {
-    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', '')
+    mocks.portal.beginSignIn.mockRejectedValueOnce(
+      new AccountsPortalError('network_error', 'config-service did not answer')
+    )
     const service = await createService()
     await expect(service.startSubscription('w1')).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
     expect(mocks.openExternal).not.toHaveBeenCalled()
-    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', 'cloud-login-test-secret')
     mockAuthorizationFlow()
     const retry = service.startSubscription('w2')
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
     await service.cancelLogin()
     await retry
-    expect(requestCalls('/api/v1/desktop/authorizations')).toHaveLength(1)
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      `http://localhost:8084/desktop/authorize?authorization_id=${authorizationId}`
-    ])
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(2)
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl])
     await service._doStop()
   })
 
@@ -2309,10 +3237,7 @@ describe('CherryCloudService', () => {
     await old
     const joined = service.startSubscription('w3')
     await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith('w3'))
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      'https://cloud.cherryai.com/account/plans',
-      'https://cloud.cherryai.com/account/plans'
-    ])
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry(), accountPlansEntry()])
     newBrowser.resolve()
     await Promise.all([next, joined])
     await service._doStop()
@@ -2330,20 +3255,16 @@ describe('CherryCloudService', () => {
     const nextAccountId = '00000000-0000-4000-8000-000000000021'
     const exchanged = exchangeResponse()
     exchanged.account.account.id = nextAccountId
-    mockAuthorizationFlow(authorizationResponse(), exchanged)
+    mockAuthorizationFlow(exchanged)
     mockModelSync({ ...accountSnapshot, account: { id: nextAccountId }, entitlements: [] }, { data: [] })
     await startAuthorization(service)
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
     const next = service.startSubscription('w2')
     try {
       await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledTimes(3))
       await next
       expect((await service.getStatus()).accountId).toBe(nextAccountId)
-      expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe('https://cloud.cherryai.com/account/plans')
+      expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe(accountPlansEntry(nextAccountId))
     } finally {
       oldBrowser.resolve()
       await Promise.all([old, next])
@@ -2374,10 +3295,11 @@ describe('CherryCloudService', () => {
 
       const sync = service['syncEntitledModels']()
       const syncFailure = expect(sync).rejects.toMatchObject({ name: 'TimeoutError' })
-      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
       const requestSignals = mocks.netFetch.mock.calls.map(([, init]) => init.signal)
 
       expect(timeout).toHaveBeenCalledWith(30_000)
+      // Account and catalog share the sync deadline; the gateway catalog adds its own shorter bound to it.
       expect(requestSignals[0]).toBe(requestSignals[1])
       timeoutController.abort(new DOMException('The operation timed out', 'TimeoutError'))
 
@@ -2387,6 +3309,141 @@ describe('CherryCloudService', () => {
     } finally {
       timeout.mockRestore()
     }
+  })
+
+  describe('behind a slow Cloud', () => {
+    const entitledModelIds = ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go']
+    const plansPath = '/api/v1/account/plans'
+    const catalogPath = '/v1/models?limit=1000&catalog=full'
+    /** A reply the server sends only after `ms`, the way a loaded Cloud answers. */
+    const after =
+      (ms: number, response: () => Response): RouteReply =>
+      () =>
+        new Promise<Response>((resolve) => setTimeout(() => resolve(response()), ms))
+    let timeout: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      // Node's own timeout timer ignores fake time; this one runs on it with the same 30-second budget.
+      timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        const controller = new AbortController()
+        setTimeout(
+          () => controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+          ms
+        )
+        return controller.signal
+      })
+    })
+
+    afterEach(() => {
+      timeout.mockRestore()
+      vi.useRealTimers()
+    })
+
+    it('gives a model sync queued behind a failing refresh its own 30 seconds', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')),
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(
+        catalogPath,
+        jsonResponse(cloudModelCatalog),
+        after(20_000, () => jsonResponse(cloudModelCatalog))
+      )
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const settled = Promise.allSettled([
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' }),
+        service['syncEntitledModels']()
+      ])
+      await vi.advanceTimersByTimeAsync(40_000)
+      const [refresh, sync] = await settled
+
+      expect(refresh).toMatchObject({ status: 'fulfilled', value: { outcome: 'failed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+    })
+
+    it('gives a full refresh queued behind a failing model sync its own 30 seconds', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')),
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const pendingSync = service['syncEntitledModels']()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(requestCalls('/api/v1/account')).toHaveLength(1)
+      const settled = Promise.allSettled([
+        pendingSync,
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      ])
+      await vi.advanceTimersByTimeAsync(40_000)
+      const [sync, refresh] = await settled
+
+      expect(sync).toMatchObject({ status: 'rejected' })
+      expect(refresh).toMatchObject({
+        status: 'fulfilled',
+        value: { outcome: 'refreshed', receipt: { plans: { freshness: 'fresh' } } }
+      })
+    })
+
+    it('answers a model sync from the refresh that ran ahead of it in the queue', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const settled = Promise.allSettled([
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' }),
+        service['syncEntitledModels']()
+      ])
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [refresh, sync] = await settled
+
+      expect(refresh).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+      expect(requestCalls(catalogPath)).toHaveLength(1)
+    })
+
+    it('reads once for full refreshes that queue up before one starts', async () => {
+      const service = await createSignedInService()
+      const scopeId = service.getCurrentScopeId()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot)),
+        jsonResponse(accountSnapshot)
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const pendingSync = service['syncEntitledModels']()
+      await vi.advanceTimersByTimeAsync(0)
+      const leaving = new AbortController()
+      const settled = Promise.allSettled([
+        pendingSync,
+        service.refreshAccount({ scopeId, reason: 'notification', signal: leaving.signal }),
+        service.refreshAccount({ scopeId, reason: 'initial' }),
+        service.refreshAccount({ scopeId: 'previous-account', reason: 'notification' }),
+        service.refreshAccount({ scopeId, reason: 'focus_refresh' })
+      ])
+      leaving.abort()
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [, left, initial, stale, focus] = await settled
+
+      expect(left).toMatchObject({ status: 'fulfilled', value: { outcome: 'aborted' } })
+      expect(stale).toMatchObject({ status: 'fulfilled', value: { outcome: 'superseded' } })
+      expect(initial).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(focus).toEqual(initial)
+      expect(requestCalls(plansPath)).toHaveLength(1)
+    })
   })
 
   it('cancels model sync requests when the service stops', async () => {
@@ -2399,7 +3456,7 @@ describe('CherryCloudService', () => {
 
     const sync = service['syncEntitledModels']()
     const syncFailure = expect(sync).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
     const requestSignals = mocks.netFetch.mock.calls.map(([, init]) => init.signal)
 
     await service._doStop()
@@ -2414,12 +3471,13 @@ describe('CherryCloudService', () => {
     const catalogRequest = deferred<Response>()
     mockCloudRoute('/api/v1/account', accountRequest.promise)
     mockCloudRoute('/v1/models?limit=1000&catalog=full', catalogRequest.promise)
+    mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalogOf(cloudModelCatalog)))
     mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
     mockCloudRoute('/api/v1/product-sessions/refresh', cloudErrorResponse(401, 'REAUTH_REQUIRED'))
 
     const sync = service['syncEntitledModels']()
     const syncFailure = expect(sync).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
     await service.authenticatedFetch('/v1/messages', { method: 'POST' })
 
     accountRequest.resolve(jsonResponse(accountSnapshot))
@@ -2436,25 +3494,21 @@ describe('CherryCloudService', () => {
     const oldCatalogRequest = deferred<Response>()
     mockCloudRoute('/api/v1/account', oldAccountRequest.promise)
     mockCloudRoute('/v1/models?limit=1000&catalog=full', oldCatalogRequest.promise)
+    mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalogOf(cloudModelCatalog)))
     mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
     mockCloudRoute('/api/v1/product-sessions/refresh', cloudErrorResponse(401, 'REAUTH_REQUIRED'))
 
     const oldSync = service['syncEntitledModels']()
     const oldSyncFailure = expect(oldSync).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
     await service.authenticatedFetch('/v1/messages', { method: 'POST' })
 
     mockAuthorizationFlow()
     mockModelSync()
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
 
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(8))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(9))
     oldAccountRequest.resolve(
       jsonResponse({
         ...accountSnapshot,
@@ -2559,43 +3613,68 @@ describe('CherryCloudService', () => {
     }
   })
 
-  it('times out a token refresh without clearing the retriable Session', async () => {
+  it.each([
+    ['the transport resent the request', () => cloudErrorResponse(409, 'REQUEST_REPLAYED')],
+    [
+      'the connection dropped',
+      () => {
+        throw new TypeError('net::ERR_CONNECTION_RESET')
+      }
+    ],
+    [
+      'it timed out',
+      () => {
+        throw new DOMException('The operation timed out', 'TimeoutError')
+      }
+    ]
+  ])('collects a rotation whose response was lost because %s', async (_cause, lostResponse) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
 
     try {
       const service = await createSignedInService()
-      const firstTimeout = new AbortController()
-      const secondTimeout = new AbortController()
-      const timeout = vi
-        .spyOn(AbortSignal, 'timeout')
-        .mockReturnValueOnce(firstTimeout.signal)
-        .mockReturnValueOnce(secondTimeout.signal)
-      try {
-        mockCloudRoute('/api/v1/product-sessions/refresh', (init) => {
-          return new Promise<Response>((_resolve, reject) => {
-            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-          })
-        })
-        clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
+      mockCloudRoute('/api/v1/product-sessions/refresh', lostResponse, jsonResponse(refreshedTokenSet()))
+      mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
+      clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
 
-        const request = service.authenticatedFetch('/v1/models')
-        const requestFailure = expect(request).rejects.toMatchObject({ name: 'TimeoutError' })
-        await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledOnce())
-        expect(timeout).toHaveBeenCalledWith(30_000)
-        expect(requestCalls('/api/v1/product-sessions/refresh')[0][1]).toMatchObject({ redirect: 'error' })
-        firstTimeout.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      await expect(service.authenticatedFetch('/v1/models')).resolves.toHaveProperty('status', 200)
 
-        await requestFailure
-        expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-
-        mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
-        mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
-        await expect(service.authenticatedFetch('/v1/models')).resolves.toHaveProperty('status', 200)
-      } finally {
-        timeout.mockRestore()
-      }
+      // The server hands the same result to the old refresh token, but only under a new request ID.
+      const refreshes = requestCalls('/api/v1/product-sessions/refresh').map(([, init]) => init)
+      expect(refreshes.map((init) => JSON.parse(Buffer.from(init.body).toString()).refresh_token)).toEqual([
+        token('G'),
+        token('G')
+      ])
+      expect(new Set(refreshes.map((init) => new Headers(init.headers).get('Cherry-Request-ID'))).size).toBe(2)
+      expect(mocks.savedSession).toMatchObject({ refreshToken: token('I') })
     } finally {
       clock.mockRestore()
+    }
+  })
+
+  it('gives up on a refresh while the server would still accept its token, and keeps the Session', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = await createSignedInService()
+      const startedAt = Date.now()
+      const sentAfter: number[] = []
+      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+      mockCloudRoute(
+        '/api/v1/product-sessions/refresh',
+        ...Array.from({ length: 20 }, () => () => {
+          sentAfter.push(Date.now() - startedAt)
+          throw new TypeError('net::ERR_CONNECTION_RESET')
+        })
+      )
+
+      const failure = expect(service.authenticatedFetch('/v1/messages')).rejects.toThrow('net::ERR_CONNECTION_RESET')
+      await vi.advanceTimersByTimeAsync(120_000)
+      await failure
+
+      expect(sentAfter.length).toBeGreaterThan(3)
+      expect(Math.max(...sentAfter)).toBeLessThan(50_000)
+      expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -2630,6 +3709,8 @@ describe('CherryCloudService', () => {
 
     try {
       const service = await createSignedInService()
+      const refreshed = vi.fn()
+      service.onCredentialsRefreshed(refreshed)
       mocks.sessionReplace.mockImplementationOnce(() => {
         throw new Error('database is read-only')
       })
@@ -2640,6 +3721,8 @@ describe('CherryCloudService', () => {
 
       expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
       expect(mocks.savedSession).toBeNull()
+      expect(service.getAccessTokenRefreshAt()).toBeNull()
+      expect(refreshed).not.toHaveBeenCalled()
     } finally {
       clock.mockRestore()
     }
@@ -2863,6 +3946,374 @@ describe('CherryCloudService', () => {
       expect(response.status).toBe(429)
       expect(requestCalls('/api/v1/account')).toHaveLength(0)
     })
+
+    // The server's `is_default` free model: standalone, with a request-count pool the account snapshot never lists.
+    describe('standalone default model', () => {
+      const freeDefault = 'cherryai-subscription::free-default'
+      const standaloneCatalog = {
+        data: [
+          {
+            ...cloudModelCatalog.data[1],
+            id: 'free-default',
+            display_name: 'Free Default',
+            standalone: true,
+            requires_login: true,
+            is_default: true
+          },
+          cloudModelCatalog.data[1]
+        ]
+      }
+      const unsubscribed = (quotaPools: unknown[] = []) => ({
+        ...accountSnapshot,
+        entitlements: accountSnapshot.entitlements.filter((entitlement) => entitlement.is_free),
+        quota_pools: quotaPools
+      })
+      const quotaRefusal = (retryAfter: string | null) => {
+        const response = cloudErrorResponse(429, 'QUOTA_EXHAUSTED')
+        if (retryAfter !== null) response.headers.set('Retry-After', retryAfter)
+        return response
+      }
+      const modelBody = (model: string) => JSON.stringify({ model, messages: [], max_tokens: 8 })
+      const signedInWithCatalog = async () => {
+        const service = await createSignedInService()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        const synced = await service['syncEntitledModels']()
+        expect(synced).toMatchObject({ defaultModelId: freeDefault, quotaExhaustedModelIds: [] })
+        expect(synced.freeModelIds).toContain(freeDefault)
+        return service
+      }
+      const stallAccountRefresh = () => {
+        const stalled = new Promise<Response>(() => undefined)
+        mockCloudRoute('/api/v1/account', stalled)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', stalled)
+        mockCloudRoute('/api/v1/account/plans', stalled)
+      }
+      const exhaustedModelIds = (service: CherryCloudService) => {
+        const { models } = service.getAccountReceipt()
+        return models.freshness === 'fresh' ? models.value.quotaExhaustedModelIds : undefined
+      }
+
+      it.each(['/v1/messages', '/v1/chat/completions'])(
+        'reports a refused %s request as exhausted before the account refresh answers',
+        async (path) => {
+          const service = await signedInWithCatalog()
+          mockCloudRoute(path, quotaRefusal('3600'))
+          stallAccountRefresh()
+
+          const response = await service.modelFetch(path, { method: 'POST', body: modelBody('free-default') })
+
+          expect(response.status).toBe(429)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+          expect(mocks.broadcast).toHaveBeenLastCalledWith(
+            'cherry_cloud.account_changed',
+            expect.objectContaining({ reason: 'quota_refusal' })
+          )
+        }
+      )
+
+      it('keeps the model exhausted through later syncs until Retry-After passes, then republishes', async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(3_600_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it.each([
+        ['is missing', null],
+        ['is not a number of seconds', 'Wed, 21 Oct 2030 07:28:00 GMT']
+      ])('holds the model for a minute when Retry-After %s', async (_case, retryAfter) => {
+        vi.useFakeTimers()
+        try {
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal(retryAfter))
+          stallAccountRefresh()
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.advanceTimersByTimeAsync(59_000)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('leaves an is_default model served by a free plan pool to the account snapshot', async () => {
+        const service = await createSignedInService()
+        const planCatalog = {
+          data: standaloneCatalog.data.map((model) => ({ ...model, standalone: false }))
+        }
+        const freePlan = (used: number) => ({
+          ...accountSnapshot,
+          entitlements: [{ ...accountSnapshot.entitlements[0], model_ids: ['free-default'] }],
+          quota_pools: [
+            {
+              model_ids: ['free-default'],
+              windows: [{ limit_units: 100, used_units: used, active_reserved_units: 0, remaining_units: 100 - used }]
+            }
+          ]
+        })
+        mockModelSync(freePlan(10), planCatalog)
+        expect(await service['syncEntitledModels']()).toMatchObject({
+          defaultModelId: freeDefault,
+          freeModelIds: [freeDefault]
+        })
+        const account = deferred<Response>()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        mockCloudRoute('/api/v1/account', account.promise)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(planCatalog))
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([])
+        account.resolve(jsonResponse(freePlan(10)))
+        await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+
+        expect(exhaustedModelIds(service)).toEqual([])
+        mockModelSync(freePlan(100), planCatalog)
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+      })
+
+      it('forgets the refusal when the user signs out', async () => {
+        const service = await signedInWithCatalog()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        stallAccountRefresh()
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([freeDefault])
+        await vi.waitFor(() => expect(requestCalls('/api/v1/account/plans')).toHaveLength(1))
+
+        mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+        await service.revokeCurrentSession()
+        mockAuthorizationFlow()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        await startAuthorization(service)
+        await loopbackCallback()(portalCallback())
+
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([])
+      })
+
+      it('still marks a large gzipped standalone model request refused on 429', async () => {
+        const service = await signedInWithCatalog()
+        const body = JSON.stringify({
+          model: 'free-default',
+          messages: [{ role: 'user', content: 'quota check '.repeat(150) }]
+        })
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        stallAccountRefresh()
+
+        await service.modelFetch('/v1/messages', { method: 'POST', body })
+
+        const [[, init]] = requestCalls('/v1/messages')
+        expect(new Headers(init.headers).get('Content-Encoding')).toBe('gzip')
+        expect(exhaustedModelIds(service)).toEqual([freeDefault])
+      })
+    })
+  })
+
+  describe('model request gzip compression', () => {
+    const verifyDeviceSignature = (
+      publicKeyBase64Url: string,
+      method: string,
+      requestTarget: string,
+      headers: Headers,
+      wireBody: Uint8Array
+    ) => {
+      const bodyHash = createHash('sha256').update(wireBody).digest('hex')
+      expect(headers.get('Cherry-Body-SHA256')).toBe(bodyHash)
+      const canonical = [
+        'cherry-device-signature-v2',
+        method.toUpperCase(),
+        requestTarget,
+        headers.get('Cherry-Timestamp') ?? '',
+        headers.get('Cherry-Request-ID') ?? '',
+        bodyHash,
+        headers.get('Idempotency-Key') ?? '',
+        headers.get('Cherry-Machine-Code') ?? ''
+      ].join('\n')
+      const spkiPrefix = Buffer.from('302a300506032b6570032100', 'hex')
+      const key = createPublicKey({
+        key: Buffer.concat([spkiPrefix, Buffer.from(publicKeyBase64Url, 'base64url')]),
+        format: 'der',
+        type: 'spki'
+      })
+      return verify(
+        null,
+        Buffer.from(canonical, 'utf8'),
+        key,
+        Buffer.from(headers.get('Cherry-Signature') ?? '', 'base64url')
+      )
+    }
+
+    it.each(['/v1/messages', '/v1/chat/completions'])(
+      'gzips large signed POST %s bodies and signs the compressed wire bytes',
+      async (path) => {
+        const service = await createSignedInService()
+        const payload = {
+          model: 'claude-sonnet',
+          messages: [{ role: 'user', content: 'hello cherry cloud '.repeat(120) }]
+        }
+        const body = JSON.stringify(payload)
+        mockCloudRoute(path, jsonResponse({ id: 'ok' }))
+
+        const response = await service.modelFetch(path, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': String(Buffer.byteLength(body, 'utf8')),
+            'Content-Encoding': 'br'
+          },
+          body
+        })
+
+        expect(response.status).toBe(200)
+        const [[, init]] = requestCalls(path)
+        const headers = new Headers(init.headers)
+        expect(headers.get('Content-Encoding')).toBe('gzip')
+        expect(headers.get('Content-Length')).toBeNull()
+        const wireBody = init.body as Uint8Array
+        expect(wireBody).toBeInstanceOf(Uint8Array)
+        expect(Buffer.from(gunzipSync(wireBody)).toString('utf8')).toBe(body)
+        expect(verifyDeviceSignature(mocks.savedDevice!.publicKey, 'POST', path, headers, wireBody)).toBe(true)
+      }
+    )
+
+    it('does not compress non-model signed POST routes', async () => {
+      const service = await createSignedInService()
+      const body = JSON.stringify({ pad: 'a'.repeat(2048) })
+      mockCloudRoute('/api/v1/amd/desktop/entry', jsonResponse({ ok: true }))
+
+      const response = await service.authenticatedFetch('/api/v1/amd/desktop/entry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/api/v1/amd/desktop/entry')
+      const headers = new Headers(init.headers)
+      expect(headers.get('Content-Encoding')).toBeNull()
+      const wireBody = init.body as Uint8Array
+      expect(Buffer.from(wireBody).toString('utf8')).toBe(body)
+      expect(
+        verifyDeviceSignature(mocks.savedDevice!.publicKey, 'POST', '/api/v1/amd/desktop/entry', headers, wireBody)
+      ).toBe(true)
+    })
+
+    it('gzips large guest model POST bodies and computes HMAC over the compressed wire bytes', async () => {
+      const service = await createService()
+      const body = JSON.stringify({
+        model: 'guest-model',
+        messages: [{ role: 'user', content: 'guest payload '.repeat(150) }]
+      })
+      mockCloudRoute('/v1/chat/completions', jsonResponse({ id: 'done' }))
+
+      const response = await service.modelFetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body, 'utf8')) },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/v1/chat/completions')
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(headers.get('Content-Encoding')).toBe('gzip')
+      expect(headers.get('Content-Length')).toBeNull()
+      const wireBody = init.body as Uint8Array
+      expect(wireBody).toBeInstanceOf(Uint8Array)
+      expect(Buffer.from(gunzipSync(wireBody)).toString('utf8')).toBe(body)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`POST\n/v1/chat/completions\n\ncherry-studio\n${timestamp}\n`)
+          .update(wireBody)
+          .digest('hex')
+      )
+    })
+
+    it('sends guest model POST bodies above 4 MiB uncompressed', async () => {
+      const service = await createService()
+      const padLength = 4 * 1024 * 1024 + 1
+      const body = JSON.stringify({ model: 'guest-model', pad: 'a'.repeat(padLength) })
+      mockCloudRoute('/v1/chat/completions', jsonResponse({ id: 'done' }))
+
+      const response = await service.modelFetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/v1/chat/completions')
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(headers.get('Content-Encoding')).toBeNull()
+      expect(init.body).toBe(body)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`POST\n/v1/chat/completions\n\ncherry-studio\n${timestamp}\n${body}`)
+          .digest('hex')
+      )
+    })
+
+    it('aborts signed inference dispatch when local sign-out happens during async gzip', async () => {
+      const service = await createSignedInService()
+      // Prime cached machine code so signedFetch reaches async compression directly.
+      mockCloudRoute(
+        '/api/v1/amd/desktop/status',
+        jsonResponse({ status: 'existing_account', action: 'login', activated: false, registration_enabled: false })
+      )
+      await service.getAmdStatus()
+      mocks.netFetch.mockClear()
+
+      const compressionStarted = deferred<void>()
+      const compression = deferred<Uint8Array<ArrayBuffer> | null>()
+      mocks.tryGzipJsonBodyOverride = () => {
+        compressionStarted.resolve()
+        return compression.promise
+      }
+      const body = JSON.stringify({
+        model: 'claude-sonnet',
+        messages: [{ role: 'user', content: 'signout '.repeat(200) }]
+      })
+
+      const pendingRequest = service.modelFetch('/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+      await compressionStarted.promise
+
+      mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+      await service.revokeCurrentSession()
+      await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/current')).toHaveLength(1))
+
+      const gzipped = gzipSync(Buffer.from(body, 'utf8'))
+      const payload = new Uint8Array(gzipped.byteLength)
+      payload.set(gzipped)
+      compression.resolve(payload)
+
+      const response = await pendingRequest
+      expect(response.status).toBe(401)
+      expect(await response.json()).toMatchObject({ error: { type: 'authentication_error' } })
+      expect(requestCalls('/v1/messages')).toHaveLength(0)
+    })
   })
 
   it('adds an idempotency key to signed Anthropic message requests', async () => {
@@ -2936,12 +4387,7 @@ describe('CherryCloudService', () => {
     mockAuthorizationFlow()
     mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
     await startAuthorization(service)
-    const createBody = authorizationRequestBody()
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
     pendingRevoke.resolve(new Response(null, { status: 204 }))
     await pendingRevoke.promise
 
@@ -3096,13 +4542,74 @@ describe('CherryCloudService', () => {
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
   })
 
+  it('emits once after persisting and replacing credentials without a status change', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
+    try {
+      const service = await createSignedInService()
+      const status = await service.getStatus()
+      const statusChanged = vi.fn()
+      service.onStatusChanged(statusChanged)
+      const observed = vi.fn(() => ({
+        deadline: service.getAccessTokenRefreshAt(),
+        refreshToken: mocks.savedSession?.refreshToken
+      }))
+      service.onCredentialsRefreshed(observed)
+      expect(service.getAccessTokenRefreshAt()).toBe(Date.parse('2030-01-02T03:09:00Z'))
+
+      clock.mockReturnValue(Date.parse('2030-01-02T03:01:00Z'))
+      const pending = deferred<Response>()
+      mockCloudRoute('/api/v1/product-sessions/refresh', pending.promise)
+      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'), jsonResponse({}))
+      const rotation = service.authenticatedFetch('/v1/messages', { method: 'POST' })
+      await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1))
+      expect(observed).not.toHaveBeenCalled()
+
+      pending.resolve(jsonResponse(refreshedTokenSet()))
+      await expect(rotation).resolves.toHaveProperty('status', 200)
+      expect(observed).toHaveBeenCalledOnce()
+      expect(observed).toHaveReturnedWith({
+        deadline: Date.parse('2030-01-02T03:10:00Z'),
+        refreshToken: token('I')
+      })
+      expect(statusChanged).not.toHaveBeenCalled()
+      expect(mocks.broadcast).not.toHaveBeenCalled()
+      expect(await service.getStatus()).toEqual(status)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('emits no rotation on sign-out or when a pending refresh is superseded', async () => {
+    const service = await createSignedInService()
+    const refreshed = vi.fn()
+    service.onCredentialsRefreshed(refreshed)
+    const pending = deferred<Response>()
+    mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+    mockCloudRoute('/api/v1/product-sessions/refresh', pending.promise)
+    mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+    const request = service.authenticatedFetch('/v1/messages', { method: 'POST' })
+    const superseded = expect(request).rejects.toThrow('Cherry Cloud session changed while refresh was in progress')
+    await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1))
+
+    await expect(service.revokeCurrentSession()).resolves.toHaveProperty('phase', 'signed-out')
+    expect(service.getAccessTokenRefreshAt()).toBeNull()
+    expect(refreshed).not.toHaveBeenCalled()
+
+    pending.resolve(jsonResponse(refreshedTokenSet()))
+    await superseded
+    expect(service.getAccessTokenRefreshAt()).toBeNull()
+    expect(refreshed).not.toHaveBeenCalled()
+  })
+
   it.each([
     [503, 'SERVICE_UNAVAILABLE'],
     [429, 'RATE_LIMITED'],
-    [409, 'REQUEST_REPLAYED'],
     [401, 'UNKNOWN_ERROR']
   ])('keeps credentials and returns the refresh failure (%s %s) to every waiting request', async (status, code) => {
     const service = await createSignedInService()
+    const refreshed = vi.fn()
+    service.onCredentialsRefreshed(refreshed)
+    const refreshAt = service.getAccessTokenRefreshAt()
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const savedSession = structuredClone(mocks.savedSession)
     const pendingRefresh = deferred<Response>()
@@ -3124,13 +4631,16 @@ describe('CherryCloudService', () => {
     expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1)
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
     expect(mocks.savedSession).toEqual(savedSession)
+    expect(service.getAccessTokenRefreshAt()).toBe(refreshAt)
+    expect(refreshed).not.toHaveBeenCalled()
     mockCloudRoute('/v1/messages', jsonResponse({ type: 'message' }))
     await expect(service.authenticatedFetch('/v1/messages')).resolves.toHaveProperty('status', 200)
   })
 
   it.each([new TypeError('Network unavailable'), new DOMException('Timed out', 'TimeoutError')])(
-    'keeps credentials and propagates a refresh transport failure: %s',
+    'keeps credentials and fails at once when a refresh finds the device offline: %s',
     async (error) => {
+      mocks.isOnline.mockReturnValueOnce(false)
       const service = await createSignedInService()
       // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
       const savedSession = structuredClone(mocks.savedSession)
@@ -3286,11 +4796,7 @@ describe('CherryCloudService', () => {
     mockAuthorizationFlow()
     mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
     await startAuthorization(service)
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
     await service['syncEntitledModels']()
     pendingOldRequest.resolve(cloudErrorResponse(409, 'REQUEST_REPLAYED'))
 
@@ -3418,11 +4924,7 @@ describe('CherryCloudService', () => {
     mockAuthorizationFlow()
     mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
     await startAuthorization(service)
-    await loopbackCallback()(
-      new URL(
-        `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
-      )
-    )
+    await loopbackCallback()(portalCallback())
     await service['syncEntitledModels']()
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const newCredentials = structuredClone(mocks.savedSession)
@@ -3494,16 +4996,11 @@ describe('CherryCloudService', () => {
     try {
       vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
       mocks.appIsPackaged = true
-      mockAuthorizationFlow(authorizationResponse(), exchangeResponse(600, '2030-01-02T03:00:05Z'))
+      mockAuthorizationFlow(exchangeResponse(600, '2030-01-02T03:00:05Z'))
       mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
       const service = await createService()
       await startAuthorization(service)
-      const createBody = authorizationRequestBody()
-      await loopbackCallback()(
-        new URL(
-          `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${createBody.state}`
-        )
-      )
+      await loopbackCallback()(portalCallback())
       await service['syncEntitledModels']()
       mocks.modelCreate.mockClear()
       mocks.modelBulkUpdate.mockClear()

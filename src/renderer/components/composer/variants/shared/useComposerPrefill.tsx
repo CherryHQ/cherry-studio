@@ -2,7 +2,7 @@ import type { RefObject } from 'react'
 import { useEffect, useEffectEvent, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox } from '@cherrystudio/ui'
+import { Checkbox, ControlRow } from '@cherrystudio/ui'
 import { cacheService } from '@renderer/data/CacheService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
@@ -54,12 +54,15 @@ export function useComposerPrefill(
         content: (
           <div className="flex flex-col gap-3">
             <span>{t('chat.input.prefill.replace_content')}</span>
-            <div className="flex items-center gap-2">
-              <Checkbox id={dontAskId} size="sm" onCheckedChange={(checked) => (hideNextTime = checked === true)} />
-              <label htmlFor={dontAskId} className="cursor-pointer text-foreground text-sm leading-none">
+            <ControlRow
+              as="div"
+              control={
+                <Checkbox id={dontAskId} size="sm" onCheckedChange={(checked) => (hideNextTime = checked === true)} />
+              }>
+              <label htmlFor={dontAskId} className="cursor-pointer text-foreground">
                 {t('chat.input.prefill.dont_ask_again')}
               </label>
-            </div>
+            </ControlRow>
           </div>
         ),
         okText: t('chat.input.prefill.replace'),

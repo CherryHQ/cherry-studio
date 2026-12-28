@@ -29,19 +29,13 @@ describe('manual backup filenames', () => {
       resolveHostname = resolve
     })
 
-    vi.mocked(ipcApi.request).mockReturnValue(deviceType as never)
-    vi.stubGlobal('window', {
-      ...window,
-      api: {
-        ...window.api,
-        system: { ...window.api.system, getHostname: vi.fn(() => hostname) }
-      }
-    })
+    vi.mocked(ipcApi.request).mockImplementation(((route: string) =>
+      route === 'system.get_hostname' ? hostname : deviceType) as never)
 
     const fileName = createDefaultBackupFileName()
 
     expect(ipcApi.request).toHaveBeenCalledWith('system.get_device_type')
-    expect(window.api.system.getHostname).toHaveBeenCalledOnce()
+    expect(ipcApi.request).toHaveBeenCalledWith('system.get_hostname')
 
     resolveHostname('macbook')
     resolveDeviceType('desktop')
@@ -51,7 +45,8 @@ describe('manual backup filenames', () => {
 
   it('keeps full and slim folder backups started in the same minute distinct', async () => {
     const writeBackup = vi.fn()
-    vi.stubGlobal('api', { file: { selectFolder: async () => '/backups' }, backup: { backup: writeBackup } })
+    vi.mocked(ipcApi.request).mockResolvedValue('/backups' as never)
+    vi.stubGlobal('api', { backup: { backup: writeBackup } })
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 0, 2, 10, 30, 5, 100))
     await backup(false)

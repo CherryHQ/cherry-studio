@@ -49,7 +49,7 @@ function gatewayModelError(message: string, status: number): Error & { status: n
   return error
 }
 
-async function getEntitledCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
+async function getGatewayCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const sync = application.get('CherryCloudService').syncEntitledModelsIfStale()
@@ -59,7 +59,7 @@ async function getEntitledCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
         timer = setTimeout(resolve, CLOUD_CATALOG_WAIT_MS, undefined)
       })
     ])
-    return new Set(result?.entitledModelIds)
+    return new Set(result?.gatewayAvailableModelIds)
   } catch (error) {
     logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
     return new Set()
@@ -99,6 +99,18 @@ async function listAllAvailableModels(providers?: Provider[]): Promise<Model[]> 
   }
 }
 
+/** The gateway address that selects a catalog model, honoring its `apiModelId`. */
+export function gatewayAddressForUniqueModelId(uniqueModelId: UniqueModelId): string {
+  const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+  let apiModelId = modelId
+  try {
+    apiModelId = modelService.getByKey(providerId, modelId).apiModelId ?? modelId
+  } catch {
+    // A model outside the catalog falls back to its internal id.
+  }
+  return formatGatewayModelId(providerId, apiModelId)
+}
+
 /**
  * Project a data-layer `Model` into the OpenAI `/v1/models` entry shape. The `id` is
  * the gateway-addressable `"providerId:apiModelId"`.
@@ -110,6 +122,20 @@ function transformModelToOpenAi(model: Model, provider?: Provider): ApiModel {
     object: 'model',
     created: Math.floor(Date.now() / 1000),
     owned_by: model.ownedBy || provider?.name || model.providerId
+  }
+}
+
+export async function assertGatewayModelAccess(target: ResolvedGatewayModelAddress, address: string): Promise<void> {
+  if (!isManagedCherryCloudModel(target.providerId)) return
+  const snapshot = await application
+    .get('CherryCloudService')
+    .syncEntitledModelsIfStale()
+    .catch((error: unknown) => {
+      logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
+      return undefined
+    })
+  if (!snapshot?.gatewayAvailableModelIds?.includes(target.uniqueModelId)) {
+    throw gatewayModelError(`Model "${address}" is not available through the API gateway`, 400)
   }
 }
 
@@ -169,16 +195,16 @@ export async function resolveGatewayModelAddress(
   return { providerId, apiModelId: match.id, uniqueModelId: match.candidate.id, provider, model: match.candidate }
 }
 
-export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string }[]> {
+export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string; model: Model }[]> {
   try {
     const providers = getAvailableProviders()
-    const entitledCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
-      ? await getEntitledCherryCloudModelIds()
+    const gatewayCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
+      ? await getGatewayCherryCloudModelIds()
       : null
     const models = await listAllAvailableModels(providers)
 
     // Deduplicate by the gateway-addressable id ("providerId:apiModelId").
-    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string }>()
+    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string; model: Model }>()
     for (const model of models) {
       const provider = providers.find((p) => p.id === model.providerId)
       // External-CLI providers carry no app-side credentials and cannot be proxied.
@@ -190,13 +216,13 @@ export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; na
       if (!isPublicGatewayRoutableModel(model)) {
         continue
       }
-      if (isManagedCherryCloudModel(model.providerId) && !entitledCloudModels?.has(model.id)) {
+      if (isManagedCherryCloudModel(model.providerId) && !gatewayCloudModels?.has(model.id)) {
         continue
       }
 
       const apiModel = transformModelToOpenAi(model, provider)
       if (!uniqueModels.has(apiModel.id)) {
-        uniqueModels.set(apiModel.id, { apiModel, name: model.name })
+        uniqueModels.set(apiModel.id, { apiModel, name: model.name, model })
       }
     }
 

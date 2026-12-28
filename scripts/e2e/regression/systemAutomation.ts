@@ -781,6 +781,8 @@ export function openExternalText(platform: Platform, paths: RunPaths, candidateP
     )
   } else {
     const script = [
+      '$ErrorActionPreference = "Stop"',
+      `$null = New-Item -ItemType Directory -Force -Path '${escapePowerShell(join(paths.evidence, 'native-diagnostics'))}'`,
       `$fixture = Start-Process -FilePath notepad.exe -ArgumentList '"${escapePowerShell(filePath)}"' -PassThru`,
       '$deadline = [DateTime]::UtcNow.AddSeconds(20)',
       'do {',
@@ -789,10 +791,54 @@ export function openExternalText(platform: Platform, paths: RunPaths, candidateP
       '  if ($fixture.MainWindowHandle -eq 0) { Start-Sleep -Milliseconds 200 }',
       '} while ($fixture.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)',
       'if ($fixture.MainWindowHandle -eq 0) { throw "External editor window was not found" }',
-      '$shell = New-Object -ComObject WScript.Shell',
-      'if (-not $shell.AppActivate($fixture.Id)) { throw "External editor could not be activated" }',
-      'Start-Sleep -Milliseconds 500',
-      '$shell.SendKeys("^a")',
+      '$attempts = @(); $selectedLength = 0; $selected = $false; $uiaAttempts = 3',
+      'for ($attempt = 1; $attempt -le $uiaAttempts + 1; $attempt++) {',
+      '  $fallback = $attempt -gt $uiaAttempts',
+      '  $selectedLength = 0; $documentLength = 0; $selectionError = $null; $errorMessage = $null; $stage = "activate"',
+      '  if ($attempt -gt 1) { Start-Sleep -Milliseconds 200 }',
+      '  try {',
+      '    $shell = New-Object -ComObject WScript.Shell',
+      '    if (-not $shell.AppActivate($fixture.Id)) { throw "External editor could not be activated" }',
+      '    Start-Sleep -Milliseconds 500',
+      '    if ($fallback) {',
+      '      $stage = "sendkeys-select"',
+      '      $shell.SendKeys("^a")',
+      '      Start-Sleep -Milliseconds 200',
+      '    } else {',
+      '      $stage = "uia-initialize"',
+      '      Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
+      '      $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $fixture.Id)',
+      '      $textCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty, $true)',
+      '      $editorCondition = [Windows.Automation.AndCondition]::new($condition, $textCondition)',
+      '      $stage = "uia-window"',
+      '      $fixture.Refresh()',
+      '      $window = [Windows.Automation.AutomationElement]::FromHandle($fixture.MainWindowHandle)',
+      '      $stage = "uia-editor"',
+      '      $editor = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $editorCondition)',
+      '      if (-not $editor) { throw "Owned external editor has no text control" }',
+      '      $stage = "uia-text-pattern"',
+      '      $text = $editor.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)',
+      '      $stage = "uia-focus"',
+      '      $editor.SetFocus()',
+      '      $stage = "uia-select"',
+      '      $text.DocumentRange.Select()',
+      '      $stage = "uia-read-document"',
+      '      $documentText = $text.DocumentRange.GetText(-1)',
+      '      $stage = "uia-read-selection"',
+      '      $selectedText = (($text.GetSelection() | ForEach-Object { $_.GetText(-1) }) -join "")',
+      '      $documentLength = $documentText.Length',
+      '      $selectedLength = $selectedText.Length',
+      '      $selected = ($documentLength -gt 0 -and $selectedText -eq $documentText)',
+      '      if (-not $selected) { throw "Selected text does not cover the document (selected=$selectedLength, document=$documentLength)" }',
+      '    }',
+      '  } catch {',
+      '    $selectionError = $_.Exception.GetType().Name',
+      '    $errorMessage = $_.Exception.Message.Substring(0, [Math]::Min(200, $_.Exception.Message.Length))',
+      '  }',
+      '  $attempts += @{ attempt = $attempt; fallback = $fallback; stage = $stage; selectedLength = $selectedLength; documentLength = $documentLength; errorType = $selectionError; errorMessage = $errorMessage }',
+      `  [IO.File]::WriteAllText('${escapePowerShell(join(paths.evidence, 'native-diagnostics', 'native-external-text.json'))}', (@{ processId = $fixture.Id; selectionAttempts = $attempts } | ConvertTo-Json -Depth 6 -Compress))`,
+      '  if ($selected) { break }',
+      '}',
       '$fixture.Id'
     ].join('\n')
     const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -961,11 +1007,35 @@ function chooseNativeSelection(
       10
     )
     if (!Number.isInteger(macProductMajor)) throw new Error('Could not determine macOS product version')
-    const acceptButton =
-      macProductMajor >= 27
-        ? 'last button of splitter group 1 of window 1'
-        : 'button "Open" of splitter group 1 of window 1'
     const script = [
+      'on focusedOpenPanel(ownedProcess)',
+      'tell application "System Events"',
+      'set focusedWindow to value of attribute "AXFocusedWindow" of ownedProcess',
+      'if focusedWindow is not missing value then',
+      'if exists attribute "AXIdentifier" of focusedWindow then',
+      'if value of attribute "AXIdentifier" of focusedWindow is "open-panel" and not (exists sheet 1 of focusedWindow) then return focusedWindow',
+      'end if',
+      'end if',
+      'return missing value',
+      'end tell',
+      'end focusedOpenPanel',
+      // Search panel chrome by identifier because navigation can change the accessibility hierarchy.
+      'on openButtonEnabled(panelElement, depth)',
+      'if panelElement is missing value then return false',
+      'tell application "System Events"',
+      'repeat with candidateButton in buttons of panelElement',
+      'if exists attribute "AXIdentifier" of candidateButton then',
+      'if value of attribute "AXIdentifier" of candidateButton is "OKButton" then return enabled of candidateButton',
+      'end if',
+      'end repeat',
+      'if depth > 0 then',
+      'repeat with childGroup in ((groups of panelElement) & (splitter groups of panelElement))',
+      'if my openButtonEnabled(contents of childGroup, depth - 1) then return true',
+      'end repeat',
+      'end if',
+      'return false',
+      'end tell',
+      'end openButtonEnabled',
       'on run argv',
       'set startedAt to current date',
       'set deadline to startedAt + 35',
@@ -973,23 +1043,17 @@ function chooseNativeSelection(
       'set observed to "process or panel unavailable"',
       'try',
       'tell application "System Events"',
-      'tell (first application process whose unix id is (item 2 of argv as integer))',
+      'set ownedProcess to first application process whose unix id is (item 2 of argv as integer)',
+      'tell ownedProcess',
       'set frontmost to true',
       ...[
         {
           stage: 'panel',
           cap: 10,
           action: [],
-          condition: '(exists splitter group 1 of window 1)',
-          extra: [
-            macProductMajor >= 27
-              ? 'if (count of buttons of splitter group 1 of window 1) ≥ 2 then'
-              : `if exists ${acceptButton} then`,
-            'set previousWindowCount to count of windows',
-            'if previousWindowCount > 0 then set reached to true',
-            'end if'
-          ].join('\n'),
-          detail: 'panel splitter group or accept button missing'
+          condition: 'my focusedOpenPanel(ownedProcess) is not missing value',
+          extra: 'set previousWindowCount to count of windows\nif previousWindowCount > 0 then set reached to true',
+          detail: 'owned Open panel is not focused'
         },
         {
           stage: 'go-to-folder',
@@ -1028,16 +1092,18 @@ function chooseNativeSelection(
         {
           stage: 'accept-disabled',
           cap: 5,
-          action: selectAll
-            ? [...(macProductMajor < 27 ? ['key code 124'] : []), 'keystroke "a" using command down']
-            : [],
-          condition: `enabled of ${acceptButton}`,
+          // In column view, Right moves focus from the directory to its contents.
+          action: selectAll ? ['key code 124', 'keystroke "a" using command down'] : [],
+          condition: 'my openButtonEnabled(my focusedOpenPanel(ownedProcess), 3)',
           detail: 'accept button is not enabled'
         },
         {
           stage: 'completion',
           cap: 5,
-          action: ['if not frontmost then error "Owned native file panel is not frontmost"', 'key code 36'],
+          action: [
+            'if not frontmost or my focusedOpenPanel(ownedProcess) is missing value then error "Owned native file panel is not frontmost"',
+            'key code 36'
+          ],
           condition: '(count of windows) < previousWindowCount',
           detail: 'panel window count did not decrease'
         }

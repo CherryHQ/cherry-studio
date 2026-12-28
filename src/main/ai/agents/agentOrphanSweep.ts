@@ -4,15 +4,18 @@ import path from 'node:path'
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
+import type {
+  AgentSessionContextRuntimeKind,
+  AgentSessionContextRuntimeMeta
+} from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
 import { listEntries, reclaimStale } from '@main/ai/runtime/orphanSessionReclaim'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
 
 import { WORKSPACE_STORAGE_SUFFIXES } from './agentWorkspaceStorage'
-import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
 
 const logger = loggerService.withContext('AgentOrphanSweep')
 
@@ -21,6 +24,9 @@ const AGENT_DIR_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 /** Artifacts touched within this window are presumed in-flight (file-sweep parity). */
 const FRESHNESS_GATE_MS = 5 * 60 * 1000
+
+/** Bound per-sweep info log payload size while keeping reclaimed paths auditable. */
+const MAX_LOGGED_REMOVED_PATHS = 50
 
 export interface AgentSweepReport {
   removed: string[]
@@ -42,7 +48,7 @@ export interface AgentSweepReport {
  *    workspaces, claimed by `agent_workspace.path`. Workspace rows survive
  *    Delete and are removed at session purge.
  *  - each runtime driver's own session persistence, claimed by the union of
- *    resume tokens on surviving `agent_session_message` rows and the live runtime snapshot.
+ *    active/pending `agent_session_context` native thread ids and the live runtime snapshot.
  *
  * Trashed sessions claim compressed workspaces and interrupted-operation artifacts
  * too, so restore stays lossless. Removal failures are logged for the next run.
@@ -62,6 +68,7 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
   const options: OrphanSessionReclaimOptions = { freshnessGateMs: FRESHNESS_GATE_MS, now: Date.now() }
   const agentsRoot = application.getPath('feature.agents.data')
   const workspacesRoot = application.getPath('feature.agents.system_workspaces')
+  const reclaimWorkspace = application.get('AgentWorkspaceStorageService').createOrphanSweep(options)
 
   const agentIds = new Set(
     db
@@ -109,14 +116,14 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
     for (const workspace of candidates) {
       signal?.throwIfAborted()
       try {
-        const artifacts = await agentWorkspaceStorageService.reclaimOrphanWorkspace(workspace, options)
+        const artifacts = await reclaimWorkspace(workspace)
         removed.push(...artifacts)
         if (artifacts.length) workspaceDirs++
       } catch (error) {
         logger.warn('Workspace orphan cleanup retained for retry', { workspace, error })
       }
     }
-    const release = agentWorkspaceStorageService.reserveWorkspaceStorage([dateDir])
+    const release = application.get('AgentWorkspaceStorageService').reserveWorkspaceStorage([dateDir])
     if (typeof release === 'function') {
       try {
         await removeIfEmpty(dateDir, removed)
@@ -129,7 +136,15 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
   signal?.throwIfAborted()
   const { runtimeSessions, failedDrivers } = await reclaimRuntimeSessions(removed, options, signal)
 
-  logger.info('agent-orphan-sweep', { event: 'agent-orphan-sweep', agentDirs, workspaceDirs, runtimeSessions })
+  logger.info('agent-orphan-sweep', {
+    event: 'agent-orphan-sweep',
+    agentDirs,
+    workspaceDirs,
+    runtimeSessions,
+    removedCount: removed.length,
+    removed: removed.slice(0, MAX_LOGGED_REMOVED_PATHS),
+    ...(removed.length > MAX_LOGGED_REMOVED_PATHS ? { removedTruncated: true } : {})
+  })
   return { removed, failedDrivers }
 }
 
@@ -144,21 +159,59 @@ async function reclaimRuntimeSessions(
   signal?: AbortSignal
 ): Promise<{ runtimeSessions: Record<string, number>; failedDrivers: string[] }> {
   const drivers = runtimeDriverRegistry.getAgentSessionDrivers().filter((driver) => driver.reclaimOrphanSessions)
-  if (drivers.length === 0) return { runtimeSessions: {}, failedDrivers: [] }
+  const piDurableDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
 
+  const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
   const keptResumeTokens = new Set([
-    ...agentSessionMessageService.listAllRuntimeResumeTokens(),
-    ...application.get('AgentSessionRuntimeService').listClaimedResumeTokens()
+    ...agentSessionContextService.listActiveNativeThreadIds(),
+    ...(runtimeService?.listClaimedResumeTokens?.() ?? [])
   ])
   const runtimeSessions: Record<string, number> = {}
   const failedDrivers: string[] = []
+
+  if (piDurableDriver?.reclaimDurableBackend) {
+    for (const store of agentSessionContextService.reclaimableDurableStores()) {
+      signal?.throwIfAborted()
+      try {
+        const paths = await piDurableDriver.reclaimDurableBackend(store.id)
+        removed.push(...paths)
+        runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
+      } catch (error) {
+        logger.warn('Durable store autoGC failed — residue retried next sweep', { durableStoreId: store.id, error })
+      }
+    }
+  }
+
+  if (piDurableDriver?.compactDurableBackend) {
+    for (const storeId of agentSessionContextService.listCompactionCandidateStoreIds()) {
+      signal?.throwIfAborted()
+      try {
+        await piDurableDriver.compactDurableBackend(storeId)
+      } catch (error) {
+        logger.warn('Durable compaction deferred until next sweep', { storeId, error })
+      }
+    }
+  }
+
+  if (piDurableDriver?.reclaimOrphanDurableFiles) {
+    try {
+      const paths = await piDurableDriver.reclaimOrphanDurableFiles({
+        freshnessGateMs: options.freshnessGateMs,
+        now: options.now
+      })
+      removed.push(...paths)
+      runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
+    } catch (error) {
+      logger.warn('Orphan durable file sweep failed — residue retried next sweep', { error })
+    }
+  }
 
   for (const driver of drivers) {
     signal?.throwIfAborted()
     try {
       const result = await driver.reclaimOrphanSessions!(keptResumeTokens, options)
       removed.push(...result.removed)
-      runtimeSessions[driver.type] = result.removed.length
+      runtimeSessions[driver.type] = (runtimeSessions[driver.type] ?? 0) + result.removed.length
     } catch (error) {
       failedDrivers.push(driver.type)
       logger.warn('Runtime session reclaim failed — residue retried next sweep', { runtime: driver.type, error })
@@ -166,6 +219,75 @@ async function reclaimRuntimeSessions(
   }
 
   return { runtimeSessions, failedDrivers }
+}
+
+export type ScopedAutoGcTarget = {
+  readonly id: string
+  readonly runtimeKind: AgentSessionContextRuntimeKind
+  readonly durableStoreId: string | null
+  readonly runtimeMeta: AgentSessionContextRuntimeMeta | null
+  readonly nativeThreadId: string | null
+}
+
+/**
+ * Reclaim storage owned by explicitly `reclaimable` DB-tracked contexts outside the send hot path.
+ * Bypasses heuristic mtime freshness gates while strictly enforcing claim, recovery, and sidecar gates.
+ */
+export async function runScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): Promise<string[]> {
+  if (targets.length === 0 || hasPendingRestore()) return []
+  const seenStores = new Set<string>()
+  const seenTranscripts = new Set<string>()
+  const removed: string[] = []
+
+  const piDurableDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+  const claudeDriver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
+
+  for (const target of targets) {
+    if (hasPendingRestore()) return removed
+    if (target.runtimeKind === 'pi-durable' && target.durableStoreId) {
+      if (seenStores.has(target.durableStoreId) || !piDurableDriver?.reclaimDurableBackend) continue
+      seenStores.add(target.durableStoreId)
+      try {
+        removed.push(...(await piDurableDriver.reclaimDurableBackend(target.durableStoreId)))
+      } catch (error) {
+        logger.warn('Scoped Durable autoGC failed — retained for periodic sweep', {
+          durableStoreId: target.durableStoreId,
+          error
+        })
+      }
+    } else if (target.runtimeKind === 'claude-code' && target.nativeThreadId) {
+      const configDir = target.runtimeMeta?.configDir ?? null
+      const key = `${configDir ?? 'default'}:${target.nativeThreadId}`
+      if (seenTranscripts.has(key) || !claudeDriver?.reclaimTranscript) continue
+      seenTranscripts.add(key)
+      try {
+        removed.push(...(await claudeDriver.reclaimTranscript(target.id, target.nativeThreadId, configDir)))
+      } catch (error) {
+        logger.warn('Scoped Claude autoGC failed — retained for periodic sweep', {
+          contextId: target.id,
+          nativeThreadId: target.nativeThreadId,
+          error
+        })
+      }
+    }
+  }
+  return removed
+}
+
+export function enqueueScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): void {
+  if (targets.length === 0 || hasPendingRestore()) return
+  const snapshot = targets.map((t) => ({
+    id: t.id,
+    runtimeKind: t.runtimeKind,
+    durableStoreId: t.durableStoreId,
+    runtimeMeta: t.runtimeMeta,
+    nativeThreadId: t.nativeThreadId
+  }))
+  queueMicrotask(() => {
+    void runScopedAutoGc(snapshot).catch((error) => {
+      logger.warn('Async scoped autoGC pass failed — residue retained for periodic sweep', { error })
+    })
+  })
 }
 
 export async function reclaimPurgedRuntimeSessions(purgedResumeTokens: ReadonlySet<string>): Promise<void> {

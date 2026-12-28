@@ -67,7 +67,8 @@ export const COLON_VARIANT_SUFFIXES = [
   ':thinking',
   ':exacto',
   ':latest',
-  ':cloud'
+  ':cloud',
+  ':tee'
 ]
 
 export const HYPHEN_VARIANT_SUFFIXES = [
@@ -124,7 +125,7 @@ export const QUANTIZATION_SUFFIXES = ['-fp8', '-fp16', '-bf16', '-awq', '-int4',
 // a YYMM, or an MMDD — all requiring a valid month (01-12) and day (01-31), so sizes/versions
 // (`glm-4-9b`, `qwen3-235b`) are never touched. A leading `@…` tag is also dropped (`gemini-2-0@001`).
 const DATE_SNAPSHOT_PATTERN =
-  /-20\d{2}-(?:0[1-9]|1[0-2])-(?:[0-2]\d|3[01])$|-20\d{2}(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$|-(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])$/
+  /-20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$|-20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$|-(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$|-2\d(?:0[1-9]|1[0-2])$/
 
 // Bedrock re-lists other creators' models as cross-vendor ARNs: a leading region(s)+vendor DOTTED
 // prefix (`us.anthropic.`, `global.meta.`) and/or a vendor DASH prefix (`meta-llama`, `cohere-command`),
@@ -262,6 +263,19 @@ export function normalizeVersionSeparators(modelId: string): string {
   return modelId.replace(/(\d)[,._p](?=\d)/g, '$1-')
 }
 
+export function providerOfferCanonicalPriority({
+  apiModelId,
+  modelId
+}: {
+  apiModelId?: string
+  modelId: string
+}): number {
+  if (!apiModelId || apiModelId === modelId) return 3
+  const apiName = normalizeVersionSeparators(apiModelId.slice(apiModelId.lastIndexOf('/') + 1).toLowerCase())
+  if (apiName === modelId) return 2
+  return stripDateSnapshot(apiName) === modelId ? 1 : 0
+}
+
 export function stripQuantization(modelId: string): string {
   for (const suffix of QUANTIZATION_SUFFIXES) {
     if (modelId.endsWith(suffix)) {
@@ -314,6 +328,14 @@ export function colonVariantTagToHyphen(modelId: string): string {
   return modelId
 }
 
+const MODEL_ALIASES = new Map<string, string>([
+  // AI Studio's Models API returns this undocumented alias for the Helium row.
+  ['gemini-4-helium', 'gemini-helium']
+])
+
+/** Fold undocumented provider aliases onto the catalog's canonical id. */
+export const foldModelAliases = (modelId: string): string => MODEL_ALIASES.get(modelId) ?? modelId
+
 /**
  * Normalize a model ID to its canonical form.
  * This is the single source of truth for model ID normalization.
@@ -349,5 +371,5 @@ export function normalizeModelId(modelId: string, options: { keepParameterSize?:
   // Underscores are an interchangeable separator (HF-style `bce-embedding-base_v1`). The catalog folds
   // them to `-` (every base id is dash-only), so fold here too or such ids would never resolve.
   baseName = baseName.replace(/_/g, '-')
-  return baseName
+  return foldModelAliases(baseName)
 }

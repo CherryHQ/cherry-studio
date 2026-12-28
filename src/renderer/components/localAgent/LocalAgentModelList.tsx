@@ -143,16 +143,14 @@ export function LocalAgentModelList({
               )}
             </div>
           ) : (
-            <Tooltip content={t('common.search')}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={styles.searchIconButton}
-                aria-label={t('common.search')}
-                onClick={() => setSearchOpen(true)}>
-                <Search className={styles.toolbarHeaderIcon} />
-              </Button>
-            </Tooltip>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={styles.searchIconButton}
+              aria-label={t('common.search')}
+              onClick={() => setSearchOpen(true)}>
+              <Search className={styles.toolbarHeaderIcon} />
+            </Button>
           )}
         </div>
         <Button
@@ -247,7 +245,9 @@ export function LocalAgentModelList({
                     aria-description={details}
                     aria-pressed={checked}
                     disabled={disabled || !!restriction}
-                    onClick={() => void onSelect(model?.id)}>
+                    onClick={() => {
+                      if (!checked) void onSelect(model?.id)
+                    }}>
                     <LocalAgentModelAvatar model={model} presetId={presetId} size={26} className={styles.rowAvatar} />
                     <span className={cn(styles.rowLabel, 'min-w-0 flex-1 truncate text-left')}>{label}</span>
                     {rowTags.length > 0 && (

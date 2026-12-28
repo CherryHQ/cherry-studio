@@ -1,6 +1,8 @@
 ---
 description: Unified aiSdk ToolEntry registry — built-in web/kb tools, MCP sync, meta-tools, and deferred exposition
 sources:
+  - src/main/services/plugins/builtin
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/tools/adapters/aiSdk
   - src/main/ai/tools/adapters/claudeCode/agentTools.ts
 ---
@@ -52,7 +54,7 @@ its separate runtime naming contract.
 
 ## Built-in tools
 
-`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **eleven**
+`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **fourteen**
 entries:
 
 | Namespace | Tools | Current gate |
@@ -61,12 +63,20 @@ entries:
 | `kb` | `kb_list`, `kb_search`, `kb_read`, `kb_manage` | At least one in-scope knowledge base |
 | `file` | `read_file` | First-party conversation attachments exist |
 | `fs` | `fs_read` | Persisted/offloaded tool output can be read back |
+| `automation` | `automation_repl`, `automation_repl_reset` | The request enables the built-in browser or Computer Use |
 | `mcp_resource` | `mcp_resource_list`, `mcp_resource_read` | An in-scope MCP resource server exists |
 | `image` | `generate_image` | Assistant opt-in plus a configured painting model |
+| `ui` | `render_ui` | The Inline UI switch is on in a conversation; never deferred |
 
-Registration happens in `builtin/registerBuiltinTools.ts` (`registerBuiltinTools`). Each
-tool's `applies` predicate gates it on the current request scope; the gate is
-not limited to assistant settings.
+At startup, `registerBuiltinTools` loads the factories declared by built-in
+plugins through `src/main/services/plugins/builtin/aiSdk.ts`. Browser and
+Computer Use share one pair of entries. The host registers attachment reads,
+output paging and MCP resources directly. Each entry's `applies` predicate
+checks request scope when the request selects tools. Disabling a plugin
+therefore does not require rebuilding the process registry. A built-in tool
+that requires approval stays visible for review instead of being deferred.
+Before execution, the adapter checks for disabled components and newly
+required approvals so an earlier selection cannot bypass a settings change.
 
 ## MCP tools
 
@@ -160,10 +170,9 @@ The injected three are added to the tool set by `applyDeferExposition` when
   `<DEFERRED_TOOLS>` section needs to enumerate (so the model knows what
   namespaces exist).
 
-**Approval-gated tools are never deferred.** A force-prompt MCP tool is registered
-with `defer: 'never'` — `mcp/mcpTools.ts` reads `isMcpToolForcePromptBySource` once
-to drive both `defer` and `needsApproval` — so it stays inline and the SDK's native
-approval gate fires on it. Deferring it would drop it from the SDK tool-set, so the
+**Approval-gated tools are never deferred.** The shared MCP decision drives
+both `defer` and `needsApproval`. A tool that needs consent stays inline.
+Deferring it would drop it from the SDK tool-set, so the
 gate would never fire and it would be reachable only through `tool_invoke` with no
 approval card. As a runtime backstop the `tool_invoke` / `tool_exec` meta-tools also
 call `isApprovalGated` at execution time and refuse a gated tool (covering the

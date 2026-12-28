@@ -22,10 +22,7 @@ export {
  * 更新Markdown字符串中的代码块内容。
  *
  * 代码块按内容定位：渲染用的文本经过分块、引用标签等变换，位置与原始文本对不上，
- * 只有代码内容在两边一致。命中的围栏代码块只替换自身片段，其余文本逐字节保留。
- *
- * 引用块内、与列表标记同行、或缩进式的代码块无法安全地原位替换，退回到 remark-stringify
- * 整篇重排，此时会有默认格式化操作（补充换行符、转义等）。
+ * 只有代码内容在两边一致。只替换命中代码块的原文范围，保留周围的 Markdown。
  *
  * 未加围栏的 HTML 在渲染时被合成为代码块，原始文本里没有对应的 code 节点，
  * 此时按 html 节点的起止边界原位替换。
@@ -61,19 +58,23 @@ export function updateCodeBlock(raw: string, originalContent: string, newContent
   if (matches.length !== 1) return null
 
   const node = matches[0]
-  const start = node.position?.start.offset
-  const end = node.position?.end.offset
-  if (start !== undefined && end !== undefined && (raw[start] === '`' || raw[start] === '~')) {
-    const indent = raw.slice(raw.lastIndexOf('\n', start - 1) + 1, start)
-    if (indent.trim() === '') {
-      const root: Root = { type: 'root', children: [{ ...node, value: newContent }] }
-      const fenced = unified().use(remarkStringify).stringify(root).replace(/\n$/, '')
-      return raw.slice(0, start) + fenced.replace(/\n(?=[^\n])/g, `\n${indent}`) + raw.slice(end)
-    }
-  }
+  const { start, end } = node.position ?? {}
+  if (start?.offset === undefined || end?.offset === undefined) return null
 
-  node.value = newContent
-  return unified().use(remarkStringify).stringify(tree)
+  // Continuation lines keep quote markers, but a list marker becomes indentation.
+  const prefix = raw
+    .slice(start.offset - start.column + 1, start.offset)
+    .replace(/[^\s>]/g, ' ')
+    .replace(/>$/, '> ')
+  const root: Root = { type: 'root', children: [{ ...node, value: newContent.replace(/\r\n?/g, '\n') }] }
+  const fenced = unified().use(remarkStringify).stringify(root).replace(/\n$/, '')
+  const lineBreak = /\r\n?|\n/
+  const eol = raw.slice(start.offset, end.offset).match(lineBreak)?.[0] ?? newContent.match(lineBreak)?.[0] ?? '\n'
+  const replacement = fenced.replace(
+    /\n([^\n]*)/g,
+    (_, line: string) => eol + (line ? prefix + line : prefix.trimEnd())
+  )
+  return raw.slice(0, start.offset) + replacement + raw.slice(end.offset)
 }
 
 const latexMathParser = unified().use(remarkParse).use(remarkLatexMath).freeze()
@@ -107,8 +108,10 @@ export function convertLatexMathToDollars(markdown: string): string {
   return result + markdown.slice(cursor)
 }
 
+const codeParser = unified().use(remarkParse).freeze()
+
 /**
- * 将 Markdown 字符串转换为纯文本。
+ * 将 Markdown 字符串转换为纯文本。代码块和行内代码只去掉定界符，内容保持原样。
  * @param markdown Markdown 字符串。
  * @returns 纯文本字符串。
  */
@@ -116,6 +119,39 @@ export const markdownToPlainText = (markdown: string): string => {
   if (!markdown) {
     return ''
   }
-  // 直接用 remove-markdown 库，使用默认的 removeMarkdown 参数
-  return removeMarkdown(markdown)
+  if (!/`|~~~/.test(markdown)) return removeMarkdown(markdown)
+
+  // remove-markdown strips `<T>`, `[i][j]`, `__x__` and `# comments` inside code too, so hide code from it.
+  let sentinel = '\uE000'
+  while (markdown.includes(sentinel)) sentinel += '\uE000'
+  const inlineCodes: string[] = []
+  const stripProse = (prose: string) =>
+    removeMarkdown(prose).replace(
+      new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'),
+      (_, index) => inlineCodes[Number(index)]
+    )
+
+  let cursor = 0
+  let prose = ''
+  let result = ''
+  visit(codeParser.parse(markdown), (node) => {
+    if (node.type !== 'code' && node.type !== 'inlineCode') return
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined) return
+
+    prose += markdown.slice(cursor, start)
+    cursor = end
+    if (node.type === 'code') {
+      // Prose around a block is stripped separately: an unclosed `<` before it must not swallow the block.
+      // The parser has already removed the list indentation that precedes the opening fence.
+      result += stripProse(prose.replace(/(^|\n)[ \t]+$/, '$1')) + node.value
+      prose = ''
+    } else {
+      prose += `${sentinel}${inlineCodes.length}${sentinel}`
+      inlineCodes.push(node.value)
+    }
+  })
+
+  return result + stripProse(prose + markdown.slice(cursor))
 }

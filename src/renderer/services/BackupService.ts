@@ -61,7 +61,7 @@ const setLocalBackupSyncState = (patch: Partial<RemoteSyncState>) => setBackupSy
 type ManualBackupOptions = { customFileName?: string }
 
 export async function backup(skipBackupFile = false) {
-  const selectFolder = await window.api.file.selectFolder()
+  const selectFolder = await ipcApi.request('file.select_folder', {})
   if (selectFolder) {
     const filename = `cherry-studio.${dayjs().format(BACKUP_FILENAME_TIMESTAMP_FORMAT)}.zip`
     // Use the direct compatibility archive with the selected full or slim resource set.
@@ -284,7 +284,7 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
       localBackupMaxBackups: 'data.backup.local.max_backups',
       localBackupSkipBackupFile: 'data.backup.local.skip_backup_file'
     })
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
+  const localBackupDir = await ipcApi.request('app.path.resolve', localBackupDirSetting)
   const finalFileName = customFileName
     ? customFileName.endsWith('.zip')
       ? customFileName
@@ -334,7 +334,7 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
 
 export async function restoreFromLocal(fileName: string) {
   const localBackupDirSetting = await preferenceService.get('data.backup.local.dir')
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
+  const localBackupDir = await ipcApi.request('app.path.resolve', localBackupDirSetting)
   await window.api.backup.restoreFromLocalBackup(fileName, localBackupDir)
   logger.info('[LocalBackup] Backup restore staged, app will restart')
 

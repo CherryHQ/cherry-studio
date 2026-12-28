@@ -5,13 +5,16 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { SerializedError } from '@renderer/types/error'
 import { readDefaultModel } from '@renderer/utils/model'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { DiagnosisResult } from '@shared/data/types/uiParts'
 import {
   classifyErrorCategory,
   isGroqServiceTierPermissionErrorMessage,
+  isInvalidInlineImageMessage,
   isMcpErrorMessage,
   isProxyErrorMessage,
-  isQuotaErrorMessage
+  isQuotaErrorMessage,
+  parseInsufficientCreditMaxTokens
 } from '@shared/utils/errorCategory'
 
 const logger = loggerService.withContext('errorDiagnosis')
@@ -85,6 +88,10 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   const finishReason = String(errorInfo.finishReason ?? '').toLowerCase()
   const source = context?.errorSource || String(errorInfo.source || '')
 
+  if (isCompactionContentFilterError(errorInfo)) {
+    return `## Context\nThe provider's content filter blocked the automatic context compaction summarization request, NOT necessarily the user's message itself. Suggest retrying, editing and trimming the triggering message, switching to another model, or using /clear to start a fresh context. DO NOT suggest checking the API key or billing.\n`
+  }
+
   if (['content-filter', 'content_filter', 'safety', 'recitation'].includes(finishReason)) {
     return `## Context\nThe provider's safety system blocked this response (finishReason=${finishReason}). Suggest rephrasing the prompt or removing sensitive content. DO NOT suggest checking the API key or billing.\n`
   }
@@ -118,6 +125,13 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     classifyErrorCategory({ text: msg, status, finishReason }) === 'permission'
 
   // Explicit billing signals win over the HTTP 429 rate-limit default.
+  // OpenRouter pre-authorises input + max_tokens: name the reservation vs the
+  // affordable budget instead of reporting a generic exhausted quota (#25536).
+  const creditReservation = parseInsufficientCreditMaxTokens(msg)
+  if (creditReservation) {
+    const provider = errorInfo.provider || context?.providerId || 'the provider'
+    return `## Context\n${provider} pre-authorised input + max_tokens at the output price but the remaining credit only covers ${creditReservation.affordable} output tokens while the request asked for ${creditReservation.requested}. The balance is not necessarily zero. Suggest lowering Max Tokens (or retrying with fewer max_tokens), then topping up or switching providers if it persists. Name the requested ${creditReservation.requested} and affordable ${creditReservation.affordable} numbers. DO NOT report only "quota exhausted" and DO NOT suggest waiting or that retrying the same max_tokens will help.\n`
+  }
   if (status === 402 || (!serviceTierPermission && isQuotaErrorMessage(msg))) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\nThe user's quota or account balance is exhausted on ${provider}. Suggest checking billing on the provider's website, topping up, or switching to a different provider. DO NOT suggest waiting or retrying - this is not a transient issue.\n`
@@ -131,6 +145,12 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   if (status === 403 || msg.includes('forbidden')) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\n${provider} refused this request with HTTP 403. The API key was NOT rejected as invalid, so this is usually an account plan, key permission, or resource-access restriction rather than a wrong key. Read the provider's own error text in the error data before concluding. DO NOT tell the user their API key is invalid or suggest regenerating it unless the provider's error text says so.\n`
+  }
+
+  // A malformed inline image is a request error; "too many requests" in the same text is not a 429 (#25923).
+  if (isInvalidInlineImageMessage(msg, status)) {
+    const provider = errorInfo.provider || context?.providerId || 'the provider'
+    return `## Context\n${provider} could not decode the inline image in this request: its data is not valid base64, often because it holds non-ASCII characters. This is a request error, so suggest checking the attachment and re-attaching or re-encoding the image. Do not suggest waiting out throttling, slowing requests, or switching models for higher limits.\n`
   }
 
   if (status === 429 || msg.includes('rate_limit') || msg.includes('rate limit') || msg.includes('too many requests')) {

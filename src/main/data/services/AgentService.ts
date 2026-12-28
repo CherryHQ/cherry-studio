@@ -5,6 +5,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { type AgentRow, agentTable as agentsTable, type InsertAgentRow } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
@@ -20,12 +21,13 @@ import {
   type LocalAgentProviderPrecondition
 } from '@data/services/AgentProviderService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
-import { agentTaskService, HEARTBEAT_PROMPT_SENTINEL } from '@data/services/AgentTaskService'
+import { agentTaskService } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { promptService } from '@data/services/PromptService'
 import { applyMoves, insertWithOrderKey } from '@data/services/utils/orderKey'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
@@ -34,7 +36,7 @@ import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
-import type { LocalAgentLaunchSettings, LocalAgentRuntime } from '@shared/ai/localAgent'
+import { type LocalAgentLaunchSettings, type LocalAgentRuntime, usesPresetAcpLaunch } from '@shared/ai/localAgent'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -56,6 +58,7 @@ import type { AgentType } from '@shared/data/types/agent'
 import { supportsHistoryImport } from '@shared/data/types/conversationImport'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { CodeCli } from '@shared/types/codeCli'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('AgentService')
@@ -65,11 +68,6 @@ export interface AgentUpdatedEvent {
   updates: UpdateAgentDto
   agent: AgentEntity
   taskScheduleIds?: string[]
-}
-
-export interface AgentCreatedEvent {
-  agentId: string
-  agent: AgentEntity
 }
 
 export interface AgentPurgeImpact {
@@ -312,21 +310,21 @@ function sameIds(current: readonly string[], expected: readonly string[]): boole
 }
 
 export class AgentService {
-  private readonly _onAgentCreated = new Emitter<AgentCreatedEvent>()
-  readonly onAgentCreated: Event<AgentCreatedEvent> = this._onAgentCreated.event
-
   private readonly _onAgentUpdated = new Emitter<AgentUpdatedEvent>()
   readonly onAgentUpdated: Event<AgentUpdatedEvent> = this._onAgentUpdated.event
 
+  getActiveTypeTx(tx: DbOrTx, agentId: string): AgentType {
+    const row = tx
+      .select({ type: agentsTable.type })
+      .from(agentsTable)
+      .where(and(eq(agentsTable.id, agentId), isNull(agentsTable.deletedAt)))
+      .get()
+    if (!row) throw DataApiErrorFactory.notFound('Agent', agentId)
+    return (row.type === 'cherry-claw' ? 'claude-code' : row.type) as AgentType
+  }
+
   assertActiveTx(tx: DbOrTx, agentId: string): void {
-    if (
-      !tx
-        .select({ id: agentsTable.id })
-        .from(agentsTable)
-        .where(and(eq(agentsTable.id, agentId), isNull(agentsTable.deletedAt)))
-        .get()
-    )
-      throw DataApiErrorFactory.notFound('Agent', agentId)
+    this.getActiveTypeTx(tx, agentId)
   }
 
   clearAvatarSlotTx(tx: DbOrTx, agentId: string): void {
@@ -410,7 +408,6 @@ export class AgentService {
         !req.localRuntime ||
         req.planModel ||
         req.smallModel ||
-        req.configuration?.heartbeat_enabled ||
         req.configuration?.scheduler_enabled ||
         req.model !== null ||
         req.mcps?.length ||
@@ -440,18 +437,7 @@ export class AgentService {
       configuration
     }
 
-    // Validate referenced skills before opening the write tx so the main path
-    // reports the missing resource as Skill, not as the Agent FK fallback. The
-    // write tx rechecks the same IDs before inserting the agent to close the
-    // delete-after-prevalidation race.
-    // AgentGlobalSkillService is resolved through the registry (not a direct import)
-    // to keep this service↔service edge out of the static import graph — see
-    // dataServiceRegistry.
-    for (const skillId of skillIds) {
-      if (!globalSkillService.getById(skillId)) {
-        throw DataApiErrorFactory.notFound('Skill', skillId)
-      }
-    }
+    this.assertSkillsExist(skillIds)
     this.assertKnowledgeBasesExistTx(application.get('DbService').getDb(), knowledgeBaseIds)
 
     const row = withSqliteErrors(
@@ -512,7 +498,6 @@ export class AgentService {
       }
     }
     notifyDataApiDataChange(effects)
-    this._onAgentCreated.fire({ agentId: id, agent })
     return agent
   }
 
@@ -683,15 +668,12 @@ export class AgentService {
   /** Publish an Agent creation/restore only after the caller-owned transaction commits. */
   emitAgentCreated(agent: AgentEntity): void {
     notifyDataApiDataChange([{ endpoint: '/agents', kind: 'membership', entityIds: [agent.id] }])
-    this._onAgentCreated.fire({ agentId: agent.id, agent })
   }
 
   /** Return the active built-in Agent or restore one from trusted package defaults. */
   ensureBuiltinAgent(input: EnsureBuiltinAgentInput): AgentEntity {
     const result = application.get('DbService').withWriteTx((tx) => this.ensureBuiltinAgentTx(tx, input))
 
-    // A restored builtin re-fires the creation event: post-commit
-    // provisioning subscribers (heartbeat schedule sync) must cover both.
     if (result.created || result.restored) {
       this.emitAgentCreated(result.agent)
     }
@@ -709,6 +691,12 @@ export class AgentService {
     return result[0]
   }
 
+  /** The Agent's name, including an Agent in the Recycle Bin; null when the row is gone. */
+  getNameIncludingDeletedTx(tx: DbOrTx, id: string): string | null {
+    const [row] = tx.select({ name: agentsTable.name }).from(agentsTable).where(eq(agentsTable.id, id)).limit(1).all()
+    return row?.name ?? null
+  }
+
   getImportTargetTx(tx: DbOrTx, id: string) {
     const row = tx
       .select()
@@ -722,7 +710,7 @@ export class AgentService {
   /** Usage overview of one live Agent; null when it does not exist. */
   getStats(id: string, now = Date.now()): AgentStats | null {
     const database = application.get('DbService').getDb()
-    if (!this.getAgent(id)) return null
+    if (!this.agentExists(id)) return null
     const since = now - STATS_WINDOW_MS
     const [sessions] = database
       .select({ count: count() })
@@ -731,7 +719,6 @@ export class AgentService {
         and(
           eq(agentSessionTable.agentId, id),
           eq(agentSessionTable.type, 'conversation'),
-          isNull(agentSessionTable.taskId),
           isNull(agentSessionTable.deletedAt)
         )
       )
@@ -743,7 +730,6 @@ export class AgentService {
         and(
           eq(jobTable.type, 'agent.task'),
           sql`json_extract(${jobTable.input}, '$.agentId') = ${id}`,
-          sql`json_extract(${jobTable.input}, '$.prompt') IS NOT ${HEARTBEAT_PROMPT_SENTINEL}`,
           gte(jobTable.startedAt, since),
           lte(jobTable.startedAt, now)
         )
@@ -928,7 +914,7 @@ export class AgentService {
   ): AgentEntity | null {
     // Preserve the existing not-found precedence before validating related IDs.
     // The authoritative configuration read still happens inside the write tx.
-    if (!this.findAgentRow(id)) return null
+    if (!this.agentExists(id)) return null
 
     // Handle mcps + knowledgeBaseIds separately — they live in junction tables, not the agent row.
     const newMcps = updates.mcps
@@ -940,23 +926,14 @@ export class AgentService {
       encryptedLocalEnv !== undefined ||
       expectedLocalProvider !== undefined
 
-    // Same two-step validation as createAgent: pre-check each id outside the write
-    // tx so a missing skill surfaces as `Skill` not-found (not the Agent FK
-    // fallback). The in-tx recheck that closes the delete-after-prevalidation race
-    // lives inside AgentGlobalSkillService.applyJoinUpdatesByAgentTx. Resolved via the
-    // registry to keep the service↔service edge out of the static import graph.
     if (newSkillUpdates !== undefined) {
-      for (const update of newSkillUpdates) {
-        if (!getDataService('AgentGlobalSkillService').getById(update.skillId)) {
-          throw DataApiErrorFactory.notFound('Skill', update.skillId)
-        }
-      }
+      this.assertSkillsExist(newSkillUpdates.map((update) => update.skillId))
     }
     if (newKnowledgeBaseIds !== undefined) {
       this.assertKnowledgeBasesExistTx(application.get('DbService').getDb(), newKnowledgeBaseIds)
     }
 
-    const taskScheduleIds = withSqliteErrors(
+    const { taskScheduleIds, clearedLocalModelSessionIds } = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
           const [current] = tx
@@ -967,11 +944,11 @@ export class AgentService {
             .all()
           if (!current) throw DataApiErrorFactory.notFound('Agent', id)
           let changedLocalEnabled: boolean | undefined
+          let clearedLocalModelSessionIds: string[] = []
           if (current.type === 'local') {
             if (
               updates.planModel ||
               updates.smallModel ||
-              updates.configuration?.heartbeat_enabled ||
               updates.configuration?.scheduler_enabled ||
               updates.model ||
               updates.mcps?.length ||
@@ -991,6 +968,24 @@ export class AgentService {
                 expectedLocalProvider
               )
               if (next.enabled !== previous?.enabled) changedLocalEnabled = next.enabled
+              if (previous) {
+                const lostDshGateway =
+                  previous.presetId === CodeCli.DEEPSEEK_HARNESS &&
+                  !previous.env.DSH_HOME &&
+                  usesPresetAcpLaunch(previous) &&
+                  (Boolean(next.env.DSH_HOME) || !usesPresetAcpLaunch(next))
+                if (
+                  previous.presetId !== next.presetId ||
+                  previous.executableOverride !== next.executableOverride ||
+                  (lostDshGateway && previous.providerId !== next.providerId)
+                ) {
+                  clearedLocalModelSessionIds = agentSessionService.clearLocalModelsForAgentTx(tx, id)
+                } else if (lostDshGateway) {
+                  clearedLocalModelSessionIds = agentSessionService.clearLocalModelsForAgentTx(tx, id, 'cherry')
+                } else if (previous.providerId !== next.providerId) {
+                  clearedLocalModelSessionIds = agentSessionService.clearLocalModelsForAgentTx(tx, id, 'native')
+                }
+              }
             }
           } else if (updatesLocalBinding) {
             throw DataApiErrorFactory.invalidOperation('update agent', 'Only local agents can bind a local provider')
@@ -1103,15 +1098,22 @@ export class AgentService {
             getDataService('AgentGlobalSkillService').applyJoinUpdatesByAgentTx(tx, id, newSkillUpdates)
           }
           if (replaceAvatarImage) this.clearAvatarSlotTx(tx, id)
-          return changedLocalEnabled !== undefined
-            ? agentTaskService.setOwnerStateTx(tx, id, changedLocalEnabled ? 'active' : 'trashed', Date.now())
-                .scheduleIds
-            : []
+          return {
+            taskScheduleIds:
+              changedLocalEnabled !== undefined
+                ? agentTaskService.setOwnerStateTx(tx, id, changedLocalEnabled ? 'active' : 'trashed', Date.now())
+                    .scheduleIds
+                : [],
+            clearedLocalModelSessionIds
+          }
         }),
       defaultHandlersFor('Agent', id)
     )
 
     if (updates.modelSessionId) agentSessionService.notifyModelUpdated(updates.modelSessionId)
+    if (clearedLocalModelSessionIds.length > 0) {
+      agentSessionService.notifyReadModelChange(clearedLocalModelSessionIds, 'projection')
+    }
     const updated = this.getAgent(id)
     if (updated) {
       this.notifyReadModelChange([id], 'projection')
@@ -1148,7 +1150,19 @@ export class AgentService {
       targetState?: 'active' | 'trashed'
       onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
     } = {}
-  ) {
+  ): {
+    deleted: boolean
+    deletedSessionIds: string[] | undefined
+    purgedSessionIds?: string[]
+    retainedSessionIds?: string[]
+    affectedSessionIds: string[]
+    affectedChannelIds: string[]
+    taskScheduleIds: string[]
+    changeKind: 'membership' | 'projection'
+    deliveryResults: ReturnType<typeof agentSessionService.prepareForAgentDeletionTx>['deliveryResults']
+    purgedSystemWorkspacePaths: string[]
+    touchedRunReports?: boolean
+  } {
     const permanent = options.permanent === true
     const deleteSessions = options.deleteSessions === true && (!permanent || options.targetState === 'active')
     const affectedChannelIds = permanent
@@ -1174,7 +1188,8 @@ export class AgentService {
 
       if (permanent) {
         const sessionImpact = agentSessionService.prepareForAgentDeletionTx(tx, id, {
-          deleteSessions
+          deleteSessions,
+          onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
         })
         return {
           ...this.deleteAgentTx(tx, id),
@@ -1227,6 +1242,14 @@ export class AgentService {
         deleteSessions && result.sessionImpact && 'deletedSessionIds' in result.sessionImpact
           ? result.sessionImpact.deletedSessionIds
           : undefined,
+      purgedSessionIds:
+        result.sessionImpact && 'purgedSessionIds' in result.sessionImpact ? result.sessionImpact.purgedSessionIds : [],
+      retainedSessionIds:
+        result.sessionImpact && 'retainedSessionIds' in result.sessionImpact
+          ? result.sessionImpact.retainedSessionIds
+          : deleteSessions
+            ? []
+            : (result.sessionImpact?.sessionIds ?? []),
       affectedSessionIds: result.sessionImpact?.sessionIds ?? [],
       affectedChannelIds,
       taskScheduleIds: result.sessionImpact?.taskScheduleIds ?? [],
@@ -1235,7 +1258,11 @@ export class AgentService {
       purgedSystemWorkspacePaths:
         result.sessionImpact && 'purgedSystemWorkspacePaths' in result.sessionImpact
           ? result.sessionImpact.purgedSystemWorkspacePaths
-          : []
+          : [],
+      touchedRunReports:
+        result.sessionImpact && 'touchedRunReports' in result.sessionImpact
+          ? result.sessionImpact.touchedRunReports
+          : false
     }
   }
 
@@ -1243,7 +1270,9 @@ export class AgentService {
     if (!impact.deleted) return
     agentTaskService.notifyReadModelChange(impact.taskScheduleIds)
     getDataService('AgentSessionMessageService').publishDeliveryChanges(impact.deliveryResults)
-    agentSessionService.notifyReadModelChange(impact.affectedSessionIds, impact.changeKind)
+    agentSessionService.notifyReadModelChange(impact.affectedSessionIds, impact.changeKind, undefined, {
+      touchedRunReports: impact.touchedRunReports
+    })
     if (impact.affectedChannelIds.length > 0)
       notifyDataApiDataChange([
         { endpoint: '/agent-channels', kind: 'projection', entityIds: impact.affectedChannelIds },
@@ -1256,8 +1285,10 @@ export class AgentService {
 
   deleteAgentTx(tx: DbOrTx, id: string): { rowsAffected: number } {
     pinService.purgeForEntityTx(tx, 'agent', id)
+    pluginStorageService.purgeForEntityTx(tx, 'agent', id)
     promptService.purgeForTargetTx(tx, 'agent', id)
     const result = tx.delete(agentsTable).where(eq(agentsTable.id, id)).run()
+    if (result.changes) agentProviderService.pruneUnreferencedTx(tx)
     return { rowsAffected: result.changes }
   }
 
@@ -1353,8 +1384,15 @@ export class AgentService {
   }
 
   agentExists(id: string): boolean {
-    const result = this.findAgentRow(id)
-    return !!result
+    const [row] = application
+      .get('DbService')
+      .getDb()
+      .select({ id: agentsTable.id })
+      .from(agentsTable)
+      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
+      .limit(1)
+      .all()
+    return row !== undefined
   }
 
   getLifecycleState(id: string): AgentLifecycleState {
@@ -1458,6 +1496,28 @@ export class AgentService {
         relation === 'mcps' ? { mcps: agent.mcps } : { knowledgeBaseIds: agent.knowledgeBaseIds ?? [] }
       this._onAgentUpdated.fire({ agentId: agent.id, updates, agent })
     }
+  }
+
+  private assertSkillsExist(skillIds: readonly string[]): void {
+    const uniqueIds = [...new Set(skillIds)]
+    if (uniqueIds.length === 0) return
+    if (uniqueIds.length === 1) {
+      if (!getDataService('AgentGlobalSkillService').getById(uniqueIds[0])) {
+        throw DataApiErrorFactory.notFound('Skill', uniqueIds[0])
+      }
+      return
+    }
+
+    const existing = application
+      .get('DbService')
+      .getDb()
+      .select({ id: agentGlobalSkillTable.id })
+      .from(agentGlobalSkillTable)
+      .where(inArray(agentGlobalSkillTable.id, uniqueIds))
+      .all()
+    const existingIds = new Set(existing.map((row) => row.id))
+    const missingId = uniqueIds.find((id) => !existingIds.has(id))
+    if (missingId) throw DataApiErrorFactory.notFound('Skill', missingId)
   }
 
   private assertKnowledgeBasesExistTx(tx: DbOrTx, knowledgeBaseIds: readonly string[]): void {
