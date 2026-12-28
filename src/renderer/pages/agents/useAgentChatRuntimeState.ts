@@ -73,6 +73,7 @@ import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model
 import { stripContextHandoffPart, stripEditDraftMetadata } from '@shared/data/types/uiParts'
 import { aiErrorCodes, agentSessionForkFailureReason, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import { isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
 
@@ -145,6 +146,89 @@ export function buildAgentSubmitStreamRequest(topicId: string, input: AgentTurnI
       ? { resendUnsentMessageId: input.options.body.resendUnsentMessageId }
       : {})
   }
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Main's `resendUnsentMessageId` is UUID-validated and only meaningful for a
+ * row Main actually persisted. Retry forwards the id only for real row ids so
+ * synthetic/test anchors can never break the request schema.
+ */
+function resendUnsentMessageIdFor(id: string | undefined | null): string | undefined {
+  return id && UUID_PATTERN.test(id) ? id : undefined
+}
+
+function userMessageText(parts: CherryMessagePart[] | undefined): string {
+  return (parts ?? [])
+    .filter((part) => part.type === 'text')
+    .map((part) => (part as { text?: unknown }).text)
+    .join('\n')
+    .trim()
+}
+
+function rememberFailedInput(
+  failedInputs: Map<string, { input: AgentTurnInput; persistedUserMessageId?: string }>,
+  id: string,
+  entry: { input: AgentTurnInput; persistedUserMessageId?: string }
+): void {
+  failedInputs.set(id, entry)
+  while (failedInputs.size > 20) {
+    const oldest = failedInputs.keys().next().value
+    if (!oldest) break
+    failedInputs.delete(oldest)
+  }
+}
+
+/**
+ * Only the terminal structured `data-error` part proves a busy rejection.
+ * Assistant prose quoting busy wording alongside a network `data-error`
+ * is an admitted, interrupted turn — never a busy rejection.
+ */
+function isBusyTerminalError(parts: CherryMessagePart[] | undefined): boolean {
+  const terminalError = [...(parts ?? [])].reverse().find((part) => part.type === 'data-error')
+  if (!terminalError || terminalError.type !== 'data-error') return false
+  const data = terminalError.data as Record<string, unknown> | undefined
+  // A real HTTP status is provider evidence, never session-busy proof: a 503
+  // saying "server is still busy" must not be treated as a never-admitted turn.
+  if (
+    typeof data?.statusCode === 'number' ||
+    typeof data?.statusCode === 'string' ||
+    typeof data?.status === 'number' ||
+    typeof data?.status === 'string'
+  ) {
+    return false
+  }
+  if (data?.providerErrorCategory === 'busy') return true
+  try {
+    return isBusyErrorMessage(JSON.stringify(data ?? {}))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A pending retry matches a terminal finish only when a bound id positively
+ * matches and no other bound id conflicts. A queued retry's ack binds its own
+ * user row while the predecessor's assistant anchor may also be present in the
+ * ack; the predecessor's busy finish must never consume it by anchor alone.
+ */
+function pendingRetryMatches(
+  pending: { expectedUserMessageId?: string; expectedAssistantMessageId?: string },
+  userMessageId: string | undefined,
+  messageId: string | undefined
+): boolean {
+  const userConflict = Boolean(
+    pending.expectedUserMessageId && userMessageId && pending.expectedUserMessageId !== userMessageId
+  )
+  const assistantConflict = Boolean(
+    pending.expectedAssistantMessageId && messageId && pending.expectedAssistantMessageId !== messageId
+  )
+  if (userConflict || assistantConflict) return false
+  return Boolean(
+    (pending.expectedUserMessageId && userMessageId && pending.expectedUserMessageId === userMessageId) ||
+    (pending.expectedAssistantMessageId && messageId && pending.expectedAssistantMessageId === messageId)
+  )
 }
 
 // AGY rejects prompts while permission is pending. Codex cancel ends in 'aborted', which doesn't drain the queue.
@@ -414,6 +498,31 @@ export function useAgentChatRuntimeState({
   })
   const latestUiMessagesRef = useRef(uiMessages)
   latestUiMessagesRef.current = uiMessages
+  // Exact failed inputs keyed by recovery toast id. Retry resubmits the stored
+  // payload so a stale history (or duplicate text with different attachments)
+  // can never redirect Retry to an older row. When the failed input was
+  // already persisted by Main (busy rejection), its row id is kept alongside
+  // so Retry can ask Main to reuse that row instead of duplicating it.
+  const failedInputsRef = useRef(new Map<string, { input: AgentTurnInput; persistedUserMessageId?: string }>())
+  // Retries in flight, keyed by their exact send input object. Each entry binds
+  // to its own turn's persisted user/assistant ids from the admission ack, so an
+  // unrelated turn's terminal event can never consume it (A → B → C chain).
+  const pendingRetriesRef = useRef(
+    new Map<
+      AgentTurnInput,
+      { sourceMessageId: string; expectedUserMessageId?: string; expectedAssistantMessageId?: string }
+    >()
+  )
+  // Terminal finishes that arrive before their retry's ack binds it; matched by
+  // id at bind time so a completed retry releases its pending entry instead of
+  // retaining the whole input for the view's lifetime.
+  const unmatchedFinishesRef = useRef<Array<{ userMessageId: string; messageId: string; isBusy: boolean }>>([])
+  // Authoritative persisted skeletons delivered by admission acknowledgements,
+  // keyed by message id. A busy terminal event carries the persisted user row id
+  // (`parentId`), but that row may not have reached renderer history yet when the
+  // post-admission refresh is slow or fails. Resolving Retry from the ack instead
+  // of failing keeps the busy recovery available (#26463).
+  const ackReservedRef = useRef(new Map<string, CherryUIMessage>())
 
   useLayoutEffect(() => {
     if (!sessionMessagesEnabled || reservedMessages.length === 0) return
@@ -435,9 +544,61 @@ export function useAgentChatRuntimeState({
     ensureConversation,
     buildStreamRequest,
     onAccepted: async (ack, input) => {
+      // Bind an in-flight retry to this ack's own persisted ids before any await,
+      // so a busy finish landing during the refresh below matches this entry only.
+      const pendingRetry = pendingRetriesRef.current.get(input)
+      if (pendingRetry) {
+        pendingRetry.expectedUserMessageId =
+          ack.reservedMessages?.find((message) => message.role === 'user')?.id ?? pendingRetry.expectedUserMessageId
+        // Bind the assistant anchor only from this ack's own reserved rows. An
+        // `injected` (queued) ack carries the predecessor's executions, not this
+        // retry's — adopting that anchor would let the predecessor's busy finish
+        // consume this retry. In `started` mode the active execution is ours.
+        const reservedAssistant = ack.reservedMessages?.find((message) => message.role === 'assistant')
+        pendingRetry.expectedAssistantMessageId =
+          reservedAssistant?.id ??
+          (ack.mode === 'started'
+            ? (pendingRetry.expectedAssistantMessageId ??
+              ack.activeExecutions?.find((execution) => execution.anchorMessageId)?.anchorMessageId)
+            : pendingRetry.expectedAssistantMessageId)
+        const unmatched = unmatchedFinishesRef.current
+        const matchedIndex = unmatched.findIndex((finish) =>
+          pendingRetryMatches(pendingRetry, finish.userMessageId, finish.messageId)
+        )
+        if (matchedIndex >= 0) {
+          const [finish] = unmatched.splice(matchedIndex, 1)
+          pendingRetriesRef.current.delete(input)
+          if (finish.isBusy) {
+            const entry = { input, persistedUserMessageId: finish.userMessageId }
+            rememberFailedInput(failedInputsRef.current, pendingRetry.sourceMessageId, entry)
+            if (finish.messageId) rememberFailedInput(failedInputsRef.current, finish.messageId, entry)
+          }
+        }
+      }
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
-      if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
-      else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
+      // Cache the authoritative persisted skeletons before the history refresh:
+      // a slow or failed refresh must not leave a later busy Retry without the
+      // exact persisted input it needs.
+      if (ack.reservedMessages?.length) {
+        for (const reserved of ack.reservedMessages) {
+          if (reserved?.id) ackReservedRef.current.set(reserved.id, reserved)
+        }
+        while (ackReservedRef.current.size > 50) {
+          const oldest = ackReservedRef.current.keys().next().value
+          if (!oldest) break
+          ackReservedRef.current.delete(oldest)
+        }
+      }
+      // Post-admission refresh only converges local caches. A refresh failure must
+      // not masquerade as a submit failure: the turn is already admitted, and
+      // routing it through submit recovery would offer Retry for an input Main
+      // already accepted (risking a duplicate user row on resubmit).
+      try {
+        if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
+        else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
+      } catch (error) {
+        logger.warn('Could not refresh session history after an accepted turn', { error })
+      }
     },
     onError: (error, input) => {
       const reason = aiStreamAdmissionReason(error)
@@ -459,8 +620,43 @@ export function useAgentChatRuntimeState({
         })
         return
       }
-      if (input.editTarget) reportEditError(error, input.editTarget.messageId)
-      else void errorToastsRef.current?.report(error, modelId)
+      if (input.editTarget) {
+        reportEditError(error, input.editTarget.messageId)
+        return
+      }
+      // Busy rejections need `message.metadata.parentId` for the Retry guard.
+      // The turn controller only hands us the failed input, so anchor the toast
+      // to the latest matching user row when the text positively identifies it.
+      // A file-only send (empty text) never guesses: it keeps a retry backed by
+      // the exact stored payload instead of risking a wrong row. Retry itself
+      // resubmits the stored input, so stale history cannot redirect it.
+      const users = latestUiMessagesRef.current.filter((item) => item.role === 'user')
+      const inputText = (input.text ?? '').trim()
+      const match = inputText
+        ? [...users].reverse().find((item) => userMessageText(item.parts) === inputText)
+        : undefined
+      // History may lag the admission acknowledgement: fall back to the exact
+      // persisted skeleton so Retry still knows which saved row to reuse.
+      const ackMatch =
+        !match && inputText
+          ? [...ackReservedRef.current.values()]
+              .reverse()
+              .find((item) => item.role === 'user' && userMessageText(item.parts) === inputText)
+          : undefined
+      const persistedUserMessageId = match?.id ?? ackMatch?.id
+      const recoveryId = `busy-retry:${persistedUserMessageId ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`}`
+      failedInputsRef.current.set(recoveryId, { input, persistedUserMessageId })
+      if (failedInputsRef.current.size > 20) {
+        const oldest = failedInputsRef.current.keys().next().value
+        if (oldest) failedInputsRef.current.delete(oldest)
+      }
+      const recoveryMessage = {
+        id: recoveryId,
+        role: 'assistant',
+        parts: [],
+        metadata: { parentId: persistedUserMessageId ?? recoveryId }
+      } as unknown as CherryUIMessage
+      void errorToastsRef.current?.report(error, modelId, recoveryMessage)
     },
     openStream: async (request, input) => {
       if (!input.editTarget || request.trigger !== 'submit-message') return ipcApi.request('ai.stream.open', request)
@@ -490,6 +686,35 @@ export function useAgentChatRuntimeState({
 
   const handleExecutionFinish = useCallback(
     (_executionId: string, event: ExecutionFinishEvent) => {
+      // Chained Retry: the turn launched by the previous Retry click was
+      // itself busy-rejected after Main persisted its input. Record that
+      // row against the original toast message (and this reply) so the
+      // rebuilt toast's next Retry reuses it in place instead of
+      // appending a duplicate user row for the same input.
+      // Only the retry whose ack bound this turn's ids may consume this finish;
+      // topic completion also delivers unrelated turns (e.g. a queued retry's
+      // predecessor), which must keep their own payloads.
+      const isBusyFinish = Boolean(event.isError && event.userMessageId && isBusyTerminalError(event.message.parts))
+      let consumed = false
+      for (const [pendingInput, pendingRetry] of pendingRetriesRef.current) {
+        if (!pendingRetryMatches(pendingRetry, event.userMessageId, event.message.id)) continue
+        // Every terminal outcome releases the pending entry; only a confirmed
+        // busy rejection keeps a recovery payload for the rebuilt toast.
+        pendingRetriesRef.current.delete(pendingInput)
+        consumed = true
+        if (isBusyFinish && event.userMessageId) {
+          const entry = { input: pendingInput, persistedUserMessageId: event.userMessageId }
+          rememberFailedInput(failedInputsRef.current, pendingRetry.sourceMessageId, entry)
+          if (event.message.id) rememberFailedInput(failedInputsRef.current, event.message.id, entry)
+        }
+        break
+      }
+      if (!consumed && event.userMessageId && pendingRetriesRef.current.size > 0) {
+        // Arrived before its retry's ack binds the ids; matched at bind time.
+        const unmatched = unmatchedFinishesRef.current
+        unmatched.push({ userMessageId: event.userMessageId, messageId: event.message.id, isBusy: isBusyFinish })
+        if (unmatched.length > 20) unmatched.shift()
+      }
       const projectedMessage = latestUiMessagesRef.current.find((message) => message.id === event.message.id)
       const turnOrigin =
         cacheService.getShared(AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, event.message.id)) ??
@@ -819,7 +1044,100 @@ export function useAgentChatRuntimeState({
   // Prompt suggestions only apply to an idle conversation; the composer never needs streaming chunks.
   const promptSuggestionMessages = isPending ? undefined : displayMessages
 
+  // Busy rejections (`turn.agent_busy`) surface with a Retry action. Retry
+  // resubmits the exact failed payload captured at failure time so attachments
+  // survive and stale history (or duplicate text) cannot redirect it (#26463).
+  const retryFailedAgentMessage = useCallback(
+    async (message: CherryUIMessage, _modelId: UniqueModelId): Promise<void> => {
+      const launchRetry = async (sourceMessageId: string, retryInput: AgentTurnInput): Promise<boolean> => {
+        pendingRetriesRef.current.set(retryInput, {
+          sourceMessageId,
+          expectedUserMessageId: retryInput.options?.body?.resendUnsentMessageId
+        })
+        try {
+          const accepted = await send(retryInput, { throwOnError: true })
+          if (!accepted) pendingRetriesRef.current.delete(retryInput)
+          else {
+            const pending = pendingRetriesRef.current.get(retryInput)
+            if (pending && !pending.expectedUserMessageId && !pending.expectedAssistantMessageId)
+              pendingRetriesRef.current.delete(retryInput)
+          }
+          return accepted
+        } catch (error) {
+          pendingRetriesRef.current.delete(retryInput)
+          throw error
+        }
+      }
+      const storedEntry = failedInputsRef.current.get(message.id)
+      const stored = storedEntry?.input
+      const storedParts = stored ? getAgentTurnParts(stored) : undefined
+      const storedText = (stored?.text ?? '').trim()
+      if (stored && storedParts && storedParts.length > 0) {
+        const hasNonText = storedParts.some((part) => part.type !== 'text')
+        if (storedText || hasNonText) {
+          // When Main already persisted this input before rejecting it as
+          // busy, name the saved row so Main reuses it in place instead of
+          // appending a duplicate user row for the same input (#26463).
+          const resendUnsentMessageId =
+            resendUnsentMessageIdFor(storedEntry.persistedUserMessageId) ??
+            resendUnsentMessageIdFor(message.metadata?.parentId)
+          const retryInput: AgentTurnInput = {
+            text: storedText,
+            options: {
+              ...stored.options,
+              body: {
+                ...stored.options?.body,
+                userMessageParts: storedParts,
+                ...(resendUnsentMessageId ? { resendUnsentMessageId } : {})
+              } as unknown as AgentSendOptions['body']
+            }
+          }
+          // `throwOnError` surfaces the controller's actual blocked/failure reason
+          // instead of a fabricated busy error; the cached payload stays for the
+          // rebuilt toast's next click.
+          const accepted = await launchRetry(message.id, retryInput)
+          if (!accepted) return
+          // Delete only the entry this click launched with: a busy finish during
+          // the send may have replaced it with the new turn's persisted row.
+          if (failedInputsRef.current.get(message.id) === storedEntry) failedInputsRef.current.delete(message.id)
+          return
+        }
+      }
+      const parentId = message.metadata?.parentId
+      const userMessage = parentId ? latestUiMessagesRef.current.find((item) => item.id === parentId) : undefined
+      // The terminal busy event anchors Retry to the persisted user row id, but the
+      // row may not have reached renderer history yet. Fall back to the exact
+      // persisted skeleton from the admission acknowledgement (#26463).
+      const reservedMessage = !userMessage && parentId ? ackReservedRef.current.get(parentId) : undefined
+      const sourceMessage = userMessage ?? reservedMessage
+      if (!sourceMessage) throw new Error('Original message not found for retry')
+      const parts = sourceMessage.parts ?? []
+      const text = parts
+        .filter((part) => part.type === 'text' && typeof (part as { text?: unknown }).text === 'string')
+        .map((part) => (part as { text: string }).text)
+        .join('\n')
+        .trim()
+      const hasNonTextPart = parts.some((part) => part.type !== 'text')
+      if (parts.length === 0 || (!text && !hasNonTextPart)) throw new Error('Original message not found for retry')
+      // `sourceMessage` is the very row Main persisted before the busy
+      // rejection; naming it lets Main reuse it instead of duplicating it.
+      const resendUnsentMessageId = resendUnsentMessageIdFor(sourceMessage.id)
+      const retryInput: AgentTurnInput = {
+        text,
+        options: {
+          body: {
+            userMessageParts: parts,
+            ...(resendUnsentMessageId ? { resendUnsentMessageId } : {})
+          } as unknown as AgentSendOptions['body']
+        }
+      }
+      await launchRetry(message.id, retryInput)
+    },
+    [send]
+  )
+
   const errorToasts = useConversationErrorToasts(streamTopicId, {
+    retry: retryFailedAgentMessage,
     trimContext: canCompact
       ? async () => {
           if (trimBusy) return false
@@ -829,6 +1147,23 @@ export function useAgentChatRuntimeState({
       : undefined
   })
   errorToastsRef.current = errorToasts
+
+  // Stop discards a still-queued retry in Main before it is admitted, so its
+  // terminal event never arrives and the toast waiter would spin forever.
+  // Settle queued (user-row-bound, not yet assistant-bound) retries once the
+  // stop has been processed; retries that already started keep their finish.
+  const stopSession = useCallback(async () => {
+    try {
+      await stop()
+    } finally {
+      for (const [input, pending] of pendingRetriesRef.current) {
+        if (pending.expectedUserMessageId && !pending.expectedAssistantMessageId) {
+          pendingRetriesRef.current.delete(input)
+          errorToastsRef.current?.cancelQueued(pending.expectedUserMessageId)
+        }
+      }
+    }
+  }, [stop])
 
   return {
     sessionId,
@@ -844,7 +1179,7 @@ export function useAgentChatRuntimeState({
     loadOlder,
     selectAllPagination,
     isPending,
-    stop,
+    stop: stopSession,
     sendMessage,
     deleteMessage,
     respondToolApproval,

@@ -25,6 +25,7 @@ export const errorToastPresentations: Record<ErrorCategory, ErrorToastPresentati
   network: { type: 'info', action: 'retry' },
   proxy: { type: 'info', action: 'retry' },
   stream: { type: 'info', action: 'retry' },
+  busy: { type: 'info', action: 'retry' },
   content: { type: 'warning' },
   server: { type: 'info', action: 'retry' },
   deprecated: { type: 'warning', action: 'switchModel' },

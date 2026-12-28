@@ -21,6 +21,7 @@ export const ERROR_CATEGORIES = [
   'network',
   'proxy',
   'stream',
+  'busy',
   'content',
   'server',
   'deprecated',
@@ -591,6 +592,35 @@ function isDashScopeModerationEvidence(
   )
 }
 
+/**
+ * Agent-session busy rejections (host or native). These mean "the previous turn
+ * is still running" — not a network interruption. Must win over the generic
+ * `stream`/`network` transport buckets.
+ *
+ * Matches the external agent runtime's `RequestError -32600 / turn.agent_busy`
+ * ("another turn is already in progress") as well as host-side busy guards
+ * ("session is still busy", "still generating", "unavailable or busy").
+ */
+export function isBusyErrorMessage(message: string): boolean {
+  const msg = message.toLowerCase()
+  return (
+    msg.includes('turn.agent_busy') ||
+    msg.includes('agent_busy') ||
+    msg.includes('another turn is already in progress') ||
+    msg.includes('turn is already in progress') ||
+    msg.includes('turn is still running') ||
+    msg.includes('session is still busy') ||
+    msg.includes('session still busy') ||
+    msg.includes('conversation is still busy') ||
+    msg.includes('conversation is still generating') ||
+    msg.includes('still generating') ||
+    msg.includes('unavailable or busy') ||
+    msg.includes('is still busy') ||
+    msg.includes('a turn is already active') ||
+    msg.includes('turn already active')
+  )
+}
+
 export function isDashScopeModerationError(msg: string): boolean {
   return isDashScopeModerationEvidence(analyzeContentClassificationText(msg.toLowerCase()), false)
 }
@@ -714,7 +744,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'model'
   }
 
-  // Explicit billing signals win over the HTTP 429 rate-limit default.
+  // Explicit billing signals win over the HTTP 429 rate-limit default, including
+  // structured quota codes (`insufficient_quota`) whose envelope also names
+  // `rate_limit_error`. The Chinese exhaustion phrases are the exception handled
+  // inside `isQuotaExhaustionMessage`: a body that names frequency as the actual
+  // cause ("额度不足是另一种错误；本次仅为请求频率过高") stays `rate_limit` below.
   if (status === 402 || isQuotaExhaustionMessage(msg)) return 'quota'
   if (isGroqServiceTierPermissionErrorMessage(msg)) return 'permission'
   if (isQuotaErrorMessage(msg)) return 'quota'
@@ -814,6 +848,19 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
 
   if (msg.includes('ocr') || msg.includes('recognition failed') || msg.includes('engine not initialized')) {
     return 'ocr'
+  }
+
+  // Agent-session busy must win over transport buckets: a busy rejection means
+  // the previous turn is still running, not a network interruption. Generic busy
+  // phrasing only counts without a structured HTTP status — a provider 400/503
+  // quoting "still generating"/"server is still busy" keeps its status bucket.
+  // The structural `agent_busy` code stays authoritative at any status.
+  const strongBusy = msg.includes('turn.agent_busy') || msg.includes('agent_busy')
+  // A leading HTTP status in the text itself (`503: …`, `400: …`) is provider
+  // evidence even without a structured status field: generic busy wording in
+  // such a diagnostic keeps its status bucket instead of becoming `busy`.
+  if (strongBusy || (status === undefined && !extractHttpStatus(rawText) && isBusyErrorMessage(msg))) {
+    return 'busy'
   }
 
   // Require a transport-failure phrase instead of matching every mention of streaming.

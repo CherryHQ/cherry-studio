@@ -38,6 +38,7 @@ import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@share
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
 import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { extractHttpStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import { validateEditedInput } from '../../agentSession/editInput'
 import {
@@ -47,6 +48,7 @@ import {
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import { AiStreamAdmissionError } from '../admission'
+import { hasRenderableTurnContent } from '../persistence/PersistenceBackend'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
@@ -67,6 +69,57 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
       ...(row.stats?.totalTokens ? { totalTokens: row.stats.totalTokens } : {})
     }
   }
+}
+
+/**
+ * A reply only proves its turn was never admitted when the terminal
+ * structured error itself is the busy rejection and no admitted output
+ * survives alongside it. Assistant prose is never evidence: an admitted
+ * turn can quote "still generating" / `turn.agent_busy` and then fail with
+ * an unrelated network interruption, and reusing its user row would drop
+ * the partial reply (persistence keeps admitted output next to the
+ * structured `data-error` part appended by `PersistenceListener`).
+ */
+function isBusyRejectedReply(parts: CherryMessagePart[] | undefined): boolean {
+  const list = parts ?? []
+  const terminalError = [...list].reverse().find((part) => part.type === 'data-error')
+  if (!terminalError || terminalError.type !== 'data-error') return false
+  const data = terminalError.data as Record<string, unknown> | undefined
+  // A real HTTP status is provider evidence, never non-admission proof: a 503
+  // saying "server is still busy" must not authorize dropping its reply.
+  const hasHttpStatus =
+    typeof data?.statusCode === 'number' ||
+    typeof data?.statusCode === 'string' ||
+    typeof data?.status === 'number' ||
+    typeof data?.status === 'string'
+  if (hasHttpStatus) return false
+  // A text-only provider diagnostic can carry its HTTP status in the message
+  // itself (`503: The server is still busy` from a wrapped plain Error).
+  // That leading status is provider evidence, not non-admission proof, even
+  // when an upstream layer already tagged the error `busy`. Only the
+  // structural runtime signals (`turn.agent_busy`, ACP `-32600`) prove a
+  // busy rejection alongside a status.
+  const nestedCode = (data?.data as Record<string, unknown> | undefined)?.code
+  const strongBusy =
+    nestedCode === 'turn.agent_busy' ||
+    data?.code === 'turn.agent_busy' ||
+    data?.code === -32600 ||
+    data?.code === '-32600' ||
+    (typeof data?.message === 'string' && data.message.toLowerCase().includes('turn.agent_busy'))
+  const textStatus =
+    (typeof data?.message === 'string' ? extractHttpStatus(data.message) : undefined) ??
+    (typeof data?.responseBody === 'string' ? extractHttpStatus(data.responseBody) : undefined)
+  if (textStatus !== undefined && !strongBusy) return false
+  let busy = data?.providerErrorCategory === 'busy'
+  if (!busy) {
+    try {
+      busy = isBusyErrorMessage(JSON.stringify(data ?? {}))
+    } catch {
+      busy = false
+    }
+  }
+  if (!busy) return false
+  return !hasRenderableTurnContent(list.filter((part) => part.type !== 'data-error'))
 }
 
 export type ValidatedAgentDispatch = {
@@ -95,7 +148,17 @@ export type ValidatedAgentDispatch = {
   userMessageId: string
   userMessageParts: CherryMessagePart[]
   deliveryMessage?: AgentSessionMessageEntity
-  resendUnsent?: Pick<AgentSessionMessageEntity, 'id' | 'updatedAt'>
+  /**
+   * Paused unsent input to replace, or — when `replyId` is set — a persisted
+   * user row whose native admission was rejected as busy. The latter is reused
+   * in place (its error reply is dropped) so Retry leaves exactly one user row.
+   */
+  resendUnsent?: Pick<AgentSessionMessageEntity, 'id' | 'updatedAt'> & {
+    replyId?: string
+    /** Busy-rejected row snapshot from validation, reused in place at persist time. */
+    userMessage?: AgentSessionMessageEntity
+    bindingContextId?: string | null
+  }
   shouldAutoNameInitialTurn: boolean
 }
 
@@ -228,9 +291,63 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     const resendId = req.trigger === 'submit-message' ? req.resendUnsentMessageId : undefined
     const unsent = resendId && agentSessionMessageService.getSessionMessage(sessionId, resendId)
-    if (unsent && (unsent.role !== 'user' || unsent.status !== 'paused' || unsent.delivery || deliveryMessage))
+    const isPausedUnsent = Boolean(
+      unsent && unsent.role === 'user' && unsent.status === 'paused' && !unsent.delivery && !deliveryMessage
+    )
+    // A busy rejection (`turn.agent_busy`) confirms the native runtime never
+    // admitted this already-persisted input: Main saved the user row (and its
+    // pending reply) before the prompt was rejected. Retrying such a row as a
+    // fresh send would persist a second user row for one input, so recover the
+    // saved row in place once its error reply is confirmed busy and still the
+    // branch tip (#26463).
+    let busyRejectedReplyId: string | undefined
+    if (
+      unsent &&
+      !isPausedUnsent &&
+      !deliveryMessage &&
+      unsent.role === 'user' &&
+      unsent.status === 'success' &&
+      // A natively placed input was admitted by the runtime and carries a
+      // timeline position; its failure is an admitted turn's failure, never
+      // a busy non-admission, whatever wording the terminal error carries.
+      // Crash recovery stamps `nativePlaced` without writing `pos`, so check
+      // the internal flag directly rather than treating `pos` as proof.
+      unsent.pos === null &&
+      !agentSessionMessageService.nativelyPlaced(sessionId, unsent.id) &&
+      !unsent.delivery
+    ) {
+      const replyRef = agentSessionMessageService.replyTo(sessionId, unsent.id)
+      const reply = replyRef && agentSessionMessageService.getSessionMessage(sessionId, replyRef.id)
+      // A still-bound placed input (native id present) was likewise admitted.
+      const bindingNativeInputId = agentSessionMessageService.inputBinding(sessionId, unsent.id)?.nativeInputId
+      if (
+        !bindingNativeInputId &&
+        reply?.role === 'assistant' &&
+        reply.status === 'error' &&
+        !reply.delivery &&
+        isBusyRejectedReply(reply.data?.parts) &&
+        agentSessionMessageService.branchTip(sessionId, unsent.id) === reply.id &&
+        // The captured selected head must be this rejection itself. Reusing the
+        // row while a sibling branch is selected would run the retry on the
+        // hidden branch; the fresh-send fallback below anchors it on the
+        // selected branch instead.
+        (parentMessageId === reply.id || parentMessageId === unsent.id)
+      ) {
+        busyRejectedReplyId = reply.id
+      }
+    }
+    // A named row Main cannot confirm as paused-unsent or busy-rejected (for
+    // example a same-text row matched heuristically by the renderer) must not
+    // dead-end Retry: a plain successful user row falls back to a fresh send
+    // with the caller's parts, exactly as a retry without the id would.
+    const freshSendRow = Boolean(
+      unsent && unsent.role === 'user' && unsent.status === 'success' && !unsent.delivery && !deliveryMessage
+    )
+    if (unsent && !isPausedUnsent && !busyRejectedReplyId && !freshSendRow)
       throw DataApiErrorFactory.resourceLocked('Message', unsent.id, 'a changed or already resent input')
-    const userMessageParts = (unsent ? unsent.data.parts : (deliveryMessage?.data.parts ?? req.userMessageParts)) ?? []
+    const reusableUnsent = unsent && (isPausedUnsent || busyRejectedReplyId) ? unsent : undefined
+    const userMessageParts =
+      (reusableUnsent ? reusableUnsent.data.parts : (deliveryMessage?.data.parts ?? req.userMessageParts)) ?? []
     if (
       !deliveryMessage &&
       !AGENT_RUNTIME_CAPABILITIES[agent.type].knowledgeBases &&
@@ -259,7 +376,9 @@ export class AgentChatContextProvider implements ChatContextProvider {
       (!session.isNameManuallyEdited && isLocalAgentPlaceholderTitle(session.name, () => localRuntime?.presetId))
     return {
       sessionId,
-      parentMessageId,
+      // A busy-rejected retry reuses its saved user row, so the row itself is
+      // the append anchor; its error reply is dropped at persist time.
+      parentMessageId: busyRejectedReplyId && unsent ? unsent.id : parentMessageId,
       topicId: req.topicId,
       agentId,
       agentUpdatedAt: agent.updatedAt,
@@ -295,10 +414,23 @@ export class AgentChatContextProvider implements ChatContextProvider {
             }
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
-      userMessageId: deliveryMessage?.id ?? uuidv7(),
+      userMessageId: deliveryMessage?.id ?? (busyRejectedReplyId && unsent ? unsent.id : uuidv7()),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
-      ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
+      ...(reusableUnsent && {
+        resendUnsent: {
+          id: reusableUnsent.id,
+          updatedAt: reusableUnsent.updatedAt,
+          ...(busyRejectedReplyId
+            ? {
+                replyId: busyRejectedReplyId,
+                userMessage: reusableUnsent,
+                bindingContextId:
+                  agentSessionMessageService.inputBinding(sessionId, reusableUnsent.id)?.contextId ?? null
+              }
+            : {})
+        }
+      }),
       shouldAutoNameInitialTurn
     }
   }
@@ -311,6 +443,60 @@ export class AgentChatContextProvider implements ChatContextProvider {
     contextId?: string
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
+    // Busy-rejected retry: reuse the saved user row in place. Drop only its
+    // rejected error reply and open a fresh pending reply under the same row,
+    // so the session keeps exactly one user row with the original parts.
+    const busyReplyId = intent === 'append' ? validated.resendUnsent?.replyId : undefined
+    if (busyReplyId) {
+      const userMessage = validated.resendUnsent?.userMessage
+      if (!userMessage)
+        throw DataApiErrorFactory.resourceLocked(
+          'Message',
+          validated.userMessageId,
+          'a changed or already resent input'
+        )
+      // Only a binding Main can actually release proves the input was never
+      // natively placed. If release fails (the input carries a native id or
+      // position), the turn was admitted: abort rather than delete its reply.
+      if (validated.resendUnsent?.bindingContextId) {
+        const released = agentSessionMessageService.releaseInputBindingTx(
+          tx,
+          validated.sessionId,
+          validated.userMessageId,
+          validated.resendUnsent.bindingContextId
+        )
+        if (!released)
+          throw DataApiErrorFactory.resourceLocked('Message', validated.userMessageId, 'a native input binding')
+      }
+      agentSessionMessageService.deleteSessionMessageTx(tx, validated.sessionId, busyReplyId)
+      const assistantMessageId = uuidv7()
+      const [assistantMessage] = saveMessagesTxWithoutToolMedia(
+        tx,
+        {
+          sessionId: validated.sessionId,
+          parentId: validated.userMessageId,
+          ...(contextId ? { contextId } : {}),
+          messages: [
+            {
+              id: assistantMessageId,
+              role: 'assistant',
+              status: 'pending',
+              data: { parts: [] },
+              modelId: getProviderModelId(validated.uniqueModelId),
+              messageSnapshot: validated.messageSnapshot
+            }
+          ]
+        },
+        expectedAgent
+      )
+      return {
+        validated,
+        assistantMessageId,
+        traceId: agentSessionService.ensureTraceIdTx(tx, validated.sessionId),
+        userMessage,
+        savedMessages: [userMessage, assistantMessage]
+      }
+    }
     const assistantMessageId = uuidv7()
     const savedMessages = saveMessagesTxWithoutToolMedia(
       tx,
@@ -352,10 +538,24 @@ export class AgentChatContextProvider implements ChatContextProvider {
   }
 
   private assertAppendable(validated: ValidatedAgentDispatch, tx?: DbOrTx): void {
+    if (validated.deliveryMessage) return
+    // A busy-rejected retry anchors on its saved user row; the row's rejected
+    // error reply must still be the branch tip so nothing was appended after it.
+    const busyReplyId = validated.resendUnsent?.replyId
+    if (busyReplyId) {
+      if (agentSessionMessageService.branchTip(validated.sessionId, validated.parentMessageId, tx) !== busyReplyId)
+        throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a changed message branch')
+      // The selected head must still be the rejected reply (or its user row):
+      // switching to a sibling branch between validation and persistence must
+      // not let the in-place retry land on the now-hidden branch.
+      const head = getAgentSessionHead(tx ?? application.get('DbService').getDb(), validated.sessionId)
+      if (head !== busyReplyId && head !== validated.parentMessageId)
+        throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a changed message branch')
+      return
+    }
     if (
-      !validated.deliveryMessage &&
       agentSessionMessageService.branchTip(validated.sessionId, validated.parentMessageId, tx) !==
-        validated.parentMessageId
+      validated.parentMessageId
     ) {
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a changed message branch')
     }
@@ -390,6 +590,18 @@ export class AgentChatContextProvider implements ChatContextProvider {
       messages: [{ id: validated.userMessageId, role: 'user', parts: validated.userMessageParts }] as UIMessage[],
       agentName: validated.agentName
     })
+
+    // A busy-rejected retry replaced its rejected reply with a fresh pending
+    // row under the same user row. The runtime entry still points its
+    // branchHead at the deleted reply, so `beginTurn` would miss its reuse
+    // check (siblings share no ancestry) and close the still-open native
+    // session. Repoint the head at the replacement before activation.
+    const replacedReplyId = validated.resendUnsent?.replyId
+    if (replacedReplyId) {
+      application
+        .get('AgentSessionRuntimeService')
+        .replaceBranchHead(validated.sessionId, replacedReplyId, assistantMessageId)
+    }
 
     let runtime
     try {
@@ -541,6 +753,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
       this.assertAppendable(validated)
+      // A busy-rejected row can only be reused in place by an idle dispatch;
+      // queueing it would resurrect the rejected reply as its pending reply.
+      // Surface the still-busy state so Retry stays available once idle.
+      if (validated.resendUnsent?.replyId) {
+        throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
+      }
       const followUp = req.trigger === 'submit-message' ? req.followUp : undefined
       const stageFollowup = validated.agentType === 'pi-durable' && followUp === true
       const params = {

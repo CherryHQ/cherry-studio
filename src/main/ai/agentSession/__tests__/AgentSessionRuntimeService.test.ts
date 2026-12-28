@@ -770,6 +770,27 @@ describe('AgentSessionRuntimeService', () => {
     }
   )
 
+  it('repoints the branch head when a busy-rejected reply is replaced, keeping the open session', async () => {
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    service.markTurnTerminal('session-1', 'error')
+    const entry = getEntry(service)
+    const connection = { close: vi.fn(), send: vi.fn(), events: [] }
+    entry.connection = connection
+    // Real ancestry: a deleted reply and its sibling replacement share
+    // neither ancestor nor descendant rows, so only an exact head match can
+    // reuse the entry's still-open native session.
+    mocks.sharesBranch.mockImplementation((_sessionId: string, left: string, right: string) => left === right)
+    service.replaceBranchHead('session-1', 'assistant-1', 'assistant-2')
+    expect(service.getExecutionHead('session-1')).toBe('assistant-2')
+    service.beginTurn({ ...baseTurnInput, assistantMessageId: 'assistant-2' })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getEntry(service)).toBe(entry)
+    expect(connection.close).not.toHaveBeenCalled()
+    await service.closeSession('session-1')
+  })
+
   it.each(['disabled', 'headless', 'failure', 'plan', 'live-plan', 'unfocused'] as const)(
     'does not generate a prediction for %s turns',
     async (reason) => {

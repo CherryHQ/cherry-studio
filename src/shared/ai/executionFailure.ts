@@ -20,6 +20,7 @@ const reasons: Partial<Record<ErrorCategory, AiFailureReason>> = {
   network: 'network',
   proxy: 'proxy_tls',
   stream: 'stream_interrupted',
+  busy: 'internal',
   content: 'content_filter',
   server: 'provider_unavailable',
   mcp: 'mcp',
@@ -44,12 +45,30 @@ export function toExecutionFailure(
   if (stored.success && !layer) return stored.data
   const raw = typeof error.message === 'string' ? error.message : ''
   const status = typeof error.statusCode === 'number' ? error.statusCode : extractHttpStatus(raw)
-  const category = isErrorCategory(error.providerErrorCategory)
-    ? error.providerErrorCategory
+  let dataText = ''
+  try {
+    dataText =
+      error.data !== undefined && error.data !== null
+        ? typeof error.data === 'string'
+          ? error.data
+          : JSON.stringify(error.data)
+        : ''
+  } catch {
+    dataText = ''
+  }
+  const codeText = error.code !== undefined && error.code !== null ? String(error.code) : ''
+  // A declared `busy` tag is session state, not provider evidence: with a real HTTP
+  // status the status classification wins, and statusless it stays a runtime source.
+  const declaredCategory =
+    isErrorCategory(error.providerErrorCategory) && !(error.providerErrorCategory === 'busy' && status !== undefined)
+      ? error.providerErrorCategory
+      : undefined
+  const category = declaredCategory
+    ? declaredCategory
     : isErrorCategory(error.claudeCodeExitCategory)
       ? error.claudeCodeExitCategory
       : classifyErrorCategory({
-          text: raw,
+          text: [raw, codeText, dataText].filter(Boolean).join('\n'),
           status,
           finishReason: typeof error.finishReason === 'string' ? error.finishReason : undefined
         })
@@ -75,7 +94,9 @@ export function toExecutionFailure(
     failure: {
       version: 1,
       reasonCode,
-      source: { layer: layer ?? (status || error.providerErrorCategory ? 'provider' : 'runtime') },
+      source: {
+        layer: layer ?? (status || (error.providerErrorCategory && category !== 'busy') ? 'provider' : 'runtime')
+      },
       context: {
         ...(status && status >= 100 && status <= 599 ? { statusCode: status } : {}),
         ...(providerId ? { providerId } : {}),

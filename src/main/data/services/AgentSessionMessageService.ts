@@ -1143,6 +1143,29 @@ export class AgentSessionMessageService {
       .run()
   }
 
+  /**
+   * Whether the durable runtime already placed this input (`data.nativePlaced`).
+   * Crash recovery stamps the flag in `settleRecoveredReply` without writing the
+   * timeline `pos` or a native input id, so `pos` alone cannot prove placement;
+   * the flag is stripped from public entities, hence this internal reader.
+   */
+  nativelyPlaced(sessionId: string, messageId: string): boolean {
+    const row = application
+      .get('DbService')
+      .getDb()
+      .select({ nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')` })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.id, messageId),
+          eq(sessionMessagesTable.role, 'user')
+        )
+      )
+      .get()
+    return Boolean(row?.nativePlaced)
+  }
+
   inputBinding(sessionId: string, messageId: string) {
     return application
       .get('DbService')
@@ -1823,6 +1846,9 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.inputContextId, contextId),
           isNull(sessionMessagesTable.nativeInputId),
           isNull(sessionMessagesTable.pos),
+          // Crash recovery can stamp `nativePlaced` without `pos`/native id;
+          // a placed input was admitted and must never be released as unplaced.
+          sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.nativePlaced'), 0) = 0`,
           sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0) = 0`
         )
       )

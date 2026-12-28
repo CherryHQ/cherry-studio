@@ -58,7 +58,7 @@ import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/mod
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
-import { extractProviderRequestStatus } from '@shared/utils/errorCategory'
+import { extractHttpStatus, extractProviderRequestStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
 import {
@@ -341,6 +341,54 @@ function findBufferedToolInput(exec: StreamExecution, toolCallId: string): UIMes
  *  thrown error whenever it still carries them. */
 function hasHttpMetadata(error: SerializedError): boolean {
   return error.statusCode != null || error.responseBody != null
+}
+
+/**
+ * Agent-session busy rejections must never be labeled as stream interruptions.
+ * The external runtime surfaces them as `RequestError -32600` with
+ * `data.code = turn.agent_busy` ("another turn is already in progress").
+ */
+function isBusySerializedError(error: SerializedError): boolean {
+  const declared = error.providerErrorCategory
+  // An authoritative non-busy provider category (e.g. `server` for a 503) is never
+  // overwritten by generic busy wording in the provider's own message.
+  if (declared && declared !== 'busy' && declared !== 'unknown') return false
+  const text = [
+    error.message,
+    typeof error.responseBody === 'string' ? error.responseBody : '',
+    (() => {
+      try {
+        return error.data !== undefined && error.data !== null
+          ? typeof error.data === 'string'
+            ? error.data
+            : JSON.stringify(error.data)
+          : ''
+      } catch {
+        return ''
+      }
+    })()
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const status =
+    typeof error.statusCode === 'number'
+      ? error.statusCode
+      : typeof (error as Record<string, unknown>).status === 'number'
+        ? ((error as Record<string, unknown>).status as number)
+        : // A wrapped plain Error can carry its HTTP status only as a leading
+          // `503:` prefix in the message; that is still provider evidence.
+          extractHttpStatus(text)
+  const strongBusy =
+    text.toLowerCase().includes('turn.agent_busy') ||
+    text.toLowerCase().includes('agent_busy') ||
+    (((error as Record<string, unknown>).code === -32600 || (error as Record<string, unknown>).code === '-32600') &&
+      /busy|already in progress/i.test(text))
+  if (strongBusy) return true
+  // With a real HTTP status, generic phrasing ("server is still busy") belongs to
+  // the provider error; only the structural runtime signals above prove busy.
+  if (status !== undefined) return false
+  if (declared === 'busy') return true
+  return isBusyErrorMessage(text)
 }
 
 /**
@@ -2539,7 +2587,11 @@ export class AiStreamManager extends BaseService {
           { topicId, modelId, err: chatErrorContext(err) }
         )
       }
-      await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+      const serializedPreStream = serializeError(err)
+      if (isBusySerializedError(serializedPreStream)) {
+        serializedPreStream.providerErrorCategory = 'busy'
+      }
+      await this.onExecutionError(topicId, modelId, serializedPreStream, exec, err)
       return
     }
 
@@ -2675,7 +2727,13 @@ export class AiStreamManager extends BaseService {
       if (typeof fromThrow.providerId === 'string' && !serialized.providerId)
         serialized.providerId = fromThrow.providerId
       if (typeof fromThrow.modelId === 'string' && !serialized.modelId) serialized.modelId = fromThrow.modelId
-      if (!abortShaped) serialized.streamStage = 'response-stream'
+      // Busy rejections are session-state errors, not transport interruptions:
+      // keep them out of the `stream` bucket and preserve the busy diagnosis.
+      if (isBusySerializedError(serialized)) {
+        serialized.providerErrorCategory = 'busy'
+      } else if (!abortShaped) {
+        serialized.streamStage = 'response-stream'
+      }
       await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
       return
     }

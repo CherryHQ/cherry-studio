@@ -874,6 +874,18 @@ describe('credit-balance rejection classification', () => {
     expect(isQuotaErrorMessage(text)).toBe(true)
   })
 
+  it('keeps a structured 429 naming rate limiting over a quota mention in the same body', () => {
+    expect(classifyErrorCategory({ text: '额度不足是另一种错误；本次仅为请求频率过高', status: 429 })).toBe(
+      'rate_limit'
+    )
+    expect(classifyErrorCategory({ text: '额度不足，请充值', status: 429 })).toBe('quota')
+  })
+
+  it('keeps a structured insufficient_quota code as quota even when the envelope names rate_limit_error', () => {
+    const text = JSON.stringify({ error: { code: 'insufficient_quota', type: 'rate_limit_error' } })
+    expect(classifyErrorCategory({ text, status: 429 })).toBe('quota')
+  })
+
   it('keeps an ordinary rate limit mentioning an account balance as rate limiting', () => {
     const text = 'Too many requests to the credit balance endpoint; retry later'
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
@@ -1382,6 +1394,43 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
         status: 400
       })
     ).toBe('content')
+  })
+})
+
+describe('agent-session busy rejections (#26463)', () => {
+  it.each([
+    'Invalid request: another turn is already in progress',
+    'RequestError code -32600 (Invalid request: another turn is already in progress) data.code = turn.agent_busy',
+    '{"code":"turn.agent_busy","message":"another turn is already in progress"}',
+    'Codex session is unavailable or busy',
+    'The session is still busy. Wait for the current work to finish, then try again.',
+    'This conversation is still generating. Wait for it to finish and try again.'
+  ])('classifies busy without a structured status: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('busy')
+  })
+
+  it('wins over the generic stream bucket', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid request: another turn is already in progress\nstream interrupted'
+      })
+    ).toBe('busy')
+  })
+
+  it('does not let generic busy phrasing override an authoritative HTTP status', () => {
+    expect(classifyErrorCategory({ text: '503: The server is still busy', status: 503 })).toBe('server')
+    expect(classifyErrorCategory({ text: 'The previous result is still generating', status: 400 })).toBe('bad_request')
+  })
+
+  it('does not let generic busy phrasing override a leading HTTP status in the text', () => {
+    // Text-only provider diagnostics (wrapped plain Errors) carry no structured
+    // status field; the leading `503:`/`400:` prefix is still provider evidence.
+    expect(classifyErrorCategory({ text: '503: The server is still busy' })).toBe('server')
+    expect(classifyErrorCategory({ text: '400: The previous result is still generating' })).toBe('bad_request')
+  })
+
+  it('keeps the structural agent_busy code authoritative alongside a status', () => {
+    expect(classifyErrorCategory({ text: '{"code":"turn.agent_busy","message":"rejected"}', status: 400 })).toBe('busy')
   })
 })
 
