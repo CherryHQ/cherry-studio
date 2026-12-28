@@ -15,6 +15,7 @@ import {
   TabsList,
   TabsTrigger
 } from '@cherrystudio/ui'
+import { AgentChannels } from '@renderer/components/channel/AgentChannels'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { BuiltinToolsField } from '@renderer/components/resourceCatalog/dialogs/components/BuiltinToolsField'
 import { McpCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/McpCapabilityList'
@@ -66,11 +67,13 @@ const permissionCards = getPermissionModeCards('pi-durable').filter(({ mode }) =
 export function SharedAssistantSettings({
   busy,
   run,
-  portalContainer
+  portalContainer,
+  agentId
 }: {
   busy: boolean
   run: (action: () => Promise<void>) => Promise<void>
   portalContainer: HTMLElement | null
+  agentId?: string
 }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState('mcp')
@@ -172,6 +175,9 @@ export function SharedAssistantSettings({
             <TabsTrigger value="mcp">{t('library.config.dialogs.edit.page.mcp')}</TabsTrigger>
             <TabsTrigger value="skills">{t('library.config.agent.section.tools.tab.skills')}</TabsTrigger>
             <TabsTrigger value="tools">{t('library.config.agent.section.tools.tab.tools')}</TabsTrigger>
+            {agentId ? (
+              <TabsTrigger value="channels">{t('library.config.dialogs.edit.page.channels')}</TabsTrigger>
+            ) : null}
           </TabsList>
           <TabsContent value="mcp" className="mt-3 min-w-0">
             <McpCapabilityList
@@ -202,6 +208,16 @@ export function SharedAssistantSettings({
               hasKnowledgeScope={false}
             />
           </TabsContent>
+          {agentId ? (
+            <TabsContent value="channels" className="mt-3 min-w-0">
+              <AgentChannels
+                agentId={agentId}
+                agentType="pi-durable"
+                permissionMode={permissionMode}
+                portalContainer={portalContainer}
+              />
+            </TabsContent>
+          ) : null}
         </Tabs>
       </fieldset>
       {saveFailed && <Alert type="error" message={t('personal_assistant.shared_settings.save_error')} />}
@@ -218,10 +234,12 @@ export function SharedAssistantSettings({
 
 export function AssistantSettingsDialog({
   open,
-  onOpenChange
+  onOpenChange,
+  agentId
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  agentId?: string
 }) {
   const { t } = useTranslation()
   const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null)
@@ -262,7 +280,7 @@ export function AssistantSettingsDialog({
           className="-m-1 min-h-0"
           viewportProps={{ className: 'overscroll-contain' }}
           contentProps={{ className: 'flex flex-col gap-4 p-1' }}>
-          <SharedAssistantSettings busy={busy} run={run} portalContainer={dialogContent} />
+          <SharedAssistantSettings busy={busy} run={run} portalContainer={dialogContent} agentId={agentId} />
         </ScrollArea>
       </DialogContent>
     </Dialog>

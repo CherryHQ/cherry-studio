@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Label, Textarea } from '@cherrystudio/ui'
+import { Badge, Button, Input, Label, Textarea } from '@cherrystudio/ui'
 import { BindingRecovery } from '@renderer/components/personalAssistant/BindingRecovery'
 import { useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { toast } from '@renderer/services/toast'
@@ -10,7 +10,12 @@ import { getPermissionModeCards } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { PaPermissionMode } from '@shared/data/api/schemas/paSettings'
-import type { ProjectPolicyOverride, ProjectScope, UpdateProject } from '@shared/data/api/schemas/personalAssistant'
+import type {
+  ProjectPolicyOverride,
+  ProjectScope,
+  ResolveProjectRuleProposal,
+  UpdateProject
+} from '@shared/data/api/schemas/personalAssistant'
 
 type ProjectPermissionMode = PaPermissionMode | 'inherit'
 
@@ -49,11 +54,16 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
   const { trigger: update } = useMutation('PUT', '/pa/projects/:workspaceId', {
     refresh: ['/pa/scopes', '/agent-workspaces', '/agent-sessions']
   })
+  const { trigger: resolveProposalTrigger } = useMutation('POST', '/pa/projects/:workspaceId/proposals/:proposalId', {
+    refresh: ['/pa/scopes']
+  })
   const [draft, setDraft] = useState<ProjectDraft>()
   const [conflict, setConflict] = useState(false)
+  const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(null)
   useEffect(() => {
     setDraft(undefined)
     setConflict(false)
+    setResolvingProposalId(null)
   }, [workspaceId])
 
   const latest = data?.find((scope) => scope.workspaceId === workspaceId)
@@ -111,6 +121,49 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
     setConflict(false)
   }
 
+  const resolveProposal = async (proposalId: string, body: ResolveProjectRuleProposal) => {
+    if (!workspaceId || resolvingProposalId) return false
+    setResolvingProposalId(proposalId)
+    try {
+      const saved = await resolveProposalTrigger({ params: { workspaceId, proposalId }, body })
+      setDraft((current) => {
+        if (!current) {
+          return {
+            base: saved,
+            instructions: saved.instructions,
+            state: saved.state,
+            permissionMode: saved.policyOverride?.permissionMode ?? 'inherit'
+          }
+        }
+        const prevBase = current.base
+        const curInstructionsChanged = prevBase
+          ? current.instructions !== prevBase.instructions
+          : !!current.instructions.trim()
+        const curStateChanged = current.state !== prevBase?.state
+        const curPolicyChanged = current.permissionMode !== (prevBase?.policyOverride?.permissionMode ?? 'inherit')
+        return {
+          base: saved,
+          instructions: curInstructionsChanged ? current.instructions : saved.instructions,
+          state: curStateChanged ? current.state : saved.state,
+          permissionMode: curPolicyChanged
+            ? current.permissionMode
+            : (saved.policyOverride?.permissionMode ?? 'inherit')
+        }
+      })
+      return true
+    } catch (err) {
+      if (isDataApiError(err) && err.code === ErrorCode.CONFLICT) {
+        setConflict(true)
+        await refetch()
+      } else {
+        toast.error(t('personal_assistant.project.save_error'))
+      }
+      return false
+    } finally {
+      setResolvingProposalId(null)
+    }
+  }
+
   return {
     latest,
     instructions,
@@ -121,8 +174,10 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
     edit,
     save,
     resolve,
+    resolveProposal,
+    resolvingProposalId,
     error,
-    loading: !data || (isRefreshing && !draft),
+    loading: !data || (isRefreshing && !draft && !resolvingProposalId),
     refetch
   }
 }
@@ -138,12 +193,29 @@ export function WorkspaceProjectSettings({ workspaceId, project, disabled, onRes
   const { t } = useTranslation()
   const inputId = useId()
   const permissionLabelId = useId()
+  const proposalsLabelId = useId()
+  const [proposalDrafts, setProposalDrafts] = useState<Record<string, string>>({})
+  useEffect(() => {
+    setProposalDrafts({})
+  }, [workspaceId])
   const stateLabels = {
     active: t('personal_assistant.project.state.active'),
     paused: t('personal_assistant.project.state.paused'),
     archived: t('personal_assistant.project.state.archived')
   }
-  const { latest, instructions, state, permissionMode, stale, edit, error, loading, refetch } = project
+  const {
+    latest,
+    instructions,
+    state,
+    permissionMode,
+    stale,
+    edit,
+    resolveProposal,
+    resolvingProposalId,
+    error,
+    loading,
+    refetch
+  } = project
 
   return (
     <section className="space-y-2 border-border-subtle border-t pt-4">
@@ -231,6 +303,80 @@ export function WorkspaceProjectSettings({ workspaceId, project, disabled, onRes
                       )}>
                       {t(card.titleKey, card.titleFallback)}
                     </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+          {workspaceId && latest?.ruleProposals?.length ? (
+            <div role="region" aria-labelledby={proposalsLabelId} className="space-y-2 pt-2">
+              <Label id={proposalsLabelId}>{t('personal_assistant.project.proposals_title')}</Label>
+              <div className="space-y-2">
+                {latest.ruleProposals.map((proposal) => {
+                  const value = proposalDrafts[proposal.id] ?? proposal.proposedRule
+                  const sourceLabel =
+                    proposal.source === 'steer'
+                      ? t('personal_assistant.project.proposal_source_steer')
+                      : t('personal_assistant.project.proposal_source_denied')
+                  const busy = disabled || resolvingProposalId !== null
+                  return (
+                    <div
+                      key={proposal.id}
+                      className="space-y-2 rounded-lg border border-border-subtle bg-background-subtle/50 p-2.5">
+                      <Badge variant="secondary" className="text-[11px]">
+                        {sourceLabel}
+                      </Badge>
+                      <Input
+                        aria-label={sourceLabel}
+                        className="h-8 text-xs"
+                        disabled={busy}
+                        value={value}
+                        onChange={(event) =>
+                          setProposalDrafts((current) => ({ ...current, [proposal.id]: event.target.value }))
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') event.preventDefault()
+                        }}
+                      />
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => {
+                            void resolveProposal(proposal.id, { action: 'dismiss' }).then((ok) => {
+                              if (!ok) return
+                              setProposalDrafts((current) => {
+                                const { [proposal.id]: _, ...rest } = current
+                                return rest
+                              })
+                            })
+                          }}>
+                          {t('personal_assistant.project.proposal_dismiss')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || stale || !value.trim()}
+                          onClick={() => {
+                            void resolveProposal(proposal.id, {
+                              action: 'accept',
+                              ruleText: value.trim(),
+                              expectedRevision: latest.revision
+                            }).then((ok) => {
+                              if (!ok) return
+                              setProposalDrafts((current) => {
+                                const { [proposal.id]: _, ...rest } = current
+                                return rest
+                              })
+                            })
+                          }}>
+                          {t('personal_assistant.project.proposal_accept')}
+                        </Button>
+                      </div>
+                    </div>
                   )
                 })}
               </div>

@@ -11,6 +11,7 @@ import {
   UpdateWorkModelSchema,
   EnableProjectSchema,
   ProjectQuerySchema,
+  ResolveProjectRuleProposalSchema,
   UpdateProjectSchema,
   type PersonalAssistantSchemas
 } from '@shared/data/api/schemas/personalAssistant'
@@ -34,6 +35,14 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
   '/pa/projects/:workspaceId': {
     PUT: async ({ params, body }) =>
       personalAssistantService.updateProject(params.workspaceId, UpdateProjectSchema.parse(body))
+  },
+  '/pa/projects/:workspaceId/proposals/:proposalId': {
+    POST: async ({ params, body }) =>
+      personalAssistantService.resolveProjectProposal(
+        params.workspaceId,
+        params.proposalId,
+        ResolveProjectRuleProposalSchema.parse(body)
+      )
   },
   '/pa/scopes/binding-status': {
     GET: async ({ query }) => personalAssistantService.bindingStatus(ProjectQuerySchema.parse(query ?? {}).workspaceId)

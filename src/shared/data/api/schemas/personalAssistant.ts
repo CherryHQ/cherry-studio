@@ -14,12 +14,29 @@ export const ProjectPolicyOverrideSchema = z.strictObject({
 })
 export type ProjectPolicyOverride = z.infer<typeof ProjectPolicyOverrideSchema>
 
+export const ProjectRuleProposalSchema = z.strictObject({
+  id: z.string().min(1),
+  source: z.enum(['steer', 'approval_denied']),
+  proposedRule: z.string().min(1),
+  workRef: z.string().min(1).optional(),
+  createdAt: z.number().int().nonnegative()
+})
+export type ProjectRuleProposal = z.infer<typeof ProjectRuleProposalSchema>
+
+export const ResolveProjectRuleProposalSchema = z.strictObject({
+  action: z.enum(['accept', 'dismiss']),
+  ruleText: z.string().trim().min(1).max(500).optional(),
+  expectedRevision: z.int().positive().optional()
+})
+export type ResolveProjectRuleProposal = z.infer<typeof ResolveProjectRuleProposalSchema>
+
 export const ProjectStateSchema = z.enum(['active', 'paused', 'archived'])
 export type ProjectScope = {
   workspaceId: string
   name: string
   instructions: string
   policyOverride?: ProjectPolicyOverride | null
+  ruleProposals?: ProjectRuleProposal[]
   state: z.infer<typeof ProjectStateSchema>
   revision: number
   binding: 'unbound' | 'bound' | 'needs_repair'
@@ -104,6 +121,14 @@ export interface AssistantEntry {
   activity?: string
 }
 
+export const MAX_COORDINATOR_ACTIVITY_LENGTH = 80
+
+export function normalizeCoordinatorActivityLabel(raw: string | undefined): string {
+  if (!raw || /[\r\n\u2028\u2029]/u.test(raw)) return ''
+  const trimmed = raw.trim()
+  return trimmed.length > 0 && trimmed.length <= MAX_COORDINATOR_ACTIVITY_LENGTH ? trimmed : ''
+}
+
 export type AssistantConversation = {
   schedulingEnabled?: true
   entries: AssistantEntry[]
@@ -161,6 +186,13 @@ export type PersonalAssistantSchemas = PaSettingsSchemas & {
   '/pa/projects': { POST: { body: EnableProject; response: ProjectScope } }
   '/pa/projects/:workspaceId': {
     PUT: { params: { workspaceId: string }; body: UpdateProject; response: ProjectScope }
+  }
+  '/pa/projects/:workspaceId/proposals/:proposalId': {
+    POST: {
+      params: { workspaceId: string; proposalId: string }
+      body: ResolveProjectRuleProposal
+      response: ProjectScope
+    }
   }
   '/pa/scopes/binding-status': {
     GET: { query?: ProjectQuery; response: CoordinatorBindingStatus }

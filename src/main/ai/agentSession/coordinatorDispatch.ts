@@ -13,6 +13,7 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { activeAssignmentDeliveryTx, currentChildWorkTx, readAssignmentTx } from '@data/services/assistantAssignments'
+import { recordProjectRuleProposal } from '@data/services/assistantPlaybookProposals'
 import { assertProjectWorkAllowedTx, findProjectTx } from '@data/services/assistantProjects'
 import {
   assistantPublicationService as publications,
@@ -626,6 +627,18 @@ export async function steerWork(
     const result = await application
       .get('AgentSessionRuntimeService')
       .steerDelivery(sessionId, delivery.turnRef, trimmed)
+    if (result.steered) {
+      try {
+        recordProjectRuleProposal({
+          workspaceId: work.workspaceId,
+          source: 'steer',
+          proposedRule: trimmed,
+          workRef: work.workRef
+        })
+      } catch {
+        // Proposal capture is best-effort and must not fail a steered turn.
+      }
+    }
     return {
       steered: result.steered,
       delivery_id: deliveryId,

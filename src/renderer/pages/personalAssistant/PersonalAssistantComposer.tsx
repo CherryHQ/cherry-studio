@@ -19,7 +19,7 @@ import { toast } from '@renderer/services/toast'
 import { createComposerFileEntries } from '@renderer/utils/file/buildFileParts'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
-import type { AssistantEntry } from '@shared/data/api/schemas/personalAssistant'
+import { type AssistantEntry, normalizeCoordinatorActivityLabel } from '@shared/data/api/schemas/personalAssistant'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
@@ -39,68 +39,25 @@ function workspaceFileToken(file: WorkspaceFile): ComposerDraftToken {
 function AssistantWait({ activity }: { activity?: string }) {
   const { t } = useTranslation()
   const working = t('personal_assistant.working')
-  const label = activity?.trim() && !/[\r\n\u2028\u2029]/.test(activity) ? activity.trim() : ''
+  const label = normalizeCoordinatorActivityLabel(activity)
   const [visible, setVisible] = useState(false)
-  const [rejected, setRejected] = useState<string>()
-  const neededWidth = useRef(0)
-  const rowRef = useRef<HTMLDivElement>(null)
-  const limit = useRef<HTMLSpanElement>(null)
-  const phrase = useRef<HTMLSpanElement>(null)
-  const showActivity = Boolean(label) && rejected !== label
 
   useEffect(() => {
     const timer = setTimeout(() => setVisible(true), 300)
     return () => clearTimeout(timer)
   }, [])
 
-  useLayoutEffect(() => {
-    if (!visible || !label) {
-      neededWidth.current = 0
-      setRejected(undefined)
-      return
-    }
-    const box = limit.current
-    if (!box) return
-    const measure = () => {
-      const boxWidth = box.getBoundingClientRect().width
-      if (phrase.current) {
-        const textWidth = phrase.current.getBoundingClientRect().width
-        neededWidth.current = textWidth
-        // Allow 1px subpixel tolerance so fractional DPR shrink-to-fit widths do not false-reject.
-        if (textWidth > boxWidth + 1) setRejected(label)
-        else setRejected(undefined)
-      } else {
-        const available = Math.max(0, (rowRef.current?.getBoundingClientRect().width ?? 0) - 36)
-        if (neededWidth.current > 0 && available >= neededWidth.current) {
-          setRejected(undefined)
-        }
-      }
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(box)
-    if (rowRef.current) observer.observe(rowRef.current)
-    if (phrase.current) observer.observe(phrase.current)
-    return () => observer.disconnect()
-  }, [label, showActivity, visible])
-
   if (!visible) return null
 
   return (
-    <div ref={rowRef} className="mb-1.5 flex w-full items-center bg-background py-0.5">
+    <div className="mb-1.5 flex w-full items-center bg-background py-0.5">
       <div
         role="status"
         aria-label={working}
         className="inline-flex min-h-7 max-w-full items-center gap-1.5 rounded-full bg-background px-2 py-0.5 text-[13px] leading-5 text-muted-foreground select-none">
         <Loader2 aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
-        <span ref={limit} className="min-w-0 max-w-[14em] overflow-hidden">
-          {showActivity ? (
-            <span ref={phrase} dir="auto" className="inline-block whitespace-pre">
-              <PlaceholderShimmerText>{label}</PlaceholderShimmerText>
-            </span>
-          ) : (
-            <PlaceholderShimmerText className="block truncate">{working}</PlaceholderShimmerText>
-          )}
+        <span dir="auto" className="min-w-0 truncate">
+          <PlaceholderShimmerText className="block truncate">{label || working}</PlaceholderShimmerText>
         </span>
       </div>
     </div>
@@ -191,7 +148,8 @@ function CoordinatorInput({
   const focusTarget = useRef<() => boolean>(undefined)
   const isProcessing = entries.some((entry) => entry.kind === 'input' && entry.state === 'processing')
   const activeActivity = entries.findLast(
-    (entry) => entry.kind === 'input' && entry.state === 'processing' && entry.activity?.trim()
+    (entry) =>
+      entry.kind === 'input' && entry.state === 'processing' && normalizeCoordinatorActivityLabel(entry.activity)
   )?.activity
 
   const handleFocusTargetChange = useCallback(

@@ -27,6 +27,7 @@ import {
 } from '@data/services/McpAutomationReadService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { admitPaMcpEventBatch, inspectCoordinatorAgentTx } from '@main/ai/agents/paEventWake'
 import { frameMcpEventsBatch } from '@main/ai/agents/scheduledTriggerFraming'
 import {
   classifyDesktopEventSupport,
@@ -560,7 +561,10 @@ export class McpEventSubscriptionService extends BaseService {
           const tmpl = readMcpEventScheduleTemplate(schedule.jobInputTemplate)
           const meta = readMcpEventScheduleMetadata(schedule)
           if (meta.status !== 'active') continue
-          if (tmpl?.sessionId !== sessionId && reuseMap.get(schedule.id) !== sessionId) continue
+          const coordinatorMatch = tmpl && inspectCoordinatorAgentTx(tx, tmpl.agentId)
+          const matchesCoordinator =
+            coordinatorMatch?.kind === 'active' && coordinatorMatch.binding.mainSessionId === sessionId
+          if (tmpl?.sessionId !== sessionId && reuseMap.get(schedule.id) !== sessionId && !matchesCoordinator) continue
           const nextSchedule = jobScheduleService.updateTx(tx, schedule.id, {
             metadata: { ...meta, consecutiveAutoFires: 0 }
           })
@@ -857,6 +861,62 @@ export class McpEventSubscriptionService extends BaseService {
         data: evt.data
       }))
     })
+
+    const coordinator = inspectCoordinatorAgentTx(application.get('DbService').getDb(), row.agentId)
+    if (coordinator.kind === 'inactive') {
+      logger.debug('Skipping MCP event batch for inactive coordinator agent', {
+        subscriptionId: row.id,
+        agentId: row.agentId
+      })
+      return
+    }
+    if (coordinator.kind === 'active') {
+      let committed: ProjectedMcpEventRecord | null = null
+      let outcome: 'admitted' | 'busy' | 'unavailable'
+      try {
+        outcome = await admitPaMcpEventBatch({
+          row,
+          content,
+          batchInfo: {
+            batchSize: batch.events.length,
+            truncated: batch.truncated,
+            deliveredEventIds,
+            deliveredTruncated
+          },
+          beforePersist: (tx) => {
+            this.assertActiveForAdmissionTx(tx, row.id, Date.now(), batchCheck)
+          },
+          onPersist: (tx, targetSessionId) => {
+            committed = this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
+              batchSize: batch.events.length,
+              truncated: batch.truncated,
+              deliveredEventIds,
+              deliveredTruncated,
+              targetSessionId
+            })
+          }
+        })
+      } catch (error) {
+        if (error instanceof McpEventAdmissionAbortedError) return
+        logger.warn('Failed to admit PA MCP events batch; preserving pending batch for retry', {
+          subscriptionId,
+          error
+        })
+        this.scheduleBatchFlush(subscriptionId, Math.max(BUSY_RETRY_DELAY_MS, row.debounceMs))
+        return
+      }
+      if (outcome === 'busy') {
+        logger.debug('PA coordinator busy with higher-priority work; retaining MCP event batch for coalescing', {
+          subscriptionId: row.id
+        })
+        this.scheduleBatchFlush(subscriptionId, Math.max(BUSY_RETRY_DELAY_MS, row.debounceMs))
+        return
+      }
+      if (outcome === 'admitted') {
+        this.finalizeCommittedFire(committed)
+      }
+      return
+    }
 
     if (row.scope === 'session' && row.sessionId) {
       let committed: ProjectedMcpEventRecord | null = null

@@ -5,6 +5,13 @@ import * as z from 'zod'
 import { application } from '@application'
 import { agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
+import {
+  listCoordinatorEventCatalog,
+  listCoordinatorEventSubscriptions,
+  McpEventInputCorrection,
+  subscribeCoordinatorEvent,
+  unsubscribeCoordinatorEvent
+} from '@main/ai/agents/paEventWake'
 import { InvalidPlanInputError } from '@main/ai/agents/paSchedulePlans'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
@@ -15,6 +22,7 @@ import {
   steerWork,
   type WorkReceipt
 } from '@main/ai/agentSession/coordinatorDispatch'
+import { publishPaOutput } from '@main/ai/agentSession/coordinatorEvents'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
 import {
   changeCoordinatorPlan,
@@ -135,7 +143,8 @@ function toolFailure(error: unknown, input?: MaterialRequest) {
   if (
     error instanceof DispatchInputCorrection ||
     error instanceof HistoryInputCorrection ||
-    error instanceof InvalidReplyError
+    error instanceof InvalidReplyError ||
+    error instanceof McpEventInputCorrection
   )
     return { isError: true, output: error.message }
   if (error instanceof AssignmentChoiceRequired)
@@ -471,9 +480,81 @@ function createCoordinatorCron(projectRoot: boolean) {
   )
 }
 
+const mcpEventsCatalog = z.strictObject({
+  action: z.literal('catalog'),
+  input_id,
+  server_id: id.optional().describe('Optional MCP server ID. Omit to list events across all active servers.')
+})
+const mcpEventsList = z.strictObject({
+  action: z.literal('list'),
+  input_id
+})
+const mcpEventsSubscribe = z.strictObject({
+  action: z.literal('subscribe'),
+  input_id,
+  server_id: id.describe('MCP server ID publishing the event (use action=catalog to discover).'),
+  event_name: id.describe('Exact event name advertised by the server.'),
+  instruction: z.string().trim().min(1).describe('What to check or report when matching events arrive.'),
+  lifecycle: z.enum(['once', 'ttl', 'manual', 'persistent']).optional(),
+  ttl_seconds: z
+    .int()
+    .positive()
+    .max(86_400 * 30)
+    .optional(),
+  debounce_ms: z.int().min(200).max(10_000).optional(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+  permission_profile: z.enum(['readonly_notify', 'elevated']).optional()
+})
+const mcpEventsUnsubscribe = z.strictObject({
+  action: z.literal('unsubscribe'),
+  input_id,
+  subscription_id: id.describe('Subscription ID returned by action=subscribe or action=list.')
+})
+const mcpEventsCommand = z.discriminatedUnion('action', [
+  mcpEventsCatalog,
+  mcpEventsList,
+  mcpEventsSubscribe,
+  mcpEventsUnsubscribe
+])
+const mcpEventsParameters = z.strictObject({
+  action: z.enum(['catalog', 'list', 'subscribe', 'unsubscribe']),
+  input_id,
+  server_id: mcpEventsSubscribe.shape.server_id.optional(),
+  event_name: mcpEventsSubscribe.shape.event_name.optional(),
+  instruction: mcpEventsSubscribe.shape.instruction.optional(),
+  lifecycle: mcpEventsSubscribe.shape.lifecycle,
+  ttl_seconds: mcpEventsSubscribe.shape.ttl_seconds,
+  debounce_ms: mcpEventsSubscribe.shape.debounce_ms,
+  arguments: mcpEventsSubscribe.shape.arguments,
+  permission_profile: mcpEventsSubscribe.shape.permission_profile,
+  subscription_id: mcpEventsUnsubscribe.shape.subscription_id.optional()
+})
+
+function createCoordinatorMcpEvents() {
+  return tool(
+    'mcp_events',
+    'Inspect or manage external MCP event subscriptions for this Personal Assistant. Use action=catalog to discover events, action=list to view subscriptions, action=subscribe to watch an event, and action=unsubscribe to stop one.',
+    mcpEventsCommand,
+    (origin, input, signal) => {
+      switch (input.action) {
+        case 'catalog':
+          return listCoordinatorEventCatalog(origin, { server_id: input.server_id }, signal)
+        case 'list':
+          return listCoordinatorEventSubscriptions(origin)
+        case 'subscribe':
+          return subscribeCoordinatorEvent(origin, omit(input, ['action', 'input_id']))
+        case 'unsubscribe':
+          return unsubscribeCoordinatorEvent(origin, { subscription_id: input.subscription_id })
+      }
+    },
+    mcpEventsParameters
+  )
+}
+
 export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
   return [
     createCoordinatorCron(projectRoot),
+    createCoordinatorMcpEvents(),
     ...createCoordinatorHistoryTools(tool),
     tool(
       'list_work',
@@ -568,9 +649,19 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
         ...workVersion
       }),
       async (origin, args) => {
+        if (origin.isEventWake) {
+          if (args.kind !== 'notice')
+            throw new DispatchInputCorrection('Event wakeups must use kind="notice" in send_to_user.')
+          if (args.work_id || args.expected_revision || args.covered_delivery_ids)
+            throw new DispatchInputCorrection(
+              'Event wakeups cannot attach work_id, expected_revision, or covered_delivery_ids.'
+            )
+        }
         if (!origin.scheduledRun) {
           try {
-            return declareUserText(origin, args)
+            const declared = declareUserText(origin, args)
+            publishPaOutput(origin.sessionId)
+            return declared
           } catch (error) {
             if (!isDataApiNotFoundError(error)) throw error
             if ((args.work_id === undefined) !== (args.expected_revision === undefined))

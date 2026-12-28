@@ -167,6 +167,7 @@ import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AskUserQuestionResponse } from '@shared/ai/nativeInteraction'
+import { MAX_COORDINATOR_ACTIVITY_LENGTH } from '@shared/data/api/schemas/personalAssistant'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
@@ -2675,12 +2676,15 @@ describe('desktop Pi Durable connection', () => {
           ],
           'toolUse'
         )
+      const overlong = 'x'.repeat(MAX_COORDINATOR_ACTIVITY_LENGTH + 1)
       const labels = [
         '正在核对数据',
         '正在查看日期',
         undefined,
         undefined,
         undefined,
+        undefined,
+        '正在派发任务',
         'Checking status',
         undefined,
         undefined
@@ -2691,6 +2695,14 @@ describe('desktop Pi Durable connection', () => {
         inspect('partial', 'Private partial', 'partial_answer'),
         inspect('final', 'Private final', 'final_answer'),
         inspect('bad-label', 'Two\nlines'),
+        inspect('too-long', overlong),
+        assistantReply(
+          [
+            { type: 'text', text: '正在派发任务' },
+            toolCallPart('dispatch', 'mcp__workspace__dispatch_work', { items: [] })
+          ],
+          'toolUse'
+        ),
         inspect('status', 'Checking status'),
         assistantReply([toolCallPart('answer', 'mcp__workspace__send_to_user', { message: 'Ready' })], 'toolUse'),
         inspect('after-answer', 'Private closing text'),

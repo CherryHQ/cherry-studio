@@ -15,6 +15,7 @@ import { withCoordinatorArtifactSnapshots } from '@main/ai/messages/coordinatorA
 import { reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 
 import { listWorkTargets } from './coordinatorDispatch'
+import { publishPaOutput } from './coordinatorEvents'
 import { assertCoordinatorTurn, type TrustedTurn } from './paAccess'
 
 const id = z.string().min(1).max(256)
@@ -50,7 +51,12 @@ export function declareCoordinatorView(origin: TrustedTurn, text: string) {
     origin.sourceRef,
     { kind: 'answer' }
   )
-  return { pa: { id: uuidv7(), sourceId: origin.sourceRef, kind: 'answer', createdAt: Date.now(), ...target }, text }
+  const result = {
+    pa: { id: uuidv7(), sourceId: origin.sourceRef, kind: 'answer', createdAt: Date.now(), ...target },
+    text
+  }
+  publishPaOutput(origin.sessionId)
+  return result
 }
 
 export async function declareCoordinatorArtifacts(
@@ -82,7 +88,7 @@ export async function declareCoordinatorArtifacts(
     }
   }
 
-  return withCoordinatorArtifactSnapshots(sessionId, own, signal, check, (tx, prepared) => {
+  const result = await withCoordinatorArtifactSnapshots(sessionId, own, signal, check, (tx, prepared) => {
     if (prepared.length !== own.length) throw unavailableMaterial()
     if (parent) {
       const draft = assignmentDraftTx(tx, parent)
@@ -131,4 +137,6 @@ export async function declareCoordinatorArtifacts(
       }
     }
   })
+  if ('pa' in result) publishPaOutput(sessionId)
+  return result
 }
