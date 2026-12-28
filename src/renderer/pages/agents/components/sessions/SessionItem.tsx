@@ -1,12 +1,16 @@
-import { Clock3, MoreHorizontal } from 'lucide-react'
+import { Clock3 } from 'lucide-react'
 import type { MouseEvent } from 'react'
-import { memo, useCallback, useEffect, useMemo } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentSessionScope, AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
-import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
+import {
+  CONVERSATION_ROW_MENU_CLASS_NAME,
+  ConversationRowPopupMenu,
+  ResourceListActionContextMenu
+} from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   SessionActionContext,
   SessionCustomGroupTarget,
@@ -27,7 +31,6 @@ import {
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
-import { CommandPopupMenu } from '@renderer/components/command'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
@@ -160,6 +163,7 @@ const SessionItem = ({
   const { i18n, t } = useTranslation()
   const actions = useResourceListActions()
   const rowState = useResourceListRowState(session.id)
+  const [menuOpen, setMenuOpen] = useState(false)
   const topicId = useMemo(() => buildAgentSessionTopicId(session.id), [session.id])
   const { isRenaming, isNewlyRenamed } = useTopicRenameState(topicId)
   const {
@@ -565,20 +569,20 @@ const SessionItem = ({
 
           {!rowState.renaming && (
             <ResourceList.ItemTrailingSlot
+              active={menuOpen}
               baseHoverPriority={Boolean(agentIcon || showSlotBackgroundClock)}
               hint={
-                shortcutHint ? (
+                !menuOpen && shortcutHint ? (
                   <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
                 ) : undefined
               }
               actions={
-                <span onClick={(event) => event.stopPropagation()}>
-                  <CommandPopupMenu {...menuBinding} align="end" side="bottom">
-                    <ResourceList.ItemAction aria-label={t('common.more')}>
-                      <MoreHorizontal className="block" />
-                    </ResourceList.ItemAction>
-                  </CommandPopupMenu>
-                </span>
+                <ConversationRowPopupMenu
+                  binding={menuBinding}
+                  itemId={session.id}
+                  active={menuOpen}
+                  onOpenChange={setMenuOpen}
+                />
               }>
               {slotBase}
             </ResourceList.ItemTrailingSlot>
@@ -629,7 +633,11 @@ const SessionItem = ({
   )
 
   return (
-    <ResourceListActionContextMenu item={session} binding={menuBinding}>
+    <ResourceListActionContextMenu
+      item={session}
+      binding={menuBinding}
+      contentClassName={CONVERSATION_ROW_MENU_CLASS_NAME}
+      onOpenChange={setMenuOpen}>
       {row}
     </ResourceListActionContextMenu>
   )

@@ -1,5 +1,4 @@
 import dayjs from 'dayjs'
-import { MoreHorizontal } from 'lucide-react'
 import type { RefObject } from 'react'
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,7 +6,11 @@ import { useTranslation } from 'react-i18next'
 import { Kbd } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
-import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
+import {
+  CONVERSATION_ROW_MENU_CLASS_NAME,
+  ConversationRowPopupMenu,
+  ResourceListActionContextMenu
+} from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   TopicCustomGroupTarget,
   TopicExportMenuOptions,
@@ -23,7 +26,6 @@ import {
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
-import { CommandPopupMenu } from '@renderer/components/command'
 import {
   readChatDraftPresence,
   subscribeChatDraftCache
@@ -271,6 +273,7 @@ const TopicRow = memo(function TopicRow({
   const rightPanelActions = useOptionalRightPanelActions()
   const actions = useResourceListActions()
   const rowState = useResourceListRowState(topic.id)
+  const [menuOpen, setMenuOpen] = useState(false)
   const streamStatus = useTopicListStreamStatus(topic.id)
   const topicDisplayName = topic.name.trim() ? topic.name : t('chat.conversation.new')
   const topicName = topicDisplayName.replace('`', '')
@@ -420,19 +423,19 @@ const TopicRow = memo(function TopicRow({
       )}
       {!rowState.renaming && (
         <ResourceList.ItemTrailingSlot
+          active={menuOpen}
           hint={
-            shortcutHint ? (
+            !menuOpen && shortcutHint ? (
               <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
             ) : undefined
           }
           actions={
-            <span onClick={(event) => event.stopPropagation()}>
-              <CommandPopupMenu {...menuBinding} align="end" side="bottom">
-                <ResourceList.ItemAction aria-label={t('common.more')}>
-                  <MoreHorizontal className="block" />
-                </ResourceList.ItemAction>
-              </CommandPopupMenu>
-            </span>
+            <ConversationRowPopupMenu
+              binding={menuBinding}
+              itemId={topic.id}
+              active={menuOpen}
+              onOpenChange={setMenuOpen}
+            />
           }>
           {slotBase}
         </ResourceList.ItemTrailingSlot>
@@ -442,7 +445,11 @@ const TopicRow = memo(function TopicRow({
 
   return (
     <>
-      <ResourceListActionContextMenu item={topic} binding={menuBinding}>
+      <ResourceListActionContextMenu
+        item={topic}
+        binding={menuBinding}
+        contentClassName={CONVERSATION_ROW_MENU_CLASS_NAME}
+        onOpenChange={setMenuOpen}>
         {row}
       </ResourceListActionContextMenu>
       <EditNameDialog

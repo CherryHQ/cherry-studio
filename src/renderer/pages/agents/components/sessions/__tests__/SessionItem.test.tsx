@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { menuEntries } from '@renderer/components/chat/actions/bindMenu'
+import type * as RowMenus from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
@@ -17,7 +18,8 @@ import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
-vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () => ({
+vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', async (importOriginal) => ({
+  ...(await importOriginal<typeof RowMenus>()),
   ResourceListActionContextMenu: ({
     children,
     binding: { target, contributions, location }
