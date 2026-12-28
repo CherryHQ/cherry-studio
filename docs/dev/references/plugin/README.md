@@ -57,7 +57,7 @@ Declare plugin-specific libraries in the plugin manifest. Use the [Plugin SDK](.
 
 ## What the host loads
 
-The [app build](../../../../electron.vite.config.ts) includes the Git [server](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts). Git remains available without a catalog. To offer GitHub, publish a compatible signed `cherry.github` release.
+The [app build](../../../../electron.vite.config.ts) includes the Git [server](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts). Git remains available without a catalog. To offer GitHub, [publish a compatible signed `cherry.github` release](publishing.md).
 
 Open **Plugins → Install Plugin → Official**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the catalog and lists compatible releases. Select **Download** to fetch and verify a package. Review permissions, then select **Install**. Cancelling discards the preview. The server first runs when you turn on the plugin in **Plugins**.
 
