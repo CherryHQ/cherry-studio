@@ -3,13 +3,14 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { redactionAuditService } from '@data/services/RedactionAuditService'
+import { redactionEntryService } from '@data/services/RedactionEntryService'
 import type { RedactionToolName } from '@main/ai/toolApproval/assistantToolNames'
 import {
   RedactionFailureModeSchema,
   RedactionLayersConfigSchema,
   RedactionOverviewStatsSchema,
   RedactionRetentionDaysSchema,
-  type RedactionSettings
+  type RedactionPreferences
 } from '@shared/data/types/redaction'
 
 const preference = 'feature.redaction.settings'
@@ -36,7 +37,8 @@ const counters = RedactionOverviewStatsSchema.pick({
   localModelHits: true
 })
 
-function status(settings: RedactionSettings) {
+function status(settings: RedactionPreferences) {
+  const { customRules, whitelist } = redactionEntryService.getEntries()
   return {
     enabled: settings.enabled,
     layers: RedactionLayersConfigSchema.parse(settings.layers),
@@ -44,8 +46,8 @@ function status(settings: RedactionSettings) {
     exemptLocalModels: settings.exemptLocalModels,
     failureMode: settings.failureMode,
     retentionDays: settings.retentionDays,
-    customRuleCount: settings.customRules.length,
-    whitelistCount: settings.whitelist.length,
+    customRuleCount: customRules.length,
+    whitelistCount: whitelist.length,
     exemptProviderCount: settings.exemptProviderIds.length,
     exemptModelCount: settings.exemptModelIds.length
   }
@@ -67,7 +69,7 @@ export function registerRedactionTools(server: McpServer, authorize?: Authorize)
     tool: RedactionToolName,
     input: Record<string, unknown>,
     signal: AbortSignal,
-    operation: (settings: RedactionSettings) => CallToolResult | Promise<CallToolResult>
+    operation: (settings: RedactionPreferences) => CallToolResult | Promise<CallToolResult>
   ) {
     try {
       const recheck = authorize && (await authorize(tool, input, signal))

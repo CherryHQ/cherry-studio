@@ -16,11 +16,12 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { redactionAuditService } from '@data/services/RedactionAuditService'
+import { redactionEntryService } from '@data/services/RedactionEntryService'
 import { createAppServer } from '@main/ai/mcp/servers/appServer'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import type { AutomationAccess, AutomationOwner } from '@main/services/automation/contracts'
-import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 
 import { buildStdioHttpMcpShimConfig } from '../../runtime/acp/stdioHttpMcpShim'
 import { LocalAgentMcpBridgeService } from '../LocalAgentMcpBridgeService'
@@ -199,11 +200,17 @@ describe('LocalAgentMcpBridgeService', () => {
   it('restricts desktop redaction results to settings and numeric counters within retention', async () => {
     const sensitive = 'private-test-data'
     MockMainPreferenceServiceUtils.setPreferenceValue(key, {
-      ...DEFAULT_REDACTION_SETTINGS,
+      ...DefaultPreferences.default[key],
       retentionDays: 7,
-      whitelist: [{ id: '1', value: sensitive, createdAt: 1 }],
-      exemptModelIds: [sensitive],
-      customRules: [{ id: '2', name: sensitive, pattern: sensitive, isRegex: false, category: 'custom', enabled: true }]
+      exemptModelIds: [sensitive]
+    })
+    redactionEntryService.addWhitelistItem(sensitive)
+    redactionEntryService.addRule({
+      name: sensitive,
+      pattern: sensitive,
+      isRegex: false,
+      category: 'custom',
+      enabled: true
     })
     for (const age of [1, 10])
       redactionAuditService.recordRequestAudit({
@@ -350,9 +357,9 @@ describe('LocalAgentMcpBridgeService', () => {
         else {
           if (answer === 'approve')
             MockMainPreferenceServiceUtils.setPreferenceValue(key, {
-              ...DEFAULT_REDACTION_SETTINGS,
+              ...DefaultPreferences.default[key],
               exemptProviderIds: ['private-id'],
-              layers: { ...DEFAULT_REDACTION_SETTINGS.layers, secrets: false }
+              layers: { ...DefaultPreferences.default[key].layers, secrets: false }
             })
           if (answer === 'disabled') updateSettings.enabled = false
           toolApprovalRegistry.dispatch(request.approvalId, { approved: answer !== 'deny' })
@@ -363,6 +370,8 @@ describe('LocalAgentMcpBridgeService', () => {
         expect(JSON.stringify(result)).not.toContain('private-id')
       }
       expect(preferences.set).toHaveBeenCalledTimes(1)
+      expect(preferences.get(key)).not.toHaveProperty('customRules')
+      expect(preferences.get(key)).not.toHaveProperty('whitelist')
       expect(preferences.get(key)).toMatchObject({
         enabled: true,
         layers: { rules: false, secrets: false },
