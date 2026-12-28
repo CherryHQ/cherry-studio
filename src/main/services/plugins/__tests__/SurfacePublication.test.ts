@@ -263,6 +263,37 @@ it('refuses the entire declaration when a referenced page is missing from the ve
   expect(() => new SurfacePublication(provider, new Map())).toThrow(/Missing packaged page/)
 })
 
+it('refreshes the account before saving and never saves again when reopening', async () => {
+  const { provider, publication } = fixture()
+  const save = vi.fn()
+  provider.rememberSelection = save
+  const reading = await publication.read(windowA, scope, signal)
+  await expect(publication.select(windowB, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  expect(save).not.toHaveBeenCalled()
+  const token = await publication.select(windowA, reading.revision, 'pr-42', signal)
+  expect(save).toHaveBeenCalledWith(scope.sessionId, snapshot(42).actions[0], expect.any(AbortSignal))
+  await publication.openPage('a', { kind: 'selection', scope, token }, signal)
+  provider.identity = async (_, refresh) => (refresh ? 'bob' : 'alice')
+  await expect(publication.select(windowA, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  expect(save).toHaveBeenCalledOnce()
+})
+
+it('saves and opens only the latest click when the earlier account check finishes last', async () => {
+  const { provider, publication } = fixture()
+  const save = vi.fn()
+  provider.rememberSelection = save
+  const { revision } = await publication.read(windowA, scope, signal)
+  const slow = Promise.withResolvers<string>()
+  vi.spyOn(provider, 'identity').mockImplementationOnce(() => slow.promise)
+  const older = publication.select(windowA, revision, 'pr-42', signal)
+  const token = await publication.select(windowA, revision, 'pr-13', signal)
+  slow.resolve('alice')
+  await expect(older).rejects.toThrow()
+  expect(save).toHaveBeenCalledExactlyOnceWith(scope.sessionId, snapshot(13).actions[0], expect.any(AbortSignal))
+  const page = await publication.openPage('a', { kind: 'selection', scope, token }, signal)
+  expect(page.request.target).toEqual({ repo: 'demo', number: 13 })
+})
+
 it('keeps the last selection across locale changes even if an older request finishes later', async () => {
   const { publication, provider } = fixture()
   const localized = { ...scope, locale: 'zh-cn' }

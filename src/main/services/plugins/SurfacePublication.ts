@@ -119,7 +119,7 @@ export class SurfacePublication {
     const action = view?.bindings.get(ref)
     if (!action || !view || view.owner.windowId !== owner.windowId || view.revision !== revision)
       throw new Error('Unknown surface action')
-    await this.identify(AbortSignal.any([signal, this.lifetime.signal, view.controller.signal]))
+    await this.identify(AbortSignal.any([signal, this.lifetime.signal, view.controller.signal]), undefined, true)
     if (this.views.get(owner.instance) !== view || view.revision !== revision) throw new Error('Stale action')
     return action
   }
@@ -136,6 +136,17 @@ export class SurfacePublication {
       const action = await this.resolve(owner, revision, ref, signal)
       signal.throwIfAborted()
       if (this.views.get(owner.instance) !== view || view.revision !== revision) throw new Error('Stale action')
+      if (this.provider.rememberSelection) {
+        const guard = AbortSignal.any([
+          signal,
+          this.lifetime.signal,
+          this.accountLifetime.signal,
+          view.controller.signal
+        ])
+        await this.provider.rememberSelection(view.scope.sessionId, action, guard)
+        guard.throwIfAborted()
+        if (view.revision !== revision) throw new Error('Stale action')
+      }
       const token = randomUUID()
       this.selections.set(key, { token, windowId: owner.windowId, action })
       return token

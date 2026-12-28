@@ -57,6 +57,8 @@ export type SurfacePageAction =
   | { readonly kind: 'command'; readonly preview: string; run(signal: AbortSignal): Promise<void> }
 
 export interface SurfaceProvider {
+  /** Only verified selections may update history. Persist a stable account key separately from the live identity. */
+  rememberSelection?(sessionId: string, action: SurfaceAction, signal: AbortSignal): Promise<void>
   /** Validate untrusted intent against the issued model without performing the write. */
   preparePageAction?(
     request: SurfacePageRequest,
