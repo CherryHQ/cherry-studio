@@ -40,8 +40,8 @@ export interface StreamRestorerStats {
 
 /**
  * Streaming prefix-buffered placeholder restorer.
- * Ordinary text passes through immediately. Reasoning holds a bounded suffix
- * from the first known token until its signature status is clear. Flush on
+ * Ordinary text and unsigned reasoning stream immediately. For possible late
+ * signatures, hold a bounded suffix from the first known token. Flush on
  * completion, error or abort to preserve any unfinished tokens.
  */
 export class StreamRestorer {

@@ -1,10 +1,11 @@
 import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai'
+import { streamText, wrapLanguageModel, type LanguageModelMiddleware } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
 const { mockAuditEnqueue, mockBroadcastLive } = vi.hoisted(() => ({
@@ -387,6 +388,35 @@ describe('privacyRedactionFeature', () => {
     expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ restoredCount: 1, hits: [{ occurrences: 2 }] })
   })
 
+  it('keeps restored DeepSeek reasoning in the Chat snapshot when stopped before reasoning-end', async () => {
+    const abort = new AbortController()
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        controller.enqueue({ type: 'reasoning-start', id: 'r' })
+        controller.enqueue({ type: 'reasoning-delta', id: 'r', delta: 'Checking [CS_EM' })
+        controller.enqueue({ type: 'reasoning-delta', id: 'r', delta: 'AIL_1] now' })
+      }
+    })
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ provider: 'deepseek.chat', doStream: { stream: upstream } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const result = streamText({ model, prompt: 'alice@example.test', abortSignal: abort.signal })
+    let visible = ''
+    const loop = pipeStreamLoop(result.toUIMessageStream(), abort.signal, {
+      onChunk(chunk) {
+        if (chunk.type === 'reasoning-delta') visible += chunk.delta
+      }
+    })
+    try {
+      await vi.waitFor(() => expect(visible).toBe('Checking alice@example.test now'))
+    } finally {
+      abort.abort()
+    }
+    const { finalMessage } = await loop
+    expect(finalMessage?.parts).toContainEqual(expect.objectContaining({ type: 'reasoning', text: visible }))
+  })
+
   it('preserves signed reasoning even when the provider signs only after the last text delta', async () => {
     const google = { google: { thoughtSignature: 'opaque' } }
     const anthropic = { anthropic: { signature: 'late' } }
@@ -575,6 +605,7 @@ describe('privacyRedactionFeature', () => {
     expect(serialized).toContain(passToken)
 
     const { stream } = await middleware.wrapStream!({
+      model: new MockLanguageModelV3(),
       params: transformed,
       doStream: async () => ({
         stream: makeStream([
@@ -756,6 +787,7 @@ describe('privacyRedactionFeature', () => {
     expect(outText).not.toContain('张三')
 
     const { stream } = await middleware.wrapStream!({
+      model: new MockLanguageModelV3(),
       params: transformed,
       doStream: async () => ({
         stream: makeStream([
@@ -824,6 +856,7 @@ describe('privacyRedactionFeature', () => {
     } as never)
 
     const { stream } = await middleware.wrapStream!({
+      model: new MockLanguageModelV3(),
       params: transformed,
       doStream: async () => ({
         stream: makeStream([
