@@ -1,8 +1,13 @@
+import { posix } from 'node:path'
+
 import { Ajv2020 } from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
 
 import { releaseVersion } from '../../src/main/features/plugins/package/official/contracts'
-import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+import {
+  parseCommunityManifest,
+  parseOfficialManifest
+} from '../../src/main/features/plugins/package/official/manifest'
 import { generateSchemas, generateWorkerSchema } from './schemas'
 
 const files = generateSchemas()
@@ -28,6 +33,34 @@ describe('generated plugin schemas', () => {
     expect(validateExtension(extension)).toBe(false)
     expect(validate({ ...extension, hostAccess: [] })).toBe(false)
     expect(validate({ ...extension, workers: { protocol: 1, header: entry } })).toBe(false)
+  })
+
+  it('preserves official-only Worker validation with composed root declarations', () => {
+    const manifest = load('examples/github.json')
+    const worker = JSON.parse(generateWorkerSchema())
+    const extension = {
+      ...manifest.extensions['com.cherryai.studio'],
+      $schema: worker.$id,
+      engines: { sdk: '^1.1.0', cherry: '^2' },
+      hostAccess: ['ui.worker'],
+      workers: { protocol: 1, summary: { id: 'reviews', entry: './com.cherryai.studio/workers/summary.mjs' } }
+    }
+    for (const $schema of [manifest.$schema, load('plugin.schema.json').$id]) {
+      const declared = { ...manifest, $schema, extensions: { 'com.cherryai.studio': extension } }
+      expect(parseOfficialManifest(JSON.stringify(declared)).extension).toEqual(extension)
+      const invalid = {
+        ...declared,
+        extensions: { 'com.cherryai.studio': { ...extension, engines: { sdk: '^1', cherry: '^2' } } }
+      }
+      expect(() => parseOfficialManifest(JSON.stringify(invalid))).toThrow(
+        expect.objectContaining({ stage: 'compatibility', pointer: '/extensions/com.cherryai.studio/engines/sdk' })
+      )
+    }
+    const community = JSON.parse(generateSchemas(true).get('examples/community.json')!)
+    community.extensions['com.cherryai.studio'] = extension
+    expect(() => parseCommunityManifest(JSON.stringify(community))).toThrow(
+      expect.objectContaining({ stage: 'extension' })
+    )
   })
 
   it('reproduces both examples and validates them with the standalone, composed and offline contracts', () => {
@@ -103,12 +136,41 @@ describe('generated plugin schemas', () => {
     expect(() => parseOfficialManifest(JSON.stringify(manifest))).not.toThrow()
   })
 
-  it('declares the dialect only at the resource root while retaining the manifest property', () => {
-    const plugin = load('plugin.schema.json')
-    expect(plugin.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
-    const embedded = plugin.allOf[1].properties.extensions.properties['com.cherryai.studio']
-    expect(embedded.properties.$schema.const).toBe(load('extension.schema.json').$id)
-    expect([plugin.allOf[0].$schema, embedded.$schema]).toEqual([undefined, undefined])
+  it.each(['examples/minimal.json', 'examples/github.json'])(
+    'resolves %s directly to a local schema that validates Cherry fields',
+    (file) => {
+      const manifest = load(file)
+      const schemaFile = posix.join(posix.dirname(file), manifest.$schema)
+      expect(files.has(schemaFile)).toBe(true)
+      const check = new Ajv2020({ strictRequired: false }).compile(load(schemaFile))
+      expect(check(manifest)).toBe(true)
+      expect(() => parseOfficialManifest(JSON.stringify(manifest))).not.toThrow()
+      manifest.extensions['com.cherryai.studio'].engines.sdk = 123
+      expect(check(manifest)).toBe(false)
+      expect(() => parseOfficialManifest(JSON.stringify(manifest))).toThrow()
+    }
+  )
+
+  it('accepts the composed identifier while retaining upstream declarations and rejecting unknown ones', () => {
+    const manifest = load('examples/minimal.json')
+    for (const $schema of [
+      load('plugin.schema.json').$id,
+      'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json'
+    ]) {
+      const declared = { ...manifest, $schema }
+      expect(validatePlugin(declared)).toBe(true)
+      expect(() => parseOfficialManifest(JSON.stringify(declared))).not.toThrow()
+    }
+    for (const $schema of [
+      'https://example.org/plugin.schema.json',
+      '../extension.schema.json',
+      '../community.schema.json',
+      load('plugin.schema.json').$id.replace('plugin.schema.json', 'community.schema.json')
+    ]) {
+      const declared = { ...manifest, $schema }
+      expect(validatePlugin(declared)).toBe(false)
+      expect(() => parseOfficialManifest(JSON.stringify(declared))).toThrow()
+    }
   })
 
   it('applies upstream, official and nested constraints to the same document', () => {

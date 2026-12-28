@@ -5,17 +5,18 @@ import semver from 'semver'
 import {
   communityFieldsSchema,
   extensionSchema,
+  manifestRootSchema,
   namespace,
   type OfficialExtension,
   type OfficialFields,
   officialFieldsSchema,
-  rootSchema,
   workerExtensionId,
   workerExtensionSchema
 } from './contracts'
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
-const validateRoot = ajv.compile(rootSchema)
+const validateOfficialRoot = ajv.compile(manifestRootSchema())
+const validateCommunityRoot = ajv.compile(manifestRootSchema(true))
 const validateCommunity = ajv.compile<OfficialFields>(communityFieldsSchema)
 const validateFields = ajv.compile<OfficialFields>(officialFieldsSchema)
 const validateExtension = ajv.compile<OfficialExtension>(extensionSchema)
@@ -101,6 +102,7 @@ export function parseCommunityManifest(text: string | Uint8Array, target?: Plugi
 }
 
 function parseManifest(text: string | Uint8Array, channel: 'official' | 'community', target?: PluginTarget) {
+  const validateRoot = channel === 'official' ? validateOfficialRoot : validateCommunityRoot
   const validateIdentity = channel === 'official' ? validateFields : validateCommunity
   const root = readOfficialJson(text, 256 * 1024)
   if (!validateRoot(root)) throw schemaError('root', validateRoot.errors![0])

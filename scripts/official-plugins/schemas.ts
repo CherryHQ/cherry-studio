@@ -6,10 +6,10 @@ import {
   communityFieldsSchema,
   extensionId,
   extensionSchema,
+  manifestRootSchema,
   namespace,
   nativeEntries,
   officialFieldsSchema,
-  rootSchema,
   schemaBase,
   workerExtensionSchema
 } from '../../src/main/features/plugins/package/official/contracts'
@@ -37,7 +37,6 @@ const baseExtension = {
   hostAccess: []
 }
 const sample = {
-  $schema: rootSchema.$id,
   name: 'cherry.sample',
   version: '1.0.0',
   extensions: { [namespace]: baseExtension }
@@ -48,6 +47,8 @@ export function generateWorkerSchema() {
 }
 
 export function generateSchemas(community = false): Map<string, string> {
+  const schema = manifestRootSchema(community)
+  const example = { ...sample, $schema: community ? '../community.schema.json' : '../plugin.schema.json' }
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
   const generatedExtension = { ...extensionSchema, allOf: [engineRangeSyntax] }
   const embedded = { ...generatedExtension }
@@ -56,8 +57,7 @@ export function generateSchemas(community = false): Map<string, string> {
   delete embedded.$schema
   delete embedded.$id
   const plugin = {
-    ...rootSchema,
-    $id: `${schemaBase}/plugin.schema.json`,
+    ...schema,
     title: community ? 'Cherry Studio community plugin' : 'Cherry Studio official plugin',
     allOf: [
       fields,
@@ -65,13 +65,10 @@ export function generateSchemas(community = false): Map<string, string> {
     ]
   }
   if (community) {
-    const example = JSON.stringify({ ...sample, name: 'alice.notes' }, null, 2) + '\n'
+    const manifest = JSON.stringify({ ...example, name: 'alice.notes' }, null, 2) + '\n'
     return new Map([
-      [
-        'community.schema.json',
-        JSON.stringify({ ...plugin, $id: `${schemaBase}/community.schema.json` }, null, 2) + '\n'
-      ],
-      ['examples/community.json', example]
+      ['community.schema.json', JSON.stringify(plugin, null, 2) + '\n'],
+      ['examples/community.json', manifest]
     ])
   }
   const files = {
@@ -82,13 +79,16 @@ export function generateSchemas(community = false): Map<string, string> {
       $id: `${schemaBase}/catalog.schema.json`,
       allOf: [{ type: 'object', properties: { releases: { type: 'array', items: engineRangeSyntax } } }]
     },
-    'examples/minimal.json': sample
+    'examples/minimal.json': example
   }
   const contents = Object.entries(files).map(([path, value]) => [path, JSON.stringify(value, null, 2) + '\n'] as const)
   const artifacts = new Map<string, string>(contents)
   const github = readFileSync(resolve(__dirname, '../../plugins/github/plugin.json'))
   parseOfficialManifest(github)
   parseOfficialManifest(artifacts.get('examples/minimal.json')!)
-  artifacts.set('examples/github.json', github.toString('utf8'))
+  const githubExample =
+    JSON.stringify({ ...JSON.parse(github.toString('utf8')), $schema: example.$schema }, null, 2) + '\n'
+  parseOfficialManifest(githubExample)
+  artifacts.set('examples/github.json', githubExample)
   return artifacts
 }
