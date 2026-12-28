@@ -45,7 +45,7 @@ describe('manual backup filenames', () => {
 
   it('keeps full and slim folder backups started in the same minute distinct', async () => {
     const writeBackup = vi.fn()
-    vi.mocked(ipcApi.request).mockResolvedValue('/backups' as never)
+    vi.mocked(ipcApi.request).mockResolvedValue('/backups')
     vi.stubGlobal('api', { backup: { backup: writeBackup } })
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 0, 2, 10, 30, 5, 100))
