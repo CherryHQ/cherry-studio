@@ -48,7 +48,7 @@ const SECRET_PATTERNS: readonly PatternSpec[] = [
   {
     category: 'password',
     regex: new RegExp(
-      String.raw`\b${ASSIGNMENT_KEY.source}\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n])+)"|'((?:\\[^\r\n]|[^'\\\r\n])+)'|([^\s"',;}{]{8,}))`,
+      String.raw`\b${ASSIGNMENT_KEY.source}\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]?|[^"\\\r\n])+)|'((?:\\[^\r\n]?|[^'\\\r\n])+)|([^\s"',;}{]{8,}))`,
       'dgi'
     ),
     confidence: 0.9
