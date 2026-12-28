@@ -4,21 +4,24 @@ import { useTranslation } from 'react-i18next'
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Badge } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
-import type { SurfaceViews, SurfaceGesture } from '@renderer/services/plugins/surfaceViews'
+import type { SurfaceViews, SurfaceGesture } from '@renderer/services/SurfaceViews'
 
 interface Props {
   views: SurfaceViews
   scope: AgentSessionScope
 }
-function useReading({ views, scope }: Props) {
+export function useSurfaceScope(scope: AgentSessionScope) {
   const { i18n } = useTranslation()
   const locale = i18n.language || 'en-us'
   const { sessionId, workspaceId, workspacePath, environment } = scope
   const environmentId = environment?.id ?? null
-  const source = useMemo(
+  return useMemo(
     () => ({ sessionId, workspaceId, workspacePath, environmentId, locale }),
     [sessionId, workspaceId, workspacePath, environmentId, locale]
   )
+}
+function useReading({ views, scope }: Props) {
+  const source = useSurfaceScope(scope)
   const subscribe = useCallback((notify: () => void) => views.subscribe(source, notify), [views, source])
   const current = () => views.current(source)
   const reading = useSyncExternalStore(subscribe, current)

@@ -1,5 +1,7 @@
 import type { GenUiIconName, GenUiInput } from '@cherrystudio/gen-ui-protocol'
 
+import type { SettingsFieldSchema } from '../shared'
+
 export interface SurfaceScope {
   readonly sessionId: string
   readonly workspaceId: string | null
@@ -17,6 +19,9 @@ interface Contribution {
 /** A single activation publishes the entire set together. Page code belongs to an isolated guest. */
 export interface SurfaceDeclaration {
   readonly routes: readonly (Contribution & { readonly launchpad?: boolean })[]
+  /** Labels are keys in these flat language bundles or literal text without a bundle. */
+  readonly i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>
+  readonly settings?: { readonly titleKey: string; readonly schema: readonly SettingsFieldSchema[] }
   readonly badge?: Contribution
   readonly summary?: Contribution
   /** A fixed route renders a shortcut. Omit it to publish a GenUI header with the reading. */

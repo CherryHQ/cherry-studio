@@ -1,5 +1,6 @@
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
+import { surfaceSelectionKey } from '@shared/utils/pluginSurfaces'
 
 type Owner = InputFor<'plugin.surface.release'>
 type Scope = InputFor<'plugin.surface.read'>['scope']
@@ -17,6 +18,9 @@ interface Source {
 /** A window owns one live source per scope, regardless of which slots happen to be mounted. */
 export class SurfaceViews {
   private readonly sources = new Map<string, Source>()
+  private readonly pending = new Map<string, symbol>()
+  private readonly selected = new Map<string, string | null>()
+  private readonly panelListeners = new Set<() => void>()
   private readonly off: () => void
   private timer?: ReturnType<typeof setInterval>
   private retired = false
@@ -28,6 +32,37 @@ export class SurfaceViews {
     this.off = ipcApi.on('plugin.surface.reset', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.reset()
     })
+  }
+
+  readonly onNavigation = (listener: () => void) => {
+    this.panelListeners.add(listener)
+    return () => {
+      this.panelListeners.delete(listener)
+    }
+  }
+
+  target(scope: Scope) {
+    return this.selected.get(surfaceSelectionKey(scope))
+  }
+
+  async navigate(scope: Scope, gesture?: SurfaceGesture) {
+    if (this.retired) return false
+    const key = surfaceSelectionKey(scope)
+    const request = Symbol()
+    this.pending.set(key, request)
+    try {
+      const token = gesture && (await ipcApi.request('plugin.surface.select', gesture))
+      if (this.pending.get(key) !== request || (gesture && this.current(scope)?.owner.instance !== gesture.instance))
+        return false
+      this.selected.set(key, token ?? null)
+    } catch (error) {
+      if (this.pending.get(key) !== request) return false
+      throw error
+    } finally {
+      if (this.pending.get(key) === request) this.pending.delete(key)
+    }
+    for (const notify of this.panelListeners) notify()
+    return true
   }
 
   current(scope: Scope) {
@@ -97,6 +132,9 @@ export class SurfaceViews {
   }
 
   reset() {
+    this.pending.clear()
+    this.selected.clear()
+    for (const notify of this.panelListeners) notify()
     for (const source of this.sources.values()) {
       void this.release(source.owner)
       source.owner = { ...source.owner, instance: crypto.randomUUID() }
@@ -109,6 +147,9 @@ export class SurfaceViews {
 
   dispose() {
     this.retired = true
+    this.pending.clear()
+    this.selected.clear()
+    this.panelListeners.clear()
     this.off()
     this.stop()
     const sources = [...this.sources.values()]
