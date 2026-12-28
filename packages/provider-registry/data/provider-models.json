@@ -27245,7 +27245,8 @@
     {
       "apiModelId": "deepseek-ai/DeepSeek-R1-0528",
       "limits": {
-        "contextWindow": 128000
+        "contextWindow": 128000,
+        "maxOutputTokens": 4096
       },
       "modelId": "deepseek-r1",
       "pricing": {
@@ -27267,7 +27268,8 @@
     {
       "apiModelId": "zai-org/GLM-4.6",
       "limits": {
-        "contextWindow": 131072
+        "contextWindow": 131072,
+        "maxOutputTokens": 4096
       },
       "modelId": "glm-4-6",
       "pricing": {
@@ -27312,7 +27314,8 @@
     {
       "apiModelId": "openai/gpt-oss-20b",
       "limits": {
-        "contextWindow": 64000
+        "contextWindow": 64000,
+        "maxOutputTokens": 4096
       },
       "modelId": "gpt-oss-20b",
       "pricing": {
@@ -27380,7 +27383,8 @@
     {
       "apiModelId": "meta-llama/Llama-3.3-70B-Instruct",
       "limits": {
-        "contextWindow": 128000
+        "contextWindow": 128000,
+        "maxOutputTokens": 128000
       },
       "modelId": "llama-3-3-70b-instruct",
       "pricing": {
@@ -27405,7 +27409,7 @@
         "remove": ["function-call"]
       },
       "limits": {
-        "contextWindow": 430000,
+        "contextWindow": 131072,
         "maxOutputTokens": 4096
       },
       "modelId": "llama-4-maverick-17b-128e-instruct",
@@ -27432,7 +27436,8 @@
       },
       "inputModalities": ["text"],
       "limits": {
-        "contextWindow": 131072
+        "contextWindow": 131072,
+        "maxOutputTokens": 4096
       },
       "modelId": "mistral-nemo-instruct",
       "name": "Mistral Nemo Instruct 2407",
@@ -27461,7 +27466,8 @@
       },
       "inputModalities": ["text"],
       "limits": {
-        "contextWindow": 106000
+        "contextWindow": 106000,
+        "maxOutputTokens": 4096
       },
       "modelId": "qwen3-coder-480b-a35b-instruct-int4-mixed-ar",
       "name": "Qwen 3 Coder 480B",
@@ -27486,7 +27492,7 @@
     {
       "apiModelId": "Qwen/Qwen3-Next-80B-A3B-Instruct",
       "limits": {
-        "contextWindow": 262144,
+        "contextWindow": 131072,
         "maxOutputTokens": 4096
       },
       "modelId": "qwen3-next-80b-a3b-instruct",
@@ -62561,5 +62567,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "33f4ad13b1f6c47c"
+  "version": "e0f9d1387e228fca"
 }
