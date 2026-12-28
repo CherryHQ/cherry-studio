@@ -4381,6 +4381,26 @@ describe('ChatComposer', () => {
     expect(drafts.has('chat.message_edit_draft.message-1')).toBe(false)
   })
 
+  it('keeps a replacement draft when an earlier save of the same message finishes', async () => {
+    const save = createDeferred<void>()
+    const editMessage = vi.fn(() => save.promise)
+    mocks.chatWrite = { pause: vi.fn(), editMessage, resend: vi.fn(), forkAndResend: vi.fn() }
+    const { leave, back, drafts } = renderSwitchableEdit('user', true)
+    act(() => {
+      void mocks.surfaceProps?.editingState?.onSave?.({ text: 'first correction', tokens: [] })
+    })
+    await waitFor(() => expect(editMessage).toHaveBeenCalledTimes(1))
+    act(() => mocks.surfaceProps?.editingState?.onCancel())
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    act(() => mocks.surfaceProps?.onTextChange('second correction'))
+    leave()
+    expect(drafts.get('chat.message_edit_draft.message-1')).toMatchObject({ text: 'second correction' })
+
+    await act(async () => save.resolve())
+    back()
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('second correction'))
+  })
+
   it('leaves a new edit intact when the previous topic finishes saving', async () => {
     const save = createDeferred<void>()
     const editMessage = vi.fn(() => save.promise)
@@ -4417,10 +4437,14 @@ describe('ChatComposer', () => {
       await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
       expect(mocks.surfaceProps?.text).toBe('edited prompt')
 
+      fireEvent.click(screen.getByText('toggle model multi select'))
+      fireEvent.click(screen.getByText('select models 1 and 2'))
+      await waitFor(() => expect(mocks.mentionedModels).toEqual([model, modelB]))
       act(() => {
         mocks.surfaceProps?.editingState?.onCancel()
       })
       await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
       expect(drafts.has('chat.message_edit_draft.message-1')).toBe(false)
       expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
       await act(async () => {

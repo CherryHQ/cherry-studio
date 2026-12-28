@@ -1384,7 +1384,17 @@ const ChatComposerInner = ({
     setDraftTokens(savedDraft.draftTokens)
     setFiles(savedDraft.files)
     pendingEditKnowledgeBaseIdsRef.current = null
-    if (savedDraft.restoreModelFromCache) {
+    if (
+      useMentionedModelSelector &&
+      savedDraft.mentionedModelDraftIds.length === 0 &&
+      savedDraft.mentionedModelSelectorValue.length === 0 &&
+      savedDraft.mentionedModels.length === 0 &&
+      !savedDraft.mentionedModelMultiSelectMode
+    ) {
+      // An edit can replace the topic's implicit selection even when there was no cached choice.
+      const seed = lastUsedModel ?? runtimeModelRef.current
+      restoreMentionedModelSelection(seed ? [seed] : [], [], false)
+    } else if (savedDraft.restoreModelFromCache) {
       // If loading is still pending, the existing topic hydration will restore these same IDs.
       if (isMentionedModelDraftHydrated) {
         restoreCachedMentionedModels(savedDraft.mentionedModelDraftIds, savedDraft.mentionedModelMultiSelectMode)
@@ -1418,12 +1428,14 @@ const ChatComposerInner = ({
     exitInputHistoryPreview,
     isMentionedModelDraftHydrated,
     knowledgeBaseIdsRef,
+    lastUsedModel,
     restoreKnowledgeBaseSelection,
     restoreCachedMentionedModels,
     restoreMentionedModelSelection,
     runtimeModelRef,
     setFiles,
-    setSelectedKnowledgeBases
+    setSelectedKnowledgeBases,
+    useMentionedModelSelector
   ])
 
   const handleCancelEditing = useCallback(() => {
@@ -2206,7 +2218,8 @@ const ChatComposerInner = ({
         return
       }
 
-      if (!beginSaving(editingSessionId)) return
+      if (!beginSaving(editingMessageForCurrentTopic)) return
+      let saved = false
       try {
         const edited = await buildEditedMessageParts(draft, resend && !isAssistantReply)
         if (!edited) return
@@ -2248,14 +2261,16 @@ const ChatComposerInner = ({
               }
           await chatWrite.forkAndResend(editingMessageForCurrentTopic.message.id, savedParts, editedTurnOptions)
         }
+        saved = true
         if (reasoningChanged) toast.success(t('message.reasoning.saved'))
-        deleteMessageEditDraftCache(editingMessageForCurrentTopic.message.id)
-        stopEditingSession(editingSessionId)
       } catch (error) {
         logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
         toast.error(t('message.error.operation_unavailable'))
       } finally {
-        endSaving(editingSessionId)
+        if (endSaving(editingMessageForCurrentTopic) && saved) {
+          deleteMessageEditDraftCache(editingMessageForCurrentTopic.message.id)
+          stopEditingSession(editingSessionId)
+        }
       }
     },
     [

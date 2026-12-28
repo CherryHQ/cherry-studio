@@ -25,8 +25,8 @@ interface MessageEditingContextType {
   stopEditing: () => void
   stopEditingSession: (editingSessionId: number) => void
   savingEditingSessionId: number | null
-  beginSaving: (sessionId: number) => boolean
-  endSaving: (sessionId: number) => void
+  beginSaving: (edit: EditingMessageSnapshot) => boolean
+  endSaving: (edit: EditingMessageSnapshot) => boolean
 }
 
 const MessageEditingContext = createContext<MessageEditingContextType | null>(null)
@@ -40,7 +40,7 @@ const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
   stopEditingSession: () => {},
   savingEditingSessionId: null,
   beginSaving: () => false,
-  endSaving: () => {}
+  endSaving: () => false
 }
 
 export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
@@ -51,7 +51,7 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
     snapshot: EditingMessageSnapshot
   } | null>(null)
   const editingSessionIdRef = useRef(0)
-  const savingSessionRef = useRef<number | null>(null)
+  const savingSessionsRef = useRef(new Map<string, number>())
   const [savingEditingSessionId, setSavingEditingSessionId] = useState<number | null>(null)
   const scopeKeyRef = useRef(scopeKey)
   scopeKeyRef.current = scopeKey
@@ -66,6 +66,8 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
   const startEditing = useCallback(
     (message: MessageListItem, parts: CherryMessagePart[], options?: { lockedMentionedModels?: Model[] }) => {
       editingSessionIdRef.current += 1
+      // A previous save can finish after this edit has already cached a new draft.
+      savingSessionsRef.current.delete(message.id)
       setEditingState({
         scopeKey: scopeKeyRef.current,
         snapshot: {
@@ -88,17 +90,17 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
   }, [])
 
   // The provider outlives keyed composers, including their synchronous double-submit guard.
-  const beginSaving = useCallback((sessionId: number) => {
-    if (savingSessionRef.current === sessionId) return false
-    savingSessionRef.current = sessionId
-    setSavingEditingSessionId(sessionId)
+  const beginSaving = useCallback(({ message, editingSessionId }: EditingMessageSnapshot) => {
+    if (savingSessionsRef.current.get(message.id) === editingSessionId) return false
+    savingSessionsRef.current.set(message.id, editingSessionId)
+    setSavingEditingSessionId(editingSessionId)
     return true
   }, [])
 
-  const endSaving = useCallback((sessionId: number) => {
-    if (savingSessionRef.current !== sessionId) return
-    savingSessionRef.current = null
-    setSavingEditingSessionId(null)
+  const endSaving = useCallback(({ message, editingSessionId }: EditingMessageSnapshot) => {
+    setSavingEditingSessionId((current) => (current === editingSessionId ? null : current))
+    if (savingSessionsRef.current.get(message.id) !== editingSessionId) return false
+    return savingSessionsRef.current.delete(message.id)
   }, [])
 
   const value = useMemo<MessageEditingContextType>(
