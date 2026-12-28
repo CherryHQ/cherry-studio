@@ -1,5 +1,22 @@
 # @cherrystudio/agent-runtime-claude-code
 
+## 0.3.1
+
+### Patch Changes
+
+- [#30044](https://github.com/CherryHQ/cherry-studio/pull/30044) [`a930ed7`](https://github.com/CherryHQ/cherry-studio/commit/a930ed7fb9ebd94b6768396b7d2a7d3629e55f86) Thanks [@1lck](https://github.com/1lck)! - Ignore inherited property names when resolving context usage category IDs.
+
+## 0.3.0
+
+### Minor Changes
+
+- [#29863](https://github.com/CherryHQ/cherry-studio/pull/29863) [`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35) Thanks [@DeJeune](https://github.com/DeJeune)! - Unify `AgentRuntime` open/create generics and add measured `RuntimeCapabilities` (`refusedOptions`, `resumeSemantics`, `mcpTransports`, `mcpToolsListChanged`) across runtime packages. Unify `AcpThreadHandle`, support call-site `open(thread, configuration?)` with `session/resume` negotiation and `fresh-process-required` guards, add `createPiRuntime()`, remove redundant `startPiSession`, and declare verified capabilities on tested ACP CLI presets.
+
+### Patch Changes
+
+- Updated dependencies [[`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35)]:
+  - @cherrystudio/agent-runtime@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

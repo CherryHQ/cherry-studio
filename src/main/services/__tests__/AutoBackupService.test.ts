@@ -243,6 +243,31 @@ describe('AutoBackupService', () => {
     expect(mocks.decryptToken).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    { elapsedHours: 16, remainingMs: 8 * 3_600_000 },
+    { elapsedHours: 25, remainingMs: 60_000 }
+  ])(
+    'keeps the first daily backup due after restarting $elapsedHours hours later',
+    async ({ elapsedHours, remainingMs }) => {
+      for (const type of ['local', 'webdav', 's3', 'nutstore']) {
+        setPreference(`data.backup.${type}.sync_interval`, 1440)
+      }
+      vi.setSystemTime(Date.now() + elapsedHours * 3_600_000)
+      await recreateService()
+
+      await vi.advanceTimersByTimeAsync(remainingMs - 1)
+      expect(legacyBackupManager.backupToLocalDir).not.toHaveBeenCalled()
+      expect(legacyBackupManager.backupToS3).not.toHaveBeenCalled()
+      expect(legacyBackupManager.backupToWebdav).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(legacyBackupManager.backupToLocalDir).toHaveBeenCalledOnce()
+      expect(legacyBackupManager.backupToS3).toHaveBeenCalledOnce()
+      expect(legacyBackupManager.backupToWebdav).toHaveBeenCalledTimes(2)
+      expect(mocks.decryptToken).toHaveBeenCalledOnce()
+    }
+  )
+
   it('preserves a remaining interval that is longer than the startup grace period', async () => {
     setPreference('data.backup.webdav.sync_interval', 5)
     setPreference('data.backup.s3.auto_sync', false)

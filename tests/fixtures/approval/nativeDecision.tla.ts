@@ -41,7 +41,8 @@ function current() {
   const userResponse =
     interactionKind === 0 ? ('stream' as const) : interactionKind <= 2 ? ('message' as const) : ('unavailable' as const)
   const autoApproveHeadlessTools = interactionKind === 4 || interactionKind === 5
-  const backgroundAgent = isClaude && (interactionKind === 2 || interactionKind === 3)
+  const headlessTurn = isClaude && interactionKind === 3
+  const subagent = isClaude && (interactionKind === 2 || interactionKind === 5)
 
   const insideRoots = cat === 'read' ? qual >= 2 : cat === 'edit' ? qual >= 1 : undefined
   const escalatedFromAcceptEdits = cat === 'edit' && qual === 2
@@ -76,7 +77,8 @@ function current() {
   const options = {
     planning,
     runtimeClassifiesAuto: isClaude,
-    backgroundAgent,
+    headlessTurn,
+    subagent,
     requireStreamForOrdinaryAsk: isClaude
   }
   const result = authorizeNativeTool(facts, permission, interaction, options).kind
@@ -88,7 +90,8 @@ function current() {
     currentTurn,
     userResponse,
     autoApproveHeadlessTools,
-    backgroundAgent,
+    headlessTurn,
+    subagent,
     insideRoots,
     escalatedFromAcceptEdits,
     sandboxContained,
@@ -186,8 +189,8 @@ export function exactNativeContract() {
 
   const shellConsent = s.cat === 'shell' && s.permission !== 'auto' && s.permission !== 'bypassPermissions'
   const needsResponse = hasHold || s.interactiveOnly || shellConsent
-  if (s.backgroundAgent && !needsResponse) return s.result === 'allow'
+  if (s.headlessTurn && !needsResponse) return s.result === 'allow'
   if (!canAnswer) return s.result === 'block'
-  if (s.isClaude && s.userResponse !== 'stream' && !needsResponse) return s.result === 'block'
+  if (s.isClaude && s.userResponse !== 'stream' && !needsResponse && !s.subagent) return s.result === 'block'
   return s.result === 'ask'
 }

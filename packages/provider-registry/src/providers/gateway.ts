@@ -8,7 +8,7 @@ export default defineProvider({
   endpointConfigs: {
     'openai-chat-completions': {
       adapterFamily: 'gateway',
-      baseUrl: 'https://ai-gateway.vercel.sh/v1/ai'
+      baseUrl: 'https://ai-gateway.vercel.sh/v3/ai'
     }
   },
   // NO serverTools: unlike cherryin/new-api/aihubmix, this gateway has no reachable native tool.

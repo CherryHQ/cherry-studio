@@ -9,6 +9,7 @@ import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
 import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { buildRawMcpToolName, CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { isPlainRecord } from '@shared/utils/type'
 
 export interface AgentInput {
   description: string
@@ -358,7 +359,12 @@ export interface SkillToolInput {
 export type SkillToolOutput = string | TextOutput[]
 
 export type ReadToolInput = FileReadInput
-export type ReadToolOutput = FileReadOutput | string | TextOutput[] | { content: (TextOutput | { type: 'image' })[] }
+export type ReadToolOutput =
+  | FileReadOutput
+  | string
+  | TextOutput[]
+  | unknown[]
+  | { content: unknown[]; isError?: boolean }
 
 export type TaskToolInput = AgentInput
 export type TaskToolOutput = AgentOutput | TextOutput[]
@@ -518,6 +524,13 @@ export function isBackgroundAgentOutput(output: AgentToolOutput | undefined): bo
 export function parseAskUserQuestionToolInput(value: unknown): AskUserQuestionToolInput | undefined {
   const result = AskUserQuestionToolInputSchema.safeParse(value)
   return result.success ? result.data : undefined
+}
+
+export function parseAskUserQuestionToolOutput(value: unknown): AskUserQuestionToolInput | undefined {
+  return (
+    parseAskUserQuestionToolInput(value) ??
+    (isPlainRecord(value) ? parseAskUserQuestionToolInput(value.details) : undefined)
+  )
 }
 
 export type ListMcpResourcesToolInput = ListMcpResourcesInput
@@ -702,6 +715,7 @@ export interface ResolvedAgentToolPresentation {
   headerLink?: ReactNode
   headerTrailing?: ReactNode
   preview?: ReactNode
+  inlineContent?: ReactNode
   bodyInput?: ReactNode
   renderBody?: () => ReactNode
   actions?: ReactNode

@@ -12,6 +12,9 @@ import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { createGenerateImageToolEntry } from '../PaintingTool'
 
 const IMAGE_ID = '019606a0-0000-7000-8000-000000000001'
+const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+const IMAGE_SIZE = Buffer.from(PNG_BASE64, 'base64').length
+const GENERATED_IMAGE = { id: IMAGE_ID, name: 'cover.png', metadata: { format: 'png', frameCount: 1 } }
 
 describe('generate_image in an Assistant topic', () => {
   const dbh = setupTestDatabase()
@@ -21,6 +24,9 @@ describe('generate_image in an Assistant topic', () => {
 
   async function generateIn(topicId: string) {
     MockApplicationUtils.setService('AiService', { generateImage })
+    MockApplicationUtils.setService('FileManager', {
+      read: vi.fn().mockResolvedValue({ content: PNG_BASE64, mime: 'image/png' })
+    })
     generateImage.mockResolvedValue({ files: [{ id: IMAGE_ID, name: 'cover.png' }] })
     const tool = createGenerateImageToolEntry().buildTool!({
       mcpToolIds: new Set(),
@@ -42,7 +48,15 @@ describe('generate_image in an Assistant topic', () => {
     dbh.db.insert(topicTable).values({ id: 'topic-1', name: 'Launch post', assistantId: 'writer', orderKey: 'a' }).run()
     dbh.db
       .insert(fileEntryTable)
-      .values({ id: IMAGE_ID, origin: 'internal', name: 'cover', ext: 'png', size: 4096, createdAt: 1, updatedAt: 1 })
+      .values({
+        id: IMAGE_ID,
+        origin: 'internal',
+        name: 'cover',
+        ext: 'png',
+        size: IMAGE_SIZE,
+        createdAt: 1,
+        updatedAt: 1
+      })
       .run()
   }
 
@@ -51,13 +65,13 @@ describe('generate_image in an Assistant topic', () => {
 
     const output = await generateIn('topic-1')
 
-    expect(output).toEqual([{ id: IMAGE_ID, name: 'cover.png' }])
+    expect(output).toEqual([GENERATED_IMAGE])
     expect(artifactService.list({ assistantId: 'writer' }).items).toEqual([
       expect.objectContaining({
         fileEntryId: IMAGE_ID,
         title: 'cover.png',
         kind: 'media',
-        size: 4096,
+        size: IMAGE_SIZE,
         sourceName: 'Launch post'
       })
     ])
@@ -66,7 +80,7 @@ describe('generate_image in an Assistant topic', () => {
   it('returns the image even when the topic is not stored', async () => {
     seed()
 
-    await expect(generateIn('temporary-topic')).resolves.toEqual([{ id: IMAGE_ID, name: 'cover.png' }])
+    await expect(generateIn('temporary-topic')).resolves.toEqual([GENERATED_IMAGE])
     expect(artifactService.list({ assistantId: 'writer' }).counts.all).toBe(0)
   })
 })

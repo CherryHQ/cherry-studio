@@ -27,7 +27,7 @@ import {
 import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 
 import { loggerService } from '@logger'
-import type { Model } from '@shared/data/types/model'
+import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
@@ -59,6 +59,8 @@ export interface RetryFallback {
   model: LanguageModelV3
   providerId?: string
   modelId?: string
+  /** The configured model this fallback calls; absent for a same-model credential fallback. */
+  uniqueModelId?: UniqueModelId
   replayRouteId?: string
   requiresPlainReasoning?: boolean
   repairUnsupportedAutoToolChoice?: boolean
@@ -95,6 +97,8 @@ export interface CreateRetryableWrapOptions {
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
   onRetryEvent?: (event: RetryPartData) => void
   shouldRetryError?: (error: unknown) => boolean
+  /** Route-owned policy for what each attempt is and when it may move to another model. */
+  attemptPolicy?: ModelAttemptPolicy
   /** Switches request-scoped helpers to the credential/model selected by a fallback. */
   onFallbackActivated?: (fallback: RetryFallback) => void
   /** Restores request-scoped helpers when a new operation starts from the primary model. */
@@ -102,6 +106,108 @@ export interface CreateRetryableWrapOptions {
 }
 
 const RETRY_BASE_DELAY_MS = 1_000
+
+/** Route-owned policy for what each attempt is and when it may move to another model. */
+export interface ModelAttemptPolicy {
+  /** Allows cross-model fallback for this error; same-model retries are unaffected. */
+  canSwitchModel?: (error: unknown) => boolean
+  /** Wraps each model attempt before the retry layer sees it; `fallback` is absent for the primary model. */
+  wrapAttempt?: (model: LanguageModelV3, fallback?: RetryFallback) => LanguageModelV3
+  /**
+   * A fallback the operation has committed to, such as the model that answered an earlier step. Each later
+   * call starts on it, with its own call options, instead of on the primary model.
+   */
+  stickyModelId?: () => UniqueModelId | undefined
+}
+
+/**
+ * Upper bound for a rate-limit wait the API-key pool is willing to sit out.
+ * Longer windows fail fast instead of blocking the turn for minutes.
+ */
+const MAX_POOL_RETRY_AFTER_MS = 5 * 60_000
+
+const RETRY_AFTER_NUMBER = /^(?:\d+(?:\.\d+)?|\.\d+)$/
+
+/** Parses a complete non-negative decimal header value, rejecting trailing text. */
+function parseRetryAfterNumber(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!RETRY_AFTER_NUMBER.test(trimmed)) return undefined
+  const parsed = Number.parseFloat(trimmed)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function poolRetryAfterDelay(ms: number): number | undefined {
+  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_POOL_RETRY_AFTER_MS ? ms : undefined
+}
+
+/**
+ * Delay a 429 asked for: `retry-after-ms` wins, `retry-after` may be a number
+ * of seconds or an HTTP date. Returns `undefined` when the response carried no
+ * usable wait or asked for more than the pool's cap, so callers fail fast.
+ */
+function poolRetryAfterMs(headers: Record<string, string> | undefined): number | undefined {
+  if (!headers) return undefined
+  const retryAfterMs = headers['retry-after-ms']
+  if (retryAfterMs !== undefined) {
+    const parsed = parseRetryAfterNumber(retryAfterMs)
+    return parsed === undefined ? undefined : poolRetryAfterDelay(parsed)
+  }
+  const raw = headers['retry-after']
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const seconds = parseRetryAfterNumber(trimmed)
+  if (seconds !== undefined) return poolRetryAfterDelay(seconds * 1_000)
+  const at = Date.parse(trimmed)
+  if (!Number.isFinite(at)) return undefined
+  return poolRetryAfterDelay(at - Date.now())
+}
+
+/**
+ * Keeps a retry rule's attempt budget continuous when the same replacement
+ * credential runs again in a later nested wrapper within one model call.
+ */
+function limitRetriesAfterPriorAttempts(
+  rule: Retryable<LanguageModel>,
+  priorAttempts: number
+): Retryable<LanguageModel> {
+  return async (context) => {
+    const retry = await rule(context)
+    if (!retry) return
+    const maxAttempts = (retry.maxAttempts ?? 1) - priorAttempts
+    if (maxAttempts <= 0) return
+    return { ...retry, maxAttempts }
+  }
+}
+
+function retryOptionsFromCallOptions(params: LanguageModelV3CallOptions): FallbackCallOptions {
+  const {
+    prompt,
+    maxOutputTokens,
+    temperature,
+    stopSequences,
+    topP,
+    topK,
+    presencePenalty,
+    frequencyPenalty,
+    seed,
+    headers,
+    providerOptions
+  } = params
+  return {
+    prompt,
+    maxOutputTokens,
+    temperature,
+    stopSequences,
+    topP,
+    topK,
+    presencePenalty,
+    frequencyPenalty,
+    seed,
+    headers,
+    providerOptions
+  }
+}
 
 function rememberFallback(resolve: FallbackResolver): FallbackResolver {
   let result: Promise<RetryFallback | null> | undefined
@@ -220,34 +326,43 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   // original call in `maxAttempts`, so +1 yields that many same-model retries.
   const retryCount = options.retryPolicy.maxAttempts
   const backoffEnabled = options.retryPolicy.backoffEnabled
-  const transientRetry = and(
-    error((cause) => options.shouldRetryError?.(cause) !== false),
-    error.isRetryable(true),
-    ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
-  ).retry({
-    maxAttempts: retryCount + 1,
-    delay: RETRY_BASE_DELAY_MS,
-    ...(backoffEnabled && { backoffFactor: 2 })
-  })
-  const retryTransient: Retryable<LanguageModel> = async (context) => {
-    const retry = await transientRetry(context)
-    return (
-      retry && {
-        ...retry,
-        model: context.current.model,
-        options: requestRepairs.length ? context.current.options : retry.options
-      }
-    )
-  }
+  // ai-retry rejects `maxAttempts` below 2, so a policy that only switches models builds no same-model retry.
+  const transientRetry =
+    retryCount > 0
+      ? and(
+          error((cause) => options.shouldRetryError?.(cause) !== false),
+          error.isRetryable(true),
+          ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
+        ).retry({
+          maxAttempts: retryCount + 1,
+          delay: RETRY_BASE_DELAY_MS,
+          ...(backoffEnabled && { backoffFactor: 2 })
+        })
+      : undefined
+  const retryTransient: Retryable<LanguageModel> | undefined =
+    transientRetry &&
+    (async (context) => {
+      const retry = await transientRetry(context)
+      return (
+        retry && {
+          ...retry,
+          model: context.current.model,
+          options: requestRepairs.length ? context.current.options : retry.options
+        }
+      )
+    })
   const sameModelRetries: Retryable<LanguageModel>[] = [
     ...requestRepairs,
-    ...(options.retryPolicy.enabled ? [retryTransient] : [])
+    ...(options.retryPolicy.enabled && retryTransient ? [retryTransient] : [])
   ]
   const canSwitchModel = error(
     (cause, { current }) =>
+      options.attemptPolicy?.canSwitchModel?.(cause) !== false &&
       !isCloudGenerationConflict(getTerminalModelError(cause)) &&
       !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
   )
+  const attemptModel = (fallback: RetryFallback) =>
+    options.attemptPolicy?.wrapAttempt?.(fallback.model, fallback) ?? fallback.model
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return
@@ -258,7 +373,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         })
         if (required && required !== fallback.replayRouteId) return
         const model = withActivation(
-          fallback.model,
+          attemptModel(fallback),
           () => options.onFallbackActivated?.(fallback),
           fallbackAttribution(fallback)
         )
@@ -289,7 +404,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     : []
 
   return (base) => {
-    const primary = withActivation(base, options.onPrimaryActivated)
+    const primary = withActivation(options.attemptPolicy?.wrapAttempt?.(base) ?? base, options.onPrimaryActivated)
     let activeCredential: { index: number; fallback: RetryFallback } | undefined
     let exhaustedApiKeyError: APICallError | undefined
 
@@ -336,7 +451,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           const fallback = await resolve()
           if (fallback?.replayRouteId === route) {
             const model = withActivation(
-              fallback.model,
+              attemptModel(fallback),
               () => options.onFallbackActivated?.(fallback),
               fallbackAttribution(fallback)
             )
@@ -350,15 +465,68 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         throw new ToolContinuationRouteError()
       }
 
+      const sticky = options.attemptPolicy?.stickyModelId?.()
+      if (sticky) {
+        for (const resolve of fallbackResolvers) {
+          const fallback = await resolve()
+          if (fallback?.uniqueModelId !== sticky) continue
+          const model = withActivation(
+            attemptModel(fallback),
+            () => options.onFallbackActivated?.(fallback),
+            fallbackAttribution(fallback)
+          )
+          if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(model)
+          return {
+            model: sameModelRetries.length ? wrapWithRetries(model, sameModelRetries) : model,
+            params: { ...params, ...fallback.options }
+          }
+        }
+      }
+
       let selectedCredential = activeCredential
+      /** Set once the pool has spent its extra attempt on a pool-wide rate-limit wait. */
+      let waitedOutRateLimit = false
+      /**
+       * Per-operation attempts and last dispatched options of each replacement
+       * credential, so a delayed retry continues its existing budget instead of
+       * resetting it.
+       */
+      const credentialStates = new Map<number, { attempts: number; options?: FallbackCallOptions }>()
+      const recordCredentialAttempt = (index: number, params: LanguageModelV3CallOptions) => {
+        const state = credentialStates.get(index) ?? { attempts: 0 }
+        state.attempts += 1
+        state.options = retryOptionsFromCallOptions(params)
+        credentialStates.set(index, state)
+      }
+      const trackCredentialAttempts = (candidate: NonNullable<typeof activeCredential>, model: LanguageModelV3) =>
+        wrapLanguageModel({
+          model,
+          middleware: {
+            specificationVersion: 'v3',
+            wrapGenerate: async ({ doGenerate, params }) => {
+              recordCredentialAttempt(candidate.index, params)
+              return doGenerate()
+            },
+            wrapStream: async ({ doStream, params }) => {
+              recordCredentialAttempt(candidate.index, params)
+              return doStream()
+            }
+          }
+        })
       const wrapCredential = (candidate: NonNullable<typeof activeCredential>) => {
-        const model = withActivation(candidate.fallback.model, () => {
+        const priorAttempts = credentialStates.get(candidate.index)?.attempts ?? 0
+        const model = withActivation(trackCredentialAttempts(candidate, attemptModel(candidate.fallback)), () => {
           selectedCredential = candidate
           activeCredential = candidate
           options.onFallbackActivated?.(candidate.fallback)
         })
         if (repairPrimary) autoToolChoiceEligible.add(model)
-        return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
+        if (!sameModelRetries.length) return model
+        const retries =
+          priorAttempts > 0
+            ? sameModelRetries.map((rule) => limitRetriesAfterPriorAttempts(rule, priorAttempts))
+            : sameModelRetries
+        return createRetryableModel({ model, retries, onRetry })
       }
 
       const keyPoolModel = credentialResolvers.length
@@ -372,15 +540,39 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                 ? wrapCredential(selectedCredential)
                 : primary,
             retries: [
-              async ({ current }) => {
+              async ({ current, attempts }) => {
+                // Cached exhaustion stays terminal until a fresh model call starts.
+                if (exhaustedApiKeyError) return
                 if (!isErrorAttempt(current)) return
                 const error = getTerminalModelError(current.error)
                 if (!APICallError.isInstance(error) || (error.statusCode !== 401 && error.statusCode !== 429)) return
+                if (waitedOutRateLimit) {
+                  exhaustedApiKeyError = error
+                  return
+                }
                 const index = (selectedCredential?.index ?? -1) + 1
                 const resolve = credentialResolvers[index]
                 if (!resolve) {
-                  exhaustedApiKeyError = error
-                  return
+                  // Every enabled key answered. A 429 that advertises a wait is a
+                  // rate limit on the key that sent it, so spend one last attempt
+                  // on that key once its window is expected to reopen instead of
+                  // failing the moment the pool is empty.
+                  const waitMs =
+                    error.statusCode === 429 && error.isRetryable !== false
+                      ? poolRetryAfterMs(error.responseHeaders)
+                      : undefined
+                  if (waitMs === undefined) {
+                    exhaustedApiKeyError = error
+                    return
+                  }
+                  const state = selectedCredential ? credentialStates.get(selectedCredential.index) : undefined
+                  waitedOutRateLimit = true
+                  return {
+                    model: selectedCredential ? wrapCredential(selectedCredential) : primary,
+                    options: state?.options,
+                    delay: waitMs,
+                    maxAttempts: attempts.length + 1
+                  }
                 }
                 const fallback = await resolve()
                 if (!fallback) return

@@ -35,7 +35,7 @@ const builtins = [
     createVcsServerPlugin({ getReposDir: () => application.getPath('feature.plugins.user_assets.repos') }),
     'feature.plugins.user_assets.worktrees'
   ),
-  withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos')
+  ...(githubServerPlugin ? [withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos')] : [])
 ]
 
 /**
@@ -45,4 +45,10 @@ const builtins = [
  */
 export function getBuiltinServerPlugins(): readonly ServerPluginModule[] {
   return builtins
+}
+
+export function officialServerBinding(id: string, registered: readonly ServerPluginModule[]) {
+  if (id !== 'cherry.github') return (mod: ServerPluginModule) => mod
+  if (registered.some((mod) => mod.id === githubServerPlugin?.id)) throw new Error('Built-in plugin still registered')
+  return (mod: ServerPluginModule) => withAssetDirectory(mod, 'feature.plugins.user_assets.repos')
 }

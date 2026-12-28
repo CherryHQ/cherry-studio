@@ -81,7 +81,13 @@ function truncateText(text: string | undefined, max = 160): string | undefined {
   if (!text) return undefined
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
-  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+  if (collapsed.length <= max) return collapsed
+  let end = max - 1
+  const high = collapsed.charCodeAt(end - 1)
+  const low = collapsed.charCodeAt(end)
+  // Keep an astral character whole instead of emitting half a surrogate pair.
+  if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) end -= 1
+  return `${collapsed.slice(0, end)}…`
 }
 
 function isGenericParentTitle(title: string | null | undefined): boolean {
