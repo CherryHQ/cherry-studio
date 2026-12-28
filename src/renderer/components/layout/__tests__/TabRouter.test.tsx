@@ -15,11 +15,13 @@ import { Dialog, DialogContent } from '@cherrystudio/ui/components/primitives/di
 import { createComposerEditorPreset } from '@renderer/components/composer/composerPreset'
 import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRichTextEditorKernel'
 import { TabsContext, type TabsContextValue, useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
+import { MinimalModeContext, useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 const knobs = vi.hoisted(() => ({
   renderPage: (() => null) as (url: string) => React.ReactNode,
-  pending: undefined as Promise<void> | undefined
+  pending: undefined as Promise<void> | undefined,
+  onRouteLoad: vi.fn()
 }))
 
 // PageSidePanel scopes to its owning tab by reading the SAME PortalContainerContext that
@@ -57,7 +59,10 @@ vi.mock('@renderer/routeTree.gen', async () => {
       path,
       component: Page,
       validateSearch: (search) => search,
-      beforeLoad: () => knobs.pending
+      beforeLoad: () => {
+        knobs.onRouteLoad(path)
+        return path === '/app/agents' ? knobs.pending : undefined
+      }
     })
   )
   return { routeTree: root.addChildren(routes) }
@@ -88,6 +93,41 @@ afterEach(() => {
   knobs.renderPage = () => null
   knobs.pending = undefined
   vi.clearAllMocks()
+})
+
+it('keeps the Agent home mounted while a feature tab is active', async () => {
+  function Page() {
+    return useIsMinimalHome() ? <input aria-label="Agent list filter" /> : <p>Feature page</p>
+  }
+  knobs.renderPage = () => <Page />
+
+  function Shell({ activeId }: { activeId: string }) {
+    return (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent' }}>
+        <TabRouter tab={tab('agent', '/app/agents')} isActive={activeId === 'agent'} onUrlChange={() => {}} />
+        <TabRouter tab={tab('chat', '/app/chat')} isActive={activeId === 'chat'} onUrlChange={() => {}} />
+      </MinimalModeContext>
+    )
+  }
+
+  const { rerender } = render(<Shell activeId="agent" />)
+  const filter = await screen.findByRole('textbox', { name: 'Agent list filter' })
+  fireEvent.change(filter, { target: { value: 'Writer' } })
+
+  rerender(<Shell activeId="chat" />)
+  expect(await screen.findByText('Feature page')).toBeVisible()
+  expect(filter).toBeInTheDocument()
+  expect(filter).not.toBeVisible()
+
+  rerender(<Shell activeId="agent" />)
+  expect(screen.getByRole('textbox', { name: 'Agent list filter' })).toHaveValue('Writer')
+})
+
+it('loads the Agent home route while its tab is hidden', async () => {
+  render(<TabRouter tab={tab('agent', '/app/agents')} isActive={false} preload onUrlChange={() => {}} />)
+
+  await waitFor(() => expect(knobs.onRouteLoad).toHaveBeenCalledWith('/app/agents'))
+  expect(await screen.findByTestId('router-provider')).not.toBeVisible()
 })
 
 it('replaces the history entry when Notes re-encodes and then consumes a link', async () => {

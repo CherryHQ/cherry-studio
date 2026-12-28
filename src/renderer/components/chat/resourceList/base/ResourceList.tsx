@@ -183,7 +183,9 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
               </span>
             )}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">{actions}</div>}
+          {actions && (
+            <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground empty:hidden">{actions}</div>
+          )}
         </div>
       )}
       {children}
@@ -223,7 +225,7 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         </span>
         {command && <CommandHint command={command} className="font-normal text-muted-foreground text-xs" />}
       </Button>
-      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground empty:hidden">{actions}</div>}
     </div>
   )
 }
@@ -334,7 +336,6 @@ function SectionCollapseActionButton({
   type = 'button',
   ...props
 }: SectionCollapseActionButtonProps) {
-  void alwaysVisible
   const actions = useResourceListActions()
   const view = useResourceListView()
   const section = view.sections.find((candidate) => candidate.section.id === sectionId)
@@ -508,8 +509,12 @@ function RenameField<T extends ResourceListItemBase>({
   const id = getItemId(item)
   const rowState = useResourceListRowState(id)
   const didCommitRef = useRef(false)
+  const listboxRef = useRef<HTMLElement | null>(null)
   const setInputRef = useCallback(
     (node: HTMLInputElement | null) => {
+      if (node) {
+        listboxRef.current = node.closest<HTMLElement>('[role="listbox"]')
+      }
       if (typeof ref === 'function') {
         ref(node)
       } else if (ref) {
@@ -525,11 +530,45 @@ function RenameField<T extends ResourceListItemBase>({
     }
   }, [rowState.renaming])
 
+  // Safety net for ends the keydown path does not see (blur to a non-focusable
+  // target, external cancel/commit): the input unmounts while focused and
+  // drops focus to <body>. Hand it back to the listbox only when focus truly
+  // landed on <body>, so a deliberate Tab/click target keeps focus.
+  const wasRenamingRef = useRef(rowState.renaming)
+  useEffect(() => {
+    const wasRenaming = wasRenamingRef.current
+    wasRenamingRef.current = rowState.renaming
+    if (!wasRenaming || rowState.renaming) return
+    const listbox = listboxRef.current
+    if (!listbox) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body && listbox.isConnected) {
+        listbox.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [rowState.renaming])
+
   const commitRename = (name: string) => {
     if (didCommitRef.current) return
     didCommitRef.current = true
     actions.commitRename(id, name)
   }
+
+  const restoreListboxFocus = useCallback((input: HTMLInputElement) => {
+    // The input unmounts on commit/cancel, dropping focus to <body>.
+    // Return it to the listbox (the single Tab stop) on the next frame, but
+    // only when focus was actually dropped (or is still on the finishing
+    // input) — never steal a target the user deliberately moved to.
+    const listbox = input.closest<HTMLElement>('[role="listbox"]')
+    if (!listbox) return
+    requestAnimationFrame(() => {
+      if (!listbox.isConnected) return
+      const active = document.activeElement
+      if (active && active !== document.body && active !== input && active !== listbox) return
+      listbox.focus({ preventScroll: true })
+    })
+  }, [])
 
   if (!rowState.renaming) return null
 
@@ -566,6 +605,7 @@ function RenameField<T extends ResourceListItemBase>({
         if (event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
+          restoreListboxFocus(event.currentTarget)
           commitRename(event.currentTarget.value)
         }
         if (event.key === ' ' || event.key === 'Spacebar') {
@@ -575,6 +615,7 @@ function RenameField<T extends ResourceListItemBase>({
           event.preventDefault()
           event.stopPropagation()
           didCommitRef.current = true
+          restoreListboxFocus(event.currentTarget)
           actions.cancelRename()
         }
       }}
@@ -656,6 +697,130 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
       {/* The cancelled 3px padding keeps focus halos inside the clip the reveal animation needs. */}
       <div className="-m-[3px] flex min-w-0 items-center overflow-hidden p-[3px]">{children}</div>
     </div>
+  )
+}
+
+const ITEM_TRAILING_SLOT_LAYER_CLASS =
+  'pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
+const ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS =
+  'absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
+const ITEM_TRAILING_SLOT_BASE_YIELD_CLASS =
+  'group-hover:opacity-0 group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-0 group-has-[[data-resource-list-item-actions]:focus-within]:opacity-0 group-has-[[data-resource-list-item-actions][data-active=true]]:opacity-0'
+
+const ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS =
+  'pointer-events-none opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:opacity-100 no-hover:static no-hover:inset-auto no-hover:pointer-events-auto no-hover:opacity-100'
+
+const ITEM_TRAILING_SLOT_ACTIONS_CLASS = cn(
+  'absolute inset-0 flex items-center justify-center',
+  ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS
+)
+
+const ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS =
+  'pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none group-hover:pointer-events-auto group-hover:grid-cols-[1fr] group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:grid-cols-[1fr] group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:grid-cols-[1fr] focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:grid-cols-[1fr] data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:grid-cols-[1fr] data-[pinned=true]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
+
+type ItemTrailingSlotProps = Omit<ComponentProps<'span'>, 'children'> & {
+  active?: boolean
+  pinned?: boolean
+  /** Keep the base layer visible and hoverable, expanding row actions in-flow before it when base content exists. */
+  baseHoverPriority?: boolean
+  /** Replaces the base content and row actions while a shortcut hint is held. */
+  hint?: ReactNode
+  /** Persistent at-rest content such as a status indicator or a fallback icon. */
+  children?: ReactNode
+  /** Row actions revealed on hover, focus, or active state. */
+  actions?: ReactNode
+  ref?: Ref<HTMLSpanElement>
+}
+
+function ItemTrailingSlot({
+  active,
+  pinned,
+  baseHoverPriority = false,
+  hint,
+  children,
+  actions,
+  className,
+  ref,
+  ...props
+}: ItemTrailingSlotProps) {
+  const hasHint = hint != null
+  const hasBase = children != null
+  const hasActions = actions != null
+  // A pinned rail stays expanded at rest, so its base content sits beside it instead of beneath it.
+  const flowLayout = Boolean(pinned) && !hasHint
+  // Only reserve a before-base rail when base content is actually present; otherwise actions fill the slot directly.
+  const keepBaseOnHover = baseHoverPriority && hasBase && !flowLayout && !hasHint
+
+  return (
+    <span
+      ref={ref}
+      data-resource-list-trailing-slot="true"
+      className={cn(
+        'relative flex shrink-0 items-center justify-center',
+        flowLayout
+          ? 'gap-1'
+          : keepBaseOnHover
+            ? '-mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0'
+            : 'size-5 -mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0',
+        !keepBaseOnHover && 'no-hover:h-auto no-hover:w-auto no-hover:gap-1',
+        className
+      )}
+      {...props}>
+      {hasHint ? (
+        <span
+          data-resource-list-trailing-slot-layer="hint"
+          className={cn(ITEM_TRAILING_SLOT_LAYER_CLASS, 'no-hover:w-auto')}>
+          {hint}
+        </span>
+      ) : keepBaseOnHover ? (
+        <>
+          {hasActions && (
+            <span
+              data-resource-list-trailing-slot-layer="actions"
+              data-resource-list-item-actions="true"
+              data-active={active || undefined}
+              data-pinned={pinned || undefined}
+              className={ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS}>
+              {/* The cancelled 3px padding keeps focus halos inside the clip the reveal animation needs. */}
+              <span className="-m-[3px] flex min-w-0 items-center overflow-hidden p-[3px]">
+                <span className="mr-0.5 flex shrink-0 items-center justify-center">{actions}</span>
+              </span>
+            </span>
+          )}
+          <span
+            data-resource-list-trailing-slot-layer="base"
+            className="flex size-5 shrink-0 items-center justify-center empty:hidden">
+            {children}
+          </span>
+        </>
+      ) : (
+        <>
+          {hasBase && (
+            <span
+              data-resource-list-trailing-slot-layer="base"
+              className={cn(
+                baseHoverPriority ? ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS : ITEM_TRAILING_SLOT_LAYER_CLASS,
+                !baseHoverPriority && hasActions && ITEM_TRAILING_SLOT_BASE_YIELD_CLASS,
+                flowLayout && 'static'
+              )}>
+              {children}
+            </span>
+          )}
+          {hasActions && (
+            <span
+              data-resource-list-trailing-slot-layer="actions"
+              data-resource-list-item-actions="true"
+              data-active={active || undefined}
+              data-pinned={pinned || undefined}
+              className={cn(ITEM_TRAILING_SLOT_ACTIONS_CLASS, flowLayout && 'static')}>
+              {actions}
+            </span>
+          )}
+        </>
+      )}
+    </span>
   )
 }
 
@@ -802,6 +967,7 @@ const ResourceList = {
   Item,
   ItemAction,
   ItemActions,
+  ItemTrailingSlot,
   ItemLeadingSlot,
   ItemTitle,
   RenameField,

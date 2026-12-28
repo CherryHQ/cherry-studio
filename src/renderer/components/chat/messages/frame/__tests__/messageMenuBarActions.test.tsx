@@ -880,7 +880,7 @@ describe('messageMenuBarActions', () => {
     captureScrollableAsBlobMock.mockImplementation(async (ref) => {
       captureQueued()
       await startQueuedCapturePromise
-      void ref.current
+      ref.current
     })
 
     const context = createActionContext({
@@ -1022,6 +1022,34 @@ describe('messageMenuBarActions', () => {
 
     expect(notifyError).toHaveBeenCalledWith(expect.stringContaining('clipboard denied'))
     expect(setCopied).not.toHaveBeenCalled()
+  })
+
+  it('excludes commentary parts when copying an assistant reply that has a final answer', async () => {
+    const copyText = vi.fn()
+    const setCopied = vi.fn()
+    const context = createActionContext({
+      actions: { copyText },
+      messageParts: [
+        { type: 'text', text: 'Checking files first.', providerMetadata: { codex: { phase: 'commentary' } } },
+        { type: 'text', text: 'Final answer.', providerMetadata: { codex: { phase: 'final_answer' } } }
+      ] as any,
+      setCopied
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+    expect(copyText).toHaveBeenCalledWith('Final answer.', { successMessage: 'message.copied' })
+    expect(setCopied).toHaveBeenCalledWith(true)
+
+    copyText.mockClear()
+    const commentaryOnly = createActionContext({
+      actions: { copyText },
+      messageParts: [
+        { type: 'text', text: 'Only commentary.', providerMetadata: { codex: { phase: 'commentary' } } }
+      ] as any,
+      setCopied
+    })
+    await executeMessageMenuBarAction('copy', commentaryOnly)
+    expect(copyText).toHaveBeenCalledWith('Only commentary.', { successMessage: 'message.copied' })
   })
 
   describe('Work mode live projection export', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-openclaw-acp",
-  "version": "0.1.2",
+  "version": "0.1.6",
   "description": "openclaw ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

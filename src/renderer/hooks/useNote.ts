@@ -1,12 +1,29 @@
-import { useCallback, useMemo } from 'react'
+import { use, useCallback, useMemo } from 'react'
 
 import { useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { FileEditSessionContext } from '@renderer/hooks/useFileEditSession'
 import { normalizePathValue } from '@renderer/services/NotesTreeService'
 import type { NotesTreeNode } from '@renderer/types/note'
+import { readTextFile } from '@renderer/utils/file'
 import type { Note } from '@shared/data/types/note'
 
 const logger = loggerService.withContext('useNote')
+
+/** Read at export time: autosave may still be pending or have failed. */
+export function useReadNoteForExport() {
+  const manager = use(FileEditSessionContext)
+  return useCallback(
+    async (path: string) => {
+      const locator = normalizePathValue(path)
+      const session = manager
+        ?.listRetained()
+        .find((item) => item.ownerId === 'notes' && item.locator === locator && item.target === 'ready' && item.isDirty)
+      return session?.draft ?? readTextFile(path)
+    },
+    [manager]
+  )
+}
 
 export function useNote(rootPath: string) {
   const normalizedRootPath = useMemo(() => (rootPath.trim() ? normalizePathValue(rootPath.trim()) : ''), [rootPath])

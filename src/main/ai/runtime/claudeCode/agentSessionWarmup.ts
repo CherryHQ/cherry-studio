@@ -472,6 +472,7 @@ async function deriveConnectionConfigFromSnapshot(
     builtinMcp: materialized?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseIds, notificationContext).facts,
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
+    bootstrapDisabled: agent.configuration?.bootstrap_disabled ?? null,
     skills: [...skills].sort(),
     skillRoots: [...skillRoots].sort(),
     envVars: Object.entries(agent.configuration?.env_vars ?? {})
@@ -990,14 +991,15 @@ function mergeRuntimeSettings(
         ? {
             API_TIMEOUT_MS: settings.env?.API_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT),
             API_FORCE_IDLE_TIMEOUT: settings.env?.API_FORCE_IDLE_TIMEOUT ?? '0',
-            CLAUDE_STREAM_IDLE_TIMEOUT_MS: settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT)
+            CLAUDE_STREAM_IDLE_TIMEOUT_MS: settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT),
+            // SDK 0.3.350+ defaults auto mode to Anthropic's server-side `safeguards` check, which
+            // fails immediately behind the local gateway; opt gateway routes into the local classifier.
+            CLAUDE_CODE_AUTO_MODE_SERVER: settings.env?.CLAUDE_CODE_AUTO_MODE_SERVER ?? '0'
           }
         : {}),
-      // Auto-mode permission classifier (SDK 0.3.284+, see anthropics/claude-code#101083 and
-      // CherryHQ/cherry-studio#21325): the CLI resolves it from ANTHROPIC_DEFAULT_SONNET_MODEL when set
-      // (else the main model) and no longer consults ANTHROPIC_DEFAULT_HAIKU_MODEL, which only serves
-      // background titles/summaries. CLAUDE_CODE_AUTO_MODE_MODEL and
-      // CLAUDE_INTERNAL_FC_OVERRIDES.tengu_auto_mode_config are currently unread — re-measure on SDK upgrades.
+      // Auto-mode local classifier (SDK 0.3.355, until the 2027-02-16 server-check cutover): the CLI
+      // resolves CLAUDE_CODE_AUTO_MODE_MODEL when set, else ANTHROPIC_DEFAULT_SONNET_MODEL, then falls
+      // back to ANTHROPIC_MODEL on failure. ANTHROPIC_DEFAULT_HAIKU_MODEL only serves titles/summaries.
       ANTHROPIC_MODEL: route.modelIds.primary,
       ANTHROPIC_DEFAULT_OPUS_MODEL: route.modelIds.opus,
       ANTHROPIC_DEFAULT_SONNET_MODEL: route.modelIds.sonnet,
@@ -1016,7 +1018,11 @@ function mergeRuntimeSettings(
   if (route.branch === 'gateway' && !env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()) {
     env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = route.modelIds.primary
   }
-  // Incompatible models require upfront schemas; deleting the variable restores the CLI default.
+  /**
+   * @quirk claude-cli-explicit-disable-tool-search: Explicitly set ENABLE_TOOL_SEARCH=false for models rejecting dynamic tool declarations
+   * @why Deleting ENABLE_TOOL_SEARCH is insufficient because Claude Code CLI 2.1.311 still enables ToolSearch when the env var is absent
+   * @revisit When Claude Code CLI disables ToolSearch when the variable is unset or respects model capability negotiation
+   */
   if (!route.toolSearchCompatible) {
     env.ENABLE_TOOL_SEARCH = 'false'
   }

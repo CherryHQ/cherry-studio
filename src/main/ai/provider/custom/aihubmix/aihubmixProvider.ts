@@ -59,7 +59,6 @@ function omitToolInputExamples(options: LanguageModelV3CallOptions): LanguageMod
     tools: options.tools.map((tool) => {
       if (tool.type !== 'function' || tool.inputExamples == null) return tool
       const { inputExamples, ...rest } = tool
-      void inputExamples
       return rest
     })
   }

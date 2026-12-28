@@ -3,8 +3,11 @@ import type { ReactNode, Ref, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
+import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalRightPanelState, useRightPanelComposerElevated } from '../panes/Shell'
@@ -14,15 +17,19 @@ import {
   CHAT_SHELL_TRANSITION,
   type ChatPanePosition,
   getRightPaneWidthPolicy,
+  MINIMAL_MAC_RESOURCE_LIST_PANE_MIN_WIDTH,
   RESOURCE_LIST_PANE_CACHE_KEY,
+  RESOURCE_LIST_PANE_MIN_WIDTH,
   RESOURCE_LIST_PANE_WINDOW_CACHE_KEY,
-  type RightPaneWidthPolicy
+  resolveRightPaneWidth
 } from './paneLayout'
 import { evaluateAutoCollapse, predictCenterWidth } from './paneWidthPolicy'
 import { RightPaneHost } from './RightPaneHost'
 import { clampResourceListPaneWidth } from './useResourceListPaneResize'
 
 interface ChatAppShellBaseProps {
+  mainRegionClassName?: string
+  mainHeader?: ReactNode
   topBar?: ReactNode
   pane?: ReactNode
   paneOpen?: boolean
@@ -63,10 +70,6 @@ export type ChatAppShellProps = ChatAppShellMainProps | ChatAppShellCenterConten
 
 const MANUAL_EXPAND_RELEASE_NARROWING = 8
 
-function clampPaneStoredWidth(width: number, { minWidth, maxWidth }: RightPaneWidthPolicy): number {
-  return Math.min(maxWidth ?? Number.POSITIVE_INFINITY, Math.max(minWidth, Math.round(width)))
-}
-
 /**
  * Predicted-center auto-collapse for the left resource list (single source,
  * replacing the former center/shell crossing-edge observers):
@@ -84,12 +87,14 @@ function clampPaneStoredWidth(width: number, { minWidth, maxWidth }: RightPaneWi
  */
 function useResourceListAutoCollapse({
   leftPaneOpen,
+  listMinWidth,
   listResizing,
   onPaneAutoCollapseChange,
   paneManualToggle,
   rootRef
 }: {
   leftPaneOpen: boolean
+  listMinWidth: number
   listResizing: boolean
   onPaneAutoCollapseChange?: (collapsed: boolean) => void
   paneManualToggle?: PaneManualToggleSignal
@@ -132,14 +137,15 @@ function useResourceListAutoCollapse({
   const leftPaneOpenRef = useRef(leftPaneOpen)
   const frozenRef = useRef(frozen)
   const dockedPaneOpenRef = useRef(dockedPaneOpen)
-  const widthsRef = useRef({ listWidth: 0, paneWidth: 0, paneMin: 0 })
+  const widthsRef = useRef({ listWidth: 0, paneMin: 0 })
+  const paneProfileRef = useRef({ policy: paneProfile, storedWidth: storedPaneWidth })
+  paneProfileRef.current = { policy: paneProfile, storedWidth: storedPaneWidth }
   const onChangeRef = useRef(onPaneAutoCollapseChange)
   leftPaneOpenRef.current = leftPaneOpen
   frozenRef.current = frozen
   dockedPaneOpenRef.current = dockedPaneOpen
   widthsRef.current = {
-    listWidth: clampResourceListPaneWidth(storedListWidth ?? 0),
-    paneWidth: clampPaneStoredWidth(storedPaneWidth ?? 0, paneProfile),
+    listWidth: clampResourceListPaneWidth(storedListWidth ?? 0, listMinWidth),
     paneMin: paneProfile.minWidth
   }
   useEffect(() => {
@@ -166,7 +172,7 @@ function useResourceListAutoCollapse({
         shellWidth,
         listWidth: widthsRef.current.listWidth,
         paneOpen: dockedPaneOpenRef.current,
-        paneWidth: widthsRef.current.paneWidth,
+        paneWidth: resolveRightPaneWidth(paneProfileRef.current.policy, paneProfileRef.current.storedWidth, shellWidth),
         paneMin: widthsRef.current.paneMin
       })
       let next = evaluateAutoCollapse(predictedCenter, collapsedRef.current)
@@ -226,7 +232,7 @@ function useResourceListAutoCollapse({
   // is an input too: presets can hold equal widths, and then only the floor moves the verdict.
   useLayoutEffect(() => {
     evaluate()
-  }, [evaluate, storedListWidth, storedPaneWidth, paneProfile.minWidth])
+  }, [evaluate, listMinWidth, storedListWidth, storedPaneWidth, paneProfile.minWidth, paneProfile.preset])
 
   // Unfreeze → evaluate once (hard-blocked by suppression like every deferred pass).
   useLayoutEffect(() => {
@@ -274,6 +280,8 @@ function useResourceListAutoCollapse({
 }
 
 export function ChatAppShell({
+  mainRegionClassName,
+  mainHeader,
   topBar,
   pane,
   paneOpen,
@@ -299,16 +307,28 @@ export function ChatAppShell({
   onPaneAutoCollapseChange,
   paneManualToggle
 }: ChatAppShellProps) {
+  const minimalMode = useIsMinimalHome()
+  const isMacTransparentWindow = useMacTransparentWindow()
+  const listMinWidth = minimalMode && isMac ? MINIMAL_MAC_RESOURCE_LIST_PANE_MIN_WIDTH : RESOURCE_LIST_PANE_MIN_WIDTH
+  // Windows needs a shared title bar above the right pane for its trailing window controls.
+  const fullHeightRightPane = Boolean(!isWin && minimalMode && mainHeader && rightPane)
   const hasCenterContent = centerContent !== undefined
   const leftPaneOpen = Boolean(paneOpen && panePosition === 'left')
   const rightPaneOpen = Boolean(paneOpen && panePosition === 'right')
   const rightPanelState = useOptionalRightPanelState()
+  const reserveLeadingToolbar =
+    fullHeightRightPane &&
+    !leftPaneOpen &&
+    Boolean(rightPanelState?.presentationMaximized || rightPanelState?.fullWidthActive)
   const composerElevated = useRightPanelComposerElevated() || bottomPaneMaximized
+  const transparentOverlay = fullHeightRightPane && composerElevated && isMacTransparentWindow
   // While the right pane maximizes/minimizes, its docked spacer snaps under the
   // covering surface; a FLIP layout animation would smear that snap across the
   // wipe as visible scale distortion, so the center reflows instantly instead.
   const centerTransition = rightPanelState?.layoutAnimationPending ? { duration: 0 } : CHAT_SHELL_TRANSITION
   const rootRef = useRef<HTMLDivElement>(null)
+  const mainRegionRef = useRef<HTMLDivElement>(null)
+  const mainHeaderRef = useRef<HTMLDivElement>(null)
   const [listResizing, setListResizing] = useState(false)
   const centerLayoutDependency = [
     leftPaneOpen,
@@ -322,8 +342,33 @@ export function ChatAppShell({
     rightPanelState?.activePaneWidth?.cacheKey
   ].join(':')
 
+  useLayoutEffect(() => {
+    if (!reserveLeadingToolbar) return
+    const header = mainHeaderRef.current
+    const region = mainRegionRef.current
+    if (!header || !region) return
+
+    const update = () => region.style.setProperty('--chat-right-pane-top-inset', `${header.offsetHeight}px`)
+    update()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
+    observer?.observe(header)
+    return () => {
+      observer?.disconnect()
+      region.style.removeProperty('--chat-right-pane-top-inset')
+    }
+  }, [reserveLeadingToolbar])
+
+  const header = mainHeader && (
+    <div
+      ref={mainHeaderRef}
+      className={cn('shrink-0', reserveLeadingToolbar ? 'relative z-50' : transparentOverlay && 'invisible')}>
+      <ErrorBoundary>{mainHeader}</ErrorBoundary>
+    </div>
+  )
+
   useResourceListAutoCollapse({
     leftPaneOpen,
+    listMinWidth,
     listResizing,
     onPaneAutoCollapseChange,
     paneManualToggle,
@@ -339,52 +384,66 @@ export function ChatAppShell({
       <div id={contentId} className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
         <PageSidebar
           open={leftPaneOpen}
+          minWidth={listMinWidth}
           hidden={hideLeftPane}
           onPaneCollapse={onPaneCollapse}
           onResizingChange={setListResizing}>
           {panePosition === 'left' ? pane : undefined}
         </PageSidebar>
 
-        <div data-chat-app-shell-main-region className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
-          <div className={cn(!bottomPaneMaximized && 'relative', 'flex min-h-0 min-w-0 flex-1 flex-col')}>
-            <motion.div
-              ref={centerRef}
-              data-ui="part:conversation-main"
-              data-chat-app-shell-center
-              id={centerId}
-              // Live splitter movement must reflow content without scaling its text and icons.
-              layout={!listResizing && !hideLeftPane && !bottomPaneMaximized}
-              layoutDependency={centerLayoutDependency}
-              transition={centerTransition}
-              className={cn(
-                'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
-                centerClassName,
-                // Let the elevated composer escape the center stacking context and paint
-                // above the full-height maximized panel without replacing its editor DOM.
-                composerElevated && '!transform-none !will-change-auto'
-              )}>
-              {topBar && (
-                <div className="relative z-10 shrink-0">
-                  <ErrorBoundary>{topBar}</ErrorBoundary>
-                </div>
-              )}
-              {hasCenterContent ? (
-                <ErrorBoundary>{centerContent}</ErrorBoundary>
-              ) : (
-                <>
-                  <ErrorBoundary>
-                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{main}</div>
-                  </ErrorBoundary>
-                  {bottomComposer && <ErrorBoundary>{bottomComposer}</ErrorBoundary>}
-                </>
-              )}
-              {centerOverlay && <ErrorBoundary>{centerOverlay}</ErrorBoundary>}
-            </motion.div>
-            {centerTopOverlay && <OverlayHost>{centerTopOverlay}</OverlayHost>}
-            {bottomPane && <ErrorBoundary>{bottomPane}</ErrorBoundary>}
-          </div>
+        <div
+          ref={mainRegionRef}
+          data-chat-app-shell-main-region
+          className={cn(
+            'relative flex min-h-0 min-w-0 flex-1 overflow-hidden',
+            mainHeader && !fullHeightRightPane ? 'flex-col' : 'flex-row',
+            fullHeightRightPane && !isMac && '[--chat-right-pane-top-inset:env(titlebar-area-height,0px)]',
+            mainRegionClassName
+          )}>
+          {!fullHeightRightPane && header}
+          <div className={cn('flex min-h-0 min-w-0 flex-1', !fullHeightRightPane && 'relative overflow-hidden')}>
+            <div className={cn(!bottomPaneMaximized && 'relative', 'flex min-h-0 min-w-0 flex-1 flex-col')}>
+              {fullHeightRightPane && header}
+              <motion.div
+                ref={centerRef}
+                data-ui="part:conversation-main"
+                data-chat-app-shell-center
+                id={centerId}
+                layout={!listResizing && !hideLeftPane && !bottomPaneMaximized}
+                layoutDependency={centerLayoutDependency}
+                transition={centerTransition}
+                className={cn(
+                  'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
+                  centerClassName,
+                  minimalMode && 'bg-transparent',
+                  transparentOverlay && '[&_[data-composer-stage-main]]:invisible',
+                  // Let the elevated composer escape the center stacking context and paint
+                  // above the full-height maximized panel without replacing its editor DOM.
+                  composerElevated && '!transform-none !will-change-auto'
+                )}>
+                {topBar && (
+                  <div className="relative z-10 shrink-0">
+                    <ErrorBoundary>{topBar}</ErrorBoundary>
+                  </div>
+                )}
+                {hasCenterContent ? (
+                  <ErrorBoundary>{centerContent}</ErrorBoundary>
+                ) : (
+                  <>
+                    <ErrorBoundary>
+                      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{main}</div>
+                    </ErrorBoundary>
+                    {bottomComposer && <ErrorBoundary>{bottomComposer}</ErrorBoundary>}
+                  </>
+                )}
+                {centerOverlay && <ErrorBoundary>{centerOverlay}</ErrorBoundary>}
+              </motion.div>
+              {centerTopOverlay && <OverlayHost>{centerTopOverlay}</OverlayHost>}
+              {bottomPane && <ErrorBoundary>{bottomPane}</ErrorBoundary>}
+            </div>
 
-          {rightPane}
+            {rightPane}
+          </div>
         </div>
 
         <RightPaneHost open={rightPaneOpen}>{pane}</RightPaneHost>

@@ -22,6 +22,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 })
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageFileActions: () => undefined,
   useOptionalMessageListActions: () => ({
     openDiffReview: openDiffReviewMock
   })
@@ -43,7 +44,7 @@ vi.mock('@renderer/components/chat/messages/tools/useToolCallPreview', () => ({
 }))
 
 describe('AgentTurnDiffBar', () => {
-  it('renders file count, stats, clickable file chips (+ overflow), and review button', () => {
+  it('renders file cards aligned with artifacts, per-file stats, expand toggle, and review actions', () => {
     const onReview = vi.fn()
     const summary: AgentTurnDiffSummary = {
       partial: false,
@@ -71,9 +72,13 @@ describe('AgentTurnDiffBar', () => {
     expect(screen.getByText('b.ts')).toBeInTheDocument()
     expect(screen.getByText('c.ts')).toBeInTheDocument()
     expect(screen.queryByText('d.ts')).not.toBeInTheDocument()
-    expect(screen.getByText('+1')).toBeInTheDocument()
+    expect(screen.getByText('+4')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'b.ts' }))
+    // Overflow files expand in place using the same disclosure control as ReportArtifacts.
+    fireEvent.click(screen.getByRole('button', { name: 'chat.artifacts.show_remaining' }))
+    expect(screen.getByText('d.ts')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.turn_bar.review b.ts' }))
     expect(onReview).toHaveBeenCalledWith({ kind: 'turn', turnId: 'turn-1', filePath: 'src/b.ts' })
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.diff.turn_bar.review' }))

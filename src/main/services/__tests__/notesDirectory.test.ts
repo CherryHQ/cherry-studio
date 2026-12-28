@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -74,5 +75,31 @@ describe('validateNotesDirectory', () => {
 
     expect(validateNotesDirectory(nestedAppData)).toBe(false)
     expect(validateNotesDirectory(nestedFiles)).toBe(false)
+  })
+
+  it('accepts a case-distinct directory on case-sensitive volumes', async () => {
+    const lowerCaseFiles = path.join(root, 'files')
+    await mkdir(lowerCaseFiles, { recursive: true })
+    const originalNativeRealpath = realpathSync.native
+    const canonicalRoot = originalNativeRealpath(root)
+    vi.spyOn(realpathSync, 'native').mockImplementation((...args) => {
+      if (path.resolve(String(args[0])) === path.resolve(lowerCaseFiles)) return path.join(canonicalRoot, 'files')
+      return originalNativeRealpath(...args)
+    })
+
+    expect(validateNotesDirectory(lowerCaseFiles)).toBe(true)
+  })
+
+  it('rejects a differently-cased path that resolves to a managed directory', async () => {
+    const lowerCaseFiles = path.join(root, 'files')
+    await mkdir(lowerCaseFiles, { recursive: true })
+    const originalNativeRealpath = realpathSync.native
+    const canonicalFiles = originalNativeRealpath(filesPath)
+    vi.spyOn(realpathSync, 'native').mockImplementation((...args) => {
+      if (path.resolve(String(args[0])) === path.resolve(lowerCaseFiles)) return canonicalFiles
+      return originalNativeRealpath(...args)
+    })
+
+    expect(validateNotesDirectory(lowerCaseFiles)).toBe(false)
   })
 })

@@ -19,8 +19,8 @@ Interactive steer carries the active turn ID and product input ID. Only the nati
 ## App Server client
 
 `CodexSession.launch()` and the launcher used by Settings share the same App Server startup. The
-host resolves the selected installation, workspace and environment, then supplies the cross-platform
-process operations. The launcher builds the Codex command, fixes the native transport to stdio and
+host resolves the selected installation, workspace and environment. It may override
+the default Node launcher with `spawnStdio`. The launcher builds the Codex command, fixes the native transport to stdio and
 joins shutdown. Explicit wrappers with their own command still connect over their stdio pipes.
 Settings checks and model discovery close their processes without opening a native thread.
 
@@ -34,3 +34,38 @@ The client associates responses with requests, delivers notifications in wire or
 Request parameters for the supported methods are generated from Codex CLI 0.172.0. With that CLI on PATH, run `pnpm --filter @cherrystudio/agent-runtime-codex generate:protocol` to refresh them. Response decoders validate the fields consumed by the runtime. The CLI owns thread storage and tool execution.
 
 [OpenAI App Server protocol](https://developers.openai.com/codex/app-server/) · [Upstream license](./LICENSE-codex)
+
+## Sharing an App Server
+
+Direct `CodexSession.open` and `CodexSession.launch` calls keep separate connections.
+For a single trusted workspace, explicitly opt into a pool. Give each thread its own
+interaction callbacks and abort signal.
+
+```ts
+const pool = CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, processHost)
+const a = await pool.open({ signal: firstSignal }, firstHost)
+try {
+  const b = await pool.open({ signal: secondSignal }, secondHost)
+  try {
+    await runBoth(a, b)
+  } finally {
+    await b.close()
+  }
+} finally {
+  await a.close()
+}
+```
+
+Use `CodexSession.createPool` with a custom `connect` callback for host-owned launch
+configuration. Keep pools separate across installations, credentials, environments,
+process-wide MCP settings and workspaces. A thread can be bound only once per
+connection. A shared close waits for the active turn. Use `interrupt()` to request
+cancellation. Close each session even after disconnect. The final close joins the
+server. The default `auto` selects isolated placement.
+
+Pass `threadMcp: { name, url, headers, approvedTools }` to each `pool.open` for
+thread-specific HTTP MCP access. Keep the pool's process-level `mcp` unset.
+Omit `threadMcp` for chats without this access in the same pool. Once a pool
+has used thread MCP, resume requires the app server to confirm the thread is unloaded.
+On `CodexThreadReloadRequired`, restore on a fresh server with the new options.
+The host must revoke the credential when the chat closes.

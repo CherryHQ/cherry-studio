@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Ouvrir avec l'application par défaut",
   "file_preview.unsupported.description": "Ce type de fichier ne peut pas encore être prévisualisé.",
   "file_preview.unsupported.title": "Aperçu indisponible",
+  "preview.dialog": "Ouvrir la fenêtre d'aperçu",
   "preview.flip_horizontal": "Retourner horizontalement",
   "preview.flip_vertical": "Retourner verticalement",
   "preview.label": "Aperçu",
