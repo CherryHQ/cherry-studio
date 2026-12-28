@@ -3154,10 +3154,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "openai-compatible",
-          "baseUrl": "https://router.inference.ai.exchange/v1",
-          "modelsApiUrls": {
-            "default": "https://router.inference.ai.exchange/v1/models?kind=text"
-          }
+          "baseUrl": "https://router.inference.ai.exchange/v1"
         }
       },
       "id": "architect-inference",
@@ -3172,5 +3169,5 @@
       "name": "Architect Inference"
     }
   ],
-  "version": "1fcf283b254dec2a"
+  "version": "da12a7843723f4cb"
 }

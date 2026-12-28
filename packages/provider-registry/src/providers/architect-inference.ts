@@ -1,8 +1,8 @@
 import { defineProvider } from './types'
 
 /**
- * The model list changes with the offers on the exchange, so the public `/v1/models?kind=text` (no key
- * needed) fills it at runtime. `architect.auto` lets the exchange choose the model for each request.
+ * The model list changes with the offers on the exchange, so the public `/v1/models` (no key needed)
+ * fills it at runtime. `architect.auto` lets the exchange choose the model for each request.
  */
 export default defineProvider({
   id: 'architect-inference',
@@ -12,8 +12,7 @@ export default defineProvider({
   endpointConfigs: {
     'openai-chat-completions': {
       adapterFamily: 'openai-compatible',
-      baseUrl: 'https://router.inference.ai.exchange/v1',
-      modelsApiUrls: { default: 'https://router.inference.ai.exchange/v1/models?kind=text' }
+      baseUrl: 'https://router.inference.ai.exchange/v1'
     }
   },
   metadata: {
