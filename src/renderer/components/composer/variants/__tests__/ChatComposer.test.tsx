@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
@@ -43,7 +44,7 @@ import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
-import { readChatDraftPresence, subscribeChatDraftCache } from '../chat/chatDraftCache'
+import { readChatDraftCache, readChatDraftPresence, subscribeChatDraftCache } from '../chat/chatDraftCache'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
 const followupQueue = createFollowupQueueHarness()
@@ -4133,6 +4134,35 @@ describe('ChatComposer', () => {
       }),
       expect.any(Number)
     )
+  })
+
+  it('preserves the newer draft when a hidden tab resumes and switches topics without editing', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    mocks.getDraft.mockImplementation(({ text }: ComposerSurfaceProps) => ({ text, tokens: [] }))
+
+    const otherTopic = { ...topic, id: 'topic-2' }
+    const onSend = vi.fn()
+    const tab = (mode: 'visible' | 'hidden', currentTopic = topic) => (
+      <KeepAliveActivity mode={mode}>
+        <ChatComposer topic={currentTopic} onSend={onSend} />
+      </KeepAliveActivity>
+    )
+
+    const older = render(tab('visible'))
+    act(() => mocks.surfaceProps?.onTextChange('Monday'))
+    older.rerender(tab('hidden'))
+    expect(readChatDraftCache(topic.id).text).toBe('Monday')
+
+    const newer = render(tab('visible'))
+    act(() => mocks.surfaceProps?.onTextChange('Friday'))
+    newer.rerender(tab('visible', otherTopic))
+    expect(readChatDraftCache(topic.id).text).toBe('Friday')
+
+    older.rerender(tab('visible'))
+    older.rerender(tab('visible', otherTopic))
+    expect(readChatDraftCache(topic.id).text).toBe('Friday')
   })
 
   it('does not let an unedited composer overwrite a newer draft from another tab on unmount', () => {
