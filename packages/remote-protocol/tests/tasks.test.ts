@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { agentMethods, taskDetailSchema, taskRunSchema, taskSummarySchema } from '../src/agent'
+import { connectionMethods, remoteAuthorizationSchema } from '../src'
+import {
+  agentMethods,
+  encodeAgentCommand,
+  taskDetailSchema,
+  taskRunSchema,
+  taskSummarySchema,
+  taskTimeoutMinutesInputSchema
+} from '../src/agent'
 
 const time = '2026-11-12T00:00:00.000Z'
 const run = {
@@ -82,5 +90,140 @@ describe('Task public contract', () => {
     expect(taskRunSchema.safeParse({ ...completed, summary: '🚀'.repeat(100) }).success).toBe(true)
     expect(taskRunSchema.safeParse({ ...completed, summary: 'x'.repeat(201) }).success).toBe(false)
     expect(taskRunSchema.safeParse({ ...completed, summary: '\uD83D' }).success).toBe(false)
+  })
+
+  it('validates strict task mutation inputs, timeout bounds, and private field rejection', () => {
+    const create = agentMethods['agent.tasks.create'].params
+    const baseCreate = {
+      commandId: 'cmd-1',
+      agentId: 'agent-1',
+      name: 'Morning digest',
+      prompt: 'Summarize unread updates',
+      trigger: { kind: 'interval' as const, ms: 60_000 },
+      workspace: { kind: 'system' as const }
+    }
+    expect(create.safeParse(baseCreate).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, timeoutMinutes: 0 }).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, timeoutMinutes: 1 }).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, timeoutMinutes: 10_080 }).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, reuse: { kind: 'fresh' } }).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, reuse: { kind: 'reuse' } }).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, reuse: { kind: 'reuse', sessionId: null } }).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, reuse: { kind: 'reuse', sessionId: 'sess-1' } }).success).toBe(true)
+    expect(create.safeParse({ ...baseCreate, workspace: { kind: 'registered', id: 'ws-1' } }).success).toBe(true)
+    expect(
+      create.safeParse({ ...baseCreate, trigger: { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC', limit: 5 } })
+        .success
+    ).toBe(true)
+    expect(create.safeParse({ ...baseCreate, trigger: { kind: 'once', at: 0 } }).success).toBe(true)
+
+    // Invalid names, prompts, triggers, timeouts, private fields
+    for (const name of ['', ' leading', 'trailing ', '__reserved', 'line\nbreak', 'tab\there', 'x'.repeat(201)]) {
+      expect(create.safeParse({ ...baseCreate, name }).success).toBe(false)
+    }
+    for (const prompt of ['', '   ', 'x'.repeat(32_769), '\uD800']) {
+      expect(create.safeParse({ ...baseCreate, prompt }).success).toBe(false)
+    }
+    for (const trigger of [
+      { kind: 'interval', ms: 0 },
+      { kind: 'interval', ms: 2_147_483_648 },
+      { kind: 'interval', ms: 1.5 },
+      { kind: 'cron', expr: '   ' },
+      { kind: 'cron', expr: '* * * * *', timezone: '' },
+      { kind: 'cron', expr: '* * * * *', limit: 0 },
+      { kind: 'once', at: -1 },
+      { kind: 'external', driver: 'foo' }
+    ]) {
+      expect(create.safeParse({ ...baseCreate, trigger }).success).toBe(false)
+    }
+    for (const timeoutMinutes of [-1, 0.5, 10_081, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(taskTimeoutMinutesInputSchema.safeParse(timeoutMinutes).success).toBe(false)
+      expect(create.safeParse({ ...baseCreate, timeoutMinutes }).success).toBe(false)
+    }
+    expect(create.safeParse({ ...baseCreate, channelIds: ['ch-1'] }).success).toBe(false)
+    expect(create.safeParse({ ...baseCreate, extra: true }).success).toBe(false)
+
+    // Update requires at least one mutable field and rejects agentId/channelIds
+    const update = agentMethods['agent.tasks.update'].params
+    expect(update.safeParse({ taskId: 'task-1' }).success).toBe(false)
+    expect(update.safeParse({ taskId: 'task-1', expectedUpdatedAt: time }).success).toBe(false)
+    expect(update.safeParse({ taskId: 'task-1', expectedUpdatedAt: time, name: 'Renamed' }).success).toBe(true)
+    expect(update.safeParse({ taskId: 'task-1', timeoutMinutes: 0 }).success).toBe(true)
+    expect(update.safeParse({ taskId: 'task-1', name: 'Renamed', agentId: 'agent-1' }).success).toBe(false)
+    expect(update.safeParse({ taskId: 'task-1', name: 'Renamed', channelIds: [] }).success).toBe(false)
+
+    // By-taskId execution controls reject client-supplied agentId
+    for (const [m, body] of [
+      ['agent.tasks.pause', { taskId: 'task-1' }],
+      ['agent.tasks.resume', { taskId: 'task-1' }],
+      ['agent.tasks.run', { commandId: 'cmd-1', taskId: 'task-1' }],
+      ['agent.tasks.runs.cancel', { commandId: 'cmd-1', taskId: 'task-1', runId: 'run-1' }],
+      ['agent.tasks.delete', { commandId: 'cmd-1', taskId: 'task-1', deleteConversations: true }]
+    ] as const) {
+      expect(agentMethods[m].params.safeParse(body).success).toBe(true)
+      expect(agentMethods[m].params.safeParse({ ...body, agentId: 'agent-1' }).success).toBe(false)
+    }
+  })
+
+  it('encodes canonical command identities for task command mutations independent of commandId', () => {
+    const createA = encodeAgentCommand('agent.tasks.create', {
+      commandId: 'cmd-a',
+      agentId: 'agent-1',
+      name: 'Digest',
+      prompt: 'Check',
+      trigger: { kind: 'interval', ms: 60_000 },
+      workspace: { kind: 'system' },
+      timeoutMinutes: 0
+    })
+    const createB = encodeAgentCommand('agent.tasks.create', {
+      commandId: 'cmd-b',
+      workspace: { kind: 'system' },
+      timeoutMinutes: 0,
+      trigger: { ms: 60_000, kind: 'interval' },
+      prompt: 'Check',
+      name: 'Digest',
+      agentId: 'agent-1'
+    })
+    const createC = encodeAgentCommand('agent.tasks.create', {
+      commandId: 'cmd-a',
+      agentId: 'agent-1',
+      name: 'Digest 2',
+      prompt: 'Check',
+      trigger: { kind: 'interval', ms: 60_000 },
+      workspace: { kind: 'system' },
+      timeoutMinutes: 0
+    })
+    expect(Buffer.from(createA).equals(Buffer.from(createB))).toBe(true)
+    expect(Buffer.from(createA).equals(Buffer.from(createC))).toBe(false)
+
+    expect(
+      Buffer.from(encodeAgentCommand('agent.tasks.run', { commandId: 'c1', taskId: 't1' })).equals(
+        Buffer.from(encodeAgentCommand('agent.tasks.run', { commandId: 'c2', taskId: 't1' }))
+      )
+    ).toBe(true)
+    expect(
+      Buffer.from(encodeAgentCommand('agent.tasks.runs.cancel', { commandId: 'c1', taskId: 't1', runId: 'r1' })).equals(
+        Buffer.from(encodeAgentCommand('agent.tasks.runs.cancel', { commandId: 'c2', taskId: 't1', runId: 'r1' }))
+      )
+    ).toBe(true)
+    expect(
+      Buffer.from(
+        encodeAgentCommand('agent.tasks.delete', { commandId: 'c1', taskId: 't1', deleteConversations: false })
+      ).equals(
+        Buffer.from(
+          encodeAgentCommand('agent.tasks.delete', { commandId: 'c2', taskId: 't1', deleteConversations: true })
+        )
+      )
+    ).toBe(false)
+  })
+
+  it('advertises optional agentTaskMutationsVersion in connection.hello', () => {
+    const hello = connectionMethods(remoteAuthorizationSchema)['connection.hello'].result
+    const base = { protocolVersion: 1, limits: { recordBytes: 65_536 }, heartbeatMs: 20_000 }
+    expect(hello.parse(base).agentTaskMutationsVersion).toBeUndefined()
+    expect(hello.parse({ ...base, agentTaskMutationsVersion: 1 }).agentTaskMutationsVersion).toBe(1)
+    for (const agentTaskMutationsVersion of [0, -1, 1.5, '1']) {
+      expect(hello.safeParse({ ...base, agentTaskMutationsVersion }).success).toBe(false)
+    }
   })
 })

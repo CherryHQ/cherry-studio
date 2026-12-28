@@ -115,10 +115,13 @@ export class AgentChannelService {
     return this.rowToEntity(row)
   }
 
-  getChannel(id: string): AgentChannelEntity | null {
-    const database = application.get('DbService').getDb()
-    const result = database.select().from(channelsTable).where(eq(channelsTable.id, id)).limit(1).all()
+  getChannelTx(tx: DbOrTx, id: string): AgentChannelEntity | null {
+    const result = tx.select().from(channelsTable).where(eq(channelsTable.id, id)).limit(1).all()
     return result[0] ? this.rowToEntity(result[0]) : null
+  }
+
+  getChannel(id: string): AgentChannelEntity | null {
+    return this.getChannelTx(application.get('DbService').getDb(), id)
   }
 
   findBySessionId(sessionId: string): AgentChannelEntity | null {

@@ -2,10 +2,55 @@ import * as z from 'zod'
 
 import { executionFailureSchema } from '../failure'
 import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText } from '../values'
-import { method } from './primitives'
+import { commandBase, commandMethod, method } from './primitives'
 import { contentRefSchema, workspaceSelectionSchema } from './resources'
 
 export const taskStatusSchema = z.enum(['active', 'paused', 'completed', 'missed'])
+export const taskNameInputSchema = unicodeText
+  .min(1)
+  .max(200)
+  .refine((s) => s === s.trim(), 'Task name must be trimmed')
+  .refine((s) => {
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i)
+      if (code === 0 || code === 9 || code === 10 || code === 13) return false
+    }
+    return true
+  }, 'Task name cannot contain control characters')
+  .refine((s) => !s.startsWith('__'), 'Task name cannot start with "__"')
+
+export const taskPromptInputSchema = unicodeText
+  .min(1)
+  .max(32_768)
+  .refine((s) => s.trim().length > 0, 'Task prompt must not be empty')
+
+export const taskTriggerInputSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('cron'),
+    expr: unicodeText
+      .min(1)
+      .max(4096)
+      .refine((s) => s.trim().length > 0, 'Cron expression must not be empty'),
+    timezone: unicodeText.min(1).max(256).optional(),
+    limit: z.number().int().positive().optional()
+  }),
+  z.strictObject({
+    kind: z.literal('interval'),
+    ms: z.number().int().min(1).max(2_147_483_647),
+    anchor: z.enum(['createdAt', 'lastRun']).optional()
+  }),
+  z.strictObject({
+    kind: z.literal('once'),
+    at: z.number().int().nonnegative()
+  })
+])
+
+export const taskTimeoutMinutesInputSchema = z.union([z.literal(0), z.number().min(1).max(10_080)])
+
+export const taskReuseInputSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('fresh') }),
+  z.strictObject({ kind: z.literal('reuse'), sessionId: opaqueId.nullable().optional() })
+])
 export const taskTriggerSchema = z.discriminatedUnion('kind', [
   z.looseObject({
     kind: z.literal('cron'),
@@ -105,12 +150,61 @@ export const taskMethods = {
       eof: z.boolean(),
       sha256: digest
     })
+  ),
+  'agent.tasks.pause': method(z.strictObject({ taskId: opaqueId }), z.looseObject({ task: taskDetailSchema })),
+  'agent.tasks.resume': method(z.strictObject({ taskId: opaqueId }), z.looseObject({ task: taskDetailSchema })),
+  'agent.tasks.run': commandMethod(z.strictObject({ ...commandBase, taskId: opaqueId })),
+  'agent.tasks.runs.cancel': commandMethod(z.strictObject({ ...commandBase, taskId: opaqueId, runId: opaqueId })),
+  'agent.tasks.create': commandMethod(
+    z.strictObject({
+      ...commandBase,
+      agentId: opaqueId,
+      name: taskNameInputSchema,
+      prompt: taskPromptInputSchema,
+      trigger: taskTriggerInputSchema,
+      workspace: workspaceSelectionSchema,
+      timeoutMinutes: taskTimeoutMinutesInputSchema.optional(),
+      reuse: taskReuseInputSchema.optional()
+    })
+  ),
+  'agent.tasks.update': method(
+    z
+      .strictObject({
+        taskId: opaqueId,
+        expectedUpdatedAt: timestamp.optional(),
+        name: taskNameInputSchema.optional(),
+        prompt: taskPromptInputSchema.optional(),
+        trigger: taskTriggerInputSchema.optional(),
+        workspace: workspaceSelectionSchema.optional(),
+        timeoutMinutes: taskTimeoutMinutesInputSchema.optional(),
+        reuse: taskReuseInputSchema.optional()
+      })
+      .refine(
+        (input) =>
+          input.name !== undefined ||
+          input.prompt !== undefined ||
+          input.trigger !== undefined ||
+          input.workspace !== undefined ||
+          input.timeoutMinutes !== undefined ||
+          input.reuse !== undefined,
+        'At least one mutable task field must be provided'
+      ),
+    z.looseObject({ task: taskDetailSchema })
+  ),
+  'agent.tasks.delete': commandMethod(
+    z.strictObject({
+      ...commandBase,
+      taskId: opaqueId,
+      deleteConversations: z.boolean().optional()
+    })
   )
 }
 
 export type TaskMethod = keyof typeof taskMethods
 export type TaskStatus = z.infer<typeof taskStatusSchema>
 export type TaskTrigger = z.infer<typeof taskTriggerSchema>
+export type TaskTriggerInput = z.infer<typeof taskTriggerInputSchema>
+export type TaskReuseInput = z.infer<typeof taskReuseInputSchema>
 export type TaskSummary = z.infer<typeof taskSummarySchema>
 export type TaskDetail = z.infer<typeof taskDetailSchema>
 export type TaskRun = z.infer<typeof taskRunSchema>

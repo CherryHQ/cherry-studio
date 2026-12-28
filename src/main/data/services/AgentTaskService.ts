@@ -7,7 +7,7 @@
  */
 
 import { getToolName, isToolUIPart } from 'ai'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 import { omit } from 'es-toolkit'
 
 import { application } from '@application'
@@ -31,6 +31,7 @@ import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
   AgentTaskRunAttention,
@@ -63,6 +64,9 @@ const RUN_PROCESS_MAX_MESSAGES = 1000
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 const AGENT_TASK_TYPE = 'agent.task' as const
+
+/** Keep doctor agents invisible to task discovery and commands, matching AgentService.listAgents. */
+const notDoctorAgent: SQL = sql`coalesce(json_extract(${agentTable.configuration}, '$.builtin_role'), '') <> ${BUILTIN_AGENT_ROLE.DOCTOR}`
 
 type AgentTaskJobInputTemplate = {
   agentId: string
@@ -437,6 +441,33 @@ export class AgentTaskService {
     return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
   }
 
+  /** Transactional visibility + owner check for command handlers running inside withWriteTx. */
+  getTaskOwnerStateTx(tx: DbOrTx, agentId: string): 'active' | 'disabled' | 'not-found' {
+    const row = tx
+      .select({
+        type: agentTable.type,
+        localEnabled: agentProviderBindingTable.enabled
+      })
+      .from(agentTable)
+      .leftJoin(agentProviderBindingTable, eq(agentTable.id, agentProviderBindingTable.agentId))
+      .where(and(eq(agentTable.id, agentId), isNull(agentTable.deletedAt), notDoctorAgent))
+      .limit(1)
+      .get()
+    if (!row) return 'not-found'
+    if (row.type === 'local' && row.localEnabled !== true) return 'disabled'
+    return 'active'
+  }
+
+  /** Resolve a visible agent.task schedule's owning agent inside the caller's transaction. */
+  getTaskOwnerByIdTx(tx: DbOrTx, taskId: string): { taskId: string; agentId: string } | null {
+    const snapshot = jobScheduleService.getByIdTx(tx, taskId)
+    if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
+    const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
+    if (!template) return null
+    if (this.getTaskOwnerStateTx(tx, template.agentId) === 'not-found') return null
+    return { taskId: snapshot.id, agentId: template.agentId }
+  }
+
   /**
    * Live conversations of the task's Agent that the task currently binds or delivered output into:
    * what "also delete related conversations" removes.
@@ -596,17 +627,19 @@ export class AgentTaskService {
     }
   }
 
-  private getActiveAgentIds(agentIds: readonly string[]): Set<string> {
+  private getActiveAgentIdsTx(tx: DbOrTx, agentIds: readonly string[]): Set<string> {
     const uniqueIds = [...new Set(agentIds)]
     if (uniqueIds.length === 0) return new Set()
-    const rows = application
-      .get('DbService')
-      .getDb()
+    const rows = tx
       .select({ id: agentTable.id })
       .from(agentTable)
-      .where(and(inArray(agentTable.id, uniqueIds), isNull(agentTable.deletedAt)))
+      .where(and(inArray(agentTable.id, uniqueIds), isNull(agentTable.deletedAt), notDoctorAgent))
       .all()
     return new Set(rows.map((row) => row.id))
+  }
+
+  private getActiveAgentIds(agentIds: readonly string[]): Set<string> {
+    return this.getActiveAgentIdsTx(application.get('DbService').getDb(), agentIds)
   }
 
   private getRunSummariesByScheduleIds(scheduleIds: readonly string[]): Map<string, TaskRunSummary> {
