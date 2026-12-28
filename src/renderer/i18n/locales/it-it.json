@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "Avanti",
   "agent.askUserQuestion.previous": "Indietro",
   "agent.askUserQuestion.progress": "{{current}} di {{total}}",
+  "agent.askUserQuestion.recommended": "Consigliato",
   "agent.askUserQuestion.skip": "Salta",
   "agent.askUserQuestion.skipInterview": "Salta le domande e prepara il piano",
   "agent.askUserQuestion.submit": "Invia",

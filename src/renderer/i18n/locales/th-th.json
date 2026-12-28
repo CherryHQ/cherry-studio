@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "ถัดไป",
   "agent.askUserQuestion.previous": "ก่อนหน้า",
   "agent.askUserQuestion.progress": "{{current}} จาก {{total}}",
+  "agent.askUserQuestion.recommended": "แนะนำ",
   "agent.askUserQuestion.skip": "ข้าม",
   "agent.askUserQuestion.skipInterview": "ข้ามคำถามและวางแผน",
   "agent.askUserQuestion.submit": "ส่ง",

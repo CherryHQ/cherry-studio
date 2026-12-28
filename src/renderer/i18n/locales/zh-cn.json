@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "下一个",
   "agent.askUserQuestion.previous": "上一个",
   "agent.askUserQuestion.progress": "{{current}} / {{total}}",
+  "agent.askUserQuestion.recommended": "推荐",
   "agent.askUserQuestion.skip": "跳过",
   "agent.askUserQuestion.skipInterview": "跳过访谈，直接制定计划",
   "agent.askUserQuestion.submit": "提交",
