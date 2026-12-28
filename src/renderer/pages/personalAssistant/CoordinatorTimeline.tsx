@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit'
-import { FileSymlink } from 'lucide-react'
+import { ArrowUpRight, BellOff, FileSymlink } from 'lucide-react'
 import { Fragment, memo, type Ref, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -60,6 +60,46 @@ type MessageScope = {
 function formatEntryTimestamp(createdAt: number): string {
   const time = dayjs(createdAt)
   return time.isSame(dayjs(), 'day') ? time.format('HH:mm') : time.format('MM/DD HH:mm')
+}
+
+function QuietHoursOverrideAction({ subscriptionId }: { subscriptionId: string }) {
+  const { t } = useTranslation()
+  const [muting, setMuting] = useState(false)
+  const [muted, setMuted] = useState(false)
+
+  const handleMute = async () => {
+    if (muting || muted) return
+    setMuting(true)
+    try {
+      await dataApiService.patch(`/pa/event-subscriptions/${encodeURIComponent(subscriptionId)}`, {
+        body: { notifyDuringQuietHours: false }
+      })
+      setMuted(true)
+    } catch {
+      toast.error(t('personal_assistant.shared_settings.save_error'))
+    } finally {
+      setMuting(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 flex items-center">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={muting || muted}
+        onClick={() => void handleMute()}
+        className="h-6 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground">
+        <BellOff aria-hidden className="size-3 shrink-0" />
+        <span>
+          {t(
+            muted ? 'personal_assistant.events.muted_in_quiet_hours' : 'personal_assistant.events.mute_in_quiet_hours'
+          )}
+        </span>
+      </Button>
+    </div>
+  )
 }
 
 function PublicGenUi({
@@ -134,14 +174,51 @@ const PublicMessage = memo(function PublicMessage({
   latest,
   aiDisclaimer,
   workspaceLabel,
+  onPreviewBrief,
   ...scope
-}: PublicRow & MessageScope & { latest: boolean; aiDisclaimer?: string; workspaceLabel?: string }) {
+}: PublicRow &
+  MessageScope & {
+    latest: boolean
+    aiDisclaimer?: string
+    workspaceLabel?: string
+    onPreviewBrief?: (entry: AssistantEntry) => void
+  }) {
   const { t } = useTranslation()
   const rowRef = useRef<HTMLDivElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const first = entries[0]
+  if (first.briefItems && first.briefItems.length > 0) {
+    return (
+      <div ref={rowRef} data-ui="chat.message" data-message-id={first.id} className="py-1.5">
+        <article
+          data-ui="personal-assistant.brief-row"
+          className="flex w-full min-w-0 items-center rounded-xl border border-border-subtle bg-card px-3.5 py-2 text-card-foreground transition-colors hover:border-border">
+          <button
+            type="button"
+            onClick={() => onPreviewBrief?.(first)}
+            className="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-md text-left transition-colors">
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <span aria-hidden className="shrink-0 text-sm leading-none">
+                🌙
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">
+                {t('personal_assistant.brief.row_title', { count: first.briefItems.length })}
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground">
+              <span>{t('personal_assistant.brief.view_details')}</span>
+              <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />
+            </span>
+          </button>
+        </article>
+      </div>
+    )
+  }
   const isNotice = first.kind === 'notice'
   const isUser = first.kind === 'input'
+  const quietHoursOverrideSubscriptionId = entries.find(
+    (entry) => entry.quietHoursOverrideSubscriptionId
+  )?.quietHoursOverrideSubscriptionId
   const hasText = entries.some((entry) => Boolean(entry.text.trim()))
   const custom =
     entries.length > 1 || first.attachments.length || first.workspaceFiles?.length || first.genUi || first.navigation
@@ -253,6 +330,12 @@ const PublicMessage = memo(function PublicMessage({
                   {assistantCustomContent ?? <MessageContent message={message} />}
                 </MessageErrorBoundary>
               </MessageBody>
+              {quietHoursOverrideSubscriptionId ? (
+                <QuietHoursOverrideAction
+                  key={quietHoursOverrideSubscriptionId}
+                  subscriptionId={quietHoursOverrideSubscriptionId}
+                />
+              ) : null}
             </div>
             {menuBar ? (
               <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -266,6 +349,12 @@ const PublicMessage = memo(function PublicMessage({
               <MessageErrorBoundary>
                 {assistantCustomContent ?? <MessageContent message={message} />}
               </MessageErrorBoundary>
+              {quietHoursOverrideSubscriptionId ? (
+                <QuietHoursOverrideAction
+                  key={quietHoursOverrideSubscriptionId}
+                  subscriptionId={quietHoursOverrideSubscriptionId}
+                />
+              ) : null}
             </MessageBody>
             {menuBar || aiDisclaimer ? (
               <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -304,6 +393,7 @@ export default function CoordinatorTimeline({
   onRefresh,
   onContinue,
   onPreview,
+  onPreviewBrief,
   onLoadEarlier
 }: {
   listRef: Ref<MessageVirtualListHandle>
@@ -315,6 +405,7 @@ export default function CoordinatorTimeline({
   previewRef?: string
   onContinue: (work: WorkCardData) => void
   onPreview: (workRef: string) => void
+  onPreviewBrief?: (entry: AssistantEntry) => void
   onLoadEarlier?: () => void
 } & Omit<MessageScope, 'acquireLease'>) {
   const { t } = useTranslation()
@@ -426,6 +517,7 @@ export default function CoordinatorTimeline({
           latest={item === latest}
           aiDisclaimer={item === latest && edition === 'cn' ? t('chat.input.ai_disclaimer') : undefined}
           workspaceLabel={workspaceId ? workspaceLabels.get(workspaceId) : undefined}
+          onPreviewBrief={onPreviewBrief}
           sessionId={sessionId}
           acquireLease={acquireMessageMountLease}
           artifactScope={artifactScope}
@@ -449,7 +541,9 @@ export default function CoordinatorTimeline({
         selected={item.workRef === previewRef}
         hasPendingApproval={Boolean(pendingApprovalWorkRefs?.has(item.workRef))}
         artifactScope={artifactScope}
-        workspaceLabel={item.workspaceId ? workspaceLabels.get(item.workspaceId) : undefined}
+        workspaceLabel={
+          item.workspaceId && workspaceLabels.size > 1 ? workspaceLabels.get(item.workspaceId) : undefined
+        }
         onContinue={
           artifactScope === undefined || item.continuation?.coordinatorWorkspaceId === artifactScope
             ? onContinue

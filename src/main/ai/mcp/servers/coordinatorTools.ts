@@ -1,10 +1,24 @@
 import type { Schema } from '@earendil-works/pi-schema'
 import { omit } from 'es-toolkit'
+import { v7 as uuidv7 } from 'uuid'
 import * as z from 'zod'
 
 import { application } from '@application'
 import { agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
+import {
+  allowQuietHoursOverride,
+  bufferQuietHoursItemTx,
+  getPaEventSubscriptionState,
+  isWithinQuietHours,
+  markEventWakeDeliveryHandled,
+  notifyPaEventSubscriptionsChanged,
+  recordPaEventSubscriptionReceipt,
+  recordPaEventSubscriptionReceiptTx
+} from '@data/services/paQuietHours'
+import { readPaQuietHoursTx } from '@data/services/paSettings'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import {
   listCoordinatorEventCatalog,
   listCoordinatorEventSubscriptions,
@@ -37,10 +51,10 @@ import {
   InvalidReplyError,
   replyToParent
 } from '@main/ai/agentSession/coordinatorReply'
-import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
-import { isDataApiNotFoundError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiNotFoundError } from '@shared/data/api/errors'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
 
 import { createCoordinatorHistoryTools, HistoryInputCorrection } from './coordinatorHistoryTools'
@@ -431,7 +445,8 @@ const createSchedule = z.strictObject({
     'Optionally inspect selected attachments in a private read-only turn at creation. This does not change the schedule or notify the user.'
   ),
   hasDependencies: scheduleFields.hasDependencies,
-  deadline: scheduleFields.deadline
+  deadline: scheduleFields.deadline,
+  notifyDuringQuietHours: scheduleFields.notifyDuringQuietHours
 })
 const scheduleIdentity = z.strictObject({ input_id, plan_id: id, expected_revision: z.int().positive() })
 const scheduleRuns = z.strictObject({
@@ -656,6 +671,58 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
             throw new DispatchInputCorrection(
               'Event wakeups cannot attach work_id, expected_revision, or covered_delivery_ids.'
             )
+          const dbService = application.get('DbService')
+          const now = Date.now()
+          const quietHours = readPaQuietHoursTx(dbService.getDb())
+          const eventSubscriptionId = origin.eventSubscriptionId
+          if (quietHours.enabled && isWithinQuietHours(quietHours, now)) {
+            assertCoordinatorTurn(origin)
+            if (application.getExisting('AiStreamManager')?.isWriteQuiesced)
+              throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
+            const subscriptionState = eventSubscriptionId
+              ? getPaEventSubscriptionState(dbService, eventSubscriptionId)
+              : undefined
+            const allowOverride =
+              Boolean(eventSubscriptionId) &&
+              subscriptionState?.notifyDuringQuietHours === true &&
+              allowQuietHoursOverride(`event-sub:${eventSubscriptionId}`, now)
+            if (allowOverride && eventSubscriptionId) {
+              const declared = declareUserText(origin, args, {
+                quietHoursOverrideSubscriptionId: eventSubscriptionId
+              })
+              recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now)
+              markEventWakeDeliveryHandled(origin.sourceRef)
+              publishPaOutput(origin.sessionId)
+              return declared
+            }
+            dbService.withWriteTx((tx) => {
+              assistantPublicationService.authorizeDeclarationTx(tx, origin.sessionId, origin.sourceRef, {
+                kind: 'notice'
+              })
+              const binding = personalAssistantService.getCoordinatorBindingTx(tx, origin.sessionId)
+              bufferQuietHoursItemTx(tx, origin.sessionId, {
+                id: uuidv7(),
+                text: args.message,
+                ...(binding?.workspaceId && { workspaceId: binding.workspaceId }),
+                createdAt: now
+              })
+              if (eventSubscriptionId) {
+                recordPaEventSubscriptionReceiptTx(tx, eventSubscriptionId, 'quiet_hours', now)
+              }
+            })
+            if (eventSubscriptionId) {
+              notifyPaEventSubscriptionsChanged(eventSubscriptionId)
+            }
+            markEventWakeDeliveryHandled(origin.sourceRef)
+            return { bufferedForMorningBrief: true }
+          }
+          const declared = declareUserText(origin, args)
+          if (eventSubscriptionId) {
+            recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now)
+          }
+          markEventWakeDeliveryHandled(origin.sourceRef)
+          publishPaOutput(origin.sessionId)
+          return declared
         }
         if (!origin.scheduledRun) {
           try {

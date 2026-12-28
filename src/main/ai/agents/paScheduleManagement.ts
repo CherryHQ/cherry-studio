@@ -72,6 +72,7 @@ function editPlanTx(
   const instruction = patch.instruction ?? plan.instruction
   const delivery = patch.delivery ?? plan.delivery
   const condition = patch.condition ?? (delivery === 'conditional' ? plan.condition : undefined)
+  const notifyDuringQuietHours = patch.notifyDuringQuietHours ?? plan.notifyDuringQuietHours
   if (delivery === 'conditional' ? plan.execution === 'remind' || !condition?.trim() : condition !== undefined)
     throw DataApiErrorFactory.validation({
       condition: ['Only conditional work or coordinator plans take a condition.']
@@ -81,10 +82,19 @@ function editPlanTx(
     timezone === plan.timezone &&
     instruction === plan.instruction &&
     delivery === plan.delivery &&
-    condition === plan.condition
+    condition === plan.condition &&
+    Boolean(notifyDuringQuietHours) === Boolean(plan.notifyDuringQuietHours)
   )
     return { changed: false, rearm: false }
-  const current = { ...plan, timezone, instruction, delivery, condition, revision: plan.revision + 1 }
+  const current: PaPlan = {
+    ...plan,
+    timezone,
+    instruction,
+    delivery,
+    condition,
+    notifyDuringQuietHours: notifyDuringQuietHours ? true : undefined,
+    revision: plan.revision + 1
+  }
   const metadata = paPlanMetadata(schedule, current, trigger, rearm)
   delete metadata.paExecutionFailures
   const saved = application.get('JobManager').updateJobScheduleTx(tx, schedule.id, {

@@ -1,15 +1,17 @@
 import { getToolName, isToolUIPart } from 'ai'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
-import type { AgentTaskRunRow, ManagedPlanDelivery } from '@data/db/schemas/agentTaskRun'
+import { type AgentTaskRunRow, agentTaskRunTable, type ManagedPlanDelivery } from '@data/db/schemas/agentTaskRun'
 import type { DbOrTx } from '@data/db/types'
 import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { hasMaterialFileRefTx, readMaterialFileEntryTx, readMaterialPartsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
+import { allowQuietHoursOverride, bufferQuietHoursItemTx, isWithinQuietHours } from '@data/services/paQuietHours'
+import { readPaQuietHoursTx } from '@data/services/paSettings'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
@@ -264,9 +266,10 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
   let published = false
   for (const pending of runs.pendingManagedReportsTx(db.getDb(), reportSessionId)) {
     try {
-      const wrote = db.withWriteTx((tx) => {
+      const outcome = db.withWriteTx((tx) => {
         const run = runs.getManagedRunTx(tx, pending.id)
-        if (!run || run.status !== 'completed' || run.report !== 'pending' || run.localPublicationId) return false
+        if (!run || run.status !== 'completed' || run.report !== 'pending' || run.localPublicationId)
+          return { kind: 'noop' as const }
         const current = planForRunTx(tx, run)
         const decision = run.requestedDelivery
         if (
@@ -279,14 +282,47 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
           !verifyPaPlanTx(tx, current.schedule, current.plan) ||
           !validFilesTx(tx, run, decision.attachments)
         )
-          return false
-        if (decision.kind === 'requested' && !provenDecisionTx(tx, run, decision)) return false
-        if (decision.kind === 'automatic' && current.plan.delivery !== 'always') return false
+          return { kind: 'noop' as const }
+        if (decision.kind === 'requested' && !provenDecisionTx(tx, run, decision)) return { kind: 'noop' as const }
+        if (decision.kind === 'automatic' && current.plan.delivery !== 'always') return { kind: 'noop' as const }
         if (
           decision.kind === 'reminder' &&
           (current.plan.execution !== 'remind' || current.plan.delivery !== 'always' || run.assistantMessageId)
         )
-          return false
+          return { kind: 'noop' as const }
+
+        if (run.operationKind !== 'manual') {
+          const now = Date.now()
+          const quietHours = readPaQuietHoursTx(tx)
+          if (quietHours.enabled && isWithinQuietHours(quietHours, now, current.plan.timezone)) {
+            const allowImmediate =
+              Boolean(current.plan.notifyDuringQuietHours) &&
+              allowQuietHoursOverride('schedule:' + current.schedule.id, now)
+            if (!allowImmediate) {
+              bufferQuietHoursItemTx(tx, reportSessionId, {
+                id: run.id,
+                title: current.plan.instruction.slice(0, 80),
+                text: decision.text,
+                ...(current.plan.workspaceId && { workspaceId: current.plan.workspaceId }),
+                createdAt: now
+              })
+              const updated = tx
+                .update(agentTaskRunTable)
+                .set({ report: 'none', reasonCode: 'quiet-hours-buffered' })
+                .where(
+                  and(
+                    eq(agentTaskRunTable.id, run.id),
+                    eq(agentTaskRunTable.report, 'pending'),
+                    isNotNull(agentTaskRunTable.planRevision),
+                    isNull(agentTaskRunTable.localPublicationId)
+                  )
+                )
+                .run().changes
+              if (updated !== 1) throw new Error('Schedule publication lost its pending claim')
+              return { kind: 'buffered' as const, taskId: run.taskId }
+            }
+          }
+        }
 
         const publicationId = publications.scheduleDestinationTx(tx, {
           sessionId: reportSessionId,
@@ -300,9 +336,13 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
           })
         )
           throw new Error('Schedule publication lost its pending claim')
-        return true
+        return { kind: 'published' as const }
       })
-      published = wrote || published
+      if (outcome.kind === 'buffered') {
+        notifyPaPlanCards(outcome.taskId)
+      } else if (outcome.kind === 'published') {
+        published = true
+      }
     } catch (error) {
       logger.warn('Managed schedule publication remains pending', { runId: pending.id, error })
     }

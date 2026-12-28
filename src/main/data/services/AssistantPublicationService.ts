@@ -8,6 +8,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import {
   type AssistantWorkspaceFile,
   assistantWorkTable as assignments,
@@ -23,7 +24,8 @@ import type {
   ConversationQuery,
   WorkArtifact,
   WorkCardData,
-  WorkSelection
+  WorkSelection,
+  WorkWorktreeData
 } from '@shared/data/api/schemas/personalAssistant'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -46,6 +48,13 @@ import {
 import { readProjectTx, findProjectTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { getDataService } from './dataServiceRegistry'
+import {
+  flushQuietHoursBriefsTx,
+  hasBufferedQuietHoursItemsTx,
+  isWithinQuietHours,
+  listQuietHoursBriefEntriesTx
+} from './paQuietHours'
+import { readPaQuietHoursTx } from './paSettings'
 import { type CoordinatorBinding, personalAssistantService as pa } from './PersonalAssistantService'
 
 const replies = alias(messages, 'pa_reply')
@@ -254,10 +263,53 @@ function workCard(tx: DbOrTx, facts: WorkFacts, projectId?: string | null): Work
   return card
 }
 
+function worktreeDataTx(tx: DbOrTx, work: AssistantWorkRow): WorkWorktreeData | undefined {
+  if (!work.environmentId) return undefined
+  const env = tx
+    .select({
+      id: agentWorkspaceEnvironmentTable.id,
+      path: agentWorkspaceEnvironmentTable.path,
+      provisionerStateJson: agentWorkspaceEnvironmentTable.provisionerStateJson,
+      releasedAt: agentWorkspaceEnvironmentTable.releasedAt
+    })
+    .from(agentWorkspaceEnvironmentTable)
+    .where(eq(agentWorkspaceEnvironmentTable.id, work.environmentId))
+    .get()
+  if (!env) return undefined
+  let state: Record<string, unknown> | undefined
+  if (env.provisionerStateJson) {
+    try {
+      const parsed = JSON.parse(env.provisionerStateJson)
+      if (parsed && typeof parsed === 'object') state = parsed as Record<string, unknown>
+    } catch {
+      // Ignore malformed provisioner state JSON.
+    }
+  }
+  return {
+    environmentId: env.id,
+    sessionId: work.sessionId,
+    path: env.path,
+    ...(typeof state?.repoRoot === 'string' && { repoRoot: state.repoRoot }),
+    ...(typeof state?.branch === 'string' && { branch: state.branch }),
+    ...(typeof state?.baseRef === 'string' && { baseRef: state.baseRef }),
+    releasedAt: env.releasedAt
+  }
+}
+
 function currentCardTx(tx: DbOrTx, facts: WorkFacts, projectId?: string | null): WorkCardData {
   const { work } = facts
   const { workRef, revision, title, createdAt } = work
-  const card: WorkCardData = { workRef, revision, title, owner: '', createdAt, status: 'blocked', artifacts: [] }
+  const worktree = worktreeDataTx(tx, work)
+  const card: WorkCardData = {
+    workRef,
+    revision,
+    title,
+    owner: '',
+    createdAt,
+    status: 'blocked',
+    artifacts: [],
+    ...(worktree && { worktree })
+  }
   try {
     const request = works.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
     if (projectId) card.workspaceId = projectId
@@ -618,6 +670,18 @@ class AssistantPublicationService {
     return uuidv7()
   }
 
+  private flushQuietHoursBriefsIfReady(sessionId: string): void {
+    const db = application.get('DbService')
+    const tx = db.getDb()
+    const now = Date.now()
+    const quietHours = readPaQuietHoursTx(tx)
+    if (quietHours.enabled && isWithinQuietHours(quietHours, now)) return
+    if (!hasBufferedQuietHoursItemsTx(tx, sessionId)) return
+    db.withWriteTx((writeTx) => {
+      flushQuietHoursBriefsTx(writeTx, sessionId, readPaQuietHoursTx(writeTx), now)
+    })
+  }
+
   conversation(query?: string | ConversationQuery): AssistantConversation {
     const { coordinatorWorkspaceId, limit, before } =
       typeof query === 'string' ? { coordinatorWorkspaceId: query } : (query ?? {})
@@ -625,6 +689,7 @@ class AssistantPublicationService {
     const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
     if (!binding) unavailable()
     const sessionId = binding.mainSessionId
+    this.flushQuietHoursBriefsIfReady(sessionId)
     const reader = this.workReaderTx(tx)
     const work =
       coordinatorWorkspaceId === undefined
@@ -722,7 +787,7 @@ class AssistantPublicationService {
     })
     let group: { sourceId: string; first: AssistantEntry } | undefined
     for (const row of declared) {
-      const { id, kind, text, workRef, revision, sourceId, genUi, navigation } = row
+      const { id, kind, text, workRef, revision, sourceId, genUi, navigation, quietHoursOverrideSubscriptionId } = row
       const own = bySource.get(sourceId)
       const attached = row.members?.flatMap((id) => {
         const member = works.byDeliveryTx(tx, id)
@@ -765,7 +830,8 @@ class AssistantPublicationService {
         ...(workspaceId && { workspaceId }),
         ...(workRef && revision && { workRef, revision }),
         ...(genUi && { genUi }),
-        ...(navigation && { navigation })
+        ...(navigation && { navigation }),
+        ...(quietHoursOverrideSubscriptionId && { quietHoursOverrideSubscriptionId })
       }
       // Each validated input owns one reply. A single reply can answer several steered inputs.
       if (kind === 'answer' && row.reply) {
@@ -815,6 +881,7 @@ class AssistantPublicationService {
         ...(workspaceId && { workspaceId })
       })
     }
+    entries.push(...listQuietHoursBriefEntriesTx(tx, sessionId, coordinatorWorkspaceId))
     entries.sort((a, b) => a.createdAt - b.createdAt)
     if (limit === undefined && before === undefined) {
       return { entries, work }

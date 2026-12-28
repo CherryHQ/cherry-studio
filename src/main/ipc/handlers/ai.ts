@@ -24,6 +24,13 @@ import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { createManagedProject } from '@main/ai/agentSession/coordinatorProjects'
 import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { assertOrdinarySessionTopic, assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
+import {
+  createPaWorktreePr,
+  inspectPaWorktreeRelease,
+  mergePaWorktree,
+  releasePaWorktree,
+  summarizePaWorktree
+} from '@main/ai/agentSession/paWorktreeLifecycle'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { extractAgentMessageText } from '@main/ai/runtime/agentUserContent'
@@ -550,6 +557,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       }
     }
     return result
+  },
+  'ai.personal_assistant.worktree.summary': async (input, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return summarizePaWorktree(input)
+  },
+  'ai.personal_assistant.worktree.merge': async (input, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return mergePaWorktree(input)
+  },
+  'ai.personal_assistant.worktree.create_pr': async (input, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return createPaWorktreePr(input)
+  },
+  'ai.personal_assistant.worktree.inspect_release': async (input, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return inspectPaWorktreeRelease(input)
+  },
+  'ai.personal_assistant.worktree.release': async (input, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return releasePaWorktree(input)
   },
   'ai.stream.open': async (request, { senderId }) => {
     if (!senderId) throw new Error('ai.stream.open requires a managed window')

@@ -87,6 +87,15 @@ export type CoordinatorBindingStatus =
 
 export type WorkSelection = { workRef: string; expectedRevision: number }
 export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string; position?: number }
+export type WorkWorktreeData = {
+  environmentId: string
+  sessionId: string
+  path: string
+  repoRoot?: string
+  branch?: string
+  baseRef?: string
+  releasedAt: number | null
+}
 export type WorkCardData = {
   workRef: string
   workspaceId?: string
@@ -97,9 +106,42 @@ export type WorkCardData = {
   blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval' | 'awaiting_approval' | 'awaiting_answer'
   stalled?: true
   artifacts: WorkArtifact[]
+  worktree?: WorkWorktreeData
   continuation?: CoordinatorQuery
   createdAt: number
 }
+
+export type QuietHoursBriefItem = {
+  id: string
+  title?: string
+  text: string
+  workspaceId?: string
+  createdAt: number
+}
+
+export type PaEventSubscriptionReceipt = {
+  lastTriggeredAt?: number
+  lastOutcome?: 'notified' | 'quiet_hours' | 'no_change' | 'failed'
+  notifiedCount: number
+  quietHoursCount: number
+  suppressedCount: number
+}
+
+export type PaEventSubscriptionItem = {
+  id: string
+  serverId: string
+  serverName?: string
+  eventType: string
+  enabled: boolean
+  notifyDuringQuietHours: boolean
+  receipt: PaEventSubscriptionReceipt
+  createdAt: number
+}
+
+export const UpdatePaEventSubscriptionSchema = z.strictObject({
+  notifyDuringQuietHours: z.boolean()
+})
+export type UpdatePaEventSubscription = z.infer<typeof UpdatePaEventSubscriptionSchema>
 
 export interface AssistantEntry {
   id: string
@@ -119,6 +161,8 @@ export interface AssistantEntry {
   navigation?: { path: string; query?: Record<string, string> }
   state?: 'processing' | 'retry'
   activity?: string
+  briefItems?: QuietHoursBriefItem[]
+  quietHoursOverrideSubscriptionId?: string
 }
 
 export const MAX_COORDINATOR_ACTIVITY_LENGTH = 80
@@ -211,5 +255,12 @@ export type PersonalAssistantSchemas = PaSettingsSchemas & {
   }
   '/pa/entry/:sessionId': {
     GET: { params: { sessionId: string }; response: AssistantDestination }
+  }
+  '/pa/event-subscriptions': {
+    GET: { response: PaEventSubscriptionItem[] }
+  }
+  '/pa/event-subscriptions/:id': {
+    PATCH: { params: { id: string }; body: UpdatePaEventSubscription; response: PaEventSubscriptionItem }
+    DELETE: { params: { id: string }; response: void }
   }
 }

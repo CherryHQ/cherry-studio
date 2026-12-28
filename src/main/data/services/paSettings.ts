@@ -9,7 +9,14 @@ import { t } from '@main/i18n'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import { PaPermissionModeSchema, type PaSettings, type UpdatePaSettings } from '@shared/data/api/schemas/paSettings'
+import {
+  DEFAULT_PA_QUIET_HOURS,
+  PaPermissionModeSchema,
+  type PaQuietHours,
+  PaQuietHoursSchema,
+  type PaSettings,
+  type UpdatePaSettings
+} from '@shared/data/api/schemas/paSettings'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 
 import definition from '../../../../resources/builtin-agents/personal-assistant/agent.json'
@@ -18,10 +25,11 @@ import { agentService } from './AgentService'
 import { assertProjectWorkAllowedTx, findProjectTx } from './assistantProjects'
 import { parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 import { mcpServerService } from './McpServerService'
+import { flushQuietHoursBriefsTx, isWithinQuietHours } from './paQuietHours'
 import { personalAssistantService as pa } from './PersonalAssistantService'
 import { isCoordinatorAgentTx } from './utils/coordinatorAgent'
 
-type PaSettingsSource = Omit<PaSettings, 'skills'> & { agentId?: string }
+type PaSettingsSource = Omit<PaSettings, 'skills' | 'quietHours'> & { agentId?: string }
 
 function invalidBinding(): never {
   throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Personal Assistant')
@@ -97,14 +105,36 @@ export function listPaSkills(agentId?: string) {
     .map((skill) => ({ ...skill, isEnabled: skill.source === 'builtin' }))
 }
 
-export function readPaSettings(): PaSettings {
-  const { agentId, ...settings } = readSourceTx(application.get('DbService').getDb())
-  return { ...settings, skills: listPaSkills(agentId) }
+export function readPaQuietHoursTx(tx: DbOrTx): PaQuietHours {
+  const binding = pa.getGlobalBindingTx(tx, 'empty')
+  if (!binding) return { ...DEFAULT_PA_QUIET_HOURS }
+  const row = tx
+    .select({ configuration: agentTable.configuration })
+    .from(agentTable)
+    .where(eq(agentTable.id, binding.agentId))
+    .get()
+  const parsed = PaQuietHoursSchema.safeParse(row?.configuration?.quiet_hours)
+  return parsed.success ? parsed.data : { ...DEFAULT_PA_QUIET_HOURS }
 }
 
-export function updatePaSettings({ mcps, skillUpdates, disabledTools, permissionMode }: UpdatePaSettings): PaSettings {
-  const configuration = permissionMode === undefined ? undefined : { permission_mode: permissionMode }
-  const { binding, notifyCreated } = application.get('DbService').withWriteTx((tx) => {
+export function readPaSettings(): PaSettings {
+  const db = application.get('DbService').getDb()
+  const { agentId, ...settings } = readSourceTx(db)
+  return { ...settings, skills: listPaSkills(agentId), quietHours: readPaQuietHoursTx(db) }
+}
+
+export function updatePaSettings({
+  mcps,
+  skillUpdates,
+  disabledTools,
+  permissionMode,
+  quietHours
+}: UpdatePaSettings): PaSettings {
+  const configurationPatch: Record<string, unknown> = {}
+  if (permissionMode !== undefined) configurationPatch.permission_mode = permissionMode
+  if (quietHours !== undefined) configurationPatch.quiet_hours = quietHours
+  const configuration = Object.keys(configurationPatch).length > 0 ? configurationPatch : undefined
+  const { binding, notifyCreated, flushedBrief } = application.get('DbService').withWriteTx((tx) => {
     const result = pa.ensureGlobalTx(tx)
     const id = result.binding.agentId
     const current = tx
@@ -134,11 +164,19 @@ export function updatePaSettings({ mcps, skillUpdates, disabledTools, permission
       ...(disabledTools && { disabledTools }),
       ...(configuration && { configuration: { ...current.configuration, ...configuration } })
     })
-    return result
+    const now = Date.now()
+    const flushedBrief =
+      quietHours !== undefined && (!quietHours.enabled || !isWithinQuietHours(quietHours, now))
+        ? flushQuietHoursBriefsTx(tx, result.binding.mainSessionId, quietHours, now)
+        : false
+    return { ...result, flushedBrief }
   })
   notifyCreated()
   agentService.notifyAgentUpdated(binding.agentId, { mcps, skillUpdates, disabledTools, configuration })
   for (const { skillId } of skillUpdates ?? []) agentGlobalSkillService.notifyAgentSkillChange(skillId)
-  notifyDataApiDataChange([{ endpoint: '/pa/settings' }])
+  notifyDataApiDataChange([
+    { endpoint: '/pa/settings' },
+    ...(flushedBrief ? [{ endpoint: '/pa/conversation' as const }] : [])
+  ])
   return readPaSettings()
 }
