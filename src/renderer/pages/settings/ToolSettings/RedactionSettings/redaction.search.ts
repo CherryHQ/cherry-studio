@@ -3,9 +3,9 @@ import type { SettingsSearchSectionModule } from '@renderer/pages/settings/setti
 export const route = '/settings/redaction'
 
 export const entries: SettingsSearchSectionModule['entries'] = [
-  { anchorId: 'redaction-layers', titleKey: 'settings.redaction.layers.title' },
-  { anchorId: 'redaction-custom-rules', titleKey: 'settings.redaction.custom_rules.title' },
-  { anchorId: 'redaction-whitelist', titleKey: 'settings.redaction.whitelist.title' },
-  { anchorId: 'redaction-exemptions', titleKey: 'settings.redaction.exemptions.title' },
-  { anchorId: 'redaction-reliability', titleKey: 'settings.redaction.reliability.title' }
+  { anchorId: 'layers', titleKey: 'settings.redaction.layers.title' },
+  { anchorId: 'custom-rules', titleKey: 'settings.redaction.custom_rules.title' },
+  { anchorId: 'whitelist', titleKey: 'settings.redaction.whitelist.title' },
+  { anchorId: 'exemptions', titleKey: 'settings.redaction.exemptions.title' },
+  { anchorId: 'reliability', titleKey: 'settings.redaction.reliability.title' }
 ]

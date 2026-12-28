@@ -112,6 +112,7 @@
       "/settings/prompts",
       "/settings/provider",
       "/settings/quick-assistant",
+      "/settings/redaction",
       "/settings/scheduled-tasks",
       "/settings/screenshot",
       "/settings/search",
