@@ -431,12 +431,15 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       if (isEmpty(requestText)) return
       if (!isTopicReady || !temporaryTopicId) return
 
-      // A pasted copy of the question belongs to the editable input.
+      // A clipboard-only question is an editable draft, not independent context.
+      const clipboardOnlyQuestion = !prompt && !userInputText.trim()
+      const draft = clipboardOnlyQuestion ? requestText : userInputText
+      if (clipboardOnlyQuestion) setUserInputText(draft)
       const context = clipboardText === userInputText.trim() ? '' : clipboardText
-      setRequestClipboard((current) => current ?? context)
+      setRequestClipboard((current) => (clipboardOnlyQuestion ? '' : (current ?? context)))
       try {
         if (await submitText([prompt, requestText].filter(Boolean).join('\n\n'))) {
-          setUserInputText((current) => (current === userInputText ? '' : current))
+          setUserInputText((current) => (current === draft ? '' : current))
         }
       } catch (streamError) {
         const resolvedError = streamError instanceof Error ? streamError : new Error('An error occurred')
