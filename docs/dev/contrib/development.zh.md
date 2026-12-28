@@ -86,8 +86,8 @@ CS_DEV_PROFILE_ROOT=/absolute/path/to/cherry-profile
 如需运行多个相互隔离的开发实例，请为每个实例指定不同的绝对根目录：
 
 ```bash
-CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-profile-quito" pnpm dev
-CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-profile-paris" pnpm dev
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-quito" pnpm dev
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-paris" pnpm dev
 ```
 
 ### 调试

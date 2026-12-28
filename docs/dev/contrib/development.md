@@ -92,8 +92,8 @@ To run multiple isolated development instances, pass a different absolute root
 for each one:
 
 ```bash
-CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-profile-quito" pnpm dev
-CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-profile-paris" pnpm dev
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-quito" pnpm dev
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-paris" pnpm dev
 ```
 
 ### Debug
