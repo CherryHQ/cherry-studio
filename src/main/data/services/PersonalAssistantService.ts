@@ -51,6 +51,7 @@ import {
   assertProjectClaimTx,
   confirmedStartFailureTx,
   currentChildWorkTx,
+  normalizePolicyOverride,
   readAssignmentTx
 } from './assistantAssignments'
 import {
@@ -75,13 +76,16 @@ function matchesIdentity(identity: AgentSessionDeliveryIdentity, sessionId: stri
   return identity.sessionId === sessionId && identity.agentId === agentId
 }
 
-function hasOtherDeliveryAuthority(envelope: AgentSessionDeliveryEnvelope): boolean {
+function hasOtherDeliveryAuthority(
+  envelope: AgentSessionDeliveryEnvelope,
+  options?: { allowPermissionModeOverride?: boolean }
+): boolean {
   return (
     envelope.wakeupKind !== undefined ||
     envelope.scheduledRun !== undefined ||
     envelope.autoApproveHeadlessTools !== undefined ||
     envelope.readonlyEventTurn !== undefined ||
-    envelope.permissionModeOverride !== undefined
+    (!options?.allowPermissionModeOverride && envelope.permissionModeOverride !== undefined)
   )
 }
 
@@ -139,13 +143,23 @@ class PersonalAssistantService {
     return readProjectTx(application.get('DbService').getDb(), workspaceId).scope
   }
 
-  private insertProjectTx(tx: DbOrTx, workspaceId: string, instructions?: string) {
+  private insertProjectTx(
+    tx: DbOrTx,
+    workspaceId: string,
+    instructions?: string,
+    policyOverride?: UpdateProject['policyOverride']
+  ) {
     workspaces.getRowByIdTx(tx, workspaceId)
     workspaces.assertNotDeleting(workspaceId)
+    const normalizedPolicyOverride = normalizePolicyOverride(policyOverride)
     return (
       tx
         .insert(projects)
-        .values({ workspaceId, instructions })
+        .values({
+          workspaceId,
+          instructions,
+          ...(normalizedPolicyOverride !== undefined ? { policyOverride: normalizedPolicyOverride } : {})
+        })
         .onConflictDoNothing({ target: projects.workspaceId })
         .run().changes > 0
     )
@@ -183,12 +197,16 @@ class PersonalAssistantService {
       const { scope, effects } = application.get('DbService').withWriteTx((tx) => {
         if (!input.instructions?.trim() || input.state !== undefined)
           throw DataApiErrorFactory.validation({ instructions: ['Provide instructions to create a project.'] })
-        if (!this.insertProjectTx(tx, workspaceId, input.instructions))
+        if (!this.insertProjectTx(tx, workspaceId, input.instructions, input.policyOverride ?? null))
           throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
         const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
         return { scope: readProjectTx(tx, workspaceId).scope, effects: update?.effects }
       })
-      this.notifyProjectCreated(effects)
+      const createEffects: DataApiDataChangeEffect[] = [
+        ...(effects ?? []),
+        ...(input.policyOverride !== undefined ? [{ endpoint: '/pa/settings' as const }] : [])
+      ]
+      this.notifyProjectCreated(createEffects)
       return scope
     }
     const jobs = application.getExisting('AgentJobsService')
@@ -222,6 +240,7 @@ class PersonalAssistantService {
         ...(!update?.renamed && { entityIds: scheduleIds })
       })
     effects.push(
+      ...(input.policyOverride !== undefined ? [{ endpoint: '/pa/settings' as const }] : []),
       { endpoint: '/pa/conversation' },
       { endpoint: '/pa/works', kind: 'projection' },
       { endpoint: '/pa/works/:id' }
@@ -659,7 +678,7 @@ class PersonalAssistantService {
       request.status !== phase ||
       request.envelope.sender.agentId !== binding.agentId ||
       request.envelope.delegation ||
-      hasOtherDeliveryAuthority(request.envelope)
+      hasOtherDeliveryAuthority(request.envelope, { allowPermissionModeOverride: true })
     )
       throw DataApiErrorFactory.notFound('Delivery')
   }
@@ -841,7 +860,9 @@ class PersonalAssistantService {
       request.envelope.replyPolicy !== 'completion' ||
       request.envelope.sourceMessageId !== null ||
       !request.envelope.outcome ||
-      hasOtherDeliveryAuthority(request.envelope) ||
+      hasOtherDeliveryAuthority(request.envelope, {
+        allowPermissionModeOverride: request.envelope.coordinated === true
+      }) ||
       !matchesIdentity(request.envelope.sender, sessionId, binding.agentId) ||
       !matchesIdentity(request.envelope.receiver, sender.sessionId, sender.agentId) ||
       !request.replyAnchor
@@ -975,7 +996,9 @@ class PersonalAssistantService {
     if (
       !envelope.success ||
       envelope.data.sender.sessionId !== source.senderSessionId ||
-      hasOtherDeliveryAuthority(envelope.data)
+      hasOtherDeliveryAuthority(envelope.data, {
+        allowPermissionModeOverride: source.purpose !== 'coordinator' && envelope.data.coordinated === true
+      })
     )
       return undefined
     return source

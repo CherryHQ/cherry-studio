@@ -476,6 +476,13 @@
       "when": 1798390003298,
       "tag": "0067_personal_assistant",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1798424161242,
+      "tag": "0068_pa_project_policy",
+      "breakpoints": true
     }
   ],
   "version": "7"

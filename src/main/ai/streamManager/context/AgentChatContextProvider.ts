@@ -241,12 +241,15 @@ export class AgentChatContextProvider implements ChatContextProvider {
       )
     }
     const deliveryModeOverride = deliveryMessage?.delivery?.permissionModeOverride
+    const supportedDeliveryMode =
+      deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
+        ? deliveryModeOverride
+        : undefined
     const permissionModeOverride =
-      isHeadless && !coordinatorReceipt && !coordinated
-        ? (authority.permissionModeOverride ??
-          (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
-            ? deliveryModeOverride
-            : undefined))
+      isHeadless && !coordinatorReceipt
+        ? coordinated
+          ? supportedDeliveryMode
+          : (authority.permissionModeOverride ?? supportedDeliveryMode)
         : undefined
 
     const autoApproveHeadlessTools =

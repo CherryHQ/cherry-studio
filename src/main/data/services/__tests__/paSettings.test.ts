@@ -171,4 +171,104 @@ describe('Personal Assistant shared settings', () => {
     expect(() => project.source()).toThrow()
     expect(pa.getCoordinatorBinding(project.mainSessionId)?.agentId).toBe(project.agentId)
   })
+
+  it('overlays per-project policyOverride over global PA settings without affecting global PA or other projects', async () => {
+    const globalMcp = servers.create({ name: 'GlobalMcp', command: 'fixture', isActive: true })
+    const projectMcp = servers.create({ name: 'ProjectMcp', command: 'fixture', isActive: true })
+    await settings.PATCH({
+      body: {
+        mcps: [globalMcp.id],
+        disabledTools: ['bash'],
+        permissionMode: 'acceptEdits'
+      }
+    })
+    const global = pa.getGlobalBinding()!
+    const workspaceA = agentWorkspaceService.findOrCreateByPath(resolve('test', 'override-a')).id
+    const workspaceB = agentWorkspaceService.findOrCreateByPath(resolve('test', 'override-b')).id
+    const createdA = pa.updateProject(workspaceA, {
+      expectedRevision: 0,
+      instructions: 'Project A instructions',
+      policyOverride: { permissionMode: 'default' }
+    })
+    expect(createdA.policyOverride).toEqual({ permissionMode: 'default' })
+    pa.enableProject({ workspaceId: workspaceB })
+    const projectA = pa.ensureProjectCoordinator(workspaceA)
+    const projectB = pa.ensureProjectCoordinator(workspaceB)
+
+    // Partial override overlays only permissionMode; mcps and disabledTools still inherit from global PA.
+    expect(getPaSettingsSource(projectA.mainSessionId, projectA.agentId)).toEqual({
+      agentId: global.agentId,
+      mcps: [globalMcp.id],
+      disabledTools: ['bash'],
+      permissionMode: 'default'
+    })
+    expect(resolveSessionAgentSettings(projectA.mainSessionId, agents.getAgent(projectA.agentId)!).agent).toMatchObject(
+      {
+        mcps: [globalMcp.id],
+        disabledTools: ['bash'],
+        configuration: { permission_mode: 'default' }
+      }
+    )
+
+    // Global PA and sibling project remain untouched.
+    expect(await read()).toMatchObject({
+      mcps: [globalMcp.id],
+      disabledTools: ['bash'],
+      permissionMode: 'acceptEdits'
+    })
+    expect(getPaSettingsSource(global.mainSessionId, global.agentId)).toEqual({
+      agentId: global.agentId,
+      mcps: [globalMcp.id],
+      disabledTools: ['bash'],
+      permissionMode: 'acceptEdits'
+    })
+    expect(getPaSettingsSource(projectB.mainSessionId, projectB.agentId)).toEqual({
+      agentId: global.agentId,
+      mcps: [globalMcp.id],
+      disabledTools: ['bash'],
+      permissionMode: 'acceptEdits'
+    })
+    expect(pa.resolveProject(workspaceB)).not.toHaveProperty('policyOverride')
+
+    // Full override replaces permissionMode, mcps, and disabledTools and advances revision.
+    const updatedA = pa.updateProject(workspaceA, {
+      expectedRevision: createdA.revision,
+      policyOverride: {
+        permissionMode: 'auto',
+        mcps: [projectMcp.id],
+        disabledTools: ['write']
+      }
+    })
+    expect(updatedA.revision).toBe(createdA.revision + 1)
+    expect(updatedA.policyOverride).toEqual({
+      permissionMode: 'auto',
+      mcps: [projectMcp.id],
+      disabledTools: ['write']
+    })
+    expect(getPaSettingsSource(projectA.mainSessionId, projectA.agentId)).toEqual({
+      agentId: global.agentId,
+      mcps: [projectMcp.id],
+      disabledTools: ['write'],
+      permissionMode: 'auto'
+    })
+
+    // Clearing policyOverride with null (or empty {}) restores inheritance from global PA.
+    const clearedA = pa.updateProject(workspaceA, {
+      expectedRevision: updatedA.revision,
+      policyOverride: null
+    })
+    expect(clearedA).not.toHaveProperty('policyOverride')
+    expect(getPaSettingsSource(projectA.mainSessionId, projectA.agentId)).toEqual({
+      agentId: global.agentId,
+      mcps: [globalMcp.id],
+      disabledTools: ['bash'],
+      permissionMode: 'acceptEdits'
+    })
+
+    const emptyClearedA = pa.updateProject(workspaceA, {
+      expectedRevision: clearedA.revision,
+      policyOverride: {}
+    })
+    expect(emptyClearedA).not.toHaveProperty('policyOverride')
+  })
 })

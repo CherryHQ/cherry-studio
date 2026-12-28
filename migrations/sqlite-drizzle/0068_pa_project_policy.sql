@@ -1,0 +1,1 @@
+ALTER TABLE `assistant_project` ADD `policy_override` text;

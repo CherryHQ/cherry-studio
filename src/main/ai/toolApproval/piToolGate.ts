@@ -53,7 +53,10 @@ import {
   watchWorkerApproval,
   invalidateCoordinatorApprovals,
   coordinatorBuiltin,
-  coordinatorAccess
+  coordinatorAccess,
+  isWorkerApprovalStormTripped,
+  recordWorkerApprovalFailure,
+  WORKER_APPROVAL_STORM_BLOCK_REASON
 } from './piCoordinatorApproval'
 import { toolApprovalRegistry, type DispatchDecision } from './ToolApprovalRegistry'
 import { authorizeTool, MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, type ApprovalDecision } from './toolDecision'
@@ -383,7 +386,9 @@ export function createPiInteractionPorts(
     const turn = workerApprovalTurn(options)
     const worker = turn && bindWorkerApproval(options, call.signal)
     const unavailable = () => {
-      if (turn && !call.signal.aborted) recordUnavailableWorkerApproval(turn)
+      if (!turn || call.signal.aborted) return
+      recordWorkerApprovalFailure(turn)
+      recordUnavailableWorkerApproval(turn)
     }
     const input = recordSchema.parse(call.args)
     const target = ctx.mcp?.get(call.tool)
@@ -471,8 +476,10 @@ export function createPiInteractionPorts(
         [NATIVE_UNATTENDED_BLOCK, NATIVE_EXPLICIT_ASK_UNATTENDED_BLOCK, MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL].includes(
           decision.reason
         )
-      )
+      ) {
+        if (isWorkerApprovalStormTripped(turn)) return { kind: 'block', reason: WORKER_APPROVAL_STORM_BLOCK_REASON }
         unavailable()
+      }
       return decision
     }
     let approved = initial
@@ -486,6 +493,8 @@ export function createPiInteractionPorts(
       getAgentConfigToolKind(target.serverId, target.name)
     if (reviewedConfig && Object.hasOwn(input, 'cherryApprovalExecution')) return changed()
     if (decision.kind === 'ask') {
+      if (turn && isWorkerApprovalStormTripped(turn))
+        return { kind: 'block', reason: WORKER_APPROVAL_STORM_BLOCK_REASON }
       let pendingMode = mode
       const reevaluate = async (): Promise<DispatchDecision | undefined> => {
         const review = await evaluate(input)
@@ -560,6 +569,7 @@ export function createPiInteractionPorts(
             : { kind: 'denied', feedback: response.reasonSource === 'user' ? response.reason : undefined }
         })
         if (answer.kind === 'unavailable') unavailable()
+        else if (answer.kind === 'denied' && turn && !call.signal.aborted) recordWorkerApprovalFailure(turn)
         if (answer.kind === 'denied' || answer.kind === 'unavailable') return answer
         if (answer.kind === 'granted' && (answer.binding !== binding || (reviewedConfig && !executionInput)))
           return changed()

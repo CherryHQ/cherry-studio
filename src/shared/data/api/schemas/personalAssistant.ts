@@ -5,13 +5,21 @@ import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/messag
 import { type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { AgentWorkspaceNameSchema } from './agentWorkspaces'
-import type { PaSettingsSchemas } from './paSettings'
+import { PaPermissionModeSchema, type PaSettingsSchemas } from './paSettings'
+
+export const ProjectPolicyOverrideSchema = z.strictObject({
+  permissionMode: PaPermissionModeSchema.optional(),
+  mcps: z.array(z.string().min(1)).optional(),
+  disabledTools: z.array(z.string().min(1)).optional()
+})
+export type ProjectPolicyOverride = z.infer<typeof ProjectPolicyOverrideSchema>
 
 export const ProjectStateSchema = z.enum(['active', 'paused', 'archived'])
 export type ProjectScope = {
   workspaceId: string
   name: string
   instructions: string
+  policyOverride?: ProjectPolicyOverride | null
   state: z.infer<typeof ProjectStateSchema>
   revision: number
   binding: 'unbound' | 'bound' | 'needs_repair'
@@ -28,12 +36,13 @@ export const UpdateProjectSchema = z
     expectedRevision: z.int().nonnegative(),
     name: AgentWorkspaceNameSchema.optional(),
     instructions: z.string().optional(),
+    policyOverride: ProjectPolicyOverrideSchema.nullable().optional(),
     state: ProjectStateSchema.optional()
   })
-  .refine(({ expectedRevision, name, instructions, state }) =>
+  .refine(({ expectedRevision, name, instructions, policyOverride, state }) =>
     expectedRevision === 0
       ? !!instructions?.trim() && state === undefined
-      : name !== undefined || instructions !== undefined || state !== undefined
+      : name !== undefined || instructions !== undefined || policyOverride !== undefined || state !== undefined
   )
 export type UpdateProject = z.infer<typeof UpdateProjectSchema>
 
@@ -42,6 +51,12 @@ export type ProjectQuery = z.infer<typeof ProjectQuerySchema>
 
 export const CoordinatorQuerySchema = z.strictObject({ coordinatorWorkspaceId: z.string().min(1).optional() })
 export type CoordinatorQuery = z.infer<typeof CoordinatorQuerySchema>
+
+export const ConversationQuerySchema = CoordinatorQuerySchema.extend({
+  limit: z.coerce.number().int().positive().max(500).optional(),
+  before: z.coerce.number().int().positive().optional()
+})
+export type ConversationQuery = z.infer<typeof ConversationQuerySchema>
 
 export type PersonalAssistantBinding = {
   agentId: string
@@ -63,6 +78,7 @@ export type WorkCardData = {
   owner: string
   status: 'accepted' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked'
   blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval' | 'awaiting_approval' | 'awaiting_answer'
+  stalled?: true
   artifacts: WorkArtifact[]
   continuation?: CoordinatorQuery
   createdAt: number
@@ -92,6 +108,8 @@ export type AssistantConversation = {
   schedulingEnabled?: true
   entries: AssistantEntry[]
   work: WorkCardData[]
+  hasMore?: boolean
+  nextBefore?: number
 }
 
 export type AssistantDestination =
@@ -151,7 +169,7 @@ export type PersonalAssistantSchemas = PaSettingsSchemas & {
     POST: { body: ProjectQuery | undefined; response: PersonalAssistantBinding }
   }
   '/pa/conversation': {
-    GET: { query?: CoordinatorQuery; response: AssistantConversation }
+    GET: { query?: ConversationQuery; response: AssistantConversation }
   }
   '/pa/works': {
     GET: { query?: ProjectQuery; response: WorkCardData[] }
