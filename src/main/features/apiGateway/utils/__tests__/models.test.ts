@@ -905,6 +905,83 @@ describe('api gateway model listing', () => {
       ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
     })
 
+    // The deletion guarantee is conditional on the segment staying
+    // unallocated: with the UUID owner itself named Work, its allocation
+    // skips both raw claimants (`work~<uuid>` and `work~<uuid>-2`) and
+    // advertises `work~<uuid>-3`. Deleting the `-2` claimant frees exactly
+    // the owner's next candidate, so the owner allocates `work~<uuid>-2`
+    // immediately: the deleted claimant's saved address then routes to the
+    // owner, and the owner's previously advertised `-3` variant (now
+    // unallocated) fails closed. This is the restored-pre-validation
+    // limitation the docs scope to "segment remains unallocated".
+    it('allocates a freed suffixed claimant segment to the surviving Work owner on deletion', async () => {
+      const baseClaimantId = 'work~fae1d7524c88412092424968c74847b2'
+      const suffixedClaimantId = `${baseClaimantId}-2`
+      const modelFor = (providerId: string) => ({
+        id: `${providerId}::Qwen3-32B`,
+        providerId,
+        apiModelId: 'Qwen3-32B',
+        name: 'Qwen3 32B',
+        ownedBy: providerId,
+        capabilities: []
+      })
+      const providers = [
+        { id: uuidProviderId, name: 'Work', isEnabled: true },
+        { id: baseClaimantId, name: 'Restored A', isEnabled: true },
+        { id: suffixedClaimantId, name: 'Restored B', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...providers]
+        return providers.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...providers])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        if (providerId === baseClaimantId || providerId === suffixedClaimantId) return [modelFor(providerId)]
+        return []
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const beforeCatalog = await getGatewayModelCatalog()
+      const savedSuffixedAddress = beforeCatalog.find(({ model }) => model.providerId === suffixedClaimantId)?.apiModel
+        .id
+      const savedOwnerAddress = beforeCatalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id
+      expect(savedSuffixedAddress).toBe(`${suffixedClaimantId}:Qwen3-32B`)
+      expect(savedOwnerAddress).toBe(`${baseClaimantId}-3:Qwen3-32B`)
+      await expect(resolveGatewayModelAddress(savedOwnerAddress as string)).resolves.toMatchObject({
+        providerId: uuidProviderId,
+        uniqueModelId: uuidModel.id
+      })
+
+      providers.splice(
+        providers.findIndex((provider) => provider.id === suffixedClaimantId),
+        1
+      )
+
+      // The freed `-2` segment is now allocated to the Work owner, which
+      // advertises it in the catalog; the deleted claimant's saved address
+      // therefore routes to the owner, and the owner's former `-3` variant
+      // is unallocated and fails closed.
+      const afterCatalog = await getGatewayModelCatalog()
+      expect(afterCatalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id).toBe(
+        savedSuffixedAddress
+      )
+      await expect(resolveGatewayModelAddress(savedSuffixedAddress as string)).resolves.toMatchObject({
+        providerId: uuidProviderId,
+        uniqueModelId: uuidModel.id
+      })
+      await expect(resolveGatewayModelAddress(savedOwnerAddress as string)).rejects.toMatchObject({ status: 400 })
+      // The surviving base claimant keeps its exact segment.
+      await expect(resolveGatewayModelAddress(`${baseClaimantId}:Qwen3-32B`)).resolves.toMatchObject({
+        providerId: baseClaimantId,
+        uniqueModelId: `${baseClaimantId}::Qwen3-32B`
+      })
+    })
+
     // Fault evidence: a restored raw id whose suffix matches a UUID owner
     // but whose prefix slug generation could never emit (`qa_team`, where
     // slugification yields `qa-team`) must keep resolving to itself exactly
