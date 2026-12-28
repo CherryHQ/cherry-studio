@@ -44,6 +44,8 @@ export interface LocalModelBatchResult {
   degradedReason: string | null
 }
 
+type DetectionSettings = RedactionSettings & { entriesUnavailable?: true }
+
 export class RedactionService {
   readonly sessions = new SessionMapperRegistry()
 
