@@ -17,7 +17,7 @@ import {
 
 const presets = bundledLocalModels.models.filter((entry) => entry.preset)
 
-export function currentSnapshot() {
+export function currentSnapshot(): LocalModelCatalog {
   return providerRegistryService.getLocalModels() ?? bundledLocalModels
 }
 
@@ -83,10 +83,13 @@ export function resolveRuntimeUpdate(installed?: ChatBundle, available?: ChatBun
   return runtimeUpgrade(installed, materializeChatModel(parsed.data).bundle)
 }
 
-export function summarizeChatVersions({ available, installed, pending }: ReturnType<typeof chatVersions>) {
-  const upgrade = resolveRuntimeUpdate(installed?.bundle, available?.bundle)
+export function summarizeChatVersions(
+  { available, installed, pending }: ReturnType<typeof chatVersions>,
+  upgrade: ChatBundle | undefined
+) {
   return {
-    ...(upgrade && { runtimeUpdate: true }),
+    ...(upgrade &&
+      'runtime' in upgrade.release && { runtimeUpdate: true, runtimeUpdateVersion: upgrade.release.runtime.version }),
     available: summarizeRelease(available ?? (upgrade && describeChatBundle(upgrade))),
     installed: summarizeRelease(installed),
     pending: summarizeRelease(pending)

@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,6 +18,7 @@ import { LocalModelListSchema, LocalModelReleaseSchema } from '@cherrystudio/pro
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
+import * as downloadEngine from '../../acquisition/downloadEngine'
 import * as runtimeArtifacts from '../../acquisition/runtimeArtifacts'
 import { materializeChatModel, runtimeUpgrade, type ModelBundle } from '../modelBundles'
 import { chatCandidates, chatVersions, resolveRuntimeUpdate } from '../modelResolution'
@@ -62,7 +72,9 @@ afterEach(() => {
 })
 
 describe('GGUF installation identity', () => {
-  const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const source = LocalModelReleaseSchema.parse({
+    ...bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  })
   const storage = localModelStorageService
   function release(contents: string) {
     return {
@@ -84,6 +96,67 @@ describe('GGUF installation identity', () => {
   }
 
   beforeEach(() => storage.restoreInstallations())
+
+  async function copiedInstallation(contents: string) {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const file = storage.bundleFilePath(bundle, bundle.files[0])
+    function replace(bytes: string) {
+      writeFileSync(file + '.copy', bytes)
+      renameSync(file + '.copy', file)
+    }
+    replace(contents)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBeNull()
+    return { bundle, replace }
+  }
+
+  it('revalidates copied weights against the committed release once and leaves a pending replacement alone', async () => {
+    const { bundle } = await copiedInstallation('one')
+    const next = await stage('two')
+    storage.restoreInstallations()
+    const hash = vi.spyOn(downloadEngine, 'hashFileSha256')
+    const signal = new AbortController().signal
+    await expect(storage.restoreVerifiedFiles(bundle.id, signal)).resolves.toBe(true)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBe(storage.bundleInstallDir(bundle))
+    expect(storage.getPendingInstallation(bundle.id)?.bundle.releaseId).toBe(next.releaseId)
+    await expect(storage.restoreVerifiedFiles(bundle.id, signal)).resolves.toBe(false)
+    expect(hash).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers single-file GGUF weights from the shared content directory', async () => {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const local = storage.bundleFilePath(bundle, bundle.files[0])
+    renameSync(local, local + '.original')
+    const shared = storage.bundleFilePath(bundle, bundle.files[0])
+    expect(shared).not.toBe(local)
+    mkdirSync(path.dirname(shared), { recursive: true })
+    writeFileSync(shared, 'one')
+    storage.restoreInstallations()
+    await expect(storage.restoreVerifiedFiles(bundle.id, new AbortController().signal)).resolves.toBe(true)
+    expect(storage.pendingBundleFiles(bundle)).toEqual([])
+  })
+
+  it.each(['corrupt', 'short', 'changed'])('keeps copied weights unavailable when %s', async (failure) => {
+    const { bundle, replace } = await copiedInstallation({ corrupt: 'bad', short: 'x', changed: 'one' }[failure]!)
+    const manifest = path.join(storage.bundleRootDir(bundle), 'manifest.json')
+    const originalManifest = readFileSync(manifest, 'utf8')
+    const original = downloadEngine.hashFileSha256
+    const hash = vi.spyOn(downloadEngine, 'hashFileSha256')
+    if (failure === 'changed')
+      hash.mockImplementationOnce(async (...args) => {
+        const digest = await original(...args)
+        replace('bad')
+        return digest
+      })
+    await expect(storage.restoreVerifiedFiles(bundle.id, new AbortController().signal)).resolves.toBe(false)
+    expect(hash).toHaveBeenCalledTimes(failure === 'short' ? 0 : 1)
+    expect(readFileSync(manifest, 'utf8')).toBe(originalManifest)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBeNull()
+  })
 
   it('ignores preparation without any reusable bytes after cancellation or restart', async () => {
     const { bundle } = materializeChatModel(release('one'))
@@ -121,21 +194,6 @@ describe('GGUF installation identity', () => {
     await storage.commitRelease(withdrawn.pending.bundle)
     storage.restoreInstallations()
     expect(chatVersions(old.id).installed?.bundle.installSubdir).toBe(next.installSubdir)
-  })
-
-  it('tracks both runtime references across restart and releases the old one after commit', async () => {
-    const old = await stage('one')
-    await storage.commitRelease(old)
-    const next = materializeChatModel(LocalModelReleaseSchema.parse({ ...old.release, engine: 'llama-server' })).bundle
-    await storage.beginRelease(next)
-    storage.restoreInstallations()
-    expect(storage.referencesRuntime('node-llama-cpp')).toBe(true)
-    expect(storage.referencesRuntime('llama-server')).toBe(true)
-    const pending = storage.getPendingInstallation(old.id)
-    assert(pending)
-    await storage.commitRelease(pending.bundle)
-    expect(storage.referencesRuntime('node-llama-cpp')).toBe(false)
-    expect(storage.referencesRuntime('llama-server')).toBe(true)
   })
 
   it('keeps verified weights usable offline during an interrupted replacement, then switches on commit', async () => {
@@ -178,11 +236,6 @@ describe('GGUF installation identity', () => {
     }).bundle
     expect(storage.isCommitted(updated)).toBe(true)
     expect(storage.isCommitted(materializeChatModel(release('two')).bundle)).toBe(false)
-    expect(
-      storage.isCommitted(
-        materializeChatModel(LocalModelReleaseSchema.parse({ ...updated.release, engine: 'llama-server' })).bundle
-      )
-    ).toBe(false)
   })
 
   it('reuses identical weights without activating changed sampling before commit', async () => {
@@ -436,6 +489,7 @@ describe('chatDownloadSize', () => {
 
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
+      downloadPlan: { weights: total, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -448,6 +502,7 @@ describe('chatDownloadSize', () => {
     )
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total - chunkBytes,
+      downloadPlan: { weights: total - chunkBytes, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -458,6 +513,7 @@ describe('chatDownloadSize', () => {
     )
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
+      downloadPlan: { weights: total, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -515,6 +571,13 @@ it.each(['linux-x64', 'win32-x64'] as const)(
     assert(record)
     const { bundle } = record
     const storage = localModelStorageService
+    expect(chatDownloadSize(bundle, [])?.downloadPlan).toEqual({
+      weights: 8,
+      runtime: 7,
+      projector: 0,
+      accelerator: 0,
+      decoder: 0
+    })
     await storage.beginRelease(bundle)
     const dir = storage.bundleInstallDir(bundle)
     mkdirSync(dir, { recursive: true })

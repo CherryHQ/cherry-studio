@@ -4,6 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import UPNG from '@pdf-lib/upng'
+import { makeRepeatedFrameApng } from '@test-helpers/file/animatedPng'
 import sharp from 'sharp'
 import type * as SharpModule from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -265,6 +266,17 @@ describe('attachment image padding', () => {
     expect(UPNG.toRGBA8(decoded)).toHaveLength(2)
   })
 
+  it('preserves the original delay fractions through both APNG resizing and padding', async () => {
+    const bytes = makeRepeatedFrameApng(await input(9000, 20), 2)
+    const result = await materializeNativeFilePart(partFor(bytes))
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    const first = output.indexOf('fcTL')
+    const second = output.indexOf('fcTL', first + 4)
+    expect(await sharp(output).metadata()).toMatchObject({ width: 2000, height: 15 })
+    expect([output.readUInt16BE(first + 24), output.readUInt16BE(first + 26)]).toEqual([66, 1])
+    expect([output.readUInt16BE(second + 24), output.readUInt16BE(second + 26)]).toEqual([1, 3])
+  })
+
   it('pads a percent-encoded image', async () => {
     const bytes = await input(4, 4)
     const part = partFor(bytes)
@@ -347,11 +359,11 @@ describe('attachment image padding', () => {
   })
 
   it('drops an APNG attachment whose frame expansion exceeds the decode budget', async () => {
-    // 3000×3000×8 frames would expand to ~288 MB of RGBA buffers in the main process.
-    const big = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#ff0000' } })
-      .png()
-      .toBuffer()
-    const part = partFor(injectActlChunk(big, 8))
+    // The same valid 9000 px strip fits at two frames but exceeds 64M decoded pixels at 72.
+    const strip = await input(9000, 100)
+    const control = await materializeNativeFilePart(partFor(makeRepeatedFrameApng(strip, 2)))
+    expect(await sharp(Buffer.from(control!.url.split(',')[1], 'base64')).metadata()).toMatchObject({ width: 2000 })
+    const part = partFor(makeRepeatedFrameApng(strip, 72))
 
     expect(await materializeNativeFilePart(part)).toBeNull()
   })
@@ -719,26 +731,3 @@ describe('compressImagePayload — CherryIN image compression', () => {
     }
   })
 })
-
-function crc32(buffer: Buffer): number {
-  let crc = 0xffffffff
-  for (const byte of buffer) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit++) {
-      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0
-}
-
-/** Insert an animation control chunk after the IHDR, declaring the given frame count. */
-function injectActlChunk(png: Buffer, frameCount: number): Buffer {
-  const ihdrEnd = 8 + 4 + 4 + 13 + 4
-  const actl = Buffer.alloc(4 + 4 + 8 + 4)
-  actl.writeUInt32BE(8, 0)
-  actl.write('acTL', 4, 'ascii')
-  actl.writeUInt32BE(frameCount, 8)
-  actl.writeUInt32BE(0, 12)
-  actl.writeUInt32BE(crc32(actl.subarray(4, 16)), 16)
-  return Buffer.concat([png.subarray(0, ihdrEnd), actl, png.subarray(ihdrEnd)])
-}

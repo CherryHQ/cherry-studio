@@ -1,13 +1,19 @@
 import { type Editor, mergeAttributes, Node } from '@tiptap/core'
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { AllSelection, NodeSelection } from '@tiptap/pm/state'
 import type { NodeViewProps } from '@tiptap/react'
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react'
 import { type ReactNode, useCallback, useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Popover, PopoverAnchor, PopoverContent } from '@cherrystudio/ui'
+import { ReplyDraftForm } from '@renderer/components/ReplyDraftForm'
+import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+
 import { type PromptVariableCommitReason, PromptVariableToken } from './PromptVariableToken'
+import { formatReplyTokenPromptText, parseReplyTokenPromptText } from './replyToken'
 import type { ActiveComposerInputToken, ComposerDraftToken, PromptVariableComposerInputToken } from './tokens'
-import { normalizeComposerTokenAttrs } from './tokens'
+import { getComposerTokenSerializedText, normalizeComposerTokenAttrs } from './tokens'
 import { ComposerToken, FileComposerToken } from './tokenView'
 
 export const COMPOSER_TOKEN_NODE_NAME = 'composerToken'
@@ -45,8 +51,68 @@ interface ComposerTokenNodeOptions {
   renderToken?: ComposerTokenRenderer
 }
 
+function getInlineNodeSerializedText(node: ProseMirrorNode): string | null {
+  if (node.isText) return node.text ?? ''
+  if (node.type.name === COMPOSER_TOKEN_NODE_NAME) {
+    return getComposerTokenSerializedText(normalizeComposerTokenAttrs(node.attrs))
+  }
+  return null
+}
+
+function hasNonWhitespaceTextBefore(doc: ProseMirrorNode, from: number): boolean {
+  let cursor = from
+
+  while (cursor > 0) {
+    const node = doc.resolve(cursor).nodeBefore
+    if (!node) return false
+
+    const text = getInlineNodeSerializedText(node)
+    if (text === null) return false
+    if (text.length > 0) return /\S$/.test(text)
+    if (node.nodeSize <= 0) return false
+
+    cursor -= node.nodeSize
+  }
+
+  return false
+}
+
+function hasNonWhitespaceTextAfter(doc: ProseMirrorNode, from: number): boolean {
+  let cursor = from
+  let node = doc.resolve(cursor).nodeAfter
+
+  while (node) {
+    const text = getInlineNodeSerializedText(node)
+    if (text === null) return false
+    if (text.length > 0) return /^\S/.test(text)
+    if (node.nodeSize <= 0) return false
+
+    cursor += node.nodeSize
+    node = doc.resolve(cursor).nodeAfter
+  }
+
+  return false
+}
+
+/**
+ * Swallows the single trailing separator space inserted after a composer token unless doing so
+ * would glue two non-whitespace serialized runs together (e.g. `"Paris"[file]" weather"`).
+ */
+export function resolveComposerTokenDeletionEnd(doc: ProseMirrorNode, from: number, to: number): number {
+  const afterNode = doc.resolve(to).nodeAfter
+  if (!afterNode?.isText || !afterNode.text?.startsWith(' ')) return to
+
+  if (!hasNonWhitespaceTextBefore(doc, from)) return to + 1
+
+  const restOfAfterNode = afterNode.text.slice(1)
+  const hasNonWhitespaceAfter = restOfAfterNode ? /^\S/.test(restOfAfterNode) : hasNonWhitespaceTextAfter(doc, to + 1)
+
+  return hasNonWhitespaceAfter ? to : to + 1
+}
+
 function deleteComposerTokenRange(editor: Editor, from: number, to: number) {
-  editor.view.dispatch(editor.state.tr.delete(from, to).scrollIntoView())
+  const end = resolveComposerTokenDeletionEnd(editor.state.doc, from, to)
+  editor.view.dispatch(editor.state.tr.delete(from, end).scrollIntoView())
   return true
 }
 
@@ -91,6 +157,7 @@ function ComposerTokenNodeView(props: NodeViewProps & { renderToken?: ComposerTo
   const getNodePosition = props.getPos
   const nodeSize = props.node.nodeSize
   const [isPromptVariableEditing, setPromptVariableEditing] = useState(false)
+  const [isReplyEditing, setReplyEditing] = useState(false)
 
   const isPromptVariableEditRequestForCurrentNode = useCallback(
     (detail?: ComposerPromptVariableEditEventDetail) => {
@@ -170,6 +237,26 @@ function ComposerTokenNodeView(props: NodeViewProps & { renderToken?: ComposerTo
     editor.commands.focus()
   }, [editor, getNodePosition, nodeSize])
 
+  const replyContent =
+    token.kind === 'reply' ? parseReplyTokenPromptText(token.description, token.promptText) : undefined
+  const openReplyEditor = () => {
+    selectCurrentToken()
+    setReplyEditing(true)
+  }
+  const closeReplyEditor = () => {
+    setReplyEditing(false)
+    editor.commands.focus()
+  }
+  const saveReplyEdit = (quote: string, replyText: string) => {
+    props.updateAttributes({
+      description: quote,
+      promptText: formatReplyTokenPromptText(quote, replyText)
+    })
+    setReplyEditing(false)
+    editor.commands.focus()
+    return true
+  }
+
   const finishPromptVariableEdit = (
     value: string,
     reason: PromptVariableCommitReason,
@@ -234,6 +321,45 @@ function ComposerTokenNodeView(props: NodeViewProps & { renderToken?: ComposerTo
         onRemove={removeCurrentToken}
         removeLabel={t('common.delete')}
       />
+    ) : token.kind === 'reply' ? (
+      <Popover open={isReplyEditing} onOpenChange={setReplyEditing}>
+        <PopoverAnchor asChild>
+          <span className="inline-flex max-w-full align-baseline">
+            <ComposerToken
+              token={token as ActiveComposerInputToken}
+              selected={props.selected}
+              onRemove={removeCurrentToken}
+              removeLabel={t('common.delete')}
+              onEdit={openReplyEditor}
+            />
+          </span>
+        </PopoverAnchor>
+        <PopoverContent
+          side="top"
+          sideOffset={8}
+          collisionPadding={8}
+          aria-label={t('chat.message.reply')}
+          className="w-80 max-w-[calc(100vw-1rem)] p-3"
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onEscapeKeyDown={() => editor.commands.focus()}>
+          {replyContent && (
+            <ReplyDraftForm
+              quote={{
+                selectedText: replyContent.quote,
+                ...(token.sourceMessageId && { sourceMessageId: token.sourceMessageId })
+              }}
+              initialText={replyContent.reply}
+              onSave={(replyText) => saveReplyEdit(replyContent.quote, replyText)}
+              onCancel={closeReplyEditor}
+              onLocate={(sourceMessageId) => {
+                setReplyEditing(false)
+                void EventEmitter.emit(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, sourceMessageId)
+              }}
+            />
+          )}
+        </PopoverContent>
+      </Popover>
     ) : (
       <ComposerToken
         token={token as ActiveComposerInputToken}

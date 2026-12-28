@@ -44,7 +44,7 @@ You have access to the following functions:
 ${definitions}
 </tools>
 
-${input.toolChoice?.type === 'required' || input.toolChoice?.type === 'tool' ? 'You must call a function.' : 'If needed, call a function.'} Use this format with no suffix:
+${input.toolChoice?.type === 'required' || input.toolChoice?.type === 'tool' ? 'You must call a function.' : 'If no tool is needed, answer the user directly.'} Never reveal private reasoning. For function calls use this format with no suffix:
 <tool_call>
 <function=example_function_name>
 <parameter=example_parameter_1>
@@ -144,15 +144,31 @@ export function qwenOutput(tools: LanguageModelV3FunctionTool[] | undefined, emi
 export function qwenTemplate(input: LocalCallOptions, emit: (type: 'text' | 'reasoning', delta: string) => void) {
   const output = qwenOutput(input.tools, (delta) => emit('text', delta))
   let reasoning = thinking(input)
+  let answer = ''
+  let capture = reasoning
+  function pushAnswer(text: string) {
+    if (capture) answer += text
+    output.push(text)
+  }
   let pending = ''
   const close = '</think>'
 
+  const prompt = qwenPrompt(input)
   return {
-    prompt: qwenPrompt(input),
+    prompt,
+    // Continue only the current assistant turn. Never feed private reasoning or new ChatML roles back in.
+    resume(truncated: boolean) {
+      if ((!truncated && answer.trim()) || /<\|im_(start|end)\|>/.test(answer)) return
+      if (pending) emit('reasoning', pending)
+      pending = ''
+      reasoning = false
+      capture = false
+      return prompt + '\n</think>\n\n' + answer
+    },
     thinkingBudget: thinking(input) ? (input.tools?.length ? 1024 : 4096) : 0,
     push(delta: string) {
       if (!reasoning) {
-        output.push(delta)
+        pushAnswer(delta)
         return
       }
       pending += delta
@@ -162,7 +178,7 @@ export function qwenTemplate(input: LocalCallOptions, emit: (type: 'text' | 'rea
         reasoning = false
         const text = pending.slice(end + close.length)
         pending = ''
-        output.push(text)
+        pushAnswer(text)
         return
       }
       // Hold only a possible split delimiter so the first reasoning token is delivered immediately.

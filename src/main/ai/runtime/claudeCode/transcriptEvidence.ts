@@ -2,6 +2,7 @@ import path from 'node:path'
 
 import { readTailLines } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { listEntries } from '../orphanSessionReclaim'
 
@@ -9,7 +10,9 @@ const TAIL_BYTES = 512 * 1024
 const TEXT_LIMIT = 1000
 
 function truncate(text: string): string {
-  return text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}… [${text.length - TEXT_LIMIT} more chars]` : text
+  if (text.length <= TEXT_LIMIT) return text
+  const end = clampSurrogateBoundary(text, TEXT_LIMIT)
+  return `${text.slice(0, end)}… [${text.length - end} more chars]`
 }
 
 function textOf(content: unknown): string {

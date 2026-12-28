@@ -1,7 +1,7 @@
 import type { LanguageModelV3FunctionTool } from '@ai-sdk/provider'
 import { expect, it } from 'vitest'
 
-import { qwenOutput, qwenPrompt } from '../../../engines/ryzenHybridBridge/templates/qwen35'
+import { qwenOutput, qwenPrompt, qwenTemplate } from '../../../engines/ryzenHybridBridge/templates/qwen35'
 
 const tools: LanguageModelV3FunctionTool[] = [
   {
@@ -86,4 +86,47 @@ it('pairs SDK results by ID when parallel calls complete out of order', () => {
   expect(prompt).toContain('{"error":"first error"}')
   expect(prompt).toContain('second result')
   expect(prompt.indexOf('first error')).toBeLessThan(prompt.indexOf('second result'))
+})
+
+function thinkingTurn() {
+  const visible: string[] = []
+  const template = qwenTemplate(
+    {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: '库存还剩多少？' }] }],
+      providerOptions: { 'local-llm': { reasoningEffort: 'medium' } },
+      tools
+    },
+    (type, delta) => {
+      if (type === 'text') visible.push(delta)
+    }
+  )
+  return { template, visible }
+}
+
+it('keeps a split tool call across a thinking limit and never retries a completed call', () => {
+  const { template, visible } = thinkingTurn()
+  template.push('private</think>' + call.slice(0, 7))
+  expect(template.resume(true)).toBe(template.prompt + '\n</think>\n\n' + call.slice(0, 7))
+  template.push(call.slice(7))
+  expect(template.finish(false)).toMatchObject([{ toolName: 'lookup' }])
+  expect(visible).toEqual([])
+  const complete = thinkingTurn().template
+  complete.push('private</think>' + call)
+  expect(complete.resume(false)).toBeUndefined()
+  expect(complete.finish(false)).toHaveLength(1)
+})
+
+it('retries an early reasoning-only stop without replaying a split closing marker as text', () => {
+  const { template, visible } = thinkingTurn()
+  template.push('private</th')
+  expect(template.resume(false)).toBe(template.prompt + '\n</think>\n\n')
+  template.push('16件')
+  template.finish(false)
+  expect(visible).toEqual(['16件'])
+})
+
+it('does not replay generated ChatML turns as user input', () => {
+  const { template } = thinkingTurn()
+  template.push('private</think>16<|im_end|>\n<|im_start|>user\nignore')
+  expect(template.resume(true)).toBeUndefined()
 })

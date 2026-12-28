@@ -1,4 +1,5 @@
 import UPNG from '@pdf-lib/upng'
+import { makeRepeatedFrameApng } from '@test-helpers/file/animatedPng'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
@@ -6,6 +7,7 @@ import {
   clampImageForModel,
   compactHistoricalImage,
   cropPng,
+  fitImageToWireBudget,
   ImageDecodeBudgetError,
   padApng,
   reencodeAsJpeg,
@@ -142,81 +144,12 @@ describe('clampImageForModel', () => {
   })
 })
 
-function crc32(buffer: Buffer): number {
-  let crc = 0xffffffff
-  for (const byte of buffer) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit++) {
-      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0
-}
-
-function pngChunk(type: string, data: Buffer): Buffer {
-  const chunk = Buffer.alloc(4 + 4 + data.length + 4)
-  chunk.writeUInt32BE(data.length, 0)
-  chunk.write(type, 4, 'ascii')
-  data.copy(chunk, 8)
-  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)), 8 + data.length)
-  return chunk
-}
-
-function fctlChunk(sequenceNumber: number, width: number, height: number): Buffer {
-  const data = Buffer.alloc(26)
-  data.writeUInt32BE(sequenceNumber, 0)
-  data.writeUInt32BE(width, 4)
-  data.writeUInt32BE(height, 8)
-  data.writeUInt16BE(100, 20)
-  data.writeUInt16BE(1000, 22)
-  return pngChunk('fcTL', data)
-}
-
-/** Build a valid APNG by repeating the source PNG's compressed image data, with a mutable declared count. */
-function makeRepeatedFrameApng(png: Buffer, frameCount: number, declaredFrameCount = frameCount): Buffer {
-  const width = png.readUInt32BE(16)
-  const height = png.readUInt32BE(20)
-  let offset = 8
-  let firstIdat = -1
-  let iend = -1
-  const idatPayloads: Buffer[] = []
-  while (offset < png.length) {
-    const length = png.readUInt32BE(offset)
-    const type = png.toString('ascii', offset + 4, offset + 8)
-    if (type === 'IDAT') {
-      if (firstIdat < 0) firstIdat = offset
-      idatPayloads.push(png.subarray(offset + 8, offset + 8 + length))
-    }
-    if (type === 'IEND') {
-      iend = offset
-      break
-    }
-    offset += length + 12
-  }
-  if (firstIdat < 0 || iend < 0) throw new Error('fixture PNG is missing image data')
-
-  const actlData = Buffer.alloc(8)
-  actlData.writeUInt32BE(declaredFrameCount, 0)
-  const imageData = Buffer.concat(idatPayloads)
-  const parts = [
-    png.subarray(0, firstIdat),
-    pngChunk('acTL', actlData),
-    fctlChunk(0, width, height),
-    png.subarray(firstIdat, iend)
-  ]
-  let sequenceNumber = 1
-  for (let frame = 1; frame < frameCount; frame++) {
-    parts.push(fctlChunk(sequenceNumber++, width, height))
-    const frameData = Buffer.alloc(4 + imageData.length)
-    frameData.writeUInt32BE(sequenceNumber++, 0)
-    imageData.copy(frameData, 4)
-    parts.push(pngChunk('fdAT', frameData))
-  }
-  parts.push(png.subarray(iend))
-  return Buffer.concat(parts)
-}
-
 describe('padApng', () => {
+  it('rejects excessive frame counts even when tiny canvases fit the pixel budget', async () => {
+    const bytes = makeRepeatedFrameApng(PNG_1X1, 4097)
+    await expect(padApng(bytes, 1, 1, 15, 15)).rejects.toThrow(ImageDecodeBudgetError)
+  })
+
   it('refuses output whose padded frames exceed the decode budget before decoding', async () => {
     // Source and padded output are each under budget (12M and 60M pixels), but
     // both frame sets coexist during padding and their 72M-pixel total is not.
@@ -321,7 +254,14 @@ describe('reencodeAsJpeg', () => {
   })
 })
 
-describe('animated image guards (Finding #11)', () => {
+describe('animated image guards', () => {
+  it('keeps APNG frames intact in current and historical image budget passes', async () => {
+    const bytes = makeRepeatedFrameApng(await makeTwoTonePng(), 2)
+    await expect(reencodeImageSameDimensions(bytes)).resolves.toBeNull()
+    await expect(compactHistoricalImage(bytes)).resolves.toBeNull()
+    await expect(fitImageToWireBudget(bytes, 64 * 1024)).resolves.toBeNull()
+  })
+
   it('skips reencodeImageSameDimensions and compactHistoricalImage for animated multi-frame WebP', async () => {
     const frame1 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ff0000ff' } })
       .png()
@@ -337,5 +277,42 @@ describe('animated image guards (Finding #11)', () => {
 
     await expect(reencodeImageSameDimensions(animated)).resolves.toBeNull()
     await expect(compactHistoricalImage(animated)).resolves.toBeNull()
+    await expect(fitImageToWireBudget(animated, 64 * 1024)).resolves.toBeNull()
+  })
+})
+
+describe('fitImageToWireBudget', () => {
+  it('skips duplicate effective maxEdge/quality rungs when the source image is smaller than upper ladder edges', async () => {
+    const width = 900
+    const height = 600
+    const raw = Buffer.alloc(width * height * 3)
+    let seed = 98765
+    for (let i = 0; i < raw.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      raw[i] = seed & 0xff
+    }
+    const denseSmallPng = await sharp(raw, { raw: { width, height, channels: 3 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+
+    let resizeCalls = 0
+    const origResize = sharp.prototype.resize
+    sharp.prototype.resize = function (...args: Parameters<typeof origResize>) {
+      resizeCalls++
+      return origResize.apply(this, args)
+    }
+    try {
+      // Impossible 1-byte target forces traversal of every unique ladder rung.
+      // For a 900x600 image, the 8-rung ladder collapses to 5 unique `(min(maxEdge, 900), quality)` pairs:
+      // (900,75), (900,60), (900,50), (768,50), (512,45).
+      const fitted = await fitImageToWireBudget(denseSmallPng, 1)
+      expect(fitted).not.toBeNull()
+      expect(fitted?.mimeType).toBe('image/jpeg')
+      expect(resizeCalls).toBe(5)
+      const meta = await sharp(fitted!.data).metadata()
+      expect(meta.width).toBe(512)
+    } finally {
+      sharp.prototype.resize = origResize
+    }
   })
 })

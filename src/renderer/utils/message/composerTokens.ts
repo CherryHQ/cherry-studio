@@ -4,6 +4,7 @@ import {
   isComposerMessageTokenKind,
   isComposerSkillCommandToken
 } from '@renderer/utils/composerTokenPolicy'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type ComposerMessageSnapshot, type ComposerMessageToken, readCherryMeta } from '@shared/data/types/uiParts'
 
@@ -101,6 +102,12 @@ export function getComposerTextFromParts(
     })
     .filter((text) => text.trim().length > 0)
     .join('\n\n')
+}
+
+export function getAnswerPartsForCopy(parts: CherryMessagePart[]): CherryMessagePart[] {
+  if (!parts.some(isCommentaryTextPart)) return parts
+  const answerParts = parts.filter((part) => !isCommentaryTextPart(part))
+  return getComposerTextFromParts(answerParts).trim() ? answerParts : parts
 }
 
 export function getComposerTextFromMessage(

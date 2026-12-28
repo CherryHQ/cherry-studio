@@ -28,8 +28,9 @@ export const liquid = [
         ],
         bindings: [
           {
-            engine: 'node-llama-cpp',
+            engine: 'llama-server',
             contextSize: 32768,
+            fit: 'runnable',
             group: 'LiquidAI',
             id: 'lfm2.5-1.2b-q4_k_m',
             preset: true,
@@ -52,8 +53,8 @@ export const liquid = [
               topP: 1
             },
             summary: {
-              'en-US': 'Small weights for simple local tools on a CPU-only laptop.',
-              'zh-CN': '体积小，适合在纯CPU笔记本上试用。'
+              'en-US': 'Lightweight model for short chats. Choose a larger model for multi-step tool use.',
+              'zh-CN': '适合简短对话。需要多步工具调用时，建议选择更大的模型。'
             }
           }
         ]
