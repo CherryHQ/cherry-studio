@@ -17,6 +17,7 @@ import { availableWebPort, LocalWebProcess, pollWebPage } from './process'
 @DependsOn(['BinaryManager', 'LocalAgentInstallService', 'ProcessManager'])
 export class CodeBuddyWebUiService extends BaseService {
   private readonly web = new LocalWebProcess('codebuddy-web-ui', 'CodeBuddy Web UI')
+  private agentId?: string
   private snapshot: CodeBuddyWebUiStatus = { status: 'stopped', owned: false }
 
   protected onInit() {
@@ -30,9 +31,13 @@ export class CodeBuddyWebUiService extends BaseService {
   }
 
   private publish(state: CodeBuddyWebUiStatus) {
-    this.snapshot = state
-    application.get('CacheService').setShared('feature.codebuddy.web_ui.status', state)
-    return state
+    this.snapshot = this.agentId && state.status !== 'stopped' ? { ...state, agentId: this.agentId } : state
+    application.get('CacheService').setShared('feature.codebuddy.web_ui.status', {
+      status: state.status,
+      owned: state.owned,
+      agentId: this.snapshot.agentId
+    })
+    return this.snapshot
   }
 
   isRunning(): boolean {
@@ -41,16 +46,21 @@ export class CodeBuddyWebUiService extends BaseService {
     )
   }
 
-  async getStatus(): Promise<CodeBuddyWebUiStatus> {
+  async getStatus(agentId?: string): Promise<CodeBuddyWebUiStatus> {
     return this.web.mutex.runExclusive(async () => {
+      if (this.isRunning() && this.agentId !== agentId) return { status: 'stopped' as const, owned: false }
       if (this.web.child) return this.snapshot
+      this.agentId = agentId
       const url = await this.discover()
+      if (this.agentId !== agentId) return { status: 'stopped' as const, owned: false }
       return this.publish({ status: url ? 'running' : 'stopped', owned: false, url })
     })
   }
 
-  async start(config: LocalAgentConfiguration): Promise<CodeBuddyWebUiStatus> {
+  async start(config: LocalAgentConfiguration, agentId?: string): Promise<CodeBuddyWebUiStatus> {
     if (config.presetId !== codeBuddyPreset.id) throw new Error('Unsupported Web UI agent')
+    if (this.isRunning() && this.agentId !== agentId) throw new Error('Web UI belongs to another agent')
+    this.agentId = agentId
     return this.web.runStart(async (signal) => {
       if (this.web.child && this.snapshot.status === 'running') return this.snapshot
       await this.web.stopChild()
@@ -81,9 +91,20 @@ export class CodeBuddyWebUiService extends BaseService {
     })
   }
 
-  async stop(): Promise<void> {
+  async openUrl(agentId?: string): Promise<string> {
+    if (this.agentId !== agentId || this.snapshot.status !== 'running' || !this.snapshot.url)
+      throw new Error('Web UI is not running')
+    return this.snapshot.url
+  }
+
+  async stopForAgent(agentId?: string): Promise<void> {
+    if (this.agentId !== agentId) return
+    await this.stop(agentId)
+  }
+
+  async stop(agentId?: string): Promise<void> {
+    if (agentId !== undefined && this.agentId !== agentId) return
     await this.web.runStop(async () => {
-      if (!this.web.child && this.snapshot.status === 'running' && !this.snapshot.owned) return
       await this.web.stopChild()
       this.publish({ status: 'stopped', owned: false })
     })

@@ -74,22 +74,21 @@ function credentialOwner(config: LocalAgentConfiguration & { providerId?: string
 
 function nativeCredentialStore(config: LocalAgentConfiguration & { account?: LocalAgentAccount }) {
   const preset = getLocalAgentPreset(config.presetId)
-  if (!preset) return
-  const method = [...(preset.account?.methods ?? []), ...(preset.auth?.methods ?? [])].find(
+  const method = [...(preset?.account?.methods ?? []), ...(preset?.auth?.methods ?? [])].find(
     ({ id }) => id === config.account?.methodId
   )
   if (method?.form === 'api-key' || method?.form === 'cloud') return
   // Cursor browser sign-in always selects the application-wide SDK credentials.
-  if (preset.protocol === 'cursor' && method?.form === 'browser') return preset.id
+  if (preset?.protocol === 'cursor' && method?.form === 'browser') return preset.id
   if (
-    config.executableOverride ||
+    (config.presetId && config.executableOverride) ||
     config.account?.profileRef ||
     Object.keys(config.env).some(
       (key) => isSensitiveKey(key) || /(^|_)(HOME|CONFIG_DIR|PROFILE|USERPROFILE|APPDATA)$/i.test(key)
     )
   )
     return
-  return preset.id
+  return preset?.id ?? (config.executableOverride && `custom-acp:${config.executableOverride}`)
 }
 
 function accountId(status: RuntimeAccountResult | undefined) {
@@ -143,7 +142,7 @@ export class LocalAgentAuthService extends BaseService {
   private readonly usageCache = new Map<string, CachedSubscriptionUsage>()
   private readonly storeGenerations = new Map<string, number>()
   private readonly accountGenerations = new Map<string, number>()
-  private readonly authInvalidated = new Set<string>()
+  private readonly authInvalidated = new Map<string, string | undefined>()
   private readonly agentGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
 
@@ -212,7 +211,7 @@ export class LocalAgentAuthService extends BaseService {
     this.pending.set(key, attempt)
     const work = (async () => {
       await this.run(senderId, requestId, config, { methodId, ...options }, attempt, controller.signal)
-      this.invalidateNativeUsage(config)
+      this.invalidateNativeStore(config)
       const account = await resolveLocalRuntimeAccount(config)
       const status = await account
         .readAccount?.(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]))
@@ -283,7 +282,7 @@ export class LocalAgentAuthService extends BaseService {
     this.pending.set(key, attempt)
     const work = (async () => {
       await logoutLocalAgent(config, controller.signal)
-      this.invalidateNativeUsage(config)
+      this.invalidateNativeStore(config)
       controller.signal.throwIfAborted()
       if (agentId && resolved) {
         const updated = agentService.updateAgent(
@@ -311,12 +310,16 @@ export class LocalAgentAuthService extends BaseService {
   }
 
   getAccountGeneration(config: LocalAgentConfiguration): number {
-    return this.accountGenerations.get(credentialOwner(config)) ?? 0
+    const store = nativeCredentialStore(config)
+    return (
+      (this.accountGenerations.get(credentialOwner(config)) ?? 0) +
+      (store ? (this.storeGenerations.get(store) ?? 0) : 0)
+    )
   }
 
   recordAuthenticationFailure(config: LocalAgentConfiguration): void {
     const owner = credentialOwner(config)
-    this.authInvalidated.add(owner)
+    this.authInvalidated.set(owner, nativeCredentialStore(config))
     this.bumpAccountGeneration(owner)
   }
 
@@ -333,10 +336,13 @@ export class LocalAgentAuthService extends BaseService {
     return readLocalAgentAccount(config)
   }
 
-  private invalidateNativeUsage(config: LocalAgentConfiguration) {
+  private invalidateNativeStore(config: LocalAgentConfiguration) {
     const store = nativeCredentialStore(config)
     if (!store) return
     this.storeGenerations.set(store, (this.storeGenerations.get(store) ?? 0) + 1)
+    for (const [owner, failedStore] of this.authInvalidated) {
+      if (failedStore === store) this.authInvalidated.delete(owner)
+    }
     for (const [key, entry] of this.usageCache) {
       if (entry.store !== store) continue
       this.usageCache.delete(key)

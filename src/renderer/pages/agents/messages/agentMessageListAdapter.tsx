@@ -540,7 +540,10 @@ export function useAgentMessageListProviderValue({
   const navigateErrorTarget = useCallback<NonNullable<MessageListActions['navigateErrorTarget']>>(
     (target) =>
       navigateToErrorTarget?.(
-        providerErrorSettingsPath && target === '/settings/provider' ? providerErrorSettingsPath : target
+        providerErrorSettingsPath &&
+          (target === '/settings/provider' || target.startsWith('/settings/local-agents?id='))
+          ? providerErrorSettingsPath
+          : target
       ),
     [navigateToErrorTarget, providerErrorSettingsPath]
   )

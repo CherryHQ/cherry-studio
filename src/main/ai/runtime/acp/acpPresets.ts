@@ -138,7 +138,7 @@ type DesktopAcpPreset = {
       }
   subscriptionUsage?:
     | { transport: 'acp'; read: AcpSubscriptionUsageReader }
-    | (({ transport: 'cli'; executable: string } | { transport: 'terminal' }) & {
+    | (({ transport: 'cli'; executable: string; readsHostCredentials?: boolean } | { transport: 'terminal' }) & {
         read(
           launch: LaunchSpec & { readonly model?: string },
           spawn: SpawnStdio,
@@ -265,7 +265,12 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: factoryAcpAdapter,
       profile: factoryModelProfile,
       account: { transport: 'acp', read: readFactoryAccount, args: factoryCli.accountArgs },
-      subscriptionUsage: { transport: 'cli', executable: factoryCli.executable, read: readFactorySubscriptionUsage }
+      subscriptionUsage: {
+        transport: 'cli',
+        executable: factoryCli.executable,
+        readsHostCredentials: true,
+        read: readFactorySubscriptionUsage
+      }
     }
   ],
   [
@@ -326,7 +331,6 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: (_decide, launch) => {
         const home = application.getPath('sys.home')
         if (
-          launch.env.GEMINI_HOME ||
           (launch.env.HOME && launch.env.HOME !== home) ||
           (launch.env.USERPROFILE && launch.env.USERPROFILE !== home) ||
           launch.args.some((arg) => /^--?(?:gemini[-_]dir|app[-_]data[-_]dir|cli[-_]dir[-_]name)(?:=|$)/.test(arg))
@@ -437,6 +441,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       subscriptionUsage: {
         transport: 'cli',
         executable: kiroCli.executable,
+        readsHostCredentials: true,
         read: (launch, _spawn, signal) => readKiroSubscriptionUsage(() => readKiroQuotaIdentity(launch.env), signal)
       }
     }
@@ -455,6 +460,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       subscriptionUsage: {
         transport: 'cli',
         executable: minimaxCli.executable,
+        readsHostCredentials: true,
         read: ({ model, env }, _spawn, signal) => {
           if (
             env.__MAVIS_RUNTIME_PROFILE ||

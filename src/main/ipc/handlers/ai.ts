@@ -343,10 +343,13 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('LocalAgentWebUiService').stop(presetId, agentId),
   'ai.local_agents.web_open': ({ presetId, agentId }) =>
     application.get('LocalAgentWebUiService').openUrl(presetId, agentId),
-  'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
-  'ai.codebuddy_web.start': ({ agentId, ...config }) =>
-    application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),
-  'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
+  'ai.codebuddy_web.status': ({ agentId }) => application.get('CodeBuddyWebUiService').getStatus(agentId),
+  'ai.codebuddy_web.start': async ({ agentId, ...config }) => {
+    if (agentId && !agentService.agentExists(agentId)) throw new Error('Local agent is unavailable')
+    return application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId), agentId)
+  },
+  'ai.codebuddy_web.open': ({ agentId }) => application.get('CodeBuddyWebUiService').openUrl(agentId),
+  'ai.codebuddy_web.stop': ({ agentId }) => application.get('CodeBuddyWebUiService').stopForAgent(agentId),
   'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.check': async ({ agentId, includeVersion, ...config }) => {

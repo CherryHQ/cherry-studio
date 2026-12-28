@@ -176,6 +176,8 @@ describe('AgentJobsService', () => {
           return lifecycle
         case 'LocalAgentWebUiService':
           return defaultServiceInstances.LocalAgentWebUiService
+        case 'CodeBuddyWebUiService':
+          return defaultServiceInstances.CodeBuddyWebUiService
         case 'AgentDelegationService':
           return { cancelOwnedBy: async () => {} }
         case 'AiStreamManager':

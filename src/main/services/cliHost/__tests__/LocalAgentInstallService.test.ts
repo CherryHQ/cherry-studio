@@ -972,17 +972,19 @@ else process.exit(1);
     expect(state.openSessions).toHaveLength(1)
   })
 
-  it.each(['direct', 'symlink', 'PATH'])(
+  it.each(['direct', 'symlink', 'PATH', 'wrapper'])(
     'blocks uninstall for a busy %s override of the detected installation',
     async (kind) => {
       state.existing = path.join(state.root, 'managed-kilo')
       await writeFile(state.existing, 'keep', { mode: 0o755 })
       const alias = path.join(state.root, 'alias')
+      if (kind === 'wrapper') await writeFile(alias, 'exec managed-kilo', { mode: 0o755 })
       if (kind === 'symlink') await symlink(state.existing, alias)
       const sessionId = createLocalSession('pinned-kilo', 'kilo')
       const agent = agentService.updateAgent('pinned-kilo', {
         localRuntime: {
-          executableOverride: kind === 'direct' ? state.existing : kind === 'symlink' ? alias : 'managed-kilo',
+          executableOverride:
+            kind === 'direct' ? state.existing : kind === 'symlink' || kind === 'wrapper' ? alias : 'managed-kilo',
           env: { PATH: state.root }
         }
       })
@@ -1977,7 +1979,11 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     expect(cache.setShared).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
 
-    // 3. Session busy only under scope: 'archive' (secondary branch turn) defers auto-update
+    // A live wrapper can still invoke the shared installation during a secondary branch turn.
+    state.liveSessions[trackedSession] = {
+      ...agentService.getAgent('active-kilo')!.localRuntime!,
+      executableOverride: '/my-wrapper'
+    }
     state.busySessions[trackedSession] = { idle: false, archive: true, runtime: false }
     await scheduler.runScheduledAutoUpdate()
     expect(cache.setShared).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
@@ -1989,6 +1995,7 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     state.busySessions = {}
     await scheduler.runScheduledAutoUpdate()
     expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+    expect(state.openSessions).toContain(trackedSession)
     expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
 
     listIdsSpy.mockRestore()
@@ -2151,9 +2158,9 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     await service.getVersion('kilo', true, { autoUpgrade: true })
     await vi.waitFor(async () => {
       expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+      expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
     })
     expect(await installCalls()).toHaveLength(2)
-    expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
 
     await service._doStop()
   })

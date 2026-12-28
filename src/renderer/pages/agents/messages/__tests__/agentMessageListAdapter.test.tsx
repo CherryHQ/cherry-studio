@@ -246,6 +246,7 @@ describe('useAgentMessageListProviderValue', () => {
   })
 
   it.each([
+    ['/settings/local-agents?id=codex', '/settings/local-agents?id=agent-1', '/settings/local-agents?id=agent-1'],
     ['/settings/provider', '/settings/local-agents?id=poolside', '/settings/local-agents?id=poolside'],
     ['/settings/provider?id=openai', '/settings/local-agents?id=poolside', '/settings/provider?id=openai'],
     ['/settings/general', '/settings/local-agents?id=poolside', '/settings/general'],

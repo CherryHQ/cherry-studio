@@ -161,6 +161,7 @@ export const defaultServiceInstances = {
     stop: vi.fn(async () => {})
   },
   CodeBuddyWebUiService: {
+    stopForAgent: vi.fn(async () => {}),
     isRunning: vi.fn(() => false),
     getStatus: vi.fn(async () => ({ status: 'stopped' as const, owned: false })),
     stop: vi.fn(async () => {})

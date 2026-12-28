@@ -455,7 +455,7 @@ export class LocalAgentInstallService extends BaseService {
         })
         return
       }
-      const sessions = await this.listAgentSessionIds(
+      const idleSessions = await this.listIdleAgentSessionIds(
         [presetId],
         [{ executable: preset.executable, path: installed.detected.path }]
       )
@@ -468,7 +468,7 @@ export class LocalAgentInstallService extends BaseService {
         this.operations.has(preset.executable) ||
         !this.findEnabledAutoUpgradablePreset(presetId) ||
         isAgentHostRunning(presetId) ||
-        sessions.some((id) => this.isSessionBusyForTeardown(id))
+        !idleSessions
       )
         return
       const result = await this.installTarget(preset, targetVersion, false)
@@ -696,7 +696,7 @@ export class LocalAgentInstallService extends BaseService {
           env: mergeEnvironment(await getRawShellEnv(this.abort.signal), preset?.env, config.env),
           signal: this.abort.signal
         })
-    if (!executable) return true
+    if (!executable) return false
     const canonical = async (file: string) => {
       const resolved = await resolveInstalledExecutable(file).catch(() => path.resolve(file))
       return process.platform === 'win32' ? resolved.toLowerCase() : resolved
@@ -708,10 +708,10 @@ export class LocalAgentInstallService extends BaseService {
     return false
   }
 
-  private async listAgentSessionIds(
+  private async listIdleAgentSessionIds(
     presetIds: readonly string[],
     components: readonly LocalAgentUninstallComponent[]
-  ): Promise<string[]> {
+  ): Promise<string[] | undefined> {
     const targets = new Set(presetIds)
     const runtime = application.get('AgentSessionRuntimeService')
     const trackedIds = runtime.listTrackedSessionIds()
@@ -732,6 +732,7 @@ export class LocalAgentInstallService extends BaseService {
         .filter((agent) => agent.type === 'local')
         .map((agent) => [agent.id, agent])
     )
+    const candidates: string[] = []
     const affected: string[] = []
     for (const sessionId of trackedIds) {
       let provider: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'env'> | undefined =
@@ -743,11 +744,12 @@ export class LocalAgentInstallService extends BaseService {
         const context = resolveLocalContext(sessionId)
         provider = context ? agentProviderService.getProviderConfiguration(context.providerId) : agent.localRuntime
       }
-      if (provider?.presetId && targets.has(provider.presetId) && (await this.usesInstallation(provider, components))) {
-        affected.push(sessionId)
-      }
+      if (!provider?.presetId || !targets.has(provider.presetId)) continue
+      candidates.push(sessionId)
+      if (await this.usesInstallation(provider, components)) affected.push(sessionId)
     }
-    return affected
+    // A wrapper may delegate to this installation. Check all candidates after resolving paths, but only close known users.
+    return candidates.some((id) => this.isSessionBusyForTeardown(id)) ? undefined : affected
   }
 
   private isSessionBusyForTeardown(sessionId: string): boolean {
@@ -758,8 +760,8 @@ export class LocalAgentInstallService extends BaseService {
     presetIds: readonly string[],
     components: readonly LocalAgentUninstallComponent[]
   ): Promise<boolean> {
-    const sessionIds = await this.listAgentSessionIds(presetIds, components)
-    if (sessionIds.some((sessionId) => this.isSessionBusyForTeardown(sessionId))) return false
+    const sessionIds = await this.listIdleAgentSessionIds(presetIds, components)
+    if (!sessionIds) return false
     return application.get('AgentSessionRuntimeService').closeIdleSessions(sessionIds)
   }
 

@@ -339,6 +339,22 @@ describe('LocalAgentAuthService', () => {
     await rejection
   })
 
+  it.each([{ presetId: 'antigravity-acp' }, { executableOverride: '/custom/acp' }])(
+    'refreshes sibling sessions and failures on shared logout for %o',
+    async (cli) => {
+      const first = { ...cli, enabled: true, args: [], env: {}, providerId: 'one' }
+      const second = { ...first, providerId: 'two' }
+      const isolated = { ...first, providerId: 'three', env: { HOME: '/private' } }
+      service.recordAuthenticationFailure(second)
+      service.recordAuthenticationFailure(isolated)
+      const before = service.getAccountGeneration(second)
+      await service.logout(first)
+      expect(service.getAccountGeneration(second)).toBeGreaterThan(before)
+      expect(service.isAuthenticationInvalidated(second)).toBe(false)
+      expect(service.isAuthenticationInvalidated(isolated)).toBe(true)
+    }
+  )
+
   it('logs out ACP agents, clears saved localAccount, rejects non-ACP presets, and redacts secrets on error', async () => {
     const savedConfig: LocalAgentConfiguration = {
       presetId: 'antigravity-acp',
@@ -476,8 +492,13 @@ describe('subscription usage caching and backoff', () => {
     await quotaService.readSubscriptionUsage(isolated.id)
     mocks.authenticateCursor.mockResolvedValue(undefined)
     mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'B', email: 'b@example.org' } })
+    quotaService.recordAuthenticationFailure(first.localRuntime!)
+    const before = quotaService.getAccountGeneration(first.localRuntime!)
     await quotaService.authenticate('switch', browser, cursorLoginMethod.id, undefined, null, second.id)
 
+    expect(quotaService.getAccountGeneration(first.localRuntime!)).toBeGreaterThan(before)
+    expect(quotaService.isAuthenticationInvalidated(first.localRuntime!)).toBe(false)
+    expect(quotaService.getAccountGeneration(isolated.localRuntime!)).toBe(0)
     expect(await quotaService.readSubscriptionUsage(first.id)).toEqual({ status: 'unavailable' })
     expect(await quotaService.readSubscriptionUsage(isolated.id)).toMatchObject(usage)
     expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)

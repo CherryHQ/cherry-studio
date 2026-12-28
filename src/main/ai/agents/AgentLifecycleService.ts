@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
@@ -709,6 +710,19 @@ export class AgentLifecycleService extends BaseService {
     }
   }
 
+  private async stopSharedHost(presetId: string) {
+    switch (presetId) {
+      case 'hermes':
+        return application.get('HermesDashboardService').stop()
+      case 'deepseek-harness':
+        return application.get('DeepSeekHarnessService').stop()
+      case 'openclaw': {
+        const result = await application.get('OpenClawService').stopGateway()
+        if (!result.success) throw new Error(result.message)
+      }
+    }
+  }
+
   private async deleteAgentInternal(
     agentId: string,
     deleteSessions: boolean,
@@ -731,7 +745,11 @@ export class AgentLifecycleService extends BaseService {
           ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
           : undefined
       try {
-        const { result, scheduleIds } = application.get('DbService').withWriteTx((tx) => {
+        const { result, scheduleIds, lastPreset } = application.get('DbService').withWriteTx((tx) => {
+          const presetId =
+            permanent && targetState === 'trashed'
+              ? undefined
+              : agentProviderService.getBindingTx(tx, agentId)?.presetId
           const result = agentService.deleteAgentStateTx(tx, agentId, {
             deleteSessions,
             permanent,
@@ -741,13 +759,17 @@ export class AgentLifecycleService extends BaseService {
           const { scheduleIds } = result.deleted
             ? agentTaskService.setOwnerStateTx(tx, agentId, permanent ? 'missing' : 'trashed', Date.now())
             : { scheduleIds: [] }
-          return { result, scheduleIds }
+          const lastPreset =
+            result.deleted && presetId && !agentProviderService.hasActivePresetTx(tx, presetId) ? presetId : undefined
+          return { result, scheduleIds, lastPreset }
         })
         if (result.deleted) {
-          await application
-            .get('LocalAgentWebUiService')
-            .stopForAgent(agentId)
-            .catch((error) => logger.warn('Failed to stop archived agent Web UI', { agentId, error }))
+          const warn = (error: unknown) => logger.warn('Failed to stop archived agent service', { agentId, error })
+          await Promise.all([
+            application.get('LocalAgentWebUiService').stopForAgent(agentId).catch(warn),
+            application.get('CodeBuddyWebUiService').stopForAgent(agentId).catch(warn),
+            lastPreset && this.stopSharedHost(lastPreset).catch(warn)
+          ])
         }
         agentService.notifyDeleted(agentId, result)
         this.syncSchedules(scheduleIds)

@@ -170,6 +170,8 @@ export function bindAccount(config: LocalAgentConfiguration): RuntimeAccountAcce
     }),
     async readSubscriptionUsage(signal) {
       if (config.sourceModelViaGateway) return { status: 'unsupported' }
+      if (config.executableOverride && usage?.transport === 'cli' && usage.readsHostCredentials)
+        return { status: 'unsupported' }
       if (!usage || usage.transport === 'acp') {
         return readAcpSubscriptionUsage(config, cwd, usage?.read ?? readNegotiatedAcpUsage, signal)
       }

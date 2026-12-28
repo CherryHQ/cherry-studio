@@ -649,12 +649,22 @@ export const aiRequestSchemas = {
     input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS), agentId: z.string().min(1).optional() }),
     output: z.string()
   }),
-  'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
+  'ai.codebuddy_web.status': defineRoute({
+    input: z.object({ agentId: z.string().min(1).optional() }),
+    output: z.custom<CodeBuddyWebUiStatus>()
+  }),
   'ai.codebuddy_web.start': defineRoute({
     input: localAgentRequestConfigSchema,
     output: z.custom<CodeBuddyWebUiStatus>()
   }),
-  'ai.codebuddy_web.stop': defineRoute({ input: z.void(), output: z.void() }),
+  'ai.codebuddy_web.open': defineRoute({
+    input: z.object({ agentId: z.string().min(1).optional() }),
+    output: z.string()
+  }),
+  'ai.codebuddy_web.stop': defineRoute({
+    input: z.object({ agentId: z.string().min(1).optional() }),
+    output: z.void()
+  }),
   'ai.local_agents.uninstall_components': defineRoute({
     input: z.object({ presetId: z.string().min(1), expectedPath: z.string().min(1) }),
     output: z.array(LocalAgentUninstallComponentSchema)

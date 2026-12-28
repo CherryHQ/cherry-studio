@@ -85,7 +85,6 @@ import { AGENTS_MAX_LIMIT, type AgentEntity } from '@shared/data/api/schemas/age
 import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
 import type { CodeCli } from '@shared/types/codeCli'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 
 import { LocalAgentAdvancedSettings } from './LocalAgentAdvancedSettings'
 import { LocalAgentLogin } from './LocalAgentLogin'
@@ -228,10 +227,6 @@ export function LocalAgentDirectory({
     }
     setPendingSelection(undefined)
   }, [navigate, pendingSelection, routePath])
-  const cancelNavigation = useCallback(() => {
-    setPendingSelection(undefined)
-    void navigate({ to: routePath, search: { id: selected }, replace: true })
-  }, [navigate, routePath, selected])
   const detectionRequest = useRef(0)
   const refresh = useCallback(async (manual = false) => {
     const request = ++detectionRequest.current
@@ -323,6 +318,12 @@ export function LocalAgentDirectory({
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
   const selectedId = primaryIds.get(selected) ?? selected
   const entry = entries.find((e) => e.id === selectedId)
+  const selectedSecondary = !!entry?.preset && !!entry.agent && primaryIds.get(entry.preset.id) !== entry.id
+  const primaryPresetId = selectedSecondary ? undefined : entry?.preset?.id
+  const cancelNavigation = useCallback(() => {
+    setPendingSelection(undefined)
+    void navigate({ to: routePath, search: { id: primaryPresetId ?? selected }, replace: true })
+  }, [navigate, primaryPresetId, routePath, selected])
   const addInstance = async (preset: LocalAgentPreset) => {
     if (addingInstance.current) return
     addingInstance.current = true
@@ -508,13 +509,9 @@ export function LocalAgentDirectory({
                     ? getLocalAgentCliToolId(e.preset.id)
                     : CODE_CLI_TOOL_PRESETS.find((tool) => e.id === `cli:${tool.id}`)?.id
                   const { agent, preset } = e
-                  const menuItems = [
-                    ...(getRowMenuItems?.(
-                      e.id,
-                      agent && primaryIds.get(presetId) !== e.id ? undefined : tool,
-                      e.name
-                    ) ?? [])
-                  ]
+                  const secondary = !!agent && primaryIds.get(presetId) !== e.id
+                  const navigationId = secondary ? e.id : presetId
+                  const menuItems = [...(getRowMenuItems?.(navigationId, secondary ? undefined : tool, e.name) ?? [])]
                   if (preset && agent) {
                     menuItems.push({
                       type: 'command',
@@ -546,7 +543,7 @@ export function LocalAgentDirectory({
                         )}
                         aria-pressed={entry?.id === e.id}
                         aria-label={e.id.startsWith('cli:') ? e.name : `${e.name} · ${status}`}
-                        onClick={() => setPendingSelection(e.id)}>
+                        onClick={() => setPendingSelection(navigationId)}>
                         <span className="flex min-w-0 flex-1 items-center gap-2.5">
                           <LocalAgentIcon
                             presetId={e.preset?.id}
@@ -687,14 +684,14 @@ export function LocalAgentDirectory({
                     : 'unknown'
                 : undefined,
               onRetryDetection: () => void refresh(true),
-              secondary: !!entry?.preset && !!entry.agent && primaryIds.get(entry.preset.id) !== entry.id,
+              secondary: selectedSecondary,
               hasSiblings:
                 !!entry?.preset && entries.some((other) => other.preset === entry.preset && other.id !== entry.id),
-              onSaved: async (id, refreshInstallations = true) => {
+              onSaved: async (agentId, refreshInstallations = true) => {
                 await Promise.all([refetch(), refetchArchivedAgents()])
                 setPendingSelection(undefined)
-                setSelected(id)
-                void navigate({ to: routePath, search: { id }, replace: true })
+                setSelected(agentId)
+                void navigate({ to: routePath, search: { id: primaryPresetId ?? agentId }, replace: true })
                 if (refreshInstallations) await refresh()
               }
             })
@@ -1119,25 +1116,6 @@ export function LocalAgentDetails({
           if (result.status === 'rejected')
             logger.warn('Failed to refresh archived Agent', { agentId: agent.id, error: result.reason })
         }
-        try {
-          const webUiId = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === configuration.presetId)
-          if (webUiId) await ipcApi.request('ai.local_agents.web_stop', { presetId: webUiId, agentId: agent.id })
-          else if (configuration.presetId === 'codebuddy-code') await ipcApi.request('ai.codebuddy_web.stop')
-          else if (configuration.presetId === 'hermes') {
-            const stopped = await ipcApi.request('hermes_dashboard.stop')
-            if (!stopped.success) throw new Error(stopped.message)
-          } else if (configuration.presetId === 'openclaw') {
-            const stopped = await ipcApi.request('openclaw.stop_gateway')
-            if (!stopped.success) throw new Error(stopped.message)
-          } else if (configuration.presetId === 'deepseek-harness') {
-            const stopped = await ipcApi.request('deepseek_harness.stop')
-            if (!stopped.success) throw new Error(stopped.message)
-          }
-        } catch (error) {
-          logger.warn('Failed to stop disabled Agent WebUI', { presetId: configuration.presetId, error })
-          showError(t('code.web_ui.stop_failed'))
-          return false
-        }
         toast.success(t('common.archived', { name: displayName }))
         return true
       }
@@ -1532,9 +1510,12 @@ export function LocalAgentDetails({
                       />
                     )}
                     {renderActions?.(initial, busy)}
-                    {!secondary && (
-                      <LocalAgentWebUiActions config={initial} agentId={agent?.id} disabled={busy || !available} />
-                    )}
+                    <LocalAgentWebUiActions
+                      config={initial}
+                      agentId={agent?.id}
+                      secondary={secondary}
+                      disabled={busy || !available}
+                    />
                     {terminalButton}
                     <Tooltip content={chatDisabledReason} asChild>
                       <span className="inline-flex" tabIndex={chatDisabledReason ? 0 : undefined}>

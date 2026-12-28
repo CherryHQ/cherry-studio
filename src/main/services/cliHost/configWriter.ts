@@ -43,7 +43,6 @@ async function resolveTargetPath(
     return AbsoluteFilePathSchema.parse(path.join(home, specPath))
   }
   const directories: Partial<Record<CliConfigTarget, string | undefined>> = {
-    'antigravity-settings': env.GEMINI_HOME && path.join(env.GEMINI_HOME, 'antigravity-cli'),
     'claude-settings': env.CLAUDE_CONFIG_DIR,
     'codex-config': env.CODEX_HOME,
     'codex-auth': env.CODEX_HOME,

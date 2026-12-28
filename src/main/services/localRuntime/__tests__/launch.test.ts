@@ -11,6 +11,7 @@ import { spawnLocalAgentStdio, type StdioProcess } from '@cherrystudio/agent-run
 import { bindAccount } from '@main/ai/runtime/acp/acpDriver'
 import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
 import { resolveAcpLaunch, resolveAcpModelLaunch } from '@main/ai/runtime/acp/acpLaunch'
+import { acpPreset } from '@main/ai/runtime/acp/acpPresets'
 import { resolveClaudeLaunch } from '@main/ai/runtime/claudeCode/localClaudeLaunch'
 import { resolveCliProgram } from '@main/ai/runtime/cli/cliProgram'
 import { systemAgentEntry } from '@main/ai/runtime/cli/installedCli'
@@ -925,6 +926,16 @@ agent_servers:
     await expect(resolveLocalAgentLaunch(selected)).rejects.toMatchObject({ code: 'LOCAL_AGENT_NOT_INSTALLED' })
   })
 
+  it.each(['kiro', 'minimax', 'factory-droid'])('skips host credentials for wrapped %s usage', async (presetId) => {
+    const reader = vi.spyOn(acpPreset(presetId)!.subscriptionUsage!, 'read')
+    const account = bindAccount({ ...config, presetId, executableOverride: process.execPath })
+    await expect(account.readSubscriptionUsage?.(new AbortController().signal)).resolves.toEqual({
+      status: 'unsupported'
+    })
+    expect(reader).not.toHaveBeenCalled()
+    reader.mockRestore()
+  })
+
   it.each([false, true])(
     'reads Antigravity subscription usage through agy usage --json (wrapper=%s)',
     async (wrapped) => {
@@ -933,7 +944,6 @@ agent_servers:
         const stdout = new PassThrough()
         const ok =
           executable === (wrapped ? process.execPath : '/user/bin/agy') &&
-          env.GEMINI_HOME === (wrapped ? directory : undefined) &&
           args.length === 2 &&
           args[0] === 'usage' &&
           args[1] === '--json' &&
@@ -973,7 +983,7 @@ agent_servers:
       const account = bindAccount({
         ...config,
         presetId: 'antigravity-acp',
-        ...(wrapped && { executableOverride: process.execPath, env: { GEMINI_HOME: directory } })
+        ...(wrapped && { executableOverride: process.execPath })
       })
 
       const quota = await account.readSubscriptionUsage?.(new AbortController().signal)

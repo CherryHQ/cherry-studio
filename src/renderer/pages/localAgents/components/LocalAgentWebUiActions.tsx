@@ -17,12 +17,13 @@ import { CodeBuddyWebUiActions } from './CodeBuddyWebUiActions'
 interface Props {
   config: LocalAgentConfiguration
   agentId?: string
+  secondary?: boolean
   disabled: boolean
 }
 
 export function LocalAgentWebUiActions(props: Props) {
   if (props.config.presetId === 'codebuddy-code') return <CodeBuddyWebUiActions {...props} />
-  if (props.config.presetId === 'hermes') return <HermesWebUiActions {...props} />
+  if (props.config.presetId === 'hermes') return props.secondary ? null : <HermesWebUiActions {...props} />
   const id = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === props.config.presetId)
   return id ? <ManagedWebUiActions key={id} {...props} id={id} /> : null
 }
@@ -41,12 +42,14 @@ function HermesWebUiActions({ config, disabled }: Props) {
   )
 }
 
-function ManagedWebUiActions({ config, agentId, disabled, id }: Props & { id: LocalAgentWebUiId }) {
+function ManagedWebUiActions({ config, agentId, secondary, disabled, id }: Props & { id: LocalAgentWebUiId }) {
   const { t } = useTranslation()
   const { openSmartMiniApp } = useMiniAppPopup()
   const statuses = useSharedCacheValue('feature.local_agent.web_ui.status')
   const [pending, setPending] = useState(false)
-  const status = statuses?.[id]?.agentId === agentId ? statuses?.[id] : undefined
+  const status = statuses?.[id]
+  const active = status?.status === 'running' || status?.status === 'starting'
+  if (active ? status.agentId !== agentId : secondary) return null
   const open = (url: string) =>
     openSmartMiniApp({
       appId: `local-agent-web-${agentId ?? id}`,
