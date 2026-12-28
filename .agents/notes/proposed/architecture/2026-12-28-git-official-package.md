@@ -10,7 +10,7 @@ A Git fix currently needs a desktop release. Moving the server alone would leave
 
 ## Current behavior and evidence
 
-At `f8c0acfa6763`, a fresh packaged profile lists `builtin.vcs` as disabled. The [server bootstrap](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) supplies a repository path. The [UI bootstrap](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts) imports the controls, settings and translations. The [GitHub server](../../../../plugins/github/src/server/index.ts) looks up the Git provider on demand. The [release selector](../../../../scripts/official-plugins/target.ts) cannot find a Git manifest. The signed trial catalog offers only GitHub.
+At `f8c0acfa6763`, a fresh packaged profile lists `builtin.vcs` as disabled. The [server bootstrap](https://github.com/CherryHQ/cherry-studio/blob/f8c0acfa6763d7324e78d18b640eb82945a290e4/src/main/services/plugins/registerBuiltinPlugins.ts) supplies a repository path. The [UI bootstrap](https://github.com/CherryHQ/cherry-studio/blob/f8c0acfa6763d7324e78d18b640eb82945a290e4/src/renderer/services/plugins/registerBuiltinUiPlugins.ts) imports the controls, settings and translations. The [GitHub server](../../../../plugins/github/src/server/index.ts) looks up the Git provider on demand. The [release selector](../../../../scripts/official-plugins/target.ts) cannot find a Git manifest. The signed trial catalog offers only GitHub.
 
 ## Bounded context and domain model
 

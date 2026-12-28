@@ -16,7 +16,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
-import type { VcsRpcContract, VcsStatusDto } from '../contract/controls'
+import type { VcsRpcContract, VcsStatusDto } from './contract'
 import { gitActionErrorMessage } from './gitActionErrorMessage'
 import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
 import { notifyVcsChangesUpdated } from './vcsDiffSource'

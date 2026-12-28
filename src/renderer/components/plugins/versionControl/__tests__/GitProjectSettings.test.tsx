@@ -15,6 +15,8 @@ const rpc = {
   }
 }
 
+vi.unmock('@cherrystudio/ui')
+
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   usePluginRpcClient: () => rpc,
   usePluginTranslation: () => ({ t: (key: string) => key })

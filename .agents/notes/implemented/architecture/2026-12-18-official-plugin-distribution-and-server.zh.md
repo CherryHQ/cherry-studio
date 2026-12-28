@@ -10,7 +10,7 @@ Status: implemented
 
 ## Problem
 
-GitHub 目前通过[后端启动入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和[窗口启动入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)随应用发布。只把文件移到应用外会丢失可信模块身份、样式和仓库路径映射。若把下载的清单直接当作内置模块，普通导入就能请求执行特权。
+迁移前，GitHub 通过[后端启动入口](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/src/main/services/plugins/registerBuiltinPlugins.ts)和[窗口启动入口](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/src/renderer/services/plugins/registerBuiltinUiPlugins.ts)随应用发布。只把文件移到应用外会丢失可信模块身份、样式和仓库路径映射。若把下载的清单直接当作内置模块，普通导入就能请求执行特权。
 
 用户应能独立安装 GitHub，让选定的智能体评审 PR，在对话和 PR 页面编辑同一份草稿，并在合并后归档评审。关闭页面、切换账号、漏收通知或更新插件都不得把工作交给错误的对象、重放写操作或删除仓库。
 

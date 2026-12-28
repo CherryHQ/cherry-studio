@@ -21,7 +21,7 @@ export function officialHost(): OfficialHost | undefined {
     platform: platform.data,
     channel: 'stable',
     cherry: app.getVersion(),
-    sdk: '1.2.0'
+    sdk: '1.3.0'
   }
 }
 

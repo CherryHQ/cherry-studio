@@ -8,6 +8,7 @@ import { FlattenedSign } from 'jose'
 import { expect, it, onTestFinished } from 'vitest'
 import { parse } from 'yaml'
 
+import manifest from '../../plugins/github/plugin.json'
 import { packFixture } from '../../src/main/features/plugins/__tests__/npmFixture'
 import type { Catalog } from '../../src/main/features/plugins/package/official/contracts'
 import {
@@ -68,7 +69,7 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
       ['plugin.json', readFileSync('plugins/github/plugin.json')],
       ['com.cherryai.studio/server/index.mjs', Buffer.from(source)]
     ]),
-    npmMetadata({ pluginId: 'cherry.github', version: '1.0.0' }, sha)
+    npmMetadata({ pluginId: manifest.name, version: manifest.version }, sha)
   )
   const path = join(dir, 'package.tgz')
   writeFileSync(path, archive.bytes)
@@ -97,7 +98,7 @@ it('checks an npm tarball and publishes a catalog that the host can renew and re
       platform: 'darwin-arm64',
       channel: 'stable',
       cherry: '2.3.0',
-      sdk: '1.2.0'
+      sdk: '1.3.0'
     }
   } as const
   expect((await verifyOfficialRelease(input)).integrity).toBe(archive.integrity)

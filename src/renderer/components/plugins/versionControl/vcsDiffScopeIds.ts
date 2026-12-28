@@ -1,4 +1,3 @@
-export const VCS_DIFF_SOURCE_ID = 'vcs.changes'
 export const VCS_WORKING_SCOPE_ID = 'vcs:working'
 export const VCS_STAGED_SCOPE_ID = 'vcs:staged'
 export const VCS_UNSTAGED_SCOPE_ID = 'vcs:unstaged'

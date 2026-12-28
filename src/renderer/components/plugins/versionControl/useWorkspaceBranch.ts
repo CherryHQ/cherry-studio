@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { usePluginRpcClient } from '@cherrystudio/plugin-sdk/ui'
 
-import { type CurrentBranchInput, type VcsRpcContract, REF_PAGE_SIZE } from '../contract/controls'
+import { type CurrentBranchInput, type VcsRpcContract, REF_PAGE_SIZE } from './contract'
 
 export type PickerReadMode = NonNullable<CurrentBranchInput['readMode']>
 

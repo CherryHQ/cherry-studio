@@ -87,6 +87,10 @@ build=build:live
 if [[ ${1:-} == --static ]]; then build=build; fi
 (cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run "$build") > "$run/build.log"
 cp "$run/build/plugin.json" "$resources/trial/plugin.json"
+(cd plugins/vcs && CHERRY_PLUGIN_OUT_DIR="$run/git" node --run build) >> "$run/build.log"
+mkdir "$resources/trial/git"
+cp "$run/git/plugin.json" "$resources/trial/git/plugin.json"
+GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/git" "$resources/trial/git" >> "$run/build.log"
 GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/build" "$resources/trial" >> "$run/build.log"
 node - "$resources/trial" "$(git rev-parse HEAD)" <<'JS'
 const {createHash,generateKeyPairSync}=require('node:crypto')
@@ -99,9 +103,10 @@ const {publicKey,privateKey}=generateKeyPairSync('ed25519')
 const pem=publicKey.export({format:'pem',type:'spki'})
 writeFileSync(folder+'/catalog.pub',pem)
 const cli=['--import','tsx','scripts/official-plugins/release.ts']
-execFileSync(process.execPath,[...cli,'append','-',folder+'/catalog.json',archive,sha],{
-  env:{...process.env,PLUGIN_CATALOG_PUBLIC_KEY:pem,PLUGIN_SIGNING_KEY:privateKey.export({format:'pem',type:'pkcs8'})}
-})
+const env={...process.env,PLUGIN_CATALOG_PUBLIC_KEY:pem,PLUGIN_SIGNING_KEY:privateKey.export({format:'pem',type:'pkcs8'})}
+const first=folder+'/github.json'
+execFileSync(process.execPath,[...cli,'append','-',first,archive,sha],{env})
+execFileSync(process.execPath,[...cli,'append',first,folder+'/catalog.json',folder+'/git/package.tgz',sha],{env})
 JS
 cat > "$run/start" <<'SH'
 #!/usr/bin/env bash

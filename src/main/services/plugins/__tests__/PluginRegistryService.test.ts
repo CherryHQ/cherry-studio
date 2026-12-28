@@ -844,22 +844,30 @@ describe('PluginRegistryService', () => {
   })
 
   it('keeps existing worktrees and repositories separate from ordinary plugin assets', async () => {
-    const paths = new Map<string, string>()
+    const paths = new Map<string, ServerPluginContext['paths']>()
     const capture = (id: string) =>
       defineServerPlugin({
         id,
         setup(ctx) {
-          paths.set(id, ctx.paths.userAssets)
+          paths.set(id, ctx.paths)
         }
       })
-    await service.registerPlugin(capture('builtin.vcs'))
-    for (const id of ['cherry.github', 'cherry.other']) {
+    for (const id of ['cherry.git', 'cherry.github', 'cherry.other']) {
       const prepared = await service.preparePlugin(capture(id), 1, new AbortController().signal)
       await prepared.dispose()
     }
-    expect(paths.get('builtin.vcs')).toBe(application.getPath('feature.plugins.user_assets.worktrees'))
-    expect(paths.get('cherry.github')).toBe(application.getPath('feature.plugins.user_assets.repos'))
-    expect(paths.get('cherry.other')).toBe(application.getPath('feature.plugins.user_assets', 'cherry.other'))
+    expect(paths.get('cherry.git')).toMatchObject({
+      userAssets: application.getPath('feature.plugins.user_assets.worktrees'),
+      repositories: application.getPath('feature.plugins.user_assets.repos'),
+      legacyWorktrees: path.join(application.getPath('feature.plugins.data', 'builtin.vcs'), 'worktrees'),
+      data: application.getPath('feature.plugins.data', 'cherry.git')
+    })
+    expect(paths.get('cherry.github')?.userAssets).toBe(paths.get('cherry.git')?.repositories)
+    expect(paths.get('cherry.other')?.userAssets).toBe(
+      application.getPath('feature.plugins.user_assets', 'cherry.other')
+    )
+    expect(paths.get('cherry.other')).not.toHaveProperty('repositories')
+    expect(paths.get('cherry.other')).not.toHaveProperty('legacyWorktrees')
   })
 
   it('separates cache, private data, and userAssets directories during clearPluginCache and clearPluginData', async () => {
@@ -1695,8 +1703,8 @@ describe('PluginRegistryService', () => {
 
   it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
     const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
-    expect(builtins.map((mod) => mod.id)).toContain('builtin.vcs')
-    expect(builtins.some((mod) => mod.id === 'builtin.github' || mod.id === 'cherry.github')).toBe(false)
+    const ids = builtins.map((mod) => mod.id)
+    for (const id of ['builtin.vcs', 'builtin.github', 'cherry.git', 'cherry.github']) expect(ids).not.toContain(id)
 
     for (const mod of builtins) {
       const summary = await service.registerPlugin(mod)

@@ -2,15 +2,21 @@ import { GitBranch } from 'lucide-react'
 
 import { type AgentSessionScope, formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import { gitProviderId, gitWorktreeId } from '../contract'
-
 /**
  * Compact sidebar badge showing the active Git worktree name for sessions
  * provisioned inside a VCS worktree environment.
  */
-export function VcsWorktreeSidebarBadge({ scope }: { readonly scope: AgentSessionScope }) {
+export function VcsWorktreeSidebarBadge({
+  scope,
+  pluginId,
+  provisionerId
+}: {
+  readonly scope: AgentSessionScope
+  readonly pluginId: string
+  readonly provisionerId: string
+}) {
   const env = scope.environment
-  if (!env || env.pluginId !== gitProviderId || env.provisionerId !== gitWorktreeId || !env.name) {
+  if (!env || env.pluginId !== pluginId || env.provisionerId !== provisionerId || !env.name) {
     return null
   }
 

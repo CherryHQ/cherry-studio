@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BranchRow, GitRefItem } from '../../contract/controls'
+import type { BranchRow, GitRefItem } from '../contract'
 import { GitRefPicker } from '../GitRefPickerPopover'
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
 import { makeVcsTargetScopeId } from '../vcsDiffScopeIds'
@@ -21,6 +21,8 @@ const changes = {
   setTargetBranch: vi.fn()
 }
 const rpc = { worktree, changes }
+vi.unmock('@cherrystudio/ui')
+
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useWindow: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
   usePluginEvent: vi.fn(),
@@ -83,8 +85,10 @@ describe('GitRefPickerPopover', () => {
       branch: targetBranch
     }))
   })
-  afterEach(() => {
+  afterEach(async () => {
     cleanup()
+    // Let Radix restore focus while its owning document is still mounted.
+    await new Promise((resolve) => setTimeout(resolve, 0))
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })

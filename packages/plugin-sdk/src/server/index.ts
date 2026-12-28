@@ -234,9 +234,13 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
+    /** Shared checkout root when the host has assigned this provider responsibility for repository clones. */
+    readonly repositories?: string
+    /** Earlier worktree root for managing existing environments only. */
+    readonly legacyWorktrees?: string
   }
   readonly system: {
-    /** Trusted built-ins only. The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
     shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
     /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
     findExecutable(name: string, signal?: AbortSignal): Promise<string | null>

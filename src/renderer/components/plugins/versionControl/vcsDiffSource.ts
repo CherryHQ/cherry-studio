@@ -6,13 +6,7 @@ import type {
   DiffScopeDescriptor
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import type {
-  VcsCommitDto,
-  VcsDiffScopeDto,
-  VcsRpcContract,
-  VcsStatusDto,
-  VcsTurnSnapshotDto
-} from '../contract/controls'
+import type { VcsCommitDto, VcsDiffScopeDto, VcsRpcContract, VcsStatusDto, VcsTurnSnapshotDto } from './contract'
 import { formatRefDisplayName } from './groupGitRefs'
 import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
 import { VcsDiffHeaderActions } from './VcsDiffHeaderActions'
@@ -21,7 +15,6 @@ import {
   makeVcsTargetScopeId,
   parseVcsCommitScopeId,
   parseVcsTargetScopeId,
-  VCS_DIFF_SOURCE_ID,
   VCS_STAGED_SCOPE_ID,
   VCS_TURN_SCOPE_PREFIX,
   VCS_UNSTAGED_SCOPE_ID,
@@ -29,7 +22,7 @@ import {
 } from './vcsDiffScopeIds'
 
 export { notifyVcsChangesUpdated } from './vcsChangesEvents'
-export { VCS_DIFF_SOURCE_ID, VCS_STAGED_SCOPE_ID, VCS_UNSTAGED_SCOPE_ID, VCS_WORKING_SCOPE_ID } from './vcsDiffScopeIds'
+export { VCS_STAGED_SCOPE_ID, VCS_UNSTAGED_SCOPE_ID, VCS_WORKING_SCOPE_ID } from './vcsDiffScopeIds'
 
 type CompleteVcsTurnSnapshotDto = Extract<VcsTurnSnapshotDto, { completeness: 'complete' }>
 
@@ -77,9 +70,7 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === code
 }
 
-export const vcsDiffSource: AgentDiffSourceContribution = {
-  id: VCS_DIFF_SOURCE_ID,
-  order: 10,
+export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = {
   headerActions: VcsDiffHeaderActions,
 
   async listScopes(ctx) {

@@ -10,7 +10,7 @@ The [official Git proposal](../../proposed/architecture/2026-12-28-git-official-
 
 ## Problem
 
-GitHub currently ships through the [server bootstrap](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [window bootstrap](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts). Moving only its files outside the application loses its trusted module identity, styles and checkout path. Treating a downloaded manifest as a built-in would let an ordinary import request execution privileges.
+Before the cutover, GitHub shipped through the [server bootstrap](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/src/main/services/plugins/registerBuiltinPlugins.ts) and [window bootstrap](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/src/renderer/services/plugins/registerBuiltinUiPlugins.ts). Moving only its files outside the application loses its trusted module identity, styles and checkout path. Treating a downloaded manifest as a built-in would let an ordinary import request execution privileges.
 
 A user should be able to install GitHub, review a PR with a selected Agent, edit the same draft from chat or the PR page, and archive the review after merge. Closing the page, changing accounts, losing a notification or updating the plugin must not redirect work, replay a write or remove a checkout.
 

@@ -1,3 +1,4 @@
+import { versionControlPlugin, versionControlPublication } from '@test-helpers/renderer/versionControl'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
 import { Activity, Component, memo, type ReactNode, useCallback, useMemo, useState } from 'react'
@@ -37,7 +38,6 @@ import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
-import type * as registerBuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
   attachPluginI18nBridge,
   UiPluginRegistry,
@@ -64,10 +64,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     TooltipSurface: ({ children }: { children?: ReactNode }) => <>{children}</>
   }
 })
-
-vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
-  getBuiltinUiPlugins: vi.fn(() => [])
-}))
 
 function OverviewSlots({ registry }: { registry: UiPluginRegistry }) {
   const slots = useAgentOverviewSlots((_title, body) => body, registry)
@@ -1677,54 +1673,42 @@ describe('Renderer plugin host bridges', () => {
     expect(registry.getPluginIcon('fixture.icon-settings')).toBeUndefined()
   })
 
-  it('bootstraps real built-in UI plugins inside CherryPluginUiHostProvider, activates on plugin.list, and disposes on unmount', async () => {
-    const actualBootstrap = await vi.importActual<typeof registerBuiltinUiPlugins>(
-      '@renderer/services/plugins/registerBuiltinUiPlugins'
-    )
+  it('activates only the published version controls, then retires them with the owner', async () => {
     const registry = new UiPluginRegistry()
+    const { id } = versionControlPlugin
     vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-      if (route === 'plugin.list') {
-        return actualBootstrap.getBuiltinUiPlugins().map((mod, index) => ({
-          id: mod.id,
-          version: '0.0.1',
-          builtin: true,
-          installState: 'installed-enabled' as const,
-          runtimeState: 'active' as const,
-          generation: index + 1
-        })) satisfies PluginDescriptorSummary[]
-      }
+      if (route === 'plugin.list') return [versionControlPlugin]
+      if (route === 'plugin.ui_manifest') return versionControlPublication
       return undefined
     })
-
     const view = render(
-      <CherryPluginUiHostProvider registry={registry} getBuiltins={actualBootstrap.getBuiltinUiPlugins}>
+      <CherryPluginUiHostProvider registry={registry}>
         <div>host</div>
       </CherryPluginUiHostProvider>
     )
-
     try {
-      await waitFor(() => {
-        expect(registry.isEnabled('builtin.vcs')).toBe(true)
-        expect(registry.isRegistered('builtin.github')).toBe(false)
-      })
-      expect(registry.getSettingsPage('builtin.vcs')?.contribution.titleKey).toBe('plugin.title')
-      expect(registry.isRegistered('cherry.github')).toBe(false)
-      expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
-      // Git contributes diff scopes into the host Changes panel instead of registering a duplicate right panel.
-      expect(registry.getExtensions(agentRightPanelSlot).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(false)
-      expect(registry.getExtensions(agentDiffSourcePoint).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(true)
-      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
-        expect.objectContaining({
-          pluginId: 'builtin.vcs',
-          contribution: expect.objectContaining({ id: 'git-clone', order: 10 })
-        })
-      ])
-
-      view.unmount()
+      await waitFor(() => expect(registry.isEnabled(id)).toBe(true))
       expect(registry.isRegistered('builtin.vcs')).toBe(false)
-      expect(registry.isRegistered('builtin.github')).toBe(false)
-      expect(registry.getSettingsPage('builtin.vcs')).toBeUndefined()
-      expect(registry.getSettingsPage('builtin.github')).toBeUndefined()
+      expect(registry.isRegistered('cherry.git')).toBe(false)
+      expect(registry.getSettingsPage(id)?.contribution).toMatchObject({
+        titleKey: 'plugin.title',
+        componentTitleKey: 'settings.status.title',
+        component: expect.any(Function)
+      })
+      expect(registry.getPluginIcon(id)?.svgIcon).toBe(versionControlPublication.artwork['icon.svg'])
+      expect(registry.getExtensions(agentRightPanelSlot)).toEqual([])
+      expect(registry.getExtensions(agentDiffSourcePoint)).toMatchObject([
+        { pluginId: id, contribution: { id: 'plugin.test.version-control.vcs.changes' } }
+      ])
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toMatchObject([
+        { pluginId: id, contribution: { id: 'plugin.test.version-control.git-clone', order: 10 } }
+      ])
+      await act(async () =>
+        registry.sync({ ...versionControlPlugin, installState: 'installed-disabled', runtimeState: 'dormant' })
+      )
+      expect(registry.isRegistered(id)).toBe(false)
+      expect(registry.getSettingsPage(id)).toBeUndefined()
+      expect(registry.getExtensions(agentDiffSourcePoint)).toEqual([])
       expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([])
     } finally {
       view.unmount()

@@ -21,7 +21,7 @@ import {
   type GitRefItem,
   type VcsRpcContract,
   REF_PAGE_SIZE as PAGE_SIZE
-} from '../contract/controls'
+} from './contract'
 import type { PickerReadMode } from './useWorkspaceBranch'
 
 export interface BranchOption extends BranchRow {

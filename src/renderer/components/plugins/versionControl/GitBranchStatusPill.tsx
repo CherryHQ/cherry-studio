@@ -14,7 +14,7 @@ import {
   DialogTitle
 } from '@cherrystudio/ui'
 
-import type { GitRefItem, VcsRpcContract } from '../contract/controls'
+import type { GitRefItem, VcsRpcContract } from './contract'
 import { GitRefPicker } from './GitRefPickerPopover'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
 
