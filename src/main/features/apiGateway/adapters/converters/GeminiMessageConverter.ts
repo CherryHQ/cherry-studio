@@ -130,6 +130,29 @@ function nextUIMessageId(): string {
   return `gateway-msg-${Date.now()}-${uiMessageSeq++}`
 }
 
+/**
+ * Some clients echo the model's calls but return only names. Use the preceding turn's
+ * call order for those results, reserving IDs explicitly answered in the same batch.
+ */
+function callIdsForNameOnlyResponses(previous: GeminiContent | undefined, parts: GeminiPart[]) {
+  const ids = new Map<string, Array<string | undefined>>()
+  if (
+    !Array.isArray(previous?.parts) ||
+    !parts.some((p) => p.functionResponse && p.functionResponse.id === undefined)
+  ) {
+    return ids
+  }
+
+  const answered = new Set(parts.map((p) => p.functionResponse?.id))
+  for (const { functionCall } of previous.parts) {
+    if (!functionCall?.name || (functionCall.id !== undefined && answered.has(functionCall.id))) continue
+    const queue = ids.get(functionCall.name)
+    if (queue) queue.push(functionCall.id)
+    else ids.set(functionCall.name, [functionCall.id])
+  }
+  return ids
+}
+
 /** Extract the concatenated text of a `Content`/string (used for `systemInstruction`). */
 function contentToText(content: GeminiContent | string | undefined): string {
   if (!content) return ''
@@ -289,6 +312,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
 
     for (const [contentIndex, content] of contents.entries()) {
       if (!Array.isArray(content.parts)) continue
+      const nameOnlyIds = callIdsForNameOnlyResponses(contents[contentIndex - 1], content.parts)
       for (const [partIndex, part] of content.parts.entries()) {
         const partKey = `${contentIndex}:${partIndex}`
         const functionCall = part.functionCall
@@ -319,8 +343,9 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
          * @why Client-generated functionResponse.id misses id-less functionCall; fall back to name FIFO
          * @revisit All supported Gemini CLI clients echo consistent ids on both call and response
          */
+        const responseId = functionResponse.id ?? nameOnlyIds.get(name)?.shift()
         const matchedCall =
-          (functionResponse.id !== undefined ? pendingCallsById.get(functionResponse.id)?.shift() : undefined) ??
+          (responseId !== undefined ? pendingCallsById.get(responseId)?.shift() : undefined) ??
           (functionResponse.name !== undefined
             ? pendingIdlessCallsByName.get(functionResponse.name)?.shift()
             : undefined)

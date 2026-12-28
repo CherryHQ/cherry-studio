@@ -492,6 +492,21 @@ describe('GeminiMessageConverter.toUIMessages', () => {
     })
   })
 
+  it('keeps a name-only response without taking the result of a parallel call with a matching ID', async () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('a', 'c1'), readCall('b', 'c2')] },
+          { role: 'user', parts: [readResult('B'), readResult('A', 'c1')] }
+        ]
+      })
+    )
+    await expectModelToolPairs(history, [
+      { path: 'a', content: 'A', explicitId: 'c1' },
+      { path: 'b', content: 'B', explicitId: 'c2' }
+    ])
+  })
+
   it('pairs calls to responses by explicit id regardless of response order (Gemini 3)', () => {
     const msgs = converter.toUIMessages(
       request({
