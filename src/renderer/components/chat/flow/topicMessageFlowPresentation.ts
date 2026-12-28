@@ -45,12 +45,12 @@ export function getStatusLabel(t: TFunction, status: MessageStatus, isAwaitingIn
 function getCardPalette(
   data: TopicMessageFlowNodeData,
   theme: GraphThemePalette
-): { readonly fill: string; readonly border: string } {
+): { readonly fill: string; readonly fillAlpha?: number; readonly border: string } {
   if (data.isAwaitingInput) {
     return { fill: theme.warningSubtle, border: theme.warningBorder }
   }
   if (data.isContextBoundary || data.role === 'system' || data.role === 'root') {
-    return { fill: theme.muted, border: theme.border }
+    return { fill: theme.muted, fillAlpha: 0.45, border: theme.border }
   }
   if (data.role === 'user') {
     return { fill: theme.successSubtle, border: theme.successBorder }
@@ -103,10 +103,25 @@ export function paintTopicMessageFlowNode(
     ctx.restore()
   }
 
-  // Card background and border.
+  // Card background (opaque card base + semantic surface tint + subtle shadow-xs) and border.
+  const baseAlpha = data.isInactiveBranch ? 0.55 : 1
+  ctx.save()
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.05)'
+  ctx.shadowBlur = data.isActive ? 4 : 2
+  ctx.shadowOffsetY = 1
   traceRoundedRect(ctx, x, y, width, height, radius)
+  ctx.fillStyle = theme.card
+  ctx.fill()
+  ctx.restore()
+
+  ctx.save()
+  traceRoundedRect(ctx, x, y, width, height, radius)
+  ctx.globalAlpha = baseAlpha * (cardColors.fillAlpha ?? 1)
   ctx.fillStyle = cardColors.fill
   ctx.fill()
+  ctx.restore()
+
+  traceRoundedRect(ctx, x, y, width, height, radius)
   ctx.lineWidth = data.isActive ? 1.5 : 1
   ctx.strokeStyle = borderColor
   ctx.stroke()
@@ -115,15 +130,15 @@ export function paintTopicMessageFlowNode(
   const roleLabel = getRoleLabel(t, data.role, data.isContextBoundary)
   const modelLabel = getModelShortLabel(data.modelId)
   const headerY = y + padY
-  const chipHeight = 18
+  const chipHeight = 20
 
-  ctx.font = `500 11px ${theme.fontSans}`
+  ctx.font = `500 12px ${theme.fontSans}`
   const chipTextWidth = Math.min(width - padX * 2 - 12, ctx.measureText(roleLabel).width)
   const chipWidth = chipTextWidth + 12
 
   traceRoundedRect(ctx, x + padX, headerY, chipWidth, chipHeight, 4)
   ctx.save()
-  ctx.globalAlpha = (data.isInactiveBranch ? 0.55 : 1) * 0.72
+  ctx.globalAlpha = baseAlpha * 0.7
   ctx.fillStyle = theme.background
   ctx.fill()
   ctx.restore()
@@ -137,7 +152,7 @@ export function paintTopicMessageFlowNode(
     const modelX = x + padX + chipWidth + 6
     const maxModelWidth = x + width - padX - modelX
     if (maxModelWidth > 16) {
-      ctx.font = `400 11px ${theme.fontMono}`
+      ctx.font = `400 12px ${theme.fontMono}`
       ctx.fillStyle = theme.foregroundTertiary
       ctx.fillText(truncateSingleLine(ctx, modelLabel, maxModelWidth), modelX, headerY + chipHeight / 2 + 0.5)
     }
@@ -151,9 +166,9 @@ export function paintTopicMessageFlowNode(
   ctx.textBaseline = 'top'
 
   const previewLines = wrapClampedLines(ctx, previewText, width - padX * 2, 2)
-  const previewTop = headerY + chipHeight + 10
+  const previewTop = headerY + chipHeight + 8
   for (let i = 0; i < previewLines.length; i += 1) {
-    ctx.fillText(previewLines[i], x + padX, previewTop + i * 16)
+    ctx.fillText(previewLines[i], x + padX, previewTop + i * 18)
   }
 
   // Footer row: status dot + status label (left) and formatted time (right).
@@ -161,7 +176,7 @@ export function paintTopicMessageFlowNode(
   const statusLabel = getStatusLabel(t, data.status, data.isAwaitingInput)
   const timeLabel = formatNodeTime(data.createdAt)
 
-  ctx.font = `400 11px ${theme.fontSans}`
+  ctx.font = `400 12px ${theme.fontSans}`
   ctx.fillStyle = theme.foregroundTertiary
   ctx.textAlign = 'right'
   ctx.textBaseline = 'middle'

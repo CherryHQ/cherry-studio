@@ -485,8 +485,6 @@ export class GraphCanvasEngine<TNode = unknown, TEdge = unknown> {
     ctx.save()
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     ctx.clearRect(0, 0, this.width, this.height)
-    ctx.fillStyle = this.theme.background
-    ctx.fillRect(0, 0, this.width, this.height)
 
     const { x, y, zoom } = this.viewport
     ctx.setTransform(this.dpr * zoom, 0, 0, this.dpr * zoom, this.dpr * x, this.dpr * y)
