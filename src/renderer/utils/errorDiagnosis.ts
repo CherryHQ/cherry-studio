@@ -14,7 +14,9 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
-  parseInsufficientCreditMaxTokens
+  isToolSchemaRejectionMessage,
+  parseInsufficientCreditMaxTokens,
+  parseInvalidToolSchemaFunctionName
 } from '@shared/utils/errorCategory'
 
 const logger = loggerService.withContext('errorDiagnosis')
@@ -80,10 +82,11 @@ async function generateDiagnosis(system: string, prompt: string): Promise<string
 }
 
 function buildContextHint(errorInfo: Record<string, unknown>, context?: DiagnosisContext): string {
-  const messageText = String(errorInfo.message || '').toLowerCase()
-  const responseBodyText = typeof errorInfo.responseBody === 'string' ? errorInfo.responseBody.toLowerCase() : ''
-  const dataText = typeof errorInfo.data === 'string' ? errorInfo.data.toLowerCase() : ''
-  const msg = [messageText, responseBodyText, dataText].filter(Boolean).join('\n')
+  const rawMessageText = String(errorInfo.message || '')
+  const rawResponseBodyText = typeof errorInfo.responseBody === 'string' ? errorInfo.responseBody : ''
+  const rawDataText = typeof errorInfo.data === 'string' ? errorInfo.data : ''
+  const rawMsg = [rawMessageText, rawResponseBodyText, rawDataText].filter(Boolean).join('\n')
+  const msg = rawMsg.toLowerCase()
   const status = Number(errorInfo.status) || 0
   const finishReason = String(errorInfo.finishReason ?? '').toLowerCase()
   const source = context?.errorSource || String(errorInfo.source || '')
@@ -175,6 +178,13 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     msg.includes('blocked by safety')
   ) {
     return `## Context\nThe provider's safety system blocked this request or response due to content policy. Suggest rephrasing the prompt, removing sensitive content, or switching to a model with looser safety filters. DO NOT suggest checking the API key or billing.\n`
+  }
+
+  if (isToolSchemaRejectionMessage(rawMsg)) {
+    const provider = errorInfo.provider || context?.providerId || 'the provider'
+    const toolName = parseInvalidToolSchemaFunctionName(rawMsg)
+    const toolTarget = toolName ? ` for tool "${toolName}"` : ''
+    return `## Context\n${provider} rejected the JSON Schema definition${toolTarget} in this request. This is a tool-schema compatibility error, NOT an MCP server connection failure. Suggest disabling the affected tool${toolName ? ` (${toolName})` : ''} or switching to another model, then retrying. DO NOT suggest checking whether the MCP server is started or checking API keys.\n`
   }
 
   if (isMcpErrorMessage(msg)) {

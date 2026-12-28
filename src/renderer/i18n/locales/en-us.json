@@ -2076,6 +2076,7 @@
   "error.diagnosis.image_aspect_ratio": "An attached image is too wide or too tall for the selected model. Check the error details to locate the image, then crop or split it before retrying.",
   "error.diagnosis.image_input_rejected": "The provider rejected image input for this model. Choose a vision-capable model, remove the image, or send its text instead.",
   "error.diagnosis.invalid_tool_schema": "The provider rejected a keyword in a tool schema. Turn off tools and retry, or switch models.",
+  "error.diagnosis.invalid_tool_schema_tool": "The provider rejected the schema for tool \"{{tool}}\". Disable this tool or switch models, then retry.",
   "error.diagnosis.knowledge": "Knowledge base vectorization failed",
   "error.diagnosis.local_agent_auth": "Local agent requires sign-in or authentication configuration. Sign in via the CLI or check Agent Services settings and try again.",
   "error.diagnosis.local_agent_host_required": "Required local agent host application or CLI is not installed. Install it and try again.",

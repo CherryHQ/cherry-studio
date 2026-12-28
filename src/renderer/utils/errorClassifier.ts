@@ -14,7 +14,9 @@ import {
   type ErrorCategory,
   extractProviderRequestStatus,
   getToolArgumentParseDiagnostic,
-  isErrorCategory
+  isErrorCategory,
+  isToolSchemaRejectionMessage,
+  parseInvalidToolSchemaFunctionName
 } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -140,6 +142,20 @@ function isProviderBadRequestOrRetry(error: SerializedError): boolean {
     !Array.isArray(terminal) &&
     isProviderBadRequest(terminal as SerializedError)
   )
+}
+
+export function getInvalidToolSchemaToolName(error?: SerializedError): string | undefined {
+  if (!error || error.errorSource === 'local') return undefined
+  const outerStatus = readStructuredStatus(error)
+  if (outerStatus !== undefined && outerStatus !== 400) return undefined
+  const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  const targets = providerError && providerError !== error ? [providerError, error] : [error]
+  for (const target of targets) {
+    if (!isProviderBadRequest(target)) continue
+    const toolName = parseInvalidToolSchemaFunctionName(getSafeProviderErrorMessage(target))
+    if (toolName) return toolName
+  }
+  return undefined
 }
 
 /**
@@ -356,10 +372,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
-    if (
-      /\bunsupported tool schema keyword\b/i.test(detail) ||
-      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
-    ) {
+    if (isToolSchemaRejectionMessage(detail)) {
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.invalid_tool_schema',

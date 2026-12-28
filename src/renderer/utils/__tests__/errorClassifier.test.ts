@@ -9,6 +9,7 @@ import { serializeError } from '../../../main/ai/utils/serializeError'
 import { OAuthAuthenticationRequiredError } from '../../../main/services/oauth/errors'
 import {
   classifyError,
+  getInvalidToolSchemaToolName,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
@@ -1823,5 +1824,48 @@ describe('classifyError local-llm provider errors', () => {
       i18nKey: 'error.diagnosis.unknown',
       navTarget: null
     })
+  })
+})
+
+describe('classifyError DeepSeek MCP tool schema rejection (#30752)', () => {
+  const deepseekRaw =
+    'Invalid schema for function \'mcp__s1__proteus_layout_rows\': at \'/properties/groups/items/anyOf/0/properties/start/items\': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"'
+
+  it('classifies plain Work error and serialized APICallError as bad_request invalid_tool_schema', () => {
+    const plainWorkError = makeError({ message: `API Error: 400 ${deepseekRaw}` })
+    const apiCallError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://api.deepseek.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: deepseekRaw } })
+      })
+    )
+
+    for (const error of [plainWorkError, apiCallError]) {
+      expect(classifyError(error, 'deepseek')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.invalid_tool_schema',
+        navTarget: '/settings/provider?id=deepseek'
+      })
+      expect(getInvalidToolSchemaToolName(error)).toBe('mcp__s1__proteus_layout_rows')
+    }
+
+    const retryWrapped = makeCopiedRetry('Bad Request', [apiCallError])
+    expect(getInvalidToolSchemaToolName(retryWrapped)).toBe('mcp__s1__proteus_layout_rows')
+    expect(getInvalidToolSchemaToolName(makeError({ statusCode: 401, message: deepseekRaw }))).toBeUndefined()
+    expect(
+      getInvalidToolSchemaToolName(makeError({ statusCode: 400, message: deepseekRaw, errorSource: 'local' }))
+    ).toBeUndefined()
+    expect(
+      getInvalidToolSchemaToolName(
+        makeError({
+          statusCode: 400,
+          message: 'Bad Request',
+          responseBody: JSON.stringify({ request: { message: deepseekRaw } })
+        })
+      )
+    ).toBeUndefined()
   })
 })

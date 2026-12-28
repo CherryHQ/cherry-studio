@@ -6,7 +6,7 @@ import { loggerService } from '@logger'
 import { isMcpCancellation } from '@main/ai/mcp/mcpAbort'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import { redactToShape } from '@main/ai/utils/redactToShape'
-import { stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
+import { normalizeTupleArrayItems, stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { McpResource, McpTool } from '@shared/types/mcp'
 
@@ -44,7 +44,7 @@ function toSdkTool(tool: McpTool): Tool {
   const sdkTool: Tool = stripCatalogFields(tool)
   delete sdkTool.outputSchema
   if (sdkTool.inputSchema && typeof sdkTool.inputSchema === 'object') {
-    sdkTool.inputSchema = stripIncompatibleSchemaPatterns(sdkTool.inputSchema)
+    sdkTool.inputSchema = stripIncompatibleSchemaPatterns(normalizeTupleArrayItems(sdkTool.inputSchema))
   }
   return sdkTool
 }

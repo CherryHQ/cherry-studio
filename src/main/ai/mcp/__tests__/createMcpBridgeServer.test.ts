@@ -388,4 +388,44 @@ describe('createMcpBridgeServer', () => {
       await client.close()
     }
   })
+
+  it('normalizes draft-07 tuple items arrays on advertised MCP tool schemas without mutating catalog entries (#30752)', async () => {
+    const cachedTool = {
+      ...searchTool(),
+      name: 'proteus_layout_rows',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          groups: {
+            type: 'array',
+            items: {
+              anyOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    start: {
+                      type: 'array',
+                      items: [{ type: 'number' }, { type: 'number' }]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+    mocks.listTools.mockReturnValue([cachedTool])
+
+    const bridge = createMcpBridgeServer('server-1')
+    const client = await connectClient(bridge)
+    try {
+      const { tools } = await client.listTools()
+      const startItems = (tools[0].inputSchema as any).properties.groups.items.anyOf[0].properties.start.items
+      expect(startItems).toEqual({ type: 'number' })
+      expect(Array.isArray(cachedTool.inputSchema.properties.groups.items.anyOf[0].properties.start.items)).toBe(true)
+    } finally {
+      await client.close()
+    }
+  })
 })

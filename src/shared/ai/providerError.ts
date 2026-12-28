@@ -3,7 +3,12 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  formatSafeInvalidToolSchemaSummary,
+  isDashScopeModerationError
+} from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 import { clampSurrogateBoundary } from '../utils/text'
 
@@ -76,6 +81,18 @@ function containsEncodedContainer(text: string): boolean {
   return JSON_CONTAINER_PATTERN.test(candidate) || HTML_DOCUMENT_PATTERN.test(candidate)
 }
 
+function safeInvalidToolSchemaSummary(text: string): string {
+  let candidate = text.trimStart()
+  candidate = candidate.replace(HTTP_STATUS_JSON_PREFIX, '').trimStart()
+  while (candidate.startsWith('"') || candidate.startsWith("'") || candidate.startsWith('\\')) {
+    candidate = candidate.slice(1).trimStart()
+  }
+  // Raw/truncated JSON envelopes must stay dropped so echoed fields cannot spoof a rejection.
+  if (candidate.startsWith('{') || candidate.startsWith('[')) return ''
+  const summary = formatSafeInvalidToolSchemaSummary(text)
+  return summary ? redactSecretText(summary) : ''
+}
+
 function providerPayloadText(value: unknown): string {
   if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
   let parsed: unknown = value
@@ -85,7 +102,7 @@ function providerPayloadText(value: unknown): string {
     try {
       parsed = JSON.parse(text)
     } catch {
-      if (containsEncodedContainer(text)) return ''
+      if (containsEncodedContainer(text)) return safeInvalidToolSchemaSummary(text)
       return actionableText(value)
     }
   }
