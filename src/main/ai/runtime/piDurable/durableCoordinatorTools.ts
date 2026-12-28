@@ -214,10 +214,14 @@ export function createDurableCoordinatorTools(
             }
           )
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
-          if (!trusted || approval.isDisabled(name) || approval.getInteractionState().readonlyEventTurn)
-            throw new Error(UNAVAILABLE)
+          if (!trusted || approval.isDisabled(name)) throw new Error(UNAVAILABLE)
           if (typeof trusted === 'string') throw new Error(trusted)
           const { origin, singleCall, headless } = trusted
+          if (
+            approval.getInteractionState().readonlyEventTurn &&
+            !(origin.isEventWake && (tool.name === 'send_to_user' || tool.name === 'list_work'))
+          )
+            throw new Error(UNAVAILABLE)
           if (!mayUseTool(origin, tool, args.action)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)

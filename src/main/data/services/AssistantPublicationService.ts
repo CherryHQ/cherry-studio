@@ -14,6 +14,7 @@ import {
   type AssistantWorkRow
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
+import { AgentSessionDeliveryEnvelopeSchema } from '@shared/ai/agentSessionDelivery'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import type {
   AssistantConversation,
@@ -333,6 +334,57 @@ function scopedCardTx(tx: DbOrTx, facts: WorkFacts, project: ReturnType<typeof r
   }
 }
 
+function isVerifiedEventWakeTx(tx: DbOrTx, binding: CoordinatorBinding, sourceId: string): boolean {
+  const row = tx
+    .select({
+      status: messages.deliveryStatus,
+      turnRef: messages.deliveryTurnRef,
+      inReplyTo: messages.deliveryInReplyTo,
+      senderSessionId: messages.deliverySenderSessionId,
+      replyId: messages.replyId,
+      data: messages.data,
+      envelope: messages.delivery
+    })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, sourceId),
+        eq(messages.sessionId, binding.mainSessionId),
+        eq(messages.role, 'user'),
+        eq(messages.status, 'success')
+      )
+    )
+    .get()
+  if (
+    !row ||
+    row.status !== 'delivering' ||
+    !row.turnRef ||
+    row.replyId !== row.turnRef ||
+    row.inReplyTo !== null ||
+    row.senderSessionId !== binding.mainSessionId ||
+    row.data.locallyHandled ||
+    row.data.stagedFollowup ||
+    row.data.managedScheduleRunId
+  )
+    return false
+  const parsed = AgentSessionDeliveryEnvelopeSchema.safeParse(row.envelope)
+  if (!parsed.success) return false
+  const env = parsed.data
+  return (
+    env.wakeupKind === 'mcp-events' &&
+    env.replyPolicy === 'none' &&
+    !env.coordinated &&
+    !env.delegation &&
+    !env.scheduledRun &&
+    !env.projectEvent &&
+    env.sourceMessageId === null &&
+    env.sender.sessionId === binding.mainSessionId &&
+    env.sender.agentId === binding.agentId &&
+    env.receiver.sessionId === binding.mainSessionId &&
+    env.receiver.agentId === binding.agentId
+  )
+}
+
 function globalSession(tx: DbOrTx) {
   return pa.getGlobalBindingTx(tx)?.mainSessionId ?? unavailable()
 }
@@ -449,6 +501,12 @@ class AssistantPublicationService {
       (!isProject || input.project?.workspaceId === binding.workspaceId)
     )
       return { input }
+    if (
+      (kind === undefined || kind === 'notice') &&
+      (!isProject || readProjectTx(tx, binding.workspaceId!).state === 'active') &&
+      isVerifiedEventWakeTx(tx, binding, sourceId)
+    )
+      return { eventWake: true as const }
     const receipt = pa.readCoordinatorReceipt(sessionId, sourceId, tx)
     if (receipt?.status !== 'delivering') return
     const work = works.byDeliveryTx(tx, receipt.requestId)
@@ -462,7 +520,7 @@ class AssistantPublicationService {
 
   claimMissingTx(tx: DbOrTx, sessionId: string, sourceId: string) {
     const target = this.recipientTx(tx, sessionId, sourceId)
-    if (!target || target.work || answeredTx(tx, sessionId, sourceId)) return false
+    if (!target || 'eventWake' in target || target.work || answeredTx(tx, sessionId, sourceId)) return false
     if (
       tx
         .select({ id: assignments.deliveryId })
@@ -483,7 +541,12 @@ class AssistantPublicationService {
     previous?: Pick<AssistantDeclaration, 'id' | 'createdAt'> & { text: string }
   } {
     const target = this.recipientTx(tx, sessionId, sourceId, response.kind)
-    if (!target || (target.progress && response.kind !== 'progress')) unavailable()
+    if (!target) unavailable()
+    if ('eventWake' in target) {
+      if (response.kind !== 'notice' || response.work || response.covered || response.files?.length) unavailable()
+      return {}
+    }
+    if (target.progress && response.kind !== 'progress') unavailable()
     const { covered, files } = response
     if (covered && (response.kind !== 'answer' || !covered.length || new Set(covered).size !== covered.length))
       unavailable()
@@ -690,7 +753,8 @@ class AssistantPublicationService {
         own?.project?.workspaceId ??
         row.workspaceId ??
         work.find((w) => w.workRef === workRef)?.workspaceId ??
-        (workRef && revision ? works.byRevisionTx(tx, workRef, revision)?.workspaceId : undefined)
+        (workRef && revision ? works.byRevisionTx(tx, workRef, revision)?.workspaceId : undefined) ??
+        binding.workspaceId
       const entry: AssistantEntry = {
         id,
         kind,
