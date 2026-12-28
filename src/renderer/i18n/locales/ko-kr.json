@@ -4299,7 +4299,6 @@
   "notification.tip": "앱이 백그라운드에 있을 때 시스템 팝업을 제어합니다. 알림 센터의 카테고리는 별도로 설정합니다.",
   "ocr.processing": "OCR 처리 중...",
   "onboarding.cloud.no_available_models": "이 계정에서 사용할 수 있는 모델이 없습니다. 다른 제공자를 설정하여 계속하세요.",
-  "onboarding.privacy.accept_and_continue": "동의하고 계속",
   "onboarding.privacy.accept_policy": "개인정보 처리방침에 동의",
   "onboarding.privacy.notice": "다음 내용을 읽고 동의합니다:",
   "onboarding.privacy.period": ".",

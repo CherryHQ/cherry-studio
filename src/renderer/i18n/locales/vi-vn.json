@@ -4299,7 +4299,6 @@
   "notification.tip": "Điều khiển thông báo hệ thống khi ứng dụng chạy nền. Các danh mục trong trung tâm thông báo được cấu hình riêng.",
   "ocr.processing": "Đang xử lý OCR...",
   "onboarding.cloud.no_available_models": "Tài khoản này không có mô hình nào khả dụng. Hãy thiết lập nhà cung cấp khác để tiếp tục.",
-  "onboarding.privacy.accept_and_continue": "Đồng ý và tiếp tục",
   "onboarding.privacy.accept_policy": "Đồng ý với Chính sách quyền riêng tư",
   "onboarding.privacy.notice": "Tôi đã đọc và đồng ý với",
   "onboarding.privacy.period": ".",

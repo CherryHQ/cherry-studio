@@ -4299,7 +4299,6 @@
   "notification.tip": "アプリがバックグラウンドにあるときのシステム通知を設定します。通知センターのカテゴリーは個別に設定します。",
   "ocr.processing": "OCR処理中...",
   "onboarding.cloud.no_available_models": "このアカウントで利用できるモデルがありません。続行するには別のプロバイダーを設定してください。",
-  "onboarding.privacy.accept_and_continue": "同意して続行",
   "onboarding.privacy.accept_policy": "プライバシーポリシーに同意する",
   "onboarding.privacy.notice": "以下を読み、同意します：",
   "onboarding.privacy.period": "",

@@ -4299,7 +4299,6 @@
   "notification.tip": "控制应用在后台时的系统弹窗。通知中心的分类开关单独设置。",
   "ocr.processing": "OCR 处理中...",
   "onboarding.cloud.no_available_models": "当前账户没有可用模型，请配置其他服务商后继续。",
-  "onboarding.privacy.accept_and_continue": "同意并继续",
   "onboarding.privacy.accept_policy": "同意隐私协议",
   "onboarding.privacy.notice": "我已阅读并同意",
   "onboarding.privacy.period": "",
