@@ -19,7 +19,6 @@ import type { RegressionApp } from '../RegressionApp'
 /** The runtime delivers the prediction instruction as the last user message of its own model request. */
 const SUGGESTION_MARKER = '[SUGGESTION MODE:'
 const SUGGESTION_LABEL = 'Prompt prediction'
-const SUGGESTION_PREFERENCE = 'agent.input.suggestions.enabled'
 
 type ChatMessage = { role?: string; content?: unknown }
 
@@ -111,7 +110,7 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
       .filter({ has: page.getByRole('button', { name: agentName, exact: true }) })
       .filter({ has: page.getByRole('button', { name: 'New task', exact: true, includeHidden: true }) })
   const original = await page.evaluate(async () => ({
-    suggestions: await window.api.preference.get(SUGGESTION_PREFERENCE),
+    suggestions: await window.api.preference.get('agent.input.suggestions.enabled'),
     naming: await window.api.preference.get('topic.naming.enabled')
   }))
   /** Waits for the chat request that satisfies `match`; other requests are recorded, not answered. */
@@ -413,7 +412,7 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
           .evaluate(
             ({ suggestions, naming }) =>
               window.api.preference.setMultiple({
-                [SUGGESTION_PREFERENCE]: suggestions,
+                'agent.input.suggestions.enabled': suggestions,
                 'topic.naming.enabled': naming
               }),
             original

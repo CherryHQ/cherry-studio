@@ -24,7 +24,7 @@ const SHORT_PLUGIN_ID = 'mp216-short-description'
 /** About 8,000 CSS pixels at the 13px description font: more than three lines at any width the detail column takes. */
 const LONG_URL = `https://docs.example.com/mp-216/${'a'.repeat(1200)}#anchor`
 const LONG_DESCRIPTION = `Cherry Studio 插件详情描述溢出回归用例 MP-216 (long URL description). The address below has no break opportunity and must stay readable to its trailing anchor after Expand: ${LONG_URL}`
-const SHORT_DESCRIPTION = 'Short description MP-216'
+const SHORT_DESCRIPTION = 'Short description fits (MP-216)'
 
 interface DescriptionMetrics {
   text: string

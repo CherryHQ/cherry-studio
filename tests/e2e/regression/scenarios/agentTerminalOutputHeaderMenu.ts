@@ -340,9 +340,12 @@ export async function agentTerminalOutputHeaderMenu(app: RegressionApp, page: Pa
       await findInput.fill(firstLine)
       await expect(surface.locator('pre mark'), 'the needle highlights its match in the output').toHaveText(firstLine)
       await screenshot('MP-214 find bar focused inside the output view')
+      await findInput.fill('')
+      await expect(surface.locator('pre mark'), 'clearing the query removes the highlights').toHaveCount(0)
+      await findInput.fill(firstLine)
+      await expect(surface.locator('pre mark')).toHaveText(firstLine)
       await searchBar.getByRole('button', { name: CLOSE, exact: true }).click()
       await expect(searchBar).toHaveCount(0)
-      await expect(surface.locator('pre mark')).toHaveCount(0)
       await expect(output).toContainText(firstLine)
     })
 
