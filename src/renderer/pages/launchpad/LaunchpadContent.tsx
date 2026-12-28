@@ -617,7 +617,7 @@ export function LaunchpadContent({
         searchRef.current?.focus()
       }}
       clearLabel={t('globalSearch.clear')}
-      className="text-center focus-visible:text-left"
+      className={compact ? 'text-center focus-visible:text-left' : 'text-left'}
       containerClassName="rounded-full border-border/50 bg-background/35 backdrop-blur-sm"
     />
   )
