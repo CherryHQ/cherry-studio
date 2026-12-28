@@ -1,9 +1,12 @@
 import { application } from '@application'
 import { redactionAuditService } from '@data/services/RedactionAuditService'
+import { redactionEntryService } from '@data/services/RedactionEntryService'
 import { loggerService } from '@logger'
 import {
   DEFAULT_REDACTION_SETTINGS,
+  RedactionWhitelistItemSchema,
   type RedactionLiveEvent,
+  type RedactionPreferences,
   type RedactionRetentionDays,
   type RedactionSettings
 } from '@shared/data/types/redaction'
@@ -27,15 +30,24 @@ export interface RedactionExemptionTarget {
   isLocalProvider?: boolean
 }
 
+type DetectionSettings = RedactionSettings & { entriesUnavailable?: true }
+
 export class RedactionService {
   readonly sessions = new SessionMapperRegistry()
 
-  getSettings(): RedactionSettings {
+  getSettings(): DetectionSettings {
+    let preferences: RedactionPreferences
     try {
-      if (!application.isReady()) return DEFAULT_REDACTION_SETTINGS
-      return application.get('PreferenceService').get('feature.redaction.settings') ?? DEFAULT_REDACTION_SETTINGS
+      preferences = application.get('PreferenceService').get('feature.redaction.settings')
     } catch {
       return DEFAULT_REDACTION_SETTINGS
+    }
+    if (!preferences?.enabled) return { ...DEFAULT_REDACTION_SETTINGS, ...preferences }
+    try {
+      return { ...preferences, ...redactionEntryService.getEntries() }
+    } catch {
+      // Preserve the saved failure policy and built-in detectors when records cannot be read.
+      return { ...preferences, customRules: [], whitelist: [], entriesUnavailable: true }
     }
   }
 
@@ -67,7 +79,7 @@ export class RedactionService {
   redactTextSafe(
     text: string,
     sessionId: string,
-    settings: RedactionSettings,
+    settings: DetectionSettings,
     options: { timeoutMs?: number; extraDetectors?: readonly RedactionDetector[] } = {}
   ): { redactedText: string; hits: RedactionHitSummary[]; degraded: boolean; degradedReason: string | null } {
     const budgetMs = options.timeoutMs ?? 150
@@ -84,11 +96,13 @@ export class RedactionService {
           budgetMs
         })
       }
+      if (settings.entriesUnavailable && settings.failureMode === 'fail-closed')
+        throw new Error('Redaction entries unavailable')
       return {
         redactedText: result.redactedText,
         hits: result.hits,
-        degraded: false,
-        degradedReason: null
+        degraded: !!settings.entriesUnavailable,
+        degradedReason: settings.entriesUnavailable ? 'Redaction entries unavailable' : null
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -123,28 +137,11 @@ export class RedactionService {
   }
 
   async whitelistByHash(valueHash: string, note?: string): Promise<boolean> {
-    const original = redactionAuditService.revealOriginalByHash(valueHash)
-    if (!original) return false
-
-    const preferences = application.get('PreferenceService')
-    const current = preferences.get('feature.redaction.settings') ?? DEFAULT_REDACTION_SETTINGS
-    const normalized = original.trim()
-    if (!normalized) return false
-    if (current.whitelist.some((item) => item.value === normalized)) return true
-
-    const next: RedactionSettings = {
-      ...current,
-      whitelist: [
-        ...current.whitelist,
-        {
-          id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          value: normalized,
-          ...(note ? { note } : {}),
-          createdAt: Date.now()
-        }
-      ]
-    }
-    await preferences.set('feature.redaction.settings', next)
+    const value = RedactionWhitelistItemSchema.shape.value.safeParse(
+      redactionAuditService.revealOriginalByHash(valueHash)?.trim()
+    )
+    if (!value.success) return false
+    redactionEntryService.addWhitelistItem(value.data, note)
     return true
   }
 
