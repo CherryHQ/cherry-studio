@@ -3671,6 +3671,7 @@
   "message.restore.failed": "Przywracanie nie powiodło się",
   "message.restore.success": "Przywrócono pomyślnie",
   "message.retry.status": "Ponawianie z modelem {{model}} · próba {{attempt}}",
+  "message.retry.status_in": "Ponawianie z modelem {{model}} · próba {{attempt}} za {{seconds}} s",
   "message.save.success.title": "Zapisano pomyślnie",
   "message.searching": "Wyszukiwanie...",
   "message.success.excel.export": "Pomyślnie wyeksportowano do programu Excel",

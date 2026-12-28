@@ -3671,6 +3671,7 @@
   "message.restore.failed": "Восстановление не удалось",
   "message.restore.success": "Успешно восстановлено",
   "message.retry.status": "Повторная попытка с {{model}} · попытка {{attempt}}",
+  "message.retry.status_in": "Повторная попытка с {{model}} · попытка {{attempt}} через {{seconds}} с",
   "message.save.success.title": "Успешно сохранено",
   "message.searching": "Идет поиск...",
   "message.success.excel.export": "Excel успешно экспортирован",

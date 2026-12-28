@@ -3629,6 +3629,7 @@
   "message.restore.failed": "Η αποκατάσταση απέτυχε",
   "message.restore.success": "Η αποκατάσταση ήταν επιτυχής",
   "message.retry.status": "Επανάληψη με {{model}} · προσπάθεια {{attempt}}",
+  "message.retry.status_in": "Επανάληψη με {{model}} · προσπάθεια {{attempt}} σε {{seconds}} δευτ.",
   "message.save.success.title": "Η αποθήκευση ήταν επιτυχής",
   "message.searching": "Αναζήτηση...",
   "message.success.excel.export": "Η εξαγωγή του Excel ολοκληρώθηκε με επιτυχία",

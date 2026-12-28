@@ -3629,6 +3629,7 @@
   "message.restore.failed": "Ripristino non riuscito",
   "message.restore.success": "Ripristino riuscito",
   "message.retry.status": "Nuovo tentativo con {{model}} · tentativo {{attempt}}",
+  "message.retry.status_in": "Nuovo tentativo con {{model}} · tentativo {{attempt}} tra {{seconds}} s",
   "message.save.success.title": "Salvataggio riuscito",
   "message.searching": "Ricerca...",
   "message.success.excel.export": "Esportazione in Excel riuscita",

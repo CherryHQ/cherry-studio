@@ -3629,6 +3629,7 @@
   "message.restore.failed": "Restore failed",
   "message.restore.success": "Restored successfully",
   "message.retry.status": "Retrying with {{model}} · attempt {{attempt}}",
+  "message.retry.status_in": "Retrying with {{model}} · attempt {{attempt}} in {{seconds}}s",
   "message.save.success.title": "Saved successfully",
   "message.searching": "Searching...",
   "message.success.excel.export": "Excel exported successfully",
