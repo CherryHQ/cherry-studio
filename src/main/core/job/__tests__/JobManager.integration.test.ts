@@ -108,6 +108,7 @@ interface BootstrapOptions {
    * caller MUST call `vi.useRealTimers()` itself.
    */
   keepFakeTimers?: boolean
+  fakeDate?: boolean
 }
 
 async function bootstrapManager(opts: BootstrapOptions = {}): Promise<{
@@ -161,7 +162,7 @@ async function bootstrapManager(opts: BootstrapOptions = {}): Promise<{
   // handler hangs forever. Drain the dispatch chain under fake timers —
   // advance generously so handler internal sleeps fire and finalizeJob
   // completes before we switch back.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: opts.fakeDate ? ['setTimeout', 'clearTimeout', 'Date'] : ['setTimeout', 'clearTimeout'] })
   void jobManager._doAllReady()
   if (opts.beforeRecovery) await opts.beforeRecovery(jobManager)
   await vi.advanceTimersByTimeAsync(60_000)
@@ -187,6 +188,38 @@ describe('JobManager integration', () => {
   })
 
   describe('startup recovery', () => {
+    it('keeps the pending interval deadline and then waits a full period', async () => {
+      const ms = 60 * 60_000
+      const due = Date.now() + ms / 2
+      const { id } = jobScheduleService.create({
+        type: 'task.retry',
+        trigger: { kind: 'interval', ms },
+        jobInputTemplate: { message: 'scheduled' },
+        catchUpPolicy: { kind: 'skip-missed' },
+        enabled: true
+      })
+      jobScheduleService.setNextRun(id, due)
+
+      const { scheduler, jobManager } = await bootstrapManager({
+        handlers: [['task.retry', makeSlowHandler('retry') as JobHandler]],
+        fakeDate: true,
+        keepFakeTimers: true
+      })
+      try {
+        expect(jobScheduleService.getById(id)?.nextRun).toBe(new Date(due).toISOString())
+        await vi.advanceTimersByTimeAsync(due - Date.now() - 1)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(0)
+        await vi.advanceTimersByTimeAsync(100)
+        expect(jobService.list({ scheduleId: id })).toMatchObject([
+          { status: 'completed', scheduledAt: new Date(due).toISOString() }
+        ])
+        expect(jobScheduleService.getById(id)?.nextRun).toBe(new Date(due + ms).toISOString())
+      } finally {
+        vi.useRealTimers()
+        await teardownManager(scheduler, jobManager)
+      }
+    })
+
     it('abandon: turns every non-terminal job into cancelled', async () => {
       const dbh = MockMainDbServiceExport.dbService.getDb() as DbType
 

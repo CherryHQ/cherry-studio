@@ -574,7 +574,7 @@ export class JobManager extends BaseService {
       for (const schedule of schedules) {
         if (interruptedAt({ step: 'arm', schedules })) return
         try {
-          this.armSchedule(schedule)
+          this.armSchedule(schedule, 'startup')
         } catch (err) {
           logger.error('armSchedule failed', err as Error, { scheduleId: schedule.id })
         }
@@ -2244,7 +2244,7 @@ export class JobManager extends BaseService {
    * A spent `once` schedule (its natural fire already happened) is never
    * re-armed — see the guard below.
    */
-  private armSchedule(schedule: JobScheduleSnapshot): void {
+  private armSchedule(schedule: JobScheduleSnapshot, mode: 'register' | 'startup' = 'register'): void {
     if (!schedule.enabled || schedule.trigger.kind === 'external') return
     // Dispose any prior registration BEFORE the spent-once guard below: an
     // update that turns an armed one-shot spent (e.g. rescheduling it onto a
@@ -2277,7 +2277,7 @@ export class JobManager extends BaseService {
     const scheduler = application.get('SchedulerService')
     const scheduleKey = `schedule:${schedule.id}`
     const trigger: Trigger = schedule.trigger
-    const disp = scheduler.registerSchedule(scheduleKey, trigger, async () => {
+    const onFire = async () => {
       // Autonomy gate (pause hold or post-release barrier) — placed BEFORE
       // the try/finally so the suppressed fire writes neither the enqueue nor
       // markFired. Interval chains re-arm in the scheduler wrapper (gating
@@ -2327,11 +2327,12 @@ export class JobManager extends BaseService {
           })
         }
       }
-    })
+    }
+    const persistedNextRun = schedule.nextRun === null ? null : Date.parse(schedule.nextRun)
+    const disp = scheduler.registerSchedule(scheduleKey, trigger, onFire, mode === 'startup' ? persistedNextRun : null)
     this.scheduleDisposables.set(schedule.id, disp)
     try {
       const nextRun = scheduler.getNextRun(scheduleKey)?.getTime() ?? null
-      const persistedNextRun = schedule.nextRun === null ? null : Date.parse(schedule.nextRun)
       if (nextRun !== persistedNextRun) jobScheduleService.setNextRun(schedule.id, nextRun)
     } catch (err) {
       logger.warn('Failed to persist nextRun after arming schedule', {
