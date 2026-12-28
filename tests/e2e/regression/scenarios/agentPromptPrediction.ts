@@ -95,10 +95,11 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
   const view = page.locator('[data-ui~="agent.view"]:visible').first()
   const composerSlot = view.locator('[data-ui~="chat.composer"]').filter({ visible: true })
   const composer = composerSlot.locator('[data-ui~="part:composer-input"] [contenteditable="true"]').first()
-  /** Clears the composer draft. Playwright's fill('') on the ProseMirror editor occasionally leaves the text behind, so retry. */
+  /** Clears the composer draft through select-all + Backspace; Playwright's fill('') can leave the ProseMirror draft behind on macOS, so retry. */
   const clearComposer = async () => {
     await expect(async () => {
-      await composer.fill('')
+      await composer.press('ControlOrMeta+a')
+      await composer.press('Backspace')
       await expect(composer).toHaveText('')
     }).toPass({ timeout: 15_000, intervals: [500, 1000, 2000] })
   }
