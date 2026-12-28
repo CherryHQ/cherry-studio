@@ -14,7 +14,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 import { toProviderTransportError } from '@main/ai/utils/customFetch'
 import { isCompactionContentFilterError } from '@shared/ai/providerError'
-import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
+import { extractHttpStatus, isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
@@ -123,6 +123,7 @@ export function nativeOutcomeTerminal(
       const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
       const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
+      const statusCode = extractHttpStatus(failure.message)
       const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
       return {
         status: 'error',
@@ -130,6 +131,7 @@ export function nativeOutcomeTerminal(
           transport ??
           Object.assign(failure, {
             reason: input.error?.code,
+            ...(statusCode === 402 ? { statusCode } : {}),
             ...(outputLimited && outputLimit),
             ...(compactionFiltered && compactionContentFiltered)
           })

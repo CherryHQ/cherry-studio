@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
@@ -65,6 +66,19 @@ describe('nativeOutcomeTerminal', () => {
     const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
     if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
     expect(terminal.error.message).toBe(message)
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each(['model_error', 'model-error'])('keeps a native 402 quota rejection local for %s', (code) => {
+    const message =
+      '402: {"error":{"code":"INSUFFICIENT_TOKENS","message":"Баланс токенов исчерпан. Пополните баланс, чтобы продолжить."}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error.message).toBe(message)
+    expect(serializeError(terminal.error)).toMatchObject({ statusCode: 402 })
     const failure = classifyAiSdkFailure(terminal.error)
     expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
     expect(shouldReportFailure(failure)).toBe(false)
