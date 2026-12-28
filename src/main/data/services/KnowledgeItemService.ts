@@ -192,7 +192,11 @@ export class KnowledgeItemService {
     const { limit, type, groupId, sortBy } = query
     const sortOrder = query.sortOrder ?? (sortBy === 'updatedAt' ? 'desc' : 'asc')
 
-    const filterConditions: SQL[] = [eq(knowledgeItemTable.baseId, baseId), ne(knowledgeItemTable.status, 'deleting')]
+    const filterConditions: SQL[] = [
+      eq(knowledgeItemTable.baseId, baseId),
+      ne(knowledgeItemTable.status, 'deleting'),
+      sql`CASE WHEN json_valid(${knowledgeItemTable.data}) THEN json_type(${knowledgeItemTable.data}) = 'object' ELSE 0 END`
+    ]
 
     if (type !== undefined) {
       filterConditions.push(eq(knowledgeItemTable.type, type))
@@ -303,10 +307,7 @@ export class KnowledgeItemService {
       .orderBy(knowledgeItemTable.createdAt, knowledgeItemTable.id)
       .all()
 
-    return rows.flatMap((row) => {
-      const item = tryRowToKnowledgeItem(row)
-      return item ? [item] : []
-    })
+    return rows.map((row) => rowToKnowledgeItem(row))
   }
 
   getRootItemsByBaseId(baseId: string): KnowledgeItem[] {
@@ -733,10 +734,7 @@ export class KnowledgeItemService {
         ${leafFilter}
     `)
 
-    return rows.flatMap((row) => {
-      const item = tryRowToKnowledgeItem(row)
-      return item ? [item] : []
-    })
+    return rows.map((row) => rowToKnowledgeItem(row))
   }
 
   updateStatus(id: string, status: Exclude<KnowledgeItemStatus, 'failed'>, update?: never): KnowledgeItem
