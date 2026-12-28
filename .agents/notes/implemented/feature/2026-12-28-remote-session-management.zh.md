@@ -10,7 +10,7 @@ Remote Access 此前仅暴露 `agent.sessions.list`、`agent.sessions.get` 和 `
 
 ## 决策
 
-在现有智能体授权下，通过向后兼容的 v1 `.looseObject()` 扩展声明 `connection.hello.agentSessionManagementVersion: 1`，并在 `packages/remote-protocol/src/agent/sessionManagement.ts` 中集中定义新的 RPC 描述符。
+在现有智能体授权下暴露新的远程会话生命周期与组织 RPC，不新增 `connection.hello` 能力标志，并在 `packages/remote-protocol/src/agent/sessionManagement.ts` 中集中定义描述符。客户端依赖 `sessionSchema` 增量字段的存在性以及旧宿主返回的 JSON-RPC `METHOD_NOT_FOUND` 进行兼容降级。
 
 以增量方式扩展 `sessionSchema`，增加可选字段 `pinned`、`completedAt`、`linkedSource`、`lastActivityAt` 和 `deletedAt`。在 `buildSessionSummaries` 中通过单次批量查询（`pinService.getPinnedEntityIds`）投影置顶状态以避免 N+1 查询，并在 `listByCursor` 与 `readById` 中保持 `linkedSource` 一致。
 
@@ -24,11 +24,14 @@ Remote Access 此前仅暴露 `agent.sessions.list`、`agent.sessions.get` 和 `
 
 ## Alternatives considered
 
-将 `agent.sessions.update` 和 `agent.sessions.setWorkspace` 包装为 `commandId` 命令回执的方案被否决，因为这两类操作天然状态收敛，不应消耗单设备的回执额度。通过 Remote Access 暴露永久清理会话的方案被否决，以避免远程误操作造成不可逆数据丢失，永久清理仍仅限桌面端。按需手动触发 LLM 自动重命名的 RPC（`agent.sessions.autoRename`）推迟到后续版本，因为主进程已支持回合结束后自动 AI 命名并通过 `session.updated` 同步。
+- 否决了在 `connection.hello` 中新增扁平的按功能会话管理版本标志的方案，以防止 `connection.hello` 标志蔓延（遵循 [2026-11-12-remote-task-api.md](2026-11-12-remote-task-api.md)），因为 `sessionSchema` 增量字段由字段存在性驱动，新增方法在旧宿主上通过 JSON-RPC `METHOD_NOT_FOUND` 降级。
+- 否决了将 `agent.sessions.update` 和 `agent.sessions.setWorkspace` 包装为 `commandId` 命令回执的方案，因为这两类操作天然状态收敛，不应消耗单设备的回执额度。
+- 否决了通过 Remote Access 暴露永久清理会话的方案，以避免远程误操作造成不可逆数据丢失；永久清理仍仅限桌面端。
+- 按需手动触发 LLM 自动重命名的 RPC（`agent.sessions.autoRename`）推迟到后续版本，因为主进程已支持回合结束后自动 AI 命名并通过 `session.updated` 同步。
 
 ## 验证
 
-- AC1 — `packages/remote-protocol/src/connection.ts`、`packages/remote-protocol/src/agent/resources.ts`、`packages/remote-protocol/tests/sessionManagement.test.ts`、`src/main/data/services/PinService.ts`、`src/main/data/services/__tests__/PinService.test.ts`、`src/main/services/remoteAccess/agentQueries.ts` 和 `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` 声明 `agentSessionManagementVersion: 1`，通过批量置顶查询投影增量 `sessionSchema` 字段，并验证 v0/v1 向后兼容性。
+- AC1 — `packages/remote-protocol/src/agent/resources.ts`、`packages/remote-protocol/tests/sessionManagement.test.ts`、`src/main/data/services/PinService.ts`、`src/main/data/services/__tests__/PinService.test.ts`、`src/main/services/remoteAccess/agentQueries.ts` 和 `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` 在不新增 `connection.hello` 标志的前提下，通过批量置顶查询投影增量 `sessionSchema` 字段，并验证 v0/v1 向后兼容性。
 - AC2 — `packages/remote-protocol/src/agent/sessionManagement.ts`、`src/main/data/services/AgentSessionService.ts`、`src/main/data/services/__tests__/AgentSessionService.test.ts`、`src/main/services/remoteAccess/agentSessionManagementHandlers.ts`、`src/main/services/remoteAccess/sessionSyncBridge.ts` 和 `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` 实现并测试 `agent.sessions.update` 的原子重命名/置顶/完成更新、`updatedAt` 保持、`session.updated` 实时同步及 `NOT_FOUND` 守卫。
 - AC3 — `src/main/ai/agents/AgentLifecycleService.ts`、`src/main/services/remoteAccess/agentSessionManagementHandlers.ts`、`packages/remote-protocol/tests/sessionManagement.test.ts` 和 `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` 强制执行持久化 `commandId` 幂等性、回收站软删除与恢复语义、忙碌 `CONFLICT`、暂停 `TARGET_UNAVAILABLE` 及 `NOT_FOUND` 归属守卫。
 - AC4 — `src/main/data/services/AgentSessionService.ts`、`src/main/services/remoteAccess/agentJournal.ts`、`src/main/services/remoteAccess/agentSubscriptions.ts`、`src/main/services/remoteAccess/sessionSyncBridge.ts`、`src/main/data/services/__tests__/AgentSessionService.test.ts` 和 `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` 在提交后触发 `onSessionsDeleted`、驱逐日志、向活跃订阅发送 `RESET_REQUIRED`，并在恢复后开启新的 `streamEpoch`。
@@ -37,4 +40,4 @@ Remote Access 此前仅暴露 `agent.sessions.list`、`agent.sessions.get` 和 `
 
 ## 后果
 
-未声明 `agentSessionManagementVersion` 的旧宿主保留现有会话查询与创建流程，旧客户端会忽略增量的 `sessionSchema` 字段。移动端必须依据 `agentSessionManagementVersion >= 1` 开放管理操作及 `search`/`inTrash` 查询，并与 `@cherrystudio/remote-protocol` 次版本发布协调更新。回收站永久清理与按需手动自动重命名仍不在 v1 范围内。
+未实现新会话管理 RPC 的旧宿主保留现有会话查询与创建流程，并在收到新方法调用时返回 JSON-RPC `METHOD_NOT_FOUND`；旧客户端会忽略增量的 `sessionSchema` 字段。移动端依赖增量字段存在性并在旧宿主上处理 `METHOD_NOT_FOUND`，同时与 `@cherrystudio/remote-protocol` 次版本发布协调更新。回收站永久清理与按需手动自动重命名仍不在 v1 范围内。

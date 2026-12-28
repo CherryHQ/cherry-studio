@@ -56,7 +56,6 @@ export function connectionMethods<A extends z.ZodType>(authorization: A) {
         agentMessageSummariesVersion: z.number().int().positive().optional(),
         agentAvatarsVersion: z.number().int().positive().optional(),
         agentInteractionFormsVersion: z.number().int().positive().optional(),
-        agentSessionManagementVersion: z.number().int().positive().optional(),
         connectionEndpointsVersion: z.number().int().positive().optional(),
         connectionP2PVersion: z.number().int().positive().optional(),
         limits: z.record(z.string(), z.number().int().positive()),

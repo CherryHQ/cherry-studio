@@ -120,7 +120,6 @@ describe('remote agent session management (#30655)', () => {
   let workspaceId: string
   let secondWorkspaceId: string
   let sessionId: string
-  let hello: { agentSessionManagementVersion?: number }
 
   const call = async (method: string, params: unknown): Promise<any> => {
     const response = (await connection.rpc.receive(
@@ -209,7 +208,7 @@ describe('remote agent session management (#30655)', () => {
       hub,
       async () => ({ desktopIdentity: 'desktop-1', endpoints: [], relay: null })
     )
-    hello = await call('connection.hello', { protocolVersions: [1] })
+    await call('connection.hello', { protocolVersions: [1] })
     await call('connection.authenticate', { deviceId: device.id })
   })
 
@@ -219,10 +218,6 @@ describe('remote agent session management (#30655)', () => {
     hub.dispose()
     BaseService.resetInstances()
     vi.restoreAllMocks()
-  })
-
-  it('advertises agentSessionManagementVersion: 1 in connection.hello', () => {
-    expect(hello.agentSessionManagementVersion).toBe(1)
   })
 
   it('projects pinned, completedAt, linkedSource, lastActivityAt and batch-queries pins without N+1', async () => {

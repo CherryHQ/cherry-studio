@@ -76,7 +76,6 @@ export class RemoteConnection {
         agentMessageSummariesVersion: 1,
         agentAvatarsVersion: 1,
         agentInteractionFormsVersion: 1,
-        agentSessionManagementVersion: 1,
         agentUploadsVersion: 1,
         agentUploadChecksum: 'sha256' as const,
         agentSessionModelSelection: true,

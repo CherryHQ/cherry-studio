@@ -10,7 +10,7 @@ Remote Access only exposed `agent.sessions.list`, `agent.sessions.get`, and `age
 
 ## Decision
 
-Advertise `connection.hello.agentSessionManagementVersion: 1` as a backward-compatible v1 `.looseObject()` extension under the existing Agent grant and group the new RPC descriptors in `packages/remote-protocol/src/agent/sessionManagement.ts`.
+Expose the new remote Session lifecycle and organization RPCs under the existing Agent grant without adding a new `connection.hello` capability flag, grouping the descriptors in `packages/remote-protocol/src/agent/sessionManagement.ts`. Clients rely on additive `sessionSchema` field presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts.
 
 Extend `sessionSchema` additively with optional `pinned`, `completedAt`, `linkedSource`, `lastActivityAt`, and `deletedAt`. Project pins in `buildSessionSummaries` with a single batch query (`pinService.getPinnedEntityIds`) to avoid N+1 lookups, and expose `linkedSource` consistently across `listByCursor` and `readById`.
 
@@ -24,11 +24,14 @@ Route all lifecycle mutations through Main Owner Services so Desktop, Remote Acc
 
 ## Alternatives considered
 
-Wrapping `agent.sessions.update` and `agent.sessions.setWorkspace` in `commandId` command receipts was rejected because both operations are naturally state-convergent and should not consume the per-device receipt budget. Exposing permanent session purge over Remote Access was rejected to prevent irreversible remote data loss; permanent purge remains Desktop-only. Adding an on-demand manual LLM auto-rename RPC (`agent.sessions.autoRename`) was deferred to a follow-up because automatic post-turn AI naming already runs in Main and propagates via `session.updated`.
+- Adding a flat per-feature `connection.hello` session-management version flag was rejected to prevent `connection.hello` flag sprawl (following [2026-11-12-remote-task-api.md](2026-11-12-remote-task-api.md)), since additive `sessionSchema` fields are presence-driven and new methods degrade via JSON-RPC `METHOD_NOT_FOUND` on older hosts.
+- Wrapping `agent.sessions.update` and `agent.sessions.setWorkspace` in `commandId` command receipts was rejected because both operations are naturally state-convergent and should not consume the per-device receipt budget.
+- Exposing permanent session purge over Remote Access was rejected to prevent irreversible remote data loss; permanent purge remains Desktop-only.
+- Adding an on-demand manual LLM auto-rename RPC (`agent.sessions.autoRename`) was deferred to a follow-up because automatic post-turn AI naming already runs in Main and propagates via `session.updated`.
 
 ## Verification
 
-- AC1 — `packages/remote-protocol/src/connection.ts`, `packages/remote-protocol/src/agent/resources.ts`, `packages/remote-protocol/tests/sessionManagement.test.ts`, `src/main/data/services/PinService.ts`, `src/main/data/services/__tests__/PinService.test.ts`, `src/main/services/remoteAccess/agentQueries.ts`, and `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` advertise `agentSessionManagementVersion: 1`, project additive `sessionSchema` fields with batch pin lookup, and verify v0/v1 backward compatibility.
+- AC1 — `packages/remote-protocol/src/agent/resources.ts`, `packages/remote-protocol/tests/sessionManagement.test.ts`, `src/main/data/services/PinService.ts`, `src/main/data/services/__tests__/PinService.test.ts`, `src/main/services/remoteAccess/agentQueries.ts`, and `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` project additive `sessionSchema` fields with batch pin lookup without adding a `connection.hello` flag, and verify v0/v1 backward compatibility.
 - AC2 — `packages/remote-protocol/src/agent/sessionManagement.ts`, `src/main/data/services/AgentSessionService.ts`, `src/main/data/services/__tests__/AgentSessionService.test.ts`, `src/main/services/remoteAccess/agentSessionManagementHandlers.ts`, `src/main/services/remoteAccess/sessionSyncBridge.ts`, and `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` implement and test atomic `agent.sessions.update` rename/pin/completion, `updatedAt` preservation, live `session.updated` sync, and `NOT_FOUND` guards.
 - AC3 — `src/main/ai/agents/AgentLifecycleService.ts`, `src/main/services/remoteAccess/agentSessionManagementHandlers.ts`, `packages/remote-protocol/tests/sessionManagement.test.ts`, and `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` enforce durable `commandId` idempotency, Recycle Bin soft-delete/restore semantics, busy `CONFLICT`, pause `TARGET_UNAVAILABLE`, and `NOT_FOUND` ownership guards.
 - AC4 — `src/main/data/services/AgentSessionService.ts`, `src/main/services/remoteAccess/agentJournal.ts`, `src/main/services/remoteAccess/agentSubscriptions.ts`, `src/main/services/remoteAccess/sessionSyncBridge.ts`, `src/main/data/services/__tests__/AgentSessionService.test.ts`, and `src/main/services/remoteAccess/__tests__/agentSessionManagement.test.ts` emit post-commit `onSessionsDeleted`, evict journals, send `RESET_REQUIRED` to active subscribers, and start a fresh `streamEpoch` after restore.
@@ -37,4 +40,4 @@ Wrapping `agent.sessions.update` and `agent.sessions.setWorkspace` in `commandId
 
 ## Consequences
 
-Older hosts without `agentSessionManagementVersion` retain existing session discovery and creation flows, and older clients ignore additive `sessionSchema` fields. Mobile clients must gate management actions and `search`/`inTrash` queries on `agentSessionManagementVersion >= 1` and coordinate package adoption with the `@cherrystudio/remote-protocol` minor release. Permanent trash purge and on-demand manual auto-rename remain outside v1.
+Older hosts without the new session-management RPCs retain existing session discovery and creation flows and return JSON-RPC `METHOD_NOT_FOUND` for new methods, while older clients ignore additive `sessionSchema` fields. Mobile clients rely on additive field presence and handle `METHOD_NOT_FOUND` on older hosts, coordinating package adoption with the `@cherrystudio/remote-protocol` minor release. Permanent trash purge and on-demand manual auto-rename remain outside v1.

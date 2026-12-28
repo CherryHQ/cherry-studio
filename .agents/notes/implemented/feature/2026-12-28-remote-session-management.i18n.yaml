@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-28-remote-session-management.md
-2026-12-28-remote-session-management.md: 96ac4dab96a346f52c44d591f201718b5390b11f
-2026-12-28-remote-session-management.zh.md: f051c792775a33ae031a00e2ab039202fe0d67bc
+2026-12-28-remote-session-management.md: 906bf123530407fcb603d2d149bc214f37e95cb2
+2026-12-28-remote-session-management.zh.md: ff3974a4e1b01f542d672d13cd3905337d61f7f3

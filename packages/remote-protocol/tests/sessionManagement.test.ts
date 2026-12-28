@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  agentAuthorizationSchema,
-  agentMethods,
-  encodeAgentCommand,
-  sessionManagementMethods,
-  sessionSchema
-} from '../src/agent'
-import { connectionMethods } from '../src/index'
+import { agentMethods, encodeAgentCommand, sessionManagementMethods, sessionSchema } from '../src/agent'
 
 const time = '2026-12-28T12:00:00.000Z'
 
@@ -23,16 +16,6 @@ const baseSession = {
 }
 
 describe('session management protocol contract', () => {
-  it('advertises optional positive integer agentSessionManagementVersion on connection.hello', () => {
-    const hello = connectionMethods(agentAuthorizationSchema)['connection.hello'].result
-    const legacy = { protocolVersion: 1, limits: {}, heartbeatMs: 20_000 }
-    expect(hello.parse(legacy)).not.toHaveProperty('agentSessionManagementVersion')
-    expect(hello.parse({ ...legacy, agentSessionManagementVersion: 1 }).agentSessionManagementVersion).toBe(1)
-    for (const agentSessionManagementVersion of [0, -1, 1.5, '1', true]) {
-      expect(hello.safeParse({ ...legacy, agentSessionManagementVersion }).success).toBe(false)
-    }
-  })
-
   it('extends sessionSchema additively with lifecycle and organization metadata', () => {
     expect(sessionSchema.parse(baseSession)).toEqual(baseSession)
     const enriched = {

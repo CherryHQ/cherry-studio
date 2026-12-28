@@ -247,17 +247,16 @@ Content pages are read under the current Agent grant and checked against the com
 
 ## Session lifecycle and organization
 
-`connection.hello.agentSessionManagementVersion: 1` advertises remote Session lifecycle and
-organization methods under the existing Agent grant: `agent.sessions.update`,
-`agent.sessions.delete`, `agent.sessions.restore`, and `agent.sessions.setWorkspace`, together
-with `search` and `inTrash` filters on `agent.sessions.list` and additive `sessionSchema`
-metadata.
+Remote Session lifecycle and organization methods reuse the existing Agent grant without adding
+a new `connection.hello` capability flag: `agent.sessions.update`, `agent.sessions.delete`,
+`agent.sessions.restore`, and `agent.sessions.setWorkspace`, together with `search` and
+`inTrash` filters on `agent.sessions.list` and additive `sessionSchema` metadata.
 
 `sessionSchema` adds optional `pinned`, `completedAt` (ISO timestamp or `null`), `linkedSource`
 (`'scheduled' | 'channel'`), `lastActivityAt`, and `deletedAt` (present only for trashed
-sessions). Because `connection.hello` and `sessionSchema` use `.looseObject()`, older v1 peers
-ignore additive metadata in lists, checkpoints, and `session.updated` events, while hosts
-without the capability omit `agentSessionManagementVersion` and retain existing session queries.
+sessions). Because `sessionSchema` uses `.looseObject()`, older v1 peers ignore additive
+metadata in lists, checkpoints, and `session.updated` events. Clients rely on additive field
+presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts that do not implement the new methods.
 
 - `agent.sessions.update` is a direct idempotent RPC taking `sessionId` and at least one of
   `title` (Unicode text, at most 255 UTF-16 units), `pinned`, or `completed`, returning
