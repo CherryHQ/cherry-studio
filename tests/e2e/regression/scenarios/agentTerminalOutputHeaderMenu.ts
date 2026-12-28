@@ -143,8 +143,11 @@ export async function agentTerminalOutputHeaderMenu(app: RegressionApp, page: Pa
   const menu = page.getByRole('menu').filter({ hasText: SETTINGS_GROUP })
   /** Opens the header's More menu and waits for it; returns the menu for item checks. */
   const openMoreMenu = async (step: string): Promise<Locator> => {
-    await more.click()
-    await expect(menu, `${step}: the More menu opens`).toBeVisible()
+    // A menu closed by selecting an item can still be settling; retry the trigger click until the menu shows.
+    await expect(async () => {
+      await more.click()
+      await expect(menu).toBeVisible({ timeout: 5_000 })
+    }, `${step}: the More menu opens`).toPass({ timeout: 30_000 })
     return menu
   }
   /** Waits for the chat request whose last user message carries `marker`; other requests stay unanswered. */
@@ -266,7 +269,7 @@ export async function agentTerminalOutputHeaderMenu(app: RegressionApp, page: Pa
         return (response.data as LatestAgentSessionResponse).session?.id
       }, agentId)
       expect(latest, 'the task session exists once the first message is sent').toBeTruthy()
-      sessionId = `agent-session:${latest}`
+      sessionId = latest ?? ''
       // Git Bash on Windows and bash elsewhere both take forward-slash paths inside [ -f ].
       const releasePath = releaseFile.replaceAll('\\', '/')
       request.completeToolCall({
