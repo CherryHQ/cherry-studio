@@ -11,6 +11,7 @@ import { agentSessionMessagePartTable, agentSessionMessageTable } from '@data/db
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { AgentSessionPartInvariantError } from '@data/services/agentSessionMessageTree'
 import { prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
@@ -716,6 +717,9 @@ it('continues a session after deleting a completed projected reply and reconnect
   await f.handle.listeners[0].onDone(completed)
   await f.handle.listeners[1].onDone(completed)
   await f.service.closeSession('root')
+  // A settled reply owned by a live context is native-locked; detach the
+  // archive (reclaimable) so the public delete below is permitted.
+  contexts.detachBranchTx(dbh.db, f.context.id)
   messages.deleteSessionMessage('root', f.reply.id)
   await f.reconnect()
   await f.project([text('old', 'Archive replay')], { live: [] })

@@ -466,7 +466,9 @@ it('matches full run history across paginated pos-ordered pages and falls back o
       expect(actions.get(id)).toEqual({
         fork: null,
         edit: expected.role === 'user' ? null : 'invalid_target',
-        delete: null
+        // Checkpointed answers are stamped with the live durable context,
+        // so Main locks their deletion even without an input binding.
+        delete: expected.role === 'assistant' ? 'native_input_binding' : null
       })
     }
     cursor = page.nextCursor

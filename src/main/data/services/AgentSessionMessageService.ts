@@ -51,6 +51,7 @@ import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '
 import type { DbOrTx } from '@data/db/types'
 import {
   isReferenceHistoryRow,
+  isSettledAssistantReply,
   resolveAgentSessionRunHistory,
   type RunEditPlan,
   type RunHistoryRow
@@ -1106,11 +1107,16 @@ export class AgentSessionMessageService {
    * cutoff's ancestry, only rows after its last `data-clear` boundary, and
    * only reference-history rows not covered by a locally handled input.
    * The walk is a recursive CTE over that ancestry — never a whole-session
-   * load — and stops at the clear boundary, so excluded siblings and
-   * pre-clear replies stay deletable. Budget trimming in the producer can
-   * only drop rows from the submitted slice; those stay locked here
-   * (conservative: refusing a delete is recoverable via fork, admitting a
-   * flagged reply into a native thread is not).
+   * load — stops at the clear boundary, and stops once every remaining
+   * candidate has been found on the chain, so a page of recent candidates
+   * does not materialize ancestry older than its oldest candidate
+   * (a candidate whose locally handled input sits above that stop point
+   * therefore stays locked, the same conservative direction as budget
+   * trimming). Excluded siblings and pre-clear replies stay deletable.
+   * Budget trimming in the producer can only drop rows from the submitted
+   * slice; those stay locked here (conservative: refusing a delete is
+   * recoverable via fork, admitting a flagged reply into a native thread
+   * is not).
    */
   private handoffLockedCandidateIdsTx(tx: DbOrTx, sessionId: string, candidateIds: readonly string[]): Set<string> {
     const locked = new Set<string>()
@@ -1139,6 +1145,10 @@ export class AgentSessionMessageService {
       if (context.handoffStatus !== 'delivered' && !inFlight) continue
       const cutoff = context.handoffCutoffMessageId
       if (!cutoff) continue
+      const candidateIds = sql.join(
+        [...remaining].map((id) => sql`${id}`),
+        sql`, `
+      )
       const rows = tx.all<{
         id: string
         parentId: string | null
@@ -1148,12 +1158,13 @@ export class AgentSessionMessageService {
         locallyHandled: number
         hasClear: number
       }>(sql`
-        WITH RECURSIVE walk(id, parent_id, role, status, delivery_status, locally_handled, has_clear) AS (
+        WITH RECURSIVE walk(id, parent_id, role, status, delivery_status, locally_handled, has_clear, found_count) AS (
           SELECT m.id, m.parent_id, m.role, m.status, m.delivery_status,
             coalesce(json_extract(m.data, '$.locallyHandled'), 0),
             CASE WHEN EXISTS (
               SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
-            ) THEN 1 ELSE 0 END
+            ) THEN 1 ELSE 0 END,
+            CASE WHEN m.id IN (${candidateIds}) THEN 1 ELSE 0 END
           FROM agent_session_message m
           WHERE m.session_id = ${sessionId} AND m.id = ${cutoff}
           UNION
@@ -1161,10 +1172,11 @@ export class AgentSessionMessageService {
             coalesce(json_extract(m.data, '$.locallyHandled'), 0),
             CASE WHEN EXISTS (
               SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
-            ) THEN 1 ELSE 0 END
+            ) THEN 1 ELSE 0 END,
+            w.found_count + CASE WHEN m.id IN (${candidateIds}) THEN 1 ELSE 0 END
           FROM walk w
           JOIN agent_session_message m ON m.id = w.parent_id
-          WHERE m.session_id = ${sessionId} AND w.has_clear = 0 AND m.role != 'root'
+          WHERE m.session_id = ${sessionId} AND w.has_clear = 0 AND m.role != 'root' AND w.found_count < ${remaining.size}
         )
         SELECT id, parent_id AS parentId, role, status, delivery_status AS deliveryStatus,
           locally_handled AS locallyHandled, has_clear AS hasClear
@@ -1242,6 +1254,7 @@ export class AgentSessionMessageService {
         role: string
         status: string
         parentId: string | null
+        contextId: string | null
         inputContextId: string | null
         deliveryStatus: string | null
         replyId: string | null
@@ -1258,6 +1271,7 @@ export class AgentSessionMessageService {
           role: sessionMessagesTable.role,
           status: sessionMessagesTable.status,
           parentId: sessionMessagesTable.parentId,
+          contextId: sessionMessagesTable.contextId,
           inputContextId: sessionMessagesTable.inputContextId,
           deliveryStatus: sessionMessagesTable.deliveryStatus,
           replyId: sessionMessagesTable.replyId,
@@ -1302,7 +1316,7 @@ export class AgentSessionMessageService {
       for (const row of batch) parents.set(row.id, row)
     }
     const contextIds = [
-      ...[...rows.values()].map((row) => row.inputContextId),
+      ...[...rows.values()].flatMap((row) => [row.inputContextId, row.contextId]),
       ...[...parents.values()].map((row) => row.inputContextId)
     ].filter((id): id is string => Boolean(id))
     const statuses = this.boundContextStatusesTx(db, contextIds)
@@ -1339,6 +1353,21 @@ export class AgentSessionMessageService {
       // have no surviving binding to consult, so this check is unconditional
       // on the row's own or parent binding).
       if (handoffLocked.has(id)) {
+        result.set(id, 'native_input_binding')
+        continue
+      }
+      // A settled reply whose own `contextId` points at a live context is
+      // inside that native thread even when neither it nor its parent
+      // carries an input binding: native Pi Durable forks restore
+      // `contextId` on copied rows without `inputContextId`, and ordinary
+      // local (Codex) turns record ownership the same way. Mirror the
+      // write guard in `deleteSessionMessageTx`.
+      if (
+        isSettledAssistantReply(row) &&
+        row.contextId &&
+        statuses.get(row.contextId) !== undefined &&
+        statuses.get(row.contextId) !== 'reclaimable'
+      ) {
         result.set(id, 'native_input_binding')
         continue
       }
@@ -4346,6 +4375,7 @@ export class AgentSessionMessageService {
       .select({
         role: sessionMessagesTable.role,
         parentId: sessionMessagesTable.parentId,
+        contextId: sessionMessagesTable.contextId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
         status: sessionMessagesTable.status,
@@ -4396,6 +4426,24 @@ export class AgentSessionMessageService {
       } else if (this.isContextBoundTx(tx, existing.inputContextId)) {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
+    }
+    // A settled reply owned by a live context through its own `contextId`
+    // is already inside that native thread, even with no input binding on
+    // the reply or its preceding input: native Pi Durable forks restore
+    // `contextId` on copied messages (`AgentSessionForkService.commitTx`
+    // stamps the child context back onto rows inserted without
+    // `inputContextId`), and ordinary local Codex turns stamp ownership
+    // the same way. Deleting the product row would leave the flagged
+    // reply in the live thread, so refuse while the context is live and
+    // allow it again once the context is reclaimable. Pending/streaming
+    // replies are not settled admissions and stay deletable here.
+    if (
+      existing &&
+      isSettledAssistantReply(existing) &&
+      existing.contextId &&
+      this.isContextBoundTx(tx, existing.contextId)
+    ) {
+      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
     }
     // A replacement handoff that already admitted this row (or a pending one
     // while a turn is in flight) puts its content inside a live native

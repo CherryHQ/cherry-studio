@@ -1294,7 +1294,17 @@ describe('Agent fork publication', () => {
   it.each(['commit', 'after steer', 'first message', 'history changed', 'close failed', 'write failed'] as const)(
     'edits a native prefix: %s',
     async (outcome) => {
-      if (outcome === 'first message') agentSessionMessageService.deleteSessionMessage(sessionId, messageId)
+      if (outcome === 'first message') {
+        // A settled reply owned by a live context is native-locked; detach
+        // the source context first so the public delete can empty the history.
+        const sourceContextId = dbh.db
+          .select({ contextId: agentSessionMessageTable.contextId })
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.id, messageId))
+          .get()!.contextId!
+        agentSessionContextService.detachBranchTx(dbh.db, sourceContextId)
+        agentSessionMessageService.deleteSessionMessage(sessionId, messageId)
+      }
       const steer =
         outcome === 'after steer'
           ? agentSessionMessageService.saveMessage({

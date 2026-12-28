@@ -820,7 +820,10 @@ offer Delete only when Main explicitly permits it (`historyActions[messageId].de
 The renderer maps timeline continuation segments back to their durable source message and hides
 Delete for natively bound rows (a live Pi Durable/Claude Code `inputContextId` binding, a bound
 preceding input row — either a live `inputContextId` binding or `nativeSessionId` stored on that
-input row — a pending cross-session delivery anchor, or a message a replacement handoff actually
+input row — a settled assistant reply whose own live `contextId` owns it (native Pi Durable forks
+restore `contextId` on copied rows and ordinary local Codex turns record ownership there, neither
+of which leaves an input binding on the preceding row), a pending cross-session delivery anchor,
+or a message a replacement handoff actually
 admitted (the cutoff's ancestry after its last `data-clear` boundary, limited to reference-history
 rows; excluded sibling branches and pre-clear replies stay deletable), regardless of whether the
 row's own binding survives, or a message a pending handoff covers while a turn is newly in flight).
