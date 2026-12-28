@@ -39,7 +39,7 @@ import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
-import { prepareDurableDesktop } from './durableDesktop'
+import { createDurableCodemodeTasksExtension, prepareDurableDesktop } from './durableDesktop'
 import { createDurableMediaTasksExtension } from './durableMediaExtension'
 import { readDurableRequest } from './durableRequest'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
@@ -125,6 +125,7 @@ export class DurableBackend {
     ])
     const registry = createRegistry()
     registry.install(createDurableMediaTasksExtension())
+    registry.install(await createDurableCodemodeTasksExtension())
     const owner = new DurableBackend(registry)
     // Store preparation precedes all workspace access by the runtime.
     const root = await prepareDurableRoot(context.id).catch((error: unknown) => {

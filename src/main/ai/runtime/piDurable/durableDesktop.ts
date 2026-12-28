@@ -38,6 +38,19 @@ import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { taskRunResultHooks } from './taskRunResultHooks'
 
+export async function createDurableCodemodeTasksExtension() {
+  const [{ defineExtension }, { createCodemodeExtension }, { CodemodeSandbox }] = await Promise.all([
+    import('@earendil-works/pi-durable'),
+    import('@earendil-works/pi-durable/codemode'),
+    import('@earendil-works/pi-codemode')
+  ])
+  const tasks = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }).tasks
+  return defineExtension({
+    name: 'cherry.codemode-tasks',
+    ...(tasks ? { tasks } : {})
+  })
+}
+
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
   root?: { contextId: string; namespace: string; getRootThreadId?: () => string | undefined }
@@ -197,7 +210,14 @@ export async function prepareDurableDesktop(
         ]
       })
     )
-    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
+    const codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false })
+    // Scoped desktops share one DurableBackend registry that installs `cherry.codemode-tasks` once.
+    if (namespace && codemode.tasks?.length) {
+      const { tasks: _sharedTasks, ...scopedCodemode } = codemode
+      registry.install(native.defineExtension(scopedCodemode))
+    } else {
+      registry.install(codemode)
+    }
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
     const desktopExtensionName = 'cherry.desktop'

@@ -373,9 +373,10 @@ describe('DurableBackend retired resource reclamation', () => {
     const registry = owner['registry']
     const baselineExtensions = registry.snapshot().installed().length
     const extensionsPerRoot = createdDesktops[0].desktop.registry.snapshot().installed().length
-    // One shared backend-level extension (`cherry.media-tasks`) lives on `owner['registry']` alongside per-root extensions.
-    expect(baselineExtensions).toBe(extensionsPerRoot * 2 + 1)
+    // Two shared backend-level extensions (`cherry.media-tasks`, `cherry.codemode-tasks`) live on `owner['registry']`.
+    expect(baselineExtensions).toBe(extensionsPerRoot * 2 + 2)
     expect(registry.snapshot().extension('cherry.media-tasks')).toBeDefined()
+    expect(registry.snapshot().extension('cherry.codemode-tasks')).toBeDefined()
 
     let activePrimary = primary
     let activePrimaryDesktop = createdDesktops[0]

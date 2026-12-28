@@ -60,7 +60,10 @@ it('restores a model retry for new observers and clears it when the same run res
   const { projection, update } = setup(
     view([], {
       run: active.run,
-      generation: { attempt: 1, retry: { at: 20_000, error: 'Network suspended', model: 'fixture', nextAttempt: 2 } }
+      generation: {
+        attempt: 1,
+        retry: { from: 10_000, at: 20_000, error: 'Network suspended', model: 'fixture', nextAttempt: 2 }
+      }
     })
   )
   const activity: unknown[] = []

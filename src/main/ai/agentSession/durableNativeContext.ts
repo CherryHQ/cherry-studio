@@ -231,8 +231,14 @@ export async function createDurableBackend(backendId: string) {
 }
 
 export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro' | 'rw' = 'rw'): Promise<Storage> {
-  const { SqliteStorage, NodeSqliteDatabase, openNodeSqliteDatabase, backendDocument, nativeContext } =
-    await loadDurableStorage()
+  const {
+    SqliteStorage,
+    CURRENT_SQLITE_SCHEMA_VERSION,
+    NodeSqliteDatabase,
+    openNodeSqliteDatabase,
+    backendDocument,
+    nativeContext
+  } = await loadDurableStorage()
   const path = durablePath(store)
   const uri = pathToFileURL(path)
   uri.searchParams.set('mode', mode)
@@ -242,6 +248,7 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
       mode === 'ro'
         ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
         : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
+    let schemaVersion: unknown
     try {
       const tables = new Set(
         (await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name)
@@ -249,11 +256,33 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
       for (const table of REQUIRED_DURABLE_TABLES) {
         if (!tables.has(table)) throw new Error(`no such table: ${table}`)
       }
+      schemaVersion = (await db.get<{ version: unknown }>('SELECT version FROM durable_schema WHERE singleton = 1'))
+        ?.version
     } catch (error) {
       await db.close().catch(() => undefined)
       throw error
     }
-    storage = await SqliteStorage.openExisting(db)
+    const needsMigration =
+      typeof schemaVersion === 'number' &&
+      Number.isInteger(schemaVersion) &&
+      schemaVersion >= 1 &&
+      schemaVersion < CURRENT_SQLITE_SCHEMA_VERSION
+    if (needsMigration) {
+      if (mode === 'ro') {
+        await db.close().catch(() => undefined)
+        const rwUri = pathToFileURL(path)
+        rwUri.searchParams.set('mode', 'rw')
+        const migrated = await SqliteStorage.open(
+          new NodeSqliteDatabase(new DatabaseSync(rwUri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
+        )
+        await migrated.close(nativeContext)
+        storage = await SqliteStorage.openExisting(await openNodeSqliteDatabase(path, { mode: 'read-only' }))
+      } else {
+        storage = await SqliteStorage.open(db)
+      }
+    } else {
+      storage = await SqliteStorage.openExisting(db)
+    }
   } catch (cause) {
     throw durableStorageError(`Could not open the work session database at "${path}"`, cause)
   }
