@@ -3,7 +3,8 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { Header } from 'tar'
 import { describe, expect, it } from 'vitest'
 
-import { maxArchiveBytes, readOfficialArchive } from '../package/official/archive'
+import { maxArchiveBytes, readOfficialArchive, readCommunityArchive } from '../package/official/archive'
+import { capabilityDigest } from '../package/official/trust'
 import { npmFixture, packFixture } from './npmFixture'
 
 const prefix = 'com.cherryai.studio/'
@@ -18,7 +19,7 @@ const manifest = Buffer.from(
       extensions: {
         'com.cherryai.studio': {
           $schema:
-            'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json',
+            'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
           engines: { sdk: '^1', cherry: '^2' },
           hostAccess: [],
           native: { ui: './' + ui }
@@ -89,5 +90,73 @@ describe('official npm package', () => {
   it('bounds decompression before parsing the tarball', () => {
     const oversized = gzipSync(Buffer.alloc(maxArchiveBytes * 1.5, 65))
     expect(() => readOfficialArchive(oversized)).toThrow(expect.objectContaining({ code: 'ERR_BUFFER_TOO_LARGE' }))
+  })
+})
+
+describe('official Worker package', () => {
+  const server = prefix + 'server/index.mjs'
+  const worker = prefix + 'workers/summary.mjs'
+  const entry = { id: 'list', entry: './' + worker }
+  const extension = {
+    $schema:
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.1.0/extension.schema.json',
+    engines: { sdk: '^1.1.0', cherry: '^2' },
+    hostAccess: ['ui.worker'],
+    native: { server: './' + server },
+    workers: { protocol: 1, summary: entry }
+  }
+  function archive(change: Record<string, unknown> = {}, name = 'cherry.example') {
+    const root = {
+      ...JSON.parse(manifest.toString()),
+      name,
+      extensions: { 'com.cherryai.studio': { ...extension, ...change } }
+    }
+    return new Map([
+      ['plugin.json', Buffer.from(JSON.stringify(root))],
+      [server, source],
+      [worker, source]
+    ])
+  }
+
+  it('binds the new capability to the declared slot and a compatible host without changing the legacy contract', () => {
+    const bytes = npmFixture(archive())
+    const pkg = readOfficialArchive(bytes, { target: { sdk: '1.1.0', cherry: '2.1.0' } })
+    expect(pkg.files[worker]).toEqual(source)
+    expect(() => readOfficialArchive(bytes, { target: { sdk: '1.0.0', cherry: '2.1.0' } })).toThrow(/compatibility/)
+    const renamed = readOfficialArchive(
+      npmFixture(archive({ workers: { protocol: 1, summary: { ...entry, id: 'other' } } }))
+    )
+    expect(capabilityDigest(renamed)).not.toBe(capabilityDigest(pkg))
+    const community = npmFixture(archive({}, 'alice.example'), {
+      name: '@alice/cherry-plugin-example',
+      version: '1.2.3'
+    })
+    expect(() => readCommunityArchive(community)).toThrow(/extension/)
+    for (const change of [
+      { engines: { sdk: '^1', cherry: '^2' } },
+      { hostAccess: [] },
+      { native: { ...extension.native, ui: './' + ui } },
+      { workers: { protocol: 1 } },
+      { workers: { protocol: 2, summary: entry } },
+      { workers: { protocol: 1, summary: { ...entry, entry: 'https://example.com/worker.mjs' } } },
+      { $schema: JSON.parse(manifest.toString()).extensions['com.cherryai.studio'].$schema }
+    ])
+      expect(() => readOfficialArchive(npmFixture(archive(change)))).toThrow(/extension|compatibility/)
+  })
+
+  it('rejects missing, undeclared or non-bundled modules before activation', () => {
+    const missing = archive()
+    missing.delete(worker)
+    expect(() => readOfficialArchive(npmFixture(missing))).toThrow(/Worker/)
+    expect(() => packFixture(new Map(files).set(worker, source))).toThrow(/Undeclared/)
+    for (const text of [
+      'import "./external.js"',
+      'export * from "./external.js"',
+      'await import("./external.js")',
+      'importScripts("a")',
+      'new Worker("nested")',
+      'x'.repeat(512 * 1024 + 1)
+    ])
+      expect(() => readOfficialArchive(npmFixture(archive().set(worker, Buffer.from(text))))).toThrow(/Worker/)
   })
 })

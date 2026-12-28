@@ -112,6 +112,7 @@ const {
           }
         }
       }
+      if (name === 'PluginPageService') return { isReady: false }
       if (name === 'TrayService') {
         return trayServiceMock
       }
@@ -839,6 +840,15 @@ describe('MainWindowService', () => {
       listener(event, {}, { partition: HTML_ARTIFACT_PREVIEW_PARTITION, src: 'https://example.com' })
 
       expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    })
+
+    it('rejects late plugin attachments while the page service is stopped', () => {
+      ;(svc as any).setupWebviewSecurityProfiles(win)
+      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
+      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const event = { preventDefault: vi.fn() }
+      listener(event, {}, { partition: 'plugin-page:0', src: 'https://expired.plugin.invalid/' })
+      expect(event.preventDefault).toHaveBeenCalledOnce()
     })
 
     it('rejects WebViews that do not declare a known security profile', () => {

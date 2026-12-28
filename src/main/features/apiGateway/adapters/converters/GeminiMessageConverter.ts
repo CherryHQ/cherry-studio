@@ -269,6 +269,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
     const pendingCallsById = new Map<string, PendingCall[]>()
     const pendingIdlessCallsByName = new Map<string, PendingCall[]>()
     const assignedCallIds = new Map<string, string>()
+    const usedCallIds = new Set<string>()
     const matchedOutputs = new Map<string, string>()
     const responseConversions = new Map<string, FunctionResponseConversion>()
     const responseSequenceByName = new Map<string, number>()
@@ -296,7 +297,11 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             typeof functionCall.name === 'string' && !isBlankToolName(functionCall.name)
               ? functionCall.name.trim()
               : 'unknown'
-          const toolCallId = functionCall.id ?? nextSyntheticCallId(toolName)
+          const toolCallId =
+            functionCall.id !== undefined && !usedCallIds.has(functionCall.id)
+              ? functionCall.id
+              : nextSyntheticCallId(toolName)
+          usedCallIds.add(toolCallId)
           assignedCallIds.set(partKey, toolCallId)
           if (functionCall.id !== undefined) {
             enqueueCall(pendingCallsById, functionCall.id, { partKey, toolCallId })
