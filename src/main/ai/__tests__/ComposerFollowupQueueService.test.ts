@@ -744,4 +744,166 @@ describe('ComposerFollowupQueueService', () => {
       second.id
     ])
   })
+
+  it('tracks monotonic queueRevision across empty cycles and per-item revisions with CAS updateItem', async () => {
+    expect(service.getSnapshot(topicId)).toEqual({ items: [], paused: false, queueRevision: 0 })
+
+    const first = service.enqueue({ topicId, draft: { text: 'v0', tokens: [] }, payload: payload({ text: 'v0' }) })
+    expect(first.revision).toBe(0)
+    const rev1 = service.getSnapshot(topicId).queueRevision
+    expect(rev1).toBe(1)
+
+    // Stale expectedRevision is rejected without mutating.
+    expect(
+      service.updateItem(topicId, first.id, 99, { text: 'stale', tokens: [] }, payload({ text: 'stale' }))
+    ).toBeNull()
+    expect(service.getSnapshot(topicId).queueRevision).toBe(rev1)
+
+    // Matching expectedRevision succeeds and bumps both item.revision and queueRevision.
+    const updated = service.updateItem(
+      topicId,
+      first.id,
+      0,
+      { text: 'v1', tokens: [] },
+      payload({ text: 'v1', userMessageParts: [{ type: 'text', text: 'v1' }] })
+    )
+    expect(updated).toMatchObject({ id: first.id, revision: 1, draft: { text: 'v1' } })
+    const rev2 = service.getSnapshot(topicId).queueRevision
+    expect(rev2).toBeGreaterThan(rev1)
+
+    // Rejects updateItem while held by a Desktop editor.
+    expect(service.beginEdit(topicId, first.id, 'window-1')).not.toBeNull()
+    expect(service.updateItem(topicId, first.id, 1, { text: 'v2', tokens: [] }, payload({ text: 'v2' }))).toBeNull()
+    expect(service.releaseEdit(topicId, first.id, 'window-1')).toBe(true)
+
+    // Stale expectedQueueRevision / expectedRevision guards on setPaused, remove, send.
+    const currentQueueRev = service.getSnapshot(topicId).queueRevision
+    expect(service.setPaused(topicId, true, { expectedQueueRevision: currentQueueRev - 1 })).toBe(false)
+    expect(service.setPaused(topicId, true, { expectedQueueRevision: currentQueueRev })).toBe(true)
+    expect(service.remove(topicId, first.id, { expectedRevision: 0 })).toBe(false)
+    await expect(service.send(topicId, first.id, { expectedRevision: 0 })).resolves.toBe(false)
+
+    // Removing the last item still advances queueRevision monotonically.
+    const revBeforeEmpty = service.getSnapshot(topicId).queueRevision
+    expect(service.remove(topicId, first.id, { expectedRevision: 1 })).toBe(true)
+    const emptySnapshot = service.getSnapshot(topicId)
+    expect(emptySnapshot.items).toEqual([])
+    expect(emptySnapshot.queueRevision).toBeGreaterThan(revBeforeEmpty)
+
+    // Re-enqueueing after empty continues monotonically rather than resetting.
+    service.enqueue({ topicId, draft: { text: 'again', tokens: [] }, payload: payload({ text: 'again' }) })
+    expect(service.getSnapshot(topicId).queueRevision).toBeGreaterThan(emptySnapshot.queueRevision)
+  })
+
+  it('rejects updateItem while an item is currently sending', async () => {
+    let resolveDispatch!: (response: { mode: 'started' }) => void
+    dispatch.mockImplementationOnce(
+      () =>
+        new Promise<{ mode: 'started' }>((resolve) => {
+          resolveDispatch = resolve
+        })
+    )
+    const item = service.enqueue({ topicId, draft, payload: payload() })
+    const sending = service.send(topicId, item.id, { expectedRevision: 0 })
+
+    expect(service.getSnapshot(topicId).items[0]).toMatchObject({ id: item.id, sending: true })
+    expect(service.updateItem(topicId, item.id, 0, { text: 'race', tokens: [] }, payload({ text: 'race' }))).toBeNull()
+
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+    resolveDispatch({ mode: 'started' })
+    await expect(sending).resolves.toBe(true)
+  })
+
+  it('retains pre-published FileManager temporary entries until dispatch persists, drop, remove, or stop', async () => {
+    const disposed = new Map<string, number>()
+    const retainTemporaryEntry = vi.fn((id: string) => ({
+      dispose: vi.fn(() => {
+        disposed.set(id, (disposed.get(id) ?? 0) + 1)
+      })
+    }))
+    MockApplicationUtils.setService('FileManager', {
+      createInternalEntry,
+      getPhysicalPath: vi.fn(() => '/internal/entry-1.txt'),
+      getMetadata: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 })),
+      retainTemporaryEntry
+    })
+
+    const filePart = (entryId: string) => ({
+      type: 'file' as const,
+      url: `file:///internal/${entryId}.png`,
+      mediaType: 'image/png',
+      filename: `${entryId}.png`,
+      providerMetadata: { cherry: { fileEntryId: entryId } }
+    })
+
+    // 1. Enqueue retains entry-a.
+    const itemA = service.enqueue({
+      topicId,
+      draft: { text: 'with file', tokens: [] },
+      payload: payload({
+        text: 'with file',
+        userMessageParts: [{ type: 'text', text: 'with file' }, filePart('entry-a')]
+      })
+    })
+    expect(retainTemporaryEntry).toHaveBeenCalledWith('entry-a')
+    expect(disposed.get('entry-a')).toBeUndefined()
+
+    // 2. updateItem keeps entry-a without re-acquiring, adds entry-b, then later drops entry-a.
+    const edited1 = service.updateItem(
+      topicId,
+      itemA.id,
+      0,
+      { text: 'two files', tokens: [] },
+      payload({
+        text: 'two files',
+        userMessageParts: [{ type: 'text', text: 'two files' }, filePart('entry-a'), filePart('entry-b')]
+      })
+    )
+    expect(edited1?.revision).toBe(1)
+    expect(retainTemporaryEntry).toHaveBeenCalledTimes(2)
+    expect(retainTemporaryEntry).toHaveBeenLastCalledWith('entry-b')
+    expect(disposed.get('entry-a')).toBeUndefined()
+
+    const edited2 = service.updateItem(
+      topicId,
+      itemA.id,
+      1,
+      { text: 'only b', tokens: [] },
+      payload({
+        text: 'only b',
+        userMessageParts: [{ type: 'text', text: 'only b' }, filePart('entry-b')]
+      })
+    )
+    expect(edited2?.revision).toBe(2)
+    expect(disposed.get('entry-a')).toBe(1)
+    expect(disposed.get('entry-b')).toBeUndefined()
+
+    // 3. Failed dispatch keeps entry-b retained; successful dispatch disposes entry-b afterwards.
+    dispatch.mockResolvedValueOnce({ mode: 'blocked' })
+    await expect(service.send(topicId, itemA.id, { expectedRevision: 2 })).resolves.toBe(false)
+    expect(disposed.get('entry-b')).toBeUndefined()
+
+    dispatch.mockResolvedValueOnce({ mode: 'started' })
+    await expect(service.send(topicId, itemA.id, { expectedRevision: 2 })).resolves.toBe(true)
+    expect(disposed.get('entry-b')).toBe(1)
+
+    // 4. remove disposes entry-c.
+    const itemC = service.enqueue({
+      topicId,
+      draft: { text: 'c', tokens: [] },
+      payload: payload({ text: 'c', userMessageParts: [filePart('entry-c')] })
+    })
+    expect(service.remove(topicId, itemC.id)).toBe(true)
+    expect(disposed.get('entry-c')).toBe(1)
+
+    // 5. Service stop disposes remaining entry-d.
+    service.enqueue({
+      topicId,
+      draft: { text: 'd', tokens: [] },
+      payload: payload({ text: 'd', userMessageParts: [filePart('entry-d')] })
+    })
+    expect(disposed.get('entry-d')).toBeUndefined()
+    ;(service as unknown as { onStop(): void }).onStop()
+    expect(disposed.get('entry-d')).toBe(1)
+  })
 })

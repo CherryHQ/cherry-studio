@@ -1131,7 +1131,7 @@ describe('AgentSessionRuntimeService', () => {
         pending_approval: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
         slash_command_pending: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
         foreground_busy: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
-        queued_followups: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        queued_followups: { foreground: false, runtime: false, archive: true, idle: true, teardown: true },
         background_work: { foreground: false, runtime: true, archive: true, idle: true, teardown: true }
       }
 
@@ -1375,16 +1375,92 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
-    it('checks composer follow-ups after foreground work and only for idle readiness', async () => {
+    it('checks composer follow-ups after foreground work for idle and archive readiness', async () => {
       const service = new AgentSessionRuntimeService()
       followupQueue.mockReturnValue(true)
       expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'queued_followups' })
       expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
-      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+        busy: true,
+        reason: 'queued_followups'
+      })
       service.beginTurn(baseTurnInput)
       try {
         expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'foreground_busy' })
+        expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+          busy: true,
+          reason: 'foreground_busy'
+        })
       } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('emits onFollowupsChanged and atomically edits followups with cancel-edit cleanup', async () => {
+      const service = new AgentSessionRuntimeService()
+      const changed: string[] = []
+      const sub = service.onFollowupsChanged((id) => changed.push(id))
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const calls: Array<{ type: string; token?: string; ownerLive?: boolean }> = []
+      let failEdit = false
+      let rejectBegin = false
+      const changeFollowups = vi.fn(async (change: any, _activeRun?: any, editor?: any) => {
+        calls.push({ type: change.type, token: change.token, ownerLive: editor?.isLive('desktop-window') })
+        if (change.type === 'begin-edit') return !rejectBegin
+        if (change.type === 'edit') {
+          if (failEdit) throw new Error('edit failed')
+          return true
+        }
+        return true
+      })
+      entry.connection = { close: vi.fn(), changeFollowups, events: [] }
+      try {
+        expect(service.getFollowupQueueRevision('session-1')).toBe(0)
+        // Fire followup-queue update -> bumps revision and emits onFollowupsChanged.
+        ;(service as any).handleRuntimeEvent(
+          entry,
+          {
+            type: 'followup-queue',
+            queue: [{ id: 'f1', revision: 0, parts: [{ type: 'text', text: 'initial' }] }],
+            paused: false
+          },
+          entry.connection
+        )
+        expect(service.getFollowupQueueRevision('session-1')).toBe(1)
+        expect(changed).toEqual(['session-1'])
+
+        // Atomic headless edit succeeds via begin-edit -> edit without stealing desktop edit locks.
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'updated' }])
+        ).resolves.toEqual({ ok: true })
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit', 'edit'])
+        expect(calls[0].ownerLive).toBe(true)
+
+        // Conflict when Desktop holds lock or revision drifted.
+        calls.length = 0
+        rejectBegin = true
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'conflict' }])
+        ).resolves.toEqual({ ok: false, reason: 'conflict' })
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit'])
+
+        // Failure during edit always invokes cancel-edit cleanup.
+        calls.length = 0
+        rejectBegin = false
+        failEdit = true
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'boom' }])
+        ).rejects.toThrow('edit failed')
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit', 'edit', 'cancel-edit'])
+        expect(calls[0].token).toBe(calls[2].token)
+
+        // Connection reset clears followups cache and emits onFollowupsChanged.
+        ;(service as any).resetConnectionRuntimeState(entry, entry.connection)
+        expect(service.getFollowupQueueRevision('session-1')).toBe(2)
+        expect(changed).toEqual(['session-1', 'session-1'])
+      } finally {
+        sub.dispose()
         await service.closeSession('session-1')
       }
     })

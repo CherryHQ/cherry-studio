@@ -53,6 +53,22 @@ export type {
 export { agentAvatarSchema, agentMethods } from './agent/methods'
 export type { AgentAvatar, AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
 export {
+  followupMethods,
+  followupPersistenceSchema,
+  followupStateSchema,
+  followupSummarySchema,
+  followupAttachmentSchema,
+  followupItemSchema
+} from './agent/followups'
+export type {
+  FollowupMethod,
+  FollowupPersistence,
+  FollowupState,
+  AgentFollowupSummary,
+  AgentFollowupAttachment,
+  AgentFollowupItem
+} from './agent/followups'
+export {
   taskMethods,
   taskStatusSchema,
   taskTriggerSchema,

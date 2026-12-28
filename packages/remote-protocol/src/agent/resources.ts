@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { remoteFailureSchema } from '../errors'
 import { executionFailureSchema } from '../failure'
 import { decimal, digest, opaqueId, timestamp, unicodeText } from '../values'
+import { followupSummarySchema } from './followups'
 import { commandReceiptSchema, type CommandReceipt } from './primitives'
 
 export { commandReceiptSchema }
@@ -26,7 +27,8 @@ export const sessionSchema = z.looseObject({
   updatedAt: timestamp,
   historyRevision: decimal,
   activeExecutionId: opaqueId.optional(),
-  idleRevision: decimal.optional()
+  idleRevision: decimal.optional(),
+  followups: followupSummarySchema.optional()
 })
 export const executionSchema = z
   .looseObject({

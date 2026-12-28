@@ -1,0 +1,841 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockFileIntakeUtils } from '@test-mocks/main/FileIntakeService'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { jsonRpcResponseSchema } from '@cherrystudio/remote-protocol'
+import {
+  agentEventBatchSchema as legacyBatchSchema,
+  applyAgentEvents as applyLegacyEvents,
+  installAgentCheckpoint as installLegacyCheckpoint
+} from '@cherrystudio/remote-protocol-v0/agent'
+import {
+  type AgentCheckpointPage,
+  type AgentMethod,
+  type AgentParams,
+  type AgentResult,
+  type AgentProjection,
+  applyAgentEvents,
+  installAgentCheckpoint
+} from '@cherrystudio/remote-protocol/agent'
+import { createDeviceIdentity, deviceIdentityId, type SecureChannel } from '@cherrystudio/remote-transport'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
+import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueService'
+import { BaseService, Emitter } from '@main/core/lifecycle'
+import { FileIntakeService, FileManager } from '@main/services/file'
+import {
+  AGENT_SESSION_FOLLOWUPS_CACHE_KEY,
+  type AgentSessionFollowup,
+  type AgentSessionFollowupChange
+} from '@shared/ai/agentSessionFollowups'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { CherryMessagePart } from '@shared/data/types/message'
+import { withCherryMeta } from '@shared/data/types/uiParts'
+
+import { RemoteAgentHub } from '../agentJournal'
+import { AttachmentPresenceService } from '../AttachmentPresenceService'
+import { RemoteConnection } from '../RemoteConnection'
+import { RemotePairing } from '../RemotePairing'
+import { RemoteTokens } from '../RemoteTokens'
+import { attachSessionSyncBridge } from '../sessionSyncBridge'
+
+const streams = new Map<string, boolean>()
+const followupsChanged = new Emitter<string>()
+const durableRevisions = new Map<string, number>()
+const durableState = new Map<
+  string,
+  { items: AgentSessionFollowup[]; paused: boolean; editingIds: Set<string>; canSteer: boolean }
+>()
+const retainedEntries = new Map<string, { disposed: number }>()
+const fake = {
+  streams,
+  followupsChanged,
+  durableRevisions,
+  durableState,
+  retainedEntries,
+  dispatchCalls: [] as Array<{
+    topicId: string
+    followUp?: boolean
+    userMessageParts: CherryMessagePart[]
+    userMessageId?: string
+  }>,
+  manager: {
+    dispatch: vi.fn(async (_listener: unknown, req: any) => {
+      fake.dispatchCalls.push({
+        topicId: req.topicId,
+        followUp: req.followUp,
+        userMessageParts: req.userMessageParts,
+        userMessageId: req.userMessageId
+      })
+      if (req.requireBusy && !fake.streams.get(req.topicId)) {
+        return { mode: 'blocked' as const, reason: 'busy' as const }
+      }
+      return { mode: 'started' as const }
+    }),
+    withDispatchLock: vi.fn(async (_topic: string, run: () => Promise<unknown>) => run()),
+    whenTerminalDispatchSettled: async () => {},
+    isWriteQuiesced: false,
+    hasLiveStream: (topicId: string) => Boolean(fake.streams.get(topicId)),
+    hasUnsettledTopicWork: (topicId: string) => Boolean(fake.streams.get(topicId)),
+    addListener: () => false
+  },
+  runtime: {
+    onFollowupsChanged: followupsChanged.event,
+    getFollowupQueueRevision: (sessionId: string) => durableRevisions.get(sessionId) ?? 0,
+    canSteerFollowups: (sessionId: string) => durableState.get(sessionId)?.canSteer ?? false,
+    getSessionBusyState: (sessionId: string) =>
+      fake.streams.get(buildAgentSessionTopicId(sessionId))
+        ? ({ busy: true, reason: 'foreground_busy' } as const)
+        : ({ busy: false } as const),
+    changeFollowups: vi.fn(async (topicId: string, change: AgentSessionFollowupChange) => {
+      const sessionId = topicId.replace(/^agent-session:/, '')
+      const state = durableState.get(sessionId)
+      if (!state) return false
+      if (change.type === 'resume') {
+        state.paused = false
+        syncDurableCache(sessionId)
+        return true
+      }
+      if (change.type === 'reorder') {
+        const current = state.items.map((item) => item.id)
+        if (change.before.length !== current.length || change.before.some((id, idx) => id !== current[idx]))
+          return false
+        const byId = new Map(state.items.map((item) => [item.id, item]))
+        state.items = change.after.map((id) => byId.get(id)!)
+        syncDurableCache(sessionId)
+        return true
+      }
+      if (change.type === 'withdraw') {
+        const idx = state.items.findIndex((item) => item.id === change.inputId)
+        if (idx === -1) return false
+        state.items.splice(idx, 1)
+        syncDurableCache(sessionId)
+        return true
+      }
+      if (change.type === 'steer') {
+        if (!state.canSteer) return false
+        const idx = state.items.findIndex((item) => item.id === change.inputId)
+        if (idx === -1 || state.editingIds.has(change.inputId)) return false
+        state.items.splice(idx, 1)
+        syncDurableCache(sessionId)
+        return true
+      }
+      return false
+    }),
+    editFollowupAtomic: vi.fn(
+      async (sessionId: string, inputId: string, expectedRevision: number, parts: CherryMessagePart[]) => {
+        const state = durableState.get(sessionId)
+        if (!state) return { ok: false as const, reason: 'unavailable' as const }
+        const idx = state.items.findIndex((item) => item.id === inputId)
+        if (idx === -1 || state.editingIds.has(inputId) || state.items[idx].revision !== expectedRevision) {
+          return { ok: false as const, reason: 'conflict' as const }
+        }
+        state.items[idx] = {
+          id: inputId,
+          revision: expectedRevision + 1,
+          parts
+        }
+        syncDurableCache(sessionId)
+        return { ok: true as const }
+      }
+    )
+  },
+  files: {
+    publishIntake: vi.fn(),
+    getById: vi.fn(),
+    createInternalEntry: vi.fn(),
+    getUrl: vi.fn((id: string) => `file:///internal/${id}`),
+    getPhysicalPath: vi.fn((id: string) => `/internal/${id}`),
+    getMetadata: vi.fn(async () => ({ kind: 'file' as const, mime: 'text/plain', size: 4, mtimeMs: 1 })),
+    retainTemporaryEntry: vi.fn((id: string) => {
+      const record = fake.retainedEntries.get(id) ?? { disposed: 0 }
+      fake.retainedEntries.set(id, record)
+      return {
+        dispose: () => {
+          record.disposed += 1
+        }
+      }
+    })
+  },
+  windows: {
+    onWindowDestroyed: vi.fn(() => ({ dispose: vi.fn() })),
+    onWindowReleasedToPool: vi.fn(() => ({ dispose: vi.fn() }))
+  }
+}
+
+function syncDurableCache(sessionId: string): void {
+  const state = fake.durableState.get(sessionId)
+  if (!state) return
+  const topicId = buildAgentSessionTopicId(sessionId)
+  application.get('CacheService').setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId), {
+    items: state.items.map((item) => ({
+      ...item,
+      ...(state.editingIds.has(item.id) ? { editing: true as const } : {})
+    })),
+    paused: state.paused
+  })
+  fake.durableRevisions.set(sessionId, (fake.durableRevisions.get(sessionId) ?? 0) + 1)
+  fake.followupsChanged.fire(sessionId)
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+describe('Remote Access follow-up queue and steering RPCs (#30657)', () => {
+  const dbh = setupTestDatabase()
+  let tempDir: string
+  let hub: RemoteAgentHub
+  let connection: RemoteConnection
+  let composerQueue: ComposerFollowupQueueService
+  let presence: AttachmentPresenceService
+  let intake: FileIntakeService
+  let syncBridge: { dispose(): void }
+  let outbound: unknown[]
+  let composerSessionId: string
+  let durableSessionId: string
+  let deviceId: string
+
+  async function call<M extends AgentMethod>(method: M, params: AgentParams<M>): Promise<AgentResult<M>> {
+    const raw = await connection.rpc.receive({ jsonrpc: '2.0', id: randomUUID(), method, params }, undefined)
+    const parsed = jsonRpcResponseSchema.parse(raw)
+    if ('error' in parsed) throw parsed.error
+    return parsed.result as AgentResult<M>
+  }
+
+  async function callRaw(method: string, params: unknown) {
+    const raw = await connection.rpc.receive({ jsonrpc: '2.0', id: randomUUID(), method, params }, undefined)
+    return jsonRpcResponseSchema.parse(raw)
+  }
+
+  async function uploadTextFile(
+    filename: string,
+    content: string
+  ): Promise<{ uploadId: string; sha256: string; bytes: Buffer }> {
+    const bytes = Buffer.from(content, 'utf8')
+    const digest = sha256Hex(bytes)
+    const uploadId = randomUUID()
+    const prepared = await call('agent.uploads.prepare', {
+      uploadId,
+      filename,
+      mediaType: 'text/plain',
+      byteLength: bytes.length,
+      checksumAlgorithm: 'sha256'
+    })
+    await connection.receiveUpload({
+      kind: 'upload',
+      uploadId,
+      writerEpoch: prepared.writerEpoch,
+      offset: '0',
+      requestId: randomUUID(),
+      bytes
+    })
+    await call('agent.uploads.complete', {
+      uploadId,
+      writerEpoch: prepared.writerEpoch,
+      expectedSha256: digest
+    })
+    await expect.poll(async () => (await call('agent.uploads.get', { uploadId })).state).toBe('ready')
+    return { uploadId, sha256: digest, bytes }
+  }
+
+  beforeEach(async () => {
+    BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    MockApplicationUtils.resetServices()
+    fake.streams.clear()
+    fake.durableRevisions.clear()
+    fake.durableState.clear()
+    fake.retainedEntries.clear()
+    fake.dispatchCalls.length = 0
+    vi.clearAllMocks()
+
+    tempDir = await mkdtemp(path.join(tmpdir(), 'cherry-remote-followups-'))
+
+    const peerIdentity = deviceIdentityId(await createDeviceIdentity())
+    const channel: SecureChannel = {
+      protocolVersion: 1,
+      offeredVersions: [1],
+      remoteIdentity: peerIdentity,
+      read: async () => {
+        throw new Error('not used')
+      },
+      write: async (value) => {
+        outbound.push(value)
+      },
+      close: async () => {},
+      abort: () => {}
+    }
+    outbound = []
+
+    const files = new FileManager()
+    Object.assign(fake.files, { intakes: files.intakes })
+    MockApplicationUtils.setService('AiStreamManager', fake.manager)
+    MockApplicationUtils.setService('AgentSessionRuntimeService', fake.runtime)
+    MockApplicationUtils.setService('FileManager', fake.files)
+    MockApplicationUtils.setService('WindowManager', fake.windows)
+    MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: vi.fn() })
+    MockApplicationUtils.setService('IpcApiService', { broadcast: vi.fn() })
+    vi.spyOn(application, 'getPath').mockImplementation((...args: unknown[]) => {
+      const key = typeof args[0] === 'string' ? args[0] : 'files'
+      const filename = typeof args[1] === 'string' ? args[1] : undefined
+      return filename ? path.join(tempDir, key, filename) : path.join(tempDir, key)
+    })
+    await mkdir(application.getPath('feature.files.data'), { recursive: true })
+    fake.files.publishIntake.mockImplementation((input) => files.publishIntake(input))
+    fake.files.getById.mockImplementation((id) => files.getById(id))
+    fake.files.getPhysicalPath.mockImplementation((id) => files.getPhysicalPath(id))
+    fake.files.getUrl.mockImplementation((id) => pathToFileURL(files.getPhysicalPath(id)).href)
+    fake.files.retainTemporaryEntry.mockImplementation((id: string) => {
+      const real = files.retainTemporaryEntry(id)
+      const record = fake.retainedEntries.get(id) ?? { disposed: 0 }
+      fake.retainedEntries.set(id, record)
+      return {
+        dispose: () => {
+          record.disposed += 1
+          real.dispose()
+        }
+      }
+    })
+
+    intake = new FileIntakeService()
+    MockFileIntakeUtils.setImplementation(intake)
+    MockApplicationUtils.setService('FileIntakeService', intake)
+
+    presence = new AttachmentPresenceService()
+    ;(presence as unknown as { onInit(): void }).onInit()
+    MockApplicationUtils.setService('AttachmentPresenceService', presence)
+
+    composerQueue = new ComposerFollowupQueueService()
+    ;(composerQueue as unknown as { onInit(): void }).onInit()
+    MockApplicationUtils.setService('ComposerFollowupQueueService', composerQueue)
+
+    dbh.db
+      .insert(agentTable)
+      .values([
+        { id: 'agent-composer', name: 'Claude Agent', type: 'claude-code', instructions: '', orderKey: 'a0' },
+        { id: 'agent-durable', name: 'Pi Durable Agent', type: 'pi-durable', instructions: '', orderKey: 'a1' }
+      ])
+      .run()
+
+    composerSessionId = agentSessionService.create({
+      agentId: 'agent-composer',
+      name: 'Composer Session',
+      workspace: { type: 'system' }
+    }).id
+    durableSessionId = agentSessionService.create({
+      agentId: 'agent-durable',
+      name: 'Durable Session',
+      workspace: { type: 'system' }
+    }).id
+
+    const { device } = apiGatewayPairedDeviceService.approveRemote({
+      name: 'Phone',
+      platform: 'ios',
+      peerIdentity,
+      capabilities: ['agent']
+    })
+    deviceId = device.id
+
+    hub = new RemoteAgentHub()
+    syncBridge = attachSessionSyncBridge(hub)
+    connection = new RemoteConnection(
+      channel,
+      new RemotePairing(),
+      new RemoteTokens(),
+      () => {},
+      hub,
+      async () => ({ desktopIdentity: 'desktop-1', endpoints: [], relay: null })
+    )
+
+    const hello = await callRaw('connection.hello', { protocolVersions: [1] })
+    expect('result' in hello && (hello.result as Record<string, unknown>).agentFollowupsVersion).toBe(1)
+    const auth = await callRaw('connection.authenticate', { deviceId })
+    expect('result' in auth).toBe(true)
+  })
+
+  afterEach(async () => {
+    syncBridge?.dispose()
+    connection?.dispose()
+    hub?.dispose()
+    ;(composerQueue as unknown as { onStop(): void })?.onStop()
+    if (tempDir) await rm(tempDir, { recursive: true, force: true })
+  })
+
+  it('supports all 7 RPCs on ComposerFollowupQueueService with attachments, revisions, guards, and idempotency', async () => {
+    const topicId = buildAgentSessionTopicId(composerSessionId)
+    fake.streams.set(topicId, true)
+    const executionId = hub.journal(composerSessionId).ensureExecution('exec-composer-1').executionId
+
+    // Initial summary & list.
+    const initial = await call('agent.sessions.get', { sessionId: composerSessionId })
+    expect(initial.session.followups).toEqual({
+      revision: '0',
+      count: 0,
+      paused: false,
+      persistence: 'memory',
+      canPause: true,
+      canSteer: true
+    })
+
+    // Enqueue #1 with uploaded attachment and selectionId presence tracking.
+    const file1 = await uploadTextFile('plan.txt', 'step 1')
+    const selectionId = randomUUID()
+    await call('agent.attachments.present', {
+      selectionId,
+      sessionId: composerSessionId,
+      sequence: '1',
+      items: [
+        {
+          attachmentId: 'sel-att-1',
+          uploadId: file1.uploadId,
+          filename: 'plan.txt',
+          mediaType: 'text/plain',
+          byteLength: file1.bytes.length
+        }
+      ]
+    })
+
+    const enqueueCmd1 = randomUUID()
+    const enqueueParams1: AgentParams<'agent.followups.enqueue'> = {
+      commandId: enqueueCmd1,
+      sessionId: composerSessionId,
+      text: 'First follow-up',
+      attachments: [{ uploadId: file1.uploadId }],
+      selectionId,
+      mode: 'queue',
+      expectedExecutionId: executionId
+    }
+    const receipt1 = await call('agent.followups.enqueue', enqueueParams1)
+    expect(receipt1.status).toBe('applied')
+    const f1Id = (receipt1.result as { followupId: string }).followupId
+
+    // Replay same commandId with same body -> returns exact same receipt without duplicating.
+    const replay1 = await call('agent.followups.enqueue', enqueueParams1)
+    expect(replay1).toEqual(receipt1)
+
+    // Same commandId with different body -> IDEMPOTENCY_CONFLICT.
+    const conflictReplay = await callRaw('agent.followups.enqueue', { ...enqueueParams1, text: 'Tampered' })
+    expect('error' in conflictReplay && conflictReplay.error.data).toMatchObject({ reason: 'IDEMPOTENCY_CONFLICT' })
+
+    // Verify FileManager temporary entry retention was acquired.
+    expect(fake.files.retainTemporaryEntry).toHaveBeenCalledTimes(1)
+    const retainedId1 = fake.files.retainTemporaryEntry.mock.calls[0][0]
+    expect(fake.retainedEntries.get(retainedId1)?.disposed).toBe(0)
+
+    // Enqueue #2 (plain text) and verify list pagination + opaque attachment metadata (no host paths).
+    const receipt2 = await call('agent.followups.enqueue', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      text: 'Second follow-up',
+      expectedExecutionId: executionId
+    })
+    const f2Id = (receipt2.result as { followupId: string }).followupId
+
+    const page1 = await call('agent.followups.list', { sessionId: composerSessionId, limit: 1 })
+    expect(page1.items).toHaveLength(1)
+    expect(page1.nextCursor).toBeTruthy()
+    expect(page1.persistence).toBe('memory')
+    expect(page1.canPause).toBe(true)
+    expect(page1.canSteer).toBe(true)
+    expect(page1.items[0]).toMatchObject({
+      followupId: f1Id,
+      revision: '0',
+      text: 'First follow-up',
+      state: 'queued',
+      attachments: [
+        {
+          attachmentId: `file:${retainedId1}`,
+          filename: 'plan.txt',
+          mediaType: 'text/plain',
+          byteLength: String(file1.bytes.length),
+          sha256: file1.sha256
+        }
+      ]
+    })
+    expect(JSON.stringify(page1)).not.toContain(tempDir)
+
+    const page2 = await call('agent.followups.list', {
+      sessionId: composerSessionId,
+      cursor: page1.nextCursor!,
+      limit: 1
+    })
+    expect(page2.items.map((item) => item.followupId)).toEqual([f2Id])
+    expect(page2.nextCursor).toBeNull()
+
+    // Edit f1: keep text, drop file1, add file2 -> disposes file1 retention and acquires file2.
+    const file2 = await uploadTextFile('notes.txt', 'step 2')
+    const staleEdit = await call('agent.followups.edit', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: f1Id,
+      expectedRevision: '9',
+      text: 'Stale edit'
+    })
+    expect(staleEdit).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+    const editReceipt = await call('agent.followups.edit', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: f1Id,
+      expectedRevision: '0',
+      text: 'Edited first',
+      retainAttachmentIds: [],
+      addAttachments: [{ uploadId: file2.uploadId }]
+    })
+    expect(editReceipt).toMatchObject({ status: 'applied', result: { followupId: f1Id, revision: '1' } })
+    expect(fake.retainedEntries.get(retainedId1)?.disposed).toBe(1)
+
+    // Desktop edit lock causes CONFLICT on remote edit.
+    expect(composerQueue.beginEdit(topicId, f2Id, 'desktop-win')).not.toBeNull()
+    const lockedEdit = await call('agent.followups.edit', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: f2Id,
+      expectedRevision: '0',
+      text: 'Blocked by desktop'
+    })
+    expect(lockedEdit).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+    expect(composerQueue.releaseEdit(topicId, f2Id, 'desktop-win')).toBe(true)
+
+    // Reorder: stale order -> CONFLICT, matching order -> applied.
+    const staleReorder = await call('agent.followups.reorder', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      expectedOrder: [f2Id, f1Id],
+      order: [f1Id, f2Id]
+    })
+    expect(staleReorder).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+    const reorderReceipt = await call('agent.followups.reorder', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      expectedOrder: [f1Id, f2Id],
+      order: [f2Id, f1Id]
+    })
+    expect(reorderReceipt).toMatchObject({ status: 'applied', result: { order: [f2Id, f1Id] } })
+
+    // setPaused: stale queueRevision -> CONFLICT, matching -> applied.
+    const listedBeforePause = await call('agent.followups.list', { sessionId: composerSessionId })
+    const stalePause = await call('agent.followups.setPaused', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      paused: true,
+      expectedQueueRevision: '0'
+    })
+    expect(stalePause).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+    const pauseReceipt = await call('agent.followups.setPaused', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      paused: true,
+      expectedQueueRevision: listedBeforePause.queueRevision
+    })
+    expect(pauseReceipt).toMatchObject({ status: 'applied', result: { paused: true } })
+
+    // Steer: stale expectedExecutionId or stale expectedRevision -> CONFLICT; valid -> applied.
+    const staleExecSteer = await call('agent.followups.steer', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: f1Id,
+      expectedRevision: '1',
+      expectedExecutionId: 'wrong-exec'
+    })
+    expect(staleExecSteer).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+    const steerReceipt = await call('agent.followups.steer', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: f1Id,
+      expectedRevision: '1',
+      expectedExecutionId: executionId
+    })
+    expect(steerReceipt).toMatchObject({
+      status: 'applied',
+      executionId,
+      result: { followupId: f1Id, executionId }
+    })
+    expect(fake.dispatchCalls.at(-1)?.topicId).toBe(topicId)
+
+    // Withdraw remaining f2: stale revision -> CONFLICT, valid -> applied.
+    const staleWithdraw = await call('agent.followups.withdraw', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: f2Id,
+      expectedRevision: '5'
+    })
+    expect(staleWithdraw).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+    const withdrawReceipt = await call('agent.followups.withdraw', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: f2Id,
+      expectedRevision: '0'
+    })
+    expect(withdrawReceipt).toMatchObject({ status: 'applied', result: { followupId: f2Id, withdrawn: true } })
+    expect((await call('agent.followups.list', { sessionId: composerSessionId })).items).toEqual([])
+
+    // Direct mode: 'steer' enqueue dispatches without followUp flag.
+    const directSteer = await call('agent.followups.enqueue', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      text: 'Direct steer',
+      mode: 'steer',
+      expectedExecutionId: executionId
+    })
+    expect(directSteer).toMatchObject({ status: 'applied', executionId, result: { mode: 'steer' } })
+    expect(fake.dispatchCalls.at(-1)).toMatchObject({ topicId, followUp: undefined })
+  })
+
+  it('supports pi-durable backend including PAUSE_UNSUPPORTED, cold-restart staged fallback, and live mutations', async () => {
+    // 1. Cold-restart fallback before any live runtime cache exists.
+    const coldStaged = agentSessionMessageService.saveMessage({
+      sessionId: durableSessionId,
+      stageFollowup: true,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: {
+          parts: [
+            { type: 'text', text: 'Recovered from SQLite' },
+            withCherryMeta(
+              { type: 'file', url: 'file:///secret/host/path.png', mediaType: 'image/png', filename: 'snap.png' },
+              { fileEntryId: 'cold-file-1', remoteAttachment: { byteLength: 42, sha256: 'b'.repeat(64) } }
+            )
+          ]
+        }
+      }
+    })
+
+    const coldList = await call('agent.followups.list', { sessionId: durableSessionId })
+    expect(coldList).toMatchObject({
+      persistence: 'durable',
+      canPause: false,
+      canSteer: false,
+      paused: false,
+      items: [
+        {
+          followupId: coldStaged.id,
+          revision: '0',
+          text: 'Recovered from SQLite',
+          state: 'queued',
+          attachments: [
+            {
+              attachmentId: 'file:cold-file-1',
+              filename: 'snap.png',
+              mediaType: 'image/png',
+              byteLength: '42',
+              sha256: 'b'.repeat(64)
+            }
+          ]
+        }
+      ]
+    })
+    expect(JSON.stringify(coldList)).not.toContain('/secret/host/path.png')
+
+    // 2. Live pi-durable execution & queue.
+    const topicId = buildAgentSessionTopicId(durableSessionId)
+    fake.streams.set(topicId, true)
+    const executionId = hub.journal(durableSessionId).ensureExecution('exec-durable-1').executionId
+    fake.durableState.set(durableSessionId, {
+      items: [
+        { id: 'dur-1', revision: 0, parts: [{ type: 'text', text: 'One' }] },
+        { id: 'dur-2', revision: 0, parts: [{ type: 'text', text: 'Two' }] }
+      ],
+      paused: true,
+      editingIds: new Set(),
+      canSteer: true
+    })
+    syncDurableCache(durableSessionId)
+
+    // setPaused(true) rejects with CONFLICT + details { code: 'PAUSE_UNSUPPORTED' }.
+    const pauseUnsupported = await call('agent.followups.setPaused', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      paused: true
+    })
+    expect(pauseUnsupported).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'CONFLICT', details: { code: 'PAUSE_UNSUPPORTED' } }
+    })
+
+    // setPaused(false) resumes the paused durable queue.
+    const resumeReceipt = await call('agent.followups.setPaused', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      paused: false,
+      expectedQueueRevision: String(fake.durableRevisions.get(durableSessionId))
+    })
+    expect(resumeReceipt).toMatchObject({ status: 'applied', result: { paused: false } })
+
+    // Enqueue on pi-durable dispatches with followUp: true.
+    const enqueueDurable = await call('agent.followups.enqueue', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      text: 'Durable queued',
+      mode: 'queue',
+      expectedExecutionId: executionId
+    })
+    expect(enqueueDurable).toMatchObject({ status: 'applied', executionId, result: { mode: 'queue' } })
+    expect(fake.dispatchCalls.at(-1)).toMatchObject({ topicId, followUp: true })
+
+    // Edit on pi-durable uses atomic edit; conflicts when Desktop holds lock.
+    fake.durableState.get(durableSessionId)!.editingIds.add('dur-1')
+    syncDurableCache(durableSessionId)
+    const lockedEdit = await call('agent.followups.edit', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      followupId: 'dur-1',
+      expectedRevision: '0',
+      text: 'Blocked'
+    })
+    expect(lockedEdit).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+    fake.durableState.get(durableSessionId)!.editingIds.delete('dur-1')
+    syncDurableCache(durableSessionId)
+    const editDurable = await call('agent.followups.edit', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      followupId: 'dur-1',
+      expectedRevision: '0',
+      text: 'One edited'
+    })
+    expect(editDurable).toMatchObject({ status: 'applied', result: { followupId: 'dur-1', revision: '1' } })
+
+    // Reorder, steer, withdraw on pi-durable.
+    const reorderDurable = await call('agent.followups.reorder', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      expectedOrder: ['dur-1', 'dur-2'],
+      order: ['dur-2', 'dur-1']
+    })
+    expect(reorderDurable).toMatchObject({ status: 'applied', result: { order: ['dur-2', 'dur-1'] } })
+
+    const steerDurable = await call('agent.followups.steer', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      followupId: 'dur-1',
+      expectedRevision: '1',
+      expectedExecutionId: executionId
+    })
+    expect(steerDurable).toMatchObject({
+      status: 'applied',
+      executionId,
+      result: { followupId: 'dur-1', executionId }
+    })
+
+    const withdrawDurable = await call('agent.followups.withdraw', {
+      commandId: randomUUID(),
+      sessionId: durableSessionId,
+      followupId: 'dur-2',
+      expectedRevision: '0'
+    })
+    expect(withdrawDurable).toMatchObject({ status: 'applied', result: { followupId: 'dur-2', withdrawn: true } })
+  })
+
+  it('publishes session.updated without bumping historyRevision and stays v0-compatible', async () => {
+    const prepared = await call('agent.sessions.subscribe', { sessionId: composerSessionId })
+    expect(prepared.mode).toBe('checkpoint')
+    if (prepared.mode !== 'checkpoint') throw new Error('expected checkpoint')
+
+    const pages: AgentCheckpointPage[] = []
+    let cursor: string | undefined
+    for (;;) {
+      const page = await call('agent.checkpoints.read', {
+        subscriptionId: prepared.subscriptionId,
+        checkpointId: prepared.checkpoint.checkpointId,
+        ...(cursor ? { pageCursor: cursor } : {})
+      })
+      pages.push(page)
+      if (!page.nextCursor) break
+      cursor = page.nextCursor
+    }
+
+    const integrity = { sha256: sha256Hex }
+    const installed = installAgentCheckpoint(prepared.checkpoint, pages, {}, integrity)
+    expect(installed.ok).toBe(true)
+    if (!installed.ok) throw new Error('install failed')
+    let projection: AgentProjection = installed.projection
+
+    // Verify v0 client can install the exact same checkpoint carrying session.followups.
+    const legacyInstalled = installLegacyCheckpoint(prepared.checkpoint, pages as never, {}, integrity)
+    expect(legacyInstalled.ok).toBe(true)
+    if (!legacyInstalled.ok) throw new Error('legacy install failed')
+    const legacyProjection = legacyInstalled.projection
+
+    const initialHistoryRevision = projection.session.historyRevision
+    await call('agent.subscriptions.activate', {
+      subscriptionId: prepared.subscriptionId,
+      appliedCursor: projection.cursor
+    })
+
+    // Trigger ComposerFollowupQueueService change -> sessionSyncBridge -> session.updated.
+    await call('agent.followups.enqueue', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      text: 'Bridge check'
+    })
+
+    await vi.waitFor(() => {
+      const events = hub.journal(composerSessionId).eventsAfter(Number(projection.cursor.seq), Infinity)
+      expect(events.some((event) => event.kind === 'session.updated')).toBe(true)
+    })
+
+    const newEvents = hub.journal(composerSessionId).eventsAfter(Number(projection.cursor.seq), Infinity)
+    const batch = {
+      subscriptionId: prepared.subscriptionId,
+      sessionId: composerSessionId,
+      streamEpoch: hub.journal(composerSessionId).epoch,
+      events: newEvents
+    }
+    const applied = applyAgentEvents(projection, batch, {}, integrity)
+    expect(applied.ok).toBe(true)
+    if (!applied.ok) throw new Error('apply failed')
+    projection = applied.projection
+    expect(projection.session.historyRevision).toBe(initialHistoryRevision)
+    expect(projection.session.followups).toMatchObject({
+      count: 1,
+      paused: false,
+      persistence: 'memory',
+      canPause: true
+    })
+
+    // Verify v0 client cleanly parses & applies the batch with session.followups.
+    expect(legacyBatchSchema.safeParse(batch).success).toBe(true)
+    const legacyApplied = applyLegacyEvents(legacyProjection, batch as never, {}, integrity)
+    expect(legacyApplied.ok).toBe(true)
+
+    // Also verify AgentSessionRuntimeService.onFollowupsChanged emits session.updated without historyRevision bump.
+    const durableJournal = hub.journal(durableSessionId)
+    const durableInitialHistory = durableJournal.projection.session.historyRevision
+    const durableSeqBefore = Number(durableJournal.cursor.seq)
+    fake.durableState.set(durableSessionId, {
+      items: [{ id: 'dur-bridge', revision: 0, parts: [{ type: 'text', text: 'Durable bridge' }] }],
+      paused: false,
+      editingIds: new Set(),
+      canSteer: false
+    })
+    syncDurableCache(durableSessionId)
+
+    const durableEvents = durableJournal.eventsAfter(durableSeqBefore, Infinity)
+    expect(durableEvents).toContainEqual({
+      kind: 'session.updated',
+      seq: expect.any(String),
+      payload: expect.objectContaining({
+        historyRevision: durableInitialHistory,
+        followups: expect.objectContaining({ count: 1, persistence: 'durable', canPause: false })
+      })
+    })
+  })
+})

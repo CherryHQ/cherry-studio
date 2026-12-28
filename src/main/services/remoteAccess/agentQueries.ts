@@ -27,6 +27,7 @@ import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { agentFollowupService } from '@main/ai/agentSession/AgentFollowupService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
@@ -324,9 +325,18 @@ export function sliceContent(
   }
 }
 
-export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?: string): AgentSession | undefined {
+export function toSessionSummary(
+  session: AgentSessionEntity,
+  activeExecutionId?: string,
+  agentType?: AgentType
+): AgentSession | undefined {
   if (!session.agentId) return undefined
   const historyRevision = revisionOf(session.updatedAt)
+  const resolvedAgentType = agentType ?? agentService.getAgent(session.agentId)?.type
+  const followupsSummary = agentFollowupService.getSummary(session.id, {
+    agentType: resolvedAgentType,
+    hasActiveExecution: Boolean(activeExecutionId)
+  })
   return {
     sessionId: session.id,
     agentId: session.agentId,
@@ -335,7 +345,19 @@ export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?
     title: session.name,
     updatedAt: new Date(session.updatedAt).toISOString(),
     historyRevision,
-    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision })
+    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision }),
+    ...(followupsSummary
+      ? {
+          followups: {
+            revision: String(followupsSummary.revision),
+            count: followupsSummary.count,
+            paused: followupsSummary.paused,
+            persistence: followupsSummary.persistence,
+            canPause: followupsSummary.canPause,
+            canSteer: followupsSummary.canSteer
+          }
+        }
+      : {})
   }
 }
 
@@ -344,7 +366,15 @@ export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
 ): AgentSession[] {
-  return sessions.flatMap((session) => toSessionSummary(session, resolveActiveExecutionId(session.id)) ?? [])
+  const agentTypes = new Map<string, AgentType | undefined>()
+  return sessions.flatMap((session) => {
+    if (!session.agentId) return []
+    if (!agentTypes.has(session.agentId)) {
+      agentTypes.set(session.agentId, agentService.getAgent(session.agentId)?.type)
+    }
+    const summary = toSessionSummary(session, resolveActiveExecutionId(session.id), agentTypes.get(session.agentId))
+    return summary ? [summary] : []
+  })
 }
 
 export function getSession(sessionId: string): AgentSessionEntity {

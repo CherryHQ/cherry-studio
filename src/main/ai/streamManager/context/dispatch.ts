@@ -70,6 +70,10 @@ export type MainDispatchRequest = (
   agentDeliveryMessage?: AgentSessionMessageEntity
   /** Trusted main-process sender identity for targeted MCP interaction requests. */
   interactionWindowId?: WindowId
+  /** Main-only caller-supplied user message ID for correlating staged follow-ups. */
+  userMessageId?: string
+  /** Main-only guard requiring an active foreground turn so follow-up/steer dispatch never starts a fresh idle turn. */
+  requireBusy?: boolean
 }
 
 const logger = loggerService.withContext('chatContextDispatch')

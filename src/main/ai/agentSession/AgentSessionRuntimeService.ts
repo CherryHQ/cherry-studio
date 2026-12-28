@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -708,6 +709,10 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private readonly _onApprovalRequested = new Emitter<ApprovalRequestedEvent>()
   public readonly onApprovalRequested: Event<ApprovalRequestedEvent> = this._onApprovalRequested.event
+  private readonly _onFollowupsChanged = new Emitter<string>()
+  public readonly onFollowupsChanged: Event<string> = this._onFollowupsChanged.event
+  private readonly followupQueueRevisions = new Map<string, number>()
+  private readonly followupEditLocks = new Map<string, Promise<unknown>>()
   private readonly _onTurnTerminal = new Emitter<AgentSessionTurnTerminalEvent>()
   readonly onTurnTerminal: Event<AgentSessionTurnTerminalEvent> = this._onTurnTerminal.event
   private readonly _onInteractiveTurnStarted = new Emitter<{ sessionId: string }>()
@@ -1698,6 +1703,86 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  getFollowupQueueRevision(sessionId: string): number {
+    return this.followupQueueRevisions.get(sessionId) ?? 0
+  }
+
+  canSteerFollowups(sessionId: string): boolean {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping) return false
+    const execution = entry.runtimeState.execution
+    if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return false
+    const turn = execution.reply.turn
+    return Boolean(turn.taskIds[0] && !turn.headless && this.isTurnLive(entry, turn))
+  }
+
+  private bumpFollowupQueueRevision(sessionId: string): number {
+    const next = (this.followupQueueRevisions.get(sessionId) ?? 0) + 1
+    this.followupQueueRevisions.set(sessionId, next)
+    this._onFollowupsChanged.fire(sessionId)
+    return next
+  }
+
+  async editFollowupAtomic(
+    sessionId: string,
+    inputId: string,
+    expectedRevision: number,
+    parts: CherryMessagePart[]
+  ): Promise<{ ok: true } | { ok: false; reason: 'conflict' | 'unavailable' }> {
+    if (this.isWriteQuiesced || this.isShuttingDown) return { ok: false, reason: 'unavailable' }
+    this.assertSessionWritable(sessionId)
+    const previous = this.followupEditLocks.get(sessionId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.then(() => current)
+    this.followupEditLocks.set(sessionId, tail)
+    await previous
+    try {
+      const entry = this.entries.get(sessionId)
+      if (entry?.stopping) await entry.stopping.settled
+      const currentEntry = this.entries.get(sessionId)
+      const connection = currentEntry ? this.currentConnection(currentEntry) : undefined
+      if (!currentEntry || currentEntry.closing || currentEntry.stopping || !connection?.changeFollowups) {
+        return { ok: false, reason: 'unavailable' }
+      }
+      const topicId = currentEntry.topicId
+      const token = randomUUID()
+      const editor: FollowupEditOwner = {
+        id: `headless:${token}`,
+        // Never steal an edit hold owned by another live editor (e.g. Desktop composer).
+        isLive: () => true
+      }
+      const begun = await this.changeFollowups(
+        topicId,
+        { type: 'begin-edit', inputId, revision: expectedRevision, token },
+        editor
+      )
+      if (!begun) return { ok: false, reason: 'conflict' }
+      try {
+        const edited = await this.changeFollowups(
+          topicId,
+          { type: 'edit', inputId, revision: expectedRevision, token, parts },
+          editor
+        )
+        if (!edited) {
+          await this.changeFollowups(topicId, { type: 'cancel-edit', inputId, token }, editor).catch(() => false)
+          return { ok: false, reason: 'conflict' }
+        }
+        return { ok: true }
+      } catch (error) {
+        await this.changeFollowups(topicId, { type: 'cancel-edit', inputId, token }, editor).catch(() => false)
+        throw error
+      }
+    } finally {
+      release()
+      if (this.followupEditLocks.get(sessionId) === tail) {
+        this.followupEditLocks.delete(sessionId)
+      }
+    }
+  }
+
   async changeFollowups(
     topicId: string,
     change: AgentSessionFollowupChange,
@@ -2546,6 +2631,13 @@ export class AgentSessionRuntimeService extends BaseService {
         if (candidate.sessionId !== sessionId) continue
         const reason = this.getEntryBusyReason(candidate, { includeBackground: true, excludeSlashCommandRequestId })
         if (reason) return { busy: true, reason }
+      }
+      const topicId = buildAgentSessionTopicId(sessionId)
+      if (
+        application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(topicId) ||
+        (application.get('CacheService').getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))?.items.length ?? 0) > 0
+      ) {
+        return { busy: true, reason: 'queued_followups' }
       }
       return { busy: false }
     }
@@ -3884,6 +3976,9 @@ export class AgentSessionRuntimeService extends BaseService {
           items: event.queue,
           paused: event.paused === true
         })
+        if (this.entries.get(entry.sessionId) === entry) {
+          this.bumpFollowupQueueRevision(entry.sessionId)
+        }
         for (const inputId of event.steerIds ?? []) {
           this.publishPendingSteer(entry, inputId, true, true)
           agentSessionMessageService.publishStagedFollowup(entry.sessionId, inputId)
@@ -5253,8 +5348,12 @@ export class AgentSessionRuntimeService extends BaseService {
       if (kept?.length) cache.setShared(key, kept)
       else cache.deleteShared(key)
     }
-    if (connection.changeFollowups)
+    if (connection.changeFollowups) {
       cache.setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(entry.topicId), { items: [], paused: false })
+      if (this.entries.get(entry.sessionId) === entry) {
+        this.bumpFollowupQueueRevision(entry.sessionId)
+      }
+    }
     cache.setShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(entry.sessionId), [])
     cache.setShared(AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId), {})
   }

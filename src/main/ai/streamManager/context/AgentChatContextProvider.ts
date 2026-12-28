@@ -295,7 +295,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
             }
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
-      userMessageId: deliveryMessage?.id ?? uuidv7(),
+      userMessageId: deliveryMessage?.id ?? req.userMessageId ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
@@ -583,6 +583,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
         reservedMessages: stageFollowup ? [] : [toReservedAgentUIMessage(savedUserMessage)],
         listeners: [subscriber]
       }
+    }
+
+    if (req.requireBusy) {
+      throw DataApiErrorFactory.conflict('Agent session is not running')
     }
 
     const persisted = application.get('DbService').withWriteTx((tx) => {

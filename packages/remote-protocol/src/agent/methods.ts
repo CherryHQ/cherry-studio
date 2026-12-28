@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText } from '../values'
 import { attachmentSelectionSchema, attachmentDraftSubmissionSchema } from './attachmentDrafts'
 import { agentCheckpointDescriptorSchema, agentCheckpointPageSchema } from './checkpoints'
+import { followupMethods } from './followups'
 import { commandMethod, method, sessionCommand, sessionTarget, subscriptionTarget } from './primitives'
 import {
   agentCursorSchema,
@@ -36,6 +37,7 @@ export type AgentAvatar = z.infer<typeof agentAvatarSchema>
 
 export const agentMethods = {
   ...taskMethods,
+  ...followupMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
     pageOf(

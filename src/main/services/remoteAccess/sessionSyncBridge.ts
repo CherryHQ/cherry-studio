@@ -1,5 +1,6 @@
+import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import type { Disposable } from '@main/core/lifecycle'
+import type { Disposable, Event } from '@main/core/lifecycle'
 
 import type { RemoteAgentHub } from './agentJournal'
 
@@ -13,6 +14,18 @@ export function attachSessionSyncBridge(hub: RemoteAgentHub): Disposable {
       hub.publishSession(sessionId, messagesChanged)
     )
   ]
+  const composerFollowups = application.get('ComposerFollowupQueueService') as {
+    onSessionChanged?: Event<string>
+  }
+  if (composerFollowups.onSessionChanged) {
+    disposables.push(composerFollowups.onSessionChanged((sessionId) => hub.publishSession(sessionId, false)))
+  }
+  const runtime = application.get('AgentSessionRuntimeService') as {
+    onFollowupsChanged?: Event<string>
+  }
+  if (runtime.onFollowupsChanged) {
+    disposables.push(runtime.onFollowupsChanged((sessionId) => hub.publishSession(sessionId, false)))
+  }
   return {
     dispose() {
       for (const disposable of disposables) disposable.dispose()

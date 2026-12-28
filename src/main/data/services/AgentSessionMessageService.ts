@@ -4853,7 +4853,9 @@ export class AgentSessionMessageService {
         params.nativeThreadId
       ).superseded
     }
-    agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    if (!params.stageFollowup) {
+      agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    }
     if (result.activityTimestamp !== null) {
       agentSessionService.advanceLastActivityAtTx(db, params.sessionId, result.activityTimestamp)
     }

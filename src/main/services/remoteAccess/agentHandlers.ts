@@ -9,6 +9,7 @@ import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 
+import { createFollowupHandlers } from './agentFollowupHandlers'
 import {
   type AgentAccess,
   type AgentHandlerMap,
@@ -64,6 +65,7 @@ export function registerAgentMethods(
 
   const allHandlers = {
     ...taskHandlers,
+    ...createFollowupHandlers(ctx),
     'agent.agents.list': async ({ cursor, limit }) => {
       const page = await listAgents(cursor, limit)
       access.requireAgent()
