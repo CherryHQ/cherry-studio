@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  buildAssistantImportFingerprint,
   createAssistantImportFetchInit,
   isAssistantImportContentTooLarge,
   isAssistantImportResponseTooLarge,
@@ -59,5 +60,58 @@ describe('ImportAssistantDialog URL guards', () => {
       message:
         'library.import_dialog.partial_success:{"success":1,"failed":1,"first_name":"Broken assistant","first_error":"invalid model"}'
     })
+  })
+})
+
+describe('assistant import retries', () => {
+  const fingerprint = buildAssistantImportFingerprint
+  const payload = {
+    name: 'A',
+    prompt: 'p',
+    groupName: 'work',
+    regularPhrases: [{ title: 'Greeting', content: 'Hello' }]
+  }
+
+  it('ignores source key order, metadata and surrounding group whitespace', () => {
+    const reordered = {
+      prompt: 'p',
+      name: 'A',
+      groupName: ' work ',
+      regularPhrases: [{ content: 'Hello', title: 'Greeting', id: 'old' }]
+    }
+    expect(fingerprint(reordered)).toBe(fingerprint(payload))
+    expect(fingerprint({ name: 'A', groupName: '  ' })).toBe(fingerprint({ name: 'A' }))
+  })
+
+  it.each([
+    { prompt: 'other' },
+    { groupName: 'other' },
+    { emoji: '🍒' },
+    { description: 'other' },
+    { regularPhrases: [{ title: 'Greeting', content: 'Bye' }] }
+  ])('distinguishes changes to the submitted fields %j', (change) => {
+    expect(fingerprint({ ...payload, ...change })).not.toBe(fingerprint(payload))
+  })
+
+  const skipped = { kind: 'skipped' } as const
+  const ok = { kind: 'ok' } as const
+  const failed = { kind: 'failed', name: 'B', error: 'blank' } as const
+  const t = (key: string, values?: Record<string, unknown>) => `${key}:${JSON.stringify(values)}`
+
+  it('reports only new imports, including zero, and retains the file success message', () => {
+    expect(summarizeAssistantImportOutcomes([skipped, ok], t).message).toBe('message.agents.imported:{"count":1}')
+    expect(summarizeAssistantImportOutcomes([skipped], t).message).toBe('message.agents.imported:{"count":0}')
+    expect(summarizeAssistantImportOutcomes([skipped], t, 'a.json').message).toBe(
+      'library.import_dialog.success:{"name":"a.json"}'
+    )
+  })
+
+  it('excludes skipped records from both partial and complete failures', () => {
+    expect(summarizeAssistantImportOutcomes([skipped, failed], t).message).toBe(
+      'library.import_dialog.failure:{"error":"blank"}'
+    )
+    expect(summarizeAssistantImportOutcomes([skipped, ok, failed], t).message).toBe(
+      'library.import_dialog.partial_success:{"success":1,"failed":1,"first_name":"B","first_error":"blank"}'
+    )
   })
 })
