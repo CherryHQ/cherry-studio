@@ -1177,10 +1177,7 @@ describe('Topics', () => {
   it('renders pinned and time groups and protects pinned rows from inline delete', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     const { setActiveTopic } = renderTopicList()
-    expect(getTopicRow('Beta pinned').querySelector('[aria-label="Unpin Conversation"]')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    expect(within(getTopicRow('Beta pinned')).getByRole('button', { name: 'More' })).toBeInTheDocument()
 
     fireEvent.click(getByRowText('Gamma topic'))
     expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-c' }))
@@ -1511,14 +1508,12 @@ describe('Topics', () => {
     await vi.waitFor(() => expect(rowIndex('Gamma topic')).toBeLessThan(rowIndex('Alpha topic')))
   })
 
-  it('pins from the trailing row button without selecting the topic', async () => {
-    const { getByText, setActiveTopic } = renderTopicList()
+  it('pins from the trailing row menu without selecting the topic', async () => {
+    const { setActiveTopic } = renderTopicList()
 
-    const alphaRow = getByText('Alpha topic').closest('[data-testid="topic-list-row"]')
-    const pinButton = alphaRow?.querySelector('[aria-label="Pin Conversation"]')
-    expect(pinButton ?? null).toBeInTheDocument()
-
-    fireEvent.click(pinButton as Element)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(within(getTopicRow('Alpha topic')).getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin Conversation' }))
 
     await vi.waitFor(() =>
       expect(pinMutationMocks.createPin).toHaveBeenCalledWith({
@@ -1544,14 +1539,12 @@ describe('Topics', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).toBeInTheDocument()
   })
 
-  it('unpins from the trailing row button', async () => {
-    const { getByText } = renderTopicList()
+  it('unpins from the trailing row menu', async () => {
+    renderTopicList()
 
-    const betaRow = getByText('Beta pinned').closest('[data-testid="topic-list-row"]')
-    const unpinButton = betaRow?.querySelector('[aria-label="Unpin Conversation"]')
-    expect(unpinButton ?? null).toBeInTheDocument()
-
-    fireEvent.click(unpinButton as Element)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(within(getTopicRow('Beta pinned')).getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Unpin Conversation' }))
 
     await vi.waitFor(() => expect(pinMutationMocks.deletePin).toHaveBeenCalledWith({ params: { id: 'pin-topic-b' } }))
   })
@@ -1560,16 +1553,17 @@ describe('Topics', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     pinMutationMocks.createPin.mockResolvedValue(createTopicPin())
 
-    const { getByText, rerenderTopicList } = renderTopicList()
+    const { rerenderTopicList } = renderTopicList()
     fireEvent.click(screen.getByRole('button', { name: 'Pinned' }))
     expect(queryByRowText('Alpha topic')).toBeInTheDocument()
 
-    const alphaRow = getByText('Alpha topic').closest('[data-testid="topic-list-row"]')
-    fireEvent.click(alphaRow?.querySelector('[aria-label="Pin Conversation"]') as Element)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(within(getTopicRow('Alpha topic')).getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin Conversation' }))
     await vi.waitFor(() => expect(pinMutationMocks.createPin).toHaveBeenCalled())
 
     expect(topicDataMocks.refreshTopics).not.toHaveBeenCalled()
-    expect(queryByRowText('Alpha topic')).not.toBeInTheDocument()
+    await vi.waitFor(() => expect(queryByRowText('Alpha topic')).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Pinned' }))
     rerenderTopicList()
@@ -2802,7 +2796,7 @@ describe('Topics', () => {
     topicRow = getTopicRow('Gamma topic')
   })
 
-  it('keeps stream status and pin actions inside the shared trailing slot', () => {
+  it('keeps stream status and the menu inside the shared trailing slot', () => {
     setTopicStreamCacheStatus('topic-c', 'pending')
     let view = renderTopicList()
 
@@ -2813,7 +2807,7 @@ describe('Topics', () => {
       slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [data-testid="topic-stream-indicator"]')
     ).toBeInTheDocument()
     expect(
-      slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"] [aria-label="Pin Conversation"]')
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"] [aria-label="More"]')
     ).toBeInTheDocument()
     // Hover and focus actions replace the base layer without changing the slot width.
     expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).toHaveClass('group-hover:opacity-0')
@@ -2845,17 +2839,6 @@ describe('Topics', () => {
 
     view.unmount()
     clearTopicStreamCache('topic-c')
-  })
-
-  it('lays out a pinned topic action rail beside its slot base content', () => {
-    const view = renderTopicList()
-    const pinnedRow = getByRowText('Beta pinned').closest('[data-testid="topic-list-row"]')
-    const slot = pinnedRow?.querySelector('[data-resource-list-trailing-slot="true"]')
-    expect(slot).toHaveClass('gap-1')
-    const actions = slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')
-    expect(actions).toHaveAttribute('data-pinned', 'true')
-    expect(actions).toHaveClass('static')
-    view.unmount()
   })
 
   it('shows and clears the draft prefix before the title as draft content changes', () => {

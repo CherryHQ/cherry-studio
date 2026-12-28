@@ -1,4 +1,4 @@
-import { Clock3, PinIcon } from 'lucide-react'
+import { Clock3, MoreHorizontal } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,6 +27,7 @@ import {
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
+import { CommandPopupMenu } from '@renderer/components/command'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
@@ -231,7 +232,6 @@ const SessionItem = ({
   const showTaskStatus =
     !shortcutHint && !!taskConversations?.length && (conversationRowStatus === null || conversationRowStatus === 'done')
   const showStreamIndicator = !shortcutHint && !showTaskStatus && conversationRowStatus !== null && !showAttention
-  const showPinAction = !rowState.renaming && !!onTogglePin
   const showInlineStatus = showStreamIndicator || showAttention
   const showStatusCluster = showInlineStatus || showBackgroundClock
   const canAnimateAvatar =
@@ -311,9 +311,6 @@ const SessionItem = ({
     }
   }, [hasPluginBadges, isStreamPending, isSystemSession, session])
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
-  const handleTogglePin = useCallback(() => {
-    void onTogglePin?.(session.id)
-  }, [onTogglePin, session.id])
   const handleOpenInNewTab = useCallback(() => {
     onOpenInNewTab?.(session)
   }, [onOpenInNewTab, session])
@@ -430,14 +427,6 @@ const SessionItem = ({
     [canOpenInNewTab, handleOpenInNewTab, rowState.renaming]
   )
 
-  const handleTogglePinClick = useCallback(
-    (event: MouseEvent) => {
-      event.stopPropagation()
-      handleTogglePin()
-    },
-    [handleTogglePin]
-  )
-
   useEffect(() => {
     if (!isActive || !isStreamFulfilled) return
     markSeen()
@@ -477,6 +466,10 @@ const SessionItem = ({
   ) : showSlotStreamStatus ? (
     <ConversationRowStatus inline status={conversationRowStatus} testId="agent-session-stream-indicator" />
   ) : null
+
+  const menuBinding = menuEntries('agent.session.context', target, () => resolveSessionMenuActions(state), commands, {
+    'row.selected': isActive
+  })
 
   const row = (
     <ResourceList.Item
@@ -579,15 +572,13 @@ const SessionItem = ({
                 ) : undefined
               }
               actions={
-                showPinAction ? (
-                  <ResourceList.ItemAction
-                    aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
-                    aria-pressed={pinned}
-                    className={cn(pinned && 'text-foreground')}
-                    onClick={handleTogglePinClick}>
-                    <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
-                  </ResourceList.ItemAction>
-                ) : undefined
+                <span onClick={(event) => event.stopPropagation()}>
+                  <CommandPopupMenu {...menuBinding} align="end" side="bottom">
+                    <ResourceList.ItemAction aria-label={t('common.more')}>
+                      <MoreHorizontal className="block" />
+                    </ResourceList.ItemAction>
+                  </CommandPopupMenu>
+                </span>
               }>
               {slotBase}
             </ResourceList.ItemTrailingSlot>
@@ -638,11 +629,7 @@ const SessionItem = ({
   )
 
   return (
-    <ResourceListActionContextMenu
-      item={session}
-      binding={menuEntries('agent.session.context', target, () => resolveSessionMenuActions(state), commands, {
-        'row.selected': isActive
-      })}>
+    <ResourceListActionContextMenu item={session} binding={menuBinding}>
       {row}
     </ResourceListActionContextMenu>
   )

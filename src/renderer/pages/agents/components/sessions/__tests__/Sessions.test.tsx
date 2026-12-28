@@ -2628,7 +2628,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('archives pinned sessions from the context menu only', async () => {
+  it('offers unpin and archives a pinned session from its row menu', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2642,11 +2642,11 @@ describe('Sessions', () => {
 
     const pinnedRow = screen.getByText('Pinned session').closest('[role="option"]')
     expect(pinnedRow).not.toBeNull()
-    const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
-    expect(unpinButton).toBeInTheDocument()
-    expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
-    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
+    const row = within(pinnedRow as HTMLElement)
+    expect(row.queryByRole('button', { name: 'Unpin task' })).not.toBeInTheDocument()
+    await user.click(row.getByRole('button', { name: 'More' }))
+    expect(screen.getByRole('menuitem', { name: 'Unpin task' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
