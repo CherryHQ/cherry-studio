@@ -46,12 +46,17 @@ function decodeWithoutSuspiciousCharacters(data: Buffer, encoding: string): stri
  * the bytes are binary or their encoding is too ambiguous to decode safely.
  */
 export function decodeTextBufferIfText(data: Buffer): string | null {
+  return decodeTextBufferWithEncoding(data)?.text ?? null
+}
+
+/** Keep the accepted encoding for readers that decode more than the probe. */
+export function decodeTextBufferWithEncoding(data: Buffer): { text: string; encoding: string } | null {
   const sample = data.length > MB ? data.subarray(0, MB) : data
   const isBinary = isBinaryFileSync(sample, sample.byteLength)
 
   if (!isBinary) {
     const utf8Text = decodeWithoutSuspiciousCharacters(data, 'UTF-8')
-    if (utf8Text !== null) return utf8Text
+    if (utf8Text !== null) return { text: utf8Text, encoding: 'UTF-8' }
   }
 
   const match = chardet.analyse(sample)[0]
@@ -63,7 +68,8 @@ export function decodeTextBufferIfText(data: Buffer): string | null {
     return null
   }
 
-  return decodeWithoutSuspiciousCharacters(data, match.name)
+  const text = decodeWithoutSuspiciousCharacters(data, match.name)
+  return text === null ? null : { text, encoding: match.name }
 }
 
 export function decodeTextWithAutoEncoding(data: Buffer, logger: TextDecodingLogger): string {
