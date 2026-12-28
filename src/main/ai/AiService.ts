@@ -1793,6 +1793,12 @@ export class AiService extends BaseService {
         ? ''
         : { ...promptParam, text: '' }
       : promptParam
+    // Full-URL image routing may serve this operation from a different origin
+    // than the entry `baseURL`; authenticated result downloads must trust the
+    // serving operation's origin (files present ⇔ the SDK posted an edit).
+    const imageOperationBaseURL = inputImages?.length
+      ? sdkConfig.imageOperationBaseURLs?.edit
+      : sdkConfig.imageOperationBaseURLs?.generation
     if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
       sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
         sdkConfig.providerSettings.fetch ?? globalThis.fetch
@@ -1838,7 +1844,7 @@ export class AiService extends BaseService {
                 ? await downloadPublicImageAsBase64(url.href, signal)
                 : imageDownloadSettings
                   ? await downloadImageAsBase64(url.href, {
-                      baseURL: imageDownloadSettings.baseURL,
+                      baseURL: imageOperationBaseURL || imageDownloadSettings.baseURL,
                       apiKey: imageDownloadSettings.apiKey,
                       signal,
                       retryOnNotFoundDelaysMs: GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS,

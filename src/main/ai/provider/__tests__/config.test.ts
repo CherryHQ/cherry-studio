@@ -2594,6 +2594,10 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       // The entry endpoint is the generation base host, which is not a full
       // URL — operation routing must still be installed for the edit full URL.
       expect(settings.baseURL).toBe('https://gen.example/v1')
+      expect(config.imageOperationBaseURLs).toEqual({
+        generation: 'https://gen.example/v1/images/generations',
+        edit: editFull
+      })
 
       const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
         'test-model'
@@ -2674,6 +2678,122 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
 
       expect(seen).toEqual([genFull, 'https://edit.example/v1/images/edits'])
+    })
+
+    it('keeps the default chat fallback when the generation entry URL is blank and edit is a full URL (#25653)', async () => {
+      const editFull = 'https://edit.example/v1/images/edits'
+      const provider = makeProvider({
+        id: 'custom-blank-gen-entry',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: '' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: editFull }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-blank-gen-entry',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      // Blank generation uses the default chat base (the blank-field contract),
+      // not the configured edit destination.
+      expect(settings.baseURL).toBe('https://relay.example/v1')
+      expect(config.imageOperationBaseURLs).toEqual({
+        generation: 'https://relay.example/v1/images/generations',
+        edit: editFull
+      })
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate(baseOptions)
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+
+      expect(seen).toEqual(['https://relay.example/v1/images/generations', editFull])
+    })
+
+    it('keeps the default chat fallback when the edit entry URL is blank and generation is a full URL (#25653)', async () => {
+      const genFull = 'https://gen.example/v1/images/generations'
+      const provider = makeProvider({
+        id: 'custom-blank-edit-entry',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: genFull },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: '' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-blank-edit-entry',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      expect(settings.baseURL).toBe('https://relay.example/v1')
+      expect(config.imageOperationBaseURLs).toEqual({
+        generation: genFull,
+        edit: 'https://relay.example/v1/images/edits'
+      })
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate(baseOptions)
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+
+      expect(seen).toEqual([genFull, 'https://relay.example/v1/images/edits'])
     })
 
     it.each([

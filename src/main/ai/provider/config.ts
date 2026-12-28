@@ -1131,8 +1131,8 @@ function appendImageOperation(base: string, suffix: '/images/generations' | '/im
  * Outbound destination for one image endpoint of a full-URL provider: the
  * configured full URL as-is, or — for a configured base host on the other
  * operation — that base (formatted like its own endpoint config) plus the SDK
- * operation suffix. A blank endpoint yields null so the caller falls back to
- * the entry endpoint's destination (single vendor URL serving both operations).
+ * operation suffix. A blank endpoint yields null so the caller applies its
+ * fallback: the entry destination, or the resolved SDK base for a blank entry.
  */
 function resolveImageOperationDest(
   raw: string | undefined,
@@ -1194,13 +1194,25 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
           ? normalizeFullImageRequestUrl(entryRaw)
           : ctx.baseConfig.baseURL
       // A blank counterpart falls back to the entry destination (single
-      // vendor URL serving both operations), then to the other configured
-      // destination when the entry endpoint itself is blank.
-      const fallbackDest = entryDest ?? genDest ?? editDest ?? sdkBaseURL
+      // vendor URL serving both operations). A blank entry endpoint instead
+      // keeps the default-chat fallback already resolved into `sdkBaseURL`
+      // (`getBaseUrl` cascades a blank image field to the chat host), with
+      // the operation suffix joined onto it — it must not borrow the other
+      // operation's configured destination.
+      const entryIsBlank = !entryRaw?.trim()
+      const sdkDest = (suffix: '/images/generations' | '/images/edits'): string | null =>
+        sdkBaseURL.trim() ? appendImageOperation(sdkBaseURL, suffix) : null
+      const resolvedGenDest =
+        genDest ?? (entryIsBlank ? sdkDest('/images/generations') : entryDest) ?? editDest ?? sdkBaseURL
+      const resolvedEditDest =
+        editDest ?? (entryIsBlank ? sdkDest('/images/edits') : entryDest) ?? genDest ?? sdkBaseURL
 
       return {
         providerId: 'openai-compatible',
         endpoint: ctx.endpoint,
+        // Serving URLs per operation, so result downloads can authenticate
+        // against the origin that actually served the image (see AiService).
+        imageOperationBaseURLs: { generation: resolvedGenDest, edit: resolvedEditDest },
         providerSettings: {
           ...ctx.baseConfig,
           baseURL: sdkBaseURL,
@@ -1209,7 +1221,7 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
           includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
           fetch: (input, init) => {
             const isEditOp = isImagesEditsRequest(input, init)
-            const dest = isEditOp ? (editDest ?? fallbackDest) : (genDest ?? fallbackDest)
+            const dest = isEditOp ? resolvedEditDest : resolvedGenDest
             const urlSlot = (init as { [HTTP_TRACE_FINAL_URL_SLOT]?: HttpTraceFinalUrlSlot } | undefined)?.[
               HTTP_TRACE_FINAL_URL_SLOT
             ]

@@ -1696,6 +1696,77 @@ describe('AiService', () => {
       }
     )
 
+    it('downloads a routed edit result with credentials for the edit serving origin (#25653)', async () => {
+      const editFull = 'https://edit.example/v1/images/edits'
+      const editResultUrl = 'https://edit.example/result.png'
+      const uniqueModelId = 'test-provider::test-model'
+      mockProviderGetByProviderId.mockReturnValue(
+        makeProvider({
+          id: 'test-provider',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1' },
+            [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://gen.example/v1' },
+            [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: editFull }
+          }
+        })
+      )
+      // Generation-only declaration: the entry endpoint stays generation, so
+      // only the full-URL routing wrapper can send the multipart edit to the
+      // edit host — and only the operation serving URL can authenticate its
+      // result download.
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id: uniqueModelId,
+          providerId: 'test-provider',
+          apiModelId: 'test-model',
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+        })
+      )
+      mockProviderResolveApiKey.mockReturnValue({ value: apiKey, apiKeySelection: { attribution: 'unknown' } })
+      // Real provider config and routing fetch — no constructed settings.
+      mockGenerateImage.mockImplementation(
+        (_provider, settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+          generateImage({ ...options, model: createOpenAICompatible(settings).imageModel(options.model) })
+      )
+      const { customFetch } = await import('../utils/customFetch')
+      const seen: string[] = []
+      vi.mocked(customFetch).mockImplementation(async (input, init) => {
+        seen.push(String(input))
+        expect(String(input)).toBe(editFull)
+        expect(init?.body).toBeInstanceOf(FormData)
+        return Response.json({ data: [{ url: editResultUrl }] })
+      })
+      onTestFinished(() => {
+        vi.mocked(customFetch).mockReset()
+      })
+      respondToDownload.mockImplementationOnce(({ url, headers }) =>
+        url === editResultUrl && new Headers(headers as HeadersInit).get('authorization') === `Bearer ${apiKey}`
+          ? { status: 200, bytes: Buffer.from(base64, 'base64') }
+          : { status: 401 }
+      )
+
+      const service = createService()
+      await expect(
+        service.generateImage({
+          uniqueModelId,
+          cleanupPolicy: 'delete_when_unreferenced',
+          prompt: 'edit this',
+          inputImages: [`data:image/png;base64,${base64}`],
+          paramValues: {}
+        })
+      ).resolves.toEqual({ files: [fileEntry] })
+
+      expect(seen).toEqual([editFull])
+      expect(mockNetRequest).toHaveBeenCalledWith(expect.objectContaining({ url: editResultUrl }))
+      expect(createInternalEntry).toHaveBeenCalledWith({
+        source: 'base64',
+        data: `data:image/png;base64,${base64}`,
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+    })
+
     function generate(
       item: { url: string; b64_json?: string },
       options: { baseURL?: string; signal?: AbortSignal; responseBody?: unknown; maxRetries?: number } = {}

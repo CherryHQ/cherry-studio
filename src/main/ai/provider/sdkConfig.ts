@@ -19,6 +19,8 @@ export interface SdkConfig<T extends AppProviderKey = AppProviderKey> {
   readonly modelId: string
   /** See `ProviderConfig.conversationHeader`. */
   readonly conversationHeader?: string
+  /** See `ProviderConfig.imageOperationBaseURLs`. */
+  readonly imageOperationBaseURLs?: { generation?: string; edit?: string }
 }
 
 /**
