@@ -244,3 +244,45 @@ They must never replace expired upload references inside an already submitted co
 
 Uploaded file history uses a revision-bound content reference, never a desktop filesystem path.
 Content pages are read under the current Agent grant and checked against the complete digest.
+
+## Agent details and runtime controls
+
+`connection.hello.agentControlsVersion: 1` advertises six direct, idempotent RPCs under the
+existing Agent grant (`packages/remote-protocol/src/agent/controls.ts`): `agent.agents.get`,
+`agent.agents.updateControls`, `agent.sessions.setModel`, `agent.sessions.setEffort`,
+`agent.sessions.setConfigOption`, and `agent.sessions.prepareControls`. These methods are
+desired-state queries/mutations without `commandId` receipts so routine control changes do not
+consume the per-device command receipt budget.
+
+Catalog and session snapshots gain optional backward-compatible fields:
+- `agent.agents.list` items may include `agentType`, `presetId`, `modelDefaultKind`
+  (`explicit`, `native-default`, `unconfigured`), and `permissionMode`.
+- `agent.models.list` (`modelOptionSchema`) may include `source` (`cherry`, `local-native`),
+  `iconModelId`, `providerIconHint`, `effort` (`options`, `defaultValue`), `serviceTier`
+  (`default`, `options`), and `capabilities`.
+- `agent.sessions.create` accepts optional `effort: { controlId?, value, modelId? }`.
+- `sessionSchema.controls` carries the active `model`, `modelOverride`, `modelSelection`,
+  `permissionMode`, `reasoningEffort`, `serviceTier`, `localState`, `effort`, and bounded
+  `configOptions` (up to 16 options, up to 32 choices each, with `configOptionsTruncated`).
+  `agent.sessions.list` omits `controls` to stay within page budgets; `agent.sessions.get`,
+  checkpoints, and `session.updated` include `controls` compacted to at most 6 KiB UTF-8 so
+  event batches stay within 16 KiB. Control-only updates do not bump `historyRevision`.
+
+### Risk confirmation, redaction, and compatibility
+
+- **Risk confirmation**: Enabling full-access permission mode (`bypassPermissions`) via
+  `agent.agents.updateControls` requires `confirmedFullAccess: true`. Applying a risky choice
+  (`requiresConfirmation: true`) or matching a boolean `confirmationValue` via
+  `agent.sessions.setConfigOption` requires `confirmedRisk: true`. Missing confirmation returns
+  `CONFLICT` with `{ confirmationRequired: true }`. Busy sessions reject control writes with
+  `CONFLICT`; async handlers recheck the Agent grant after awaits.
+- **Secret and path redaction**: `agentDetailSchema` exposes only allowlisted metadata.
+  `agentLocalRuntimeSummarySchema` carries `enabled`, `protocol`, `presetId`, `presetName`,
+  `supportsGatewayModels`, and `supportsSessionRestoreCheck`—never environment variables, CLI
+  arguments, executable overrides, account credentials, or host filesystem paths. `instructions`
+  are bounded to `AGENT_INSTRUCTIONS_MAX_BYTES` (16 KiB UTF-8, setting `instructionsTruncated`
+  when trimmed), and `mcps`, `skills`, and `knowledgeBases` each cap at 200 `{ id, name, enabled }`
+  entries.
+- **v1 backward compatibility**: All new catalog, model, and session fields are optional inside
+  `.looseObject()` schemas. Clients and hosts without `agentControlsVersion: 1` retain existing
+  Agent list, model selection, session creation, and event/checkpoint recovery behavior.
