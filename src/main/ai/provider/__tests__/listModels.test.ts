@@ -21,7 +21,11 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema, ClodModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
+import {
+  AIHubMixModelsResponseSchema,
+  ClodModelsResponseSchema,
+  OpenAIModelsResponseSchema
+} from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
