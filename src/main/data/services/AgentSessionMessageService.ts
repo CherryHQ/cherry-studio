@@ -772,7 +772,8 @@ type OffloadedToolOutput = {
   serialized: string
 }
 
-type AcceptedToolPart = { messageId: string; partId: string; projected: CherryMessagePart; serialized: string }
+// Child projections can keep accepted parts alive long after SQLite has stored the serialized output.
+type AcceptedToolPart = { messageId: string; partId: string; projected: CherryMessagePart }
 
 function archiveKey(toolCallId: string, partId: string): string {
   return `${toolCallId}\0${partId}`
@@ -807,9 +808,10 @@ function extractMessageToolOutputs(
       return part
     }
     if (isPersistedToolOutput(result) && !part.resultProviderMetadata) return part
-    const cached = isAcceptedToolPart(part) ? acceptedParts.get(part) : undefined
+    const accepted = isAcceptedToolPart(part)
+    const cached = accepted ? acceptedParts.get(part) : undefined
     const cacheHit = cached?.messageId === messageId && cached?.partId === partId
-    let serialized = cacheHit ? cached.serialized : (JSON.stringify(result) ?? 'null')
+    const serialized = cacheHit ? undefined : (JSON.stringify(result) ?? 'null')
     const projected = cacheHit
       ? cached.projected
       : projectMessagePartForStorageOffload(part, topicId, messageId, serialized, partId)
@@ -820,31 +822,22 @@ function extractMessageToolOutputs(
       !isDeferredToolOutput(toolResultValue(projected))
     )
       return part
-    if (
-      isPersistedToolOutput(result) &&
-      !(
-        projected.state === 'output-available' &&
-        isDeferredToolOutput(projected.output) &&
-        projected.output.archivedProviderMetadata
-      )
-    )
-      return part
-    retainedArchiveKeys.add(archiveKey(part.toolCallId, partId))
-    if (
-      !cacheHit &&
+    const archiveMetadata =
       projected.state === 'output-available' &&
       isDeferredToolOutput(projected.output) &&
       projected.output.archivedProviderMetadata
-    ) {
-      serialized = JSON.stringify({ output: result ?? null, resultProviderMetadata: part.resultProviderMetadata })
-    }
-    if (isAcceptedToolPart(part)) acceptedParts.set(part, { messageId, partId, projected, serialized })
-    if (!isAcceptedToolPart(part) || !unchangedToolCallIds?.has(part.toolCallId))
+    if (isPersistedToolOutput(result) && !archiveMetadata) return part
+    retainedArchiveKeys.add(archiveKey(part.toolCallId, partId))
+    if (accepted && !cacheHit) acceptedParts.set(part, { messageId, partId, projected })
+    if (!accepted || !unchangedToolCallIds?.has(part.toolCallId)) {
       offloaded.push({
         toolCallId: part.toolCallId,
         partId,
-        serialized
+        serialized: archiveMetadata
+          ? JSON.stringify({ output: result ?? null, resultProviderMetadata: part.resultProviderMetadata })
+          : (serialized ?? JSON.stringify(result) ?? 'null')
       })
+    }
     changed = true
     return projected
   })

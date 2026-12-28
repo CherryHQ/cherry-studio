@@ -8,10 +8,14 @@ import {
   setupTestDatabase,
   seedSessionRoot
 } from '@test-helpers/db'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
+import Database from 'better-sqlite3'
 import { and, eq, ne } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { snapshotToolPart } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import {
@@ -32,7 +36,7 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
 import { sessionMessageOrdering } from '@data/services/agentSessionMessageOrder'
 import type { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
-import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { AgentSessionMessageService, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
@@ -5534,6 +5538,70 @@ describe('AgentSessionMessageService', () => {
     const oversizedOutputA = { content: 'a'.repeat(DEFER_TOOL_OUTPUT_BYTES + 128) }
     const oversizedOutputB = { content: 'b'.repeat(DEFER_TOOL_OUTPUT_BYTES + 256) }
     const smallOutput = { content: 'small' }
+
+    const tool = {
+      type: 'dynamic-tool' as const,
+      toolName: 'Read',
+      toolCallId: 'call-large',
+      state: 'output-available' as const,
+      input: {},
+      output: oversizedOutputA
+    }
+
+    function acceptedMessage(part: typeof tool) {
+      return {
+        sessionId: SESSION_ID,
+        partIds: [newMessagePartId()],
+        message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant' as const, data: { parts: [snapshotToolPart(part)] } }
+      }
+    }
+
+    it('replays an unchanged accepted output without serializing it or writing the sidecar', () => {
+      const params = acceptedMessage(tool)
+      agentSessionMessageService.saveMessage(params)
+
+      using stringify = vi.spyOn(JSON, 'stringify')
+      using prepare = vi.spyOn(dbh.sqlite, 'prepare')
+      agentSessionMessageService.saveMessage({ ...params, unchangedToolCallIds: new Set([tool.toolCallId]) })
+
+      expect(prepare).not.toHaveBeenCalledWith(
+        expect.stringMatching(/^\s*(insert|update|delete)\b.*\bagent_session_tool_output\b/is)
+      )
+      expect(stringify.mock.results.some(({ value }) => value?.includes(oversizedOutputA.content))).toBe(false)
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts).toEqual([tool])
+    })
+
+    it.each([
+      { name: 'plain output', resultProviderMetadata: undefined },
+      { name: 'output with archived provider metadata', resultProviderMetadata: { native: oversizedOutputB } }
+    ])(
+      'reserializes accepted $name once on a forced rewrite and hydrates it after reopen',
+      ({ resultProviderMetadata }) => {
+        const expected = resultProviderMetadata ? { ...tool, resultProviderMetadata } : tool
+        const serialized = JSON.stringify(
+          resultProviderMetadata ? { output: tool.output, resultProviderMetadata } : tool.output
+        )
+        const params = acceptedMessage(expected)
+        agentSessionMessageService.saveMessage(params)
+        dbh.db.delete(agentSessionToolOutputTable).run()
+
+        using stringify = vi.spyOn(JSON, 'stringify')
+        agentSessionMessageService.saveMessage(params)
+        const serializations = stringify.mock.results.filter(({ value }) => value?.includes(oversizedOutputA.content))
+
+        const reopened = new Database(dbh.sqlite.name, { readonly: true })
+        try {
+          expect(reopened.prepare('SELECT output FROM agent_session_tool_output').pluck().all()).toEqual([serialized])
+          MockMainDbServiceUtils.setDb(drizzle({ client: reopened, casing: 'snake_case' }))
+          const reader = new AgentSessionMessageService()
+          expect(reader.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts).toEqual([expected])
+        } finally {
+          MockMainDbServiceUtils.setDb(dbh.db)
+          reopened.close()
+        }
+        expect(serializations).toHaveLength(1)
+      }
+    )
 
     it('resolves a deferred legacy inline output through the full-result reader', async () => {
       const parts = [
