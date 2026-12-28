@@ -112,4 +112,4 @@ Preserve the [protocol core](../../implemented/architecture/2026-12-14-gen-ui-pr
 
 ## Risks
 
-Too narrow a compact layout can hide important status. Compare the same examples with the built-in view using both keyboard and screen-reader labels. A fallback and a Worker may drift if built from separate facts. Derive them from the same reading and test both paths together.
+Too narrow a compact layout can hide important status. Compare the fallback and Worker views using both keyboard and screen-reader labels. A fallback and a Worker may drift if built from separate facts. Derive them from the same reading and test both paths together.

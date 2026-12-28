@@ -6,11 +6,11 @@ Status: proposed
 
 ## 问题
 
-用户固定了 GitHub 收件箱，隐藏了 PR 徽标，又在“创建项目”里选了仓库。换成打包插件后，GitHub 排到了 Git 前面，图标变成了拼图。原来的固定入口和显隐偏好也无法再定位到同一项。改变视图的运行位置时，用户应当仍能按原来的方式找到和配置它。
+用户安装并启用 GitHub 后打开“创建项目”，看到 GitHub 排在 Git 前面，图标变成了拼图。用户尚未选择显示 PR 徽标，侧栏就已经显示了它。独立包应能还原预期布局，无需桌面端再随附一套 GitHub 实现。
 
 ## 现状与证据
 
-在 `bf2119fcb98f`，[内置注册入口](../../../../plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../src/main/features/plugins/package/official/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../src/main/features/plugins/package/official/manifest.ts)只保留 ID、版本和扩展字段。
+在 `bf2119fcb98f`，[内置注册入口](../../../../plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../src/main/features/plugins/package/official/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../src/main/features/plugins/package/official/manifest.ts)只保留 ID、版本和扩展字段。 `v2.2.10` 至 `v2.2.12` 标签都包含静态注册。目前仅[试跑入口](../../../../scripts/official-plugins/trialMain.ts)接入了签名包安装流程。
 
 | 验证方式 | 结果 |
 | --- | --- |
@@ -47,9 +47,11 @@ Status: proposed
 
 ```mermaid
 flowchart TD
-  Builtin[Built-in slot registration] --> Registry[Host slot registry]
-  Package[Verified package] --> Catalog[Catalog identity and artwork]
-  Package --> Server[Active server publication]
+  Builtin[Built-in Git] --> Registry[Host slot registry]
+  Browse[Open official catalog] --> Check[Host verifies and selects compatible offers]
+  Check -->|User confirms download| Package[Verify archive and preview permissions]
+  Package -->|User confirms installation| Catalog[Installed disabled with identity and artwork]
+  Catalog -->|User enables| Server[Active server publication]
   Server -->|Validated contributions| Registry
   Registry -->|Availability and preferences| Entry[Visible entry]
   Catalog -->|Default artwork| Entry
@@ -69,7 +71,7 @@ flowchart TD
 
 ## 考虑过的替代方案
 
-给 GenUI 增加 GitHub 图标只能修复一张截图，设置、排序和固定入口问题仍然存在。分别维护内置版和打包版的默认值会再次造成偏移。在窗口内加载外部 React 会恢复[已退役的渲染进程依赖](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)。每个徽标都用 WebView 会让每个可见会话多出一个页面实例。
+给 GenUI 增加 GitHub 图标仍会留下排序和设置问题。把内置版偏好映射给另一个所有者，会为一次布局调整长期保留特例。随包保留一份休眠的实现仍然绑定桌面端发版。在窗口内加载外部 React 会恢复[已退役的渲染进程依赖](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)。
 
 ## 提案
 
@@ -77,24 +79,18 @@ flowchart TD
 
 保留 `defineSlot`、[各领域的插槽令牌](../../../../packages/plugin-sdk/src/ui/agent/index.ts)、`ctx.slots.register` 和[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)。每个插槽的可序列化字段只定义一次，两条注册路径共同使用。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)只传递这些值，不再重写插槽及其默认值。按 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)，通过 `@cherrystudio/protocol` 共享公共值类型。React 组件、解析函数和服务回调留在执行它们的一侧。
 
-下面是目标写法示意。构建工具解析资源、Worker 和页面引用。服务端通过现有激活流程发布数据。函数不跨 IPC 传递，服务端也不导入渲染进程 SDK。窗口将宿主自己的渲染组件接到已有令牌。
+服务端一次注册一组贡献，窗口把宿主组件接到已有插槽令牌。只有数据跨 IPC 传递。以下示例节选默认使用包内图标。
 
 ```ts
-ctx.slots.register(agentWorkspaceSourceSlot, {
-  id: 'github-repo', labelKey: 'workspace.source.github_repo.label', order: 20,
-  icon: asset('icon.svg'), source: githubRepositories
-})
-ctx.slots.register(agentSessionSidebarBadgeSlot, {
-  id: 'pr-status', labelKey: 'sidebar.badge.pr_status.label', order: 20,
-  defaultVisible: false, view: genui(PrBadge)
-})
-ctx.slots.register(agentSessionDetailsSlot, {
-  id: 'github-pr-summary', labelKey: 'details.pr.list_title',
-  view: worker(ReviewSummary, { fallback: reviewList })
-})
-ctx.slots.register(agentRightPanelSlot, {
-  id: 'github-pr', titleKey: 'panel.title', order: 40, overview: { order: 40 },
-  requiresWorkspace: true, view: webview('detail')
+ctx.registerSurfaces({
+  declaration: {
+    routes: [{ id: 'detail' }],
+    badge: { id: 'pr-status', labelKey: 'sidebar.badge.pr_status.label', order: 20, defaultVisible: false },
+    summary: { id: 'github-pr-summary', labelKey: 'details.pr.list_title', icon: 'pull-request' },
+    panel: { id: 'github-pr', titleKey: 'panel.title', order: 40, overview: { order: 40 }, requiresWorkspace: true },
+    i18n
+  },
+  identity, read, readPage
 })
 ```
 
@@ -110,21 +106,27 @@ ctx.slots.register(agentRightPanelSlot, {
 
 ## 兼容性与迁移
 
-[现有发布决策](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围的读取、页面审批和已受理任务。本次只替换丢失信息的映射。宿主先支持新声明，插件再发布。旧读取器会拒绝未知字段，因此包需声明兼容的宿主版本范围。旧声明只在入口转换一次，保留旧包的导航行为。试跑期间继续默认使用内置 GitHub。
+[发布协议](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围读取、页面审批和已受理任务。Git 保留内置。桌面端移除 GitHub 的服务端和界面注册、宿主别名与样式扫描。只有安装的 `cherry.github` 包能提供 GitHub 功能。旧包声明仅在入口转换一次，新增字段要求兼容的宿主版本范围。
 
-仅对宿主认可的 GitHub 替换关系，将先前的内置版和打包版展示键映射到同一逻辑入口。例如 `builtin.github` / `pr-review` 和 `cherry.github` / `plugin.cherry.github.inbox` 指向同一个收件箱。这一规则适用于[固定入口](../../../../src/renderer/components/app/sidebarShortcuts/providers.tsx)、[徽标偏好](../../../../src/renderer/utils/chat/sessionShowHelpers.ts)和概览布局。目标端已有的用户选择优先。保留原键以便回滚。不得借此转移授权、账号、存储或令牌，也不得按同名匹配任意插件。
+固定入口、徽标开关和概览布局按原插件与贡献 ID 保存。新地址使用自己的默认值。保留原有数据，不复制偏好、凭据、授权或存储。用户仓库留在宿主管理的原路径。本次收窄[分发迁移方案](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)，并仅替换 [Git 集成决策](../../implemented/feature/2026-12-03-git-github-plugins.md)中的 GitHub 启动方式。
 
-先统一插槽字段，删除重复默认值。随后恢复入口图标、位置和已保存的偏好，再补齐配置引导与工作区选项。每一步都用相同的账号、仓库、语言、主题和偏好对照内置版。
+### 用户主动安装
+
+用户在插件设置中打开官方目录时，主进程使用宿主固定的公钥验证签名索引。只展示与桌面端、SDK、平台、渠道兼容且未撤销的版本。目录为空或不可用时 Git 仍可使用。启动应用和普通设置浏览均不下载插件包。
+
+用户确认下载前展示 ID、版本和下载大小。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
 
 ## 验收标准
 
 - AC1 — 仅提供徽标的包不带 HTML 也能激活，全程不打开页面。仅提供只读摘要、设置分区或工作区来源时同样成立。已声明的页面缺失时，整组贡献仍不能部分发布。 (verification: SDK 样例和主进程发布测试)
-- AC2 — 内置版、打包降级版和 Worker 版均按 Git 在前、GitHub 在后排列，正确展示 Logo、不同的收件箱与 Issues 图标以及可辨认的停用目录条目。移除一个可选图标只影响该处。 (verification: 检查包内容并在两种主题下对照相同场景的 Electron 截图)
+- AC2 — 服务端降级版和 Worker 版均按 Git 在前、GitHub 在后排列，正确展示 Logo、不同的收件箱与 Issues 图标和可辨认的停用目录条目。移除一个可选图标只影响该处。 (verification: 检查包内容并在两种主题下对照相同场景的 Electron 截图)
 - AC3 — 无用户偏好时 PR 徽标初始隐藏。开启后从与摘要相同的读取结果中展示 PR 编号和检查状态。面板使用独立标题，需要工作区，并有独立概览快捷入口。没有有效选择时，点击该入口显示摘要。 (verification: 渲染进程插槽测试和显式开启徽标的 Electron 试跑)
-- AC4 — 固定入口、显式徽标选择和自定义概览布局在切换所有者、重启及回滚后仍然生效，没有重复入口。旧代次无法再分发动作。 (verification: 渲染进程偏好样例和打包版 Electron 回放)
+- AC4 — 全新桌面端在这两项集成中只注册 Git，宿主产物不导入 GitHub。旧固定入口和徽标开关不能指向其他插件。用户仓库留在原处。 (verification: 桌面构建、注册表和偏好测试)
 - AC5 — 未安装 CLI、未登录和暂时失败分别提供对应的恢复路径。登录后重新检查即可加载仓库。私有仓库显示所有者头像和私有标识。头像可作为建议项目图标，不覆盖手动选择。切换账号使仓库选择失效。 (verification: 提供方与工作区测试及 Electron 试跑)
 - AC6 — 旧包仍能打开已声明的页面。超出支持范围的宿主保留兼容版本。无论是否批准 Worker，替换版本都产生相同的插槽地址。 (verification: 包兼容性与激活测试)
+- AC7 — 浏览时只展示验证通过的兼容版本，确认下载前不获取插件包。取消、预览过期或换窗口均不能安装。确认安装后目录条目可辨认且保持停用，直到用户主动启用。 (verification: IPC 与设置测试、签名包 Electron 试跑)
+- AC8 — 目录缺失、无效或不兼容时不提供安装，可重试恢复。停用和重启不会恢复内置 GitHub 或自动启用独立包。 (verification: 信任校验测试与桌面回放)
 
 ## 风险
 
-去掉默认行为可能暴露依赖意外可见性的测试，需要实际操作用户开关。错误的身份映射可能让固定入口指向别处，因此无法匹配的偏好应保留但不生效。新图标会增大包体积，应测量归档大小，并在多次挂载之间复用已验证的资源。
+用户需要主动安装 GitHub 并重新选择所需的快捷入口。上线前必须发布兼容的签名版本，否则安装入口无法提供 GitHub。测量归档体积，并在各次挂载间复用已验证的图标。

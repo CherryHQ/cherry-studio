@@ -6,11 +6,11 @@ English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
 ## Problem
 
-A user pins the GitHub inbox, hides the PR badge and chooses a repository in Create project. After switching to the packaged plugin, GitHub moves above Git and shows a puzzle piece. The old pin and visibility choice no longer address the same entries. Changing where a view runs should preserve how people find and configure it.
+A user installs GitHub, enables it and opens Create project. GitHub appears above Git with a puzzle piece, and the sidebar shows a PR badge before the user has chosen it. The independent package must preserve the intended layout without requiring the desktop to ship a second GitHub implementation.
 
 ## Current behavior and evidence
 
-At `bf2119fcb98f` the [built-in registration](../../../../plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension.
+At `bf2119fcb98f` the [built-in registration](../../../../plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. Only the [trial](../../../../scripts/official-plugins/trialMain.ts) currently wires the signed installer.
 
 | Probe | Result |
 | --- | --- |
@@ -47,9 +47,11 @@ A **route** names a packaged destination. Several entries can open it. Changing 
 
 ```mermaid
 flowchart TD
-  Builtin[Built-in slot registration] --> Registry[Host slot registry]
-  Package[Verified package] --> Catalog[Catalog identity and artwork]
-  Package --> Server[Active server publication]
+  Builtin[Built-in Git] --> Registry[Host slot registry]
+  Browse[Open official catalog] --> Check[Host verifies and selects compatible offers]
+  Check -->|User confirms download| Package[Verify archive and preview permissions]
+  Package -->|User confirms installation| Catalog[Installed disabled with identity and artwork]
+  Catalog -->|User enables| Server[Active server publication]
   Server -->|Validated contributions| Registry
   Registry -->|Availability and preferences| Entry[Visible entry]
   Catalog -->|Default artwork| Entry
@@ -69,7 +71,7 @@ A second plugin should publish only a build-status badge, with no HTML, Worker, 
 
 ## Alternatives considered
 
-Adding a GitHub glyph to GenUI repairs one screenshot but leaves settings, ordering and pins broken. Maintaining separate built-in and package defaults repeats the drift. Loading external React in the window revives the [retired renderer dependency](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md). A WebView per badge adds a page lifetime to every visible session.
+A GitHub glyph in GenUI would leave ordering and settings broken. Mapping built-in preferences to another owner adds permanent exceptions for a one-time layout change. Shipping a dormant copy would retain the coupling to desktop releases. Loading external React revives the [retired renderer dependency](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md).
 
 ## Proposal
 
@@ -77,24 +79,18 @@ Adding a GitHub glyph to GenUI repairs one screenshot but leaves settings, order
 
 Keep `defineSlot`, [domain slot tokens](../../../../packages/plugin-sdk/src/ui/agent/index.ts), `ctx.slots.register` and the [registry](../../../../src/renderer/services/plugins/uiContributions.ts). Define the serializable part of each slot once. Both registration paths use it. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) carries these values without redefining the slot or its defaults. Share public value types through `@cherrystudio/protocol` under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). Keep React components, resolvers and service callbacks with their executors.
 
-The following is a target authoring example. The build resolves asset, Worker and page references. The server publishes values through the existing activation path. No function crosses IPC and the server never imports the renderer SDK. The window attaches host-owned renderers to the existing tokens.
+The server registers one group. The window attaches host-owned renderers to existing tokens. Only data crosses IPC. The following subset uses the package logo by default.
 
 ```ts
-ctx.slots.register(agentWorkspaceSourceSlot, {
-  id: 'github-repo', labelKey: 'workspace.source.github_repo.label', order: 20,
-  icon: asset('icon.svg'), source: githubRepositories
-})
-ctx.slots.register(agentSessionSidebarBadgeSlot, {
-  id: 'pr-status', labelKey: 'sidebar.badge.pr_status.label', order: 20,
-  defaultVisible: false, view: genui(PrBadge)
-})
-ctx.slots.register(agentSessionDetailsSlot, {
-  id: 'github-pr-summary', labelKey: 'details.pr.list_title',
-  view: worker(ReviewSummary, { fallback: reviewList })
-})
-ctx.slots.register(agentRightPanelSlot, {
-  id: 'github-pr', titleKey: 'panel.title', order: 40, overview: { order: 40 },
-  requiresWorkspace: true, view: webview('detail')
+ctx.registerSurfaces({
+  declaration: {
+    routes: [{ id: 'detail' }],
+    badge: { id: 'pr-status', labelKey: 'sidebar.badge.pr_status.label', order: 20, defaultVisible: false },
+    summary: { id: 'github-pr-summary', labelKey: 'details.pr.list_title', icon: 'pull-request' },
+    panel: { id: 'github-pr', titleKey: 'panel.title', order: 40, overview: { order: 40 }, requiresWorkspace: true },
+    i18n
+  },
+  identity, read, readPage
 })
 ```
 
@@ -110,21 +106,27 @@ The server supplies the repository choices. A single scoped read feeds the badge
 
 ## Compatibility and migration
 
-The [existing publication decision](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md) keeps ownership of activation, scoped reads, page approval and accepted work. Replace only the lossy projection. Land host support before publishing new declarations. Require a compatible host range because older readers reject unknown fields. Normalize old declarations once at ingress, preserving old navigation for those packages. Keep the built-in GitHub default during the trial.
+The [publication contract](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md) retains activation, scoped reads, page approval and accepted work. Keep Git built in. Remove GitHub from desktop server and UI registration, host aliases and style scans. Only the installed `cherry.github` package can contribute GitHub features. Normalize legacy package declarations once on admission. Require a compatible host range for new fields.
 
-For the approved GitHub replacement only, map the previous built-in and packaged presentation keys to one logical entry. For example, `builtin.github` / `pr-review` and `cherry.github` / `plugin.cherry.github.inbox` address the same inbox. Apply this to [pins](../../../../src/renderer/components/app/sidebarShortcuts/providers.tsx), [badge choices](../../../../src/renderer/utils/chat/sessionShowHelpers.ts) and overview placement. Prefer an existing destination choice. Preserve the original keys for rollback. Never alias grants, accounts, storage, tokens or arbitrary plugins by label.
+Keep pins, badge choices and overview layout scoped to their original plugin and contribution IDs. A new address uses its own defaults. Do not copy old preferences, credentials, grants or storage. Preserve existing repositories at their host-owned path and leave previous data intact. This narrows the earlier [distribution migration](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) and replaces only the GitHub bootstrap in the [Git integration decision](../../implemented/feature/2026-12-03-git-github-plugins.md).
 
-First share slot values and remove duplicate defaults. Then restore entry artwork, placement and preference lookup, followed by setup guidance and workspace choices. Compare each step against the built-in plugin with the same account, repository, language, theme and preferences.
+### Install by explicit choice
+
+Opening the official catalog in Plugins asks main to verify the signed index with the host pin. Show compatible, unrevoked releases for this desktop, SDK, platform and channel. An empty or unavailable index leaves Git usable. Startup and ordinary settings visits never fetch a package.
+
+Show ID, version and download size before the user authorizes the download. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. Install disabled. Only the user's Enable switch can start a newly installed server. Reuse normal startup recovery thereafter. Worker approval stays separate. Never accept a key, arbitrary URL or executable from the renderer.
 
 ## Acceptance criteria
 
 - AC1 — A badge-only package activates with zero HTML files and opens zero pages. The same holds for a lone read-only summary, settings section or workspace source. A missing declared page still prevents partial publication. (verification: SDK fixture and main publication tests)
-- AC2 — Built-in, packaged fallback and Worker runs show Git before GitHub, the right logo, distinct inbox and Issues artwork, and a recognizable disabled catalog entry. Removing optional artwork affects only that icon. (verification: archive inspection and matched Electron screenshots in both themes)
+- AC2 — The server fallback and Worker show Git before GitHub, the expected logo, distinct inbox and Issues artwork and a recognizable disabled catalog entry. Missing optional artwork affects only that icon. (verification: archive inspection and matched Electron screenshots in both themes)
 - AC3 — With fresh preferences the PR badge starts hidden. Enabling it shows the PR number and check state from the same read as the summary. The panel uses its own title, requires a workspace and has an independent overview shortcut. Opening that shortcut with no selection shows the summary. (verification: renderer slots and Electron trial with explicit badge opt-in)
-- AC4 — A pin, an explicit badge choice and custom overview placement survive switching owner, restart and rollback without duplicate entries. The old generation cannot dispatch. (verification: renderer preference fixtures and packaged Electron replay)
+- AC4 — A clean desktop registers Git alone among the two integrations. No host bundle imports GitHub. A stale pin or badge choice cannot address another plugin. Existing repositories stay in place. (verification: desktop build, registry and preference tests)
 - AC5 — Missing CLI, signed out and temporary failure have distinct recovery paths. Recheck after login loads the repositories. A private repository shows its owner avatar and privacy marker. The avatar suggests a project icon without replacing a manual choice. Switching accounts invalidates the choice. (verification: provider and workspace tests plus Electron trial)
 - AC6 — A legacy package still opens its declared pages. A host outside the supported range keeps its compatible release. The replacement produces the same slot addresses with and without Worker approval. (verification: package compatibility and activation tests)
+- AC7 — Browsing lists only verified compatible offers. No archive is fetched before download consent. Cancellation, an expired preview or a different window cannot install. Confirming installation leaves the plugin disabled and recognizable until the user enables it. (verification: IPC and settings tests plus a signed Electron fixture)
+- AC8 — A missing, invalid or incompatible catalog offers no installation. A retry can recover. Disabling and restarting do not restore a built-in GitHub or silently enable the package. (verification: trust tests and desktop replay)
 
 ## Risks
 
-Removing defaults can expose tests that depended on accidental visibility. Exercise the real user toggle. A wrong identity mapping can redirect a pin, so leave unmatched preferences dormant. New artwork increases package size. Measure the archive and reuse the verified asset across mounts.
+Users must install GitHub and reselect any desired shortcuts. Before rollout, publish a compatible signed release. Without it the installer cannot offer GitHub. Measure the archive and reuse verified artwork across mounts.

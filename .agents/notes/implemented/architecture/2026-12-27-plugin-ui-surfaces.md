@@ -125,9 +125,9 @@ flowchart TD
 
 ## Compatibility and migration
 
-GitHub still ships built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omits that registration, installs the verified package and exercises one owner per contribution. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution. Changing the default requires parity beyond this trial.
+At initial delivery, GitHub shipped built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omitted that registration and installed the verified package. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution.
 
-The [proposed host extension contract](../../proposed/architecture/2026-12-28-plugin-host-extensions.md) would replace the mapping from packaged declarations to slots, including the defaults and identities used for preferences. This decision continues to govern activation, scoped reads, action checks, isolated pages and accepted work.
+The [proposed host extension contract](../../proposed/architecture/2026-12-28-plugin-host-extensions.md) replaces static GitHub registration with manual installation and revises the mapping of declarations to slots. This decision continues to govern activation, scoped reads, action checks, isolated pages and accepted work.
 
 ## Consequences
 

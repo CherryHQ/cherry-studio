@@ -125,9 +125,9 @@ flowchart TD
 
 ## 兼容性与迁移
 
-GitHub 仍以内置插件交付。[隔离试跑](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) 省去内置注册，安装校验过的独立包，验证每项贡献只有一个所有者。包校验和服务端信任规则继续生效。不支持的入口不能回退到宿主执行。切换默认路径前仍需验证试跑范围之外的行为一致性。
+首次交付时 GitHub 为内置插件。[隔离试跑](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial)省去内置注册，安装校验过的独立包。包校验和服务端信任规则继续生效。不支持的入口不能回退到宿主执行。
 
-[宿主扩展协议提案](../../proposed/architecture/2026-12-28-plugin-host-extensions.md)拟替换打包声明到插槽的映射，包括默认值和保存偏好所用的身份。本决策继续约束激活、限定范围的读取、动作校验、页面隔离和已受理的任务。
+[宿主扩展协议提案](../../proposed/architecture/2026-12-28-plugin-host-extensions.md)将 GitHub 从静态注册改为手动安装，并调整打包声明到插槽的映射。本决策继续约束激活、限定范围的读取、动作校验、页面隔离和已受理的任务。
 
 ## 后果
 
