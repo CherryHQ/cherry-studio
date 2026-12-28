@@ -98,6 +98,42 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships HIPS as an OpenAI-compatible provider with a curated open-weight model list', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(registry.findProvider('hips')).toMatchObject({
+      name: 'HIPS',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      modelListSource: 'registry',
+      endpointConfigs: {
+        'openai-chat-completions': { adapterFamily: 'openai-compatible', baseUrl: 'https://ai.hips.com/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://console.hips.com/keys',
+          docs: 'https://hips.com/docs',
+          models: 'https://hips.com/inference/models',
+          official: 'https://hips.com'
+        }
+      }
+    })
+
+    const overrides = registry.getOverridesForProvider('hips')
+    expect(overrides).toHaveLength(25)
+    expect(new Set(overrides.map((o) => o.apiModelId)).size).toBe(25)
+    for (const override of overrides) {
+      expect(override.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
+      expect(override.pricing?.output?.perMillionTokens).toBeGreaterThan(0)
+      expect(override.limits?.contextWindow).toBeGreaterThan(0)
+      expect(override.capabilities?.force).toContain('function-call')
+    }
+    expect(registry.findOverride('hips', 'deepseek-v4-1-flash')).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash',
+      limits: { contextWindow: 1048576, maxOutputTokens: 393216 }
+    })
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 
