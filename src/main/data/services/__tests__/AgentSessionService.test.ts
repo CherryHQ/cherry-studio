@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentSessionMessageHandlers } from '@data/api/handlers/agentSessionMessages'
 import { applyMigrations } from '@data/db/applyMigrations'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -3126,15 +3127,26 @@ describe('AgentSessionService local session models', () => {
           revision: 'rev-1',
           contextWindow: 200_000,
           used: { tokens: 72_000, precision: 'reported' as const },
-          basis: 'current-context' as const
+          basis: 'current-context' as const,
+          resources: [{ id: 'res-1', category: 'system-prompt' as const, name: 'AGENTS.md', source: undefined }]
         }
       }
     }
 
     notifyDataApiDataChangeMock.mockClear()
     agentSessionService.saveContextUsage(session.id, snapshot)
-    expect(agentSessionService.getContextUsage(session.id)).toEqual(snapshot)
-    expect(agentSessionService.getConversationById(session.id).contextUsage).toEqual(snapshot)
+    const expectedNormalized = {
+      ...snapshot,
+      result: {
+        ...snapshot.result,
+        value: {
+          ...snapshot.result.value,
+          resources: [{ id: 'res-1', category: 'system-prompt' as const, name: 'AGENTS.md' }]
+        }
+      }
+    }
+    expect(agentSessionService.getContextUsage(session.id)).toEqual(expectedNormalized)
+    expect(agentSessionService.getConversationById(session.id).contextUsage).toEqual(expectedNormalized)
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       { endpoint: '/agent-sessions/:sessionId', entityIds: [session.id] },
       { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
@@ -3147,10 +3159,26 @@ describe('AgentSessionService local session models', () => {
       .get()?.updatedAt
     expect(updatedAtAfterSave).toBe(initialUpdatedAt)
 
-    // Saving an identical snapshot is a no-op and emits no change notification.
+    // Saving an identical snapshot (including explicit undefined optional fields) is a no-op.
     notifyDataApiDataChangeMock.mockClear()
     agentSessionService.saveContextUsage(session.id, snapshot)
     expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+    // Session list queries must not project the context_usage JSON column.
+    const listSqls: string[] = []
+    const origPrepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+    const prepareSpy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+      listSqls.push(source)
+      return origPrepare(source)
+    })
+    try {
+      const listed = agentSessionService.listByCursor({ agentId })
+      expect(listed.items.map((item) => item.id)).toContain(session.id)
+      expect(listed.items.find((item) => item.id === session.id)?.contextUsage).toBeUndefined()
+    } finally {
+      prepareSpy.mockRestore()
+    }
+    expect(listSqls.some((query) => query.includes('context_usage'))).toBe(false)
 
     // Clearing removes persisted context usage and notifies readers.
     agentSessionService.saveContextUsage(session.id, null)
@@ -3161,20 +3189,33 @@ describe('AgentSessionService local session models', () => {
       { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
     ])
 
-    // Changing the session model clears any persisted context usage.
+    // Changing the session model clears persisted context usage; changing the agent default model
+    // clears inactive sessions following the default while preserving sessions with a model override.
     const modelId = createUniqueModelId('openai', 'gpt-5-mini')
+    const altModelId = createUniqueModelId('openai', 'gpt-5-pro')
     dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' }).run()
     dbh.db
       .insert(userModelTable)
-      .values({
-        id: modelId,
-        providerId: 'openai',
-        modelId: 'gpt-5-mini',
-        name: 'GPT-5 Mini',
-        capabilities: [],
-        supportsStreaming: true,
-        orderKey: 'a0'
-      })
+      .values([
+        {
+          id: modelId,
+          providerId: 'openai',
+          modelId: 'gpt-5-mini',
+          name: 'GPT-5 Mini',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'a0'
+        },
+        {
+          id: altModelId,
+          providerId: 'openai',
+          modelId: 'gpt-5-pro',
+          name: 'GPT-5 Pro',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'a1'
+        }
+      ])
       .run()
     agentSessionService.saveContextUsage(session.id, snapshot)
     notifyDataApiDataChangeMock.mockClear()
@@ -3185,5 +3226,102 @@ describe('AgentSessionService local session models', () => {
         { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
       ])
     )
+
+    const followerSession = agentSessionService.create({
+      agentId,
+      name: 'Default Follower Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const pinnedSnapshot = { ...snapshot, sessionId: session.id }
+    const followerSnapshot = { ...snapshot, sessionId: followerSession.id }
+    agentSessionService.saveContextUsage(session.id, pinnedSnapshot)
+    agentSessionService.saveContextUsage(followerSession.id, followerSnapshot)
+    notifyDataApiDataChangeMock.mockClear()
+    agentService.updateAgent(agentId, { model: altModelId })
+    expect(agentSessionService.getContextUsage(followerSession.id)).toBeNull()
+    expect(agentSessionService.getContextUsage(session.id)).toEqual({
+      ...expectedNormalized,
+      sessionId: session.id
+    })
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: followerSession.id } }
+      ])
+    )
+  })
+
+  it('rejects background sessions on public context-usage/stats routes while serving child archive context via owner route', async () => {
+    const workspace = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'cherry-bg-scope-workspace'))
+    )
+    const agentId = 'agent-bg-scope-test'
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'claude-code',
+        name: 'BG Scope Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a9'
+      })
+      .run()
+    const owner = agentSessionService.create({
+      agentId,
+      name: 'Owner Conversation',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const parentCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: owner.id,
+      runtimeKind: 'claude-code'
+    })
+    const childCtx = agentSessionContextService.child(parentCtx.id, 'native-child-1', 'tool-call-1', 'Subagent')
+    const childSnapshot = {
+      sessionId: childCtx.sessionId,
+      result: {
+        status: 'confirmed' as const,
+        value: {
+          model: 'claude-sonnet',
+          revision: 'child-rev-1',
+          contextWindow: 200_000,
+          used: { tokens: 30_000, precision: 'reported' as const },
+          basis: 'current-context' as const
+        }
+      }
+    }
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.saveContextUsage(childCtx.sessionId, childSnapshot, { childToolCallId: 'tool-call-1' })
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      {
+        endpoint: '/agent-sessions/:sessionId/children/:toolCallId/context-usage',
+        routeParams: { sessionId: owner.id, toolCallId: 'tool-call-1' }
+      }
+    ])
+
+    // Public session routes reject background IDs (both child archives and task background runs).
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/context-usage'].GET({
+        params: { sessionId: childCtx.sessionId }
+      })
+    ).rejects.toThrow(DataApiError)
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/stats'].GET({
+        params: { sessionId: childCtx.sessionId }
+      })
+    ).rejects.toThrow(DataApiError)
+
+    // Owner-and-tool-scoped route restores persisted child context usage.
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/children/:toolCallId/context-usage'].GET({
+        params: { sessionId: owner.id, toolCallId: 'tool-call-1' }
+      })
+    ).resolves.toEqual(childSnapshot)
+
+    // Background owner IDs are rejected even on the child route.
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/children/:toolCallId/context-usage'].GET({
+        params: { sessionId: childCtx.sessionId, toolCallId: 'tool-call-1' }
+      })
+    ).rejects.toThrow(DataApiError)
   })
 })

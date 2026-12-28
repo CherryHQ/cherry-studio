@@ -2408,7 +2408,13 @@ function AgentFlowRightPanel({
   const { t } = useTranslation()
   const tab = scope.flowTab && getFlowTabValue(scope.flowTab.toolCallId) === panelId ? scope.flowTab : null
   const child = useAgentChildProjection(meta.sessionId ?? '', tab?.toolCallId, active && !!meta.sessionId)
-  const contextUsage = useAgentSessionContextUsage(child?.view?.sessionId)
+  const contextUsage = useAgentSessionContextUsage(
+    child?.view?.sessionId,
+    undefined,
+    active && meta.sessionId && tab?.toolCallId
+      ? { ownerSessionId: meta.sessionId, toolCallId: tab.toolCallId }
+      : undefined
+  )
   const flowParts = useAgentToolParts(
     active && !child?.view ? meta.sessionId : undefined,
     runtime.partsByMessageId,

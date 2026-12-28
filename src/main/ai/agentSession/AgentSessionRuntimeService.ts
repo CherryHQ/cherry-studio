@@ -518,6 +518,7 @@ type AgentSessionRuntimeEntry = {
   persistedMessageIds?: Set<string>
   contextUsageEpoch?: number
   contextUsageModel?: ExecutionId
+  activeLocalModelId?: string
   lastPublishedLocalSessionPayload?: unknown
 }
 
@@ -855,6 +856,9 @@ export class AgentSessionRuntimeService extends BaseService {
     )
     this.registerDisposable(
       agentSessionMessageService.onBranchSelected(({ sessionId, head }) => {
+        const entry = this.entries.get(sessionId)
+        if (entry) this.invalidateContextUsage(entry)
+        else application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId))
         this.selectBranchStream(sessionId, head)
         void this.refreshSessionGoal(sessionId, true).catch((error) =>
           logger.warn('Could not load goal for the selected branch', { sessionId, error })
@@ -4506,7 +4510,6 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
       return { accepted: false, reason: 'stale' }
     if (result.status === 'confirmed') {
-      this.invalidateContextUsage(entry, { clearPersisted: true })
       this.handleCompactionComplete(entry, {
         phase: 'agent-session',
         status: result.value?.compacted === false ? 'skipped' : 'done',
@@ -4613,7 +4616,8 @@ export class AgentSessionRuntimeService extends BaseService {
     parentId?: string
   ): void {
     if (entry.compactionAnchorId) return
-    if (!parentId) this.invalidateContextUsage(entry, { clearPersisted: true })
+    // Fence transient live readings while compacting; clear persisted SQLite only once compaction commits.
+    if (!parentId) this.invalidateContextUsage(entry)
     const startedAt = new Date().toISOString()
     entry.compactionAnchorId = crypto.randomUUID()
     const part: AgentSessionCompactionPart = {
@@ -4726,6 +4730,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
 
     cache.setShared(key, part ? { status: 'idle', part } : { status: 'idle' })
+    if (anchor?.status === 'done') this.invalidateContextUsage(entry, { clearPersisted: true })
     void this.refreshContextUsage(entry)
   }
 
@@ -6195,10 +6200,18 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async selectLocalSessionModel(sessionId: string, modelId: string) {
+    const entry = this.entries.get(sessionId)
     const connection = this.localOptionConnection(sessionId)
-    if (!connection?.selectModel || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
+    if (!entry || !connection?.selectModel || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
       throw new Error('Local agent session is unavailable or busy')
-    return connection.selectModel(modelId)
+    const previousModelId = entry.activeLocalModelId ?? connection.localSessionInfo?.activeModel?.id
+    const info = await connection.selectModel(modelId)
+    const nextModelId = info?.activeModel?.id ?? modelId
+    if (this.isCurrentEntry(entry) && nextModelId && nextModelId !== previousModelId) {
+      entry.activeLocalModelId = nextModelId
+      this.invalidateContextUsage(entry, { clearPersisted: true })
+    }
+    return info
   }
 
   async setLocalConfigOption(sessionId: string, configId: string, value: string | boolean) {
@@ -6353,6 +6366,13 @@ export class AgentSessionRuntimeService extends BaseService {
     options?: { restoreUnavailable: true }
   ): void {
     if (this.isShuttingDown || entry.agentType !== 'local') return
+    const nextLocalModelId = info?.activeModel?.id
+    if (nextLocalModelId) {
+      if (entry.activeLocalModelId && entry.activeLocalModelId !== nextLocalModelId) {
+        this.invalidateContextUsage(entry, { clearPersisted: true })
+      }
+      entry.activeLocalModelId = nextLocalModelId
+    }
     const prediction = entry.prediction
     if (prediction?.localModelId && prediction.localModelId !== info?.activeModel?.id) prediction.controller.abort()
     const view = info

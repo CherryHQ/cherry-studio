@@ -18,6 +18,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import type * as ForkDataModule from '@data/services/AgentSessionForkService'
 import type * as SessionMessageModule from '@data/services/AgentSessionMessageService'
 import type * as SessionModule from '@data/services/AgentSessionService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
 import { getAgentSessionRuntimeTurns } from '@main/ai/agentSession/agentSessionRuntimeState'
@@ -7400,6 +7401,51 @@ describe('AgentSessionRuntimeService', () => {
 
     const sessionUpdates = mocks.broadcast.mock.calls.filter(([event]) => event === 'ai.local_agents.session_updated')
     expect(sessionUpdates).toHaveLength(1)
+  })
+
+  it('keeps persisted context usage across failed compaction and clears it when compaction commits or native model changes', () => {
+    const saveContextUsageSpy = vi.spyOn(agentSessionService, 'saveContextUsage').mockImplementation(() => {})
+    try {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.agentType = 'local'
+      entry.contextUsageModel = baseTurnInput.modelId
+      entry.connection = { close: vi.fn(), send: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+
+      // Compaction start fences live cache without erasing persisted SQLite context usage.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-start', trigger: 'auto' })
+      expect(mocks.cacheDeleteShared).toHaveBeenCalledWith('agent.session.context_usage.session-1')
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+
+      // Failed compaction leaves the persisted SQLite snapshot intact.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-error', error: 'Cursor compaction failed' })
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+
+      // Committed compaction (status: done) clears the stale persisted snapshot.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-start', trigger: 'auto' })
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'compaction-complete',
+        anchor: { status: 'done', phase: 'agent-session', trigger: 'auto' }
+      })
+      expect(saveContextUsageSpy).toHaveBeenCalledWith('session-1', null)
+
+      // Native ACP model switch via localSessionInfo clears persisted context usage.
+      saveContextUsageSpy.mockClear()
+      ;(service as any).publishLocalSessionInfo(entry, {
+        models: [],
+        activeModel: { id: 'native-a', name: 'Native A' }
+      })
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+      ;(service as any).publishLocalSessionInfo(entry, {
+        models: [],
+        activeModel: { id: 'native-b', name: 'Native B' }
+      })
+      expect(saveContextUsageSpy).toHaveBeenCalledWith('session-1', null)
+    } finally {
+      saveContextUsageSpy.mockRestore()
+    }
   })
 
   it('clears session-scoped shared cache entries when closing a session', async () => {

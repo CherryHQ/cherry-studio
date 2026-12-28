@@ -11,26 +11,60 @@ interface AgentSessionContextUsageState {
   status: OperationResult<ThreadContextUsage>['status'] | null
 }
 
+export interface AgentSessionChildContextScope {
+  ownerSessionId: string
+  toolCallId: string
+}
+
 export function useAgentSessionContextUsage(
   sessionId: string | undefined,
-  model?: Model
+  model?: Model,
+  childScope?: AgentSessionChildContextScope
 ): AgentSessionContextUsageState {
   const live = useSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId ?? '__none__'))
-  const { data: saved, mutate } = useQuery('/agent-sessions/:sessionId/context-usage', {
+  const useChildRoute = Boolean(childScope?.ownerSessionId && childScope?.toolCallId)
+  const { data: savedConversation, mutate: mutateConversation } = useQuery('/agent-sessions/:sessionId/context-usage', {
     params: { sessionId: sessionId! },
-    enabled: Boolean(sessionId),
+    enabled: Boolean(sessionId) && !useChildRoute,
     swrOptions: { keepPreviousData: false }
   })
+  const { data: savedChild, mutate: mutateChild } = useQuery(
+    '/agent-sessions/:sessionId/children/:toolCallId/context-usage',
+    {
+      params: {
+        sessionId: childScope?.ownerSessionId ?? '',
+        toolCallId: childScope?.toolCallId ?? ''
+      },
+      enabled: useChildRoute,
+      swrOptions: { keepPreviousData: false }
+    }
+  )
   useDataChange(
     '/agent-sessions/:sessionId/context-usage',
     () => {
-      if (sessionId) void mutate()
+      if (sessionId && !useChildRoute) void mutateConversation()
     },
     { routeParams: { sessionId: sessionId ?? '' } }
   )
+  useDataChange(
+    '/agent-sessions/:sessionId/children/:toolCallId/context-usage',
+    () => {
+      if (useChildRoute) void mutateChild()
+    },
+    {
+      routeParams: {
+        sessionId: childScope?.ownerSessionId ?? '',
+        toolCallId: childScope?.toolCallId ?? ''
+      }
+    }
+  )
+  const saved = useChildRoute ? savedChild : savedConversation
   const cached = live ?? saved
+  const expectedSessionId = sessionId ?? (useChildRoute ? cached?.sessionId : undefined)
   const result =
-    sessionId && cached?.sessionId === sessionId && (!model || !cached?.modelId || cached.modelId === model.id)
+    expectedSessionId &&
+    cached?.sessionId === expectedSessionId &&
+    (!model || !cached?.modelId || cached.modelId === model.id)
       ? cached?.result
       : undefined
   const usage = result?.status === 'confirmed' ? result.value : null

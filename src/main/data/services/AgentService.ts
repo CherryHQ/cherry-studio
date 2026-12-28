@@ -933,7 +933,7 @@ export class AgentService {
       this.assertKnowledgeBasesExistTx(application.get('DbService').getDb(), newKnowledgeBaseIds)
     }
 
-    const { taskScheduleIds, clearedLocalModelSessionIds } = withSqliteErrors(
+    const { taskScheduleIds, clearedLocalModelSessionIds, clearedDefaultModelContextSessionIds } = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
           const [current] = tx
@@ -1066,6 +1066,9 @@ export class AgentService {
             this.assertKnowledgeBasesExistTx(tx, newKnowledgeBaseIds)
           }
           this.updateAgentTx(tx, id, updateData)
+          const clearedDefaultModelContextSessionIds = modelChanged
+            ? agentSessionService.clearContextUsageForAgentDefaultFollowersTx(tx, id)
+            : []
           if (updates.modelSessionId) {
             if (!updates.model) {
               throw DataApiErrorFactory.invalidOperation('update agent', 'A conversation model is required')
@@ -1104,15 +1107,28 @@ export class AgentService {
                 ? agentTaskService.setOwnerStateTx(tx, id, changedLocalEnabled ? 'active' : 'trashed', Date.now())
                     .scheduleIds
                 : [],
-            clearedLocalModelSessionIds
+            clearedLocalModelSessionIds,
+            clearedDefaultModelContextSessionIds
           }
         }),
       defaultHandlersFor('Agent', id)
     )
 
     if (updates.modelSessionId) agentSessionService.notifyModelUpdated(updates.modelSessionId)
+    const clearedContextSessionIds = [
+      ...new Set([...clearedLocalModelSessionIds, ...clearedDefaultModelContextSessionIds])
+    ]
     if (clearedLocalModelSessionIds.length > 0) {
       agentSessionService.notifyReadModelChange(clearedLocalModelSessionIds, 'projection')
+    }
+    if (clearedContextSessionIds.length > 0) {
+      notifyDataApiDataChange([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: clearedContextSessionIds },
+        ...clearedContextSessionIds.map((sessionId) => ({
+          endpoint: '/agent-sessions/:sessionId/context-usage' as const,
+          routeParams: { sessionId }
+        }))
+      ])
     }
     const updated = this.getAgent(id)
     if (updated) {

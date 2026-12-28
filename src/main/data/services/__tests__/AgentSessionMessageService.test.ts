@@ -5986,4 +5986,90 @@ describe('AgentSessionMessageService', () => {
       })
     })
   })
+
+  it('keeps edit version stable across passive context_usage updates and clears persisted context on branch switch or edit replacement', () => {
+    const userA = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: '11111111-1111-4111-8111-111111111111',
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'first prompt' }] }
+      }
+    })
+    const replyA = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: userA.id,
+      message: {
+        id: '11111111-1111-4111-8111-111111111112',
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'first answer' }] }
+      }
+    })
+    const replyB = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: userA.id,
+      message: {
+        id: '11111111-1111-4111-8111-111111111113',
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'sibling answer' }] }
+      }
+    })
+
+    const savedSnapshot = {
+      sessionId: SESSION_ID,
+      result: {
+        status: 'confirmed' as const,
+        value: {
+          model: 'gpt-5',
+          revision: 'rev-branch',
+          contextWindow: 200_000,
+          used: { tokens: 40_000, precision: 'reported' as const },
+          basis: 'current-context' as const
+        }
+      }
+    }
+    agentSessionService.saveContextUsage(SESSION_ID, savedSnapshot)
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toEqual(savedSnapshot)
+
+    const activeHead = agentSessionMessageService.captureHead(SESSION_ID)
+    const siblingHead = activeHead === replyA.id ? replyB.id : replyA.id
+
+    // Selecting the already-active branch keeps persisted context usage intact.
+    agentSessionMessageService.selectBranch(SESSION_ID, activeHead)
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toEqual(savedSnapshot)
+
+    // Switching to another sibling branch clears stale persisted context usage.
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionMessageService.selectBranch(SESSION_ID, siblingHead)
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: SESSION_ID } }
+      ])
+    )
+
+    // Passive context_usage refresh during edit must not invalidate the captured edit version.
+    agentSessionService.saveContextUsage(SESSION_ID, savedSnapshot)
+    const editSnapshot = dbh.db.transaction((tx) =>
+      agentSessionMessageService.readEditSnapshotTx(tx, SESSION_ID, userA.id)
+    )
+    agentSessionService.saveContextUsage(SESSION_ID, {
+      ...savedSnapshot,
+      result: {
+        status: 'confirmed',
+        value: {
+          ...savedSnapshot.result.value,
+          revision: 'rev-hover',
+          used: { tokens: 45_000, precision: 'reported' }
+        }
+      }
+    })
+    expect(() =>
+      dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, editSnapshot.plan))
+    ).not.toThrow()
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toBeNull()
+  })
 })

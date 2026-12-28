@@ -120,6 +120,12 @@ export type AgentSessionMessageSchemas = {
       response: CursorPaginationResponse<CherryUIMessage>
     }
   }
+  '/agent-sessions/:sessionId/children/:toolCallId/context-usage': {
+    GET: {
+      params: { sessionId: string; toolCallId: string }
+      response: PersistedAgentSessionContextUsage | null
+    }
+  }
   '/agent-sessions/:sessionId/cost': {
     GET: {
       params: { sessionId: string }

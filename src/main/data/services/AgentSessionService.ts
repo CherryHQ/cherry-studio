@@ -1,7 +1,23 @@
 import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray, or, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  type SQL,
+  sql
+} from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -131,8 +147,10 @@ function publishTaskReadModelChanges(taskIds: readonly string[]): void {
   getDataService('AgentTaskService').notifyReadModelChange(taskIds)
 }
 
+const { contextUsage: _omittedListContextUsage, ...sessionListColumns } = getTableColumns(sessionsTable)
+
 type JoinedSessionRow = {
-  session: SessionRow
+  session: Omit<SessionRow, 'contextUsage'> & { contextUsage?: SessionRow['contextUsage'] }
   linkedSource?: AgentSessionEntity['linkedSource'] | null
   importMetadata?: AgentSessionImportMetadata | null
   workspace: AgentWorkspaceRow
@@ -167,6 +185,18 @@ type SystemWorkspaceRelease = {
 
 export type ReuseOrCreateAgentSessionOutcome = ReusableAgentSessionPlaceholdersResponse & {
   deliveryResults: AgentSessionMessageEntity[]
+}
+
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(stripUndefined) as T
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, entry]) => entry !== undefined)
+        .map(([key, entry]) => [key, stripUndefined(entry)])
+    ) as T
+  }
+  return value
 }
 
 function parsePersistedContextUsage(raw: unknown): PersistedAgentSessionContextUsage | null {
@@ -301,7 +331,10 @@ export class AgentSessionService {
   readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
 
   notifyModelUpdated(sessionId: string): void {
-    this.notifyReadModelChange([sessionId], 'projection')
+    notifyDataApiDataChange([
+      ...agentSessionReadModelEffects([sessionId], 'projection'),
+      { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId } }
+    ])
     this.sessionUpdated.fire({ sessionId })
   }
 
@@ -678,7 +711,7 @@ export class AgentSessionService {
   clearLocalModelsForAgentTx(tx: DbOrTx, agentId: string, kind?: 'cherry' | 'native'): string[] {
     return tx
       .update(sessionsTable)
-      .set({ localModel: null })
+      .set({ localModel: null, contextUsage: null, updatedAt: sessionsTable.updatedAt })
       .where(
         and(
           eq(sessionsTable.agentId, agentId),
@@ -689,6 +722,23 @@ export class AgentSessionService {
                 sql`json_extract(${sessionsTable.localModel}, '$.kind') = ${kind}`
               ]
             : [])
+        )
+      )
+      .returning({ id: sessionsTable.id })
+      .all()
+      .map((row) => row.id)
+  }
+
+  clearContextUsageForAgentDefaultFollowersTx(tx: DbOrTx, agentId: string): string[] {
+    return tx
+      .update(sessionsTable)
+      .set({ contextUsage: null, updatedAt: sessionsTable.updatedAt })
+      .where(
+        and(
+          eq(sessionsTable.agentId, agentId),
+          isNull(sessionsTable.deletedAt),
+          isNull(sessionsTable.model),
+          isNotNull(sessionsTable.contextUsage)
         )
       )
       .returning({ id: sessionsTable.id })
@@ -1209,7 +1259,7 @@ export class AgentSessionService {
         : undefined
       const pinRows = db
         .select({
-          session: sessionsTable,
+          session: sessionListColumns,
           linkedSource,
           importMetadata: importedMetadataSql(sessionsTable.id),
           workspace: agentWorkspaceTable,
@@ -1294,7 +1344,7 @@ export class AgentSessionService {
       : undefined
     const sessionRows = db
       .select({
-        session: sessionsTable,
+        session: sessionListColumns,
         linkedSource,
         importMetadata: importedMetadataSql(sessionsTable.id),
         workspace: agentWorkspaceTable,
@@ -1575,42 +1625,69 @@ export class AgentSessionService {
     return { row, clearedTaskScheduleIds, deactivatedChannelIds, artifactOwnershipChanged, contextUsageCleared }
   }
 
-  getContextUsage(sessionId: string): PersistedAgentSessionContextUsage | null {
+  getContextUsage(
+    sessionId: string,
+    options?: { allowBackground?: boolean }
+  ): PersistedAgentSessionContextUsage | null {
     const row = application
       .get('DbService')
       .getDb()
       .select({ contextUsage: sessionsTable.contextUsage })
       .from(sessionsTable)
-      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .where(
+        and(
+          eq(sessionsTable.id, sessionId),
+          isNull(sessionsTable.deletedAt),
+          options?.allowBackground ? undefined : conversationFilter
+        )
+      )
       .limit(1)
       .get()
     if (!row) throw DataApiErrorFactory.notFound('Session', sessionId)
     return parsePersistedContextUsage(row.contextUsage)
   }
 
-  saveContextUsage(sessionId: string, snapshot: PersistedAgentSessionContextUsage | null): void {
-    const next = snapshot === null ? null : PersistedAgentSessionContextUsageSchema.parse(snapshot)
-    const changed = application.get('DbService').withWriteTx((tx) => {
+  saveContextUsage(
+    sessionId: string,
+    snapshot: PersistedAgentSessionContextUsage | null,
+    options?: { childToolCallId?: string }
+  ): void {
+    // Strip explicit undefined properties (e.g. Pi resource source: undefined) so deduplication
+    // matches the JSON representation SQLite deserializes back.
+    const next = snapshot === null ? null : stripUndefined(PersistedAgentSessionContextUsageSchema.parse(snapshot))
+    const outcome = application.get('DbService').withWriteTx((tx) => {
       const existing = tx
-        .select({ contextUsage: sessionsTable.contextUsage })
+        .select({
+          contextUsage: sessionsTable.contextUsage,
+          type: sessionsTable.type,
+          ownerSessionId: sessionsTable.ownerSessionId
+        })
         .from(sessionsTable)
         .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
         .limit(1)
         .get()
-      if (!existing) return false
-      if (isDeepStrictEqual(existing.contextUsage ?? null, next)) return false
+      if (!existing) return null
+      if (isDeepStrictEqual(existing.contextUsage ?? null, next)) return null
       // Passive context-usage persistence must not bump updatedAt or reorder sessions.
       const result = tx
         .update(sessionsTable)
         .set({ contextUsage: next, updatedAt: sessionsTable.updatedAt })
         .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
         .run()
-      return result.changes > 0
+      return result.changes > 0 ? { type: existing.type, ownerSessionId: existing.ownerSessionId } : null
     })
-    if (changed) {
+    if (!outcome) return
+    if (outcome.type === 'conversation') {
       notifyDataApiDataChange([
         { endpoint: '/agent-sessions/:sessionId', entityIds: [sessionId] },
         { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId } }
+      ])
+    } else if (outcome.ownerSessionId && options?.childToolCallId) {
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/children/:toolCallId/context-usage',
+          routeParams: { sessionId: outcome.ownerSessionId, toolCallId: options.childToolCallId }
+        }
       ])
     }
   }

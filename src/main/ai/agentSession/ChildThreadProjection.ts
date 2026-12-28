@@ -249,10 +249,14 @@ export class ChildThreadProjection {
     })
     if (result.status === 'confirmed') {
       try {
-        agentSessionService.saveContextUsage(this.context.sessionId, {
-          sessionId: this.context.sessionId,
-          result
-        })
+        agentSessionService.saveContextUsage(
+          this.context.sessionId,
+          {
+            sessionId: this.context.sessionId,
+            result
+          },
+          this.context.spawnToolCallId ? { childToolCallId: this.context.spawnToolCallId } : undefined
+        )
       } catch (error) {
         logger.warn('Failed to persist child session context usage', {
           sessionId: this.context.sessionId,

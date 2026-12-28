@@ -204,4 +204,64 @@ describe('useAgentSessionContextUsage', () => {
     )
     expect(result.current.percentage).toBe(75)
   })
+
+  it('restores and revalidates child archive context usage via the owner-scoped child route', async () => {
+    const ownerSessionId = 'owner-session-1'
+    const childSessionId = 'child-archive-session-1'
+    const toolCallId = 'tool-call-child-1'
+    cacheService.deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(childSessionId))
+    MockDataApiUtils.setCustomResponse(
+      `/agent-sessions/${ownerSessionId}/children/${toolCallId}/context-usage`,
+      'GET',
+      {
+        sessionId: childSessionId,
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'claude-sonnet',
+            revision: 'child-saved-1',
+            contextWindow: 200_000,
+            used: { tokens: 50_000, precision: 'reported' },
+            basis: 'current-context'
+          }
+        }
+      }
+    )
+
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(
+      () => useAgentSessionContextUsage(childSessionId, undefined, { ownerSessionId, toolCallId }),
+      { wrapper: Wrapper }
+    )
+
+    await waitFor(() => expect(result.current.percentage).toBe(25))
+    expect(result.current.maxTokens).toBe(200_000)
+
+    MockDataApiUtils.setCustomResponse(
+      `/agent-sessions/${ownerSessionId}/children/${toolCallId}/context-usage`,
+      'GET',
+      {
+        sessionId: childSessionId,
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'claude-sonnet',
+            revision: 'child-saved-2',
+            contextWindow: 200_000,
+            used: { tokens: 120_000, precision: 'reported' },
+            basis: 'current-context'
+          }
+        }
+      }
+    )
+    act(() =>
+      MockDataApiUtils.emitDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/children/:toolCallId/context-usage',
+          routeParams: { sessionId: ownerSessionId, toolCallId }
+        }
+      ])
+    )
+    await waitFor(() => expect(result.current.percentage).toBe(60))
+  })
 })

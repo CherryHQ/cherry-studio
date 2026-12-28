@@ -28,6 +28,14 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       return { items: [...page.messages], nextCursor: page.olderCursor }
     }
   },
+  '/agent-sessions/:sessionId/children/:toolCallId/context-usage': {
+    GET: async ({ params }) => {
+      agentSessionService.getConversationById(params.sessionId)
+      const context = contexts.childArchive(params.sessionId, params.toolCallId)
+      if (!context) return null
+      return agentSessionService.getContextUsage(context.sessionId, { allowBackground: true })
+    }
+  },
   '/agent-sessions/:sessionId/cost': {
     GET: async ({ params }) => {
       agentSessionService.getConversationById(params.sessionId)
@@ -39,7 +47,7 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
   },
   '/agent-sessions/:sessionId/stats': {
     GET: async ({ params }) => {
-      agentSessionService.getById(params.sessionId)
+      agentSessionService.getConversationById(params.sessionId)
       return aiUsageRecordService.getAgentSessionStats(params.sessionId)
     }
   },
