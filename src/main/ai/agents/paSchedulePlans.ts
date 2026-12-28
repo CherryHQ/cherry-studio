@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { and, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
@@ -21,6 +21,7 @@ import {
   type PlanCardData,
   type PlanInput,
   PlanInputSchema,
+  type PlanRunReceipt,
   readPaPlan
 } from '@shared/data/api/schemas/paSchedules'
 
@@ -97,10 +98,72 @@ export function paPlanActions(schedule: JobScheduleSnapshot, available: boolean)
   return schedule.enabled ? ['edit', 'pause', 'run', 'remove'] : ['edit', 'resume', 'remove']
 }
 
+function readRecentPlanRunsTx(tx: DbOrTx, taskId: string): PlanRunReceipt[] {
+  const run = agentTaskRunTable
+  const rows = tx
+    .select({
+      id: run.id,
+      status: run.status,
+      reasonCode: run.reasonCode,
+      workRef: run.workRef,
+      report: run.report,
+      localPublicationId: run.localPublicationId,
+      requestedDelivery: run.requestedDelivery,
+      summary: run.summary,
+      scheduledAt: run.scheduledAt,
+      finishedAt: run.finishedAt
+    })
+    .from(run)
+    .where(
+      and(
+        eq(run.taskId, taskId),
+        isNotNull(run.planRevision),
+        or(isNull(run.operationKind), ne(run.operationKind, 'initialize')),
+        inArray(run.status, ['completed', 'failed', 'skipped', 'missed'])
+      )
+    )
+    .orderBy(desc(sql`coalesce(${run.finishedAt}, ${run.scheduledAt})`), desc(run.id))
+    .limit(5)
+    .all()
+  return rows.map((row): PlanRunReceipt => {
+    let outcome: PlanRunReceipt['outcome']
+    if (row.status === 'missed') {
+      outcome = 'missed'
+    } else if (row.reasonCode === 'quiet-hours-buffered') {
+      outcome = 'quiet_hours'
+    } else if (
+      row.status === 'failed' ||
+      row.reasonCode === 'condition-unavailable' ||
+      row.reasonCode === 'delivery-unconfirmed'
+    ) {
+      outcome = 'failed'
+    } else if (row.workRef) {
+      outcome = 'dispatched_work'
+    } else if (
+      row.report === 'relayed' ||
+      row.localPublicationId !== null ||
+      (row.requestedDelivery !== null && 'text' in row.requestedDelivery)
+    ) {
+      outcome = 'notified'
+    } else {
+      outcome = 'no_change'
+    }
+    const summary = row.summary?.trim().slice(0, 120) || undefined
+    return {
+      id: row.id,
+      at: row.finishedAt ?? row.scheduledAt,
+      outcome,
+      ...(outcome === 'dispatched_work' && row.workRef && { workRef: row.workRef }),
+      ...(summary && { summary })
+    }
+  })
+}
+
 export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPlan): PlanCardData {
   if (schedule.trigger.kind === 'external') return unavailable()
   const available = verifyPaPlanTx(tx, schedule, plan)
   const { initialCheckFinishedAt, ...counts } = readPaRunSummaryTx(tx, schedule.id, plan.revision)
+  const recentRuns = readRecentPlanRunsTx(tx, schedule.id)
   const { revision, owner, workspaceId, execution, timezone, awareness, delivery, condition, instruction } = plan
   const calendar = calendarStateTx(tx, schedule, revision)
   const paused = !schedule.enabled || Boolean(readPaPlanProjectSuspension(tx, plan))
@@ -116,6 +179,7 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
     delivery,
     condition,
     instruction,
+    ...(plan.notifyDuringQuietHours && { notifyDuringQuietHours: true }),
     target: available ? planTargetNameTx(tx, plan) : undefined,
     sources: available ? paScheduleSourceReferences(plan) : [],
     trigger: schedule.trigger,
@@ -123,6 +187,7 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
     initialCheckFinishedAt: available && plan.observeOnCreate ? (initialCheckFinishedAt ?? undefined) : undefined,
     actions: paPlanActions(schedule, available),
     ...counts,
+    ...(recentRuns.length > 0 && { recentRuns }),
     state: calendar === 'missed' ? 'missed' : paused ? 'paused' : available ? calendar : 'blocked',
     blocker: paused ? undefined : !available ? 'binding' : calendar === 'blocked' ? 'unavailable' : undefined
   }
@@ -200,7 +265,8 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     trigger,
     input.observeOnCreate,
     input.hasDependencies,
-    input.deadline
+    input.deadline,
+    ...(input.notifyDuringQuietHours !== undefined ? [input.notifyDuringQuietHours] : [])
   ])
   const jobManager = application.get('JobManager')
   if (application.getExisting('AiStreamManager')?.isWriteQuiesced)
@@ -269,7 +335,8 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
       sources,
       observeOnCreate: input.observeOnCreate ?? false,
       hasDependencies: input.hasDependencies,
-      deadline: input.deadline
+      deadline: input.deadline,
+      ...(input.notifyDuringQuietHours !== undefined && { notifyDuringQuietHours: input.notifyDuringQuietHours })
     }
     assertPaPlanScopeTx(tx, plan)
 

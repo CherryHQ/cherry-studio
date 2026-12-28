@@ -36,7 +36,8 @@ export const PlanInputSchema = z
     trigger: TimeTriggerSchema,
     observeOnCreate: z.boolean().optional(),
     hasDependencies: z.boolean().optional(),
-    deadline: z.boolean().optional()
+    deadline: z.boolean().optional(),
+    notifyDuringQuietHours: z.boolean().optional()
   })
   .superRefine((plan, ctx) => {
     const invalid = (field: keyof typeof plan, message: string) =>
@@ -112,6 +113,7 @@ const PaPlanSchema = z.object({
   observeOnCreate: z.boolean(),
   hasDependencies: z.boolean().optional(),
   deadline: z.boolean().optional(),
+  notifyDuringQuietHours: z.boolean().optional(),
   removed: z.boolean().optional()
 })
 
@@ -152,7 +154,8 @@ export const PlanEditPatchSchema = z
     delivery: PlanDeliverySchema.optional(),
     condition: PlanTextSchema.optional(),
     timezone: PlanTimezoneSchema.optional(),
-    trigger: TimeTriggerSchema.optional()
+    trigger: TimeTriggerSchema.optional(),
+    notifyDuringQuietHours: z.boolean().optional()
   })
   .superRefine((patch, ctx) => {
     if (Object.values(patch).every((value) => value === undefined))
@@ -179,6 +182,16 @@ export type PaScheduleSchemas = {
   '/pa/schedules': { GET: { query?: z.infer<typeof PlanQuerySchema>; response: PlanCardData[] } }
 }
 
+export type PlanRunReceiptOutcome = 'notified' | 'dispatched_work' | 'no_change' | 'quiet_hours' | 'failed' | 'missed'
+
+export type PlanRunReceipt = {
+  id: string
+  at: number
+  outcome: PlanRunReceiptOutcome
+  workRef?: string
+  summary?: string
+}
+
 export type PlanCardData = Pick<
   PaPlan,
   | 'revision'
@@ -190,6 +203,7 @@ export type PlanCardData = Pick<
   | 'delivery'
   | 'condition'
   | 'instruction'
+  | 'notifyDuringQuietHours'
 > & {
   id: string
   projectName?: string
@@ -202,6 +216,7 @@ export type PlanCardData = Pick<
   queuedCount: number
   runningCount: number
   missedCount: number
+  recentRuns?: PlanRunReceipt[]
   state: 'active' | 'paused' | 'completed' | 'blocked' | 'missed'
   blocker?: 'unavailable' | 'binding'
 }
