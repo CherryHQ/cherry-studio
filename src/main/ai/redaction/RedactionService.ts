@@ -6,6 +6,7 @@ import { mapNerLabelToRedactionCategory, type RedactionNerEntity } from '@main/a
 import {
   DEFAULT_REDACTION_SETTINGS,
   type RedactionLiveEvent,
+  type RedactionPreferences,
   type RedactionSettings,
   RedactionWhitelistItemSchema
 } from '@shared/data/types/redaction'
@@ -51,7 +52,7 @@ export class RedactionService {
   getSettings(): DetectionSettings {
     let preferences: RedactionPreferences
     try {
-      return application.get('PreferenceService').get('feature.redaction.settings') ?? DEFAULT_REDACTION_SETTINGS
+      preferences = application.get('PreferenceService').get('feature.redaction.settings')
     } catch {
       return DEFAULT_REDACTION_SETTINGS
     }
@@ -239,7 +240,7 @@ export class RedactionService {
   redactTextSafe(
     text: string,
     sessionId: string,
-    settings: RedactionSettings,
+    settings: DetectionSettings,
     options: {
       timeoutMs?: number
       extraDetectors?: readonly RedactionDetector[]
@@ -252,7 +253,7 @@ export class RedactionService {
     const startMs = performance.now()
 
     try {
-      let degradedReason: string | null = null
+      let degradedReason: string | null = settings.entriesUnavailable ? 'Redaction entries unavailable' : null
       const result = redactTextWithSession(text, settings, mapper, {
         ...options,
         regexDeadline: options.regexDeadline ?? startMs + budgetMs,
