@@ -89,8 +89,11 @@ export { openRequestPath, resolveRequestedPath } from './utils/requestedPath'
 export { listDirectory, listDirectoryEntries } from './tree/search'
 
 export {
+  assertPersonalAssistantChannelUploadTx,
   assertPersonalAssistantUploadTx,
+  consumePersonalAssistantChannelUploads,
   consumePersonalAssistantUploads,
+  createPersonalAssistantChannelUpload,
   createPersonalAssistantUpload,
   requirePersonalAssistantSender
 } from './personalAssistantUploads'

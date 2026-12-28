@@ -88,7 +88,8 @@ async function openPage({
   approval,
   approvalSource,
   approvals,
-  configPreview
+  configPreview,
+  extraReads
 }: {
   url?: string
   failAgentOnce?: boolean
@@ -103,6 +104,7 @@ async function openPage({
   approvalSource?: PersonalAssistantApproval['source']
   approvals?: PersonalAssistantApproval[]
   configPreview?: Promise<AgentConfigChangePreview>
+  extraReads?: Record<string, unknown>
 } = {}) {
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
   MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
@@ -131,7 +133,8 @@ async function openPage({
       isEnabled: true,
       capabilities: []
     },
-    '/providers': []
+    '/providers': [],
+    ...extraReads
   }
   vi.mocked(dataApiService.get).mockImplementation(async (path) => {
     if (path === '/agents/pa' && failAgentOnce) {
@@ -1332,4 +1335,45 @@ it('dismisses the project onboarding card when skipped and persists dismissal in
   )
   expect(window.localStorage.getItem('pa.onboarding.projects.dismissed')).toBe('true')
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+})
+
+it('opens Shared Assistant Settings and mounts AgentChannels bound to the PA agent when switching to Channels', async () => {
+  const user = userEvent.setup()
+  await openPage({
+    extraReads: {
+      '/pa/settings': { mcps: [], disabledTools: [], permissionMode: 'auto', skills: [] },
+      '/mcp-servers': [],
+      '/agent-channels': [
+        {
+          id: 'ch-pa-1',
+          agentId: 'pa',
+          name: 'PA Telegram',
+          type: 'telegram',
+          config: { bot_token: 'tok', allowed_chat_ids: [] },
+          isActive: true,
+          permissionMode: null,
+          workspace: { type: 'system' },
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z'
+        }
+      ]
+    }
+  })
+
+  await user.click(await screen.findByRole('button', { name: en['navbar.show_sidebar'] }))
+  const sidebar = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  await user.click(within(sidebar).getByRole('button', { name: en['personal_assistant.shared_settings.title'] }))
+
+  const dialog = await screen.findByRole('dialog', { name: en['personal_assistant.shared_settings.title'] })
+  const channelsTab = await within(dialog).findByRole('tab', { name: en['library.config.dialogs.edit.page.channels'] })
+  expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path === '/agent-channels')).toBe(false)
+
+  await user.click(channelsTab)
+  await waitFor(() =>
+    expect(dataApiService.get).toHaveBeenCalledWith(
+      '/agent-channels',
+      expect.objectContaining({ query: { agentId: 'pa' } })
+    )
+  )
+  expect(await within(dialog).findByText('PA Telegram')).toBeVisible()
 })

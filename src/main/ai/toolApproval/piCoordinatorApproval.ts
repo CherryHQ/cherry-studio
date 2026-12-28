@@ -6,6 +6,7 @@ import type { CallRef } from '@cherrystudio/agent-runtime-pi-durable'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { resolveWorkerApprovalRoute } from '@main/ai/agentSession/paAccess'
+import { Emitter } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
@@ -182,8 +183,12 @@ function personalAssistantToolPreview(
   return { kind: 'tool', toolName: name, input: args, canonicalTool }
 }
 
+const coordinatorApprovalsChanged = new Emitter<void>()
+export const onCoordinatorApprovalsChanged = coordinatorApprovalsChanged.event
+
 export function invalidateCoordinatorApprovals(): void {
   assistantPublicationService.notify()
+  coordinatorApprovalsChanged.fire()
   const ipc = application.getExisting('IpcApiService')
   ipc?.broadcastToType(WindowType.Main, 'ai.personal_assistant.approvals.changed', undefined)
   ipc?.broadcastToType(WindowType.SubWindow, 'ai.personal_assistant.approvals.changed', undefined)
@@ -345,7 +350,12 @@ export function coordinatorAccess(
     return { enabled, approval: 'auto' }
   }
   if (!ctx.coordinatorTools?.has(name)) return
-  if (!root || interaction.readonlyEventTurn) return unavailableMcpTool
+  if (!root) return unavailableMcpTool
+  if (interaction.readonlyEventTurn) {
+    if (name === 'mcp__workspace__send_to_user') return { enabled: true, approval: 'auto' }
+    if (name === 'mcp__workspace__list_work') return { enabled: true, approval: 'auto', readOnly: true }
+    return unavailableMcpTool
+  }
   const dispatch = name === 'mcp__workspace__dispatch_work' || name === 'mcp__workspace__coordinate_project'
   if (!dispatch) {
     const internal = [
@@ -353,7 +363,8 @@ export function coordinatorAccess(
       'mcp__workspace__reply',
       'mcp__workspace__send_to_user',
       'mcp__workspace__cancel_work',
-      'mcp__workspace__steer_work'
+      'mcp__workspace__steer_work',
+      'mcp__workspace__mcp_events'
     ]
     return internal.includes(name) ? { enabled: true, approval: 'auto' } : unavailableMcpTool
   }

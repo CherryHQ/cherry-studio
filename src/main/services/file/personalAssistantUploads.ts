@@ -19,10 +19,9 @@ import type { WindowId } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
 
 const uploadLifetimeMs = 15 * 60_000
-const uploads = new WeakMap<
-  WebContents,
-  Map<FileEntryId, { path: AbsoluteFilePath; identity: string; updatedAt: number; expiresAt: number }>
->()
+type StoredUpload = { path: AbsoluteFilePath; identity: string; updatedAt: number; expiresAt: number }
+const uploads = new WeakMap<WebContents, Map<FileEntryId, StoredUpload>>()
+const channelUploads = new WeakMap<object, Map<FileEntryId, StoredUpload>>()
 
 export function requirePersonalAssistantSender(windowId: WindowId | null) {
   const windows = application.get('WindowManager')
@@ -130,5 +129,75 @@ export function consumePersonalAssistantUploads(windowId: WindowId, ids: readonl
   const sender = application.get('WindowManager').getWindow(windowId)?.webContents
   if (!sender) return
   const entries = uploads.get(sender)
+  for (const id of ids) entries?.delete(id)
+}
+
+function recordUploadEntry(
+  store: WeakMap<object, Map<FileEntryId, StoredUpload>>,
+  ownerKey: object,
+  id: FileEntryId,
+  item: StoredUpload
+): void {
+  let entries = store.get(ownerKey)
+  if (!entries) {
+    entries = new Map()
+    store.set(ownerKey, entries)
+  }
+  const now = Date.now()
+  for (const [entryId, existing] of entries) {
+    if (existing.expiresAt <= now) entries.delete(entryId)
+  }
+  while (entries.size >= FILE_IPC_MAX_BATCH_CREATE_ITEMS) entries.delete(entries.keys().next().value!)
+  entries.set(id, item)
+}
+
+/** Main-only upload registration for authenticated IM channel attachments entering Global PA. */
+export async function createPersonalAssistantChannelUpload(
+  input: { data: Uint8Array; name: string; ext?: string },
+  channelOwner: object
+) {
+  const files = application.get('FileManager')
+  const entry = await files.createInternalEntry({
+    source: 'bytes',
+    data: input.data,
+    name: input.name,
+    ext: input.ext ?? null,
+    cleanupPolicy: 'delete_when_unreferenced'
+  })
+  const path = files.getPhysicalPath(entry.id)
+  const identity = regularFileIdentity(path)
+  recordUploadEntry(channelUploads, channelOwner, entry.id, {
+    path,
+    identity,
+    updatedAt: entry.updatedAt,
+    expiresAt: Date.now() + uploadLifetimeMs
+  })
+  return entry
+}
+
+export function assertPersonalAssistantChannelUploadTx(tx: DbOrTx, channelOwner: object, id: FileEntryId) {
+  const upload = channelUploads.get(channelOwner)?.get(id)
+  if (!upload || upload.expiresAt <= Date.now()) uploadUnavailable()
+
+  const entry = fileEntryService.findByIdTx(tx, id)
+  if (
+    !entry ||
+    entry.origin !== 'internal' ||
+    entry.cleanupPolicy !== 'delete_when_unreferenced' ||
+    entry.deletedAt !== undefined ||
+    entry.updatedAt !== upload.updatedAt ||
+    fileRefService.countPersistentRefsByEntryIdTx(tx, id) !== 0
+  )
+    uploadUnavailable()
+  try {
+    if (regularFileIdentity(upload.path) === upload.identity) return entry
+  } catch {
+    // Missing files and replaced paths are both unavailable to this submission.
+  }
+  uploadUnavailable()
+}
+
+export function consumePersonalAssistantChannelUploads(channelOwner: object, ids: readonly FileEntryId[]): void {
+  const entries = channelUploads.get(channelOwner)
   for (const id of ids) entries?.delete(id)
 }

@@ -24,6 +24,7 @@ import { withCherryMeta } from '@shared/data/types/uiParts'
 
 import type { ChannelAdapter, ChannelCommandEvent, ChannelMessageEvent, SendMessageOptions } from './ChannelAdapter'
 import { SLASH_COMMANDS } from './constants'
+import { paChannelBridge } from './PaChannelBridge'
 
 const logger = loggerService.withContext('ChannelMessageHandler')
 
@@ -373,6 +374,10 @@ export class ChannelMessageHandler {
     message: ChannelMessageEvent,
     onAdmitted?: () => void
   ): Promise<void> {
+    if (paChannelBridge.isGlobalPaChannelAgent(adapter.agentId)) {
+      await paChannelBridge.handleIncoming(adapter, message, onAdmitted)
+      return
+    }
     const { agentId } = adapter
     let streamStarted = false
 
@@ -529,6 +534,10 @@ export class ChannelMessageHandler {
     command: ChannelCommandEvent,
     onAdmitted: () => void
   ): Promise<void> {
+    if (paChannelBridge.isGlobalPaChannelAgent(adapter.agentId)) {
+      await paChannelBridge.handleCommand(adapter, command, onAdmitted)
+      return
+    }
     const { agentId } = adapter
     const replyOpts = responseOptionsFor(command)
     try {
