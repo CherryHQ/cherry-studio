@@ -522,6 +522,49 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
   })
 
+  it('keeps a sibling explicitly changed to the stored host when promoting its endpoint and moving the primary', () => {
+    // Anthropic (distinct host) is primary, so Responses resolves to the
+    // preset. Promoting Chat, moving Chat A -> B, and explicitly setting
+    // Responses to A in the same save is a change from that preset value,
+    // not a stale inherited echo — even though A equals Chat's stored row.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } }, ANTHROPIC)
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: {
+        ...runtime.endpointConfigs,
+        [CHAT]: { baseUrl: CUSTOM_B },
+        [RESPONSES]: { baseUrl: CUSTOM_A }
+      },
+      defaultChatEndpoint: CHAT
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_A } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+  })
+
+  it('keeps a sibling explicitly changed to the incoming primary host when promoting its endpoint', () => {
+    // Same promotion, but the sibling is explicitly set to the new primary
+    // host B: changed from its pre-edit preset value, so it is kept as a pin
+    // rather than dropped as a same-as-primary echo.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } }, ANTHROPIC)
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: {
+        ...runtime.endpointConfigs,
+        [CHAT]: { baseUrl: CUSTOM_B },
+        [RESPONSES]: { baseUrl: CUSTOM_B }
+      },
+      defaultChatEndpoint: CHAT
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_B } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
   it('preserves an explicit preset pin that coincidentally equals an unrelated previous primary host', () => {
     // Responses pins the vendor host while anthropic (unrelated, distinct
     // preset host) happens to sit on that same host via a multiplexed proxy.

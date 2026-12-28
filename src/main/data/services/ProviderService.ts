@@ -383,14 +383,27 @@ function projectEndpointConfigOverrides(
       if (storedSiblingBaseUrl === undefined) {
         // A PATCH without the primary (e.g. Responses-only replacement) is
         // not a Host-editor echo: never treat its sibling as stale (#27843/1).
-        if (!isCreation && incomingPrimaryBaseUrl !== undefined && override.baseUrl === incomingPrimaryBaseUrl) {
+        // Both drops below apply only to an unchanged echo of the pre-edit
+        // runtime value: a sibling changed in this PATCH (e.g. a drawer save
+        // that promotes this endpoint, moves the primary, and explicitly sets
+        // the sibling to the stored or incoming primary host) is typed input,
+        // not an echo, even when it coincides with a primary host.
+        if (
+          !isCreation &&
+          !siblingChangedInPatch &&
+          incomingPrimaryBaseUrl !== undefined &&
+          normalizePresetBaseUrlForComparison(override.baseUrl) ===
+            normalizePresetBaseUrlForComparison(incomingPrimaryBaseUrl)
+        ) {
           // Same-as-primary echo: inherited, not an explicit pin. Creation
           // entries are typed form input, never echoes, so they stay.
           delete override.baseUrl
         } else if (
+          !siblingChangedInPatch &&
           incomingPrimaryBaseUrl !== undefined &&
           storedPrimaryBaseUrl !== undefined &&
-          override.baseUrl === storedPrimaryBaseUrl
+          normalizePresetBaseUrlForComparison(override.baseUrl) ===
+            normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl)
         ) {
           // Stale inherited value from the previous primary host (main Host
           // editor spreads the runtime snapshot and overwrites only the
