@@ -133,6 +133,9 @@ export const BUILTIN_PLUGIN_TOOL_CATALOG: readonly BuiltinPluginToolEntry[] = [
   internal('files', 'save_attachment', 'builtin.files', 'file'),
   internal('files', 'move_to_trash', 'builtin.files', 'file'),
   // app
+  internal('app', 'redaction_status', 'builtin.app', 'context'),
+  internal('app', 'redaction_overview', 'builtin.app', 'context'),
+  internal('app', 'redaction_update', 'builtin.app', 'orchestration'),
   internal('app', 'navigate', 'builtin.app', 'orchestration'),
   internal('app', 'diagnose', 'builtin.app', 'orchestration'),
   internal('app', 'product_info', 'builtin.app', 'context'),

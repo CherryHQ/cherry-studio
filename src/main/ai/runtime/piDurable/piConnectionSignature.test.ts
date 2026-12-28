@@ -189,7 +189,7 @@ describe('capturePiConnectionSnapshot', () => {
     const signature = async () =>
       (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
     const before = await signature()
-    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
+    mockBuiltinPlugins(['builtin.knowledge'], { 'builtin.app': { tools: { mcp: { doctor_fix: { enabled: false } } } } })
     expect(await signature()).toBe(before)
   })
 
@@ -215,7 +215,7 @@ describe('capturePiConnectionSnapshot', () => {
     }
   })
 
-  it.each(['builtin.files', 'builtin.workspace', 'builtin.extensions'])(
+  it.each(['builtin.app', 'builtin.files', 'builtin.workspace', 'builtin.extensions'])(
     'rebuilds cached servers when %s changes without a skill list change',
     async (id) => {
       const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
