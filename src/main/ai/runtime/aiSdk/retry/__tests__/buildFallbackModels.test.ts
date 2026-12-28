@@ -684,5 +684,36 @@ describe('buildFallbackModels', () => {
       retryPolicy: policy(['google::gemini-2.5-flash'])
     })
     expect(await resolveGeminiForHeic()).not.toBeNull()
+
+    getByProviderId.mockReturnValue(makeProvider({ id: 'dashscope' }))
+    getByKey.mockReturnValue(
+      makeModel({ id: 'dashscope::qwen3-vl-plus', providerId: 'dashscope', capabilities: [VISION] })
+    )
+    buildAgentParams.mockResolvedValueOnce({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      sdkConfig: { providerId: 'dashscope', providerSettings: {}, modelId: 'qwen3-vl-plus' },
+      plugins: [],
+      options: {},
+      nativeFileSupport: {
+        image: true,
+        imageMimeTypes: DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
+        pdf: false,
+        audio: false,
+        video: false
+      }
+    })
+    const [resolveDashScopeForHeic] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini-2.5-pro',
+      requiredNativeFileSupport: {
+        image: true,
+        imageMimeTypes: new Set(['image/heic']),
+        pdf: false,
+        audio: false,
+        video: false
+      },
+      retryPolicy: policy(['dashscope::qwen3-vl-plus'])
+    })
+    expect(await resolveDashScopeForHeic()).not.toBeNull()
   })
 })

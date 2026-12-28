@@ -44,7 +44,9 @@ import { isGatewayRoutableModel } from '@shared/utils/model'
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
 import { composeHooks } from '../runtime/aiSdk/params/composeHooks'
+import type * as BuildFallbackModelsModule from '../runtime/aiSdk/retry/buildFallbackModels'
 import { canRepairAutoToolChoice } from '../runtime/aiSdk/retry/chatAutoToolChoiceRetry'
+import type * as CreateRetryableWrapModule from '../runtime/aiSdk/retry/createRetryableWrap'
 import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
 import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
@@ -6232,5 +6234,175 @@ describe('promptProgressSink gating in streamSdkText', () => {
     expect(retainedProviderCache).toHaveLength(1)
     expect(agentWeak.deref()).toBeUndefined()
     expect(payloadWeak.deref()).toBeUndefined()
+  })
+
+  it('retries Gemini primary onto Claude fallback when managed AVIF was converted to PNG during AiService.streamText', async () => {
+    const actualBuildFallbackModels = (
+      await vi.importActual<typeof BuildFallbackModelsModule>('../runtime/aiSdk/retry/buildFallbackModels')
+    ).buildFallbackModels
+    const actualCreateRetryableWrap = (
+      await vi.importActual<typeof CreateRetryableWrapModule>('../runtime/aiSdk/retry/createRetryableWrap')
+    ).createRetryableWrap
+    const { GEMINI_NATIVE_IMAGE_MIME_TYPES } = await import('../runtime/aiSdk')
+
+    const avifBytes = await sharp({
+      create: { width: 32, height: 32, channels: 4, background: { r: 20, g: 110, b: 220, alpha: 1 } }
+    })
+      .avif()
+      .toBuffer()
+
+    const googleProvider = makeProvider({ id: 'google' })
+    const geminiPrimary = makeModel({
+      id: 'google::gemini-2.5-pro',
+      providerId: 'google',
+      apiModelId: 'gemini-2.5-pro',
+      name: 'gemini-2.5-pro',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+    })
+    const anthropicProvider = makeProvider({
+      id: 'anthropic',
+      presetProviderId: 'anthropic',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com/v1', adapterFamily: 'anthropic' }
+      }
+    })
+    const claudeFallback = makeModel({
+      id: 'anthropic::claude-sonnet-4-5',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-5',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+
+    const messages: NonNullable<AiStreamRequest['messages']> = [
+      {
+        id: 'u-avif-stream',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            filename: 'photo.avif',
+            mediaType: 'image/avif',
+            url: `cherry-file://avif-stream-entry`,
+            providerMetadata: { cherry: { fileEntryId: 'avif-stream-entry' } }
+          }
+        ]
+      }
+    ]
+
+    mockApplicationGet.mockImplementation((name: keyof typeof defaultServiceInstances) =>
+      name === 'FileManager'
+        ? {
+            read: async () => ({ content: avifBytes.toString('base64'), mime: 'image/avif' }),
+            getById: async () => ({ ext: 'avif' })
+          }
+        : defaultServiceInstances[name]
+    )
+    mockProviderGetByProviderId.mockImplementation((id: string) =>
+      id === 'anthropic' ? anthropicProvider : googleProvider
+    )
+    mockModelGetByKey.mockImplementation((_pid: string, mid: string) =>
+      mid === 'claude-sonnet-4-5' ? claudeFallback : geminiPrimary
+    )
+    mockReadRetryPolicy.mockReturnValue({
+      enabled: true,
+      maxAttempts: 1,
+      backoffEnabled: false,
+      fallbackModelIds: ['anthropic::claude-sonnet-4-5']
+    })
+
+    const capturedClaudeBodies: Record<string, unknown>[] = []
+    const primaryGeminiModel = createGoogleGenerativeAI({
+      apiKey: 'test-key',
+      fetch: async () => {
+        throw new APICallError({
+          message: 'transient upstream 503',
+          url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent',
+          requestBodyValues: {},
+          statusCode: 503,
+          isRetryable: true
+        })
+      }
+    }).languageModel('gemini-2.5-pro')
+
+    mockBuildFallbackModels.mockImplementationOnce((opts) =>
+      actualBuildFallbackModels(opts as Parameters<typeof actualBuildFallbackModels>[0])
+    )
+    mockCreateRetryableWrap.mockImplementationOnce((opts) => actualCreateRetryableWrap(opts))
+    mockCreateAgent.mockImplementationOnce(({ wrapModel, agentSettings }) => ({
+      stream: (streamOptions: Parameters<typeof streamText>[0]) =>
+        streamText({
+          ...agentSettings,
+          ...streamOptions,
+          model: wrapModel ? wrapModel(primaryGeminiModel) : primaryGeminiModel,
+          maxRetries: 0
+        })
+    }))
+
+    const { customFetch } = await import('../utils/customFetch')
+    vi.mocked(customFetch).mockImplementationOnce(async (_url, init) => {
+      capturedClaudeBodies.push(JSON.parse(init?.body as string))
+      const sse = [
+        'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\n',
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fallback Claude ok"}}\n\n',
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":3}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+      ].join('')
+      return new Response(sse, { headers: { 'content-type': 'text/event-stream' } })
+    })
+
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'google', providerSettings: {}, modelId: 'gemini-2.5-pro' },
+      endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      provider: googleProvider,
+      model: geminiPrimary,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: {
+        image: true,
+        imageMimeTypes: GEMINI_NATIVE_IMAGE_MIME_TYPES,
+        pdf: true,
+        audio: true,
+        video: true
+      },
+      fileAttachments: routing.collectFileAttachments(messages)
+    })
+
+    try {
+      const source = await service.streamText({
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        trigger: 'submit-message',
+        messageId: 'avif-retry-msg',
+        messages,
+        requestOptions: { signal: new AbortController().signal }
+      })
+      expect(source.kind).toBe('chunks')
+      if (source.kind !== 'chunks') return
+
+      const deltas: string[] = []
+      const reader = source.stream.getReader()
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        if (value.type === 'text-delta') deltas.push(value.delta)
+      }
+
+      expect(deltas.join('')).toBe('Fallback Claude ok')
+      expect(capturedClaudeBodies).toHaveLength(1)
+      expect((capturedClaudeBodies[0].messages as Array<{ content: unknown[] }>)[0].content).toContainEqual(
+        expect.objectContaining({
+          type: 'image',
+          source: expect.objectContaining({ type: 'base64', media_type: 'image/png' })
+        })
+      )
+    } finally {
+      vi.mocked(customFetch).mockReset()
+    }
   })
 })

@@ -40,7 +40,9 @@ export const GEMINI_NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
 
 export const DASHSCOPE_NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
   ...STANDARD_NATIVE_IMAGE_MIME_TYPES,
-  'image/bmp'
+  'image/bmp',
+  'image/heic',
+  'image/heif'
 ])
 
 export interface NativeFileSupport {

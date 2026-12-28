@@ -407,4 +407,201 @@ describe('managed image provider-boundary compatibility', () => {
       ]
     })
   })
+
+  it('delivers unmanaged gateway HEIC unchanged to DashScope Qwen-VL', async () => {
+    const provider = makeProvider({ id: 'dashscope' })
+    const model = makeModel({
+      id: 'dashscope::qwen3-vl-plus',
+      providerId: 'dashscope',
+      apiModelId: 'qwen3-vl-plus',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    })
+    const nativeSupport = resolveNativeFileSupport(provider, model, {
+      aiSdkProviderId: 'dashscope',
+      runtimeProviderId: 'dashscope',
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+
+    const prepared = await prepareChatMessages(
+      [
+        {
+          id: 'u-gateway-heic',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              filename: 'gateway.heic',
+              mediaType: 'image/heic',
+              url: `data:image/heic;base64,${heicBytes.toString('base64')}`
+            }
+          ]
+        }
+      ] as Parameters<typeof prepareChatMessages>[0],
+      { attachments: [], nativeSupport, isToolCapable: false }
+    )
+    const promptMessages = await toModelMessages(prepared)
+
+    let capturedBody: Record<string, unknown> | undefined
+    const dashscopeSdk = createDashScopeProvider({
+      baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      apiKey: 'test-key',
+      fetch: async (_url, init) => {
+        capturedBody = JSON.parse(init?.body as string)
+        return new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+      }
+    })
+    const { stream } = await dashscopeSdk.languageModel('qwen3-vl-plus').doStream({
+      prompt: toLanguageModelPrompt(promptMessages)
+    })
+    await stream.cancel()
+
+    expect(capturedBody).toBeDefined()
+    const sentContent = (capturedBody!.messages as Array<{ content: unknown[] }>)[0].content
+    expect(sentContent).toContainEqual({
+      type: 'image_url',
+      image_url: { url: `data:image/heic;base64,${heicBytes.toString('base64')}` }
+    })
+  })
+
+  it('allows DashScope Qwen-VL fallback when Gemini primary preserves HEIC across retry', async () => {
+    const googleProvider = makeProvider({ id: 'google' })
+    const geminiPrimary = makeModel({
+      id: 'google::gemini-2.5-pro',
+      providerId: 'google',
+      apiModelId: 'gemini-2.5-pro',
+      name: 'gemini-2.5-pro',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    })
+    const dashscopeProvider = makeProvider({ id: 'dashscope' })
+    const qwenFallback = makeModel({
+      id: 'dashscope::qwen3-vl-plus',
+      providerId: 'dashscope',
+      apiModelId: 'qwen3-vl-plus',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    })
+    const anthropicProvider = makeProvider({ id: 'anthropic' })
+    const claudeFallback = makeModel({
+      id: 'anthropic::claude-sonnet-4-5',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-5',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    })
+
+    const primarySupport = resolveNativeFileSupport(googleProvider, geminiPrimary, {
+      aiSdkProviderId: 'google',
+      runtimeProviderId: 'google',
+      endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    })
+    const prepared = await prepareChatMessages(
+      [
+        {
+          id: 'u-heic-retry',
+          role: 'user',
+          parts: [managedPart('heic-entry', 'photo.heic', 'image/heic')]
+        }
+      ] as Parameters<typeof prepareChatMessages>[0],
+      {
+        attachments: [{ fileEntryId: 'heic-entry', handle: 'photo.heic', displayName: 'photo.heic' }],
+        nativeSupport: primarySupport,
+        isToolCapable: false
+      }
+    )
+    const compacted = await compactOutboundMedia(prepared, { bodyLimit: 25 * 1024 * 1024 })
+    const requiredSupport = resolveRequiredNativeFileSupport(compacted.messages, primarySupport)
+
+    const anthropicCalls: unknown[] = []
+    const dashscopeBodies: Record<string, unknown>[] = []
+    const primaryModel = createGoogleGenerativeAI({
+      apiKey: 'test-key',
+      fetch: async () => {
+        throw new APICallError({
+          message: 'transient upstream 503',
+          url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent',
+          requestBodyValues: {},
+          statusCode: 503,
+          isRetryable: true
+        })
+      }
+    }).languageModel('gemini-2.5-pro')
+    const claudeModel = createAnthropic({
+      apiKey: 'test-key',
+      fetch: async (_url, init) => {
+        anthropicCalls.push(JSON.parse(init?.body as string))
+        return new Response('{}', { status: 400 })
+      }
+    }).messages('claude-sonnet-4-5')
+    const dashscopeModel = createDashScopeProvider({
+      baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      apiKey: 'test-key',
+      fetch: async (_url, init) => {
+        dashscopeBodies.push(JSON.parse(init?.body as string))
+        return new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+      }
+    }).languageModel('qwen3-vl-plus')
+
+    getByProviderId.mockImplementation((id: string) => (id === 'anthropic' ? anthropicProvider : dashscopeProvider))
+    getByKey.mockImplementation((_pid: string, mid: string) =>
+      mid === 'claude-sonnet-4-5' ? claudeFallback : qwenFallback
+    )
+    buildAgentParamsMock.mockImplementation(async ({ provider: p, model: m }) => {
+      const routing =
+        p.id === 'anthropic'
+          ? {
+              aiSdkProviderId: 'anthropic' as const,
+              runtimeProviderId: 'anthropic' as const,
+              endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+            }
+          : {
+              aiSdkProviderId: 'dashscope' as const,
+              runtimeProviderId: 'dashscope' as const,
+              endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+            }
+      return {
+        endpointType: routing.endpointType,
+        sdkConfig: {
+          providerId: routing.aiSdkProviderId,
+          providerOptionsKey: routing.aiSdkProviderId,
+          providerSettings: { modelFactory: () => (p.id === 'anthropic' ? claudeModel : dashscopeModel) },
+          modelId: m.apiModelId
+        },
+        plugins: [],
+        options: {},
+        nativeFileSupport: resolveNativeFileSupport(p, m, routing)
+      }
+    })
+
+    const retryPolicy = {
+      enabled: true,
+      maxAttempts: 1,
+      backoffEnabled: false,
+      fallbackModelIds: ['anthropic::claude-sonnet-4-5', 'dashscope::qwen3-vl-plus'] as const
+    }
+    const fallbacks = buildFallbackModels({
+      request: { messages: compacted.messages } as never,
+      assistant: undefined,
+      signal: undefined,
+      primaryUniqueModelId: 'google::gemini-2.5-pro',
+      primaryHasTools: false,
+      requiredNativeFileSupport: requiredSupport,
+      extraFeatures: [],
+      retryPolicy: { ...retryPolicy, fallbackModelIds: [...retryPolicy.fallbackModelIds] },
+      createUsagePlugin: () => ({ name: 'usage' })
+    })
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [],
+      retryPolicy: { ...retryPolicy, fallbackModelIds: [...retryPolicy.fallbackModelIds] },
+      fallbacks
+    })
+    const { stream } = await wrap!(primaryModel).doStream({
+      prompt: toLanguageModelPrompt(await toModelMessages(compacted.messages))
+    })
+    await stream.cancel()
+
+    expect(anthropicCalls).toHaveLength(0)
+    expect(dashscopeBodies).toHaveLength(1)
+    expect((dashscopeBodies[0].messages as Array<{ content: unknown[] }>)[0].content).toContainEqual({
+      type: 'image_url',
+      image_url: { url: `data:image/heic;base64,${heicBytes.toString('base64')}` }
+    })
+  })
 })
