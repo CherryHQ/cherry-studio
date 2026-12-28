@@ -30,7 +30,7 @@ export class ImageDecodeBudgetError extends ImageDecodeError {
   }
 }
 /** Longest edge for model-bound images. Every vision provider downscales below this on its own
- *  (Anthropic 1568, DeepSeek ~1300-equivalent), but an 8192+ edge is a hard provider reject.
+ *  (Anthropic 1568, DeepSeek ~1300-equivalent), but providers can reject oversized images.
  *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
 const MODEL_IMAGE_MAX_EDGE = 2000
 

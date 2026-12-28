@@ -3,21 +3,15 @@
   "name": "cherry.github",
   "version": "1.0.0",
   "displayName": "GitHub",
+  "description": "Manage commits, branches, pull requests, CI checks, and review threads via local GitHub CLI (gh).",
   "extensions": {
     "com.cherryai.studio": {
-      "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json",
-      "engines": { "sdk": "^1.0.0", "cherry": ">=2.3.0 <3" },
+      "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json",
+      "engines": { "sdk": "^1.0.0", "cherry": ">=2.2.12 <3" },
       "native": {
-        "server": "./com.cherryai.studio/server/index.mjs",
-        "ui": "./com.cherryai.studio/ui/index.mjs"
+        "server": "./com.cherryai.studio/server/index.mjs"
       },
-      "hostAccess": [
-        "agent.context.provide",
-        "agent.conversation.embed",
-        "agent.sessions.create",
-        "agent.turns.submit",
-        "workspace.register"
-      ]
+      "hostAccess": ["agent.context.provide"]
     }
   }
 }

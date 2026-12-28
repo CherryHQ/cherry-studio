@@ -32,9 +32,9 @@ const logger = loggerService.withContext('ai:fileProcessor')
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
 const MAX_IMAGE_VALIDATIONS = 512
-const MAX_ATTACHMENT_IMAGE_EDGE = 8192
-/** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
-const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
+const MAX_ATTACHMENT_IMAGE_EDGE = 8000
+/** Unchanged or rejected images by data URL digest. Replacement bytes use the bounded payload cache. */
+const imageValidations = new Map<string, boolean>()
 const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
 const MAX_COMPRESSED_IMAGE_EDGE = 2000
 const MAX_LONG_SCREENSHOT_EDGE = 4096
@@ -244,20 +244,26 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   if (known !== undefined) {
     imageValidations.delete(key)
     imageValidations.set(key, known)
-    return (
-      known &&
-      (known.url
-        ? { ...normalized, url: known.url, ...(known.mediaType ? { mediaType: known.mediaType } : {}) }
-        : normalized)
-    )
+    return known ? normalized : null
+  }
+  const replacementKey = `validation:${key}`
+  const replacement = compressedImages.get(replacementKey)
+  if (replacement) {
+    return {
+      ...normalized,
+      mediaType: replacement.mediaType,
+      url: `data:${replacement.mediaType};base64,${replacement.base64}`
+    }
   }
   const validated = await validateImage(normalized)
-  // Keep the validation cache lightweight even for large resized history images.
-  if (validated && validated !== normalized && validated.url.length > 65536) return validated
-  imageValidations.set(
-    key,
-    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
-  )
+  if (validated && validated !== normalized) {
+    compressedImages.setCompressed(replacementKey, {
+      mediaType: validated.mediaType,
+      base64: validated.url.slice(validated.url.indexOf(',') + 1)
+    })
+    return validated
+  }
+  imageValidations.set(key, validated !== null)
   if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
   return validated
 }
@@ -413,18 +419,18 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       // Metadata alone accepts truncated pixel data. Decode before passing through.
       await image.stats()
     }
-    let requiresResize = false
+    // Probe one frame first. Asking sharp to stack all frames here can exceed its
+    // pixel limit before we know that returning the original would be unsafe.
+    const metadata = await sharp(bytes, decodeOptions).metadata()
+    let width = metadata.width
+    let height = metadata.pageHeight ?? metadata.height
+    if (!width || !height) throw new Error('Image dimensions are unavailable')
+    const requiresResize = Math.max(width, height) > MAX_ATTACHMENT_IMAGE_EDGE
+    if (requiresResize && width * height * (metadata.pages ?? 1) > MAX_ATTACHMENT_IMAGE_PIXELS) {
+      throw new Error('Resizing the animation exceeds the pixel budget')
+    }
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
-      const metadata = await sharp(bytes, {
-        ...decodeOptions,
-        animated
-      }).metadata()
-      let width = metadata.width
-      let height = metadata.pageHeight ?? metadata.height
-      if (!width || !height) throw new Error('Image dimensions are unavailable')
-      // Keep geometry intact for routes that do not request compression.
-      requiresResize = Math.max(width, height) > MAX_ATTACHMENT_IMAGE_EDGE
       const clamped = requiresResize ? await clampImageForModel(bytes) : null
       if (clamped) {
         bytes = Buffer.from(clamped)

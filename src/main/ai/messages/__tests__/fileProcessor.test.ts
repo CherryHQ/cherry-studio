@@ -218,10 +218,17 @@ describe('attachment image padding', () => {
   it.each([
     [1000, 15],
     [15, 1000],
+    [8000, 16],
     [15, 15]
   ])('retains compliant %i×%i encoded bytes', async (width, height) => {
     const part = partFor(await input(width, height))
     expect(await materializeNativeFilePart(part)).toEqual(part)
+  })
+
+  it('resizes a PNG just over the 8000 pixel limit', async () => {
+    const result = await materializeNativeFilePart(partFor(await input(8001, 80)))
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ width: 2000, height: 20 })
   })
 
   it('downscales an oversized image before applying the minimum-edge padding', async () => {
@@ -302,6 +309,49 @@ describe('attachment image padding', () => {
       expect(await materializeNativeFilePart(part)).toEqual(part)
     } finally {
       extend.mockRestore()
+    }
+  })
+
+  it('resizes an oversized GIF without losing frames, timing or loop count', async () => {
+    const width = 9000
+    const pageHeight = 90
+    const frame = (value: number) => Buffer.alloc(width * pageHeight * 3, value)
+    const bytes = await sharp(Buffer.concat([frame(40), frame(200)]), {
+      raw: { width, height: pageHeight * 2, channels: 3, pageHeight }
+    })
+      .gif({ delay: [100, 200], loop: 3 })
+      .toBuffer()
+    const part = filePart({ url: `data:image/gif;base64,${bytes.toString('base64')}`, mediaType: 'image/gif' })
+    const result = await materializeNativeFilePart(part)
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    const decoded = sharp(output, { animated: true })
+    expect(await decoded.metadata()).toMatchObject({
+      width: 2000,
+      pageHeight: 20,
+      pages: 2,
+      delay: [100, 200],
+      loop: 3
+    })
+    const pixels = await decoded.removeAlpha().raw().toBuffer()
+    expect(pixels[2000 * 10 * 3]).toBe(40)
+    expect(pixels[2000 * 30 * 3]).toBe(200)
+  })
+
+  it('rejects an oversized animation above the aggregate decode budget', async () => {
+    const gif = await sharp(await input(19, 19))
+      .gif()
+      .toBuffer()
+    const part = filePart({ url: `data:image/gif;base64,${gif.toString('base64')}`, mediaType: 'image/gif' })
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockResolvedValueOnce({
+      format: 'gif',
+      width: 9000,
+      height: 500,
+      pages: 25
+    })
+    try {
+      expect(await materializeNativeFilePart(part)).toBeNull()
+    } finally {
+      metadata.mockRestore()
     }
   })
 
@@ -415,6 +465,22 @@ describe('attachment image padding', () => {
 })
 
 describe('materializeNativeFilePart — repeated history images', () => {
+  it('reuses large re-encoded MPF JPEGs on subsequent turns', async () => {
+    const pixels = Buffer.alloc(512 * 512 * 3)
+    for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 31 + (i >> 4)) & 255
+    const jpeg = await sharp(pixels, { raw: { width: 512, height: 512, channels: 3 } })
+      .jpeg()
+      .toBuffer()
+    const mpf = Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe2, 0, 6, 77, 80, 70, 0]), jpeg.subarray(2)])
+    const part = filePart({ url: `data:image/jpeg;base64,${mpf.toString('base64')}`, mediaType: 'image/jpeg' })
+    const first = await materializeNativeFilePart(part)
+    expect(first?.url).not.toBe(part.url)
+    expect(first?.url.length).toBeGreaterThan(64 * 1024)
+    const decodes = sharpCalls.count
+    expect(await materializeNativeFilePart({ ...part })).toEqual(first)
+    expect(sharpCalls.count).toBe(decodes)
+  })
+
   it('decodes each image once and repeats the same valid, padded and rejected decisions', async () => {
     const image = (edge: number) =>
       sharp({ create: { width: edge, height: edge, channels: 3, background: '#808080' } })

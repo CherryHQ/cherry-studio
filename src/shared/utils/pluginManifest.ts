@@ -48,11 +48,11 @@ const common = {
 }
 const menu = z.strictObject({ ...common, command: id, args: z.json().optional() })
 const submenu = z.strictObject({ ...common, submenu: id, collapseSingle: z.boolean().optional() })
-const resources = z.record(
+export const pluginResources = z.record(
   z.string().regex(/^[a-zA-Z]{2,3}(?:[-_][a-zA-Z]{2,4})?$/),
   z.record(z.string().min(1).max(256), z.string().max(8192))
 )
-const settings = z.strictObject({
+export const pluginSettings = z.strictObject({
   titleKey: label,
   schema: z
     .array(
@@ -72,8 +72,8 @@ export function createPluginManifestSchema(pluginIdPattern: RegExp) {
     engines: z.strictObject({ cherry: z.int().min(1).max(pluginApiVersion) })
   }
   const data = {
-    i18n: resources.optional(),
-    settings: settings.optional(),
+    i18n: pluginResources.optional(),
+    settings: pluginSettings.optional(),
     themes: z
       .array(z.strictObject({ id, label, colors: z.record(id, z.string().regex(/^#[a-fA-F0-9]{6,8}$/)) }))
       .max(8)

@@ -12,7 +12,7 @@ This proposal applies the [module boundaries](../../implemented/architecture/202
 
 ## Decision
 
-The [official plugin proposal](../../implemented/architecture/2026-12-18-official-plugin-platform.md) extends these ownership rules to separately verified native packages and hosted MCP endpoints. The static import restriction still applies to ordinary packages.
+The [official plugin proposal](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) extends these ownership rules to separately verified native packages and hosted MCP endpoints. The static import restriction still applies to ordinary packages.
 
 ### Ownership — Who writes each fact, and who can only observe it?
 
@@ -49,7 +49,7 @@ Renderer calls
 
 Keep the existing [manager dependencies](../../../../src/main/features/plugins/PluginManagerService.ts). The manager stops accepting changes before dependencies shut down. The manager reserves built-in IDs from the bootstrap list even before registration. It reads Preference to decide which modules to activate at startup and after clearing data. It combines that choice with the runtime snapshot from `getRuntime`. Activation failure changes runtime status while preserving user intent. Initial catalog publication follows reconciliation. The registry never calls back into the manager for installation policy. Consumers that need ready providers must wait for reconciliation or subscribe to activation and retry pending cleanup.
 
-The SDK exports types, authoring helpers and local disposal primitives. The host supplies IPC, persistence, authorization and scheduling. Concrete VCS modules enter only through the [server](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts) bootstrap files. A second provider uses the same token without a host branch.
+The SDK exports types, authoring helpers and local disposal primitives. The host supplies IPC, persistence, authorization and scheduling. The [server](../../../../plugins/vcs/src/server/surfaces.ts) declares version control slots. The [host controls](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) bind to the publisher. Other providers can use the same contract.
 
 #### Interface evidence and proposed responsibilities
 
@@ -61,7 +61,7 @@ The SDK exports types, authoring helpers and local disposal primitives. The host
 | Manifest and SDK | The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) excludes external executable manifests in `readUiManifest`. The [IPC route](../../../../src/shared/ipc/schemas/plugin.ts) declares output as `z.unknown()`. The [window host](../../../../src/renderer/services/plugins/uiPluginRegistry.ts) parses it again with the [manifest parser](../../../../src/renderer/services/plugins/pluginManifest.ts). | Keep checks at both file and IPC boundaries. Public locations and execution profiles must match host permissions. Test trusted fixtures separately from external packages (I7). |
 | Window contributions | The [UI registry](../../../../src/renderer/services/plugins/uiPluginRegistry.ts) owns each plugin activation. [One projection](../../../../src/renderer/services/plugins/uiContributions.ts) derives slots, panels, themes, settings, translations and the [command index](../../../../src/renderer/services/command/contributions.ts) from those records. | Only the window host may replace published contributions. Menus and shortcuts read the same index version without retaining component references. If the final entry fails, inspect every notification as well as the final state (I3). |
 
-**Tracing a command.** Start with the `resource.context` case in the [manifest tests](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts) for inputs the host accepts. Then read the lazy activation and unload case in the same file. The former checks menu resolution. The latter checks that commands and shortcuts share activation. Neither establishes executable support for installed packages. See the [VCS server](../../../../plugins/vcs/src/server/index.ts) and [VCS UI](../../../../plugins/vcs/src/ui/index.ts) for a working built-in plugin spanning both processes.
+**Tracing a command.** Start with the `resource.context` case in the [manifest tests](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts) for inputs the host accepts. Then read the lazy activation and unload case in the same file. The former checks menu resolution. The latter checks that commands and shortcuts share activation. Neither establishes executable support for installed packages. See the [VCS server](../../../../plugins/vcs/src/server/index.ts) and [host controls](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) for a package using host controls across both processes.
 
 ### Invariants — What survives a change of state or owner?
 
@@ -115,11 +115,11 @@ This change adds no new authoritative store or global service. The manager assig
 
 ### Evolution — What changes for the next two plugins?
 
-Use the existing [VCS server](../../../../plugins/vcs/src/server/index.ts) and [UI](../../../../plugins/vcs/src/ui/index.ts) as the first implementation. The next two examples are design tests, not shipped plugins.
+Use the existing [VCS server](../../../../plugins/vcs/src/server/index.ts) and [host controls](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) as the first implementation. The next two examples are design tests, not shipped plugins.
 
 | Addition | Plugin author changes | Host changes allowed | Failure of the design |
 | --- | --- | --- | --- |
-| Second plugin, a built-in workspace provider | Implement [the provisioner contract](../../../../packages/plugin-sdk/src/server/agent/index.ts) with a distinct provider ID and rollback. Supply options through the existing slot if needed. | Wire the dependency and add the module to [server bootstrap](../../../../src/main/services/plugins/registerBuiltinPlugins.ts). Add [UI bootstrap](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts) only for UI code. | A provider-specific branch in Fork, a new Registry map, or a new transaction hook. |
+| Second plugin, a workspace provider | Implement [the provisioner contract](../../../../packages/plugin-sdk/src/server/agent/index.ts) with a distinct provider ID and rollback. Supply options through the existing slot if needed. | Publish metadata for existing controls through a [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts). | A provider-specific branch in Fork, a new Registry map, or a new transaction hook. |
 | Third plugin, an installed declarative panel | Supply a package manifest with an existing panel location, localized strings and a declarative view. | No production host changes. Install through the existing package flow. | A bootstrap import, an executable loader, a dedicated IPC route or per-plugin cleanup code. |
 
 A genuinely new capability such as a new privileged action requires a domain owner, an input contract, an authorization rule and a negative test before exposure. Adding another implementation of an existing capability changes none of those contracts.

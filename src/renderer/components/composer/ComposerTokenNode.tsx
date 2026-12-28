@@ -324,7 +324,7 @@ function ComposerTokenNodeView(props: NodeViewProps & { renderToken?: ComposerTo
     ) : token.kind === 'reply' ? (
       <Popover open={isReplyEditing} onOpenChange={setReplyEditing}>
         <PopoverAnchor asChild>
-          <span className="inline-flex max-w-full align-baseline">
+          <span className="inline align-baseline">
             <ComposerToken
               token={token as ActiveComposerInputToken}
               selected={props.selected}

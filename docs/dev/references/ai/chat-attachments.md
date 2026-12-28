@@ -44,7 +44,7 @@ Decided per file part in `prepareChatMessages`
 | office (`docx/xlsx/pptx/odf`) | — | extracted text, inline (capped) |
 | text / code | — | decoded text, inline (capped) |
 | no extension, or an unrecognized extension | — | decoded text when the bytes are text; otherwise unsupported note |
-| audio | model and resolved endpoint are audio-capable | native audio part (inline) |
+| audio | model and resolved endpoint support the format | native audio part (inline) |
 | audio | otherwise | short note ("can't process audio") |
 | video | model and resolved endpoint are video-capable | native video part (inline) |
 | video | otherwise | short note ("can't process video") |
@@ -53,7 +53,11 @@ Decided per file part in `prepareChatMessages`
 - **Native** → the file part is left in place and materialized as a `data:` URL
   by `materializeNativeFilePart` (`src/main/ai/messages/fileProcessor.ts`), which
   also normalizes the `mediaType` to the on-disk MIME. The provider gets the real
-  file as a user-message part. For GPT-6.3 Astra on the OpenAI Responses adapter,
+  file as a user-message part. Routes using the OpenAI SDK's Chat Completions
+  converter accept MP3 and WAV. Chat excludes other audio formats from new
+  attachments and replaces them with an omission note when replaying history.
+  Retry skips a Chat Completions fallback if it cannot send the primary model's audio.
+  For GPT-6.3 Astra on the OpenAI Responses adapter,
   audio is sent as native audio. Video is uploaded to the configured provider's
   Files API and sent as a server video reference with the native `video_read` tool.
   Uploads reuse the request credentials and transport, are deduplicated within
@@ -76,7 +80,7 @@ Decided per file part in `prepareChatMessages`
   AiHubMix Astra Responses accepts native audio with the same format and size
   checks; video remains gated because its Files API cannot host these uploads.
   The main process resizes local PNG, JPEG, WebP and GIF attachments with an edge
-  over 8192 px to fit within 2000 px, preserving format, animation and frame timing.
+  over 8000 px to fit within 2000 px, preserving format, animation and frame timing.
   It then pads edges shorter than 15 px with opaque white. Stored FileEntry and
   persisted message part bytes remain unchanged. Compliant images, remote URLs
   and formats outside the strict decoder, including AVIF/HEIC, pass through unchanged.
@@ -84,8 +88,10 @@ Decided per file part in `prepareChatMessages`
   Padding alone can fall back to the original image. APNG transforms reject invalid
   frame records, more than 4096 frames, or more than 64 million combined input and
   output pixels across all frames. These failures also produce a per-file note.
-  A 512-entry LRU caches validation decisions by SHA-256 digest of the data URL,
-  except when replacement URLs exceed 64 KiB. Padding prevents providers such as
+  Oversized GIF and WebP images that exceed 100 million pixels across all frames
+  also produce a per-file note. A 512-entry LRU caches unchanged and rejected
+  images by SHA-256 digest of the data URL. Replacement images share the 32 MiB
+  compression cache, with a 4 MiB limit per encoded payload. Padding prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum. For CherryIN requests, the serving model's
   `cherryin-image-compression` request middleware

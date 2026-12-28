@@ -64,6 +64,8 @@
   "agent.session.attachment.audio_unsupported": "Bu aracı ses girişini desteklemiyor. Ses dosyasını kaldırın veya başka bir aracı seçin.",
   "agent.session.attachment.image_unsupported": "Bu ajan görüntü girişini desteklemiyor. Görüntüyü kaldırın veya başka bir ajan seçin.",
   "agent.session.attachment.unavailable": "Ek okunamıyor: {{name}}. Lütfen dosyayı yeniden ekleyin.",
+  "agent.session.claude.refusal_generic": "Model, güvenlik politikası nedeniyle bu isteği reddetti. İsteminizi değiştirin, başka bir modele geçin veya devam etmek için yeni bir oturum başlatın.",
+  "agent.session.claude.refusal_with_target": "{{target}}, güvenlik politikası nedeniyle bu isteği reddetti. İsteminizi değiştirin, başka bir modele geçin veya devam etmek için yeni bir oturum başlatın.",
   "agent.session.claude.runtime_unavailable": "Claude Agent henüz hazır değil. İndirmenin bitmesini bekleyin veya tekrar deneyin.",
   "agent.session.fork.execution_not_inherited": "Yürütme durumu bu oturum dalına aktarılmadı.",
   "agent.session.new": "Yeni görev",
