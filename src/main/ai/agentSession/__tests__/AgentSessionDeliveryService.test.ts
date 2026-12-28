@@ -239,6 +239,7 @@ vi.mock('@application', () => ({
           listActiveWork: () => [],
           drainInFlight: async () => ({ stragglerIds: [] })
         }
+      if (name === 'LocalAgentWebUiService') return { stopForAgent: async () => {} }
       throw new Error(`Unexpected application.get(${name})`)
     }
   }
