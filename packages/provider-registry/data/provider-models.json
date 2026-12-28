@@ -9532,6 +9532,62 @@
       "providerId": "claude-code"
     },
     {
+      "apiModelId": "clod/deepseek-v4p1-flash",
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "providerId": "clod"
+    },
+    {
+      "apiModelId": "clod/gemma-4-31b-it",
+      "limits": {
+        "contextWindow": 256000
+      },
+      "modelId": "gemma-4-31b-it",
+      "providerId": "clod"
+    },
+    {
+      "apiModelId": "clod/glm-5p2",
+      "limits": {
+        "contextWindow": 1048575
+      },
+      "modelId": "glm-5-2",
+      "providerId": "clod"
+    },
+    {
+      "apiModelId": "clod/glm-5p3",
+      "limits": {
+        "contextWindow": 1048575
+      },
+      "modelId": "glm-5-3",
+      "providerId": "clod"
+    },
+    {
+      "apiModelId": "clod/glm-5-4-261123",
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "glm-5-4",
+      "providerId": "clod"
+    },
+    {
+      "apiModelId": "clod/nemotron-3p5-super-vl",
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "nemotron-3-5-super-vl",
+      "providerId": "clod"
+    },
+    {
+      "apiModelId": "clod/qwen3-embedding-8b",
+      "limits": {
+        "contextWindow": 32000
+      },
+      "modelId": "qwen3-embedding-8b",
+      "providerId": "clod"
+    },
+    {
       "apiModelId": "claude-fable-5",
       "modelId": "claude-fable-5",
       "pricing": {
@@ -62297,5 +62353,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "65a5ab53bb17b37d"
 }

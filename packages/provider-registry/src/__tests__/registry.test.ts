@@ -47,6 +47,26 @@ describe('portable registry', () => {
     })
   })
 
+  it('caps CLōD deployments at the context windows CLōD publishes', () => {
+    const registry = createRegistry(bundledCatalog)
+    const deployedContextWindow = (apiModelId: string) => {
+      const override = registry.findOverride('clod', apiModelId)
+      const preset = registry.findModel(override?.modelId ?? apiModelId)
+      return override?.limits?.contextWindow ?? preset?.contextWindow
+    }
+
+    // context_length from GET https://api.clod.io/v1/models
+    expect(deployedContextWindow('clod/nemotron-3p5-super-vl')).toBe(262144)
+    expect(deployedContextWindow('clod/deepseek-v4p1-flash')).toBe(1000000)
+    expect(deployedContextWindow('clod/gemma-4-31b-it')).toBe(256000)
+    expect(deployedContextWindow('clod/glm-5p2')).toBe(1048575)
+    expect(deployedContextWindow('clod/glm-5p3')).toBe(1048575)
+    expect(deployedContextWindow('clod/glm-5-4-261123')).toBe(1000000)
+    expect(deployedContextWindow('clod/qwen3-embedding-8b')).toBe(32000)
+    // Deployments that match the creator's window keep the registry value.
+    expect(deployedContextWindow('clod/gpt-oss-120b')).toBe(131072)
+  })
+
   it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('amd-tokenlab')
