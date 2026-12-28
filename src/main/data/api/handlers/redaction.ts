@@ -1,6 +1,7 @@
-/** Read-only DataApi handlers for privacy redaction audit queries. */
+/** Read-only DataApi handlers for privacy redaction settings and audit queries. */
 
 import { redactionAuditService } from '@data/services/RedactionAuditService'
+import { redactionEntryService } from '@data/services/RedactionEntryService'
 import {
   RedactionListQuerySchema,
   RedactionOverviewQuerySchema,
@@ -9,6 +10,7 @@ import {
 import type { HandlersFor } from '@shared/data/api/types'
 
 export const redactionHandlers: HandlersFor<RedactionAuditSchemas> = {
+  '/redaction/entries': { GET: async () => redactionEntryService.getEntries() },
   '/redaction/overview': {
     GET: async ({ query }) => {
       const parsed = RedactionOverviewQuerySchema.parse(query ?? {})
