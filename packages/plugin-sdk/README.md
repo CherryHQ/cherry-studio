@@ -40,6 +40,41 @@ Keep IDs stable across updates. Call `genUi` before publishing to validate struc
 A reference identifies a requested action only within a live host binding. Copying the
 document into chat or omitting the binding leaves the button disabled.
 
+## Publish a standalone badge
+
+Use the [server declaration](src/server/surfaces.ts) for placement and the returned snapshot
+for the current value. For example, a build plugin can publish a badge without a page or Worker.
+
+```ts
+import type { SurfaceProvider } from '@cherrystudio/plugin-sdk/server'
+
+export const buildStatus: SurfaceProvider = {
+  declaration: { badge: { id: 'build', labelKey: 'Build status', defaultVisible: false } },
+  async identity() { return 'local' },
+  async read() {
+    return { badge: { label: 'Passed', tone: 'success' }, actions: [] }
+  }
+}
+```
+
+Use literal labels when you omit `i18n`. Keep the ID stable across releases.
+The host reads saved visibility before applying `defaultVisible`. Optional `badge.content`
+can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the visible label.
+Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
+The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
+workspace source by itself. Declare a `panel` and matching HTML routes to open detail pages.
+Opt into the panel's Overview shortcut separately. Launchpad IDs can differ from page routes.
+
+The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
+verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory
+to override the plugin icon for a particular entry. The host uses its own glyph when both are missing.
+Use semantic icons for GenUI content.
+
+Declare `setup` and implement `readStatus(locale, signal)` for settings and workspace creation.
+The host renders read-only guidance above the form, offers Recheck and lists choices when ready.
+Return `avatarUrl` with an HTTPS URL and set `suggestAvatarAsIcon` to suggest a project icon.
+A manual choice takes priority. Only the selected choice handle can start preparation.
+
 ## Add local interaction to a slot
 
 Return the static document and its display props together from the server's `read`, for example
