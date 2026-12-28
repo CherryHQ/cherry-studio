@@ -101,14 +101,17 @@ session and returns a command result. A successful compaction creates no
 user message or missing-reply retry. Generated buttons cannot request
 compaction. Main rejects `/clear` and `/goal` even when typed directly.
 
-With an active project selected, the global composer offers project files
-through `@` and the quick panel. `ai.personal_assistant.workspace_file.select`
-accepts an optional suggestion with the project revision and a path.
-Main validates the candidate before using it to position the native picker.
-Only the file confirmed in that picker can produce a reference. The same
-window submits its opaque ID as a `workspace-file` part. Main rechecks the
-project and original input before reading the current file. Ordinary uploads
-use saved bytes.
+When `PersonalAssistantComposer` is rendered with an explicit project workspace
+binding (`workspaceId` and `canLinkWorkspaceFile`), it offers project-file
+selection through `@` and the quick panel via
+`ai.personal_assistant.workspace_file.select`; the default global PA
+conversation currently uses standard attachment uploads.
+`ai.personal_assistant.workspace_file.select` accepts an optional suggestion
+with the project revision and a path. Main validates the candidate before using
+it to position the native picker. Only the file confirmed in that picker can
+produce a reference. The same window submits its opaque ID as a
+`workspace-file` part. Main rechecks the project and original input before
+reading the current file. Ordinary uploads use saved bytes.
 
 On the global route, `workspaceId` limits one input to a project and keeps
 the global conversation open. For a project conversation,

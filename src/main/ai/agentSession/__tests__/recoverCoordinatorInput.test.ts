@@ -1,10 +1,17 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai'
-import { type ConversationId, createRegistry, InboxDoc } from '@earendil-works/pi-durable'
+import {
+  type ConversationId,
+  createRegistry,
+  createSession,
+  InboxDoc,
+  LiveDoc,
+  type TaskId
+} from '@earendil-works/pi-durable'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -31,7 +38,7 @@ import { createUniqueModelId } from '@shared/data/types/model'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
 import { coordinatorService } from '../CoordinatorService'
-import { prepareDurableRoot } from '../durableNativeContext'
+import { openDurableStorage, prepareDurableRoot } from '../durableNativeContext'
 import { prepareNativeSubmission } from '../nativeSubmission'
 
 function confirmed<T>(result: OperationResult<T>): T {
@@ -295,7 +302,33 @@ describe('recoverCoordinatorInput', () => {
     expect(messages.getCoordinatorInputOwner(sessionId)).toBeUndefined()
   })
 
-  it('marks a stranded idle coordinator follow-up unsent and releases ownership on offline recovery', async () => {
+  async function readNativeState(contextId: string, inputId: string) {
+    const context = contexts.context(contextId)
+    const store = contexts.durableStore(context.durableStoreId!)
+    const thread = Number(context.nativeThreadId) as ConversationId
+    const storage = await openDurableStorage(store, 'ro')
+    try {
+      const submission = await storage.submissionByRequest(thread, inputId, BACKGROUND_CONTEXT)
+      const inboxAddress = await storage.findDocument(
+        { scope: { kind: 'conversation', conversationId: thread }, kind: InboxDoc.definition.kind },
+        'current',
+        BACKGROUND_CONTEXT
+      )
+      const inboxDoc = inboxAddress && (await storage.document(inboxAddress.id, 'current', BACKGROUND_CONTEXT))
+      const items =
+        inboxDoc?.value &&
+        typeof inboxDoc.value === 'object' &&
+        'items' in inboxDoc.value &&
+        Array.isArray(inboxDoc.value.items)
+          ? inboxDoc.value.items
+          : []
+      return { submission, items }
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT)
+    }
+  }
+
+  it('withdraws a stranded idle coordinator follow-up from native storage and marks it unsent on offline recovery', async () => {
     const { contextId, inputId } = await bindInput('stranded-followup')
     const service = new AgentSessionRuntimeService()
 
@@ -304,6 +337,63 @@ describe('recoverCoordinatorInput', () => {
     expect(messages.getSessionMessage(sessionId, inputId).status).toBe('paused')
     expect(messages.getCoordinatorInputOwner(sessionId)).toBeUndefined()
     expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId: null })
+    const native = await readNativeState(contextId, inputId)
+    expect(native.items).toEqual([])
+    expect(native.submission).toMatchObject({ type: 'input', status: 'unanswered', reason: 'withdrawn' })
+  })
+
+  it('preserves the input binding when a native run becomes active before stranded follow-up withdrawal', async () => {
+    const { contextId, inputId } = await bindInput('stranded-followup')
+    const service = new AgentSessionRuntimeService()
+    const terminal = Promise.withResolvers<void>()
+    whenTerminalDispatchSettled.mockReturnValue(terminal.promise)
+    const recovery = service.reconcileCoordinatorInput(sessionId)
+    try {
+      await vi.waitFor(() => expect(whenTerminalDispatchSettled).toHaveBeenCalledOnce())
+      const context = contexts.context(contextId)
+      const store = contexts.durableStore(context.durableStoreId!)
+      const thread = Number(context.nativeThreadId) as ConversationId
+      const session = createSession(await openDurableStorage(store, 'rw'))
+      try {
+        await session.commit(async (tx) => {
+          const live = await tx.doc(LiveDoc, thread)
+          live.run = { taskId: 1 as TaskId, inputs: [], turns: 0 }
+        }, BACKGROUND_CONTEXT)
+      } finally {
+        await session.close(BACKGROUND_CONTEXT)
+      }
+    } finally {
+      terminal.resolve()
+      await recovery
+    }
+
+    expect(messages.getSessionMessage(sessionId, inputId).status).toBe('success')
+    expect(messages.getCoordinatorInputOwner(sessionId)?.id).toBe(inputId)
+    expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId: null })
+    const native = await readNativeState(contextId, inputId)
+    expect(native.items).toHaveLength(1)
+    expect(native.submission).toMatchObject({ type: 'input', status: 'queued' })
+  })
+
+  it('preserves the input binding when native withdrawal fails on read-only durable storage', async () => {
+    const { contextId, inputId } = await bindInput('stranded-followup')
+    const context = contexts.context(contextId)
+    const store = contexts.durableStore(context.durableStoreId!)
+    const storePath = application.getPath('feature.agents.durable.stores', store.fileName)
+    const service = new AgentSessionRuntimeService()
+    chmodSync(storePath, 0o444)
+    try {
+      await service.reconcileCoordinatorInput(sessionId)
+    } finally {
+      chmodSync(storePath, 0o644)
+    }
+
+    expect(messages.getSessionMessage(sessionId, inputId).status).toBe('success')
+    expect(messages.getCoordinatorInputOwner(sessionId)?.id).toBe(inputId)
+    expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId: null })
+    const native = await readNativeState(contextId, inputId)
+    expect(native.items).toHaveLength(1)
+    expect(native.submission).toMatchObject({ type: 'input', status: 'queued' })
   })
 
   it.each(['queued', 'foreign-thread', 'missing-store'] as const)(

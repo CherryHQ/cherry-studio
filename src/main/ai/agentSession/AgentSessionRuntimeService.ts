@@ -243,7 +243,7 @@ import {
 } from './nativeSubmission'
 import { assertSessionAccess, type TrustedTurn } from './paAccess'
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
-import { readDurableCoordinatorInputResult } from './recoverCoordinatorInput'
+import { readDurableCoordinatorInputResult, withdrawStrandedDurableCoordinatorInput } from './recoverCoordinatorInput'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
@@ -2526,7 +2526,7 @@ export class AgentSessionRuntimeService extends BaseService {
         return false
       } finally {
         if (entry.stopping === stopping) delete entry.stopping
-        if (stopping.input?.terminal) this._onTurnTerminal.fire(stopping.input.terminal)
+        if (stopping.input?.terminal) this.emitTurnTerminal(stopping.input.terminal)
         if (this.isCurrentEntry(entry) && this.currentConnection(entry) === connection) {
           this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'stopping', active: false })
           this.refreshIdleTimer(entry)
@@ -2908,19 +2908,32 @@ export class AgentSessionRuntimeService extends BaseService {
         )
           return
         assertSessionAccess(sessionId, { kind: 'coordinator-input' })
-        let unsentChange: 'membership' | 'projection' | undefined
-        application.get('DbService').withWriteTx((tx) => {
+        const matchesSnapshot = (tx: DbOrTx) => {
           const latest = agentSessionMessageService.getCoordinatorInputOwnerTx(tx, sessionId)
-          if (latest?.id !== input.id || latest.contextId !== context.id || latest.updatedAt !== input.updatedAt) return
+          if (latest?.id !== input.id || latest.contextId !== context.id || latest.updatedAt !== input.updatedAt)
+            return false
           const current = childContexts.contextTx(tx, context.id)
+          return (
+            current.sessionId === sessionId &&
+            current.status === context.status &&
+            current.durableStoreId === context.durableStoreId &&
+            current.nativeThreadId === context.nativeThreadId &&
+            current.updatedAt === context.updatedAt
+          )
+        }
+        if (result.kind === 'stranded') {
+          if (!matchesSnapshot(application.get('DbService').getDb())) return
+          const withdrawn = await withdrawStrandedDurableCoordinatorInput(context, input.id)
           if (
-            current.sessionId !== sessionId ||
-            current.status !== context.status ||
-            current.durableStoreId !== context.durableStoreId ||
-            current.nativeThreadId !== context.nativeThreadId ||
-            current.updatedAt !== context.updatedAt
+            !withdrawn ||
+            !this.canReconcileCoordinatorInput(sessionId) ||
+            application.get('AiStreamManager').hasUnsettledTopicWork(buildAgentSessionTopicId(sessionId))
           )
             return
+        }
+        let unsentChange: 'membership' | 'projection' | undefined
+        application.get('DbService').withWriteTx((tx) => {
+          if (!matchesSnapshot(tx)) return
           if (result.kind === 'settled') {
             agentSessionMessageService.confirmCoordinatorInputTx(
               tx,
@@ -4195,9 +4208,56 @@ export class AgentSessionRuntimeService extends BaseService {
           input.facts.includes('queued') &&
           !input.facts.includes('placed')
         ) {
-          agentSessionMessageService.markUserMessageUnsent(entry.sessionId, inputId, pending.contextId)
-          await connection.changeFollowups?.({ type: 'withdraw', inputId }).catch(() => false)
-          this.removePendingInput(entry, inputId)
+          let withdrawn = false
+          pending.lookupGeneration = generation
+          try {
+            withdrawn = (await connection.changeFollowups?.({ type: 'withdraw', inputId }).catch(() => false)) === true
+            if (
+              !this.isCurrentGeneration(entry, generation) ||
+              this.currentConnection(entry) !== connection ||
+              entry.closing ||
+              this.isShuttingDown ||
+              (coordinatorOnly && this.isWriteQuiesced)
+            )
+              return
+            if (entry.pendingInputs?.get(inputId) !== pending) continue
+            if (!withdrawn) {
+              const rechecked = await connection.lookupInput(pending.contextId, inputId).catch(() => undefined)
+              if (
+                !this.isCurrentGeneration(entry, generation) ||
+                this.currentConnection(entry) !== connection ||
+                entry.closing ||
+                this.isShuttingDown ||
+                (coordinatorOnly && this.isWriteQuiesced)
+              )
+                return
+              if (entry.pendingInputs?.get(inputId) !== pending) continue
+              if (rechecked?.status === 'confirmed' && rechecked.value.found) {
+                const latest = rechecked.value.input
+                if (latest.outcome || latest.facts.includes('locally-handled')) {
+                  if (
+                    (latest.outcome === 'unanswered' || latest.outcome === 'aborted') &&
+                    !latest.facts.includes('placed')
+                  ) {
+                    withdrawn = true
+                  } else {
+                    this.resolvePendingInput(entry, pending.contextId, latest)
+                    continue
+                  }
+                } else if (latest.facts.includes('placed')) {
+                  pending.generation = generation
+                  pending.coordinatorReceipt = 'accepted'
+                  continue
+                }
+              }
+            }
+          } finally {
+            if (pending.lookupGeneration === generation) delete pending.lookupGeneration
+          }
+          if (withdrawn) {
+            agentSessionMessageService.markUserMessageUnsent(entry.sessionId, inputId, pending.contextId)
+            this.removePendingInput(entry, inputId)
+          }
           continue
         }
         if (

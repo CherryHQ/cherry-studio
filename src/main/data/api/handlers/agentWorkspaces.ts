@@ -25,10 +25,9 @@ export const agentWorkspaceHandlers: HandlersFor<AgentWorkspaceSchemas> = {
 
   '/agent-workspaces/:workspaceId/references': {
     GET: async ({ params }) => {
-      return {
-        ...agentWorkspaceService.getReferences(params.workspaceId),
-        ...workspaceAssistantReferences(params.workspaceId)
-      }
+      const references = agentWorkspaceService.getReferences(params.workspaceId)
+      const assistant = workspaceAssistantReferences(params.workspaceId)
+      return assistant.personalAssistant ? { ...references, ...assistant } : references
     }
   },
 

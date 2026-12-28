@@ -66,11 +66,12 @@ export function workspaceAssistantReferences(workspaceId: string): Pick<AgentWor
     .from(projects)
     .where(eq(projects.workspaceId, workspaceId))
     .get()
-  const { workCount } = db
-    .select({ workCount: countDistinct(work.workRef) })
-    .from(work)
-    .where(eq(work.workspaceId, workspaceId))
-    .get()!
+  const workCount =
+    db
+      .select({ workCount: countDistinct(work.workRef) })
+      .from(work)
+      .where(eq(work.workspaceId, workspaceId))
+      .get()?.workCount ?? 0
   const planCount = workspacePlansTx(db, workspaceId).length
   return hasProject || workCount || planCount ? { personalAssistant: { hasProject, workCount, planCount } } : {}
 }

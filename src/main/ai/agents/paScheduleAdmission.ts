@@ -48,18 +48,41 @@ export async function registerDueForScheduleTarget(sessionId: string, now = Date
 }
 
 export function eligibleScheduledRunTx(tx: DbOrTx, sessionId: string) {
+  const runningByTaskId = new Map<string, boolean>()
+  const latestFinishedByTaskId = new Map<string, number | null>()
+  const hasRunningPlan = (taskId: string) => {
+    let running = runningByTaskId.get(taskId)
+    if (running === undefined) {
+      running = runs.hasRunningManagedPlanTx(tx, taskId)
+      runningByTaskId.set(taskId, running)
+    }
+    return running
+  }
+  const latestFinishedAt = (taskId: string) => {
+    let finishedAt = latestFinishedByTaskId.get(taskId)
+    if (finishedAt === undefined) {
+      finishedAt = runs.latestFinishedManagedPlanAtTx(tx, taskId)
+      latestFinishedByTaskId.set(taskId, finishedAt)
+    }
+    return finishedAt
+  }
+
   const ready = runs.listManagedRunsForTargetTx(tx, sessionId, 'running').flatMap((run) => {
     if (run.reasonCode !== 'awaiting-work' || !readManagedScheduleTx(tx, run)) return []
     const review = scheduledReviewTx(tx, run)
     return review ? [{ run, review, readyAt: review.readyAt }] : []
   })
-  const queued = runs.listManagedRunsForTargetTx(tx, sessionId, 'queued').map((run) => ({
-    run,
-    review: undefined,
-    readyAt: Math.max(run.handoffAt!, runs.latestFinishedManagedPlanAtTx(tx, run.taskId) ?? 0)
-  }))
+  const queued = runs.listManagedRunsForTargetTx(tx, sessionId, 'queued').flatMap((run) => {
+    if (hasRunningPlan(run.taskId)) return []
+    return [
+      {
+        run,
+        review: undefined,
+        readyAt: Math.max(run.handoffAt!, latestFinishedAt(run.taskId) ?? 0)
+      }
+    ]
+  })
   const eligible = [...ready, ...queued].flatMap(({ run, review, readyAt }) => {
-    if (!review && runs.hasRunningManagedPlanTx(tx, run.taskId)) return []
     const plan = readManagedScheduleTx(tx, run)
     if (!plan || plan.execution === 'remind' || plan.targetSessionId !== sessionId || !plan.targetAgentId) return []
     return [{ run, plan, review, readyAt }]
