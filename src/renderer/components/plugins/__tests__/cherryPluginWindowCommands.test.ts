@@ -1,6 +1,9 @@
+import { render } from '@testing-library/react'
 import i18n from 'i18next'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { dataApiService } from '@data/DataApiService'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import * as useDataApi from '@renderer/data/hooks/useDataApi'
@@ -9,11 +12,12 @@ import { ipcApi } from '@renderer/ipc'
 import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import * as agentTurns from '@renderer/services/agentTurns'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { popup } from '@renderer/services/popup'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { cherryPluginWindowCommands } from '../cherryPluginWindowCommands'
+import { cherryPluginWindowCommands, createCherryPluginWindowCommands } from '../cherryPluginWindowCommands'
 
 const sampleSession = {
   id: 'session-1',
@@ -25,7 +29,8 @@ const sampleSession = {
     id: 'ws-1',
     name: 'Repo',
     path: '/repo',
-    kind: 'local',
+    type: 'user' as const,
+    orderKey: 'a0',
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   },
@@ -142,6 +147,210 @@ describe('cherryPluginWindowCommands', () => {
     expect(useDataApi.invalidateDataApiCache).toHaveBeenCalledTimes(2)
   })
 
+  describe('plugin turn confirmation', () => {
+    const registry = new UiPluginRegistry()
+    const commands = createCherryPluginWindowCommands(registry)
+    const pluginId = 'builtin.github'
+    const sessionId = 'a7756195-e394-4854-985b-e3d1616a4c0d'
+    const request = { pluginId, sessionId, text: 'Fix CI' }
+
+    beforeEach(() => {
+      const registration = registry.registerPlugin(
+        defineUiPlugin({ id: pluginId, settings: { titleKey: 'plugin.title', schema: [] }, setup() {} })
+      )
+      const ns = getPluginI18nNamespace(pluginId)
+      const language = i18n.language
+      i18n.addResourceBundle(language, ns, { 'plugin.title': 'GitHub' })
+      vi.mocked(dataApiService.get).mockResolvedValue({ ...sampleSession, id: sessionId })
+      return () => {
+        registration.dispose()
+        i18n.removeResourceBundle(language, ns)
+      }
+    })
+
+    function mountTarget(active: boolean, session = { ...sampleSession, id: sessionId }) {
+      const runWithProvision = vi.fn(async (fn: () => Promise<boolean>) => fn())
+      const unregister = registerAgentSessionTurnTarget({
+        sessionId: session.id,
+        getSessionMeta: () => session,
+        isActive: () => active,
+        isEligible: () => true,
+        runWithProvision
+      })
+      return { unregister, runWithProvision }
+    }
+
+    function expectLabels(content: ReactNode, name: string) {
+      const { container } = render(content)
+      expect(container.textContent).toContain('GitHub')
+      expect(container.textContent).toContain(name)
+      expect(container.textContent).not.toContain(pluginId)
+      expect(container.textContent).not.toContain(sessionId)
+      return container.textContent
+    }
+
+    it.each([
+      ['active', 'QA Release workspace'],
+      ['unopened', 'QA Release workspace'],
+      ['unopened', 'QA Test workspace']
+    ])('distinguishes %s destinations for Review changes in QA Test workspace and %s', async (state, secondName) => {
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(false)
+      const dispatch = vi.fn(async () => true)
+      const destinations = [
+        { id: sessionId, name: 'QA Test workspace', path: '/qa/test' },
+        { id: 'c761f6fc-20dc-4114-8aca-e37096eee659', name: secondName, path: '/qa/release' }
+      ]
+      for (const { id, name, path } of destinations) {
+        const workspace = { ...sampleSession.workspace, id: 'ws-' + id, name, path }
+        const session = { ...sampleSession, id, name: 'Review changes', workspaceId: workspace.id, workspace }
+        const target = state === 'active' ? mountTarget(true, session) : undefined
+        if (!target) vi.mocked(dataApiService.get).mockResolvedValueOnce(session)
+        try {
+          await expect(commands.agent?.turns?.submit?.({ ...request, sessionId: id, dispatch })).resolves.toBe(false)
+        } finally {
+          target?.unregister()
+        }
+      }
+      expect(dispatch).not.toHaveBeenCalled()
+      if (state === 'active') expect(dataApiService.get).not.toHaveBeenCalled()
+      const texts = confirm.mock.calls.map(([options]) => expectLabels(options.content, 'Review changes'))
+      expect(texts[0]).not.toEqual(texts[1])
+      destinations.forEach(({ id, name, path }, index) => {
+        expect(texts[index]).toContain(name)
+        expect(texts[index]).toContain(path)
+        expect(texts[index]).not.toContain(id)
+      })
+    })
+
+    it('hides the session ID in both the name and path of a system workspace', async () => {
+      const workspace = {
+        ...sampleSession.workspace,
+        type: 'system' as const,
+        name: sessionId,
+        path: '/system/' + sessionId
+      }
+      vi.mocked(dataApiService.get).mockResolvedValueOnce({ ...sampleSession, id: sessionId, workspace })
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(false)
+      await commands.agent?.turns?.submit?.({ ...request, dispatch: vi.fn() })
+      const text = expectLabels(confirm.mock.calls[0][0].content, sampleSession.name)
+      expect(text).toContain(i18n.t('agent.session.workspace_selector.no_project'))
+      expect(text).not.toContain('/system/')
+    })
+
+    it.each([null, sampleSession.updatedAt])(
+      'shows the effective directory with environment releasedAt=%s',
+      async (releasedAt) => {
+        const environment = {
+          id: 'env-1',
+          workspaceId: sampleSession.workspaceId,
+          name: 'Review',
+          path: '/worktrees/review',
+          pluginId: 'vcs',
+          provisionerId: 'worktree',
+          releasedAt,
+          createdAt: sampleSession.createdAt,
+          updatedAt: sampleSession.updatedAt
+        }
+        vi.mocked(dataApiService.get).mockResolvedValueOnce({ ...sampleSession, id: sessionId, environment })
+        const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(false)
+        await commands.agent?.turns?.submit?.({ ...request, dispatch: vi.fn() })
+        const text = expectLabels(confirm.mock.calls[0][0].content, sampleSession.name)
+        expect(text).toContain(sampleSession.workspace.name)
+        expect(text).toContain(releasedAt ? sampleSession.workspace.path : environment.path)
+        expect(text).not.toContain(releasedAt ? environment.path : sampleSession.workspace.path)
+      }
+    )
+
+    it.each(['active', 'unopened'])(
+      'shows readable names and respects both choices for an %s session',
+      async (state) => {
+        const target = state === 'active' ? mountTarget(true) : undefined
+        const dispatch = vi.fn(async () => true)
+        const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(false)
+        const submit = () => commands.agent?.turns?.submit?.({ ...request, dispatch })
+        try {
+          await expect(submit()).resolves.toBe(false)
+          expectLabels(confirm.mock.calls[0][0].content, 'Review Session')
+          expect(dispatch).not.toHaveBeenCalled()
+          if (target) expect(target.runWithProvision).not.toHaveBeenCalled()
+          else expect(dataApiService.get).toHaveBeenCalledWith(`/agent-sessions/${sessionId}`)
+
+          confirm.mockResolvedValue(true)
+          await expect(submit()).resolves.toBe(true)
+          if (target) expect(target.runWithProvision).toHaveBeenCalledWith(dispatch)
+          expect(dispatch).toHaveBeenCalledTimes(1)
+        } finally {
+          target?.unregister()
+        }
+      }
+    )
+
+    it.each(['empty name', 'read failure'])('keeps the session ID hidden on %s', async (reason) => {
+      if (reason === 'empty name')
+        vi.mocked(dataApiService.get).mockResolvedValueOnce({ ...sampleSession, id: sessionId, name: '' })
+      else vi.mocked(dataApiService.get).mockRejectedValueOnce(new Error('offline'))
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+      const dispatch = vi.fn(async () => true)
+      await expect(commands.agent?.turns?.submit?.({ ...request, dispatch })).resolves.toBe(true)
+      const text = expectLabels(confirm.mock.calls[0][0].content, i18n.t('common.unnamed'))
+      if (reason === 'empty name') expect(text).toContain(sampleSession.workspace.path)
+      else expect(text).not.toContain(i18n.t('agent.session.display.workdir'))
+      expect(dispatch).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['abort', 'inactive', 'pending provision'])(
+      'skips confirmation on %s during session lookup',
+      async (change) => {
+        const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+        const dispatch = vi.fn(async () => true)
+        const controller = new AbortController()
+        const pending = commands.agent?.turns?.submit?.({
+          ...request,
+          signal: controller.signal,
+          dispatch
+        })
+        const target = change === 'inactive' ? mountTarget(false) : undefined
+        try {
+          if (change === 'abort') controller.abort()
+          if (change === 'pending provision') {
+            vi.spyOn(agentWorkspaceProvisioningService, 'getSnapshot').mockReturnValue({
+              ...agentWorkspaceProvisioningService.getSnapshot(sessionId),
+              pendingProvision: { pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree', options: {} }
+            })
+          }
+          await expect(pending).resolves.toBe(false)
+          expect(confirm).not.toHaveBeenCalled()
+          expect(dispatch).not.toHaveBeenCalled()
+        } finally {
+          target?.unregister()
+        }
+      }
+    )
+
+    it('uses the live name and provisioning when the session opens during lookup', async () => {
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+      const dispatch = vi.fn(async () => true)
+      const pending = commands.agent?.turns?.submit?.({ ...request, dispatch })
+      const target = mountTarget(true, {
+        ...sampleSession,
+        id: sessionId,
+        name: 'Renamed Session',
+        workspace: { ...sampleSession.workspace, name: 'Live workspace', path: '/live' }
+      })
+      try {
+        await expect(pending).resolves.toBe(true)
+        const text = expectLabels(confirm.mock.calls[0][0].content, 'Renamed Session')
+        expect(text).toContain('Live workspace')
+        expect(text).toContain('/live')
+        expect(text).not.toContain(sampleSession.workspace.path)
+        expect(target.runWithProvision).toHaveBeenCalledWith(dispatch)
+        expect(dispatch).toHaveBeenCalledTimes(1)
+      } finally {
+        target.unregister()
+      }
+    })
+  })
+
   it('confirms active eligible turn submissions and provisions before dispatching', async () => {
     const events: string[] = []
     const dispatch = vi.fn(async () => {
@@ -150,7 +359,7 @@ describe('cherryPluginWindowCommands', () => {
     })
     const unregister = registerAgentSessionTurnTarget({
       sessionId: 'session-1',
-      getSessionName: () => 'Review Session',
+      getSessionMeta: () => sampleSession,
       isActive: () => true,
       isEligible: () => true,
       runWithProvision: async (fn) => {
@@ -181,7 +390,7 @@ describe('cherryPluginWindowCommands', () => {
 
     const unregisterInactive = registerAgentSessionTurnTarget({
       sessionId: 'session-1',
-      getSessionName: () => 'Review Session',
+      getSessionMeta: () => sampleSession,
       isActive: () => false,
       isEligible: () => false,
       runWithProvision: async (fn) => fn()
@@ -219,7 +428,7 @@ describe('cherryPluginWindowCommands', () => {
 
     const unregisterActive = registerAgentSessionTurnTarget({
       sessionId: 'session-1',
-      getSessionName: () => 'Review Session',
+      getSessionMeta: () => sampleSession,
       isActive: () => true,
       isEligible: () => true,
       runWithProvision: async (fn) => fn()
@@ -263,7 +472,7 @@ describe('cherryPluginWindowCommands', () => {
 
     const unregister1 = registerAgentSessionTurnTarget({
       sessionId: 'session-race',
-      getSessionName: () => 'Review Session',
+      getSessionMeta: () => sampleSession,
       isActive: () => true,
       isEligible: () => true,
       runWithProvision
@@ -285,7 +494,7 @@ describe('cherryPluginWindowCommands', () => {
 
     const unregister2 = registerAgentSessionTurnTarget({
       sessionId: 'session-abort',
-      getSessionName: () => 'Review Session',
+      getSessionMeta: () => sampleSession,
       isActive: () => true,
       isEligible: () => true,
       runWithProvision

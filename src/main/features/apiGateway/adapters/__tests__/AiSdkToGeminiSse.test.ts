@@ -43,6 +43,26 @@ describe('AiSdkToGeminiSse (streaming)', () => {
     ])
   })
 
+  it.each(['google', 'vertex'] as const)(
+    'preserves thought flag alongside thoughtSignature on generated media parts (%s metadata)',
+    (namespace) => {
+      const adapter = new AiSdkToGeminiSse({ model: 'gemini' })
+      const frames = adapter.transformChunk({
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,AQID',
+        providerMetadata: { [namespace]: { thought: true, thoughtSignature: 'thought-sig' } }
+      })
+      const expected = {
+        inlineData: { mimeType: 'image/png', data: 'AQID' },
+        thought: true,
+        thoughtSignature: 'thought-sig'
+      }
+      expect(frames[0].candidates[0].content.parts).toEqual([expected])
+      expect(adapter.buildNonStreamingResponse().candidates[0].content.parts).toEqual([expected])
+    }
+  )
+
   it.each(['BLOCKLIST', 'MALFORMED_FUNCTION_CALL', 'CONTINUATION'])(
     'retains native %s instead of reconstructing it from a unified finish reason',
     (rawFinishReason) => {

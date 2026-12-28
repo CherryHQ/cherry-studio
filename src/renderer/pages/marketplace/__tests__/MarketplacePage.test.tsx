@@ -68,7 +68,8 @@ async function renderMarketplace() {
   return router
 }
 
-it('loads the agent catalogs only when the Agents page opens', async () => {
+it('defers both catalogs and keeps resource labels count-free while switching tabs', async () => {
+  const user = userEvent.setup()
   MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
   const assistants = Promise.withResolvers<string>()
   const title = { en: 'Task Planner', zh: '任务规划师' }
@@ -90,19 +91,52 @@ it('loads the agent catalogs only when the Agents page opens', async () => {
         : assistants.promise
     )
 
-  const router = await renderMarketplace()
-  expect(await screen.findByRole('heading', { name: 'Skills' })).toBeVisible()
+  await renderMarketplace()
+  const navigation = within(await screen.findByRole('navigation'))
+  const agentTab = navigation.getByRole('button', { name: 'Agent' })
   expect(readTextFile).not.toHaveBeenCalled()
 
-  await act(async () => {
-    await router.navigate({ to: '/app/marketplace', search: { type: 'agent' } })
-  })
-  expect(screen.getByRole('heading', { name: 'Agents' })).toBeVisible()
+  await user.click(agentTab)
   await waitFor(() => expect(readTextFile).toHaveBeenCalledTimes(2))
+  expect(agentTab).toHaveAccessibleName('Agent')
+
   await act(async () => {
     assistants.resolve(JSON.stringify([{ id: 'writer', name: 'Writer' }]))
   })
   expect(await screen.findByText('Task Planner')).toBeVisible()
+  expect(agentTab).toHaveAccessibleName('Agent')
+
+  await user.click(navigation.getByRole('button', { name: 'Skill' }))
+  expect(agentTab).toHaveAttribute('aria-pressed', 'false')
+  expect(agentTab).toHaveAccessibleName('Agent')
+})
+
+it.each([
+  ['en-us', 'Writing'],
+  ['it-it', 'Scrittura']
+])('finds templates by the visible category in %s', async (language, label) => {
+  const user = userEvent.setup()
+  await i18next.changeLanguage(language)
+  MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(window.innerHeight)
+  vi.spyOn(fileUtils, 'readTextFile').mockImplementation(async (path) =>
+    JSON.stringify(
+      path.endsWith('/marketplace-agents.json')
+        ? { schemaVersion: 1, items: [] }
+        : [
+            { id: 'summary', name: 'Key Points Condensation', group: ['Writing'] },
+            { id: 'planner', name: 'Task Planner', group: ['Tools'] }
+          ]
+    )
+  )
+
+  await renderMarketplace()
+  await user.click(await screen.findByRole('button', { name: i18next.t('marketplace.type.agent') }))
+  expect(await screen.findByRole('button', { name: label })).toBeVisible()
+  expect(screen.getByText('Task Planner')).toBeVisible()
+  await user.type(screen.getByRole('textbox'), label)
+  await waitFor(() => expect(screen.queryByText('Task Planner')).not.toBeInTheDocument())
+  expect(screen.getByText('Key Points Condensation')).toBeVisible()
 })
 
 it('ranks curated skill categories, folds small ones into Other, and filters by category and search', async () => {
@@ -151,7 +185,9 @@ it('ranks curated skill categories, folds small ones into Other, and filters by 
     ...fillers('Web Development', 4)
   ]
   const router = await renderMarketplace()
-  expect(await screen.findByRole('heading', { name: 'Skills' })).toBeVisible()
+  const navigation = within(await screen.findByRole('navigation'))
+  expect(navigation.queryByRole('button', { name: /^All / })).not.toBeInTheDocument()
+  expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
   const categories = within(screen.getByRole('group', { name: 'Categories' }))
   expect(
     categories
@@ -202,7 +238,7 @@ afterEach(() => {
   MockUseCacheUtils.resetMocks()
 })
 
-it('follows the route for the resource type and MCP source', async () => {
+it('keeps resource and MCP source choices in sync with the route when reopened', async () => {
   const user = userEvent.setup()
   const root = createRootRoute()
   const marketplace = createRoute({
@@ -217,19 +253,32 @@ it('follows the route for the resource type and MCP source', async () => {
   })
   await router.load()
   render(<RouterProvider router={router} />)
-  expect(await screen.findByRole('heading', { name: 'MCP' })).toBeVisible()
-  expect(screen.getByRole('tab', { name: 'More sources' })).toHaveAttribute('aria-selected', 'true')
+  const navigation = within(await screen.findByRole('navigation'))
 
-  await user.click(screen.getByRole('tab', { name: 'Picks' }))
+  await user.click(navigation.getByRole('button', { name: 'Skill' }))
+  await waitFor(() => expect(router.state.location.search).toEqual({}))
+  await act(async () => {
+    await router.navigate({ to: '/app/marketplace', search: { mcpView: 'sources' } })
+  })
+  expect(navigation.getByRole('button', { name: /MCP$/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
+
+  await user.click(screen.getByRole('button', { name: 'Picks' }))
   await waitFor(() => expect(router.state.location.search).toEqual({ mcpView: 'curated' }))
   await act(async () => {
     await router.navigate({ to: '/app/marketplace', search: { mcpView: 'sources' } })
   })
-  expect(screen.getByRole('tab', { name: 'More sources' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
 
+  await user.click(navigation.getByRole('button', { name: 'Agent' }))
+  await waitFor(() => expect(router.state.location.search).toEqual({ type: 'agent' }))
   await act(async () => {
     await router.navigate({ to: '/app/marketplace', search: { type: 'skill', source: 'skills.sh' } })
   })
-  expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Skill source: skills.sh' })).toBeVisible()
+  expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(screen.getByRole('button', { name: 'Skill source: skills.sh' }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'Picks' }))
+  await waitFor(() => expect(router.state.location.search).toEqual({}))
+  expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Skill source: Picks' })).toBeVisible()
 })

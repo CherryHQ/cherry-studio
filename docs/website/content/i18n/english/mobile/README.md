@@ -10,10 +10,7 @@ Cherry Studio Mobile brings model chat, agents, skills, plugins, file work, and 
 - **Upgrading?** Read [changes to familiar workflows](#upgrading-check-these-workflow-changes), then open the relevant guide.
 - **An operation failed?** Start with [checks and AI diagnosis](diagnostics.md) and [troubleshooting](troubleshooting.md).
 
-<div data-mobile-gallery="pair">
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/sidebar.webp"><img src="../../../assets/mobile/en/sidebar.webp" alt="Feature navigation and conversations in the sidebar"></a><figcaption><p><strong>iPhone</strong> · Open agents, drawings, plugins, skills, and files from the sidebar</p></figcaption></figure>
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/iphone-conversation.webp"><img src="../../../assets/mobile/en/iphone-conversation.webp" alt="An example of a vision model turning a photo into a table"></a><figcaption><p><strong>iPhone · Conversation example</strong> · Turn information from a photo into a table</p></figcaption></figure>
-</div>
+On a phone, tap **Chat** for messages or **Agents** to manage assistants. Open **More** for Drawings, Plugins and Files. See [Quick start and bottom navigation](quick-start.md) to pin the modules you use most.
 
 ## Current status
 

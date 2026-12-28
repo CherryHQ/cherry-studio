@@ -405,4 +405,30 @@ describe('ClaudeCodeProcessManager', () => {
     expect(() => manager.killAll('SIGTERM')).not.toThrow()
     expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM')
   })
+
+  it('strips embedded NUL bytes from options.env before spawning Claude Code', () => {
+    const child = createFakeChild()
+    const spawnProcess = vi.fn(() => child.process)
+    const manager = new TestProcessManager(spawnProcess)
+
+    manager.spawn({
+      ...spawnOptions,
+      env: {
+        Path: 'C:\\Users\\demo\\CherryStudio\\Toolchain\\mise\\shims;C:\\Windows\0',
+        USER_OVERRIDE: 'ok\0suffix',
+        'BAD\0KEY': 'ignored'
+      }
+    })
+
+    expect(spawnProcess).toHaveBeenCalledWith(
+      spawnOptions.command,
+      spawnOptions.args,
+      expect.objectContaining({
+        env: {
+          Path: 'C:\\Users\\demo\\CherryStudio\\Toolchain\\mise\\shims;C:\\Windows',
+          USER_OVERRIDE: 'oksuffix'
+        }
+      })
+    )
+  })
 })

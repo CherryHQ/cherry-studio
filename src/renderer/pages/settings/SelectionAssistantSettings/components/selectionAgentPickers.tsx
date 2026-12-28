@@ -41,7 +41,7 @@ export const SelectionAgentPicker: FC<SelectionAgentPickerProps> = ({ value, onC
                   alt=""
                   size={16}
                   animated={false}
-                  fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                  fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
                 />
               </span>
             ) : (

@@ -3,12 +3,14 @@ import { DEFAULT_VIRTUAL_FILE_METRICS, VirtualizedFile, Virtualizer } from '@pie
 import type * as PierreEdit from '@pierre/diffs/edit'
 import type { EditorFactory, EditorOptions } from '@pierre/diffs/edit'
 import { EditProvider, File, VirtualizerContext } from '@pierre/diffs/react'
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { MessageSquareText, X } from 'lucide-react'
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { formatLineRangeLabel } from '@renderer/components/composer/selectionReferenceToken'
 import { PierreWorkerPoolProvider } from '@renderer/components/diff/PierreWorkerPoolProvider'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
@@ -60,6 +62,86 @@ export interface LineComment {
   comment: string
 }
 
+export interface CommittedLineComment {
+  id: string
+  /** One-based and inclusive. */
+  startLine: number
+  endLine: number
+  comment: string
+}
+
+interface FileAnnotationMetadata {
+  committedIds: readonly string[]
+  hasDraft: boolean
+}
+
+const EMPTY_COMMITTED_COMMENTS: readonly CommittedLineComment[] = []
+
+function normalizeRange(range: SelectedLineRange | null): { start: number; end: number } | null {
+  if (!range) return null
+  return { start: Math.min(range.start, range.end), end: Math.max(range.start, range.end) }
+}
+
+function mergeOverlappingRanges(comments: readonly CommittedLineComment[]): Array<{ start: number; end: number }> {
+  if (comments.length === 0) return []
+  const sorted = comments
+    .map((comment) => ({
+      start: Math.max(1, Math.min(comment.startLine, comment.endLine)),
+      end: Math.max(1, Math.max(comment.startLine, comment.endLine))
+    }))
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+  const merged: Array<{ start: number; end: number }> = [sorted[0]]
+  for (let i = 1; i < sorted.length; i += 1) {
+    const current = merged[merged.length - 1]
+    const next = sorted[i]
+    // Merge only overlapping ranges so adjacent comments keep distinct top/bottom edges.
+    if (next.start <= current.end) {
+      current.end = Math.max(current.end, next.end)
+    } else {
+      merged.push(next)
+    }
+  }
+  return merged
+}
+
+function getCommentRangeEdge(lineNumber: number, ranges: readonly { start: number; end: number }[]): string | null {
+  for (const range of ranges) {
+    if (lineNumber < range.start) return null
+    if (lineNumber <= range.end) {
+      if (range.start === range.end) return 'single'
+      if (lineNumber === range.start) return 'first'
+      if (lineNumber === range.end) return 'last'
+      return ''
+    }
+  }
+  return null
+}
+
+function syncCommittedCommentRanges(
+  container: HTMLElement | null | undefined,
+  comments: readonly CommittedLineComment[]
+): void {
+  const shadowRoot = container?.shadowRoot
+  if (!shadowRoot) return
+  if (comments.length === 0) {
+    for (const element of shadowRoot.querySelectorAll<HTMLElement>('[data-comment-range]')) {
+      element.removeAttribute('data-comment-range')
+    }
+    return
+  }
+  const merged = mergeOverlappingRanges(comments)
+  for (const element of shadowRoot.querySelectorAll<HTMLElement>('[data-line], [data-column-number]')) {
+    const rawLine = element.getAttribute('data-line') ?? element.getAttribute('data-column-number')
+    const lineNumber = rawLine ? Number(rawLine) : Number.NaN
+    const edge = Number.isInteger(lineNumber) ? getCommentRangeEdge(lineNumber, merged) : null
+    if (edge !== null) {
+      if (element.getAttribute('data-comment-range') !== edge) element.setAttribute('data-comment-range', edge)
+    } else if (element.hasAttribute('data-comment-range')) {
+      element.removeAttribute('data-comment-range')
+    }
+  }
+}
+
 interface Props {
   location?: FileLocation
   fileName: string
@@ -70,6 +152,7 @@ interface Props {
   wrapLines?: boolean
   expanded?: boolean
   className?: string
+  scrollViewportLabel?: string
   /** Columns per tab stop. */
   tabSize?: number
   /** When false, Tab and Shift+Tab move focus instead of indenting. */
@@ -80,6 +163,10 @@ interface Props {
   scrollPastEnd?: boolean
   /** Turns on a comment button beside each line number; called when a comment is submitted. */
   onLineComment?: (comment: LineComment) => void
+  /** Submitted region comments rendered as full-range markers with clickable anchors. */
+  committedComments?: readonly CommittedLineComment[]
+  onRemoveCommittedComment?: (id: string) => void
+  onUpdateCommittedComments?: (comments: CommittedLineComment[]) => void
 }
 
 export default function FileEditor({
@@ -91,12 +178,16 @@ export default function FileEditor({
   wrapLines = false,
   expanded = false,
   className,
+  scrollViewportLabel,
   tabSize = 2,
   tabIndent = true,
   indentGuides = false,
   showWhitespace = false,
   scrollPastEnd = false,
   onLineComment,
+  committedComments = EMPTY_COMMITTED_COMMENTS,
+  onRemoveCommittedComment,
+  onUpdateCommittedComments,
   location
 }: Props) {
   const { t } = useTranslation()
@@ -114,14 +205,34 @@ export default function FileEditor({
   const lastEdit = useRef<string | null>(null)
   const [input, setInput] = useState(() => ({ value, file: { name: fileName, contents: value } as FileContents }))
   const liveContents = useRef(value)
+  const [dragSelection, setDragSelection] = useState<{ start: number; end: number } | null>(null)
   const [commentDraft, setCommentDraft] = useState<{ start: number; end: number } | null>(null)
+  const [focusedCommentRange, setFocusedCommentRange] = useState<{ start: number; end: number } | null>(null)
+  const [prevLocation, setPrevLocation] = useState(location)
+  const [locationDismissed, setLocationDismissed] = useState(false)
+  if (location !== prevLocation) {
+    setPrevLocation(location)
+    setLocationDismissed(false)
+    if (location) setFocusedCommentRange(null)
+  }
+  const committedCommentsRef = useRef(committedComments)
+  committedCommentsRef.current = committedComments
+  const groupRef = useRef<HTMLDivElement>(null)
+  const fileContainerRef = useRef<HTMLElement | null>(null)
+  const fileInstanceRef = useRef<VirtualizedFile<FileAnnotationMetadata> | null>(null)
   const commentable = onLineComment !== undefined
+  const showCommentStyles = commentable || committedComments.length > 0
 
   if (input.value !== value || input.file.name !== fileName) {
+    const fileChanged = input.file.name !== fileName
     // Pierre owns the live document; a host draft echo must not replace it.
-    const file =
-      value === lastEdit.current && input.file.name === fileName ? input.file : { name: fileName, contents: value }
+    const file = value === lastEdit.current && !fileChanged ? input.file : { name: fileName, contents: value }
     if (file !== input.file) liveContents.current = file.contents
+    if (fileChanged) {
+      setDragSelection(null)
+      setCommentDraft(null)
+      setFocusedCommentRange(null)
+    }
     setInput({ value, file })
   }
 
@@ -143,37 +254,76 @@ export default function FileEditor({
     }
   }, [editorModule])
 
-  const createEditor = useMemo<EditorFactory<undefined, undefined> | undefined>(
+  const createEditor = useMemo<EditorFactory<FileAnnotationMetadata, undefined> | undefined>(
     () => editorModule && ((type, options, key) => new editorModule.Editor(type, options, key)),
     [editorModule]
   )
-  const openCommentDraft = useCallback((range: SelectedLineRange) => {
-    setCommentDraft({ start: Math.min(range.start, range.end), end: Math.max(range.start, range.end) })
+  const handleLineSelectionStart = useCallback((range: SelectedLineRange | null) => {
+    setFocusedCommentRange(null)
+    setLocationDismissed(true)
+    setDragSelection(normalizeRange(range))
   }, [])
+  const handleLineSelectionChange = useCallback((range: SelectedLineRange | null) => {
+    setDragSelection(normalizeRange(range))
+  }, [])
+  const handleLineSelectionEnd = useCallback((_range: SelectedLineRange | null) => {
+    setDragSelection(null)
+  }, [])
+  const openCommentDraft = useCallback((range: SelectedLineRange) => {
+    setFocusedCommentRange(null)
+    setDragSelection(null)
+    setLocationDismissed(true)
+    setCommentDraft(normalizeRange(range))
+  }, [])
+  // InteractionManager does not emit onLineSelectionEnd on pointercancel or window blur.
+  useEffect(() => {
+    if (!dragSelection) return
+    const clearDrag = () => setDragSelection(null)
+    window.addEventListener('pointercancel', clearDrag)
+    window.addEventListener('blur', clearDrag)
+    return () => {
+      window.removeEventListener('pointercancel', clearDrag)
+      window.removeEventListener('blur', clearDrag)
+    }
+  }, [dragSelection])
+  const activeLocationRange = useMemo<{ start: number; end: number } | null>(() => {
+    if (!location || locationDismissed) return null
+    const lineCount = Math.max(1, value.split(/\r\n|\r|\n/).length)
+    const start = Math.min(Math.max(1, location.line), lineCount)
+    const end = Math.min(Math.max(start, location.endLine ?? location.line), lineCount)
+    return { start, end }
+  }, [location, locationDismissed, value])
+  /**
+   * @quirk pierre-selected-lines-null-not-undefined: Always pass SelectedLineRange | null to <File selectedLines>, never undefined
+   * @why @pierre/diffs useFileInstance skips setSelectedLines on undefined and InteractionManager omits onLineSelectionEnd on blur/pointercancel
+   * @revisit @pierre/diffs clears selection on undefined props and emits onLineSelectionEnd on pointercancel/blur
+   */
+  const activeSelectionRange = dragSelection ?? commentDraft ?? focusedCommentRange ?? activeLocationRange ?? null
   // Wrapping a multi-megabyte line (minified bundles, source maps) freezes layout for seconds.
   const canWrap = useMemo(() => !hasUnwrappableLine(value), [value])
   const revealedLocation = useRef<FileLocation | undefined>(undefined)
-  const hasLocationHighlight = useRef(false)
   const navigationFrame = useRef<number | undefined>(undefined)
   const lastNavigationTop = useRef<number | undefined>(undefined)
   const requestedLocation = useRef<FileLocation | undefined>(undefined)
-  const navigateToLocation = useCallback<NonNullable<FileOptions<undefined, undefined>['onPostRender']>>(
+  const handlePostRender = useCallback<NonNullable<FileOptions<FileAnnotationMetadata, undefined>['onPostRender']>>(
     (node, instance, phase) => {
       if (phase === 'unmount') {
+        fileContainerRef.current = null
+        fileInstanceRef.current = null
         revealedLocation.current = undefined
         lastNavigationTop.current = undefined
-        hasLocationHighlight.current = false
         cancelAnimationFrame(navigationFrame.current ?? 0)
         return
       }
+      fileContainerRef.current = node
+      fileInstanceRef.current = instance instanceof VirtualizedFile ? instance : null
+      syncCommittedCommentRanges(node, committedCommentsRef.current)
       if (requestedLocation.current !== location) {
         requestedLocation.current = location
         lastNavigationTop.current = undefined
         cancelAnimationFrame(navigationFrame.current ?? 0)
       }
-      if (!location) {
-        if (hasLocationHighlight.current) instance.setSelectedLines(null)
-        hasLocationHighlight.current = false
+      if (!location || locationDismissed) {
         revealedLocation.current = undefined
         return
       }
@@ -183,13 +333,10 @@ export default function FileEditor({
         const viewport = virtualizer.getRoot()
         if (!node.isConnected || !viewport) return
         const lineCount = Math.max(1, liveContents.current.split(/\r\n|\r|\n/).length)
-        const start = Math.min(location.line, lineCount)
-        const end = Math.min(location.endLine ?? location.line, lineCount)
+        const start = Math.min(Math.max(1, location.line), lineCount)
         const position = instance.getLinePosition(start)
         if (!position) return
         const top = virtualizer.getOffsetInScrollContainer(node) + position.top
-        instance.setSelectedLines({ start, end })
-        hasLocationHighlight.current = true
         const scrollTop = viewport instanceof Document ? window.scrollY : viewport.scrollTop
         const viewportHeight = viewport instanceof Document ? window.innerHeight : viewport.clientHeight
         if (viewportHeight === 0) return
@@ -203,24 +350,59 @@ export default function FileEditor({
         navigationFrame.current = requestAnimationFrame(revealLocation)
       })
     },
-    [location, virtualizer]
+    [location, locationDismissed, virtualizer]
+  )
+  useLayoutEffect(() => {
+    syncCommittedCommentRanges(
+      fileContainerRef.current ?? groupRef.current?.querySelector('diffs-container'),
+      committedComments
+    )
+  }, [committedComments])
+  const scrollToLineRange = useCallback(
+    (start: number, end: number) => {
+      const normalized = normalizeRange({ start, end })
+      if (!normalized) return
+      setCommentDraft(null)
+      setLocationDismissed(true)
+      setFocusedCommentRange(normalized)
+      const instance = fileInstanceRef.current
+      const node = fileContainerRef.current
+      const viewport = virtualizer.getRoot()
+      if (!instance || !node || !viewport) return
+      const position = instance.getLinePosition(normalized.start)
+      if (!position) return
+      const top = virtualizer.getOffsetInScrollContainer(node) + position.top
+      const scrollTop = viewport instanceof Document ? window.scrollY : viewport.scrollTop
+      const viewportHeight = viewport instanceof Document ? window.innerHeight : viewport.clientHeight
+      if (viewportHeight > 0 && (top < scrollTop || top >= scrollTop + viewportHeight)) {
+        virtualizer.markDOMDirty()
+        virtualizer.scrollTo({ top, behavior: 'instant' })
+      }
+    },
+    [virtualizer]
   )
 
-  const options = useMemo<FileOptions<undefined, undefined>>(
+  const options = useMemo<FileOptions<FileAnnotationMetadata, undefined>>(
     () => ({
       disableFileHeader: true,
-      onPostRender: navigateToLocation,
+      onPostRender: handlePostRender,
       preferredHighlighter: 'highlights',
       useTokenTransformer: true,
       theme,
       themeType: isCodeThemeDark ? 'dark' : 'light',
       overflow: wrapLines && canWrap ? 'wrap' : 'scroll',
       disableLineNumbers: !showLineNumbers,
-      ...(commentable && { enableGutterUtility: true, onGutterUtilityClick: openCommentDraft }),
+      ...(commentable && {
+        enableGutterUtility: true,
+        onGutterUtilityClick: openCommentDraft,
+        onLineSelectionStart: handleLineSelectionStart,
+        onLineSelectionChange: handleLineSelectionChange,
+        onLineSelectionEnd: handleLineSelectionEnd
+      }),
       unsafeCSS:
         (theme === CHERRY_CODE_THEME ? CHERRY_EDITOR_CSS : '') +
           whitespaceCss(indentGuides, showWhitespace) +
-          (commentable ? COMMENT_BUTTON_CSS : '') || undefined
+          (showCommentStyles ? COMMENT_BUTTON_CSS : '') || undefined
     }),
     [
       theme,
@@ -231,11 +413,15 @@ export default function FileEditor({
       indentGuides,
       showWhitespace,
       commentable,
+      showCommentStyles,
       openCommentDraft,
-      navigateToLocation
+      handleLineSelectionStart,
+      handleLineSelectionChange,
+      handleLineSelectionEnd,
+      handlePostRender
     ]
   )
-  const editorOptions = useMemo<EditorOptions<'file', undefined, undefined>>(
+  const editorOptions = useMemo<EditorOptions<'file', FileAnnotationMetadata, undefined>>(
     () => ({
       readOnly: !editable,
       ownsVerticalViewport: true,
@@ -246,26 +432,63 @@ export default function FileEditor({
     [editable]
   )
   const handleChange = useCallback(
-    ({ file, lineAnnotations }: { file: FileContents; lineAnnotations?: LineAnnotation<undefined>[] }) => {
+    ({ file, lineAnnotations }: { file: FileContents; lineAnnotations?: LineAnnotation<FileAnnotationMetadata>[] }) => {
       lastEdit.current = file.contents
       liveContents.current = file.contents
-      // Pierre remaps annotations through edits; the open draft box follows its line.
-      const end = lineAnnotations?.[0]?.lineNumber
-      if (end !== undefined) {
-        setCommentDraft((draft) =>
-          draft && draft.end !== end ? { start: Math.max(1, draft.start + end - draft.end), end } : draft
-        )
+      // Pierre remaps annotations through edits; follow draft and committed entries by metadata.
+      if (lineAnnotations?.length) {
+        const draftEntry = lineAnnotations.find((entry) => entry.metadata?.hasDraft)
+        if (draftEntry) {
+          const end = draftEntry.lineNumber
+          setCommentDraft((draft) =>
+            draft && draft.end !== end ? { start: Math.max(1, draft.start + end - draft.end), end } : draft
+          )
+        }
+        const currentCommitted = committedCommentsRef.current
+        if (onUpdateCommittedComments && currentCommitted.length > 0) {
+          const nextEndById = new Map<string, number>()
+          for (const entry of lineAnnotations) {
+            for (const id of entry.metadata?.committedIds ?? []) nextEndById.set(id, entry.lineNumber)
+          }
+          let changed = false
+          const remapped = currentCommitted.map((comment) => {
+            const nextEnd = nextEndById.get(comment.id)
+            if (nextEnd === undefined || nextEnd === comment.endLine) return comment
+            changed = true
+            return {
+              ...comment,
+              startLine: Math.max(1, comment.startLine + nextEnd - comment.endLine),
+              endLine: nextEnd
+            }
+          })
+          if (changed) onUpdateCommittedComments(remapped)
+        }
       }
       onChange?.(file.contents)
     },
-    [onChange]
+    [onChange, onUpdateCommittedComments]
+  )
+  const committedById = useMemo(
+    () => new Map(committedComments.map((comment) => [comment.id, comment])),
+    [committedComments]
   )
   // An empty list, not undefined: Pierre keeps its previous annotations when the prop is absent.
-  const commentAnnotations = useMemo<LineAnnotation<undefined>[]>(
-    () => (commentDraft ? [{ lineNumber: commentDraft.end }] : []),
-    [commentDraft]
-  )
-  const groupRef = useRef<HTMLDivElement>(null)
+  // Group by lineNumber so Pierre never renders duplicate slots for the same line.
+  const commentAnnotations = useMemo<LineAnnotation<FileAnnotationMetadata>[]>(() => {
+    const byLine = new Map<number, { committedIds: string[]; hasDraft: boolean }>()
+    for (const comment of committedComments) {
+      const endLine = Math.max(1, Math.max(comment.startLine, comment.endLine))
+      const bucket = byLine.get(endLine) ?? { committedIds: [], hasDraft: false }
+      bucket.committedIds.push(comment.id)
+      byLine.set(endLine, bucket)
+    }
+    if (commentDraft) {
+      const bucket = byLine.get(commentDraft.end) ?? { committedIds: [], hasDraft: false }
+      bucket.hasDraft = true
+      byLine.set(commentDraft.end, bucket)
+    }
+    return [...byLine.entries()].sort(([a], [b]) => a - b).map(([lineNumber, metadata]) => ({ lineNumber, metadata }))
+  }, [commentDraft, committedComments])
   const closeCommentDraft = useCallback((reason: 'escape' | 'blur') => {
     setCommentDraft(null)
     if (reason !== 'escape') return
@@ -287,6 +510,42 @@ export default function FileEditor({
     },
     [commentDraft, onLineComment]
   )
+  const removeCommittedComment = useCallback(
+    (comment: CommittedLineComment) => {
+      setFocusedCommentRange((current) =>
+        current && current.start === comment.startLine && current.end === comment.endLine ? null : current
+      )
+      onRemoveCommittedComment?.(comment.id)
+    },
+    [onRemoveCommittedComment]
+  )
+  const clearTransientSelection = useCallback(() => {
+    setFocusedCommentRange(null)
+    setLocationDismissed(true)
+  }, [])
+  const handleGroupPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!focusedCommentRange && !activeLocationRange) return
+      const path = event.nativeEvent.composedPath()
+      const keepSelection = path.some(
+        (node) =>
+          node instanceof Element &&
+          (node.hasAttribute('data-committed-comment-anchor') ||
+            node.hasAttribute('data-file-comment-box') ||
+            node.hasAttribute('data-utility-button'))
+      )
+      if (!keepSelection) clearTransientSelection()
+    },
+    [activeLocationRange, clearTransientSelection, focusedCommentRange]
+  )
+  const handleGroupKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.nativeEvent.isComposing || event.key !== 'Escape' || commentDraft) return
+      if (!focusedCommentRange && !activeLocationRange) return
+      clearTransientSelection()
+    },
+    [activeLocationRange, clearTransientSelection, commentDraft, focusedCommentRange]
+  )
   const attachViewport = useCallback(
     (node: HTMLDivElement | null) => {
       if (!node) {
@@ -301,43 +560,96 @@ export default function FileEditor({
     },
     [expanded, virtualizer]
   )
+  const file = (
+    <File
+      file={input.file}
+      metrics={metrics}
+      options={options}
+      edit={createEditor !== undefined}
+      editorOptions={editorOptions}
+      editStateKey={sessionKey}
+      onEditChange={editable ? handleChange : undefined}
+      onEditComplete={() => 'accept'}
+      lineAnnotations={commentAnnotations}
+      // Always pass null instead of undefined so Pierre clears stale highlights when comments or location disappear.
+      selectedLines={activeSelectionRange}
+      renderAnnotation={
+        showCommentStyles
+          ? (annotation) => {
+              const metadata = annotation.metadata
+              if (!metadata) return null
+              const items = metadata.committedIds
+                .map((id) => committedById.get(id))
+                .filter((item): item is CommittedLineComment => item !== undefined)
+              const hasDraft = metadata.hasDraft && commentDraft !== null
+              if (items.length === 0 && !hasDraft) return null
+              return (
+                <>
+                  {items.map((item) => {
+                    const rangeText = formatLineRangeLabel(item.startLine, item.endLine)
+                    return (
+                      <div
+                        key={item.id}
+                        data-committed-comment-anchor={item.id}
+                        className="sticky left-2 mx-2 my-1 flex w-fit max-w-[min(42rem,calc(100cqw-6rem))] items-center gap-1 rounded-md border border-border bg-card/95 px-2 py-1 font-sans text-xs shadow-xs">
+                        <button
+                          type="button"
+                          onClick={() => scrollToLineRange(item.startLine, item.endLine)}
+                          className="flex min-w-0 cursor-pointer items-center gap-1.5 text-left hover:underline focus-visible:underline">
+                          <MessageSquareText size={12} className="shrink-0 text-primary" aria-hidden />
+                          <span className="shrink-0 font-mono font-medium text-primary">{rangeText}</span>
+                          <span className="truncate text-muted-foreground">{item.comment}</span>
+                        </button>
+                        {onRemoveCommittedComment ? (
+                          <button
+                            type="button"
+                            aria-label={t('common.delete')}
+                            onClick={() => removeCommittedComment(item)}
+                            className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
+                            <X size={12} aria-hidden />
+                          </button>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                  {hasDraft ? (
+                    // Unwrapped rows are as wide as the longest line; size to the visible editor and stay in view.
+                    <FileCommentBox
+                      rangeLabel={formatLineRangeLabel(commentDraft.start, commentDraft.end)}
+                      className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
+                      onSubmit={submitComment}
+                      onCancel={closeCommentDraft}
+                    />
+                  ) : null}
+                </>
+              )
+            }
+          : undefined
+      }
+      style={
+        {
+          '--diffs-font-family': 'var(--code-font-family)',
+          '--diffs-font-size': `${fontSize}px`,
+          '--diffs-line-height': `${lineHeight}px`,
+          '--diffs-tab-size': tabSize
+        } as CSSProperties
+      }
+    />
+  )
   const surface = (
     <div
       ref={attachViewport}
-      className={cn('pb-[var(--chat-composer-inset,0px)]', expanded ? 'min-h-full' : 'h-full min-h-0 overflow-auto')}>
-      <File
-        file={input.file}
-        metrics={metrics}
-        options={options}
-        edit={createEditor !== undefined}
-        editorOptions={editorOptions}
-        editStateKey={sessionKey}
-        onEditChange={editable ? handleChange : undefined}
-        onEditComplete={() => 'accept'}
-        lineAnnotations={commentAnnotations}
-        // The gutter click selects lines; clear it so the box sits on the editor's own background.
-        selectedLines={commentable && !location ? null : undefined}
-        renderAnnotation={
-          commentable
-            ? () => (
-                // Unwrapped rows are as wide as the longest line; size to the visible editor and stay in view.
-                <FileCommentBox
-                  className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
-                  onSubmit={submitComment}
-                  onCancel={closeCommentDraft}
-                />
-              )
-            : undefined
-        }
-        style={
-          {
-            '--diffs-font-family': 'var(--code-font-family)',
-            '--diffs-font-size': `${fontSize}px`,
-            '--diffs-line-height': `${lineHeight}px`,
-            '--diffs-tab-size': tabSize
-          } as CSSProperties
-        }
-      />
+      role={scrollViewportLabel && !expanded ? 'region' : undefined}
+      aria-label={!expanded ? scrollViewportLabel : undefined}
+      tabIndex={scrollViewportLabel && !expanded ? 0 : undefined}
+      className={cn(
+        'pb-[var(--chat-composer-inset,0px)]',
+        expanded ? 'min-h-full' : 'h-full min-h-0 overflow-auto',
+        scrollViewportLabel &&
+          !expanded &&
+          'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+      )}>
+      {createEditor ? <EditProvider createEditor={createEditor}>{file}</EditProvider> : file}
       {scrollPastEnd && !expanded ? <div aria-hidden style={{ height: `calc(100% - ${lineHeight}px)` }} /> : null}
     </div>
   )
@@ -347,10 +659,12 @@ export default function FileEditor({
       ref={groupRef}
       role="group"
       aria-label={fileName}
+      onPointerDown={handleGroupPointerDown}
+      onKeyDown={handleGroupKeyDown}
       className={cn(
         'flex min-h-0 flex-1 flex-col select-text',
         // The comment box sizes itself against the visible editor width.
-        commentable && '@container',
+        showCommentStyles && '@container',
         !expanded && 'overflow-hidden',
         className
       )}
@@ -364,9 +678,7 @@ export default function FileEditor({
       }>
       {loadFailed ? <p role="alert">{t('file_preview.load_error.description')}</p> : null}
       <PierreWorkerPoolProvider>
-        <VirtualizerContext value={virtualizer}>
-          {createEditor ? <EditProvider createEditor={createEditor}>{surface}</EditProvider> : surface}
-        </VirtualizerContext>
+        <VirtualizerContext value={virtualizer}>{surface}</VirtualizerContext>
       </PierreWorkerPoolProvider>
     </div>
   )

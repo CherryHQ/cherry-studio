@@ -17,6 +17,7 @@ const quickPanel = {
   updateList: vi.fn(),
   updateFooterActions: vi.fn(),
   isVisible: false,
+  isLoading: false,
   symbol: '',
   list: [],
   defaultIndex: 0,
@@ -921,4 +922,25 @@ describe('hasUnifiedQuickPanelRootContent', () => {
       ])
     ).toBe(true)
   })
+})
+
+it('waits only for searchable launchers included in the root panel', () => {
+  const pending: ComposerToolLauncher = {
+    id: 'catalog',
+    label: 'Catalog',
+    icon: 'icon',
+    kind: 'command',
+    sources: ['root-panel'],
+    rootSearchLoading: true
+  }
+  const options = (launcher: ComposerToolLauncher) => createUnifiedQuickPanelOpenOptions([launcher], { quickPanel })
+  expect(options(pending).isLoading).toBe(true)
+  expect(options({ ...pending, hidden: true }).isLoading).toBeFalsy()
+  expect(options({ ...pending, disabled: true }).isLoading).toBeFalsy()
+  expect(
+    createUnifiedQuickPanelOpenOptions([pending], { quickPanel, excludedLauncherIds: new Set(['catalog']) }).isLoading
+  ).toBeFalsy()
+  const parent = { ...pending, id: 'parent', rootSearchLoading: false, submenu: [pending] }
+  expect(options(parent).isLoading).toBe(true)
+  expect(options({ ...parent, disabled: true }).isLoading).toBeFalsy()
 })

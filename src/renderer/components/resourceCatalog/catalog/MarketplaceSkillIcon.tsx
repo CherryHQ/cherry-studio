@@ -15,7 +15,6 @@ import {
 } from 'lucide-react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
-import { getMonogram } from '@renderer/utils/monogram'
 import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
@@ -37,13 +36,10 @@ const icons = {
 
 export function MarketplaceSkillIcon({
   skill,
-  name,
   large = false,
   size
 }: {
   skill: Pick<MarketplaceSkill, 'icon' | 'sourceUrl'> & { githubRepoUrl?: string | null }
-  /** When given, icon-less skills show its monogram instead of the generic sparkles. */
-  name?: string
   large?: boolean
   size?: 'sm' | 'md' | 'lg'
 }) {
@@ -68,17 +64,10 @@ export function MarketplaceSkillIcon({
       </Avatar>
     )
   }
-  const monogram = name && !(skill.icon && Object.hasOwn(icons, skill.icon)) ? getMonogram(name) : null
   return (
     <div
       className={`flex shrink-0 items-center justify-center border border-border-subtle bg-background text-muted-foreground ${boxClass}`}>
-      {monogram ? (
-        <span aria-hidden="true" className={resolvedSize === 'sm' ? 'text-sm font-medium' : 'text-base font-medium'}>
-          {monogram}
-        </span>
-      ) : (
-        <Icon className={iconClass} strokeWidth={1.5} aria-hidden="true" />
-      )}
+      <Icon className={iconClass} strokeWidth={1.5} aria-hidden="true" />
     </div>
   )
 }

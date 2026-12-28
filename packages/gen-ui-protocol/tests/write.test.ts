@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  collectGenUiIssues,
-  formatGenUiIssue,
-  findGenUiIssues,
-  type GenUiInput,
-  genUiInputSchema,
-  repairGenUiInput
-} from '../src'
+import { collectGenUiIssues, formatGenUiIssue, type GenUiInput, genUiInputSchema, repairGenUiInput } from '../src'
+
+const describeIssues = (input: GenUiInput) => collectGenUiIssues(input).map(formatGenUiIssue)
 
 function issues(elements: unknown[]): string[] {
-  return findGenUiIssues(genUiInputSchema.parse({ elements }))
+  return describeIssues(genUiInputSchema.parse({ elements }))
 }
 
 describe('encoded tool input repair', () => {
@@ -77,7 +72,7 @@ describe('structural checks', () => {
         { id: 'send', type: 'Button', props: { label: 'Send', message: 'I am {name}.' } }
       ]
     }
-    expect(findGenUiIssues(input)).toEqual([])
+    expect(collectGenUiIssues(input)).toEqual([])
   })
 
   it('reports every structural issue', () => {

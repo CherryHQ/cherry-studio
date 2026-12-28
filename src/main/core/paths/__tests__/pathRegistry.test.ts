@@ -436,6 +436,13 @@ describe('buildPathRegistry', () => {
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
   })
 
+  it('keeps disposable workspace icons in the profile cache without creating it on lookup', () => {
+    expect(buildPathRegistry()['feature.agents.workspace_icon_cache']).toBe(
+      path.join('/mock/userData', 'Cache', 'WorkspaceIcons')
+    )
+    expect(shouldAutoEnsure('feature.agents.workspace_icon_cache')).toBe(false)
+  })
+
   it('registers builtin plugin user asset roots under cherry.home without auto-creating them', () => {
     const registry = buildPathRegistry()
 

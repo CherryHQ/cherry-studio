@@ -255,20 +255,24 @@ export function AddCustomMcpDialog({
         onDragLeave={() => setDragOver(false)}
         onDrop={(event) => void handleDrop(event)}
         data-testid="add-custom-mcp-dialog"
-        className={cn(dragOver && 'ring-2 ring-primary')}>
+        className={cn('flex max-h-[calc(100dvh-2rem)] flex-col', dragOver && 'ring-2 ring-primary')}>
         <DialogHeader>
           <DialogTitle>{t('extensions.add_menu.add_mcp')}</DialogTitle>
           <DialogDescription>{t('settings.mcp.addServer.createDescription')}</DialogDescription>
         </DialogHeader>
 
-        <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as CustomMcpDialogTab)} variant="line">
-          <TabsList className="w-full border-b border-border-subtle">
+        <Tabs
+          className="min-h-0 flex-auto"
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as CustomMcpDialogTab)}
+          variant="line">
+          <TabsList className="w-full shrink-0 border-b border-border-subtle">
             <TabsTrigger value="form">{t('extensions.mcp_dialog.form_tab')}</TabsTrigger>
             <TabsTrigger value="json">{t('extensions.mcp_dialog.json_tab')}</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="form" className="mt-4">
-            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 max-h-[55vh]">
+          <TabsContent value="form" className="mt-4 flex min-h-0 flex-auto flex-col">
+            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0 max-h-[55vh]">
               <Form {...form}>
                 <form className="flex flex-col gap-7" id="extensions-custom-mcp-form">
                   <McpIdentityFields {...fieldsProps} />
@@ -293,45 +297,47 @@ export function AddCustomMcpDialog({
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="json" className="mt-4">
-            <Form {...jsonForm}>
-              <form className="flex flex-col gap-3" id="extensions-custom-mcp-json-form">
-                <FormField
-                  control={jsonForm.control}
-                  name="serverConfig"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('settings.mcp.addServer.importFrom.tooltip')}</FormLabel>
-                      <FormControl>
-                        <LazyCodeEditor
-                          fontSize={fontSize - 1}
-                          value={field.value}
-                          placeholder={initialJsonExample}
-                          language="json"
-                          onChange={(newContent) => field.onChange(newContent)}
-                          height="48vh"
-                          expanded={false}
-                          wrapped
-                          options={{
-                            lint: true,
-                            lineNumbers: true,
-                            foldGutter: true,
-                            highlightActiveLine: true,
-                            keymap: true
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </form>
-            </Form>
+          <TabsContent value="json" className="mt-4 flex min-h-0 flex-auto flex-col">
+            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0">
+              <Form {...jsonForm}>
+                <form className="flex flex-col gap-3" id="extensions-custom-mcp-json-form">
+                  <FormField
+                    control={jsonForm.control}
+                    name="serverConfig"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('settings.mcp.addServer.importFrom.tooltip')}</FormLabel>
+                        <FormControl>
+                          <LazyCodeEditor
+                            fontSize={fontSize - 1}
+                            value={field.value}
+                            placeholder={initialJsonExample}
+                            language="json"
+                            onChange={(newContent) => field.onChange(newContent)}
+                            height="48vh"
+                            expanded={false}
+                            wrapped
+                            options={{
+                              lint: true,
+                              lineNumbers: true,
+                              foldGutter: true,
+                              highlightActiveLine: true,
+                              keymap: true
+                            }}
+                          />
+                        </FormControl>
+                        <FormMessage className="whitespace-pre-line wrap-anywhere" />
+                      </FormItem>
+                    )}
+                  />
+                </form>
+              </Form>
+            </ScrollArea>
           </TabsContent>
         </Tabs>
 
         {onHandoffArchive && (
-          <div className="flex items-center gap-2 rounded-lg border border-dashed border-border-subtle bg-background-subtle px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex shrink-0 items-center gap-2 rounded-lg border border-dashed border-border-subtle bg-background-subtle px-3 py-2 text-xs text-muted-foreground">
             <Package className="size-3.5 shrink-0" aria-hidden />
             <span>{t('extensions.mcp_dialog.archive_handoff_hint')}</span>
           </div>

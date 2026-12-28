@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { InputHTMLAttributes, LabelHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../events'
+import englishCatalog from '../../locales/en-us.json'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
 
 const mockGetReposRoot = vi.fn()
 const mockPreflightClone = vi.fn()
 const mockClone = vi.fn()
 const mockUnsubscribe = vi.fn()
+const mockTranslate = vi.fn((key: string) => key)
 const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
 
 const mockRpcClient = {
@@ -33,7 +37,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
       mockUnsubscribe(event)
     }
   },
-  usePluginTranslation: () => ({ t: (key: string) => key })
+  usePluginTranslation: () => ({ t: mockTranslate })
 }))
 
 vi.mock('@cherrystudio/ui', () => ({
@@ -61,6 +65,7 @@ describe('GitCloneWorkspaceSource', () => {
     cleanup()
     vi.unstubAllGlobals()
     vi.clearAllMocks()
+    mockTranslate.mockReset()
   })
 
   it('derives suggested name and target path for valid remotes and delegates clone with abort signal', async () => {
@@ -145,6 +150,24 @@ describe('GitCloneWorkspaceSource', () => {
     )
   })
 
+  it('lists the accepted HTTP scheme in the invalid repository URL hint', async () => {
+    const catalog: Record<string, string> = englishCatalog
+    mockTranslate.mockImplementation((key) => catalog[key] ?? key)
+    const user = userEvent.setup()
+    const onDraftChange = vi.fn<(draft: AgentWorkspaceSourceDraft) => void>()
+    render(<GitCloneWorkspaceSource disabled={false} onDraftChange={onDraftChange} />)
+
+    await screen.findByText('/Users/jd/.cherrystudio/repos')
+    const urlInput = screen.getByRole('textbox', { name: 'Repository URL' })
+    await user.type(urlInput, 'http://git.example.com/team/app.git')
+    expect(onDraftChange.mock.lastCall?.[0].canSubmit).toBe(true)
+
+    await user.clear(urlInput)
+    await user.type(urlInput, 'not-a-url')
+    expect(onDraftChange.mock.lastCall?.[0].canSubmit).toBe(false)
+    expect(screen.getByText(/^Enter a valid Git remote URL/).textContent).toContain('http://')
+  })
+
   it('probes the GitHub owner avatar only on URL blur and clears stale icons on edit', async () => {
     const probedImages: Array<{
       src: string
@@ -219,6 +242,34 @@ describe('GitCloneWorkspaceSource', () => {
     fireEvent.change(urlInput, { target: { value: 'git@git.example.com:team/app.git' } })
     fireEvent.blur(urlInput)
     expect(probedImages).toHaveLength(2)
+  })
+
+  async function preflightWithError(error: PluginError) {
+    const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
+    render(
+      <GitCloneWorkspaceSource
+        disabled={false}
+        initialState={{ url: 'https://git.example.com/team/app.git', branch: 'qa/release' }}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
+    mockPreflightClone.mockRejectedValueOnce(error)
+    return draftRef.current!.preflight!(new AbortController().signal)
+  }
+
+  it.each(['tag_not_branch', 'branch_not_found'])('localizes %s during preflight', async (reason) => {
+    const error = new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'fallback', { data: { reason } })
+    const key = `workspace.source.git_clone.error.${reason}`
+    await expect(preflightWithError(error)).resolves.toEqual({ status: 'rejected', message: key })
+    expect(mockTranslate).toHaveBeenCalledWith(key, { branch: 'qa/release' })
+  })
+
+  it.each([PluginErrorCode.CONFLICT, PluginErrorCode.CANCELLED])('propagates %s during preflight', async (code) => {
+    const error = new PluginError(code)
+    await expect(preflightWithError(error)).rejects.toBe(error)
   })
 
   it('supports background execution, preflight ready/clone, initialState restoration, and scoped clone progress events', async () => {

@@ -26,20 +26,35 @@ export const pluginName = z
   .string()
   .max(64)
   .regex(/^cherry\.[a-z0-9][a-z0-9.-]*$/)
+// The CLI keeps a version only when semver.valid(version) === version: no leading zeros, no empty
+// prerelease identifier, no build metadata and no main component above Number.MAX_SAFE_INTEGER.
+const mainComponent =
+  '(?:0|[1-9]\\d{0,14}|[1-8]\\d{15}|900[0-6]\\d{12}|90070\\d{11}|90071[0-8]\\d{10}|900719[0-8]\\d{9}' +
+  '|9007199[01]\\d{8}|90071992[0-4]\\d{7}|900719925[0-3]\\d{6}|9007199254[0-6]\\d{5}|90071992547[0-3]\\d{4}' +
+  '|9007199254740[0-8]\\d{2}|90071992547409[0-8]\\d|900719925474099[01])'
+const prereleaseIdentifier = '(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)'
 export const releaseVersion = z
   .string()
   .max(256)
-  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
+  .regex(
+    new RegExp(
+      `^${mainComponent}\\.${mainComponent}\\.${mainComponent}(?:-${prereleaseIdentifier}(?:\\.${prereleaseIdentifier})*)?$`
+    )
+  )
+
+export const nativeEntries = {
+  server: `./${namespace}/server/index.mjs`,
+  ui: `./${namespace}/ui/index.mjs`
+} as const
 
 const extension = z
   .strictObject({
     $schema: z.literal(extensionId),
     engines,
-    contracts: z.record(key, range).optional(),
     native: z
       .strictObject({
-        server: z.literal(`./${namespace}/server/index.mjs`).optional(),
-        ui: z.literal(`./${namespace}/ui/index.mjs`).optional()
+        server: z.literal(nativeEntries.server).optional(),
+        ui: z.literal(nativeEntries.ui).optional()
       })
       .meta({ minProperties: 1 }),
     hostAccess: z.array(hostCapability).meta({ uniqueItems: true }),
@@ -72,5 +87,53 @@ const officialFields = z.object({
   })
 })
 
+export const communityName = z
+  .string()
+  .max(64)
+  .regex(/^(?!(?:cherry|cherrystudio|builtin)\.)[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*$/)
+export const communityFieldsSchema = z.toJSONSchema(officialFields.extend({ name: communityName }), { io: 'input' })
+
 export type OfficialFields = z.infer<typeof officialFields>
 export const officialFieldsSchema = z.toJSONSchema(officialFields, { io: 'input' })
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const integrity = z.string().regex(/^sha512-[a-zA-Z0-9+/]{86}==$/)
+const id = pluginName.meta({ allOf: [rootSchema.properties.name] })
+
+// The catalog describes the signed payload. Key selection and signature verification belong to the release verifier.
+export const catalog = z.strictObject({
+  sequence: z.int().positive(),
+  expiresAt: z.int().positive().describe('UTC Unix time in seconds'),
+  releases: z.array(
+    z.strictObject({
+      pluginId: id,
+      version: releaseVersion,
+      channel: z.enum(['stable', 'preview']),
+      sourceSha: z.string().regex(/^[0-9a-f]{40}$/),
+      platform: z.enum([
+        'universal',
+        'darwin-arm64',
+        'darwin-x64',
+        'linux-x64',
+        'linux-arm64',
+        'win32-x64',
+        'win32-arm64'
+      ]),
+      engines,
+      capabilityDigest: digest,
+      assetUrl: z
+        .string()
+        .regex(
+          /^https:\/\/registry\.npmjs\.org\/@cherrystudio\/official-[a-z0-9.-]+\/-\/official-[a-zA-Z0-9.-]+\.tgz$/
+        ),
+      integrity,
+      tarballLength: z.int().positive()
+    })
+  ),
+  minimumSafeVersions: z.record(id, releaseVersion),
+  revocations: z.array(z.strictObject({ pluginId: id, integrity }))
+})
+
+export type Catalog = z.infer<typeof catalog>
+export type Release = Catalog['releases'][number]
+export const catalogSchema = z.toJSONSchema(catalog, { io: 'input' })

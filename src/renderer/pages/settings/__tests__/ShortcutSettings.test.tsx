@@ -114,7 +114,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       label: string
       suffix?: React.ReactNode
     }) => {
-      void active
       void icon
       return (
         <button type="button" {...props}>

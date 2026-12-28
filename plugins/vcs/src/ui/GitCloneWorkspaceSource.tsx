@@ -1,6 +1,7 @@
 import { FolderGit2, GitBranch, Link2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { usePluginEventSubscriber, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Input, Label } from '@cherrystudio/ui'
@@ -199,13 +200,34 @@ export function GitCloneWorkspaceSource({ disabled, initialState, onDraftChange 
         if (!parsedUrl || branchInvalid) {
           throw new Error(tRef.current('workspace.source.git_clone.invalid_url'))
         }
-        const result = await client.repo.preflightClone(
-          {
-            url: parsedUrl.url,
-            ...(trimmedBranch ? { branch: trimmedBranch } : {})
-          },
-          { signal }
-        )
+        let result
+        try {
+          result = await client.repo.preflightClone(
+            {
+              url: parsedUrl.url,
+              ...(trimmedBranch ? { branch: trimmedBranch } : {})
+            },
+            { signal }
+          )
+        } catch (error) {
+          if (!(error instanceof PluginError) || error.code !== PluginErrorCode.INVALID_ARGUMENT) throw error
+          const { data } = error
+          if (!data || typeof data !== 'object' || !('reason' in data)) throw error
+          const branch = 'branch' in data && typeof data.branch === 'string' ? data.branch : trimmedBranch
+          if (data.reason === 'tag_not_branch') {
+            return {
+              status: 'rejected',
+              message: tRef.current('workspace.source.git_clone.error.tag_not_branch', { branch })
+            }
+          }
+          if (data.reason === 'branch_not_found') {
+            return {
+              status: 'rejected',
+              message: tRef.current('workspace.source.git_clone.error.branch_not_found', { branch })
+            }
+          }
+          throw error
+        }
         if (result.status === 'ready') {
           const latestSuggestedIcon =
             resolvedIconRef.current?.key === parsedUrl.canonicalKey ? resolvedIconRef.current.icon : suggestedIcon

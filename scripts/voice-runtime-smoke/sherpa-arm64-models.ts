@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { getModelBundle } from '../../src/main/ai/localModel/catalog/catalog'
+import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 
 async function main() {
   for (const id of ['kokoro-multi-lang-v1.1', 'funasr-nano-int8'] as const) {
-    for (const file of getModelBundle(id).files) {
+    for (const file of bundledModelAssets[id].files) {
       const source = file.sources?.find((source) => source.source === 'huggingface')
       assert(source?.repo && source.revision && source.remoteFile)
       const output = join('.native-models', id, file.relPath)

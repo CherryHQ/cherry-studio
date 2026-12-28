@@ -3,9 +3,8 @@ import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 
 import type { McpServer } from '../../../src/shared/data/types/mcpServer'
+import { openMcpServers } from '../regression/helpers/settings'
 import { expect, test } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
-import { uiLocator } from './utils/uiLocator'
 
 test('MCP server remains usable when legacy ping returns extra fields', async ({ mainWindow }, testInfo) => {
   test.setTimeout(120_000)
@@ -119,15 +118,12 @@ test('MCP server remains usable when legacy ping returns extra fields', async ({
   try {
     preferences = await prepare()
     await mainWindow.reload()
-    await openSettings(mainWindow)
-    const settings = uiLocator(mainWindow, 'settings.view')
-    await mainWindow.locator('[data-ui~="settings.navigation"]').getByRole('button', { name: /MCP$/ }).click()
-    const content = uiLocator(settings, 'settings.content')
+    const content = await openMcpServers(mainWindow)
     await content.getByRole('button', { name: 'Add', exact: true }).click()
-    await mainWindow.getByRole('menuitem', { name: 'Quick Create', exact: true }).click()
-    const create = mainWindow.getByRole('dialog').filter({ hasText: 'Quick Create' }).first()
-    await create.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
-    await create.getByRole('combobox').first().click()
+    await mainWindow.getByRole('menuitem', { name: /^Add custom MCP server\b/ }).click()
+    const create = mainWindow.getByRole('dialog', { name: 'Add custom MCP server', exact: true })
+    await create.locator('input[name="name"]').fill(name)
+    await create.getByRole('combobox').click()
     await mainWindow.getByRole('option', { name: 'Streamable HTTP (streamableHttp)', exact: true }).click()
     await create.getByPlaceholder('http://localhost:3000/mcp').fill(`${server.url}/mcp`)
     await create.getByRole('button', { name: 'Add', exact: true }).click()

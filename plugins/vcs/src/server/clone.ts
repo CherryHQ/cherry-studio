@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -7,11 +8,13 @@ import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { type CloneProgressUpdate, createCloneProgressStream, sanitizeCloneLogLine } from '../contract/cloneProgress'
 import { isValidGitBranchName, type ParsedGitRemoteUrl, parseGitRemoteUrl } from '../remoteUrl'
 import { type Git, GitCommandError, GitUnavailableError } from './git'
-import { currentBranch, readRepo } from './repo'
+import { currentHeadRef, readRepo } from './repo'
 import { isSafeManagedRoot } from './worktreeProvisioner'
 
 export const CLONE_STALL_TIMEOUT_MS = 90_000
 export const CLONE_TOTAL_TIMEOUT_MS = 15 * 60_000
+const REMOTE_BRANCH_CHECK_TIMEOUT_MS = 30_000
+const EXISTING_CHECKOUT_BRANCH_CHECK_TIMEOUT_MS = 10_000
 const CLONE_LOCK_STALE_GRACE_MS = 5_000
 const RENAME_CONFLICT_CODES = new Set(['EEXIST', 'ENOTEMPTY', 'EPERM', 'ENOTDIR', 'EISDIR'])
 
@@ -221,6 +224,53 @@ async function acquireCloneLock(lockPath: string, targetDir: string): Promise<()
   }
 }
 
+async function verifyRemoteBranch(
+  git: Git,
+  url: string,
+  branch: string,
+  signal?: AbortSignal,
+  timeoutMs = REMOTE_BRANCH_CHECK_TIMEOUT_MS
+): Promise<void> {
+  const head = `refs/heads/${branch}`
+  const tag = `refs/tags/${branch}`
+  let output: string
+  try {
+    output = await git.run(['ls-remote', '--heads', '--tags', '--', url, head, tag], {
+      cwd: tmpdir(),
+      signal,
+      timeoutMs
+    })
+  } catch (error) {
+    if (isAbortLikeError(error, signal)) {
+      throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', { outcome: 'not-dispatched' })
+    }
+    if (error instanceof GitUnavailableError) {
+      throw new PluginError(PluginErrorCode.UNAVAILABLE, error.message, { outcome: 'not-dispatched' })
+    }
+    if (error instanceof GitCommandError) {
+      const cause = error.cause as { killed?: boolean; signal?: string } | undefined
+      const timedOut = error.timedOut || (cause?.killed && cause.signal)
+      throw new PluginError(
+        timedOut ? PluginErrorCode.TIMEOUT : PluginErrorCode.INTERNAL,
+        sanitizeCloneLogLine(error.stderr || error.message) || 'Failed to check remote Git branch',
+        { outcome: 'not-dispatched' }
+      )
+    }
+    throw error
+  }
+
+  const refs = output.split(/\r?\n/).map((line) => line.split('\t')[1])
+  if (refs.includes(head)) return
+  const isTag = refs.includes(tag) || refs.includes(`${tag}^{}`)
+  throw new PluginError(
+    PluginErrorCode.INVALID_ARGUMENT,
+    isTag
+      ? `"${branch}" is a Git tag, not a branch. Enter a remote branch name.`
+      : `Remote branch "${branch}" was not found.`,
+    { outcome: 'not-dispatched', data: { reason: isTag ? 'tag_not_branch' : 'branch_not_found', branch } }
+  )
+}
+
 async function inspectExistingCheckout(
   git: Git,
   targetDir: string,
@@ -322,9 +372,9 @@ async function inspectExistingCheckout(
   }
 
   if (branch) {
-    let activeBranch: string | null
+    let activeRef: string | null
     try {
-      activeBranch = await currentBranch(git, targetDir, signal)
+      activeRef = await currentHeadRef(git, targetDir, signal)
     } catch (error) {
       if (isAbortLikeError(error, signal)) {
         throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
@@ -334,7 +384,20 @@ async function inspectExistingCheckout(
       }
       throw error
     }
-    if (activeBranch !== branch) {
+    // Short names can include "heads/" when a tag shares the branch name.
+    if (activeRef !== `refs/heads/${branch}`) {
+      try {
+        await verifyRemoteBranch(git, parsed.url, branch, signal, EXISTING_CHECKOUT_BRANCH_CHECK_TIMEOUT_MS)
+      } catch (error) {
+        // An unreachable remote still leaves a definite local checkout conflict.
+        if (
+          error instanceof PluginError &&
+          (error.code === PluginErrorCode.INVALID_ARGUMENT || error.code === PluginErrorCode.CANCELLED)
+        ) {
+          throw error
+        }
+      }
+      const activeBranch = activeRef?.replace(/^refs\/heads\//, '')
       throw new PluginError(
         PluginErrorCode.CONFLICT,
         activeBranch
@@ -448,6 +511,8 @@ export async function preflightGitClone(
     )
   }
 
+  if (branch) await verifyRemoteBranch(git, parsed.url, branch, input.signal)
+
   return {
     status: 'clone',
     targetDir,
@@ -531,6 +596,17 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
         throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
           outcome: 'unknown'
         })
+      }
+
+      // A branch can disappear after preflight and Git can fall back to a same-named tag.
+      if (branch && (await currentHeadRef(git, stagingCheckout, input.signal)) !== `refs/heads/${branch}`) {
+        throw new PluginError(
+          PluginErrorCode.INVALID_ARGUMENT,
+          `Git did not check out the requested branch "${branch}".`,
+          {
+            outcome: 'unknown'
+          }
+        )
       }
 
       await assertSafeCloneDestination(resolvedRoot, targetDir)

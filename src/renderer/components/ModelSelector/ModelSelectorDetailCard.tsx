@@ -229,7 +229,7 @@ export function ModelSelectorDetailCardContent({
 
       {hasCapabilityDetails ? (
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
-          <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} />
+          <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} wrap />
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
           <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} wrap />
           <DetailRow label={t('agent.speed.label')} value={fastModeDetail} />
@@ -247,6 +247,7 @@ export function ModelSelectorDetailCardContent({
 
 export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   item,
+  disabled,
   provider,
   portalContainer,
   description,
@@ -255,6 +256,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   children
 }: {
   item: ModelSelectorModelItem
+  disabled?: boolean
   provider: Provider
   portalContainer?: HoverCardPortalContainer | null
   description?: ReactNode
@@ -273,6 +275,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   )
   return (
     <ModelSelectorHoverCard
+      disabled={disabled}
       portalContainer={portalContainer}
       content={
         <ModelSelectorDetailCardContent
@@ -292,14 +295,17 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
 })
 
 export function ModelSelectorHoverCard({
+  disabled,
   children,
   portalContainer,
   content
 }: {
+  disabled?: boolean
   children: ReactNode
   portalContainer?: HoverCardPortalContainer | null
   content: ReactNode
 }) {
+  const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLElement | null>(null)
   const [side, setSide] = useState<HorizontalHoverCardSide>('right')
   const align = getDetailCardAlign()
@@ -315,8 +321,19 @@ export function ModelSelectorHoverCard({
     setSide(getDetailCardSide(triggerRef.current))
   }, [])
 
+  // Clear an already open card so ending the drag cannot reopen it.
+  if (disabled && open) setOpen(false)
+
   return (
-    <HoverCard openDelay={DETAIL_CARD_OPEN_DELAY} closeDelay={100} onOpenChange={(open) => open && updateSide()}>
+    <HoverCard
+      open={open}
+      openDelay={DETAIL_CARD_OPEN_DELAY}
+      closeDelay={100}
+      onOpenChange={(next) => {
+        if (disabled) return
+        if (next) updateSide()
+        setOpen(next)
+      }}>
       <HoverCardTrigger asChild ref={setTriggerElement}>
         {children}
       </HoverCardTrigger>

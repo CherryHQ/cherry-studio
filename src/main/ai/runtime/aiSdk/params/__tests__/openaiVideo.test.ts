@@ -265,6 +265,295 @@ describe('OpenAI native media wire contract', () => {
     ).rejects.toThrow()
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+
+  it('drops dangling calls for a pruned older video while preserving the active video and tool', async () => {
+    let body: any
+    let uploads = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (String(url).endsWith('/files')) {
+        uploads++
+        return Response.json({ id: 'file-video-b' })
+      }
+      body = JSON.parse(init!.body as string)
+      return completion()
+    })
+    const model = setup(fetch)
+    await generateText({
+      model,
+      tools,
+      providerOptions: { openai: { store: false } },
+      maxRetries: 0,
+      messages: [
+        { role: 'user', content: '[media omitted from this request to fit budget; name=video-a.mp4]' },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call_video_a',
+              toolName: 'video_read',
+              providerExecuted: true,
+              input: {
+                type: 'read',
+                execution: 'server',
+                fileId: 'file-video-a',
+                startSeconds: 0,
+                endSeconds: 5,
+                modalities: ['frames']
+              }
+            },
+            {
+              type: 'tool-result',
+              toolCallId: 'call_video_a',
+              toolName: 'video_read',
+              output: { type: 'json', value: { type: 'read', execution: 'server', output: { frames: [] } } }
+            },
+            { type: 'text', text: 'Video A summary' }
+          ]
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'file', data: video, mediaType: 'video/mp4', filename: 'video-b.mp4' },
+            { type: 'text', text: 'Compare with video B' }
+          ]
+        },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call_video_b',
+              toolName: 'video_read',
+              providerExecuted: true,
+              input: {
+                type: 'read',
+                execution: 'server',
+                fileId: 'file-video-b',
+                startSeconds: 0,
+                endSeconds: 5,
+                modalities: ['frames']
+              }
+            },
+            {
+              type: 'tool-result',
+              toolCallId: 'call_video_b',
+              toolName: 'video_read',
+              output: { type: 'json', value: { type: 'read', execution: 'server', output: { frames: [] } } }
+            },
+            { type: 'text', text: 'Video B summary' }
+          ]
+        },
+        { role: 'user', content: 'Compare both' }
+      ]
+    })
+
+    expect(uploads).toBe(1)
+    expect(body.input).toContainEqual(
+      expect.objectContaining({
+        role: 'user',
+        content: expect.arrayContaining([
+          { type: 'input_video_reference', execution: 'server', file_id: 'file-video-b' }
+        ])
+      })
+    )
+    expect(body.input).toContainEqual(
+      expect.objectContaining({ type: 'video_read_call', call_id: 'call_video_b', file_id: 'file-video-b' })
+    )
+    expect(body.input).toContainEqual(
+      expect.objectContaining({ type: 'video_read_call_output', call_id: 'call_video_b' })
+    )
+    expect(body.input).not.toContainEqual(expect.objectContaining({ call_id: 'call_video_a' }))
+    const serialized = JSON.stringify(body.input)
+    expect(serialized).toContain('Video A summary')
+    expect(serialized).toContain('Video B summary')
+    expect(body.tools).toContainEqual({ type: 'video_read', execution: 'server' })
+  })
+
+  it('drops stale video_read calls when an unpruned video re-uploads with a new file_id', async () => {
+    let body: any
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (String(url).endsWith('/files')) return Response.json({ id: 'file-new' })
+      body = JSON.parse(init!.body as string)
+      return completion()
+    })
+    const model = setup(fetch)
+    await generateText({
+      model,
+      tools,
+      providerOptions: { openai: { store: false } },
+      maxRetries: 0,
+      messages: [
+        ...videoMessages,
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call_meta_old',
+              toolName: 'video_read',
+              providerExecuted: true,
+              input: { type: 'metadata', execution: 'server', fileId: 'file-old' }
+            },
+            {
+              type: 'tool-result',
+              toolCallId: 'call_meta_old',
+              toolName: 'video_read',
+              output: {
+                type: 'json',
+                value: {
+                  type: 'metadata',
+                  execution: 'server',
+                  output: { durationSeconds: 5, width: 1280, height: 720, sourceFps: 30, hasAudio: true }
+                }
+              }
+            },
+            {
+              type: 'tool-call',
+              toolCallId: 'call_read_old',
+              toolName: 'video_read',
+              providerExecuted: true,
+              input: JSON.stringify({
+                type: 'read',
+                execution: 'server',
+                fileId: 'file-old',
+                startSeconds: 0,
+                endSeconds: 5,
+                modalities: ['frames']
+              })
+            },
+            {
+              type: 'tool-result',
+              toolCallId: 'call_read_old',
+              toolName: 'video_read',
+              output: { type: 'json', value: { type: 'read', execution: 'server', output: { frames: [] } } }
+            },
+            { type: 'text', text: 'Earlier analysis' }
+          ]
+        },
+        { role: 'user', content: 'Check 0:03 again' }
+      ]
+    })
+
+    expect(body.input).toContainEqual(
+      expect.objectContaining({
+        role: 'user',
+        content: expect.arrayContaining([{ type: 'input_video_reference', execution: 'server', file_id: 'file-new' }])
+      })
+    )
+    const videoCallTypes = new Set([
+      'video_read_call',
+      'video_read_call_output',
+      'video_metadata_call',
+      'video_metadata_call_output'
+    ])
+    expect(body.input.filter((item: any) => videoCallTypes.has(item.type))).toEqual([])
+    const serialized = JSON.stringify(body.input)
+    expect(serialized).toContain('Earlier analysis')
+    expect(serialized).toContain('Check 0:03 again')
+    expect(body.tools).toContainEqual({ type: 'video_read', execution: 'server' })
+  })
+
+  it('drops video_read-only assistant messages and clears toolChoice targeting the removed tool', async () => {
+    let body: any
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      body = JSON.parse(init!.body as string)
+      return completion()
+    })
+    const model = setup(fetch)
+    await generateText({
+      model,
+      tools,
+      toolChoice: { type: 'tool', toolName: 'video_read' },
+      providerOptions: { openai: { store: false } },
+      maxRetries: 0,
+      messages: [
+        { role: 'user', content: '[media omitted from this request to fit budget]' },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call_stale',
+              toolName: 'video_read',
+              providerExecuted: true,
+              input: {
+                type: 'read',
+                execution: 'server',
+                fileId: 'file-stale',
+                startSeconds: 0,
+                endSeconds: 5,
+                modalities: ['frames']
+              }
+            },
+            {
+              type: 'tool-result',
+              toolCallId: 'call_stale',
+              toolName: 'video_read',
+              output: { type: 'json', value: { type: 'read', execution: 'server', output: { frames: [] } } }
+            }
+          ]
+        },
+        { role: 'user', content: 'Continue' }
+      ]
+    })
+
+    expect(
+      body.input.filter((item: any) => item.type === 'video_read_call' || item.type === 'video_read_call_output')
+    ).toEqual([])
+    expect(body.input.every((item: any) => item.role !== 'assistant')).toBe(true)
+    expect(body.tools).toBeUndefined()
+    expect(body.tool_choice).toBeUndefined()
+  })
+
+  it('preserves caller-defined function video_read history in text-only conversations', async () => {
+    let body: any
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      body = JSON.parse(init!.body as string)
+      return completion()
+    })
+    const model = setup(fetch)
+    await generateText({
+      model,
+      maxRetries: 0,
+      tools: {
+        video_read: tool({ inputSchema: jsonSchema({ type: 'object', properties: { url: { type: 'string' } } }) })
+      },
+      messages: [
+        { role: 'user', content: 'Inspect url' },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'fn_call_1',
+              toolName: 'video_read',
+              input: { url: 'https://example.com/v.mp4' }
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'fn_call_1',
+              toolName: 'video_read',
+              output: { type: 'text', value: 'ok' }
+            }
+          ]
+        },
+        { role: 'assistant', content: 'Done' },
+        { role: 'user', content: 'Thanks' }
+      ]
+    })
+
+    expect(body.input).toContainEqual(
+      expect.objectContaining({ type: 'function_call', call_id: 'fn_call_1', name: 'video_read' })
+    )
+    expect(body.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', call_id: 'fn_call_1' }))
+    expect(body.tools).toContainEqual(expect.objectContaining({ type: 'function', name: 'video_read' }))
+  })
 })
 
 it.each([false, true])('rejects unavailable hosted video tool before upload (collision=%s)', async (collision) => {

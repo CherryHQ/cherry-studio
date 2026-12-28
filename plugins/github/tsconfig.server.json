@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2022"],
+    "jsx": "react-jsx",
     "types": ["node"],
     "strict": true,
     "noImplicitReturns": true,
@@ -21,6 +22,6 @@
       "@cherrystudio/plugin-vcs/contract": ["../../plugins/vcs/src/contract/index.ts"]
     }
   },
-  "include": ["src/server/**/*.ts"],
+  "include": ["src/server/**/*.ts", "src/server/**/*.tsx"],
   "exclude": ["src/server/**/__tests__/**"]
 }

@@ -40,7 +40,6 @@ const RENDERER_SHARED_INPUTS = [
   'packages/remote-transport',
   'packages/ui',
   'packages/web-search',
-  'packages/agent-behavior',
   'packages/agent-runtime*'
 ]
 
@@ -91,7 +90,6 @@ const BUNDLE_UNITS = [
       'packages/ui/icons/providers',
       'packages/ui/src/styles',
       'packages/ui/scripts/build-theme-css.ts',
-      'packages/agent-behavior',
       'packages/agent-runtime*',
       'packages/gen-ui-protocol',
       'packages/remote-protocol',
@@ -168,7 +166,6 @@ const BUNDLE_UNITS = [
       'packages/ai-sdk-provider',
       'packages/provider-registry',
       'packages/web-search',
-      'packages/agent-behavior',
       'packages/agent-runtime*',
       'scripts/utilityProcessEntryGuard.ts'
     ],

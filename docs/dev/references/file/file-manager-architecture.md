@@ -225,8 +225,11 @@ File writes use the primitives in `src/main/utils/file/fs.ts`:
 3. rename it over the target;
 4. return the committed filesystem version.
 
-Keeping the temporary file beside the target avoids a cross-filesystem rename. Aborting or
-destroying an `AtomicWriteStream` removes the temporary file; only `.end()` enters the commit path.
+Keeping the temporary file beside the target avoids a cross-filesystem rename. For the buffer primitives
+(`atomicWriteFile`, `atomicWriteIfUnchanged`, `prepareAtomicWrite`) a final symlink is resolved first, so the
+target here may be the linked file rather than the path the caller passed; the stream variants rename over the
+link itself. Aborting or destroying an `AtomicWriteStream` removes the temporary file; only `.end()` enters
+the commit path.
 
 For internal entries, FileManager first marks content metadata pending, commits the prepared bytes,
 then stores the prepared size/hash. If bytes commit but DB finalization fails, the hash remains null

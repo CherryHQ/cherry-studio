@@ -1,5 +1,7 @@
 import { parse as parseWithDotenv } from 'dotenv'
 
+import { CliConfigError } from './file'
+
 /**
  * Parse a dotenv file into an ordered key-value map.
  *
@@ -14,26 +16,57 @@ export function parseDotenv(content: string): Map<string, string> {
   return new Map(Object.entries(parseWithDotenv(content)))
 }
 
+// python-dotenv also treats these control characters as edge whitespace.
+// oxlint-disable-next-line no-control-regex -- python-dotenv whitespace semantics.
+const DOTENV_EDGE_WHITESPACE = /^[\s\x1c-\x1f\x85]|[\s\x1c-\x1f\x85]$/
+
 // Bare (unquoted) dotenv values are truncated by standard dotenv parsers at the
 // first `#`, lose leading/trailing whitespace, and — for an embedded newline —
 // get split across physical lines (dropping everything after the first line).
 // Quote whenever that would otherwise corrupt the value on read-back by the CLI
 // tool's own loader.
 function needsDotenvQuoting(value: string): boolean {
-  return value === '' || /^\s|\s$|[\n\r"'#\\]/.test(value)
+  return value === '' || DOTENV_EDGE_WHITESPACE.test(value) || /[\n\r"'`#\\]/.test(value)
 }
 
-// The real `dotenv` package (used by the CLI tools that read these files back) only re-expands
-// literal `\n`/`\r` sequences inside a double-quoted value on read — it does NOT unescape `\\` or
-// `\"`, so injecting those escapes here would corrupt the value on read-back instead of preserving
-// it. A single-quoted value, by contrast, is taken back 100% literally with no escape processing at
-// all, so prefer it whenever the value has no embedded single quote to conflict with the wrapper.
-function quoteDotenvValue(value: string): string {
-  if (!value.includes("'")) return `'${value}'`
+// npm dotenv is Cherry's reader while python-dotenv is used by Vibe and Hermes; they disagree on
+// backticks and backslash escapes, so choose a representation both read back unchanged.
+function canSingleQuote(value: string): boolean {
+  // python-dotenv decodes `\\`/`\'`; both parsers let a trailing `\` escape the closing quote.
+  return !value.includes("'") && !value.includes('\r') && !value.includes('\\\\') && !value.endsWith('\\')
+}
+
+function canDoubleQuote(value: string): boolean {
+  // npm expands `\n`/`\r`; python-dotenv decodes `\\ \' \" \a \b \f \n \r \t \v`.
+  return !value.includes('"') && !value.endsWith('\\') && !/\\[\\'"abfnrtv\r\n]/.test(value)
+}
+
+// Bare values stay literal in both parsers; only `#` and a leading quote or backtick change meaning.
+function canRenderBare(value: string): boolean {
+  return value !== '' && !DOTENV_EDGE_WHITESPACE.test(value) && !/[\r\n#]/.test(value) && !/^['"`]/.test(value)
+}
+
+function doubleQuoteDotenvValue(value: string): string {
   return `"${value.replace(/\r/g, '\\r').replace(/\n/g, '\\n')}"`
 }
 
+function quoteDotenvValue(value: string): string {
+  if (canSingleQuote(value)) return `'${value}'`
+  if (canDoubleQuote(value)) return doubleQuoteDotenvValue(value)
+  if (canRenderBare(value)) return value
+  // No quoting style round-trips such values through both parsers; writing one would silently
+  // corrupt it on read-back.
+  throw new CliConfigError('code.cli_config.dotenv_value_incompatible', {})
+}
+
+// python-dotenv expands `${VAR}` / `${VAR:-default}` after quote handling, so no quote style
+// can preserve a value matching its POSIX variable pattern; npm dotenv leaves it literal.
+const PYTHON_DOTENV_POSIX_VARIABLE = /\$\{[^}:]*(?::-[^}]*)?\}/
+
 function renderDotenvEntry(key: string, value: string): string {
+  if (PYTHON_DOTENV_POSIX_VARIABLE.test(value)) {
+    throw new CliConfigError('code.cli_config.dotenv_value_incompatible', {})
+  }
   return `${key}=${needsDotenvQuoting(value) ? quoteDotenvValue(value) : value}`
 }
 
@@ -59,7 +92,8 @@ function hasUnescapedQuote(text: string, quote: string): boolean {
 }
 
 function splitDotenvBlocks(content: string): DotenvBlock[] {
-  const lines = content.split(/\r?\n/)
+  // npm dotenv normalizes CRLF and lone CR to LF before splitting entries.
+  const lines = content.split(/\r\n?|\n/)
   if (lines.at(-1) === '') lines.pop()
   const blocks: DotenvBlock[] = []
   for (let i = 0; i < lines.length; i++) {
@@ -87,7 +121,7 @@ function splitDotenvBlocks(content: string): DotenvBlock[] {
       if (!closed) blockLines.length = 1
     }
     // Demote to a verbatim line when dotenv itself cannot parse the block.
-    const key = match[1] in parseWithDotenv(blockLines.join('\n')) ? match[1] : null
+    const key = Object.hasOwn(parseWithDotenv(blockLines.join('\n')), match[1]) ? match[1] : null
     blocks.push({ key, lines: blockLines })
   }
   return blocks

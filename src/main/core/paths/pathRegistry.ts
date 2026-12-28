@@ -189,6 +189,10 @@ export function buildPathRegistry() {
     'feature.asr.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-asr-1.7b-8bit'),
     'feature.asr.funasr': path.join(appUserDataRuntime, 'models', 'funasr-nano'),
     'feature.mlx.binary': path.join(appUserDataToolchain, 'mlx-node'),
+
+    'feature.ffmpeg.binary': path.join(appUserDataToolchain, 'ffmpeg'),
+    'feature.llama_server.binary': path.join(appUserDataToolchain, 'llama-server'),
+    'feature.llm.models': path.join(appUserDataRuntime, 'models', 'gguf'),
     'feature.tts.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-tts-0.6b-customvoice-8bit'),
     'feature.tts.kokoro': path.join(appUserDataRuntime, 'models', 'kokoro-multi-lang-v1.1'),
 
@@ -303,6 +307,7 @@ export function buildPathRegistry() {
     'feature.agents.forks': path.join(appUserDataData, 'Agents', '.forks'), // owned fork snapshots; retained for Pi lineage
     'feature.agents.system_workspaces': path.join(appUserDataData, 'Agents', 'system'), // app-owned session workspaces
     'feature.agents.projects': path.join(CHERRY_HOME, 'projects'), // user-created empty project directories
+    'feature.agents.workspace_icon_cache': path.join(appUserData, 'Cache', 'WorkspaceIcons'),
     'feature.agents.builtin': path.join(appRootResources, 'builtin-agents'), // bundled agent templates (read-only)
     'feature.agents.assistant.manifest.file': path.join(
       appRootResources,
@@ -608,6 +613,8 @@ const NO_ENSURE = [
   'feature.agents.system_workspaces',
   // Materialized lazily only when the user creates an empty project inside it.
   'feature.agents.projects',
+  // Only the icon cache writer creates this directory. A lookup must stay read-only.
+  'feature.agents.workspace_icon_cache',
   // Claude Code owns materialization of its transcript store.
   'feature.agents.claude.projects',
   // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.

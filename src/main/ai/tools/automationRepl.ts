@@ -1,5 +1,8 @@
 import * as z from 'zod'
 
+export const AUTOMATION_REPL_TITLE = 'Run JavaScript'
+export const AUTOMATION_RESET_TITLE = 'Reset automation session'
+
 export function buildAutomationReplDescription(access: { browser: boolean; computer: boolean }): string {
   return [
     `Execute standard JavaScript with persistent top-level await and bindings. Independent of Code Mode. Only the automation capabilities enabled for this request and standard JS are available; no Node modules, filesystem, subprocesses, fetch or timers.`,

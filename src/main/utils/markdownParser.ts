@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 
 import matter from 'gray-matter'
-import { parse } from 'yaml'
+import { isMap, parse, parseDocument } from 'yaml'
 
 import { loggerService } from '@logger'
 import type { PluginMetadata } from '@main/utils/plugin'
@@ -111,6 +111,17 @@ function parseLooseValue(raw: string): unknown {
   }
 }
 
+function parseLooseInlineValue(raw: string): unknown {
+  try {
+    // "Use when: the user asks" re-parses as a block mapping; an inline value can only hold a flow one.
+    const node = parseDocument(raw, YAML_PARSE_OPTIONS).contents
+    if (isMap(node) && !node.flow) return raw
+  } catch {
+    // parseLooseValue keeps the raw text of a value YAML rejects.
+  }
+  return parseLooseValue(raw)
+}
+
 function parseFrontmatterLoose(content: string): Record<string, unknown> {
   const lines = content.split(/\r?\n/)
   if (lines.length === 0 || lines[0].trim() !== '---') {
@@ -148,7 +159,7 @@ function parseFrontmatterLoose(content: string): Record<string, unknown> {
       currentKey = keyMatch[1]
       const rest = keyMatch[2].trimStart()
       if (rest.length > 0) {
-        data[currentKey] = parseLooseValue(rest)
+        data[currentKey] = parseLooseInlineValue(rest)
         currentKey = null
       }
       continue
@@ -248,20 +259,20 @@ export async function parsePluginMetadata(
  *
  * @param dirPath - Directory to search in
  * @param basePath - Base path for calculating relative source paths
- * @param maxDepth - Maximum depth to search (default: 10 to prevent infinite loops)
+ * @param options - Limit search depth (default 10), include nested members or allow extra hidden root directories
  * @param currentDepth - Current search depth (used internally)
  * @returns Array of objects with absolute folder path and relative source path
  */
 export async function findAllSkillDirectories(
   dirPath: string,
   basePath: string,
-  maxDepth = 10,
+  options: { maxDepth?: number; includeNested?: boolean; additionalRootDirs?: ReadonlySet<string> } = {},
   currentDepth = 0
 ): Promise<Array<{ folderPath: string; sourcePath: string }>> {
   const results: Array<{ folderPath: string; sourcePath: string }> = []
 
   // Prevent excessive recursion
-  if (currentDepth > maxDepth) {
+  if (currentDepth > (options.maxDepth ?? 10)) {
     return results
   }
 
@@ -274,21 +285,23 @@ export async function findAllSkillDirectories(
       folderPath: dirPath,
       sourcePath: relativePath
     })
-    return results
+    // Repository members can have their own descriptors inside another skill's directory.
+    if (!options.includeNested) return results
   }
 
-  // Only search subdirectories if current directory doesn't have SKILL.md
   try {
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
 
     const isRoot = path.relative(basePath, dirPath) === ''
     for (const entry of entries) {
       if (entry.name === 'node_modules') continue
-      if (entry.name.startsWith('.') && !(isRoot && ALLOWED_HIDDEN_DIRS.has(entry.name))) continue
+      if (entry.name.startsWith('.')) {
+        if (!isRoot || !(ALLOWED_HIDDEN_DIRS.has(entry.name) || options.additionalRootDirs?.has(entry.name))) continue
+      }
       // Support both directories and symlinks pointing to directories
       if (await isDirectoryOrSymlinkToDirectory(entry, dirPath)) {
         const subDirPath = path.join(dirPath, entry.name)
-        const subResults = await findAllSkillDirectories(subDirPath, basePath, maxDepth, currentDepth + 1)
+        const subResults = await findAllSkillDirectories(subDirPath, basePath, options, currentDepth + 1)
         results.push(...subResults)
       }
     }
