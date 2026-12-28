@@ -19,6 +19,7 @@ import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type {
   RedactionAuditRecord,
+  RedactionDistinctValueItem,
   RedactionLayer,
   RedactionLiveEvent,
   RedactionOverviewStats,
@@ -80,22 +81,52 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
       days,
       ...(layerFilter !== 'all' ? { layer: layerFilter } : {}),
       ...(sourceFilter !== 'all' ? { sourceType: sourceFilter } : {}),
-      ...(providerFilter !== 'all' ? { providerId: providerFilter } : {}),
-      ...(search.trim() ? { search: search.trim() } : {})
+      ...(providerFilter !== 'all' ? { providerId: providerFilter } : {})
     }),
-    [days, layerFilter, sourceFilter, providerFilter, search]
+    [days, layerFilter, sourceFilter, providerFilter]
   )
 
-  const { data: requestsData } = useQuery('/redaction/requests', {
+  const keyword = mode === 'live' ? '' : search.trim()
+  const { data: requestList } = useQuery('/redaction/requests', {
     query: queryParams,
-    enabled: mode === 'requests'
+    enabled: mode === 'requests' && !keyword
   })
-  const requests = useMemo(() => (Array.isArray(requestsData) ? requestsData : []), [requestsData])
+  const { data: valueList } = useQuery('/redaction/values', {
+    query: queryParams,
+    enabled: mode === 'values' && !keyword
+  })
 
-  const { data: valuesData } = useQuery('/redaction/values', {
-    query: queryParams,
-    enabled: mode === 'values'
-  })
+  // Keep original-value keywords out of DataApi diagnostics and shared query caches.
+  const [matches, setMatches] = useState<{
+    requests?: RedactionAuditRecord[]
+    values?: RedactionDistinctValueItem[]
+    failed?: boolean
+  }>()
+  useEffect(() => {
+    if (!keyword) return
+    let active = true
+    const timer = setTimeout(async () => {
+      const input = { ...queryParams, search: keyword }
+      try {
+        const result =
+          mode === 'requests'
+            ? { requests: await ipcApi.request('redaction.search_requests', input) }
+            : { values: await ipcApi.request('redaction.search_values', input) }
+        if (active) setMatches(result)
+      } catch {
+        if (active) setMatches({ failed: true })
+      }
+    }, 300)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      setMatches(undefined)
+    }
+  }, [mode, keyword, queryParams])
+
+  const requestsData = keyword ? matches?.requests : requestList
+  const valuesData = keyword ? matches?.values : valueList
+  const requests = useMemo(() => (Array.isArray(requestsData) ? requestsData : []), [requestsData])
   const values = useMemo(() => (Array.isArray(valuesData) ? valuesData : []), [valuesData])
 
   useEffect(() => {
@@ -276,6 +307,7 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
             <Input
               className="h-8 w-48 pl-8 text-xs"
               placeholder={t('settings.redaction.audit.search_placeholder')}
+              maxLength={120}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -315,7 +347,9 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
       </div>
 
       {/* Content */}
-      {mode === 'requests' && (
+      {keyword && !matches && <div role="status">{t('common.loading')}</div>}
+      {keyword && matches?.failed && <div role="alert">{t('common.error')}</div>}
+      {mode === 'requests' && (!keyword || matches?.requests) && (
         <div className="flex flex-col gap-3">
           {groupedRequests.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted-foreground">
@@ -334,7 +368,7 @@ export function AuditConsoleSection({ days, overview }: AuditConsoleSectionProps
         </div>
       )}
 
-      {mode === 'values' && (
+      {mode === 'values' && (!keyword || matches?.values) && (
         <div className="flex flex-col divide-y divide-border/50">
           {values.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted-foreground">
