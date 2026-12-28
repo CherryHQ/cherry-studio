@@ -1091,13 +1091,16 @@ export class AgentService {
           // working pins of a session carrying its own model override on another
           // route, and the runtime pins per effective primary. Skipping also keeps
           // provider-registry lookups off the unrelated-update path.
-          // A model-only PATCH (the composer agent-default switch mentions no tier)
-          // likewise must not erase a tier another session is still using: that
-          // session's effective model after this PATCH differs from the new agent
-          // primary, and the tier is routable against it, so the runtime resolves
-          // that session's aliases from the stored tier. Clearing it would silently
-          // repoint the other conversation at its own primary. An explicit tier in
-          // the PATCH is the caller's intentional tier edit and is not preserved.
+          // A primary change likewise must not erase a tier another session is
+          // still using: that session's effective model after this PATCH differs
+          // from the new agent primary, and the tier is routable against it, so the
+          // runtime resolves that session's aliases from the stored tier. Clearing
+          // it would silently repoint the other conversation at its own primary.
+          // The composer switch mentions no tier, while the edit dialog and the
+          // config tool encode their derived auto-clear as an explicit `null` in
+          // the same PATCH as the primary change — both are the primary change
+          // dropping the tier, not a standalone clear, so both preserve. A newly
+          // chosen tier, and a clear with no primary change, stay caller intent.
           const modelChangedForTiers = updates.model !== undefined && updates.model !== current.model
           const tierScope = {
             planModel: modelChangedForTiers || updates.planModel !== undefined,
@@ -1113,7 +1116,10 @@ export class AgentService {
             )
             let otherSessionModels: string[] | null = null
             const preservedForOtherSession = (field: 'planModel' | 'smallModel'): boolean => {
-              if (!modelChangedForTiers || updates[field] !== undefined) return false
+              // A chosen pin is the caller's intent; an omitted tier (composer
+              // switch) or a `null` riding along with the primary change (the
+              // dialog/tool derived auto-clear) is not.
+              if (!modelChangedForTiers || (updates[field] !== undefined && updates[field] !== null)) return false
               const tier = current[field]
               if (!tier) return false
               if (otherSessionModels === null) {
@@ -1137,18 +1143,24 @@ export class AgentService {
                 (sessionModel) => routableTiersTx(tx, current.type, sessionModel, tier, tier).planModel !== null
               )
             }
-            if (
+            if (tierScope.planModel && preservedForOtherSession('planModel')) {
+              // Restore the stored tier over a derived auto-clear (or leave the
+              // model-only PATCH's untouched tier untouched).
+              updateData.planModel = current.planModel
+            } else if (
               tierScope.planModel &&
-              routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel) &&
-              !preservedForOtherSession('planModel')
-            )
+              routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel)
+            ) {
               updateData.planModel = routable.planModel
-            if (
+            }
+            if (tierScope.smallModel && preservedForOtherSession('smallModel')) {
+              updateData.smallModel = current.smallModel
+            } else if (
               tierScope.smallModel &&
-              routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel) &&
-              !preservedForOtherSession('smallModel')
-            )
+              routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel)
+            ) {
               updateData.smallModel = routable.smallModel
+            }
           }
 
           const configurationPatch = updates.configuration

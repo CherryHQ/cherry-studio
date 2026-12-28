@@ -609,6 +609,96 @@ describe('AgentService', () => {
       expect(row.smallModel).toBeNull()
     })
 
+    // The edit dialog and the config tool encode their derived auto-clear as an
+    // explicit `null` tier in the same PATCH as the primary change. That is the
+    // primary change dropping the tier, not a standalone clear, so a tier another
+    // session still routes must survive it too.
+    it('preserves tiers another session still uses when the PATCH bundles the primary change with explicit null tiers', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: TEST_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      const subscriptionSession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, {
+        model: SUBSCRIPTION_MODEL_2_ID,
+        modelSessionId: subscriptionSession.id,
+        planModel: null,
+        smallModel: null
+      })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.model).toBe(SUBSCRIPTION_MODEL_2_ID)
+      expect(row.planModel).toBe(GATEWAY_MODEL_ID)
+      expect(row.smallModel).toBe(GATEWAY_MODEL_ID)
+    })
+
+    it('still honours a bundled explicit null clear when no other session can route the tiers', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      const originSession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Origin conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, {
+        model: SUBSCRIPTION_MODEL_2_ID,
+        modelSessionId: originSession.id,
+        planModel: null,
+        smallModel: null
+      })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    it('still clears tiers on a standalone explicit clear even when another session routes them', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: TEST_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { planModel: null, smallModel: null })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
     it('re-checks only the explicitly edited tier, leaving the other historical tier alone', async () => {
       await seedTierModels()
       const agent = await insertAgent({
