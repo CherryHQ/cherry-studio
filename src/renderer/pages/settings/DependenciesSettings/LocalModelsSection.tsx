@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router'
 import {
   type LucideIcon,
   Check,
@@ -43,6 +42,7 @@ import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { useNavigateToWork } from '@renderer/hooks/agent/useNavigateToWork'
 import { useLocalModelSnapshot } from '@renderer/hooks/useLocalModel'
 import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
 import { useLocalModelResidency } from '@renderer/hooks/useLocalModelResidency'
@@ -703,7 +703,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
   initialId
 }) => {
   const { t } = useTranslation()
-  const navigate = useNavigate()
+  const navigateToWork = useNavigateToWork()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const agentCreated = useRef(false)
   const { data, error, isLoading, reload, refreshInstallation } = useLocalModelCatalog()
@@ -942,9 +942,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
             }
             setAgentModel(null)
           }}
-          onStartConversation={async (agentId) => {
-            await navigate({ to: '/app/agents', search: { agentId } })
-          }}
+          onStartConversation={(agentId) => navigateToWork({ agentId })}
         />
       )}
     </div>

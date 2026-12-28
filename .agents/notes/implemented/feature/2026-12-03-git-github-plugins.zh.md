@@ -16,7 +16,7 @@ Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Co
 
 ## Decision
 
-[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-platform.md)调整 GitHub 分发方式，持久保存用于自动化的评审关联。Git 保持内置。下文的领域与工作树安全规则继续适用。
+[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)调整 GitHub 分发方式，持久保存用于自动化的评审关联。Git 保持内置。下文的领域与工作树安全规则继续适用。
 
 ### 1. 插件包目录、进程边界与 IPC 传输
 

@@ -6,6 +6,8 @@ Status: implemented
 
 部分取代 [对话中的生成式界面](../../implemented/feature/2026-12-06-generative-ui.md)：其中的 Button 规则，以及协议包导出的那一组渲染辅助函数，改为四个入口和更窄的 Button 规则。`render_ui` 工具、组件清单、宽松读取、永久可读、提供规则、json-render 渲染和全局开关仍按那篇 note 的决定。
 
+[GenUI 组合与交互](../../proposed/architecture/2026-12-27-gen-ui-composition.md) 提议在现有消息契约之外支持更丰富的子节点和动作。当前写入和历史读取规则继续有效。
+
 ## Problem
 
 生成式界面随 v2.2.8（2026-12-10）以 `render_ui` 函数工具的形式发布。工具方案保留：它让界面有自己的消息部件，所有读回复文本的地方不需要了解界面也不会出错；它的结构检查还能让模型在同一轮里改正界面。在这个方案之内还剩三处代价。
