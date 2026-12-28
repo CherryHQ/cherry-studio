@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-26-workspace-icon-discovery.md
-2026-12-26-workspace-icon-discovery.md: 1913de89be4e6ce666926ae83d3ea1f335447b7f
-2026-12-26-workspace-icon-discovery.zh.md: f527cd1a7cdecee7a940779bed93ac6102cae728
+2026-12-26-workspace-icon-discovery.md: 81e595cf633bad10a7bc8caec1b83c571d226296
+2026-12-26-workspace-icon-discovery.zh.md: 424240abe7fca2ba3d1b569c3b13c522be717e6c
