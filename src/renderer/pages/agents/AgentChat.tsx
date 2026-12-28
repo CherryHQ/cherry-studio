@@ -713,7 +713,6 @@ const AgentChat = ({
       shouldAutoSelectCreatedAgent: true,
       agentChanging: sessionAgentChanging,
       agentDisabled: isAgentSwitchDisabled,
-      agentDisabledTooltip: isAgentSwitchDisabled ? t('agent.session.agent_switch_disabled_busy') : undefined,
       canChangeModel: true,
       showModelControl: false,
       hideWorkspace: true,
