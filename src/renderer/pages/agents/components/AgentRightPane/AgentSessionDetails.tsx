@@ -1,8 +1,8 @@
-import { ListCollapse } from 'lucide-react'
+import { Info } from 'lucide-react'
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
 import { OverviewDisclosureContext } from '@renderer/components/chat/agent/useOverviewDisclosure'
 import { cn } from '@renderer/utils/style'
 
@@ -12,11 +12,13 @@ import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSe
 export function AgentSessionDetailsProvider({
   sessionId,
   available,
+  showProjectGuide,
   indicator = null,
   children
 }: {
   sessionId?: string
   available: boolean
+  showProjectGuide?: boolean
   indicator?: 'warning' | 'active' | null
   children: ReactNode
 }) {
@@ -63,13 +65,14 @@ export function AgentSessionDetailsProvider({
       available,
       popupOpen: available && presentation.popupOpen,
       indicator,
+      showProjectGuide,
       triggerRef,
       suppressCloseFocusRef,
       setOpen,
       openDetails,
       dismissPopup
     }),
-    [presentation.popupOpen, available, indicator, setOpen, openDetails, dismissPopup]
+    [presentation.popupOpen, available, showProjectGuide, indicator, setOpen, openDetails, dismissPopup]
   )
   return (
     <AgentSessionDetailsContext value={state}>
@@ -106,11 +109,12 @@ export function AgentSessionDetailsToggle({
       size="icon-sm"
       variant="ghost"
       aria-label={label}
+      data-onboarding-target={state.showProjectGuide ? 'agent-project-overview' : undefined}
       className={cn(
         'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
         buttonClassName
       )}>
-      <ListCollapse className="size-3.5" />
+      <Info className="size-3.5" />
       {effectiveIndicator && (
         <span
           aria-hidden="true"
@@ -122,13 +126,13 @@ export function AgentSessionDetailsToggle({
   )
   return (
     <>
-      <Tooltip content={label} placement="bottom" delay={800} asChild>
-        <PopoverTrigger asChild>{button}</PopoverTrigger>
-      </Tooltip>
+      <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={8}
         collisionPadding={12}
+        // Track the trigger per frame while open so pane-width animations do not hit Floating UI's 1s IO throttle.
+        updatePositionStrategy="always"
         aria-label={label}
         className="w-70 max-w-[calc(100vw_-_24px)] overflow-hidden p-0"
         onCloseAutoFocus={(event) => {

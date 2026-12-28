@@ -32,13 +32,13 @@ describe('sessionShowHelpers', () => {
       slots: {}
     }
 
-    expect(getSuppressedShowFieldForDisplayMode('time')).toBe('time')
+    expect(getSuppressedShowFieldForDisplayMode('time')).toBeNull()
     expect(getSuppressedShowFieldForDisplayMode('workdir')).toBe('project')
     expect(getSuppressedShowFieldForDisplayMode('agent')).toBe('agentAvatar')
 
     expect(resolveEffectiveSessionShow(allEnabled, 'time')).toEqual({
       agentAvatar: true,
-      time: false,
+      time: true,
       project: true,
       model: true
     })
@@ -56,7 +56,7 @@ describe('sessionShowHelpers', () => {
     })
     expect(resolveEffectiveSessionShow(allEnabled, 'time', { hasAgentFilter: true })).toEqual({
       agentAvatar: false,
-      time: false,
+      time: true,
       project: true,
       model: true
     })

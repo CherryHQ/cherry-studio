@@ -18,17 +18,30 @@ import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import {
+  CHERRY_MCP_SERVER,
+  LEGACY_CHERRY_MCP_SERVER,
+  normalizeCherryMcpServerId
+} from '@shared/ai/tools/cherryToolIdentity'
 
 export const READONLY_EVENT_TURN_BLOCK_REASON =
   'This MCP event watch is restricted to read-only inspection and notifications (readonly_notify).'
 
-const ALLOWED_CHERRY_SERVERS = new Set([
-  'cherry-tools',
-  'cherry_tools',
-  'skills',
-  'assistant',
-  'assistant-files',
-  'assistant_files'
+const ALLOWED_CHERRY_SERVERS = new Set<string>([
+  CHERRY_MCP_SERVER.WORKSPACE,
+  CHERRY_MCP_SERVER.KNOWLEDGE,
+  CHERRY_MCP_SERVER.SCHEDULES,
+  CHERRY_MCP_SERVER.EXTENSIONS,
+  CHERRY_MCP_SERVER.FILES,
+  CHERRY_MCP_SERVER.APP,
+  CHERRY_MCP_SERVER.WEB_SEARCH,
+  CHERRY_MCP_SERVER.IMAGE_GENERATION,
+  CHERRY_MCP_SERVER.GEN_UI,
+  // Legacy names remain recognized for persisted/in-flight checks.
+  LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS,
+  LEGACY_CHERRY_MCP_SERVER.SKILLS,
+  LEGACY_CHERRY_MCP_SERVER.ASSISTANT,
+  LEGACY_CHERRY_MCP_SERVER.ASSISTANT_FILES
 ])
 
 /**
@@ -82,7 +95,13 @@ function parseMcpPrefixedToolName(name: string): { server: string; tool: string 
 export function isAllowedInReadonlyEventTurn(toolName: string, category?: 'read' | 'edit' | 'meta' | 'other'): boolean {
   const mcpParts = parseMcpPrefixedToolName(toolName)
   if (mcpParts) {
-    return ALLOWED_CHERRY_SERVERS.has(mcpParts.server) && READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS.has(mcpParts.tool)
+    const server = normalizeCherryMcpServerId(mcpParts.server) ?? mcpParts.server
+    if (!ALLOWED_CHERRY_SERVERS.has(server)) return false
+    // `app/read_file` reads Doctor diagnostic sessions, not conversation attachments.
+    if (mcpParts.tool === READ_FILE_TOOL_NAME) {
+      return server === CHERRY_MCP_SERVER.FILES || server === LEGACY_CHERRY_MCP_SERVER.ASSISTANT_FILES
+    }
+    return READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS.has(mcpParts.tool)
   }
   if (category === 'read' || CLAUDE_READONLY_NATIVE_TOOLS.has(toolName)) {
     return true

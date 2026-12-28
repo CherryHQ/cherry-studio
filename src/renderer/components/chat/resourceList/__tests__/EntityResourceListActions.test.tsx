@@ -167,6 +167,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
+    i18n: { language: 'en-us', t: (key: string) => key },
     t: (key: string) => key
   })
 }))
@@ -489,6 +490,7 @@ vi.mock('@renderer/hooks/useTopic', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useWriteCache: () => vi.fn(),
   useInvalidateCache: () => agentDataMocks.invalidate,
   useMutation: () => ({ trigger: vi.fn() })
 }))

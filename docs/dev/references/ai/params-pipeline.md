@@ -69,8 +69,9 @@ Provider-scoped options merge after capability defaults, so explicit Gemini safe
 cached context reach the same provider for HTTP and object callers.
 
 On `openai-chat-completions`, tool-schema middleware normalizes incompatible enums
-and removes `propertyNames` for recognizable Gemini raw model IDs, including
-custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
+and `const` values (turning compatible string `const` into a single-value `enum` and
+moving other `const` values into `description`) and removes `propertyNames` for
+recognizable Gemini raw model IDs, including custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
 unrecognized. Normalization can relax the constraints sent to the provider. MCP
 tools still validate against the original schema, and gateway callers validate
 their own tools. On the CherryIN Chat Completions route, the middleware omits
@@ -258,10 +259,20 @@ Declared temperature/topP ranges clamp finite numeric values after all overrides
 including the `top_p` body alias. Unsupported penalty fields are removed in both
 camelCase and snake_case; Gemini 3/4 omit penalties even without registry metadata.
 The filter does not mutate its inputs or traverse arbitrary nested custom data.
-Assistant enable flags, reasoning-aware limits, and mutual-exclusion rules stay
-in `getTemperature` / `getTopP`; this final step enforces sampling omission
-regardless of which input supplied the value. Undeclared support retains the
-existing default behavior.
+Assistant enable flags, Claude reasoning-aware `temperature` omission and `topP`
+clamping, and mutual-exclusion rules stay in `getTemperature` / `getTopP` (so
+pre-pipeline callers such as Translate keep enabled sampling until custom
+overrides merge). Blank `reasoningEffort` / `reasoning_effort` aliases in the
+active `providerOptions` namespace are stripped before serialization so they
+cannot overwrite a valid sibling effort. Effective reasoning resolution inspects only fields the selected adapter
+namespace actually serializes (including native OpenAI Responses wire-ID,
+`forceReasoning`, and supported-effort eligibility) before falling back to
+`bodyParams` and `bodyParams.extra_body`. This final step enforces
+sampling omission—including omitting `temperature` and `topP` for OpenAI
+reasoning models (bare, namespaced, or route-suffixed) that never accept
+sampling, have active post-override reasoning, or omit reasoning with an active
+catalog `defaultEffort`—regardless of which input supplied the value. Undeclared
+support retains the existing default behavior.
 
 Chat Completions sends one output-token field. An explicitly supplied
 `max_completion_tokens` takes precedence over `max_tokens`, including when a
@@ -309,6 +320,12 @@ custom body values, and SDK-produced fields override both.
 Native Gemini GenerateContent requests omit the flat model custom parameter
 `store`. Other custom body fields use the usual passthrough rules.
 
+When the model and endpoint declare a nonempty list of selectable reasoning
+efforts that excludes `none`, the builder drops a custom `reasoning_effort` of
+`none`. For Messages, the same rule applies to `output_config.effort`. The
+builder preserves sibling fields and drops `output_config` if it becomes empty.
+An unknown effort list leaves these custom parameters unchanged.
+
 On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as
 `reasoning.effort`. Chat Completions retains its top-level request field.
@@ -337,6 +354,15 @@ middleware before serialization. The middleware supplies a default only when
 the current step has tools and supplies no explicit choice. This also applies
 when a retry switches to an Anthropic Messages model. Object values continue
 through request-body passthrough.
+
+For a resolved `anthropic-messages` endpoint, this wrapper rejects the merged
+body before transport when its top-level `thinking` object has
+`type: 'adaptive'` and an own `budget_tokens` property, regardless of value.
+It throws `InvalidAdaptiveThinkingBudgetError` with the main catalog's
+`error.adaptive_thinking_budget` message. SDK thinking that replaces the raw
+object is checked as a whole; nested data and other endpoint protocols keep
+their existing passthrough behavior. Native Claude direct requests bypass this
+wrapper. Configured cross-model fallback may still send a later attempt.
 
 ## Where to read more
 

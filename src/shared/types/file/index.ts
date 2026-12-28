@@ -7,6 +7,8 @@ export {
   type DirectoryListOptions,
   FILE_TYPE,
   type FileContent,
+  type FileStat,
+  FileStatSchema,
   type FileType,
   FileTypeSchema,
   type FileUrlString,

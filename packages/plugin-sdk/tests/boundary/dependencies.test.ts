@@ -12,11 +12,13 @@ import {
   isIdentifier,
   isImportDeclaration,
   isInterfaceDeclaration,
+  isJsxText,
   isNamedExports,
   isNoSubstitutionTemplateLiteral,
   isPropertySignatureDeclaration,
   isMethodSignatureDeclaration,
   isStringLiteral,
+  isStringTextContainingNode,
   isTypeAliasDeclaration,
   isVariableStatement
 } from '@typescript/native/ast/is'
@@ -119,6 +121,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       '.',
       './api',
+      './build',
       './host',
       './server',
       './server/agent',
@@ -217,12 +220,26 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     const forbiddenCoreTokens =
       /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i
 
-    for (const rel of coreFiles) {
-      const source = read(rel)
-      expect(source, `Concrete plugin/domain token leaked into host SDK or plugin infra: ${rel}`).not.toMatch(
-        forbiddenCoreTokens
-      )
+    // Scan code tokens rather than raw text so documentation comments may name the domains they describe.
+    const findLeakedTokens = (fileName: string, source: string): string[] => {
+      const leaked: string[] = []
+      visitSource(fileName, source, (node) => {
+        if (!(isIdentifier(node) || isStringTextContainingNode(node) || isJsxText(node))) return
+        const match = node.text.match(forbiddenCoreTokens)
+        if (match) leaked.push(match[0])
+      })
+      return leaked
     }
+
+    for (const rel of coreFiles) {
+      expect(
+        findLeakedTokens(rel, read(rel)),
+        `Concrete plugin/domain token leaked into host SDK or plugin infra: ${rel}`
+      ).toEqual([])
+    }
+
+    expect(findLeakedTokens('comments.ts', '// Older VCS worktree\nexport const name = "workspace"')).toEqual([])
+    expect(findLeakedTokens('code.ts', 'export const value = "worktree"')).toEqual(['worktree'])
   })
 
   it('keeps host-assembly and retired escape-hatch symbols out of public plugin-sdk/ui entrypoints', () => {

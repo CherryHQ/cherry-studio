@@ -94,6 +94,30 @@ describe('portable provider contracts', () => {
     expect(result.results[0]).toMatchObject({ content, sourceInput: 'hello' })
   })
 
+  it.each([
+    [deepseek, 'deepseek-search-response.json', '/v1', '/v1/tools/search'],
+    [firecrawl, 'firecrawl-response.json', '/v2/', '/v2/search'],
+    [serpkite, 'serpkite-response.json', '/v1/', '/v1/search?q=hello&num=4'],
+    [searchapi, 'searchapi-response.json', '/api/v1', '/api/v1/search?engine=google&q=hello'],
+    [deepseek, 'deepseek-search-response.json', '/v10', '/v10/v1/tools/search']
+  ] as const)('joins versioned proxy routes for %s (%s, %s)', async (provider, name, suffix, expected) => {
+    const { client, requests } = setup(provider, fixture(name))
+    const proxy = 'https://service.example/proxy'
+    await client.execute({ ...search(provider.metadata.id), config: { apiHost: proxy + suffix, maxResults: 4 } })
+    expect(requests[0].url).toBe(proxy + expected)
+  })
+
+  it('uses the configured version once when fetching a page through Firecrawl', async () => {
+    const { client, requests } = setup(firecrawl, fixture('firecrawl-scrape-response.json'))
+    await client.execute({
+      providerId: 'firecrawl',
+      capability: 'fetchUrls',
+      input: 'https://example.com',
+      config: { apiHost: 'https://service.example/v2' }
+    })
+    expect(requests[0].url).toBe('https://service.example/v2/scrape')
+  })
+
   it('uses the full Zhipu endpoint without appending a route', async () => {
     const { client, requests } = setup(zhipu, fixture('zhipu-response.json'))
     const result = await client.execute(search('zhipu'))
@@ -257,6 +281,39 @@ describe('portable provider contracts', () => {
       credentials: { apiKey: 'test-key' }
     })
     expect(result.results.map((item) => item.url)).toEqual(['https://desearch.example/result'])
+  })
+
+  it('caps Bocha results at maxResults', async () => {
+    const { client } = setup(bocha, fixture('bocha-response.json'))
+    const result = await client.execute({
+      ...search('bocha'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 2 }
+    })
+    expect(result.results.map((item) => item.url)).toEqual([
+      'https://bocha.example/result',
+      'https://bocha.example/summary-result'
+    ])
+  })
+
+  it('caps Querit results at maxResults', async () => {
+    const body = JSON.stringify({
+      error_code: 200,
+      error_msg: '',
+      results: {
+        result: [
+          { title: 'Missing URL', snippet: 'Not a usable result' },
+          { title: 'Blank URL', url: '   ' },
+          { title: 'First', url: 'https://querit.example/first', snippet: 'First snippet' },
+          { title: 'Second', url: 'https://querit.example/second', snippet: 'Second snippet' }
+        ]
+      }
+    })
+    const { client } = setup(querit, body)
+    const result = await client.execute({
+      ...search('querit'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 1 }
+    })
+    expect(result.results.map((item) => item.url)).toEqual(['https://querit.example/first'])
   })
 
   it('reports a rejected Desearch key as an HTTP error without echoing the key', async () => {
@@ -856,6 +913,50 @@ describe('Exa MCP content contracts', () => {
       code: 'provider_error'
     })
   })
+
+  it('reports a keyless free-tier rate-limit rejection as missing API key configuration', async () => {
+    const text = 'Free MCP rate limit reached. Sign in with OAuth or add your own Exa API key to continue.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('reports a keyless free-tier rejection in the JSON-RPC error frame the same way', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        error: { code: -32000, message: 'Too many requests: the free MCP quota is exhausted. Add an API key.' }
+      })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('keeps a rate limit retryable when the request carried an API key', async () => {
+    const text = 'Rate limit exceeded for this team. Try again shortly.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute(search('exa-mcp'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
+
+  it('keeps unrelated keyless provider failures retryable', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({ result: { isError: true, content: [{ type: 'text', text: 'Upstream service unavailable' }] } })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
 })
 
 describe('failure and capability contracts', () => {
@@ -902,6 +1003,21 @@ describe('failure and capability contracts', () => {
       expect(error).toMatchObject({ kind: 'http', status: 429, retryAfter: '12', providerCode: 'quota' })
       expect(JSON.stringify(error)).not.toContain('test-key')
     }
+  })
+
+  it('truncates provider error text without emitting half a surrogate pair', async () => {
+    const bounded = 'a'.repeat(499) + '😀'
+    const providerError = await setup(querit, JSON.stringify({ error_code: 401, error_msg: bounded }))
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(providerError).toMatchObject({ kind: 'provider', code: 'provider_error' })
+    expect(providerError.message).toBe('a'.repeat(499))
+
+    const httpError = await setup(querit, JSON.stringify({ error_msg: bounded }), 500)
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(httpError).toMatchObject({ kind: 'http', status: 500 })
+    expect(httpError.message).toBe(`querit request failed: HTTP 500 ${'a'.repeat(499)}`)
   })
 
   it('propagates cancellation before and after transport without returning partial results', async () => {

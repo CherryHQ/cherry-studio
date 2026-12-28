@@ -18,7 +18,7 @@ const root = {
   version: '1.0.0',
   extensions: { [key]: extension }
 }
-const target = { sdk: '1.1.0', cherry: '2.3.1', contracts: new Map([['sample.domain', '1.2.0']]) }
+const target = { sdk: '1.1.0', cherry: '2.3.1' }
 const path = '/extensions/' + key
 
 function manifest(overrides: object) {
@@ -41,7 +41,6 @@ describe('official plugin manifest', () => {
     })
     const hosted = {
       native: { server: './com.cherryai.studio/server/index.mjs' },
-      contracts: { 'sample.domain': '^1.0.0' },
       contributes: { mcpServers: { review: { kind: 'hosted' } } }
     }
     expect(parseOfficialManifest(manifest(hosted), target).extension).toEqual({ ...extension, ...hosted })
@@ -82,6 +81,7 @@ describe('official plugin manifest', () => {
       [{ name: 'builtin.sample' }, '/name'],
       [{ name: 'cherry.a--b' }, '/name'],
       [{ version: '01.2.3' }, '/version'],
+      [{ version: '1.0.0-rc.9007199254740992' }, '/version'],
       [{ version: undefined }, '/version'],
       [{ $schema: 'https://invalid.example' }, '/$schema'],
       [{ official: true }, '/official'],
@@ -93,7 +93,7 @@ describe('official plugin manifest', () => {
     }
   })
 
-  it('rejects unknown contracts, unsafe entry paths and undeclared access at the extension boundary', () => {
+  it('rejects obsolete contracts, unsafe entry paths and undeclared access at the extension boundary', () => {
     for (const [change, pointer] of [
       [{ $schema: 'https://example.org/v2' }, '/$schema'],
       [{ native: {} }, '/native'],
@@ -101,7 +101,8 @@ describe('official plugin manifest', () => {
       [{ native: { main: './index.mjs' } }, '/native/main'],
       [{ hostAccess: ['unknown'] }, '/hostAccess/0'],
       [{ hostAccess: ['agent.context.provide', 'agent.context.provide'] }, '/hostAccess'],
-      [{ contracts: { sample: 'broken' } }, '/contracts/sample'],
+      [{ contracts: { 'vcs.git': '^1.0.0' } }, '/contracts'],
+      [{ engines: { ...extension.engines, sdk: 'broken' } }, '/engines/sdk'],
       [{ contributes: { mcpServers: { review: { kind: 'hosted' } } } }, '/native/server']
     ] as const) {
       expect(() => parseOfficialManifest(manifest(change))).toThrow(
@@ -110,12 +111,10 @@ describe('official plugin manifest', () => {
     }
   })
 
-  it('checks host engines and named contracts against the selected target', () => {
+  it('checks host and SDK engines against the selected target', () => {
     for (const [change, pointer] of [
       [{ engines: { ...extension.engines, sdk: '^2' } }, '/engines/sdk'],
-      [{ engines: { ...extension.engines, cherry: '<2' } }, '/engines/cherry'],
-      [{ contracts: { 'sample.domain': '^3' } }, '/contracts/sample.domain'],
-      [{ contracts: { missing: '*' } }, '/contracts/missing']
+      [{ engines: { ...extension.engines, cherry: '<2' } }, '/engines/cherry']
     ] as const) {
       expect(() => parseOfficialManifest(manifest(change), target)).toThrow(
         expect.objectContaining({ stage: 'compatibility', pointer: path + pointer })

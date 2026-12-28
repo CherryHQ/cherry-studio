@@ -1,9 +1,11 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { RefObject } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 
 import { CodeBlockView } from '../CodeBlockView'
 import { CodeBlockWrapLinesContext } from '../wrapLinesContext'
@@ -19,6 +21,7 @@ const mocks = vi.hoisted(() => ({
       {value}
     </pre>
   )),
+  mermaidDialog: vi.fn(),
   runScript: vi.fn(),
   t: (key: string) => key,
   writeText: vi.fn()
@@ -45,6 +48,21 @@ vi.mock('@renderer/hooks/useCodeStyle', () => ({
 vi.mock('@renderer/services/PyodideService', () => ({
   pyodideService: {
     runScript: mocks.runScript
+  }
+}))
+
+vi.mock('@renderer/components/Preview/MermaidPreview', () => ({
+  default: ({ children, ref }: { children: string; ref?: RefObject<BasicPreviewHandles | null> }) => {
+    if (ref) {
+      ref.current = {
+        pan: vi.fn(),
+        zoom: vi.fn(),
+        copy: vi.fn(),
+        download: vi.fn(),
+        dialog: mocks.mermaidDialog
+      }
+    }
+    return <div data-testid="mermaid-preview">{children}</div>
   }
 }))
 
@@ -294,5 +312,33 @@ describe('CodeBlockView', () => {
       </CodeBlockView>
     )
     expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
+  })
+
+  it('exposes the preview dialog action for rendered diagrams even when image tools are off', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodeBlockView language="mermaid" editable={false}>
+        {'flowchart LR\nA-->B'}
+      </CodeBlockView>
+    )
+
+    await screen.findByTestId('mermaid-preview')
+    const dialogButton = screen.getByRole('button', { name: 'preview.dialog' })
+    await user.click(dialogButton)
+    expect(mocks.mermaidDialog).toHaveBeenCalledOnce()
+
+    // Switching to source hides the diagram-only preview dialog button.
+    await user.click(screen.getByRole('button', { name: 'preview.source' }))
+    expect(screen.queryByRole('button', { name: 'preview.dialog' })).not.toBeInTheDocument()
+  })
+
+  it('omits the preview dialog action for ordinary code blocks', () => {
+    render(
+      <CodeBlockView language="javascript" editable={false}>
+        const value = 1
+      </CodeBlockView>
+    )
+
+    expect(screen.queryByRole('button', { name: 'preview.dialog' })).not.toBeInTheDocument()
   })
 })

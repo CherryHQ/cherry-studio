@@ -1,4 +1,5 @@
 import {
+  Activity,
   Archive,
   AudioLines,
   Bell,
@@ -36,8 +37,7 @@ import { isSettingsPath } from '@shared/data/types/settingsPath'
 // Saved recent visits can still point to settings pages without a menu entry.
 const nonMenuSectionTitles = new Map([
   ['/settings/search', 'common.search'],
-  ['/settings/api-gateway', 'apiGateway.title'],
-  ['/settings/usage', 'settings.usage.title']
+  ['/settings/api-gateway', 'apiGateway.title']
 ])
 
 /** Resolve the section label without changing the default settings tab title. */
@@ -170,6 +170,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/archive',
     titleKey: 'settings.data.trash.title',
     icon: createElement(Archive),
+    groupKey: 'settings.menuGroups.personal'
+  },
+  {
+    route: '/settings/usage',
+    titleKey: 'settings.usage.title',
+    icon: createElement(Activity),
     groupKey: 'settings.menuGroups.personal'
   },
   {

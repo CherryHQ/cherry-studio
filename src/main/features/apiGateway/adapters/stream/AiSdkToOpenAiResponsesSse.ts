@@ -93,6 +93,7 @@ interface TextItem {
   outputIndex: number
   text: string
   phase?: 'commentary' | 'final_answer'
+  sourceUrls: Array<{ url: string; title: string }>
   ended?: { metadata?: ProviderMetadata }
 }
 
@@ -125,6 +126,8 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   private outputItems: Map<number, ResponseOutputItem> = new Map()
   private reasoning: ReasoningState | null = null
   private reasoningCount = 0
+  private pendingSourceUrls: Array<{ url: string; title: string }> = []
+  private lastTextItemId: string | null = null
   private readonly toClientToolName?: StreamAdapterOptions['toClientToolName']
   private readonly resolveClientToolCall?: StreamAdapterOptions['resolveClientToolCall']
 
@@ -171,8 +174,9 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   }
 
   /**
-   * Both detail objects and their counts are required by the Responses schema, so a
-   * breakdown the projection did not report is emitted as 0 instead of being omitted.
+   * @quirk responses-usage-details-required: Codex rejects missing input/output_tokens_details
+   * @why Responses schema mandates both detail objects so unreported counts must emit 0
+   * @revisit Strict Responses clients treat missing detail sub-objects as optional
    */
   private buildUsage(): StreamingUsage {
     return {
@@ -240,9 +244,11 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       id: typeof native?.itemId === 'string' ? native.itemId : `msg_${this.state.messageId}_${outputIndex}`,
       outputIndex,
       text: '',
-      phase
+      phase,
+      sourceUrls: this.pendingSourceUrls.splice(0)
     }
     this.textItems.set(id, item)
+    this.lastTextItemId = id
     this.emit({
       type: 'response.output_item.added',
       output_index: outputIndex,
@@ -330,6 +336,14 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
         this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
         break
 
+      case 'source-url': {
+        const entry = { url: chunk.url, title: chunk.title ?? '' }
+        const target = this.lastTextItemId ? this.textItems.get(this.lastTextItemId) : undefined
+        if (target) target.sourceUrls.push(entry)
+        else this.pendingSourceUrls.push(entry)
+        break
+      }
+
       case 'error':
         throw new Error(chunk.errorText)
 
@@ -385,9 +399,30 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     this.textItems.delete(id)
     const native = textMetadata(item.ended?.metadata)
     const phase = native?.phase === 'commentary' || native?.phase === 'final_answer' ? native.phase : item.phase
-    const annotations = Array.isArray(native?.annotations)
+    const nativeAnnotations = Array.isArray(native?.annotations)
       ? (native.annotations as unknown as ResponseOutputText['annotations'])
       : []
+    const seenUrls = new Set(
+      nativeAnnotations
+        .filter(
+          (a): a is Extract<ResponseOutputText['annotations'][number], { type: 'url_citation' }> =>
+            a.type === 'url_citation'
+        )
+        .map((a) => a.url)
+    )
+    const synthesizedAnnotations: ResponseOutputText['annotations'] = []
+    for (const src of item.sourceUrls) {
+      if (seenUrls.has(src.url)) continue
+      seenUrls.add(src.url)
+      synthesizedAnnotations.push({
+        type: 'url_citation',
+        url: src.url,
+        title: src.title,
+        start_index: 0,
+        end_index: 0
+      })
+    }
+    const annotations: ResponseOutputText['annotations'] = [...nativeAnnotations, ...synthesizedAnnotations]
     const part: ResponseOutputText = { type: 'output_text', text: item.text, annotations }
     const position = { item_id: item.id, output_index: item.outputIndex, content_index: 0 }
     annotations.forEach((annotation, annotation_index) =>

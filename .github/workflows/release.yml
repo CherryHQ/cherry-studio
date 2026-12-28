@@ -5,16 +5,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Release build or sync an existing published release"
+        description: "Build, resume a validated draft, or sync a published release"
         type: choice
         default: release
-        options: [release, sync-only]
+        options: [release, finalize-only, sync-only]
       tag:
-        description: "Release tag (required for both modes)"
+        description: "Release tag"
         required: true
         type: string
       run_id:
-        description: "Original all-platform release run ID (required for sync-only)"
+        description: "Original all-platform run ID for finalize-only or sync-only"
         type: string
       dry_run:
         description: "Preview sync-only without GitCode writes or notifications"
@@ -39,7 +39,7 @@ on:
           - mac
           - linux
       expected_sha:
-        description: "Exact release commit SHA (required for release mode)"
+        description: "Exact release commit SHA for release or finalize-only"
         required: false
         type: string
 
@@ -181,7 +181,30 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install cos-python-sdk-v5==1.9.44
+      - name: Verify failed all-platform upload
+        if: inputs.mode == 'finalize-only'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          if [[ "$PLATFORM" != all || ! "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "finalize-only requires platform=all and the failed release run ID" >&2
+            exit 1
+          fi
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID"
+          gh api "$endpoint" | jq -e --arg title "Release build all $RELEASE_BRANCH @ $RELEASE_SHA" '
+            .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
+            .head_branch == "main" and .display_title == $title and .conclusion == "failure"
+          ' >/dev/null || { echo "Expected a failed all-platform release for this commit on main" >&2; exit 1; }
+          gh api --paginate "$endpoint/jobs?per_page=100" | jq -es '
+            any(.[].jobs[]; .name == "Update draft release" and .conclusion == "failure" and
+              any(.steps[]; .name == "Validate complete draft inventory" and .conclusion == "success"))
+          ' >/dev/null || { echo "Source run did not fail after draft inventory validation" >&2; exit 1; }
+
       - name: Initialize draft upload session
+        if: inputs.mode != 'finalize-only'
         id: draft
         shell: bash
         env:
@@ -211,6 +234,7 @@ jobs:
 
   bundle:
     name: Build JS bundle
+    if: inputs.mode != 'finalize-only'
     needs: prepare
     runs-on: ubuntu-latest
     steps:
@@ -338,6 +362,7 @@ jobs:
 
   release:
     name: Build (${{ matrix.target.platform }}-${{ matrix.target.arch }})
+    if: inputs.mode != 'finalize-only'
     needs: [prepare, bundle]
     permissions:
       contents: write
@@ -362,6 +387,9 @@ jobs:
       cancel-in-progress: false
       queue: max
     needs: [prepare, release]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.release.result == 'success' || (inputs.mode == 'finalize-only' && needs.release.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -402,26 +430,11 @@ jobs:
       - name: Install Tencent COS SDK
         run: python -m pip install cos-python-sdk-v5==1.9.44
 
-      - name: Assemble release inventory from COS
-        id: inventory
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
-          TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
-          PLATFORM: ${{ inputs.platform }}
-        run: |
-          node -e 'process.stdout.write(require("yaml").parse(require("node:fs").readFileSync("release-source/electron-builder.yml", "utf8")).releaseInfo.releaseNotes)' > release_body.txt
-          python scripts/release/release-cos.py assemble "$PLATFORM" manifests
-          node <<'NODE'
-          const fs = require('node:fs')
-          const { files } = JSON.parse(fs.readFileSync('cos-release.json', 'utf8'))
-          const sizes = Object.fromEntries(Object.entries(files).map(([name, entry]) => [name, entry.size]))
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `artifacts=${JSON.stringify(sizes)}\n`)
-          NODE
-
       - name: Revalidate current release head
+        id: current-draft
         shell: bash
         env:
+          SOURCE_RUN_ID: ${{ inputs.mode == 'finalize-only' && inputs.run_id || '' }}
           BRANCH: ${{ env.RELEASE_BRANCH }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -437,8 +450,36 @@ jobs:
           REMOTE_TAG_SHA="$REMOTE_TAG_SHA" TAG="$TAG" WORKFLOW_SHA="$RELEASE_SHA" \
             node scripts/release/validate-release-state.js build-start
           python scripts/release/release-cos.py check-build
+          if [ -n "$SOURCE_RUN_ID" ]; then
+            if [ "$REMOTE_TAG_SHA" != "$RELEASE_SHA" ]; then
+              echo "Cannot resume a draft after its tag moved" >&2
+              exit 1
+            fi
+            DRAFT_ID="$(jq -er '.id' <<< "$RELEASE")"
+            test -n "$DRAFT_ID"
+            echo "id=$DRAFT_ID" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Assemble release inventory from COS
+        id: inventory
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
+          TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
+          SOURCE_RUN_ID: ${{ inputs.mode == 'finalize-only' && inputs.run_id || '' }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          node -e 'process.stdout.write(require("yaml").parse(require("node:fs").readFileSync("release-source/electron-builder.yml", "utf8")).releaseInfo.releaseNotes)' > release_body.txt
+          python scripts/release/release-cos.py assemble "$PLATFORM" manifests
+          node <<'NODE'
+          const fs = require('node:fs')
+          const { files } = JSON.parse(fs.readFileSync('cos-release.json', 'utf8'))
+          const sizes = Object.fromEntries(Object.entries(files).map(([name, entry]) => [name, entry.size]))
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `artifacts=${JSON.stringify(sizes)}\n`)
+          NODE
 
       - name: Prepare release body
+        if: inputs.mode != 'finalize-only'
         shell: bash
         env:
           REPO: ${{ github.repository }}
@@ -453,6 +494,7 @@ jobs:
             "Cherry Studio"
 
       - name: Create or update draft release
+        if: inputs.mode != 'finalize-only'
         id: draft-release
         uses: ncipollo/release-action@v1
         with:
@@ -475,7 +517,7 @@ jobs:
         env:
           BRANCH: ${{ env.RELEASE_BRANCH }}
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ steps.draft-release.outputs.id }}
+          RELEASE_ID: ${{ steps.draft-release.outputs.id || steps.current-draft.outputs.id }}
           REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
@@ -486,6 +528,7 @@ jobs:
             node scripts/release/validate-release-state.js build-completion
 
       - name: Move draft tag with lease after artifact upload
+        if: inputs.mode != 'finalize-only'
         shell: bash
         env:
           BRANCH: ${{ env.RELEASE_BRANCH }}
@@ -493,7 +536,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ github.event.inputs.platform }}
           REPO: ${{ github.repository }}
-          RELEASE_ID: ${{ steps.draft-release.outputs.id }}
+          RELEASE_ID: ${{ steps.draft-release.outputs.id || steps.current-draft.outputs.id }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           RELEASE="$(gh api "repos/$REPO/releases/$RELEASE_ID")"
@@ -563,7 +606,7 @@ jobs:
           BRANCH: ${{ env.RELEASE_BRANCH }}
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ contains(needs.prepare.outputs.tag, '-') }}
-          RELEASE_ID: ${{ steps.draft-release.outputs.id }}
+          RELEASE_ID: ${{ steps.draft-release.outputs.id || steps.current-draft.outputs.id }}
           REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
@@ -589,7 +632,8 @@ jobs:
             "$RUNNER_TEMP/release-body.md" \
             "$REPO" \
             "$TAG" \
-            "Cherry Studio"
+            "Cherry Studio" \
+            "$PREVIOUS_TAG"
           # PATCH without tag_name resets a draft to untagged-<sha>
           jq -Rs --arg tag "$TAG" '{tag_name: $tag, body: .}' < "$RUNNER_TEMP/release-body.md" > "$RUNNER_TEMP/release-body.json"
           RELEASE="$(gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" \
@@ -644,7 +688,7 @@ jobs:
   approve:
     name: Approve production release
     needs: [prepare, finalize-build]
-    if: inputs.platform == 'all'
+    if: "!cancelled() && inputs.platform == 'all' && needs.prepare.result == 'success' && needs.finalize-build.result == 'success'"
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -654,6 +698,9 @@ jobs:
   publish:
     name: Publish approved release
     needs: [prepare, finalize-build, approve]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      needs.finalize-build.result == 'success' && needs.approve.result == 'success'
     runs-on: ubuntu-latest
     concurrency:
       group: release-state

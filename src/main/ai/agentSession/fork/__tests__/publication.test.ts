@@ -20,8 +20,10 @@ import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessio
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import type { DbOrTx } from '@data/db/types'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -30,6 +32,7 @@ import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceE
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
@@ -161,6 +164,32 @@ describe('Agent fork publication', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
+  it('keeps persisted bootstrap completion when publishing a fork from before setup was declined', async () => {
+    const source = agentSessionService.getById(sessionId)
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'skip' }] } }
+    })
+    const sourceAgentId = source.agentId!
+    agentService.updateAgent(sourceAgentId, { configuration: { bootstrap_completed: true } })
+
+    const childId = await new AgentSessionForkOperations().fork(sessionId, messageId)
+    const child = agentSessionService.getById(childId)
+    expect(child.agentId).toBe(source.agentId)
+    expect(agentSessionMessageService.listSessionMessages(childId).items.map((row) => row.data.parts)).toEqual([
+      [
+        { type: 'text', text: 'Preserved answer' },
+        { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
+      ]
+    ])
+    const agent = agentService.getAgent(sourceAgentId)!
+    expect(agent.configuration?.bootstrap_completed).toBe(true)
+    const agentDataPath = path.join(directory, 'agent-data')
+    await mkdir(agentDataPath)
+    const { context } = await new PromptBuilder().buildPromptParts(directory, agent.configuration, true, agentDataPath)
+    expect(context).not.toMatch(/## Bootstrap [Mm]ode/)
+  })
+
   describe('workspace targets', () => {
     const target = {
       kind: 'provision',
@@ -172,13 +201,19 @@ describe('Agent fork publication', () => {
     let provider: AgentWorkspaceProvisioner<{ label: string }, { source: string }>
     let childPath: string
     let workspaceId: string
-    const register = () =>
-      registry.registerPlugin(
+    const register = () => {
+      dbh.db
+        .insert(pluginTable)
+        .values({ id: target.pluginId, source: 'local', enabled: true })
+        .onConflictDoNothing()
+        .run()
+      return registry.registerPlugin(
         defineServerPlugin({
           id: target.pluginId,
           setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provider)
         })
       )
+    }
     const attachSource = async () => {
       const sourcePath = path.join(directory, 'source')
       await mkdir(sourcePath)
@@ -321,43 +356,24 @@ describe('Agent fork publication', () => {
       expect(() => storage.assertWorkspacePathRegistrable(nested)).not.toThrow()
     })
 
-    it.each(['workspace-root', 'existing', 'inherit'] as const)(
-      'uses the selected %s directory for both history and the new session',
-      async (kind) => {
-        const source = await attachSource()
-        const other = dbh.db.transaction((tx) =>
-          agentWorkspaceEnvironmentService.createTx(tx, {
-            workspaceId,
-            path: path.join(directory, 'other'),
-            pluginId: target.pluginId,
-            provisionerId: target.provisionerId
-          })
-        )
-        await mkdir(other.path)
-        const expected = kind === 'workspace-root' ? null : kind === 'existing' ? other : source
-        beforeForkResult = async ({ targetCwd }) => {
-          expect(targetCwd).toBe(expected?.path ?? directory)
-          if (kind === 'existing')
-            expect(agentWorkspaceEnvironmentService.acquireReleaseReservation(other.id)).toBeNull()
-        }
-        const childId = await new AgentSessionForkOperations().fork(
-          sessionId,
-          messageId,
-          kind === 'existing' ? { kind, environmentId: other.id } : { kind }
-        )
-        expect(
-          dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, childId)).get()?.environmentId
-        ).toBe(expected?.id ?? null)
-        expect(agentSessionService.getById(sessionId).environmentId).toBe(source.id)
+    it('uses the inherited environment directory for both history and the new session', async () => {
+      const source = await attachSource()
+      beforeForkResult = async ({ targetCwd }) => {
+        expect(targetCwd).toBe(source.path)
       }
-    )
+      const childId = await new AgentSessionForkOperations().fork(sessionId, messageId, { kind: 'inherit' })
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, childId)).get()?.environmentId
+      ).toBe(source.id)
+      expect(agentSessionService.getById(sessionId).environmentId).toBe(source.id)
+    })
 
     it('deduplicates the same fork without merging a concurrent invalid target into it', async () => {
       await register()
       const operations = new AgentSessionForkOperations()
       const pending = operations.fork(sessionId, messageId, target)
       const duplicate = operations.fork(sessionId, messageId, target)
-      const invalid = operations.fork(sessionId, messageId, { kind: 'existing', environmentId: randomUUID() })
+      const invalid = operations.fork(sessionId, messageId, { ...target, options: { label: '' } })
       await expect(invalid).rejects.toThrow()
       const [first, second] = await Promise.all([pending, duplicate])
       expect(first).toBe(second)

@@ -6,6 +6,7 @@ import { APICallError } from 'ai'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { isRoutedAnswerChunk, routedIdleTimeoutError, type RoutingAttempt } from '@main/ai/routing'
 import { isPreOutputTransportRetryable } from '@main/ai/runtime/aiSdk'
 import type { StreamListener } from '@main/ai/streamManager'
 import type { InProcessUsageContext } from '@main/ai/types'
@@ -15,8 +16,9 @@ import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
 import { type IStreamAdapter, StreamAdapterFactory, type StreamAdapterOptions } from './adapters'
 import { objectGatewayError } from './errors'
-import type { AgentGatewayContext, MessageConfig } from './gatewayRequest'
+import type { AgentGatewayContext, GatewayIncoming, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
+import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
 import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
 
 const logger = loggerService.withContext('GatewayObjectStream')
@@ -182,7 +184,11 @@ async function processObjectMessage<T>(
           config.timeoutMs
         )
   try {
-    return await openObjectMessage({ ...config, signal }, createAdapter)
+    return await runRoutedAttempts(
+      { ...config, signal, streaming: true },
+      (attemptConfig, attempt, incoming) => openObjectMessage(attemptConfig, createAdapter, attempt, incoming),
+      (error) => objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
+    )
   } finally {
     if (timeout !== undefined) clearTimeout(timeout)
   }
@@ -190,10 +196,12 @@ async function processObjectMessage<T>(
 
 async function openObjectMessage<T>(
   config: ObjectMessageConfig,
-  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>
+  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>,
+  attempt?: RoutingAttempt,
+  incoming?: GatewayIncoming
 ): Promise<ObjectTransportResponse<T>> {
   config.signal?.throwIfAborted()
-  const request = await prepareGatewayMessage({ ...config, streaming: true }).catch((error: unknown) => {
+  const request = await prepareGatewayMessage({ ...config, streaming: true }, incoming).catch((error: unknown) => {
     if (config.signal?.aborted) throw error
     logger.warn('Gateway object request failed', { agentSessionId: config.agentContext?.agentSessionId, error })
     throw objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
@@ -221,7 +229,9 @@ async function openObjectMessage<T>(
   // duplicate partial content; partial output already committed stays in
   // the projection and the session remains usable for the next turn.
   let lastStartupError: unknown
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // `startupAttempt` is this loop's one-shot retry index; `attempt` remains
+  // main's routed-model attempt, whose switch policy takes precedence below.
+  for (let startupAttempt = 0; startupAttempt < 2; startupAttempt++) {
     const adapter = createAdapter(adapterOptions)
     if (!usageResolved) {
       usageResolved = true
@@ -241,7 +251,7 @@ async function openObjectMessage<T>(
     // `data-retry` frames: emitting `retrying` arms `retryActive` so `close()`
     // (via `fail()`) settles it, and the explicit `settleRetry()` on success
     // or terminal second failure is a no-op when already settled.
-    if (attempt > 0) {
+    if (startupAttempt > 0) {
       config.signal?.throwIfAborted()
       const terminal = getTerminalModelError(lastStartupError)
       const reason =
@@ -253,7 +263,7 @@ async function openObjectMessage<T>(
       config.agentContext?.onRetryEvent?.({
         state: 'retrying',
         modelId: request.modelId ?? request.modelAddress ?? request.uniqueModelId,
-        attempt: attempt + 1,
+        attempt: startupAttempt + 1,
         reason
       })
       retryActive = true
@@ -285,7 +295,7 @@ async function openObjectMessage<T>(
     const fail = (error: unknown) => {
       if (closed) return
       if (!config.signal?.aborted || config.signal.reason?.name === 'TimeoutError') {
-        logger.warn('Gateway object stream failed', { ...request.logContext, streamId, error, attempt })
+        logger.warn('Gateway object stream failed', { ...request.logContext, streamId, error, attempt: startupAttempt })
       }
       if (!started) rejectStart(error)
       else controller.enqueue({ kind: 'error', error })
@@ -330,7 +340,8 @@ async function openObjectMessage<T>(
             if (events.length > 0) commit()
           } else {
             write(adapter.transformChunk(chunk))
-            if (isStartupCommitChunk(chunk)) commit()
+            // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
+            if ((attempt ? isRoutedAnswerChunk : isStartupCommitChunk)(chunk)) commit()
           }
         } catch (error) {
           fail(error)
@@ -349,6 +360,13 @@ async function openObjectMessage<T>(
       },
       onError: (result, error) => {
         rawStartupError = error
+        // A routed attempt the policy moves on from switches models instead
+        // of shaping/retrying here; the startup catch below lets the
+        // `AttemptSwitchError` propagate without the one-shot retry.
+        if (!started && attempt?.canSwitch(error ?? result.error, request.modelAddress)) {
+          fail(new AttemptSwitchError(error ?? result.error))
+          return
+        }
         const wrapped = objectGatewayError(error, result.error, request.outputFormat)
         // Preserve the original transport error for `isUpstreamHttp2StreamFailure`
         // (which walks `cause`): the dialect wrapper carries no `cause`. A
@@ -359,7 +377,12 @@ async function openObjectMessage<T>(
         }
         fail(wrapped)
       },
-      onPaused: () => fail(streamInterruptedError()),
+      onPaused: () =>
+        fail(
+          !started && attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)
+            ? new AttemptSwitchError(routedIdleTimeoutError())
+            : streamInterruptedError()
+        ),
       isAlive: () => !closed
     }
     config.signal?.addEventListener('abort', abort, { once: true })
@@ -396,7 +419,11 @@ async function openObjectMessage<T>(
       // `getTerminalModelError`): the predicate walks `RetryError` chains
       // itself and excludes failures whose retry budget is already spent.
       const recoverable = !delegated && !config.signal?.aborted && isPreOutputTransportRetryable(candidate)
-      if (recoverable && attempt === 0) {
+      // A routed switch owns the next attempt: errors the routing policy
+      // moves on from go straight to the next model instead of retrying
+      // this one (see `runRoutedAttempts`), so never inner-retry them.
+      const switching = error instanceof AttemptSwitchError
+      if (recoverable && !switching && startupAttempt === 0) {
         manager.abort(streamId, 'object model transport retry')
         continue
       }
@@ -408,6 +435,7 @@ async function openObjectMessage<T>(
       throw error
     }
     settleRetry()
+    attempt?.started(request.modelAddress)
     return {
       status: 200,
       headers: new Headers(),

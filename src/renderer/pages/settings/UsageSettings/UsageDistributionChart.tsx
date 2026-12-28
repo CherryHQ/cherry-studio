@@ -49,6 +49,7 @@ interface UsageDistributionChartProps {
   exploreStatsError?: Error
   rollup: UsageRollupKey
   chartMetric: UsageMetricKey
+  metricLabel?: string
   chartType: UsageChartType
   topCount: number
   costCurrency?: Currency
@@ -93,6 +94,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
   exploreStatsError,
   rollup,
   chartMetric,
+  metricLabel,
   chartType,
   topCount,
   costCurrency,
@@ -248,6 +250,8 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
     chartSeries.map((item) => (item.identity ? getBucketLabel(item.identity) : t('common.other')))
   )
 
+  const resolvedMetricLabel = metricLabel ?? t(METRIC_LABEL_KEYS[chartMetric])
+
   if (rollup === 'total') {
     return (
       <div className="min-w-0 p-3">
@@ -257,10 +261,10 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
           <>
             <div className="mb-3 text-center">
               <p className="text-muted-foreground text-sm">
-                {t('settings.usage.rollup.total')} · {t(METRIC_LABEL_KEYS[chartMetric])}
+                {t('settings.usage.rollup.total')} · {resolvedMetricLabel}
               </p>
               <output
-                aria-label={`${t('settings.usage.rollup.total')} · ${t(METRIC_LABEL_KEYS[chartMetric])}`}
+                aria-label={`${t('settings.usage.rollup.total')} · ${resolvedMetricLabel}`}
                 className="block font-medium text-2xl tabular-nums">
                 {formatChartValue(getMetricValue(exploreTotals, chartMetric))}
               </output>
@@ -291,7 +295,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
                   className="h-80"
                   categories={names}
                   onDataPointClick={chartClickHandler}
-                  series={[{ name: t(METRIC_LABEL_KEYS[chartMetric]), values: chartSeries.map((item) => item.total) }]}
+                  series={[{ name: resolvedMetricLabel, values: chartSeries.map((item) => item.total) }]}
                   option={{
                     tooltip,
                     yAxis: {

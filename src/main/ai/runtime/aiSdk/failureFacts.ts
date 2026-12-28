@@ -12,6 +12,7 @@ import {
 import { providerFailureFacts } from '@main/ai/errorReporting'
 import { ProviderTransportError } from '@main/ai/utils/customFetch'
 import { attachErrorAttribution, getAttachedErrorAttribution } from '@main/ai/utils/errorAttribution'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
@@ -83,7 +84,7 @@ function errorChainNodes(error: unknown): unknown[] {
   for (let index = 0; index < queue.length && nodes.length < 24; index++) {
     const node = queue[index]
     const record = errorRecord(node)
-    if (record) {
+    if (record && typeof node === 'object' && node !== null) {
       if (seen.has(node)) continue
       seen.add(node)
     }
@@ -254,14 +255,34 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   ) {
     return { ...facts, source: 'provider', kind: 'reliability', reason: 'invalid_response' }
   }
-  if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError) {
+  const runtimeException = error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError
+  // Pi Durable uses model_error for unanswered submissions and model-error for assistant message failures.
+  if (
+    !runtimeException &&
+    error instanceof Error &&
+    'reason' in error &&
+    (error.reason === 'model_error' || error.reason === 'model-error')
+  ) {
+    const provider = providerFailureFacts(error)
+    if (provider?.reason === 'model') return { ...facts, ...provider }
+  }
+  if (runtimeException) {
     return { ...facts, kind: 'defect', reason: 'runtime_exception' }
   }
+  // A provider can reject a request inside a successful stream with a plain object.
+  // Use the same validated status and category that the renderer receives.
+  if (error && typeof error === 'object' && !(error instanceof Error) && 'message' in error) {
+    const { statusCode, providerErrorCategory } = serializeError(error)
+    if (statusCode === 413 && providerErrorCategory === 'payload') {
+      return { ...facts, source: 'provider', kind: 'expected', reason: 'payload' }
+    }
+  }
   // Raw upstream HTTP/2 transport failures surface as plain Errors (no statusCode),
-  // e.g. `Upstream HTTP/2 stream failed` from a gateway. Classify those specific
-  // texts as expected/stream instead of unknown. Other texts (e.g. `network
-  // failure`, raw `net::ERR_*`) stay unknown so application bugs are not
-  // mistaken for provider failures (see failureFacts.test.ts).
+  // e.g. `Upstream HTTP/2 stream failed` from a gateway, or as plain-object
+  // provider SSE errors. Classify those specific texts as expected/stream
+  // instead of unknown. Other texts (e.g. `network failure`, raw
+  // `net::ERR_*`) stay unknown so application bugs are not mistaken for
+  // provider failures (see failureFacts.test.ts).
   if (isUpstreamHttp2StreamFailure(error)) {
     const provider = providerFailureFacts(error)
     if (provider?.reason === 'stream') return { ...facts, ...provider }

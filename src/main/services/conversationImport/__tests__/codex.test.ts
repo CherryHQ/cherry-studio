@@ -209,14 +209,19 @@ describe('Codex raw rollout contract', () => {
     expect(results.map((r) => r.originalSessionId).sort()).toEqual(['a', 'b'])
     expect(results.every((r) => r.messages.length === 1)).toBe(true)
   })
-  it('changes the fingerprint if a missing index appears or a title changes', async () => {
+  it('tracks the selected title and index warnings but ignores updates to other threads', async () => {
     await file('rollout-a.jsonl', [meta(), message('text')])
     const [ref] = await discover()
     const before = await codexAdapter.read(ref, signal())
-    await file('session_index.jsonl', [{ id: 'thread', thread_name: 'new' }])
+    const title = { id: 'thread', thread_name: 'new' }
+    await file('session_index.jsonl', [title])
     const after = await codexAdapter.read(ref, signal())
     expect(after.sourceFingerprint).not.toBe(before.sourceFingerprint)
     expect(after.title).toBe('new')
+    await file('session_index.jsonl', [title, { id: 'other', thread_name: 'Other' }])
+    expect((await codexAdapter.read(ref, signal())).sourceFingerprint).toBe(after.sourceFingerprint)
+    await file('session_index.jsonl', [title, '{'])
+    expect((await codexAdapter.read(ref, signal())).sourceFingerprint).not.toBe(after.sourceFingerprint)
   })
   it.each([
     [meta('thread', { history_mode: 'paginated' }), message('partial')],
@@ -409,5 +414,69 @@ describe('Codex raw rollout contract', () => {
       { ...message('review'), ordinal: 2 }
     ])
     expect((await codexAdapter.read({ path: fragment }, signal())).filteredReason).toBeUndefined()
+  })
+  it('redacts mixed-case data URL attachment payloads from rollout history', async () => {
+    const p = await file('rollout-attachment.jsonl', [
+      meta(),
+      message('question'),
+      row('response_item', {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_image', image_url: 'DATA:image/png;base64,secret-rollout-bytes' }]
+      })
+    ])
+    const result = await codexAdapter.read({ path: p }, signal())
+    expect(result.diagnostics.some((d) => d.severity === 'error')).toBe(false)
+    expect(JSON.stringify(result.messages)).not.toContain('secret-rollout-bytes')
+  })
+  it('redacts mixed-case data URL attachment payloads from database history', async () => {
+    const dbPath = path.join(root, 'thread_history_1.sqlite')
+    const db = new Database(dbPath)
+    db.exec(
+      'CREATE TABLE thread_items(thread_id TEXT, item_id TEXT, rollout_ordinal INTEGER, created_at_ms INTEGER, item_json TEXT)'
+    )
+    const insert = db.prepare('INSERT INTO thread_items VALUES(?, ?, ?, ?, ?)')
+    const databaseId = '00000000-0000-4000-8000-000000000002'
+    insert.run(
+      databaseId,
+      'question',
+      0,
+      1000,
+      JSON.stringify({
+        type: 'userMessage',
+        content: [
+          { type: 'text', text: 'Question' },
+          { type: 'input_image', url: 'DATA:image/png;base64,secret-db-item' }
+        ]
+      })
+    )
+    insert.run(
+      databaseId,
+      'image',
+      1,
+      2000,
+      JSON.stringify({ type: 'imageGeneration', savedPath: 'DATA:image/png;base64,secret-db-image' })
+    )
+    insert.run(
+      databaseId,
+      'tool',
+      2,
+      3000,
+      JSON.stringify({
+        type: 'mcpToolCall',
+        tool: 'read',
+        arguments: { image: 'DATA:image/png;base64,secret-db-json' }
+      })
+    )
+    db.close()
+    const archive = path.join(root, 'rollout-2026-01-01T00-00-00-' + databaseId + '.jsonl.zst')
+    await writeFile(
+      archive,
+      zstdCompressSync(JSON.stringify({ ...meta(databaseId, { history_mode: 'paginated' }), ordinal: 0 }) + '\n')
+    )
+    const ref = (await discover()).find((r) => r.originalSessionId === databaseId)!
+    const session = await codexAdapter.read(ref, signal())
+    expect(session.messages.length).toBe(3)
+    expect(JSON.stringify(session.messages)).not.toContain('secret-db-')
   })
 })

@@ -124,6 +124,19 @@ describe('AI SDK failure classification', () => {
     }
   })
 
+  it.each([413, '413'])('keeps a streamed payload rejection with code %j out of telemetry', (code) => {
+    const failure = classifyAiSdkFailure({ code, message: 'Request body exceeds the provider maximum size' })
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'payload' })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it('does not suppress application errors or treat a conflicting provider code as the HTTP status', () => {
+    const event = { code: 413, message: 'Unexpected failure' }
+    for (const error of [{ ...event, errorSource: 'local' }, { ...event, statusCode: 400 }, { code: 413 }]) {
+      expect(shouldReportFailure(classifyAiSdkFailure(error))).toBe(true)
+    }
+  })
+
   it('retains invalid requests and response parsing failures for investigation', () => {
     const badRequest = new APICallError({
       message: 'Malformed request',
