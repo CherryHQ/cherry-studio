@@ -139,10 +139,22 @@ describe('FileStorage', () => {
       expect(fs.readFileSync(tmpFile, 'utf-8')).toBe('content')
     })
 
-    it('rejects binary payloads over the per-entry IPC cap', async () => {
+    it('rejects binary payloads over the per-entry IPC cap at clipboard temp destinations', async () => {
+      const tempClipboardFile = path.join(clipboardTempDir, `temp_file_${uniqueId()}_pasted.png`)
       const oversized = new Uint8Array(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
-      await expect(fileStorage.writeFile(event, tmpFile, oversized)).rejects.toThrow('size limit')
-      expect(fs.existsSync(tmpFile)).toBe(false)
+      await expect(fileStorage.writeFile(event, tempClipboardFile, oversized)).rejects.toThrow('size limit')
+      expect(fs.existsSync(tempClipboardFile)).toBe(false)
+    })
+
+    it('allows oversized binary assets outside clipboard temp files (folder-mode Export images)', async () => {
+      // Inline images (e.g. MCP `generate_image` data URLs) over 50 MiB are
+      // written next to the exported .md via this channel; capping every
+      // binary write would silently drop them and strip their links.
+      const assetFile = path.join(notesDir, 'assets', `img-${uniqueId()}.png`)
+      fs.mkdirSync(path.dirname(assetFile), { recursive: true })
+      const oversized = new Uint8Array(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
+      await fileStorage.writeFile(event, assetFile, oversized)
+      expect(fs.statSync(assetFile).size).toBe(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
     })
 
     it('allows large Markdown strings outside clipboard temp files (Notes/Export)', async () => {
