@@ -646,7 +646,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
-  const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
+  const subtitleText = display?.longDescription ?? (description || display?.shortDescription)
   const customCard = CustomComponent ? (
     <section className={detailGroupClassName}>
       {entry?.contribution.componentTitleKey && (

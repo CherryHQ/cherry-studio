@@ -15,7 +15,7 @@ import {
 } from './contracts'
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
-const validateRoot = ajv.compile(rootSchema)
+const validateRoot = ajv.compile<{ displayName?: string; description?: string }>(rootSchema)
 const validateCommunity = ajv.compile<OfficialFields>(communityFieldsSchema)
 const validateFields = ajv.compile<OfficialFields>(officialFieldsSchema)
 const validateExtension = ajv.compile<OfficialExtension>(extensionSchema)
@@ -129,5 +129,11 @@ function parseManifest(text: string | Uint8Array, channel: 'official' | 'communi
       throw new ManifestError('compatibility', pointer, 'Incompatible engine version')
     }
   }
-  return { pluginId: name, version, extension }
+  return {
+    pluginId: name,
+    version,
+    extension,
+    displayName: root.displayName?.trim(),
+    description: root.description?.trim()
+  }
 }

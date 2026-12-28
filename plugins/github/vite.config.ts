@@ -15,7 +15,7 @@ const languages = Object.fromEntries(
     .map((file) => {
       const catalog = JSON.parse(readFileSync('src/locales/' + file, 'utf8'))
       const labels = Object.entries(catalog).filter(([key]) =>
-        /^(common\.|details\.pr\.|dialog\.|header\.(menu\.|quick\.(create_pr|view_pr)$)|inbox\.|issues\.|panel\.title|plugin\.title|pr\.(checks|state)\.|settings\.|sidebar\.|workspace\.)/.test(
+        /^(common\.|details\.pr\.|dialog\.|header\.(menu\.|quick\.(create_pr|view_pr)$)|inbox\.|issues\.|panel\.title|plugin\.(title|description)|setup\.|pr\.(checks|state)\.|settings\.|sidebar\.|workspace\.)/.test(
           key
         )
       )
@@ -37,6 +37,16 @@ export default defineConfig({
       name: 'github-release',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName: 'plugin.json', source: readFileSync('plugin.json') })
+        for (const [name, source] of Object.entries({
+          'icon.svg': 'github-plugin.svg',
+          'issues.svg': 'launchpad-issues.svg',
+          'pr-review.svg': 'launchpad-pr-review.svg'
+        }))
+          this.emitFile({
+            type: 'asset',
+            fileName: namespace + '/assets/' + name,
+            source: readFileSync('src/ui/assets/' + source)
+          })
         for (const route of ['detail', 'inbox', 'issues', 'create']) {
           this.emitFile({
             type: 'asset',

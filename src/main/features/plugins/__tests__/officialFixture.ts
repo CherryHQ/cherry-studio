@@ -14,7 +14,7 @@ export async function officialFixture(entries?: { server: string; ui?: string; w
   const host = {
     platform: 'linux-x64',
     channel: 'stable',
-    sdk: entries?.worker ? '1.1.0' : '1.0.0',
+    sdk: '1.2.0',
     cherry: '2.3.0'
   } as const
   const assets = new Map<string, Buffer>()
@@ -24,9 +24,12 @@ export async function officialFixture(entries?: { server: string; ui?: string; w
   if (entries?.worker) {
     const extension = manifest.extensions['com.cherryai.studio']
     extension.$schema = workerExtensionId
-    extension.engines.sdk = '^1.1.0'
     extension.hostAccess.push('ui.worker')
     extension.workers = { protocol: 1, summary: { id: 'list', entry: workerEntries.summary } }
+    extra.set(
+      'com.cherryai.studio/assets/icon.svg',
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>')
+    )
     extra.set(workerEntries.summary.slice(2), Buffer.from(entries.worker))
     extra.set('com.cherryai.studio/apps/detail.html', Buffer.from('<p>Detail</p>'))
   }

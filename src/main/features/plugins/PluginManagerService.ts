@@ -53,7 +53,7 @@ import {
   type PackageDigest
 } from './package/containment'
 import type { Release } from './package/official/contracts'
-import { readPayload, writePayload } from './package/official/installed'
+import { readOfficialDisplay, readPayload, writePayload } from './package/official/installed'
 import {
   OfficialActivation,
   type PrepareOfficialPlugin,
@@ -91,6 +91,7 @@ const PREVIEW_TTL_MS = 15 * 60 * 1000
 const PREVIEW_SWEEP_INTERVAL_MS = 60 * 1000
 
 interface ResolvedPackageMetadata {
+  readonly artwork?: Readonly<Record<string, string>>
   readonly manifestSource: string
   readonly display: PluginCatalogItem['display']
   readonly skills: PluginCatalogItem['skills']
@@ -538,6 +539,7 @@ export class PluginManagerService extends BaseService {
     if (row.source === 'official') {
       const state = this.activation?.state(pluginId)
       if (row.installState !== 'installed-enabled' || state?.runtimeState !== 'active') return null
+      const { artwork } = await this.officialMetadata(row)
       const publication = application.get('PluginRegistryService').getSurfaces(pluginId, state.generation)
       return publication
         ? {
@@ -545,6 +547,7 @@ export class PluginManagerService extends BaseService {
             pluginId,
             generation: state.generation,
             declaration: publication.declaration,
+            artwork,
             workers: publication.workers
           }
         : null
@@ -1813,19 +1816,27 @@ export class PluginManagerService extends BaseService {
     })
   }
 
+  private async officialMetadata(row: InstalledPlugin): Promise<ResolvedPackageMetadata> {
+    const previous = this.metadataCache.get(row.id)
+    if (previous?.digest === row.digest) return previous.metadata
+    const base = { manifestSource: 'plugin.json', skills: [], mcpServers: [], diagnostics: [] }
+    try {
+      const metadata = { ...base, ...(await readOfficialDisplay(row)) }
+      this.metadataCache.set(row.id, { digest: row.digest, metadata })
+      return metadata
+    } catch (error) {
+      logger.warn('Failed to read installed package display', { pluginId: row.id, error })
+      return { ...base, display: { displayName: row.id } }
+    }
+  }
+
   private async resolveCatalogItem(
     row: InstalledPlugin,
     projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
   ): Promise<PluginCatalogItem | null> {
     if (row.source === 'official')
       return {
-        ...buildCatalogItem(row, {
-          manifestSource: 'plugin.json',
-          display: { displayName: titleCaseId(row.id) },
-          skills: [],
-          mcpServers: [],
-          diagnostics: []
-        }),
+        ...buildCatalogItem(row, await this.officialMetadata(row)),
         ...this.installedSummary(row)
       }
     const cached = this.metadataCache.get(row.id)

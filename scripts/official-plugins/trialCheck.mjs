@@ -44,6 +44,62 @@ async function snap(p, name) {
   }
 }
 
+const githubState = async (api) => {
+  const list = await api('plugin.list')
+  expect(list.some((p) => p.id === 'builtin.vcs')).toBe(true)
+  expect(list.some((p) => p.id === 'builtin.github')).toBe(false)
+  return list.find((p) => p.id === 'cherry.github')
+}
+
+const requestLog = join(resources, 'trial/requests.log')
+const requests = () => (existsSync(requestLog) ? readFileSync(requestLog, 'utf8').trim().split('\n') : [])
+
+async function installPackage({ api, open }) {
+  const settings = await open('install', '/app/marketplace/plugins')
+  await settings.bringToFront()
+  const install = button(settings, 'Install Plugin')
+  await expect(install).toBeVisible()
+  expect(await githubState(api)).toBeUndefined()
+  expect(requests()).toEqual([])
+  await snap(settings, 'before-install')
+  async function download() {
+    const earlier = requests()
+    await install.click()
+    const dialog = settings.getByRole('dialog')
+    await dialog.getByRole('tab', { name: 'Official' }).click()
+    await expect(dialog.getByText('cherry.github', { exact: true })).toBeVisible()
+    expect(requests()).toEqual([...earlier, 'catalog.json'])
+    if (!earlier.length) await snap(settings, 'official-catalog')
+    await dialog.getByRole('button', { name: 'Download', exact: true }).click()
+    await expect(dialog.getByText('agent.context.provide', { exact: true })).toBeVisible()
+    expect(requests()).toEqual([...earlier, 'catalog.json', 'package.tgz'])
+    expect(await githubState(api)).toBeUndefined()
+    return dialog
+  }
+  const preview = await download()
+  await snap(settings, 'official-permissions')
+  await preview.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(preview).toHaveCount(0)
+  expect(await githubState(api)).toBeUndefined()
+  const confirmation = await download()
+  await confirmation.getByRole('button', { name: 'Install', exact: true }).click()
+  const toggle = settings.getByRole('switch', { name: 'GitHub', exact: true })
+  await expect(toggle).toBeVisible()
+  await expect(toggle).not.toBeChecked()
+  expect(await githubState(api)).toMatchObject({
+    builtin: false,
+    installState: 'installed-disabled',
+    runtimeState: 'dormant'
+  })
+  await toggle.scrollIntoViewIfNeeded()
+  await expect(toggle).toBeInViewport()
+  await snap(settings, 'installed-disabled')
+  await toggle.click()
+  await expect.poll(() => githubState(api)).toMatchObject({ builtin: false, runtimeState: 'active' })
+  await settings.close()
+  console.log('Manual download, cancel, consent, disabled install and separate enable passed')
+}
+
 async function launch(run) {
   const child = spawn(join(root, 'start'), [
     '--verify-plugin-trial',
@@ -64,7 +120,7 @@ async function launch(run) {
       .poll(
         () => {
           if (child.exitCode !== null) throw new Error(output)
-          return output.includes('Official trial activated cherry.github')
+          return output.includes('Official trial ready')
         },
         { timeout: 100000 }
       )
@@ -118,12 +174,8 @@ async function launch(run) {
         .toBe(true)
       return tab
     }
-    const plugins = await api('plugin.list')
-    expect(plugins.filter((p) => ['builtin.github', 'cherry.github'].includes(p.id))).toMatchObject([
-      { id: 'cherry.github', runtimeState: 'active', builtin: false }
-    ])
     await page.evaluate(() => window.api.preference.set('app.language', 'en-US'))
-    return await run({ api, data, open, page, generation: plugins.find((p) => p.id === 'cherry.github').generation })
+    return await run({ api, data, open, page })
   } catch (error) {
     for (const [i, p] of (browser?.contexts()[0]?.pages() ?? []).entries()) {
       await snap(p, 'failure-' + i).catch(() => {})
@@ -186,6 +238,8 @@ async function crashAndReopen(p) {
 async function launchpad(open) {
   const settings = await open('settings', '/app/marketplace/plugins/cherry.github')
   await expect(settings.getByText('Default to draft PR').first()).toBeVisible()
+  await expect(settings.getByText('GitHub CLI Status')).toBeVisible()
+  await expect(button(settings, 'Recheck')).toBeVisible()
   await snap(settings, 'settings')
   const openPage = async (id, route, text) => {
     const p = await open(id, '/app/plugins/cherry.github/plugin.cherry.github.' + route)
@@ -198,7 +252,7 @@ async function launchpad(open) {
     await snap(p, id)
     return { p, url, partition }
   }
-  const inbox = await openPage('inbox', 'inbox', 'Restore the widget label')
+  const inbox = await openPage('inbox', 'pr-review', 'Restore the widget label')
   state('partial-inbox')
   await clickGuest(inbox.p, 'header button')
   await view(inbox.p, 'Some PR categories could not be loaded (Review requested)')
@@ -225,7 +279,7 @@ async function launchpad(open) {
   assert.equal(await guest(inbox.p, 'document.cookie'), 'trial=before')
   assert.equal(await guest(issues.p, 'document.cookie'), '')
   await inbox.p.close()
-  const reopened = await openPage('reopened', 'inbox', 'Restore the widget label')
+  const reopened = await openPage('reopened', 'pr-review', 'Restore the widget label')
   assert.equal(reopened.partition, inbox.partition)
   assert.notEqual(reopened.url, inbox.url)
   assert.equal(await guest(reopened.p, 'document.cookie'), '')
@@ -235,7 +289,8 @@ async function launchpad(open) {
   console.log('Settings, concurrent page isolation and clean partition reuse passed')
 }
 
-async function workspacePreparations({ api, page, generation }) {
+async function workspacePreparations({ api, page }) {
+  const { generation } = await githubState(api)
   const owner = { pluginId: 'cherry.github', generation }
   const list = async () => (await api('plugin.workspace.list', owner)).items
   const prepare = (item) =>
@@ -325,13 +380,26 @@ async function overview(p) {
   return summary
 }
 
+async function enablePrBadge(p) {
+  await expect(p.getByRole('img', { name: /^#42 · / })).toHaveCount(0)
+  await button(p, 'List options').press('Enter')
+  await p.getByRole('menuitem', { name: 'Session display' }).hover()
+  const badge = p.getByRole('menuitemcheckbox', { name: 'PR status' })
+  await expect(badge).toHaveAttribute('aria-checked', 'false')
+  await badge.click()
+  await expect(badge).toHaveAttribute('aria-checked', 'true')
+  await p.keyboard.press('Escape')
+  await p.keyboard.press('Escape')
+}
+
 async function review(p, model, data, sessionId) {
   await expect(button(p, 'Overview')).toBeVisible()
   if (await button(p, 'Show Sidebar').isVisible()) await button(p, 'Show Sidebar').click()
   if (await button(p, 'Expand').isVisible()) await button(p, 'Expand').click()
+  await enablePrBadge(p)
   const summary = await overview(p)
   const check = (text) => p.getByText(text, { exact: true })
-  await expect(check('2 checks failed')).toBeVisible()
+  await expect(p.getByRole('img', { name: '#42 · 2 checks failed' })).toBeVisible()
   await expect(review42(summary)).toHaveAccessibleName(/· Failed$/)
   await expect(button(p, 'View PR')).toBeVisible()
   await expect(button(p, 'Create PR')).toHaveCount(0)
@@ -348,7 +416,7 @@ async function review(p, model, data, sessionId) {
   await p.keyboard.press('Space')
   await expect(button(summary, 'Reset filters')).toBeFocused()
   await expect(review42(summary)).toBeVisible()
-  await expect(check('2 checks failed')).toBeVisible()
+  await expect(p.getByRole('img', { name: '#42 · 2 checks failed' })).toBeVisible()
   assert.deepEqual(calls(sessionId), before, 'Filtering must not reread or select a review')
   state('green')
   console.log('Waiting for the normal one-minute refresh without a mounted plugin page')
@@ -361,7 +429,7 @@ async function review(p, model, data, sessionId) {
   await snap(p, 'filtered')
   await button(summary, 'Reset filters').click()
   await expect(review42(summary)).toHaveAccessibleName(/· Passed$/, { timeout: 90000 })
-  await expect(check('Passed')).toBeVisible()
+  await expect(p.getByRole('img', { name: '#42 · Passed' })).toBeVisible()
   p.context().off('page', track)
   assert.ok(![...seen].some((page) => isPluginPage(page.url())))
   await snap(p, 'green')
@@ -430,7 +498,7 @@ async function review(p, model, data, sessionId) {
   const body = p.locator('body')
   await expect(body).toContainText('REVIEW_STARTED')
   await snap(p, 'running')
-  await button(p, 'Close Pull Requests').click()
+  await button(p, 'Close Pull Request').click()
   await expect(p.locator('webview')).toHaveCount(0)
   await expect(body).not.toContainText('REVIEW_FINISHED')
   await expect(body).toContainText('REVIEW_FINISHED', { timeout: 45000 })
@@ -539,6 +607,7 @@ try {
   })
   model.addFixture({ match: {}, response: { content: 'Fixture response' } })
   const route = await launch(async (host) => {
+    await installPackage(host)
     await workspacePreparations(host)
     const sessionId = await prepare(host, model)
     const route = '/app/agents?sessionId=' + sessionId
@@ -548,7 +617,19 @@ try {
     return route
   })
   state('reorder')
-  await launch((host) => restore(host, route))
+  await launch(async (host) => {
+    expect(await githubState(host.api)).toMatchObject({ runtimeState: 'active', builtin: false })
+    await restore(host, route)
+  })
+  const beforeDisabledRestart = requests()
+  await launch(async ({ api }) => {
+    expect(await githubState(api)).toMatchObject({
+      installState: 'installed-disabled',
+      runtimeState: 'dormant',
+      builtin: false
+    })
+    expect(requests()).toEqual(beforeDisabledRestart)
+  })
   assert.equal(commands(), oneCommand, 'Expected just the approved command across recovery and restart')
   assert.equal(writes().length, 1)
   console.log('One approved local creation, no replay after crash or restart')

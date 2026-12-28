@@ -1,16 +1,17 @@
-// Build the opt-in trial variant separately so the regular server package still works on SDK 1.0.
+// Only the opt-in trial variant requests permission to run a Worker.
 import { readFileSync } from 'node:fs'
 
 import { build } from 'vite'
+
+import { githubSlots } from './src/slots.ts'
 
 const manifest = JSON.parse(readFileSync('plugin.json', 'utf8'))
 const extension = manifest.extensions['com.cherryai.studio']
 const entry = './com.cherryai.studio/workers/summary.mjs'
 extension.$schema =
   'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.1.0/extension.schema.json'
-extension.engines.sdk = '^1.1.0'
 extension.hostAccess.push('ui.worker')
-extension.workers = { protocol: 1, summary: { id: 'reviews', entry } }
+extension.workers = { protocol: 1, summary: { id: githubSlots.summary.id, entry } }
 
 await build({ mode: 'server', define: { __GITHUB_LIVE__: 'true' } })
 await build({
