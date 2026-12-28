@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "Další",
   "agent.askUserQuestion.previous": "Předchozí",
   "agent.askUserQuestion.progress": "{{current}} z {{total}}",
+  "agent.askUserQuestion.recommended": "Doporučeno",
   "agent.askUserQuestion.skip": "Přeskočit",
   "agent.askUserQuestion.skipInterview": "Přeskočit otázky a vytvořit plán",
   "agent.askUserQuestion.submit": "Odeslat",

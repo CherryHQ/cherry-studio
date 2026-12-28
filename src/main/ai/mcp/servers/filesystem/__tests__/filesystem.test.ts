@@ -2,6 +2,7 @@ import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 
+import iconv from 'iconv-lite'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -127,7 +128,17 @@ describe('filesystem MCP glob results', () => {
   })
 })
 
-describe('filesystem MCP read size limit', () => {
+describe('filesystem MCP read', () => {
+  it.each(['utf16-le', 'utf16-be', 'gbk'])('decodes %s before selecting lines', async (encoding) => {
+    const root = await createTempDir('read-encoding-')
+    const error = 'ERROR: 备份失败，请检查目标目录是否存在。'
+    const bytes = iconv.encode(`start\r\n${error}\r\nretry=1`, encoding, { addBOM: encoding !== 'gbk' })
+    await fs.writeFile(path.join(root, 'report.log'), bytes)
+
+    const result = await readTool({ file_path: 'report.log', offset: 2, limit: 1 }, root)
+    expect(toolText(result)).toContain(`2\t${error}`)
+  })
+
   it('rejects a file above the read limit even when only the first lines are requested', async () => {
     const workspace = await createTempDir('read-size-limit-')
     const hugeFile = path.join(workspace, 'huge.log')

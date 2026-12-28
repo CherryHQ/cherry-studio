@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "次",
   "agent.askUserQuestion.previous": "前",
   "agent.askUserQuestion.progress": "{{current}} / {{total}}",
+  "agent.askUserQuestion.recommended": "おすすめ",
   "agent.askUserQuestion.skip": "スキップ",
   "agent.askUserQuestion.skipInterview": "質問をスキップして計画を立てる",
   "agent.askUserQuestion.submit": "送信",
