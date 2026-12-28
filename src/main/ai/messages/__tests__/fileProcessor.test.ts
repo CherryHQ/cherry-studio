@@ -191,35 +191,6 @@ describe('materializeNativeFilePart — fileEntryId inline', () => {
     expect(out).toBeNull()
   })
 
-  it('inlines managed PNG and WAV when FileManager only implements read', async () => {
-    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
-    const wavBase64 = Buffer.from('RIFFtestWAVE').toString('base64')
-    const readOnly = vi.fn(async (id: string) =>
-      id === 'png-entry' ? { content: pngBase64, mime: 'image/png' } : { content: wavBase64, mime: 'audio/wav' }
-    )
-    MockApplicationUtils.setService('FileManager', { read: readOnly })
-    try {
-      const pngOut = await materializeNativeFilePart(
-        filePart({ url: '', mediaType: 'image/png', providerMetadata: { cherry: { fileEntryId: 'png-entry' } } })
-      )
-      const wavOut = await materializeNativeFilePart(
-        filePart({
-          url: 'file:///nonexistent/stale.wav',
-          mediaType: 'audio/wav',
-          providerMetadata: { cherry: { fileEntryId: 'wav-entry' } }
-        })
-      )
-      expect(pngOut?.mediaType).toBe('image/png')
-      expect(pngOut?.url.startsWith('data:image/png;base64,')).toBe(true)
-      expect(wavOut?.mediaType).toBe('audio/wav')
-      expect(wavOut?.url).toBe(`data:audio/wav;base64,${wavBase64}`)
-      expect(readOnly).toHaveBeenCalledWith('png-entry', { encoding: 'base64' })
-      expect(readOnly).toHaveBeenCalledWith('wav-entry', { encoding: 'base64' })
-    } finally {
-      MockApplicationUtils.resetServices()
-    }
-  })
-
   it('inlines normally and still transcodes HEIC when FileManager.getById returns undefined', async () => {
     const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
     const pngBytes = Buffer.from(pngBase64, 'base64')

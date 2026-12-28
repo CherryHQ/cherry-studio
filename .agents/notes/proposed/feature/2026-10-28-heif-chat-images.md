@@ -12,19 +12,20 @@ An active-note search for HEIF, HEIC, rendition and the rejected storage seams f
 
 ## Proposal
 
-Preserve original identity, name and bytes. The lifecycle-owned `src/main/services/HeifRenditionService.ts` resolves entry/path handles or bytes via `file.get_heif_rendition`; `src/main/utils/image.ts` owns byte transformation. Use bounded versioned file reads, hashing actual bytes each time. No derived FileEntry, persistent PNG/cache, temporary file, schema or migration is needed. No remote URL fetching or caller-selected limits are added.
+Preserve original identity, name and bytes. The lifecycle-owned `src/main/services/HeifRenditionService.ts` resolves entry/path handles or bytes via `file.get_heif_rendition`; `src/main/utils/heifDecode.ts`, `src/main/utils/heifDecodeWorker.ts`, and `src/main/utils/heifDecodeWorkerClient.ts` run pure JS/WASM decoding in a short-lived `?nodeWorker` thread off the main event loop, and `src/main/utils/image.ts` owns the asynchronous `sharp` PNG encoding step. Use bounded versioned file reads, hashing actual bytes each time. No derived FileEntry, persistent PNG/cache, temporary file, schema or migration is needed. No remote URL fetching or caller-selected limits are added.
 
-Decode the primary top-level image, or deterministically the first top-level image only if no primary is exposed. Produce full-resolution 8-bit RGBA PNG, applying orientation/mirroring once and preserving alpha. Lazy-load `libheif-js/libheif-wasm/libheif-bundle.mjs`, using a fresh WASM instance per uncached conversion. Use lower-level bindings; release image, handle and context in `finally`; pass decoded RGBA to sharp's raw-input PNG encoder, never HEVC bytes.
+Decode the primary top-level image, or deterministically the first top-level image only if no primary is exposed, applying orientation/mirroring once and preserving alpha. Lazy-load `libheif-js/libheif-wasm/libheif-bundle.mjs` inside the worker thread using a fresh WASM instance per uncached conversion. Use lower-level bindings; release image, handle and context in `finally`; copy pixels out of WASM linear memory into a standalone `Uint8Array` and transfer it zero-copy (`transferList`) back to the main process. Main passes the RGBA buffer to sharp's raw-input PNG encoder, never HEVC bytes. Frames exceeding `HEIF_PNG_MAX_PIXELS` (12,582,912 pixels, e.g. 4096×3072) are proportionally pre-downscaled before PNG encoding, with up to 3 shrink retries if the PNG exceeds 64 MiB before failing with `FILE_HEIF_TOO_LARGE` (`output_bytes`). Each worker terminates on completion, timeout, or shutdown so WASM linear memory is reclaimed.
 
-| Boundary                   | Limit                                                                                                |
-| -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Encoded input / PNG output | Each ≤ 67,108,864 bytes (64 MiB)                                                                     |
-| Width and height           | Positive safe integers, each ≤ 16,384                                                                |
-| Primary-image pixels       | ≤ 50,000,000; validate before decode/allocation and again on returned channels                       |
-| Active conversions         | 1; hold slot until underlying conversion finishes                                                    |
-| Waiting work               | ≤ 8 requests; retained waiting inputs ≤ 128 MiB                                                      |
-| Deadline                   | 30,000 ms from admission, soft                                                                       |
-| Encoded-result LRU         | `heif-png-v1:` + SHA-256 of actual bytes; ≤ 16 entries / 64 MiB; TTL 300,000 ms; no negative caching |
+| Boundary                   | Limit                                                                                                 |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Encoded input / PNG output | Each ≤ 67,108,864 bytes (64 MiB)                                                                      |
+| Width and height           | Positive safe integers, each ≤ 16,384                                                                 |
+| Primary-image pixels       | ≤ 50,000,000; validate before decode/allocation and again on returned channels                        |
+| PNG encode pixel budget    | Pre-downscale above 12,582,912 pixels (4096×3072); up to 3 shrink retries if PNG output > 64 MiB      |
+| Active conversions         | 1; hold slot until worker termination and PNG encoding finish                                         |
+| Waiting work               | ≤ 8 requests; retained waiting inputs ≤ 128 MiB                                                       |
+| Deadline                   | 30,000 ms from admission, hard-enforced by terminating the decode worker                              |
+| Encoded-result LRU         | `heif-png-v1:` + SHA-256 of actual bytes; ≤ 16 entries / 64 MiB; TTL 300,000 ms; no negative caching  |
 
 Equality is permitted. Coalesce concurrent equal hashes; remove rejected in-flight work. A canceled consumer must not cancel work another consumer needs. Renderer owners create/revoke independent PNG Blob URLs and discard stale results. Shutdown rejects pending work and clears retained state.
 
@@ -47,7 +48,7 @@ On Chat, conversion failures stop dispatch; historical HEIF on a non-vision mode
 - Persistent derived FileEntry: rejected; adds identity, persistence, reference and cleanup ownership while pre-send preview still needs decoding.
 - Send-only conversion: rejected as the primary seam; wire materialization remains a consumer but cannot satisfy composer or historical display alone.
 - Renderer-side decoding: rejected; duplicates ownership across windows and still requires main decoding for background/historical sends.
-- Worker/utility-process isolation: deferred for round one; adds an execution lifecycle. Revisit on demonstrated stalls/crashes/memory growth or enforceable cancellation requirements; prefer a utility process for process-memory/crash isolation.
+- Worker thread vs. UtilityProcess isolation: short-lived `?nodeWorker` threads run pure JS/WASM decoding over in-memory bytes off the main event loop per `docs/dev/references/utility-process/utility-process-future.md`, converting the 30-second deadline into hard termination without adding a new UtilityProcess entry or loading `sharp` inside a worker. UtilityProcess remains reserved for process-level crash or OOM/RSS isolation if demonstrated necessary.
 
 ## Acceptance criteria
 
@@ -56,13 +57,13 @@ On Chat, conversion failures stop dispatch; historical HEIF on a non-vision mode
 - AC3 — Corrupt HEIF shows localized conversion guidance with zero chat requests; non-vision HEIF shows its OCR limitation with zero OCR/chat requests; ordinary PNG send/OCR remains intact. (verification: main + maintainer Electron)
 - AC4 — Limits, queue bounds, unchanged-size/mtime content invalidation, failed retries, consumer cancellation and cleanup satisfy the contracts above. (verification: main + renderer)
 - AC5 — Primary-versus-first, orientation, mirroring and alpha are verified with representative fixtures; packaged Windows x64 decodes the embedded module and ships decoder notices/source/rebuild information. (verification: maintainer packaging + fixtures)
-- AC6 — Representative 12 MP/48 MP photo timing and repeated-conversion memory justify same-process execution; provisioning verifies frozen-lockfile installation. (verification: maintainer Windows x64 + CI)
+- AC6 — Representative 12 MP/48 MP photo timing, worker spawn overhead and repeated-conversion memory are measured on Windows x64; provisioning verifies frozen-lockfile installation. (verification: maintainer Windows x64 + CI)
 
 ## Risks
 
-Accept pinned production `libheif-js@1.23.5` (LGPL-3.0), libheif 1.23.5 and libde265 1.0.15 (LGPL-3.0-or-later), WASM initialization cost, main-process synchronous decoding and the deferred surfaces above. `resources/licenses/heif/README.md` inventories source/build references, licence hashes and rebuild/replacement steps; `electron-builder.yml` ships notices to `licenses/heif`. Configuration does not prove packaged inclusion or loading.
+Accept pinned production `libheif-js@1.23.5` (LGPL-3.0), libheif 1.23.5 and libde265 1.0.15 (LGPL-3.0-or-later), per-conversion WASM/worker initialization cost, and the deferred surfaces above. `resources/licenses/heif/README.md` inventories source/build references, licence hashes and rebuild/replacement steps; `electron-builder.yml` ships notices to `licenses/heif`. Configuration does not prove packaged inclusion or loading.
 
-The 30-second deadline is soft: synchronous WASM can block main and overrun it; cancellation is cooperative. Byte/pixel/queue limits are not an RSS ceiling. Repeatable main-loop stalls over 250 ms for ordinary 12 MP photos or one second for accepted 48 MP photos on Windows x64, reproducible hang/crash, continuing memory growth after completed conversions, or a hard-deadline/cancellation requirement trigger execution-ownership review before merge. These are thresholds, not obtained measurements.
+The 30-second deadline is hard-enforced for decoding by terminating the short-lived `?nodeWorker` thread on timeout or service shutdown; the active slot is released only after termination completes. Because the worker shares the main OS process and 48 MP decoding allocates WASM linear memory plus a transferred ~186 MiB RGBA buffer before `sharp` encodes PNG, byte/pixel/queue limits are not a process-level RSS/OOM ceiling. Repeatable crashes, OS-level OOM, or continuing memory growth after completed conversions trigger UtilityProcess isolation review before merge.
 
 ## Verification
 

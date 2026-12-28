@@ -143,12 +143,14 @@ describe('admission and cancellation', () => {
     expect(maximum).toBe(1)
   })
 
-  it('retains the active slot after a soft timeout until decoding actually finishes', async () => {
+  it('aborts the active decode with FILE_HEIF_TIMEOUT at deadline and holds the active slot until termination settles', async () => {
     vi.useFakeTimers()
     let release!: (value: imageUtils.HeifPng) => void
+    let activeSignal: AbortSignal | undefined
     let starts = 0
-    vi.spyOn(imageUtils, 'transcodeHeifToPng').mockImplementation(() => {
+    vi.spyOn(imageUtils, 'transcodeHeifToPng').mockImplementation((_content, signal) => {
       starts++
+      activeSignal = signal
       return new Promise((resolve) => {
         release = resolve
       })
@@ -157,6 +159,8 @@ describe('admission and cancellation', () => {
     const rejected = expect(first).rejects.toMatchObject({ code: 'FILE_HEIF_TIMEOUT' })
     await vi.advanceTimersByTimeAsync(30_000)
     await rejected
+    expect(activeSignal?.aborted).toBe(true)
+    expect(activeSignal?.reason).toMatchObject({ code: 'FILE_HEIF_TIMEOUT' })
     const second = service.getRendition({ kind: 'bytes', content: new Uint8Array([1]) })
     const stopped = expect(second).rejects.toMatchObject({ code: 'FILE_HEIF_UNAVAILABLE' })
     await Promise.resolve()
@@ -164,6 +168,25 @@ describe('admission and cancellation', () => {
     await service._doStop()
     release(fakePng)
     await stopped
+  })
+
+  it('aborts the active decode with FILE_HEIF_UNAVAILABLE when stopped', async () => {
+    let release!: (value: imageUtils.HeifPng) => void
+    let activeSignal: AbortSignal | undefined
+    vi.spyOn(imageUtils, 'transcodeHeifToPng').mockImplementation((_content, signal) => {
+      activeSignal = signal
+      return new Promise((resolve) => {
+        release = resolve
+      })
+    })
+    const first = service.getRendition({ kind: 'bytes', content: bytes })
+    await vi.waitFor(() => expect(activeSignal).toBeDefined())
+    const rejected = expect(first).rejects.toMatchObject({ code: 'FILE_HEIF_UNAVAILABLE' })
+    await service._doStop()
+    await rejected
+    expect(activeSignal?.aborted).toBe(true)
+    expect(activeSignal?.reason).toMatchObject({ code: 'FILE_HEIF_UNAVAILABLE' })
+    release(fakePng)
   })
 })
 

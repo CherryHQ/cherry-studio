@@ -36,6 +36,19 @@ vi.mock('@main/services/file/watcherWorker?nodeWorker', async () => {
   }
 })
 
+vi.mock('@main/utils/heifDecodeWorker?nodeWorker', async () => {
+  const { Worker } = await import('node:worker_threads')
+  const { resolve } = await import('node:path')
+  return {
+    default: (options: ConstructorParameters<typeof Worker>[1]) =>
+      new Worker(resolve('src/main/utils/heifDecodeWorker.ts'), {
+        ...options,
+        execArgv: ['--require', 'tsx/cjs'],
+        env: { ...process.env, TSX_TSCONFIG_PATH: resolve('tsconfig.node.json') }
+      })
+  }
+})
+
 // Mock LoggerService globally for main process tests
 vi.mock('@logger', async () => {
   const { MockMainLoggerService, mockMainLoggerService } = await import('./__mocks__/MainLoggerService')

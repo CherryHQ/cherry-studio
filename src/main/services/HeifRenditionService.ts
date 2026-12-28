@@ -14,8 +14,10 @@ import type { FileVersion } from '@shared/types/file'
 
 interface Pending {
   content: Uint8Array
+  byteLength: number
   revision: string
   deadline: number
+  controller: AbortController
   resolve: (value: HeifPng) => void
   reject: (error: unknown) => void
   timer: ReturnType<typeof setTimeout>
@@ -90,20 +92,26 @@ export class HeifRenditionService extends BaseService {
     if (this.active && (this.waiting.length >= 8 || this.waitingBytes + content.byteLength > 128 * 1024 * 1024)) {
       throw new IpcError(fileErrorCodes.HEIF_BUSY)
     }
+    const controller = new AbortController()
+    const owned = Uint8Array.from(content)
     let pending!: Pending
     const work = new Promise<HeifPng>((resolve, reject) => {
       pending = {
-        content: Uint8Array.from(content),
+        content: owned,
+        byteLength: owned.byteLength,
         revision,
+        controller,
         resolve,
         reject,
         deadline: Date.now() + 30_000,
         timer: setTimeout(() => {
-          reject(new IpcError(fileErrorCodes.HEIF_TIMEOUT))
+          const timeoutError = new IpcError(fileErrorCodes.HEIF_TIMEOUT)
+          pending.controller.abort(timeoutError)
+          reject(timeoutError)
           const index = this.waiting.indexOf(pending)
           if (index >= 0) {
             this.waiting.splice(index, 1)
-            this.waitingBytes -= pending.content.byteLength
+            this.waitingBytes -= pending.byteLength
           }
         }, 30_000)
       }
@@ -114,7 +122,7 @@ export class HeifRenditionService extends BaseService {
     this.inFlight.set(revision, tracked)
     if (this.active) {
       this.waiting.push(pending)
-      this.waitingBytes += pending.content.byteLength
+      this.waitingBytes += pending.byteLength
     } else {
       void this.run(pending)
     }
@@ -124,20 +132,28 @@ export class HeifRenditionService extends BaseService {
   private async run(pending: Pending): Promise<void> {
     this.active = pending
     try {
+      const remainingMs = pending.deadline - Date.now()
+      if (remainingMs <= 0) throw new IpcError(fileErrorCodes.HEIF_TIMEOUT)
+      const png = await transcodeHeifToPng(pending.content, pending.controller.signal, {
+        transferInput: true,
+        timeoutMs: remainingMs
+      })
       if (Date.now() >= pending.deadline) throw new IpcError(fileErrorCodes.HEIF_TIMEOUT)
-      const png = await transcodeHeifToPng(pending.content)
-      if (Date.now() >= pending.deadline) throw new IpcError(fileErrorCodes.HEIF_TIMEOUT)
-      if (!this.stopped) this.cache.set(pending.revision, png)
+      if (!this.stopped && !pending.controller.signal.aborted) this.cache.set(pending.revision, png)
       pending.resolve(png)
     } catch (error) {
       pending.reject(error)
     } finally {
       clearTimeout(pending.timer)
-      this.active = undefined
-      const next = this.waiting.shift()
-      if (next) {
-        this.waitingBytes -= next.content.byteLength
-        void this.run(next)
+      if (this.active === pending) {
+        this.active = undefined
+        if (!this.stopped) {
+          const next = this.waiting.shift()
+          if (next) {
+            this.waitingBytes -= next.byteLength
+            void this.run(next)
+          }
+        }
       }
     }
   }
@@ -163,9 +179,11 @@ export class HeifRenditionService extends BaseService {
 
   protected onStop(): void {
     this.stopped = true
+    const stopError = new IpcError(fileErrorCodes.HEIF_UNAVAILABLE)
     for (const pending of [...this.waiting, ...(this.active ? [this.active] : [])]) {
       clearTimeout(pending.timer)
-      pending.reject(new IpcError(fileErrorCodes.HEIF_UNAVAILABLE))
+      pending.controller.abort(stopError)
+      pending.reject(stopError)
     }
     this.waiting.length = 0
     this.waitingBytes = 0

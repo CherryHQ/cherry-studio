@@ -2490,7 +2490,7 @@ describe('desktop Pi Durable connection', () => {
       .toBuffer()
     const content = bytes.toString('base64')
     const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
-    MockApplicationUtils.setService('FileManager', { read })
+    MockApplicationUtils.setService('FileManager', { getById: vi.fn().mockResolvedValue({ ext: 'png' }), read })
     onTestFinished(() => MockApplicationUtils.resetServices())
     dbh.db
       .insert(fileEntryTable)
@@ -2556,7 +2556,7 @@ describe('desktop Pi Durable connection', () => {
         .toBuffer()
       const content = bytes.toString('base64')
       const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
-      MockApplicationUtils.setService('FileManager', { read })
+      MockApplicationUtils.setService('FileManager', { getById: vi.fn().mockResolvedValue({ ext: 'png' }), read })
       onTestFinished(() => MockApplicationUtils.resetServices())
       dbh.db
         .insert(fileEntryTable)

@@ -4,10 +4,12 @@ import type * as HeifBundle from 'libheif-js/libheif-wasm/libheif-bundle.mjs'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { decodeHeifToRgba } from '../heifDecode'
 import {
   clampImageForModel,
   compactHistoricalImage,
   cropPng,
+  encodeHeifRgbaToPng,
   fitImageToWireBudget,
   HEIF_MAX_BYTES,
   reencodeAsJpeg,
@@ -277,7 +279,8 @@ it('selects the primary handle, keeps transformed RGBA including alpha, and rele
     heif_image_handle_release: releaseHandle,
     heif_context_free: freeContext
   })
-  const png = await transcodeHeifToPng(readFileSync('tests/fixtures/heif/quadrants.heic'))
+  const decoded = await decodeHeifToRgba(readFileSync('tests/fixtures/heif/quadrants.heic'))
+  const png = await encodeHeifRgbaToPng(decoded.rgba, decoded.width, decoded.height)
   const rgba = await sharp(png.content).raw().toBuffer()
   expect([...rgba]).toEqual([240, 20, 30, 128, 10, 40, 230, 255])
   expect([png.width, png.height]).toEqual([1, 2])
@@ -287,30 +290,6 @@ it('selects the primary handle, keeps transformed RGBA including alpha, and rele
   expect(releaseHandle).toHaveBeenCalledWith(handle)
   expect(freeContext).toHaveBeenCalledWith(context)
 })
-
-function mockDecodedHeifFrame(width: number, height: number, data: Uint8Array) {
-  const handle = {},
-    image = {},
-    context = {}
-  factoryOverride.mockReturnValueOnce({
-    heif_context_alloc: () => context,
-    heif_context_read_from_memory: () => ({ code: { value: 0 } }),
-    heif_context_get_primary_image_handle: () => handle,
-    heif_context_get_list_of_top_level_image_IDs: () => [],
-    heif_image_handle_get_width: () => width,
-    heif_image_handle_get_height: () => height,
-    heif_js_decode_image2: () => ({
-      image,
-      channels: [{ id: 10, width, height, stride: width * 4, data }]
-    }),
-    heif_colorspace: { heif_colorspace_RGB: 1 },
-    heif_chroma: { heif_chroma_interleaved_RGBA: 11 },
-    heif_channel: { heif_channel_interleaved: 10 },
-    heif_image_release: vi.fn(),
-    heif_image_handle_release: vi.fn(),
-    heif_context_free: vi.fn()
-  })
-}
 
 it('downscales a 48 MP noisy HEIF frame to fit HEIF_MAX_BYTES with matching PNG metadata', async () => {
   const width = 8064
@@ -324,9 +303,8 @@ it('downscales a 48 MP noisy HEIF frame to fit HEIF_MAX_BYTES with matching PNG 
     state ^= state << 5
     words[i] = (state | 0xff000000) >>> 0
   }
-  mockDecodedHeifFrame(width, height, data)
 
-  const png = await transcodeHeifToPng(readFileSync('tests/fixtures/heif/quadrants.heic'))
+  const png = await encodeHeifRgbaToPng(data, width, height)
   const meta = await sharp(png.content).metadata()
 
   expect(png.mediaType).toBe('image/png')
@@ -340,9 +318,8 @@ it('keeps full resolution for a 12 MP HEIF frame within the PNG pixel cap', asyn
   const height = 3024
   const data = new Uint8Array(width * height * 4)
   data.fill(255)
-  mockDecodedHeifFrame(width, height, data)
 
-  const png = await transcodeHeifToPng(readFileSync('tests/fixtures/heif/quadrants.heic'))
+  const png = await encodeHeifRgbaToPng(data, width, height)
   const meta = await sharp(png.content).metadata()
 
   expect(png.mediaType).toBe('image/png')
@@ -355,7 +332,7 @@ it('reports decoder initialization failure without leaking its native diagnostic
   factoryOverride.mockImplementationOnce(() => {
     throw new Error('/private/secret: native diagnostic')
   })
-  await expect(transcodeHeifToPng(readFileSync('tests/fixtures/heif/quadrants.heic'))).rejects.toMatchObject({
+  await expect(decodeHeifToRgba(readFileSync('tests/fixtures/heif/quadrants.heic'))).rejects.toMatchObject({
     code: 'FILE_HEIF_UNAVAILABLE',
     message: 'FILE_HEIF_UNAVAILABLE'
   })
