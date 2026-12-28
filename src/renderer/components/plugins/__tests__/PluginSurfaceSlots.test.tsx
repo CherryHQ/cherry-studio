@@ -488,3 +488,120 @@ it('materializes only the selected workspace and relays progress and cancellatio
   await expect(operation).rejects.toThrow()
   expect(off).toHaveBeenCalled()
 })
+
+it('keeps the panel, overview and badge independent of a read-only summary and registered destinations', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => {})
+  const base = {
+    i18n: declaration.i18n,
+    summary: { id: 'summary', labelKey: 'List' },
+    badge: { id: 'state', labelKey: 'State', order: 20, defaultVisible: false }
+  }
+  request.mockResolvedValueOnce({ ...publication, declaration: base })
+  await host.sync(active, false, loadSurfaces)
+  expect(host.getExtensions(agentSessionDetailsSlot)).toHaveLength(1)
+  expect(host.getExtensions(agentSessionSidebarBadgeSlot)[0]?.contribution).toMatchObject({
+    defaultVisible: false,
+    order: 20
+  })
+  expect(host.getExtensions(agentRightPanelSlot)).toHaveLength(0)
+  expect(host.getExtensions(appLaunchpadPageSlot)).toHaveLength(0)
+  request.mockResolvedValueOnce({
+    ...publication,
+    generation: 5,
+    declaration: {
+      ...base,
+      routes: [{ id: 'detail' }],
+      launchpad: [{ id: 'queue', route: 'detail', titleKey: 'Inbox', order: 11 }],
+      panel: { id: 'inspect', titleKey: 'Details', requiresWorkspace: true, order: 40, overview: { order: 10 } }
+    }
+  })
+  await host.sync({ ...active, generation: 5, revision: 2 }, false, loadSurfaces)
+  const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
+  expect(panel).toMatchObject({ titleKey: 'Details', order: 40, overview: { order: 10 } })
+  expect(panel.resolve({ ...scope, workspacePath: null })).toBeNull()
+  expect(panel.resolve(scope)?.readiness).toBe('ready')
+  expect(host.getExtensions(appLaunchpadPageSlot)[0].contribution).toMatchObject({
+    id: 'plugin.cherry.sample.queue',
+    order: 11
+  })
+  host.releaseInstallations()
+})
+
+it('keeps valid entry artwork and uses the plugin logo only for an absent override', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => {})
+  const image = (color: string) =>
+    'data:image/svg+xml;base64,' +
+    btoa('<svg xmlns="http://www.w3.org/2000/svg"><circle fill="' + color + '" r="1"/></svg>')
+  const name = 'review-'.repeat(16) + 'art.svg'
+  request.mockResolvedValueOnce({
+    ...publication,
+    artwork: { 'icon.svg': image('red'), [name]: image('blue') },
+    declaration: {
+      routes: [{ id: 'queue' }, { id: 'issues' }],
+      launchpad: [
+        { id: 'review', route: 'queue', titleKey: 'Queue', order: 1, artwork: name },
+        { id: 'issues', route: 'issues', titleKey: 'Issues', order: 2, artwork: 'missing.svg' }
+      ]
+    }
+  })
+  await host.sync(active, false, loadSurfaces)
+  const pages = host.getExtensions(appLaunchpadPageSlot)
+  expect(pages.map(({ contribution }) => contribution.svgIcon)).toEqual([image('blue'), image('red')])
+  for (const {
+    contribution: { icon: Icon, svgIcon }
+  } of pages) {
+    const view = render(Icon && <Icon size={16} />)
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(svgIcon)
+  }
+  host.releaseInstallations()
+})
+
+it('rechecks account setup before listing choices and clears the selected icon on account reset', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(vi.fn())
+  const workspace = { id: 'clone', labelKey: 'Clone', empty: 'None', search: 'Search', more: 'More' }
+  const setup = { titleKey: 'Status', recheckKey: 'Recheck' }
+  const avatarUrl = 'https://example.com/avatar'
+  let ready = false
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.surface.status') return { ready, label: ready ? 'Ready' : 'Sign in first' }
+    if (name === 'plugin.workspace.list')
+      return {
+        items: [
+          {
+            token: 'choice',
+            name: 'studio',
+            path: '/studio',
+            label: 'CherryHQ/studio',
+            avatarUrl,
+            badgeKey: 'Private',
+            suggestAvatarAsIcon: true
+          }
+        ]
+      }
+    return { ...publication, declaration: { i18n: declaration.i18n, settings: declaration.settings, workspace, setup } }
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Source = host.getExtensions(agentWorkspaceSourceSlot)[0].contribution.component
+  const change = vi.fn()
+  const view = render(<Source disabled={false} onDraftChange={change} />)
+  await view.findByText('Sign in first')
+  expect(request.mock.calls.some(([name]) => name === 'plugin.workspace.list')).toBe(false)
+  ready = true
+  fireEvent.click(view.getByRole('button', { name: 'Recheck' }))
+  const row = await view.findByRole('button', { name: /CherryHQ\/studio.*Private/ })
+  expect(row.querySelector('img')?.getAttribute('src')).toBe(avatarUrl)
+  fireEvent.click(row)
+  expect(change.mock.lastCall?.[0]).toMatchObject({ canSubmit: true, suggestedIcon: 'url:' + avatarUrl })
+  ready = false
+  act(() => {
+    for (const [event, cb] of on.mock.calls)
+      if (event === 'plugin.surface.reset') cb({ pluginId: active.id, generation: active.generation })
+  })
+  await view.findByText('Sign in first')
+  expect(change.mock.lastCall?.[0]).toMatchObject({ canSubmit: false })
+  expect(change.mock.lastCall?.[0].suggestedIcon).toBeUndefined()
+  host.releaseInstallations()
+})

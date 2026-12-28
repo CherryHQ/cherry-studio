@@ -8,6 +8,7 @@ import {
   surfaceOwner,
   surfaceReading,
   surfaceScope,
+  surfaceStatus,
   workspaceChoice,
   type workspaceProgress
 } from '@shared/utils/pluginSurfaces'
@@ -168,8 +169,8 @@ const pluginClearResultSchema = z
   })
   .strict()
 
-const workspaceOwner = surfaceOwner.omit({ instance: true })
-const workspaceOperation = workspaceOwner.extend({ operationId: z.string().min(1).max(256) })
+const publicationOwner = surfaceOwner.omit({ instance: true })
+const workspaceOperation = publicationOwner.extend({ operationId: z.string().min(1).max(256) })
 
 export const pluginRequestSchemas = {
   'plugin.host.call': defineRoute({
@@ -208,6 +209,10 @@ export const pluginRequestSchemas = {
     input: z.object({ callId: z.string().min(1).max(128) }).strict(),
     output: z.object({ cancelled: z.boolean() })
   }),
+  'plugin.surface.status': defineRoute({
+    input: publicationOwner.extend({ locale: surfaceScope.shape.locale }),
+    output: surfaceStatus
+  }),
   'plugin.surface.read': defineRoute({
     input: surfaceOwner.extend({ scope: surfaceScope }),
     output: surfaceReading
@@ -217,7 +222,7 @@ export const pluginRequestSchemas = {
     output: z.uuid()
   }),
   'plugin.workspace.list': defineRoute({
-    input: workspaceOwner.extend({ cursor: z.string().max(2048).optional() }),
+    input: publicationOwner.extend({ cursor: z.string().max(2048).optional() }),
     output: z.strictObject({ items: z.array(workspaceChoice).max(100), next: z.string().max(2048).optional() })
   }),
   'plugin.workspace.resolve': defineRoute({
@@ -229,7 +234,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.workspace.cancel': defineRoute({ input: workspaceOperation, output: z.void() }),
   'plugin.page.open': defineRoute({
-    input: surfaceOwner.omit({ instance: true }).extend({ route: pageRoute, dark: z.boolean() }),
+    input: publicationOwner.extend({ route: pageRoute, dark: z.boolean() }),
     output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
   }),
   'plugin.page.decide': defineRoute({

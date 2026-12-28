@@ -356,3 +356,74 @@ it('limits display props to the approved contribution and requires a matching fa
     await expect(publication.read(windowA, scope, signal)).rejects.toThrow()
   }
 })
+
+it('publishes standalone contributions without HTML and refuses navigation outside the declared package', async () => {
+  const { provider } = fixture()
+  for (const declaration of [
+    { badge: { id: 'build', labelKey: 'Build' } },
+    { summary: { id: 'log', labelKey: 'Build log' } },
+    { settings: { titleKey: 'Build settings', schema: [] } },
+    { workspace: { id: 'source', labelKey: 'Source', search: 'Search', empty: 'Empty', more: 'More' } }
+  ]) {
+    const publication = new SurfacePublication({
+      ...provider,
+      declaration,
+      workspace: declaration.workspace ? { list: async () => ({ items: [] }) } : undefined,
+      read: async () => ({ actions: [], ...(declaration.badge && { badge: { label: 'Passing', tone: 'success' } }) })
+    })
+    expect(publication.declaration.panel).toBeUndefined()
+    if (declaration.badge) expect((await publication.read(windowA, scope, signal)).badge?.label).toBe('Passing')
+    await expect(
+      publication.openPage(windowA.windowId, { kind: 'launchpad', route: 'build', locale: 'en-us' }, signal)
+    ).rejects.toThrow()
+    publication.dispose()
+  }
+  const standalone = { summary: { id: 'log', labelKey: 'Summary' }, routes: [{ id: 'detail' }] }
+  expect(() => new SurfacePublication({ ...provider, declaration: standalone })).toThrow(/Missing packaged page/)
+  const summary = new SurfacePublication(
+    { ...provider, declaration: standalone, read: async () => ({ ...snapshot(42), badge: undefined }) },
+    new Map([['detail', '<p>Success</p>']])
+  )
+  expect(summary.declaration.panel).toBeUndefined()
+  await expect(summary.read(windowA, scope, signal)).rejects.toThrow(/action/i)
+})
+
+it('keeps read-only slot text and drops unsupported controls without issuing action references', async () => {
+  const { provider } = fixture()
+  const content = snapshot(42).summary
+  const publication = new SurfacePublication({
+    ...provider,
+    declaration: {
+      badge: { id: 'build', labelKey: 'Build' },
+      settings: { titleKey: 'Build settings', schema: [] },
+      setup: { titleKey: 'Status', recheckKey: 'Check' }
+    },
+    read: async () => ({ badge: { label: 'Passed', tone: 'success', content }, actions: [] }),
+    readStatus: async () => ({ ready: false, label: 'Install the CLI', content })
+  })
+  const reading = await publication.read(windowA, scope, signal)
+  expect(reading.badge).toEqual({ label: 'Passed', tone: 'success' })
+  expect(reading.refs).toEqual([])
+  await expect(publication.resolve(windowA, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(publication.readStatus('en-us', signal)).resolves.toEqual({ ready: false, label: 'Install the CLI' })
+  publication.dispose()
+  await expect(publication.readStatus('en-us', signal)).rejects.toThrow()
+})
+
+it('retires setup guidance with the account that requested it', async () => {
+  const { provider, account } = fixture()
+  const declaration = {
+    settings: { titleKey: 'Options', schema: [] },
+    setup: { titleKey: 'Status', recheckKey: 'Check' }
+  }
+  expect(() => new SurfacePublication({ ...provider, declaration })).toThrow(/setup/i)
+  const publication = new SurfacePublication({
+    ...provider,
+    declaration,
+    readStatus: async () => {
+      account('bob')
+      return { ready: true, label: 'alice' }
+    }
+  })
+  await expect(publication.readStatus('en-us', signal)).rejects.toThrow()
+})
