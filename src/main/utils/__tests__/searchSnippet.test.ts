@@ -48,6 +48,13 @@ describe('searchSnippet', () => {
     ).toEqual(['<input name="address">', 'Name'])
   })
 
+  it.each([
+    ['backtick', '```html\n<input name="address">\n````'],
+    ['tilde', '~~~html\n<input name="address">\n~~~~']
+  ])('keeps code literal when the %s closing fence is longer', (_, text) => {
+    expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
+  })
+
   it('preserves literal markers and backticks in a multi-backtick span', () => {
     expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
   })
