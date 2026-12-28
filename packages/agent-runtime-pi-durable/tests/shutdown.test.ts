@@ -14,10 +14,10 @@ import { createRegistry, type Storage, type SubmissionRecord } from '@earendil-w
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { expect, it, vi } from 'vitest'
 
-import { createScriptedHost } from '@cherrystudio/agent-behavior'
 import { runtimeId, type OperationResult, type ProductInputState, type Thread } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableRuntime, readDurableInput } from '../src'
+import { createScriptedHost } from './fake/scriptedHost'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -94,7 +94,6 @@ it('closes a blocked shared-behavior child with an admitted steer without cancel
             goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
             autonomy: 'auto',
             permissionMode: 'bypassPermissions',
-            attendance: 'stream',
             maxBackground: 2,
             offloadThreshold: 4000
           }
@@ -112,11 +111,11 @@ it('closes a blocked shared-behavior child with an admitted steer without cancel
       })
     )
     confirmed(await runtime.resume())
-    await root.input.submit({ inputId: runtimeId('root'), text: 'Start a child', whenBusy: 'reject' })
+    await root.input.submit!({ inputId: runtimeId('root'), text: 'Start a child' })
     await expect.poll(() => childStarted).toBe(true)
     const child = confirmed(await root.durable.openChild('spawn')).handle
     childThread = child.thread
-    steering = child.input.submit({ inputId: runtimeId('steer'), text: 'Queued correction', whenBusy: 'steer' })
+    steering = child.input.steer.submit({ inputId: runtimeId('steer'), text: 'Queued correction' })
     await expect.poll(() => queued?.status).toBe('queued')
     expect(intent).toEqual({ inputId: 'steer', facts: ['dispatch-started'] })
     const accepted = queued!
@@ -193,7 +192,6 @@ it('completes native close, registry teardown, and commit observer end when beha
             goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
             autonomy: 'auto',
             permissionMode: 'bypassPermissions',
-            attendance: 'stream',
             maxBackground: 2,
             offloadThreshold: 4000
           }
@@ -233,4 +231,18 @@ it('completes native close, registry teardown, and commit observer end when beha
     await runtime.shutdown()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+it('refuses process placement before taking ownership of durable storage', async () => {
+  const openStorage = vi.fn(async () => {
+    throw new Error('unexpected storage access')
+  })
+  const result = await createPiDurableRuntime({
+    placement: 'shared',
+    backendId: runtimeId('placement'),
+    openStorage,
+    harness: { models: createModels(), registry: createRegistry() }
+  })
+  expect(result).toMatchObject({ status: 'unsupported', error: { code: 'unsupported-placement' } })
+  expect(openStorage).not.toHaveBeenCalled()
 })

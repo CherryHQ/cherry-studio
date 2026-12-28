@@ -22,9 +22,12 @@ process.stderr.setMaxListeners(64)
 
 const mainConfig = (electronViteConfig as any).main
 const rendererConfig = (electronViteConfig as any).renderer
+// Cap workers so subprocess, worker-thread and timing tests have CPU headroom.
+const maxWorkers = process.env.CI ? '50%' : 2
 
 export default defineConfig({
   test: {
+    tags: [{ name: 'native/windows' }, { name: 'native/macos' }],
     projects: [
       // 主进程单元测试配置
       {
@@ -49,6 +52,7 @@ export default defineConfig({
             'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',
             'tests/helpers/**/__tests__/**/*.{test,spec}.{ts,tsx}'
           ],
+          exclude: ['tests/helpers/renderer/**'],
           benchmark: {
             include: ['src/main/**/*.bench.{ts,tsx}', 'src/main/**/__tests__/**/*.bench.{ts,tsx}']
           }
@@ -65,7 +69,11 @@ export default defineConfig({
           name: 'renderer',
           environment: 'jsdom',
           setupFiles: ['@vitest/web-worker', 'tests/renderer.setup.ts'],
-          include: ['src/renderer/**/*.{test,spec}.{ts,tsx}', 'src/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}'],
+          include: [
+            'src/renderer/**/*.{test,spec}.{ts,tsx}',
+            'src/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}',
+            'tests/helpers/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}'
+          ],
           benchmark: {
             include: ['src/renderer/**/*.bench.{ts,tsx}', 'src/renderer/**/__tests__/**/*.bench.{ts,tsx}']
           }
@@ -90,7 +98,15 @@ export default defineConfig({
       {
         extends: true,
         resolve: {
-          alias: rendererConfig.resolve.alias
+          alias: {
+            '@cherrystudio/plugin-sdk/gen-ui': resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts'),
+            '@cherrystudio/plugin-sdk/server/agent': resolve(
+              __dirname,
+              'packages/plugin-sdk/src/server/agent/index.ts'
+            ),
+            '@cherrystudio/plugin-sdk/server': resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts'),
+            ...rendererConfig.resolve.alias
+          }
         },
         test: {
           name: 'scripts',
@@ -107,6 +123,8 @@ export default defineConfig({
         test: {
           name: 'aiCore',
           environment: 'node',
+          // Extending the package config bypasses root config inheritance.
+          maxWorkers,
           include: [
             'packages/aiCore/**/*.{test,spec}.{ts,tsx}',
             'packages/aiCore/**/__tests__/**/*.{test,spec}.{ts,tsx}'
@@ -127,7 +145,8 @@ export default defineConfig({
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -147,7 +166,8 @@ export default defineConfig({
             '@shared': resolve('src/shared'),
             '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -170,7 +190,8 @@ export default defineConfig({
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -188,6 +209,16 @@ export default defineConfig({
           name: 'system-speech',
           environment: 'node',
           include: ['native/system-speech/tests/**/*.test.ts']
+        }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'sandbox',
+          environment: 'node',
+          include: ['packages/sandbox/tests/**/*.test.ts'],
+          exclude: ['packages/sandbox/tests/acceptance/**'],
+          testTimeout: 15000
         }
       },
       // packages/ui 单元测试配置
@@ -217,16 +248,77 @@ export default defineConfig({
           include: ['packages/web-search/src/**/__tests__/**/*.test.ts']
         }
       },
+      {
+        extends: true,
+        resolve: {
+          alias: [
+            {
+              find: '@cherrystudio/plugin-sdk/build',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/hostImports.ts')
+            },
+            {
+              find: /^@cherrystudio\/plugin-sdk\/gen-ui(?:\/jsx(?:-dev)?-runtime)?$/,
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/server/agent',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/agent/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/server',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/ui/agent',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/agent/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/ui',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/host',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/host/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/api',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/api/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/index.ts')
+            },
+            { find: '@cherrystudio/ui', replacement: resolve(__dirname, 'packages/ui/src') }
+          ]
+        },
+        test: {
+          name: 'plugins',
+          environment: 'node',
+          include: [
+            'packages/plugin-cli/tests/**/*.test.ts',
+            'plugins/*/tests/**/*.test.ts',
+            'plugins/*/src/server/**/__tests__/**/*.test.ts',
+            'plugins/*/src/ui/**/__tests__/**/*.test.{ts,tsx}'
+          ]
+        }
+      },
       ...[
-        ['agent-behavior', 'tests'],
         ['agent-runtime', 'tests'],
         ['agent-runtime-pi', 'tests'],
+        ['agent-runtime-pi-acp', 'tests'],
         ['agent-runtime-pi-durable', 'tests'],
         ['agent-runtime-acp', 'tests'],
+        ['agent-runtime-codex', 'tests'],
+        ['agent-runtime-cursor', 'tests'],
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
+        ['cherry-avatar', 'src'],
         ['remote-protocol', 'tests'],
-        ['remote-transport', 'tests']
+        ['remote-transport', 'tests'],
+        ['gen-ui-protocol', 'tests'],
+        ['protocol', 'tests'],
+        ['plugin-sdk', 'tests'],
+        ['docs-content-mapper', 'tests']
       ].map(([name, directory]) => ({
         extends: true as const,
         test: {
@@ -264,8 +356,6 @@ export default defineConfig({
     },
     testTimeout: 20000,
     pool: 'threads',
-    // Vitest 4 uses all available parallelism by default. Cap workers so the
-    // full suite does not starve subprocess, worker-thread, and timing tests.
-    maxWorkers: process.env.CI ? '50%' : 2
+    maxWorkers
   }
 })

@@ -242,6 +242,27 @@ describe('Agent import publication', () => {
       expect(older.nextCursor).toBeUndefined()
     }
   )
+  it('offers to import a permanently deleted conversation again without duplicating a trashed one', async () => {
+    const service = new AgentImportService()
+    const file = await archiveFixture()
+    const preview = await service.prepare(file)
+    service.start(preview.id)
+    const [original] = (await settle(service)).sessionIds
+    agentSessionService.deleteByIds([original])
+    expect((await service.prepare(file)).status).toBe('completed')
+
+    agentSessionService.deleteByIds([original], { permanent: true })
+    const retry = await service.prepare(file)
+    expect(retry).toMatchObject({ status: 'ready', remaining: 1, sessionIds: [] })
+    service.start(retry.id)
+    expect(await settle(service)).toMatchObject({ status: 'completed', imported: 1, skipped: 0 })
+    const restored = dbh.db.select().from(agentSessionTable).all()
+    expect(restored).toMatchObject([{ agentId: preview.agentId }])
+    expect(restored[0].id).not.toBe(original)
+    expect(agentSessionMessageService.getSessionMessage(restored[0].id, restored[0].activeNodeId!).data.parts).toEqual([
+      { type: 'text', text: 'Mango recorded' }
+    ])
+  })
   it('publishes all branches, selects the source head, and deduplicates a retry after service replacement', async () => {
     const service = new AgentImportService()
     const file = await archiveFixture()
@@ -274,7 +295,7 @@ describe('Agent import publication', () => {
         .data.parts?.some((part) => part.type === 'text' && part.text.includes('banana'))
     )!
     agentSessionMessageService.selectBranch(session.id, sibling.id)
-    expect(sibling.runtimeResumeToken).toBeNull()
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(session.id)).toBeNull()
     expect(rows.every((row) => !row.data.runtimeAnchor)).toBe(true)
     BaseService.resetInstances()
     const reopened = new AgentImportService()

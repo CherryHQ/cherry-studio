@@ -81,6 +81,18 @@ describe('Error diagnosis', () => {
     })
 
     it.each([
+      'pi-ai provider "native-route" has no configured model "glm-5"',
+      'NO_ADAPTER: no adapter registered for provider "native-route"'
+    ])('diagnoses the native CLI catalog rather than Cherry model settings: %s', async (message) => {
+      const result = await diagnoseError(makeError({ message }), 'en')
+      expect(result.category).toBe('model')
+      expect(result.explanation).toContain('native configuration')
+      expect(result.explanation).toContain('does not mean the model is missing from Cherry Studio')
+      expect(result.steps[0].text).toContain('CLI')
+      expect(mockIpcRequest).not.toHaveBeenCalled()
+    })
+
+    it.each([
       [
         `service_tier auto is not available for this org. You can check your plan at
 [Billing - Plans](https://console.groq.com/settings/billing/plans), and upgrade to access the
@@ -149,7 +161,12 @@ required service tier.`,
       await expect(diagnoseError(makeError(), 'en')).resolves.toMatchObject({ summary: 'Error' })
       expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith(
         'ai.text.generate',
-        expect.objectContaining({ uniqueModelId: defaultModel.id, requestOptions: { maxRetries: 0 } })
+        expect.objectContaining({
+          uniqueModelId: defaultModel.id,
+          // Diagnosis must keep working for a signed-out user on the built-in free model.
+          utilityTask: true,
+          requestOptions: { maxRetries: 0 }
+        })
       )
     })
 
@@ -185,6 +202,38 @@ required service tier.`,
 
       const result = await diagnoseError(makeError(), 'en')
       expect(result.category).toBe('unknown')
+    })
+
+    it('treats an invalid inline image as a request error, not a rate limit', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'bad_request', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          message:
+            'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64: string argument should contain only ASCII characters)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context).toContain('inline image')
+      expect(context.toLowerCase()).not.toContain('rate limit')
+      expect(context.toLowerCase()).not.toContain('too many requests')
+    })
+
+    it('keeps rate-limit context for a real HTTP 429 with the same wording', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'rate_limit', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          statusCode: 429,
+          message: 'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context.toLowerCase()).toContain('rate limit')
     })
 
     it('forwards responseBody and uses its quota signal in the prompt', async () => {

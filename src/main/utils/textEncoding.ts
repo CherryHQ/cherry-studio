@@ -1,4 +1,7 @@
+import { isUtf8 } from 'node:buffer'
+
 import chardet from 'chardet'
+import { ResultType, Sniffer } from 'encoding-sniffer/sniffer'
 import iconv from 'iconv-lite'
 import { isBinaryFileSync } from 'isbinaryfile'
 
@@ -38,6 +41,18 @@ function decodeWithoutSuspiciousCharacters(data: Buffer, encoding: string): stri
   } catch {
     return null
   }
+}
+
+/** A saved page can still advertise its old encoding after an editor converted it to UTF-8. */
+export function decodeDeclaredHtml(data: Buffer, extension = ''): string | null {
+  const ext = extension.toLowerCase()
+  if ((ext !== '.html' && ext !== '.htm') || isUtf8(data)) return null
+
+  const sniffer = new Sniffer()
+  sniffer.write(data)
+  // Never apply the browser's default Windows-1252 guess to an undeclared local file.
+  if (sniffer.resultType !== ResultType.META_TAG) return null
+  return decodeWithoutSuspiciousCharacters(data, sniffer.encoding)
 }
 
 /**

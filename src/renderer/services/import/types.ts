@@ -4,6 +4,8 @@ import type { ModelSnapshot } from '@shared/data/types/message'
 
 export interface ImportMessageNode {
   sourceId: string
+  createdAt?: string
+  updatedAt?: string
   parentSourceId?: string
   role: CreateMessageDto['role']
   parts: NonNullable<CreateMessageDto['data']['parts']>
@@ -12,6 +14,8 @@ export interface ImportMessageNode {
 
 export interface ImportConversation {
   name: string
+  createdAt?: string
+  lastActivityAt?: string
   messages: ImportMessageNode[]
   activeSourceId?: string
 }

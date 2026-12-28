@@ -80,7 +80,6 @@ vi.mock('@cherrystudio/ui', async () => {
       size?: string
       [key: string]: unknown
     }) => {
-      void closeOnOverlayClick
       return (
         <div role="dialog" data-size={size} {...props}>
           {children}

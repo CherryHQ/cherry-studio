@@ -76,15 +76,9 @@ function scoreField(text: string, query: string, tier: Tier, allowPinyin: boolea
   return 0
 }
 
-/**
- * Resolves the en-US source text for cross-language matching. i18next returns
- * the key itself when unresolved (language not yet loaded or key missing), so
- * key-literal results are dropped — scoring them would make queries like
- * "settings" match every entry via the key path.
- */
-function sourceText(tEn: Translate | undefined, key: string): string | undefined {
-  if (!tEn) return undefined
-  const text = tEn(key)
+/** Skips unresolved i18next keys so their literal paths cannot match a search. */
+function translatedText(translate: Translate | undefined, key: string): string | undefined {
+  const text = translate?.(key)
   return text === key ? undefined : text
 }
 
@@ -125,7 +119,7 @@ export function rankEntries(
 
     const sectionScore = Math.max(
       scoreField(sectionTitle, trimmed, TIER.section, true),
-      scoreField(sourceText(tEn, section.sectionTitleKey) ?? '', trimmed, TIER.alias, false)
+      scoreField(translatedText(tEn, section.sectionTitleKey) ?? '', trimmed, TIER.alias, false)
     )
     if (sectionScore > 0) {
       candidates.push({
@@ -139,8 +133,8 @@ export function rankEntries(
     section.entries.forEach((entry, entryIndex) => {
       const title = t(entry.titleKey)
       const description = entry.descriptionKey ? t(entry.descriptionKey) : undefined
-      const enTitle = sourceText(tEn, entry.titleKey)
-      const enDescription = entry.descriptionKey ? sourceText(tEn, entry.descriptionKey) : undefined
+      const enTitle = translatedText(tEn, entry.titleKey)
+      const enDescription = entry.descriptionKey ? translatedText(tEn, entry.descriptionKey) : undefined
       const route = entry.route ?? section.route
       const entryBreadcrumb = [...(entry.groupKey ? [t(entry.groupKey)] : []), ...breadcrumb]
 
@@ -149,6 +143,7 @@ export function rankEntries(
         description ? scoreField(description, trimmed, TIER.description, false) : 0,
         scoreField(enTitle ?? '', trimmed, TIER.alias, false),
         scoreField(enDescription ?? '', trimmed, TIER.alias, false),
+        ...(entry.aliasKeys?.map((key) => scoreField(translatedText(t, key) ?? '', trimmed, TIER.alias, true)) ?? []),
         ...(entry.aliases?.map((alias) => scoreField(alias, trimmed, TIER.alias, true)) ?? [0])
       )
       if (score <= 0) return

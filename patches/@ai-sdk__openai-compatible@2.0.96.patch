@@ -1,0 +1,902 @@
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index 89e967561e86bdf6594899c2ccbc4ee609ac4291..9bbd05e6ae49999ebc46df796795047d6c4fe1b3 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -21,6 +21,7 @@ type ProviderErrorStructure<T> = {
+ type OpenAICompatibleChatModelId = string;
+ declare const openaiCompatibleLanguageModelChatOptions: z.ZodObject<{
+     user: z.ZodOptional<z.ZodString>;
++    includeUsage: z.ZodOptional<z.ZodBoolean>;
+     reasoningEffort: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+     textVerbosity: z.ZodOptional<z.ZodString>;
+     strictJsonSchema: z.ZodOptional<z.ZodBoolean>;
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 89e967561e86bdf6594899c2ccbc4ee609ac4291..9bbd05e6ae49999ebc46df796795047d6c4fe1b3 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -21,6 +21,7 @@ type ProviderErrorStructure<T> = {
+ type OpenAICompatibleChatModelId = string;
+ declare const openaiCompatibleLanguageModelChatOptions: z.ZodObject<{
+     user: z.ZodOptional<z.ZodString>;
++    includeUsage: z.ZodOptional<z.ZodBoolean>;
+     reasoningEffort: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+     textVerbosity: z.ZodOptional<z.ZodString>;
+     strictJsonSchema: z.ZodOptional<z.ZodBoolean>;
+diff --git a/dist/index.js b/dist/index.js
+index 92f8faf7c5400375931d7ff18f8e45f2821ec03c..4d5fb3d19b6a65b2f2b0defefc68d1ec421a8b10 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -230,6 +230,7 @@ function convertToOpenAICompatibleChatMessages(prompt) {
+       case "assistant": {
+         let text = "";
+         let reasoning = "";
++        let reasoningEncryptedContent;
+         const toolCalls = [];
+         for (const part of content) {
+           const partMetadata = getOpenAIMetadata(part);
+@@ -240,6 +241,9 @@ function convertToOpenAICompatibleChatMessages(prompt) {
+             }
+             case "reasoning": {
+               reasoning += part.text;
++              if (typeof partMetadata.reasoningEncryptedContent === "string") {
++                reasoningEncryptedContent = partMetadata.reasoningEncryptedContent;
++              }
+               break;
+             }
+             case "tool-call": {
+@@ -268,7 +272,10 @@ function convertToOpenAICompatibleChatMessages(prompt) {
+         messages.push({
+           role: "assistant",
+           content: toolCalls.length > 0 ? text || null : text,
+-          ...reasoning.length > 0 ? { reasoning_content: reasoning } : {},
++          // Thinking-mode dialects (DeepSeek, GLM, Kimi, MiniMax, …) reject a request whose
++          // assistant turns dropped `reasoning_content` once one performed a tool call.
++          reasoning_content: reasoning,
++          ...reasoningEncryptedContent && { encrypted_content: reasoningEncryptedContent },
+           tool_calls: toolCalls.length > 0 ? toolCalls : void 0,
+           ...metadata
+         });
+@@ -352,6 +359,7 @@ var openaiCompatibleLanguageModelChatOptions = import_v42.z.object({
+    * monitor and detect abuse.
+    */
+   user: import_v42.z.string().optional(),
++  includeUsage: import_v42.z.boolean().optional(),
+   /**
+    * Reasoning effort for reasoning models. Defaults to `medium`.
+    *
+@@ -532,7 +540,9 @@ var OpenAICompatibleChatLanguageModel = class {
+       this.providerOptionsName,
+       providerOptions
+     );
++    const includeUsage = providerOptions == null ? void 0 : providerOptions.openai == null ? void 0 : providerOptions.openai.includeUsage;
+     return {
++      includeUsage: typeof includeUsage === "boolean" ? includeUsage : compatibleOptions.includeUsage,
+       metadataKey,
+       args: {
+         // model id:
+@@ -611,13 +621,28 @@ var OpenAICompatibleChatLanguageModel = class {
+     }
+     const content = [];
+     const reasoning = (_a = choice.message.reasoning_content) != null ? _a : choice.message.reasoning;
+-    if (reasoning != null && reasoning.length > 0) {
++    const reasoningEncryptedContent = choice.message.encrypted_content;
++    if (reasoning || reasoningEncryptedContent) {
+       content.push({
+         type: "reasoning",
+-        text: reasoning
++        text: reasoning ?? "",
++        ...reasoningEncryptedContent && {
++          providerMetadata: { openaiCompatible: { reasoningEncryptedContent } }
++        }
+       });
+     }
+     content.push(...convertOpenAICompatibleContent(choice.message.content));
++    if (choice.message.images) {
++      for (const image of choice.message.images) {
++        const match1 = image.image_url.url.match(/^data:([^;]+)/);
++        const match2 = image.image_url.url.match(/^data:[^;]*;base64,(.+)$/);
++        content.push({
++          type: "file",
++          mediaType: match1 ? (match1[1] ?? "image/jpeg") : "image/jpeg",
++          data: match2 ? match2[1] : image.image_url.url
++        });
++      }
++    }
+     const refusal = choice.message.refusal;
+     const hasRefusal = refusal != null && refusal.length > 0;
+     if (hasRefusal) {
+@@ -673,13 +698,12 @@ var OpenAICompatibleChatLanguageModel = class {
+   }
+   async doStream(options) {
+     var _a;
+-    const { args, warnings, metadataKey } = await this.getArgs({ ...options });
++    const { args, warnings, metadataKey, includeUsage } = await this.getArgs({ ...options });
+     const body = this.transformRequestBody(
+       {
+         ...args,
+         stream: true,
+-        // only include stream_options when in strict compatibility mode:
+-        stream_options: this.config.includeUsage ? { include_usage: true } : void 0
++        stream_options: (includeUsage ?? this.config.includeUsage) ? { include_usage: true } : void 0
+       },
+       warnings
+     );
+@@ -700,55 +724,24 @@ var OpenAICompatibleChatLanguageModel = class {
+     });
+     const providerOptionsName = metadataKey;
+     let toolCallTracker;
+-    const pendingToolCalls = /* @__PURE__ */ new Map();
+-    const forwardedToolCallIndices = /* @__PURE__ */ new Set();
+-    const processToolCallDelta = (toolCallDelta) => {
+-      var _a2, _b, _c, _d, _e;
+-      const index = toolCallDelta.index;
+-      if (index == null || forwardedToolCallIndices.has(index)) {
+-        toolCallTracker.processDelta(toolCallDelta);
+-        return;
+-      }
+-      let pending = pendingToolCalls.get(index);
+-      if (pending == null) {
+-        pending = {
+-          id: (_a2 = toolCallDelta.id) != null ? _a2 : null,
+-          bufferedArguments: "",
+-          extraContent: (_b = toolCallDelta.extra_content) != null ? _b : null
+-        };
+-        pendingToolCalls.set(index, pending);
+-      } else {
+-        if (pending.id == null && toolCallDelta.id != null) {
+-          pending.id = toolCallDelta.id;
+-        }
+-        if (pending.extraContent == null && toolCallDelta.extra_content != null) {
+-          pending.extraContent = toolCallDelta.extra_content;
+-        }
+-      }
+-      const argumentsDelta = (_c = toolCallDelta.function) == null ? void 0 : _c.arguments;
+-      if (argumentsDelta != null) {
+-        pending.bufferedArguments += argumentsDelta;
+-      }
+-      const name = (_d = toolCallDelta.function) == null ? void 0 : _d.name;
+-      if (name != null) {
+-        toolCallTracker.processDelta({
+-          index,
+-          id: pending.id,
+-          function: {
+-            name,
+-            arguments: pending.bufferedArguments
+-          },
+-          extra_content: (_e = pending.extraContent) != null ? _e : void 0
+-        });
+-        pendingToolCalls.delete(index);
+-        forwardedToolCallIndices.add(index);
+-      }
+-    };
+     let finishReason;
+     let rawFinishReason = void 0;
+     let usage = void 0;
+     let isFirstChunk = true;
+     let isActiveReasoning = false;
++    let reasoningEncryptedContent;
++    const endReasoning = (controller) => {
++      if (!isActiveReasoning) return;
++      controller.enqueue({
++        type: "reasoning-end",
++        id: "reasoning-0",
++        ...reasoningEncryptedContent && {
++          providerMetadata: { openaiCompatible: { reasoningEncryptedContent } }
++        }
++      });
++      isActiveReasoning = false;
++      reasoningEncryptedContent = void 0;
++    };
+     let isActiveText = false;
+     let hasRefusal = false;
+     const convertUsage = (usage2) => this.convertUsage(usage2);
+@@ -827,13 +820,7 @@ var OpenAICompatibleChatLanguageModel = class {
+               });
+             };
+             const enqueueTextDelta = (textDelta) => {
+-              if (isActiveReasoning) {
+-                controller.enqueue({
+-                  type: "reasoning-end",
+-                  id: "reasoning-0"
+-                });
+-                isActiveReasoning = false;
+-              }
++              endReasoning(controller);
+               if (!isActiveText) {
+                 controller.enqueue({ type: "text-start", id: "txt-0" });
+                 isActiveText = true;
+@@ -845,6 +832,17 @@ var OpenAICompatibleChatLanguageModel = class {
+               });
+             };
+             const reasoningContent = (_a2 = delta.reasoning_content) != null ? _a2 : delta.reasoning;
++            if (delta.encrypted_content) {
++              reasoningEncryptedContent = delta.encrypted_content;
++              if (!isActiveReasoning) {
++                if (isActiveText) {
++                  controller.enqueue({ type: "text-end", id: "txt-0" });
++                  isActiveText = false;
++                }
++                controller.enqueue({ type: "reasoning-start", id: "reasoning-0" });
++                isActiveReasoning = true;
++              }
++            }
+             if (reasoningContent) {
+               enqueueReasoningDelta(reasoningContent);
+             }
+@@ -862,36 +860,30 @@ var OpenAICompatibleChatLanguageModel = class {
+               hasRefusal = true;
+               enqueueTextDelta(refusal);
+             }
+-            if (delta.tool_calls != null && delta.tool_calls.length > 0) {
+-              if (isActiveReasoning) {
++            if (delta.images) {
++              for (const image of delta.images) {
++                const match1 = image.image_url.url.match(/^data:([^;]+)/);
++                const match2 = image.image_url.url.match(/^data:[^;]*;base64,(.+)$/);
+                 controller.enqueue({
+-                  type: "reasoning-end",
+-                  id: "reasoning-0"
++                  type: "file",
++                  mediaType: match1 ? (match1[1] ?? "image/jpeg") : "image/jpeg",
++                  data: match2 ? match2[1] : image.image_url.url
+                 });
+-                isActiveReasoning = false;
+               }
++            }
++            if (delta.tool_calls != null && delta.tool_calls.length > 0) {
++              endReasoning(controller);
+               for (const toolCallDelta of delta.tool_calls) {
+-                processToolCallDelta(toolCallDelta);
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+           },
+           flush(controller) {
+             var _a2, _b, _c, _d;
+-            if (isActiveReasoning) {
+-              controller.enqueue({ type: "reasoning-end", id: "reasoning-0" });
+-            }
++            endReasoning(controller);
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "txt-0" });
+             }
+-            for (const [index, pending] of pendingToolCalls) {
+-              toolCallTracker.processDelta({
+-                index,
+-                id: pending.id,
+-                function: { arguments: pending.bufferedArguments }
+-              });
+-            }
+-            pendingToolCalls.clear();
+-            toolCallTracker.flush();
+             if (rawFinishReason != null) {
+               finishReason = {
+                 unified: mapOpenAICompatibleFinishReason(rawFinishReason, {
+@@ -900,6 +892,7 @@ var OpenAICompatibleChatLanguageModel = class {
+                 raw: rawFinishReason
+               };
+             }
++            toolCallTracker.flush({ finishReason: finishReason == null ? void 0 : finishReason.unified });
+             if (finishReason == null) {
+               finishReason = { unified: "error", raw: void 0 };
+               controller.enqueue({
+@@ -997,6 +990,7 @@ var OpenAICompatibleChatResponseSchema = (0, import_provider_utils2.lazySchema)(
+               (value) => typeof value === "string" ? value : void 0
+             ),
+             reasoning_content: import_v43.z.string().nullish(),
++            encrypted_content: import_v43.z.string().nullish(),
+             reasoning: import_v43.z.string().nullish(),
+             tool_calls: import_v43.z.array(
+               import_v43.z.object({
+@@ -1012,6 +1006,14 @@ var OpenAICompatibleChatResponseSchema = (0, import_provider_utils2.lazySchema)(
+                   }).nullish()
+                 }).nullish()
+               })
++            ).nullish(),
++            images: import_v43.z.array(
++              import_v43.z.object({
++                type: import_v43.z.literal("image_url"),
++                image_url: import_v43.z.object({
++                  url: import_v43.z.string()
++                })
++              })
+             ).nullish()
+           }),
+           finish_reason: import_v43.z.string().nullish()
+@@ -1039,16 +1041,18 @@ var chunkBaseSchema = () => import_v43.z.looseObject({
+         // Most openai-compatible models set `reasoning_content`, but some
+         // providers serving `gpt-oss` set `reasoning`. See #7866
+         reasoning_content: import_v43.z.string().nullish(),
++        encrypted_content: import_v43.z.string().nullish(),
+         reasoning: import_v43.z.string().nullish(),
+         tool_calls: import_v43.z.array(
+           import_v43.z.object({
+             index: import_v43.z.number().nullish(),
+             //google does not send index
+             id: import_v43.z.string().nullish(),
++            type: import_v43.z.string().nullish(),
+             function: import_v43.z.object({
+               name: import_v43.z.string().nullish(),
+               arguments: import_v43.z.string().nullish()
+-            }),
++            }).nullish(),
+             // Support for Google Gemini thought signatures via OpenAI compatibility
+             extra_content: import_v43.z.object({
+               google: import_v43.z.object({
+@@ -1056,6 +1060,14 @@ var chunkBaseSchema = () => import_v43.z.looseObject({
+               }).nullish()
+             }).nullish()
+           })
++        ).nullish(),
++        images: import_v43.z.array(
++          import_v43.z.object({
++            type: import_v43.z.literal("image_url"),
++            image_url: import_v43.z.object({
++              url: import_v43.z.string()
++            })
++          })
+         ).nullish()
+       }).nullish(),
+       finish_reason: import_v43.z.string().nullish()
+@@ -1628,7 +1640,7 @@ var OpenAICompatibleEmbeddingModel = class {
+     return {
+       warnings,
+       embeddings: response.data.map((item) => item.embedding),
+-      usage: response.usage ? { tokens: response.usage.prompt_tokens } : void 0,
++      usage: response.usage ? { tokens: response.usage.prompt_tokens ?? response.usage.total_tokens } : void 0,
+       providerMetadata: response.providerMetadata,
+       response: { headers: responseHeaders, body: rawValue }
+     };
+@@ -1638,7 +1650,7 @@ var openaiTextEmbeddingResponseSchema = (0, import_provider_utils6.lazySchema)(
+   () => (0, import_provider_utils6.zodSchema)(
+     import_v47.z.object({
+       data: import_v47.z.array(import_v47.z.object({ embedding: import_v47.z.array(import_v47.z.number()) })),
+-      usage: import_v47.z.object({ prompt_tokens: import_v47.z.number() }).nullish(),
++      usage: import_v47.z.object({ prompt_tokens: import_v47.z.number().nullish(), total_tokens: import_v47.z.number().nullish() }).nullish(),
+       providerMetadata: import_v47.z.record(import_v47.z.string(), import_v47.z.record(import_v47.z.string(), import_v47.z.any())).optional()
+     })
+   )
+@@ -1648,6 +1660,20 @@ var openaiTextEmbeddingResponseSchema = (0, import_provider_utils6.lazySchema)(
+ var import_provider6 = require("@ai-sdk/provider");
+ var import_provider_utils7 = require("@ai-sdk/provider-utils");
+ var import_v48 = require("zod/v4");
++var defaultResponseFormatPrefixes = [
++  "chatgpt-image-",
++  "gpt-image-1-mini",
++  "gpt-image-1.5",
++  "gpt-image-1",
++  "gpt-image-2"
++];
++function hasDefaultResponseFormat(modelId) {
++  return defaultResponseFormatPrefixes.some((prefix) => modelId.startsWith(prefix));
++}
++function imageUsageMetadata(raw) {
++  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
++  return { providerMetadata: { openaiCompatible: { images: [], usage: raw } } };
++}
+ var OpenAICompatibleImageModel = class {
+   constructor(modelId, config) {
+     this.modelId = modelId;
+@@ -1726,12 +1752,13 @@ var OpenAICompatibleImageModel = class {
+         fetch: this.config.fetch
+       });
+       return {
+-        images: await this.getImages(response2.data, {
+-          url,
+-          headers: requestHeaders,
+-          abortSignal
++        images: response2.data.flatMap((item) => {
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
++          return [];
+         }),
+         warnings,
++        ...imageUsageMetadata(response2.usage),
+         response: {
+           timestamp: currentDate,
+           modelId: this.modelId,
+@@ -1739,7 +1766,7 @@ var OpenAICompatibleImageModel = class {
+         }
+       };
+     }
+-    const { value: response, responseHeaders } = await (0, import_provider_utils7.postJsonToApi)({
++    const postImageRequest = (responseFormat) => (0, import_provider_utils7.postJsonToApi)({
+       url,
+       headers: requestHeaders,
+       body: {
+@@ -1747,8 +1774,8 @@ var OpenAICompatibleImageModel = class {
+         prompt,
+         n,
+         size,
+-        ...args,
+-        response_format: "b64_json"
++        ...responseFormat != null ? { response_format: responseFormat } : {},
++        ...args
+       },
+       failedResponseHandler: (0, import_provider_utils7.createJsonErrorResponseHandler)(
+         (_e = this.config.errorStructure) != null ? _e : defaultOpenAICompatibleErrorStructure
+@@ -1759,13 +1786,28 @@ var OpenAICompatibleImageModel = class {
+       abortSignal,
+       fetch: this.config.fetch
+     });
++    const defaultResponseFormat = hasDefaultResponseFormat(this.modelId) || args.response_format !== void 0 ? null : "b64_json";
++    let posted;
++    try {
++      posted = await postImageRequest(defaultResponseFormat);
++    } catch (error) {
++      const isRejectedRequest = !!error && (error.statusCode === 400 || error.statusCode === 422);
++      if (defaultResponseFormat == null || !isRejectedRequest) throw error;
++      try {
++        posted = await postImageRequest(null);
++      } catch (retryError) {
++        throw error;
++      }
++    }
++    const { value: response, responseHeaders } = posted;
+     return {
+-      images: await this.getImages(response.data, {
+-        url,
+-        headers: requestHeaders,
+-        abortSignal
++      images: response.data.flatMap((item) => {
++        if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === "string" && item.url.length > 0) return [item.url];
++        return [];
+       }),
+       warnings,
++      ...imageUsageMetadata(response.usage),
+       response: {
+         timestamp: currentDate,
+         modelId: this.modelId,
+@@ -1811,10 +1853,9 @@ var openaiCompatibleImageResponseSchema = (0, import_provider_utils7.lazySchema)
+         import_v48.z.object({
+           b64_json: import_v48.z.string().nullish(),
+           url: import_v48.z.string().nullish()
+-        }).refine((image) => image.b64_json != null || image.url != null, {
+-          message: "Expected b64_json or url in the image response"
+         })
+-      )
++      ),
++      usage: import_v48.z.unknown().optional()
+     })
+   )
+ );
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 0e6cde9c21a642b2664093b78da2460e517142db..6bdf88d47df48e0c9891ef03f3e12cef6201f74a 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -219,6 +219,7 @@ function convertToOpenAICompatibleChatMessages(prompt) {
+       case "assistant": {
+         let text = "";
+         let reasoning = "";
++        let reasoningEncryptedContent;
+         const toolCalls = [];
+         for (const part of content) {
+           const partMetadata = getOpenAIMetadata(part);
+@@ -229,6 +230,9 @@ function convertToOpenAICompatibleChatMessages(prompt) {
+             }
+             case "reasoning": {
+               reasoning += part.text;
++              if (typeof partMetadata.reasoningEncryptedContent === "string") {
++                reasoningEncryptedContent = partMetadata.reasoningEncryptedContent;
++              }
+               break;
+             }
+             case "tool-call": {
+@@ -257,7 +261,10 @@ function convertToOpenAICompatibleChatMessages(prompt) {
+         messages.push({
+           role: "assistant",
+           content: toolCalls.length > 0 ? text || null : text,
+-          ...reasoning.length > 0 ? { reasoning_content: reasoning } : {},
++          // Thinking-mode dialects (DeepSeek, GLM, Kimi, MiniMax, …) reject a request whose
++          // assistant turns dropped `reasoning_content` once one performed a tool call.
++          reasoning_content: reasoning,
++          ...reasoningEncryptedContent && { encrypted_content: reasoningEncryptedContent },
+           tool_calls: toolCalls.length > 0 ? toolCalls : void 0,
+           ...metadata
+         });
+@@ -341,6 +348,7 @@ var openaiCompatibleLanguageModelChatOptions = z2.object({
+    * monitor and detect abuse.
+    */
+   user: z2.string().optional(),
++  includeUsage: z2.boolean().optional(),
+   /**
+    * Reasoning effort for reasoning models. Defaults to `medium`.
+    *
+@@ -523,7 +531,9 @@ var OpenAICompatibleChatLanguageModel = class {
+       this.providerOptionsName,
+       providerOptions
+     );
++    const includeUsage = providerOptions == null ? void 0 : providerOptions.openai == null ? void 0 : providerOptions.openai.includeUsage;
+     return {
++      includeUsage: typeof includeUsage === "boolean" ? includeUsage : compatibleOptions.includeUsage,
+       metadataKey,
+       args: {
+         // model id:
+@@ -602,13 +612,28 @@ var OpenAICompatibleChatLanguageModel = class {
+     }
+     const content = [];
+     const reasoning = (_a = choice.message.reasoning_content) != null ? _a : choice.message.reasoning;
+-    if (reasoning != null && reasoning.length > 0) {
++    const reasoningEncryptedContent = choice.message.encrypted_content;
++    if (reasoning || reasoningEncryptedContent) {
+       content.push({
+         type: "reasoning",
+-        text: reasoning
++        text: reasoning ?? "",
++        ...reasoningEncryptedContent && {
++          providerMetadata: { openaiCompatible: { reasoningEncryptedContent } }
++        }
+       });
+     }
+     content.push(...convertOpenAICompatibleContent(choice.message.content));
++    if (choice.message.images) {
++      for (const image of choice.message.images) {
++        const match1 = image.image_url.url.match(/^data:([^;]+)/);
++        const match2 = image.image_url.url.match(/^data:[^;]*;base64,(.+)$/);
++        content.push({
++          type: "file",
++          mediaType: match1 ? (match1[1] ?? "image/jpeg") : "image/jpeg",
++          data: match2 ? match2[1] : image.image_url.url
++        });
++      }
++    }
+     const refusal = choice.message.refusal;
+     const hasRefusal = refusal != null && refusal.length > 0;
+     if (hasRefusal) {
+@@ -664,13 +689,12 @@ var OpenAICompatibleChatLanguageModel = class {
+   }
+   async doStream(options) {
+     var _a;
+-    const { args, warnings, metadataKey } = await this.getArgs({ ...options });
++    const { args, warnings, metadataKey, includeUsage } = await this.getArgs({ ...options });
+     const body = this.transformRequestBody(
+       {
+         ...args,
+         stream: true,
+-        // only include stream_options when in strict compatibility mode:
+-        stream_options: this.config.includeUsage ? { include_usage: true } : void 0
++        stream_options: (includeUsage ?? this.config.includeUsage) ? { include_usage: true } : void 0
+       },
+       warnings
+     );
+@@ -691,55 +715,24 @@ var OpenAICompatibleChatLanguageModel = class {
+     });
+     const providerOptionsName = metadataKey;
+     let toolCallTracker;
+-    const pendingToolCalls = /* @__PURE__ */ new Map();
+-    const forwardedToolCallIndices = /* @__PURE__ */ new Set();
+-    const processToolCallDelta = (toolCallDelta) => {
+-      var _a2, _b, _c, _d, _e;
+-      const index = toolCallDelta.index;
+-      if (index == null || forwardedToolCallIndices.has(index)) {
+-        toolCallTracker.processDelta(toolCallDelta);
+-        return;
+-      }
+-      let pending = pendingToolCalls.get(index);
+-      if (pending == null) {
+-        pending = {
+-          id: (_a2 = toolCallDelta.id) != null ? _a2 : null,
+-          bufferedArguments: "",
+-          extraContent: (_b = toolCallDelta.extra_content) != null ? _b : null
+-        };
+-        pendingToolCalls.set(index, pending);
+-      } else {
+-        if (pending.id == null && toolCallDelta.id != null) {
+-          pending.id = toolCallDelta.id;
+-        }
+-        if (pending.extraContent == null && toolCallDelta.extra_content != null) {
+-          pending.extraContent = toolCallDelta.extra_content;
+-        }
+-      }
+-      const argumentsDelta = (_c = toolCallDelta.function) == null ? void 0 : _c.arguments;
+-      if (argumentsDelta != null) {
+-        pending.bufferedArguments += argumentsDelta;
+-      }
+-      const name = (_d = toolCallDelta.function) == null ? void 0 : _d.name;
+-      if (name != null) {
+-        toolCallTracker.processDelta({
+-          index,
+-          id: pending.id,
+-          function: {
+-            name,
+-            arguments: pending.bufferedArguments
+-          },
+-          extra_content: (_e = pending.extraContent) != null ? _e : void 0
+-        });
+-        pendingToolCalls.delete(index);
+-        forwardedToolCallIndices.add(index);
+-      }
+-    };
+     let finishReason;
+     let rawFinishReason = void 0;
+     let usage = void 0;
+     let isFirstChunk = true;
+     let isActiveReasoning = false;
++    let reasoningEncryptedContent;
++    const endReasoning = (controller) => {
++      if (!isActiveReasoning) return;
++      controller.enqueue({
++        type: "reasoning-end",
++        id: "reasoning-0",
++        ...reasoningEncryptedContent && {
++          providerMetadata: { openaiCompatible: { reasoningEncryptedContent } }
++        }
++      });
++      isActiveReasoning = false;
++      reasoningEncryptedContent = void 0;
++    };
+     let isActiveText = false;
+     let hasRefusal = false;
+     const convertUsage = (usage2) => this.convertUsage(usage2);
+@@ -818,13 +811,7 @@ var OpenAICompatibleChatLanguageModel = class {
+               });
+             };
+             const enqueueTextDelta = (textDelta) => {
+-              if (isActiveReasoning) {
+-                controller.enqueue({
+-                  type: "reasoning-end",
+-                  id: "reasoning-0"
+-                });
+-                isActiveReasoning = false;
+-              }
++              endReasoning(controller);
+               if (!isActiveText) {
+                 controller.enqueue({ type: "text-start", id: "txt-0" });
+                 isActiveText = true;
+@@ -836,6 +823,17 @@ var OpenAICompatibleChatLanguageModel = class {
+               });
+             };
+             const reasoningContent = (_a2 = delta.reasoning_content) != null ? _a2 : delta.reasoning;
++            if (delta.encrypted_content) {
++              reasoningEncryptedContent = delta.encrypted_content;
++              if (!isActiveReasoning) {
++                if (isActiveText) {
++                  controller.enqueue({ type: "text-end", id: "txt-0" });
++                  isActiveText = false;
++                }
++                controller.enqueue({ type: "reasoning-start", id: "reasoning-0" });
++                isActiveReasoning = true;
++              }
++            }
+             if (reasoningContent) {
+               enqueueReasoningDelta(reasoningContent);
+             }
+@@ -853,36 +851,30 @@ var OpenAICompatibleChatLanguageModel = class {
+               hasRefusal = true;
+               enqueueTextDelta(refusal);
+             }
+-            if (delta.tool_calls != null && delta.tool_calls.length > 0) {
+-              if (isActiveReasoning) {
++            if (delta.images) {
++              for (const image of delta.images) {
++                const match1 = image.image_url.url.match(/^data:([^;]+)/);
++                const match2 = image.image_url.url.match(/^data:[^;]*;base64,(.+)$/);
+                 controller.enqueue({
+-                  type: "reasoning-end",
+-                  id: "reasoning-0"
++                  type: "file",
++                  mediaType: match1 ? (match1[1] ?? "image/jpeg") : "image/jpeg",
++                  data: match2 ? match2[1] : image.image_url.url
+                 });
+-                isActiveReasoning = false;
+               }
++            }
++            if (delta.tool_calls != null && delta.tool_calls.length > 0) {
++              endReasoning(controller);
+               for (const toolCallDelta of delta.tool_calls) {
+-                processToolCallDelta(toolCallDelta);
++                toolCallTracker.processDelta(toolCallDelta);
+               }
+             }
+           },
+           flush(controller) {
+             var _a2, _b, _c, _d;
+-            if (isActiveReasoning) {
+-              controller.enqueue({ type: "reasoning-end", id: "reasoning-0" });
+-            }
++            endReasoning(controller);
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "txt-0" });
+             }
+-            for (const [index, pending] of pendingToolCalls) {
+-              toolCallTracker.processDelta({
+-                index,
+-                id: pending.id,
+-                function: { arguments: pending.bufferedArguments }
+-              });
+-            }
+-            pendingToolCalls.clear();
+-            toolCallTracker.flush();
+             if (rawFinishReason != null) {
+               finishReason = {
+                 unified: mapOpenAICompatibleFinishReason(rawFinishReason, {
+@@ -891,6 +883,7 @@ var OpenAICompatibleChatLanguageModel = class {
+                 raw: rawFinishReason
+               };
+             }
++            toolCallTracker.flush({ finishReason: finishReason == null ? void 0 : finishReason.unified });
+             if (finishReason == null) {
+               finishReason = { unified: "error", raw: void 0 };
+               controller.enqueue({
+@@ -988,6 +981,7 @@ var OpenAICompatibleChatResponseSchema = lazySchema(
+               (value) => typeof value === "string" ? value : void 0
+             ),
+             reasoning_content: z3.string().nullish(),
++            encrypted_content: z3.string().nullish(),
+             reasoning: z3.string().nullish(),
+             tool_calls: z3.array(
+               z3.object({
+@@ -1003,6 +997,14 @@ var OpenAICompatibleChatResponseSchema = lazySchema(
+                   }).nullish()
+                 }).nullish()
+               })
++            ).nullish(),
++            images: z3.array(
++              z3.object({
++                type: z3.literal("image_url"),
++                image_url: z3.object({
++                  url: z3.string()
++                })
++              })
+             ).nullish()
+           }),
+           finish_reason: z3.string().nullish()
+@@ -1030,16 +1032,18 @@ var chunkBaseSchema = () => z3.looseObject({
+         // Most openai-compatible models set `reasoning_content`, but some
+         // providers serving `gpt-oss` set `reasoning`. See #7866
+         reasoning_content: z3.string().nullish(),
++        encrypted_content: z3.string().nullish(),
+         reasoning: z3.string().nullish(),
+         tool_calls: z3.array(
+           z3.object({
+             index: z3.number().nullish(),
+             //google does not send index
+             id: z3.string().nullish(),
++            type: z3.string().nullish(),
+             function: z3.object({
+               name: z3.string().nullish(),
+               arguments: z3.string().nullish()
+-            }),
++            }).nullish(),
+             // Support for Google Gemini thought signatures via OpenAI compatibility
+             extra_content: z3.object({
+               google: z3.object({
+@@ -1047,6 +1051,14 @@ var chunkBaseSchema = () => z3.looseObject({
+               }).nullish()
+             }).nullish()
+           })
++        ).nullish(),
++        images: z3.array(
++          z3.object({
++            type: z3.literal("image_url"),
++            image_url: z3.object({
++              url: z3.string()
++            })
++          })
+         ).nullish()
+       }).nullish(),
+       finish_reason: z3.string().nullish()
+@@ -1647,7 +1659,7 @@ var OpenAICompatibleEmbeddingModel = class {
+     return {
+       warnings,
+       embeddings: response.data.map((item) => item.embedding),
+-      usage: response.usage ? { tokens: response.usage.prompt_tokens } : void 0,
++      usage: response.usage ? { tokens: response.usage.prompt_tokens ?? response.usage.total_tokens } : void 0,
+       providerMetadata: response.providerMetadata,
+       response: { headers: responseHeaders, body: rawValue }
+     };
+@@ -1657,7 +1669,7 @@ var openaiTextEmbeddingResponseSchema = lazySchema5(
+   () => zodSchema5(
+     z7.object({
+       data: z7.array(z7.object({ embedding: z7.array(z7.number()) })),
+-      usage: z7.object({ prompt_tokens: z7.number() }).nullish(),
++      usage: z7.object({ prompt_tokens: z7.number().nullish(), total_tokens: z7.number().nullish() }).nullish(),
+       providerMetadata: z7.record(z7.string(), z7.record(z7.string(), z7.any())).optional()
+     })
+   )
+@@ -1683,6 +1695,20 @@ import {
+   postJsonToApi as postJsonToApi4
+ } from "@ai-sdk/provider-utils";
+ import { z as z8 } from "zod/v4";
++var defaultResponseFormatPrefixes = [
++  "chatgpt-image-",
++  "gpt-image-1-mini",
++  "gpt-image-1.5",
++  "gpt-image-1",
++  "gpt-image-2"
++];
++function hasDefaultResponseFormat(modelId) {
++  return defaultResponseFormatPrefixes.some((prefix) => modelId.startsWith(prefix));
++}
++function imageUsageMetadata(raw) {
++  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
++  return { providerMetadata: { openaiCompatible: { images: [], usage: raw } } };
++}
+ var OpenAICompatibleImageModel = class {
+   constructor(modelId, config) {
+     this.modelId = modelId;
+@@ -1761,12 +1787,13 @@ var OpenAICompatibleImageModel = class {
+         fetch: this.config.fetch
+       });
+       return {
+-        images: await this.getImages(response2.data, {
+-          url,
+-          headers: requestHeaders,
+-          abortSignal
++        images: response2.data.flatMap((item) => {
++          if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === "string" && item.url.length > 0) return [item.url];
++          return [];
+         }),
+         warnings,
++        ...imageUsageMetadata(response2.usage),
+         response: {
+           timestamp: currentDate,
+           modelId: this.modelId,
+@@ -1774,7 +1801,7 @@ var OpenAICompatibleImageModel = class {
+         }
+       };
+     }
+-    const { value: response, responseHeaders } = await postJsonToApi4({
++    const postImageRequest = (responseFormat) => postJsonToApi4({
+       url,
+       headers: requestHeaders,
+       body: {
+@@ -1782,8 +1809,8 @@ var OpenAICompatibleImageModel = class {
+         prompt,
+         n,
+         size,
+-        ...args,
+-        response_format: "b64_json"
++        ...responseFormat != null ? { response_format: responseFormat } : {},
++        ...args
+       },
+       failedResponseHandler: createJsonErrorResponseHandler4(
+         (_e = this.config.errorStructure) != null ? _e : defaultOpenAICompatibleErrorStructure
+@@ -1794,13 +1821,28 @@ var OpenAICompatibleImageModel = class {
+       abortSignal,
+       fetch: this.config.fetch
+     });
++    const defaultResponseFormat = hasDefaultResponseFormat(this.modelId) || args.response_format !== void 0 ? null : "b64_json";
++    let posted;
++    try {
++      posted = await postImageRequest(defaultResponseFormat);
++    } catch (error) {
++      const isRejectedRequest = !!error && (error.statusCode === 400 || error.statusCode === 422);
++      if (defaultResponseFormat == null || !isRejectedRequest) throw error;
++      try {
++        posted = await postImageRequest(null);
++      } catch (retryError) {
++        throw error;
++      }
++    }
++    const { value: response, responseHeaders } = posted;
+     return {
+-      images: await this.getImages(response.data, {
+-        url,
+-        headers: requestHeaders,
+-        abortSignal
++      images: response.data.flatMap((item) => {
++        if (typeof item.b64_json === "string" && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === "string" && item.url.length > 0) return [item.url];
++        return [];
+       }),
+       warnings,
++      ...imageUsageMetadata(response.usage),
+       response: {
+         timestamp: currentDate,
+         modelId: this.modelId,
+@@ -1846,10 +1888,9 @@ var openaiCompatibleImageResponseSchema = lazySchema6(
+         z8.object({
+           b64_json: z8.string().nullish(),
+           url: z8.string().nullish()
+-        }).refine((image) => image.b64_json != null || image.url != null, {
+-          message: "Expected b64_json or url in the image response"
+         })
+-      )
++      ),
++      usage: z8.unknown().optional()
+     })
+   )
+ );

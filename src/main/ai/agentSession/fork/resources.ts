@@ -19,6 +19,15 @@ export const AgentSessionForkResourcesSchema = z.object({
   artifactDirectory: z.string(),
   artifactIdentity: z.string().optional(),
   workspace: z.string().optional(),
+  provisionedEnvironment: z
+    .strictObject({
+      pluginId: z.string().min(1),
+      provisionerId: z.string().min(1),
+      path: AbsoluteFilePathSchema,
+      identity: z.string().optional(),
+      state: z.json()
+    })
+    .optional(),
   workspaceIdentity: z.string().optional(),
   published: z.array(z.strictObject({ source: z.string(), target: z.string(), identity: z.string().optional() })),
   workspaceDisposition: z.literal('retained').optional(),

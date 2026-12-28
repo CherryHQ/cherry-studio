@@ -8,7 +8,7 @@ sources:
   - src/renderer/components/composer/variants/AgentComposer.tsx
   - src/shared/types/mcpSkills.ts
   - src/shared/ai/tools/mcpSourcePolicy.ts
-  - src/renderer/pages/settings/McpSettings/McpSkill.tsx
+  - src/renderer/pages/extensions/mcp/McpSkill.tsx
 ---
 
 # MCP Skills 客户端

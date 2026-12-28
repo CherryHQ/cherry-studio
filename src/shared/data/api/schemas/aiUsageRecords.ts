@@ -4,6 +4,13 @@
 
 import * as z from 'zod'
 
+import type {
+  LocalAgentUsageQuery,
+  LocalAgentUsageResponse,
+  LocalAgentUsageSummaryQuery,
+  LocalAgentUsageSummaryResponse
+} from '@shared/ai/localAgentUsage'
+
 import {
   type AiUsageRecordAttribution,
   AiUsageRecordAttributionSchema,
@@ -53,6 +60,8 @@ export const AiUsageRecordListSortBySchema = z.enum([
 export type AiUsageRecordListSortBy = z.infer<typeof AiUsageRecordListSortBySchema>
 export const AiUsageRecordSortOrderSchema = z.enum(['asc', 'desc'])
 export type AiUsageRecordSortOrder = z.infer<typeof AiUsageRecordSortOrderSchema>
+export const AiUsageRecordScopeSchema = z.enum(['provider', 'local-agent'])
+export type AiUsageRecordScope = z.infer<typeof AiUsageRecordScopeSchema>
 
 export const AiUsageRecordListQuerySchema = z
   .strictObject({
@@ -60,6 +69,7 @@ export const AiUsageRecordListQuerySchema = z
     limit: z.int().positive().max(AI_USAGE_RECORD_MAX_LIMIT).default(AI_USAGE_RECORD_DEFAULT_LIMIT),
     sortBy: AiUsageRecordListSortBySchema.default('createdAt'),
     sortOrder: AiUsageRecordSortOrderSchema.default('desc'),
+    scope: AiUsageRecordScopeSchema.default('provider'),
     from: z.number().int().nonnegative().optional(),
     to: z.number().int().nonnegative().optional(),
     messageKind: AiUsageRecordMessageKindSchema.optional(),
@@ -100,6 +110,7 @@ export type AiUsageRecordMetric = z.infer<typeof AiUsageRecordMetricSchema>
 
 const AggregateQueryFields = {
   metric: AiUsageRecordMetricSchema.default('tokens'),
+  scope: AiUsageRecordScopeSchema.default('provider'),
   currency: CurrencySchema.optional(),
   limit: z.int().positive().max(AI_USAGE_RECORD_AGGREGATE_MAX_LIMIT).default(AI_USAGE_RECORD_AGGREGATE_DEFAULT_LIMIT),
   ...TimeRangeFields
@@ -122,6 +133,7 @@ export const AiUsageRecordStatsQuerySchema = z
   })
   .superRefine(validateAggregateQuery)
 export type AiUsageRecordStatsQuery = z.infer<typeof AiUsageRecordStatsQuerySchema>
+export type AiUsageRecordStatsQueryParams = z.input<typeof AiUsageRecordStatsQuerySchema>
 
 export const AiUsageRecordTimelineQuerySchema = z
   .strictObject({
@@ -130,6 +142,7 @@ export const AiUsageRecordTimelineQuerySchema = z
   })
   .superRefine(validateAggregateQuery)
 export type AiUsageRecordTimelineQuery = z.infer<typeof AiUsageRecordTimelineQuerySchema>
+export type AiUsageRecordTimelineQueryParams = z.input<typeof AiUsageRecordTimelineQuerySchema>
 
 export interface AiUsageRecordListResponse extends CursorPaginationResponse<AiUsageRecordEntry> {
   total: number
@@ -191,6 +204,7 @@ export interface AiUsageRecordStatsMetrics {
   totalCacheWriteTokens: number
   recordCount: number
   requestCount: number
+  turnCount: number
   estimatedRequestCount: number
   unpricedRequestCount: number
 }
@@ -216,6 +230,7 @@ export interface AiUsageRecordTimelineBucket extends AiUsageRecordGroupIdentity 
   totalCost: number
   recordCount: number
   requestCount: number
+  turnCount: number
   estimatedRequestCount: number
   unpricedRequestCount: number
   /** Aggregate of every group outside the server-ranked top-N. */
@@ -239,6 +254,18 @@ export interface AiUsageRecordTimelineResponse {
 }
 
 export type AiUsageRecordSchemas = {
+  '/ai-usage-records/local': {
+    GET: {
+      query: Partial<LocalAgentUsageQuery> & Pick<LocalAgentUsageQuery, 'from' | 'to'>
+      response: LocalAgentUsageResponse
+    }
+  }
+  '/ai-usage-records/local/summary': {
+    GET: {
+      query: LocalAgentUsageSummaryQuery
+      response: LocalAgentUsageSummaryResponse
+    }
+  }
   '/ai-usage-records': {
     GET: {
       query?: AiUsageRecordListQueryParams
@@ -247,13 +274,13 @@ export type AiUsageRecordSchemas = {
   }
   '/ai-usage-records/stats': {
     GET: {
-      query: AiUsageRecordStatsQuery
+      query: AiUsageRecordStatsQueryParams
       response: AiUsageRecordStatsResponse
     }
   }
   '/ai-usage-records/timeline': {
     GET: {
-      query: AiUsageRecordTimelineQuery
+      query: AiUsageRecordTimelineQueryParams
       response: AiUsageRecordTimelineResponse
     }
   }

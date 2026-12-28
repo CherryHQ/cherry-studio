@@ -1,13 +1,15 @@
 ---
 icon: terminal
 ---
-# Environment Dependencies
+# Local Tools
 
-Environment Dependencies is used to **manage the binary tools and runtimes required for Cherry Studio to execute certain advanced features**. Some capabilities of [MCP services](../../advanced-basic/extensions/mcp/README.md), [Skills](../../advanced-basic/extensions/skills.md), and [Agents](../../advanced-basic/agent.md) rely on underlying command-line tools such as `uv` and `bun`. Cherry Studio centralizes these here, so you do not need to manually install and configure them via the command line.
+<a id="environment-dependencies"></a>
 
-Open `Settings → Dependencies` (under **System**):
+Use Local Tools to **manage the binary tools and runtimes required for Cherry Studio to execute certain advanced features**. Some capabilities of [MCP services](../../advanced-basic/extensions/mcp/README.md), [Skills](../../advanced-basic/extensions/skills.md), and [Agents](../../advanced-basic/agent.md) rely on underlying command-line tools such as `uv` and `bun`. Cherry Studio centralizes these here, so you do not need to manually install and configure them via the command line.
 
-<figure><img src="../../../../assets/97496eb509dd0e409606d494.webp" alt="The Dependencies page with tool cards for bundled and installable tools"><figcaption><p>Dependencies: bundled tools and tools you can install</p></figcaption></figure>
+Open `Settings → Tools → Local Tools`.
+
+<figure><img src="../../../../assets/97496eb509dd0e409606d494.webp" alt="The Local Tools page with tool cards for bundled and installable tools"><figcaption><p>Bundled and installable tools on the Local Tools page</p></figcaption></figure>
 
 ### Bundled and Installable
 
@@ -25,9 +27,8 @@ Overview of common tools:
 | **Bun** | JavaScript runtime used by MCP services and related toolchains |
 | **fd** | Fast file search tool, a replacement for `find` |
 | **ripgrep (rg)** | Fast text search tool, a replacement for `grep` |
-| **RTK** | CLI proxy tool that compresses terminal output to reduce LLM token consumption |
 
-The page also lists tools such as `gh` (GitHub CLI), `ntn` (Notion CLI), and `pi` in cards, which can be installed with one click as needed. (Coding CLIs like Claude Code / Codex are managed on the [Code Mate](../../advanced-basic/developer-tools/code-cli.md) page, not here.)
+The page also lists tools such as `gh` (GitHub CLI), `ntn` (Notion CLI), and `pi` in cards, which can be installed with one click as needed. (Coding CLIs like Claude Code / Codex are managed on the [Agent services](../../advanced-basic/developer-tools/code-cli.md) page, not here.)
 
 ### Add Tool
 

@@ -304,33 +304,67 @@ async function generateFlatIcon(
   await fs.writeFile(path.join(outputDir, outputFilename), jsCode, 'utf-8')
 }
 
+function shareInlinePng(lightTsx: string, darkTsx: string) {
+  const pngHref = /\b(xlinkHref|href)="(data:image\/png;base64,[A-Za-z0-9+/=]+)"/g
+  const darkPngs = new Set(Array.from(darkTsx.matchAll(pngHref), (match) => match[2]))
+  const inlinePng = Array.from(lightTsx.matchAll(pngHref), (match) => match[2]).find((png) => darkPngs.has(png))
+  if (!inlinePng) return
+
+  const importSharedPng = (tsx: string) => {
+    const updated = tsx.replace(pngHref, (attribute, name, value) =>
+      value === inlinePng ? `${name}={inlinePng}` : attribute
+    )
+    return `import { inlinePng } from './inline-png'\n${updated}`
+  }
+
+  return { inlinePng, light: importSharedPng(lightTsx), dark: importSharedPng(darkTsx) }
+}
+
+async function hasLogoOutputs(logoDir: string, hasDark: boolean): Promise<boolean> {
+  const files: string[] = await fs.readdir(logoDir).catch(() => [])
+  if (!files.includes('light.tsx') || files.includes('dark.tsx') !== hasDark) return false
+  if (!hasDark || files.includes('inline-png.ts')) return true
+
+  // Shared PNGs are optional, but both themes import the sibling when one was generated.
+  const light = await fs.readFile(path.join(logoDir, 'light.tsx'), 'utf-8')
+  return !light.includes('./inline-png')
+}
+
 /**
  * Generate per-logo directory with light.tsx + optional dark.tsx + meta.ts.
+ * Return the new hash, or undefined on a cache hit.
  *
  * When the logo has no dedicated dark variant (pair.dark === null), no dark.tsx
  * is emitted. The public CompoundIcon API remains uniform through the component
  * `variant` prop; missing dark assets fall back to the light SVG internally.
  */
-async function generateLogoDirDual(
+export async function generateLogoDirDual(
   pair: LightDarkSvgPair,
   outputDir: string,
   dirName: string,
-  componentName: string
-): Promise<void> {
+  componentName: string,
+  cachedHash?: string
+): Promise<string | undefined> {
   const logoDir = path.join(outputDir, dirName)
-  await fs.mkdir(logoDir, { recursive: true })
-
   const lightSvg = await fs.readFile(pair.light, 'utf-8')
-  const lightTsx = await svgrTransform(lightSvg, `${componentName}Light`)
-  await fs.writeFile(path.join(logoDir, 'light.tsx'), lightTsx, 'utf-8')
+  const darkSvg = pair.dark ? await fs.readFile(pair.dark, 'utf-8') : null
+  const hash = computeHash(`light:${lightSvg}\ndark:${darkSvg ?? '<no-dark>'}`)
+  if (cachedHash === hash && (await hasLogoOutputs(logoDir, pair.dark !== null))) return
 
-  if (pair.dark) {
-    const darkSvg = await fs.readFile(pair.dark, 'utf-8')
-    const darkTsx = await svgrTransform(darkSvg, `${componentName}Dark`)
-    await fs.writeFile(path.join(logoDir, 'dark.tsx'), darkTsx, 'utf-8')
+  await fs.mkdir(logoDir, { recursive: true })
+  const lightTsx = await svgrTransform(lightSvg, `${componentName}Light`)
+  const darkTsx = darkSvg !== null ? await svgrTransform(darkSvg, `${componentName}Dark`) : null
+  const shared = darkTsx ? shareInlinePng(lightTsx, darkTsx) : undefined
+  const inlinePngPath = path.join(logoDir, 'inline-png.ts')
+
+  if (shared) await fs.writeFile(inlinePngPath, `export const inlinePng = '${shared.inlinePng}'\n`, 'utf-8')
+  await fs.writeFile(path.join(logoDir, 'light.tsx'), shared?.light ?? lightTsx, 'utf-8')
+  if (darkTsx) {
+    await fs.writeFile(path.join(logoDir, 'dark.tsx'), shared?.dark ?? darkTsx, 'utf-8')
   } else {
     await fs.rm(path.join(logoDir, 'dark.tsx'), { force: true })
   }
+  if (!shared) await fs.rm(inlinePngPath, { force: true })
 
   let colorPrimary = extractColorPrimary(lightSvg)
   if (/^black$/i.test(colorPrimary)) colorPrimary = '#000000'
@@ -342,6 +376,7 @@ async function generateLogoDirDual(
     colorScheme: 'color',
     artworkKind: detectHasBackground(pair.light) ? 'tile' : undefined
   })
+  return hash
 }
 
 async function removeStaleLogoDirs(outputDir: string, activeDirNames: Set<string>): Promise<number> {
@@ -422,29 +457,14 @@ async function generateType(type: IconType, force: boolean, only: Set<string> | 
       const componentName = toPascalCase(baseFile)
 
       try {
-        const lightContent = await fs.readFile(pair.light, 'utf-8')
-        const darkContent = pair.dark ? await fs.readFile(pair.dark, 'utf-8') : '<no-dark>'
-        const hash = computeHash(`light:${lightContent}\ndark:${darkContent}`)
         const cacheKey = `${type}:${baseFile}`
-
-        const lightFile = path.join(outputDir, dirName, 'light.tsx')
-        const darkFile = path.join(outputDir, dirName, 'dark.tsx')
-        const lightExists = await fs
-          .stat(lightFile)
-          .then(() => true)
-          .catch(() => false)
-        const darkExists = await fs
-          .stat(darkFile)
-          .then(() => true)
-          .catch(() => false)
-        const outputExists = lightExists && (pair.dark ? darkExists : !darkExists)
-
-        if (!force && hashCache[cacheKey] === hash && outputExists) {
+        const cachedHash = force ? undefined : hashCache[cacheKey]
+        const hash = await generateLogoDirDual(pair, outputDir, dirName, componentName, cachedHash)
+        if (hash === undefined) {
           skipped++
           continue
         }
 
-        await generateLogoDirDual(pair, outputDir, dirName, componentName)
         newHashCache[cacheKey] = hash
         generated++
         console.log(`  ${baseFile} -> ${componentName}{Light${pair.dark ? ',Dark' : ''}}`)

@@ -2,7 +2,7 @@ import '@data/services/AgentSessionMessageService'
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq, sql } from 'drizzle-orm'
 import { app } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -11,6 +11,7 @@ import { CherryAiDefaultModelSeeder } from '@data/db/seeding/seeders/cherryaiDef
 import { CherryAssistantSeeder } from '@data/db/seeding/seeders/cherryAssistantSeeder'
 import { CherrySupportSeeder } from '@data/db/seeding/seeders/cherrySupportSeeder'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
@@ -28,6 +29,10 @@ describe('CherrySupportSeeder', () => {
 
   beforeEach(() => {
     vi.mocked(app.getPreferredSystemLanguages).mockReturnValue(['en-US'])
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('creates Cherry Support beside Cherry Assistant with a system session and copied model', () => {
@@ -104,6 +109,17 @@ describe('CherrySupportSeeder', () => {
     )
     expect(builtinAgents(dbh.db, BUILTIN_AGENT_ROLE.SUPPORT)).toHaveLength(1)
     expect(dbh.db.transaction((tx) => agentService.isBuiltinAgentPurgedTx(tx, BUILTIN_AGENT_ROLE.SUPPORT))).toBe(false)
+  })
+
+  it('keeps the Cherry Assistant session as the first-entry default on a fresh library', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.UTC(2026, 0, 1))
+    new CherryAssistantSeeder().run(dbh.db)
+    vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 0, 1))
+    new CherrySupportSeeder().run(dbh.db)
+
+    const [assistant] = builtinAgents(dbh.db, BUILTIN_AGENT_ROLE.ASSISTANT)
+    expect(agentSessionService.getLatestActive()?.agentId).toBe(assistant.id)
   })
 
   it('uses the Chinese name and remains idempotent', () => {

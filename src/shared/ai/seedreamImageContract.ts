@@ -63,6 +63,6 @@ export function sanitizeSeedreamImageParams(params: Readonly<Record<string, unkn
   delete result.customSize_height
   if (!present(result.outputFormat)) result.outputFormat = 'jpeg'
   if (!present(result.background)) result.background = 'auto'
-  if (!present(result.addWatermark)) result.addWatermark = true
+  if (!present(result.addWatermark)) result.addWatermark = false
   return result
 }
