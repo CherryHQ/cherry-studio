@@ -124,6 +124,7 @@ describe('RedactionSettings', () => {
     const master = { name: en['settings.redaction.master_toggle'] }
     const secrets = { name: en['settings.redaction.layers.secrets.title'] }
     const stats = await screen.findByRole('region', { name: en['settings.redaction.tabs.overview'] })
+    expect(mockDataApiService.get.mock.calls.some(([path]) => path === '/redaction/entries')).toBe(false)
     expect(await within(stats).findByText('12')).toBeInTheDocument()
     expect(screen.getByRole('switch', master)).not.toBeChecked()
     await user.click(screen.getByRole('button', config))
@@ -317,7 +318,7 @@ describe('RedactionSettings', () => {
 
   it('rejects invalid regex syntax and preserves corrected pattern whitespace on retry', async () => {
     const user = userEvent.setup()
-    const { rerender } = render(<Config />, { wrapper: Locale })
+    render(<Config />, { wrapper: Locale })
 
     await user.click(screen.getByRole('button', { name: en['settings.redaction.custom_rules.add'] }))
     const nameInput = screen.getByRole('textbox', { name: en['settings.redaction.custom_rules.name_placeholder'] })
@@ -350,21 +351,17 @@ describe('RedactionSettings', () => {
     expect(mockIpcRequest).toHaveBeenCalledTimes(2)
     expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', { action: 'addRule', rule })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    mockUseQuery.mockImplementation((path) => ({
-      data: path === '/redaction/entries' ? { customRules: [{ ...rule, id: 'rule' }], whitelist: [] } : [],
-      isLoading: false,
-      isRefreshing: false,
-      refetch: vi.fn(),
-      mutate: vi.fn()
-    }))
-    rerender(<Config />)
-    expect(screen.getByRole('switch', { name: 'InternalID' })).toBeChecked()
+    mockDataApiService.get.mockImplementation(async (path) =>
+      path === '/redaction/entries' ? { customRules: [{ ...rule, id: 'rule' }], whitelist: [] } : []
+    )
+    act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/redaction/entries' }]))
+    expect(await screen.findByRole('switch', { name: 'InternalID' })).toBeChecked()
     expect(screen.getByText('PROJ-\\d+')).toBeInTheDocument()
   })
 
   it('retains both whitelist fields after a failed save, allows retry and prevents duplicates', async () => {
     const user = userEvent.setup()
-    const { rerender } = render(<Config />, { wrapper: Locale })
+    render(<Config />, { wrapper: Locale })
     const open = screen.getByRole('button', { name: en['settings.redaction.whitelist.add'] })
     await user.click(open)
     const field = { name: en['settings.redaction.whitelist.value_placeholder'] }
@@ -388,18 +385,13 @@ describe('RedactionSettings', () => {
       note: 'Test fixture'
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    mockUseQuery.mockImplementation((path) => ({
-      data:
-        path === '/redaction/entries'
-          ? { whitelist: [{ id: 'item', value: 'safe-token', note: 'Test fixture', createdAt: 1 }], customRules: [] }
-          : [],
-      isLoading: false,
-      isRefreshing: false,
-      refetch: vi.fn(),
-      mutate: vi.fn()
-    }))
-    rerender(<Config />)
-    expect(screen.getByText('safe-token')).toBeInTheDocument()
+    mockDataApiService.get.mockImplementation(async (path) =>
+      path === '/redaction/entries'
+        ? { whitelist: [{ id: 'item', value: 'safe-token', note: 'Test fixture', createdAt: 1 }], customRules: [] }
+        : []
+    )
+    act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/redaction/entries' }]))
+    expect(await screen.findByText('safe-token')).toBeInTheDocument()
     await user.click(open)
     await user.type(screen.getByRole('textbox', field), ' safe-token ')
     expect(screen.getByRole('alert')).toHaveTextContent(en['settings.redaction.whitelist.exists'])
