@@ -279,10 +279,10 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>, 
         })
         const prev = previousTargets.get(name)
         const target = prev && sameTarget(prev, candidate) ? prev : candidate
-        if (isDynamic && options?.shouldHideDynamicTool?.(name, target)) continue
-
+        // Keep full catalog identities in metadata for policy resolution (e.g. legacy-dsh: exclusions).
         metadata.set(name, target)
         entry.registeredNames.add(name)
+        if (isDynamic && options?.shouldHideDynamicTool?.(name, target)) continue
         const parameters: Schema<Record<string, unknown>> = tool.inputSchema
         const toolNamespace =
           namespaceName && name.startsWith(`${namespaceName}__`) ? namespaceByName.get(namespaceName) : undefined

@@ -32,6 +32,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { t } from '@main/i18n'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
@@ -677,6 +678,92 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(withInstructions.signature).not.toBe(desktop.snapshot.signature)
     } finally {
       warm.resolve()
+      await desktop.close()
+    }
+  })
+
+  // Catches reconcile skipping re-sync when a disabled external MCP tool is re-enabled back to the startup signature.
+  it('re-syncs external MCP tools across enabled -> disabled -> enabled toggles without rebuilding', async () => {
+    const server = mcpServerService.create({ name: 'Toggle Server', isActive: true })
+    const toggleTool: McpTool = {
+      id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: 'ping' }),
+      name: 'ping',
+      serverId: server.id,
+      serverName: server.name,
+      type: 'mcp',
+      description: 'Ping server',
+      inputSchema: { type: 'object', properties: {} }
+    }
+    catalogTools = [toggleTool]
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: (serverId: string, options?: { includeDisabled?: boolean }) => {
+        const currentServer = mcpServerService.getById(serverId)
+        return catalogTools.filter(
+          (tool) =>
+            tool.serverId === serverId &&
+            (options?.includeDisabled || !currentServer || mcpToolService.resolveExternal(currentServer, tool).enabled)
+        )
+      },
+      warmToolsCache: () => Promise.resolve(),
+      onToolsCacheUpdated: () => ({ dispose() {} })
+    })
+
+    const agent = agentService.createAgentWithId('toggle-mcp-agent', {
+      type: 'pi-durable',
+      name: 'Toggle MCP agent',
+      model: MODEL,
+      mcps: [server.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+    const piToolName = buildPiMcpToolName(server.id, 'ping')
+
+    const desktop = await prepareDurableDesktop(input, { contextId: 'ctx-toggle', namespace: 'ns-toggle' })
+    const syncSpy = vi.spyOn(desktop.mcp, 'syncExternalServers')
+    const hasTool = () =>
+      desktop.registry
+        .snapshot()
+        .extension('ns-toggle/cherry.mcp')
+        ?.tools?.some((tool) => tool.name === piToolName) ?? false
+    try {
+      expect(hasTool()).toBe(true)
+
+      mcpServerService.updateToolAccess(server.id, {
+        kind: 'tool',
+        server: server.name,
+        name: 'ping',
+        field: 'enabled',
+        value: false
+      })
+      const disabledResult = await desktop.reconcile(input, false)
+      expect(disabledResult.signature).toBe(desktop.snapshot.signature)
+      expect(hasTool()).toBe(false)
+      expect(syncSpy).toHaveBeenCalledTimes(1)
+
+      // Unchanged disabled state must not re-list bridges on subsequent turns.
+      const unchangedResult = await desktop.reconcile(input, false)
+      expect(unchangedResult.signature).toBe(desktop.snapshot.signature)
+      expect(syncSpy).toHaveBeenCalledTimes(1)
+
+      // Re-enabling restores the startup signature and must still re-sync the tool back into the registry.
+      mcpServerService.updateToolAccess(server.id, {
+        kind: 'tool',
+        server: server.name,
+        name: 'ping',
+        field: 'enabled',
+        value: true
+      })
+      const reenabledResult = await desktop.reconcile(input, false)
+      expect(reenabledResult.signature).toBe(desktop.snapshot.signature)
+      expect(hasTool()).toBe(true)
+      expect(syncSpy).toHaveBeenCalledTimes(2)
+    } finally {
       await desktop.close()
     }
   })

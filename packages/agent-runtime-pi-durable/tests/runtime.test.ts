@@ -17,14 +17,16 @@ import {
   createRegistry,
   defineExtension,
   defineTool,
+  Harness,
   MemoryStorage,
   StorageRequestError,
-  type ConversationId
+  type ConversationId,
+  type RegistryReader
 } from '@earendil-works/pi-durable'
 import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj, str } from '@earendil-works/pi-schema'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   isLivePartInput,
@@ -1527,7 +1529,17 @@ it('refuses a seed after native user input even before a model answer lands', as
 
 // Catches full uninstall/reinstall churn in syncRegistry when a pending MCP namespace resolves live.
 it('incrementally syncs an updated extension and wakes a parked pending-namespace codemode call', async () => {
+  const originalOpen = Harness.open.bind(Harness)
+  let harnessRegistry: RegistryReader | undefined
+  const openSpy = vi.spyOn(Harness, 'open').mockImplementationOnce((storage, opts, ctx) => {
+    harnessRegistry = opts.registry
+    return originalOpen(storage, opts, ctx)
+  })
+  onTestFinished(() => openSpy.mockRestore())
+
   const { runtime, faux, registry } = await setup()
+  expect(harnessRegistry).toBeDefined()
+  expect(harnessRegistry).not.toBe(registry)
   const codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false })
   const unrelated = defineExtension({
     name: 'unrelated.ext',
@@ -1594,7 +1606,18 @@ it('incrementally syncs an updated extension and wakes a parked pending-namespac
       })
     ]
   })
+  let publications = 0
+  let unrelatedDropped = false
+  const stopObserving = harnessRegistry!.subscribe(() => {
+    publications += 1
+    if (harnessRegistry!.snapshot().extension('unrelated.ext') !== unrelated) unrelatedDropped = true
+  })
+  onTestFinished(stopObserving)
   registry.install(nextMcp)
+  stopObserving()
+
+  expect(publications).toBe(1)
+  expect(unrelatedDropped).toBe(false)
 
   await toolExecuted.promise
   await runtime.settled()
@@ -1610,5 +1633,5 @@ it('incrementally syncs an updated extension and wakes a parked pending-namespac
     isError: false,
     content: expect.arrayContaining([{ type: 'text', text: 'WOKE' }])
   })
-  expect(registry.snapshot().extension('unrelated.ext')).toBe(unrelated)
+  expect(harnessRegistry!.snapshot().extension('unrelated.ext')).toBe(unrelated)
 }, 20_000)

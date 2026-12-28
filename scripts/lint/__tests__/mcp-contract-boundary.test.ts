@@ -10,12 +10,14 @@ function contractErrors(files: Record<string, string>) {
 
 it('rejects connecting MCP queries on runtime, approval, and tool hot paths', () => {
   const probe = `export async function probe(
-  application: { get(name: 'McpRuntimeService'): { listTools(id: string): Promise<unknown>; getServerCapabilities(id: string): Promise<unknown>; getServerVersion(id: string, opts: { mode: 'connect' }): Promise<unknown>; getConnectedServerCapabilities(id: string): unknown } }
+  application: { get(name: 'McpRuntimeService'): { listTools(id: string): Promise<unknown>; getServerCapabilities(id: string): Promise<unknown>; getServerVersion(id: string, opts: { mode: 'connect' | 'connected-only' }): Promise<unknown>; getConnectedServerCapabilities(id: string): unknown } }
 ) {
   const runtime = application.get('McpRuntimeService')
   runtime.getConnectedServerCapabilities('s1')
+  await runtime.getServerVersion('s1', { mode: 'connected-only' })
   await runtime.getServerCapabilities('s1')
   await runtime.getServerVersion('s1', { mode: 'connect' })
+  await runtime.listTools('s1')
   await application.get('McpRuntimeService').listTools('s1')
 }\n`
 
@@ -26,12 +28,14 @@ it('rejects connecting MCP queries on runtime, approval, and tool hot paths', ()
   })
 
   expect(errors.map((d) => [d.filename, d.code, d.line])).toEqual([
-    ['src/main/ai/runtime/piDurable/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 6],
     ['src/main/ai/runtime/piDurable/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 7],
     ['src/main/ai/runtime/piDurable/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 8],
-    ['src/main/ai/toolApproval/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 6],
+    ['src/main/ai/runtime/piDurable/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 9],
+    ['src/main/ai/runtime/piDurable/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 10],
     ['src/main/ai/toolApproval/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 7],
-    ['src/main/ai/toolApproval/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 8]
+    ['src/main/ai/toolApproval/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 8],
+    ['src/main/ai/toolApproval/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 9],
+    ['src/main/ai/toolApproval/probe.ts', 'mcp-contract(no-connecting-mcp-in-hot-path)', 10]
   ])
 })
 

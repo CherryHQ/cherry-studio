@@ -415,6 +415,8 @@ export async function prepareDurableDesktop(
       cwd,
       instructions: null
     }
+    // Tracks the latest external MCP catalog signature applied to `mcp` so revert toggles re-sync without rebuilding.
+    let appliedCatalogSignature = snapshot.signature
     return {
       snapshot,
       registry,
@@ -446,13 +448,13 @@ export async function prepareDurableDesktop(
           next.modelId,
           next.knowledgeBaseIds
         )
-        const onlyExternalToolsChanged =
+        const sameStructure =
           current.structuralSignature !== undefined &&
           snapshot.structuralSignature !== undefined &&
-          current.structuralSignature === snapshot.structuralSignature &&
-          current.signature !== snapshot.signature
-        if (onlyExternalToolsChanged) {
+          current.structuralSignature === snapshot.structuralSignature
+        if (sameStructure && current.signature !== appliedCatalogSignature) {
           await mcp.syncExternalServers()
+          appliedCatalogSignature = current.signature
         }
         activeProvider = current.provider
         activeModel = current.model
@@ -464,7 +466,7 @@ export async function prepareDurableDesktop(
         permissionMode = mode
         disabled = active ? new Set([...disabled, ...names]) : names
         return {
-          signature: onlyExternalToolsChanged ? snapshot.signature : current.signature,
+          signature: sameStructure ? snapshot.signature : current.signature,
           permissionChanged
         }
       },

@@ -47,6 +47,25 @@ function hasObjectProperty(obj, name) {
   )
 }
 
+function hasStringProperty(obj, name, value) {
+  if (!obj || obj.type !== 'ObjectExpression') return false
+  return obj.properties.some(
+    (prop) =>
+      prop.type === 'Property' &&
+      !prop.computed &&
+      ((prop.key.type === 'Identifier' && prop.key.name === name) ||
+        (prop.key.type === 'Literal' && prop.key.value === name)) &&
+      prop.value?.type === 'Literal' &&
+      prop.value.value === value
+  )
+}
+
+function isMcpRuntimeServiceReceiver(node, aliases) {
+  const target = unwrapChain(node)
+  if (isMcpRuntimeServiceGet(target)) return true
+  return target?.type === 'Identifier' && aliases.has(target.name)
+}
+
 export default {
   meta: { name: 'mcp-contract' },
   rules: {
@@ -64,16 +83,35 @@ export default {
         }
       },
       create({ report }) {
+        const runtimeAliases = new Set()
         return {
+          VariableDeclarator(node) {
+            if (node.id?.type !== 'Identifier') return
+            if (isMcpRuntimeServiceGet(node.init)) runtimeAliases.add(node.id.name)
+            else runtimeAliases.delete(node.id.name)
+          },
+          AssignmentExpression(node) {
+            if (node.left?.type !== 'Identifier') return
+            if (isMcpRuntimeServiceGet(node.right)) runtimeAliases.add(node.left.name)
+            else runtimeAliases.delete(node.left.name)
+          },
           CallExpression(node) {
             const callee = unwrapChain(node.callee)
             const name = memberName(callee)
             if (!name) return
             if (CONNECTING_HOT_PATH_METHODS.has(name)) {
+              // Explicit `connected-only` version lookups never open an upstream MCP connection.
+              if (name === 'getServerVersion' && hasStringProperty(node.arguments?.[1], 'mode', 'connected-only')) {
+                return
+              }
               report({ node, messageId: 'connecting', data: { name } })
               return
             }
-            if (name === 'listTools' && callee?.type === 'MemberExpression' && isMcpRuntimeServiceGet(callee.object)) {
+            if (
+              name === 'listTools' &&
+              callee?.type === 'MemberExpression' &&
+              isMcpRuntimeServiceReceiver(callee.object, runtimeAliases)
+            ) {
               report({ node, messageId: 'connecting', data: { name: 'McpRuntimeService.listTools' } })
             }
           }

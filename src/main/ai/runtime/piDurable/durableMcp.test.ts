@@ -24,7 +24,7 @@ import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { createDurableMcp } from './durableMcp'
-import { buildPiMcpToolName } from './piMcpExtension'
+import { buildPiMcpToolName, resolvePiDisabledTools } from './piMcpExtension'
 
 function fixture(bridge: Awaited<ReturnType<typeof createDurableMcp>>): PiApprovalContext {
   const spy = vi.spyOn(access, 'sessionToolAccess').mockReturnValue({ enabled: true, approval: 'auto' })
@@ -742,10 +742,62 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
 
       expect(bridge.metadata.get(fastName)).toBe(originalFastTarget)
       expect(bridge.metadata.get(slowPingName)?.serverId).toBe('foo_bar')
-      expect(bridge.metadata.has(slowBlockedName)).toBe(false)
+      // Disabled tools stay excluded from registration while retaining catalog metadata for legacy-dsh: policy lookup.
+      expect(bridge.metadata.get(slowBlockedName)).toMatchObject({ serverId: 'foo_bar', name: 'blocked' })
       expect(bridge.extension.tools?.map((tool) => tool.name)).toEqual([fastName, slowPingName])
+      expect(resolvePiDisabledTools(['legacy-dsh:mcp__foo_bar__blocked'], bridge.metadata).has(slowBlockedName)).toBe(
+        true
+      )
     } finally {
       warmSlow.resolve()
+      await bridge.close()
+    }
+  })
+
+  // Catches dynamic same-server tool updates dropping metadata needed by migrated legacy-dsh: exclusions.
+  it('retains migrated legacy-dsh disabled tool metadata across live same-server tool updates', async () => {
+    const cacheListeners = new Set<(event: { serverId: string }) => void>()
+    MockApplicationUtils.setService('McpCatalogService', {
+      onToolsCacheUpdated: (listener: (event: { serverId: string }) => void) => {
+        cacheListeners.add(listener)
+        return { dispose: () => cacheListeners.delete(listener) }
+      }
+    })
+    let tools: Array<{
+      name: string
+      description: string
+      inputSchema: { type: 'object'; properties: Record<string, never> }
+    }> = [{ name: 'blocked', description: 'disabled', inputSchema: { type: 'object', properties: {} } }]
+    const updates: number[] = []
+    const bridge = await createDurableMcp(
+      {
+        docs: {
+          id: 'docs',
+          name: 'docs',
+          async connect(transport) {
+            const server = new Server({ name: 'docs', version: '1' }, { capabilities: { tools: {} } })
+            server.setRequestHandler('tools/list', async () => ({ tools }))
+            return serveStdio(() => server, { transport })
+          }
+        }
+      },
+      {
+        shouldHideDynamicTool: (_name, target) => target.name === 'blocked',
+        onUpdate: (extension) => updates.push(extension.tools?.length ?? 0)
+      }
+    )
+    try {
+      const blockedName = buildPiMcpToolName('docs', 'blocked')
+      const addedName = buildPiMcpToolName('docs', 'search')
+      expect(resolvePiDisabledTools(['legacy-dsh:mcp__docs__blocked'], bridge.metadata).has(blockedName)).toBe(true)
+
+      tools = [...tools, { name: 'search', description: 'added tool', inputSchema: { type: 'object', properties: {} } }]
+      for (const listener of cacheListeners) listener({ serverId: 'docs' })
+      await expect.poll(() => updates.length, { timeout: 5_000 }).toBe(1)
+
+      expect(bridge.extension.tools?.map((tool) => tool.name)).toEqual([addedName])
+      expect(resolvePiDisabledTools(['legacy-dsh:mcp__docs__blocked'], bridge.metadata).has(blockedName)).toBe(true)
+    } finally {
       await bridge.close()
     }
   })

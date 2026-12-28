@@ -49,11 +49,12 @@ export async function durableContextIdentity() {
 }
 
 async function loadDurableStorage() {
-  const [native, sqlite, node, { BACKGROUND_CONTEXT }] = await Promise.all([
+  const [native, sqlite, node, { BACKGROUND_CONTEXT }, { apply }] = await Promise.all([
     import('@earendil-works/pi-durable'),
     import('@earendil-works/pi-durable/storage/sqlite'),
     import('@earendil-works/pi-durable/storage/sqlite/node'),
-    import('@earendil-works/chord/context')
+    import('@earendil-works/chord/context'),
+    import('@earendil-works/chord/delta')
   ])
   const backendDocument = native.defineDoc({
     kind: 'cherry.runtime-backend',
@@ -62,7 +63,7 @@ async function loadDurableStorage() {
     checkpointWhen: () => false,
     initial: () => ({ backendId: '' })
   })
-  return { ...native, ...sqlite, ...node, nativeContext: BACKGROUND_CONTEXT, backendDocument }
+  return { ...native, ...sqlite, ...node, nativeContext: BACKGROUND_CONTEXT, applyDelta: apply, backendDocument }
 }
 
 function durablePath(store: AgentDurableStoreRow): string {
@@ -236,6 +237,7 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
     CURRENT_SQLITE_SCHEMA_VERSION,
     NodeSqliteDatabase,
     openNodeSqliteDatabase,
+    applyDelta,
     backendDocument,
     nativeContext
   } = await loadDurableStorage()
@@ -243,6 +245,7 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
   const uri = pathToFileURL(path)
   uri.searchParams.set('mode', mode)
   let storage: Storage
+  let identityMismatch = false
   try {
     const db =
       mode === 'ro'
@@ -268,6 +271,51 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
       schemaVersion >= 1 &&
       schemaVersion < CURRENT_SQLITE_SCHEMA_VERSION
     if (needsMigration) {
+      // Verify backend ownership before committing schema migration writes so swapped legacy DBs stay untouched.
+      const kind = backendDocument.definition.kind
+      let legacyMatches = false
+      try {
+        const markerRow = await db.get<{ id: number }>(
+          `SELECT id FROM documents
+           WHERE (kind = ? OR kind = ?) AND scope_kind = 'session' AND owner_id = 0
+             AND family = 0 AND (key_value = '' OR key_value = '""') AND retired_at IS NULL
+           ORDER BY created_at DESC LIMIT 1`,
+          kind,
+          JSON.stringify(kind)
+        )
+        if (markerRow) {
+          const base = await db.get<{ seq: number; version: number; content: string }>(
+            `SELECT seq, version, content FROM document_revisions
+             WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1`,
+            markerRow.id
+          )
+          if (base?.version === 1) {
+            let value: unknown = JSON.parse(base.content)
+            const tail = await db.all<{ kind: string; version: number; content: string }>(
+              `SELECT kind, version, content FROM document_revisions
+               WHERE document_id = ? AND seq > ? ORDER BY seq`,
+              markerRow.id,
+              base.seq
+            )
+            let validChain = true
+            for (const revision of tail) {
+              if (revision.kind !== 'delta' || revision.version !== base.version) {
+                validChain = false
+                break
+              }
+              value = applyDelta(value, JSON.parse(revision.content))
+            }
+            legacyMatches = validChain && isDocumentValue(value) && value.backendId === store.id
+          }
+        }
+      } catch {
+        legacyMatches = false
+      }
+      if (!legacyMatches) {
+        await db.close().catch(() => undefined)
+        identityMismatch = true
+        throw new Error('Native backend identity does not match')
+      }
       if (mode === 'ro') {
         await db.close().catch(() => undefined)
         const rwUri = pathToFileURL(path)
@@ -284,6 +332,7 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
       storage = await SqliteStorage.openExisting(db)
     }
   } catch (cause) {
+    if (identityMismatch) throw cause
     throw durableStorageError(`Could not open the work session database at "${path}"`, cause)
   }
   try {
