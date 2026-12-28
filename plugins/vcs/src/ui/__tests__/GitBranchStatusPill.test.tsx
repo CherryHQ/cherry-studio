@@ -111,6 +111,40 @@ describe('GitBranchStatusPill', () => {
     expect(mockListRefs).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['at the limit', 'ab', 'ab'],
+    ['over the limit', 'abc', 'a…'],
+    ['with a split surrogate pair', '📂x', '…']
+  ])('keeps checkout errors visible when carrying changes (%s)', async (_, suffix, expected) => {
+    const item = {
+      ref: 'refs/heads/topic',
+      name: 'topic',
+      kind: 'local',
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
+    mockListRefs.mockResolvedValue({
+      items: [{ name: item.name, local: item, remotes: [] }],
+      totalCount: 1,
+      currentBranch: 'main'
+    })
+    mockRpcClient.branch.inspectSwitch.mockResolvedValue({ dirtyCount: 58, targetBranchName: 'topic' })
+    const prefix = 'Untracked files would be overwritten:\n'.padEnd(4094, 'x')
+    mockRpcClient.branch.switch.mockRejectedValue(new Error(prefix + suffix))
+    render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    fireEvent.click(await screen.findByTestId('git-branch-switcher-trigger'))
+    fireEvent.click(await screen.findByTitle('topic'))
+    fireEvent.click(await screen.findByTestId('git-branch-switch-carry'))
+    await act(async () => {})
+    expect(mockNotify).toHaveBeenCalledWith({
+      level: 'error',
+      title: 'branch.switch.failed',
+      description: prefix + expected
+    })
+  })
+
   it('checks the live checkout before treating the displayed branch as a no-op', async () => {
     const item = {
       ref: 'refs/heads/main',

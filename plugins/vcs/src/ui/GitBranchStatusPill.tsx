@@ -25,6 +25,18 @@ interface PendingDirtySwitch {
   readonly dirtyCount: number
 }
 
+// The plugin host rejects the entire notification when its description exceeds this limit.
+const MAX_DESCRIPTION_LENGTH = 4096
+
+function switchErrorDescription(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.length <= MAX_DESCRIPTION_LENGTH) return message
+  // Avoid splitting a surrogate pair at the cut.
+  const cut = MAX_DESCRIPTION_LENGTH - 1
+  const end = message.codePointAt(cut - 1)! > 0xffff ? cut - 1 : cut
+  return message.slice(0, end) + '…'
+}
+
 /**
  * Shows the active Git branch in the inline empty-session workspace bar and lets the
  * user switch branches safely (prompting when the working tree has uncommitted edits).
@@ -69,7 +81,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
       notify({
         level: 'error',
         title: t('branch.switch.failed'),
-        description: error instanceof Error ? error.message : String(error)
+        description: switchErrorDescription(error)
       })
     } finally {
       setSwitching(false)
@@ -114,7 +126,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
       notify({
         level: 'error',
         title: t('branch.switch.failed'),
-        description: error instanceof Error ? error.message : String(error)
+        description: switchErrorDescription(error)
       })
     } finally {
       setSwitching(false)
