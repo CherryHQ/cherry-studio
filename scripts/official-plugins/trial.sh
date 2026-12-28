@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Local smoke package only. Native dependencies and shared resources stay in the checkout.
 set -euo pipefail
+[[ $# == 0 || ( $# == 1 && "$1" == --verify ) ]] || { echo 'Usage: bash scripts/official-plugins/trial.sh [--verify]' >&2; exit 1; }
 [[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Requires macOS arm64' >&2; exit 1; }
 [[ -d out/utility-process && -d out/pi-acp ]] || { echo 'Run pnpm build:utility-process first' >&2; exit 1; }
 unset ELECTRON_RUN_AS_NODE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -108,4 +109,9 @@ exec env -i HOME="$run/profile" SHELL=/bin/zsh ZDOTDIR="$run/profile" PATH="$run
   --user-data-dir="$run/profile" --remote-debugging-address=127.0.0.1 "$@"
 SH
 chmod +x "$run/start"
+if [[ ${1:-} == --verify ]]; then
+  node --import tsx scripts/official-plugins/trialCheck.mjs "$run"
+  echo "Trial passed. Screenshots in $run/captures"
+  exit 0
+fi
 echo "Start the trial with $run/start"

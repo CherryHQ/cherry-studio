@@ -1,7 +1,7 @@
 // Built only by trial.config.ts. This entry never supplies trust to a production executable.
 import '@main/main'
 import { createPublicKey } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -37,6 +37,31 @@ application.getLifecycleManager().on(LifecycleEvents.SERVICE_INITIALIZING, ({ na
   if (name === 'PluginManagerService') application.get(name).configureOfficialPlugins(client, prepareOfficialServer)
 })
 
+function observeCommands(generation: number) {
+  const publication = application.get('PluginRegistryService').getSurfaces(target.pluginId, generation)
+  if (!publication) throw new Error('Missing trial surfaces')
+  const log = join(folder, 'commands.log')
+  const open = publication.openPage.bind(publication)
+  publication.openPage = async (...args) => {
+    const page = await open(...args)
+    const prepare = page.prepare
+    page.prepare = async (...input) => {
+      const action = await prepare(...input)
+      if (action.kind !== 'command') return action
+      return {
+        ...action,
+        async run(signal: AbortSignal) {
+          // Repository checks can suspend a replay before the fixture CLI sees it.
+          appendFileSync(log, 'started\n')
+          await action.run(signal)
+          appendFileSync(log, 'completed\n')
+        }
+      }
+    }
+    return page
+  }
+}
+
 async function run() {
   const deadline = Date.now() + 90000
   while (!application.isReady() || !application.get('WindowManager').getWindowsByType(WindowType.Main).length) {
@@ -65,6 +90,7 @@ async function run() {
     manager.listPlugins().some((plugin) => plugin.id === 'builtin.github')
   )
     throw new Error('Expected one active external plugin')
+  if (process.argv.includes('--verify-plugin-trial')) observeCommands(state.generation)
   console.log('Official trial activated', pluginId, state.generation)
 }
 
