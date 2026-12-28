@@ -228,11 +228,12 @@ export default function OnboardingPage() {
     const expectedStatus = cloudStatus
     void ipcApi
       .request('cherry_cloud.models.sync')
-      .then(({ availableModelIds, quotaExhaustedModelIds }) => {
+      .then(({ availableModelIds, defaultModelId, quotaExhaustedModelIds }) => {
         if (expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
 
         const exhaustedModelIds = new Set(quotaExhaustedModelIds)
-        const agentModelId = availableModelIds.agent.find((modelId) => !exhaustedModelIds.has(modelId))
+        const usableModelIds = availableModelIds.agent.filter((modelId) => !exhaustedModelIds.has(modelId))
+        const agentModelId = usableModelIds.find((modelId) => modelId === defaultModelId) ?? usableModelIds[0]
         if (agentModelId) {
           loginProgress('ready', 'cherryai')
           void completeWithCloudAgentModel(agentModelId, expectedStatus)

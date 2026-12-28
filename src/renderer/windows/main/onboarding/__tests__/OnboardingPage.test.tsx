@@ -1008,6 +1008,43 @@ describe('OnboardingPage', () => {
     )
   })
 
+  it.each([
+    ['uses the catalog default', [], 'free-model'],
+    ['skips an exhausted catalog default', ['free-model'], 'first-model']
+  ])('%s for the built-in Agents after Cherry Cloud sign-in', async (_name, exhausted, expected) => {
+    const cloudId = (id: string) => `${CHERRY_CLOUD_PROVIDER_ID}::${id}`
+    const agentIds = ['first-model', 'free-model'].map(cloudId)
+    cloudMocks.appEdition = 'cn'
+    cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'cherry_cloud.status.get') return { phase: 'signed-out', accountId: null, displayName: null }
+      if (route === 'cherry_cloud.models.sync') {
+        return {
+          entitledModelIds: agentIds,
+          freeModelIds: [cloudId('free-model')],
+          defaultModelId: cloudId('free-model'),
+          availableModelIds: { agent: agentIds, general: agentIds },
+          quotaExhaustedModelIds: exhausted.map(cloudId)
+        }
+      }
+      throw new Error(`Unexpected IPC route: ${route}`)
+    })
+    dataApiMocks.get.mockImplementation(async (path: string) => {
+      if (path === '/agents') {
+        return { items: [{ id: 'agent-1', model: null, configuration: { builtin_role: 'assistant' } }], total: 1 }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+    renderAssignedCherryAI()
+
+    await waitFor(() => expect(cloudMocks.statusListener).toBeDefined())
+    act(() => cloudMocks.statusListener?.({ phase: 'signed-in', accountId: 'account-1', displayName: 'Alice' }))
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('skipped')
+    )
+    expect(dataApiMocks.patch.mock.calls).toEqual([['/agents/agent-1', { body: { model: cloudId(expected) } }]])
+  })
+
   it('opens provider setup after the warning even when an ordinary chat model is available', async () => {
     const user = userEvent.setup()
     cloudMocks.appEdition = 'cn'

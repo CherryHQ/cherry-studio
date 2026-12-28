@@ -127,7 +127,9 @@ it for chat and translation; by contract it is free for every signed-in user.
 After a browser sign-in, the main window waits for the first fresh model facts
 of the new account and, if they report a default, silently moves the chat,
 quick assistant and translate defaults that are still on a Cherry-provided
-model to it and fills unset chat and translate defaults. If the user changed
+model to it and fills unset chat and translate defaults. Assistants on
+`cherryai::qwen`, and built-in Agents that are unset or on it, move too; Agents
+only when the model is in `availableModelIds.agent`. If the user changed
 any of those defaults while the facts were pending, that sign-in adopts nothing.
 Plan activation does not adopt the catalog default. This relies on the server
 keeping `is_default` on `/v1/models` per the free default contract; Cloud API
@@ -145,7 +147,8 @@ is global or plan-scoped. If it marks `auto_model.is_default` and offers Auto,
 and none of the three defaults changed meanwhile, the main window silently
 moves the chat, quick assistant and translate defaults that are still on a
 Cherry-provided model to `cherryai-subscription::auto` and fills unset chat and
-translate defaults. Otherwise, including a disabled policy, it adopts nothing
+translate defaults. Assistants and built-in Agents on the catalog default move
+with them. Otherwise, including a disabled policy, it adopts nothing
 and stops waiting. A sign-out seen after a sign-in, or another account, drops
 the pending decision; a signed-out first receipt does not, because a restored
 session may follow one. Main checks and writes those defaults in one synchronous

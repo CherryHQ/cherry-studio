@@ -126,6 +126,16 @@ export class AssistantDataService {
     return application.get('DbService').getDb()
   }
 
+  /** IDs of the active assistants bound to one of these models. */
+  listActiveIdsByModelIds(modelIds: readonly string[]): string[] {
+    return this.db
+      .select({ id: assistantTable.id })
+      .from(assistantTable)
+      .where(and(inArray(assistantTable.modelId, [...modelIds]), isNull(assistantTable.deletedAt)))
+      .all()
+      .map((row) => row.id)
+  }
+
   assertActive(id: string): void {
     this.assertActiveTx(this.db, id)
   }
