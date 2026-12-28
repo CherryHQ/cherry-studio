@@ -151,6 +151,7 @@ import type { PiConnectionSnapshot } from './piConnectionSignature'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 import { buildPiMcpToolName } from './piMcpExtension'
+import { isPiObservationError } from './piObservationError'
 
 const modelId = 'test::test-model'
 const RESULT = '{"summary":"Checked 3 PRs.","report":"PR #12 needs review."}'
@@ -7041,6 +7042,176 @@ Instructions.
       expect(script.calls).toHaveLength(0)
     }
   )
+
+  // #21901 (DSH bridge successor): a mid-turn durable observation loss must name
+  // the durable runtime, stay retryable, and force a rebuild on reconcile.
+  it.each([
+    ['gap', { events: [{ type: 'gap', reason: 'disconnected' }] }],
+    ['closed', { events: [{ type: 'closed', reason: 'source-lost' }] }]
+  ] as const)('reports a durable %s observation loss as a retryable error that rebuilds', async (_kind, partial) => {
+    const { connection, events } = await connect()
+    await (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+      aliases: {},
+      live: [],
+      backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+      ...partial
+    })
+    await expect.poll(() => events.some((event) => event.type === 'error')).toBe(true)
+    const failure = events.find((event) => event.type === 'error')
+    expect(failure?.type).toBe('error')
+    if (failure?.type !== 'error') throw new Error('Missing error event')
+    expect(isPiObservationError(failure.error)).toBe(true)
+    expect(String((failure.error as Error).message)).toContain('Pi durable runtime')
+    expect((failure.error as { isRetryable?: unknown }).isRetryable).toBe(true)
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+  })
+
+  // A policy edit that arrives while observation-loss teardown is still
+  // closing this connection must reach the live desktop approval closure
+  // before the rebuild: in a shared store another connection can keep the
+  // backend (and background children) alive under this root's policy.
+  it('applies a live policy edit during observation-loss teardown before rebuilding', async () => {
+    snapshot.agent.disabledTools = []
+    const { connection } = await connect()
+    const desktop = (
+      connection as unknown as {
+        desktop?: { approval: { isDisabled(name: string): boolean; getPermissionMode(): string } }
+      }
+    ).desktop
+    if (!desktop) throw new Error('Missing desktop')
+    expect(desktop.approval.isDisabled('write')).toBe(false)
+    expect(desktop.approval.getPermissionMode()).toBe('bypassPermissions')
+
+    // `fail()` runs synchronously inside onObservation and starts close();
+    // editing policy and reconciling in the same tick lands the reconcile
+    // while teardown is still draining.
+    const observing = (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+      aliases: {},
+      live: [],
+      backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+      events: [{ type: 'gap', reason: 'disconnected' }]
+    })
+    snapshot.agent.disabledTools = ['write']
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    // The retiring connection applies live policy from the agent row (the
+    // policy-only path), so the edit must land in the DB as a real settings
+    // change would, not only in the mocked snapshot.
+    dbh.db
+      .update(agentTable)
+      .set({ disabledTools: ['write'], configuration: { permission_mode: 'default' } })
+      .where(eq(agentTable.id, input.agentId))
+      .run()
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+    await observing
+
+    expect(desktop.approval.isDisabled('write')).toBe(true)
+    expect(desktop.approval.getPermissionMode()).toBe('default')
+  })
+
+  // A normal reconcile whose workspace snapshot is still in flight when the
+  // observation is lost must not stall teardown: finishClose drains the
+  // reconcile chain inside the store-queue release, so waiting for the
+  // snapshot would block sibling sessions sharing the store. The reconcile
+  // applies live policy and rebuilds promptly, a sibling reconnects and
+  // answers on the next send, and the abandoned snapshot must not
+  // overwrite the policy when discovery finally finishes.
+  it('does not let an in-flight snapshot stall teardown, sibling reconnect, or policy', async () => {
+    snapshot.agent.disabledTools = []
+    const { connection } = await connect()
+    const desktop = (
+      connection as unknown as {
+        desktop?: { approval: { isDisabled(name: string): boolean; getPermissionMode(): string } }
+      }
+    ).desktop
+    if (!desktop) throw new Error('Missing desktop')
+    expect(desktop.approval.isDisabled('write')).toBe(false)
+
+    dbh.db
+      .update(agentTable)
+      .set({ disabledTools: ['write'], configuration: { permission_mode: 'default' } })
+      .where(eq(agentTable.id, input.agentId))
+      .run()
+    const held = gate()
+    let gated = true
+    mocks.capture.mockImplementation(async () => {
+      if (!gated) return snapshot
+      gated = false
+      return held.wait(snapshot)
+    })
+    try {
+      const reconciling = connection.reconcile({ modelId: input.modelId })
+      await held.reached
+      const observing = (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+        aliases: {},
+        live: [],
+        backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+        events: [{ type: 'gap', reason: 'disconnected' }]
+      })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const outcome = await Promise.race([
+        reconciling,
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve('blocked'), 3_000)
+        })
+      ]).finally(() => clearTimeout(timer))
+      expect(outcome).toBe('rebuild')
+      await observing
+      expect(desktop.approval.isDisabled('write')).toBe(true)
+      expect(desktop.approval.getPermissionMode()).toBe('default')
+
+      // The store queue is free while the snapshot is still held: a sibling
+      // reconnect on the same store answers the next send.
+      const reopened = await connect()
+      await reopened.connection.send({ message: message('after reconnect') })
+      await done(reopened.events)
+      expect(reopened.events.some((event) => event.type === 'turn-complete')).toBe(true)
+
+      // The abandoned snapshot finally lands with its pre-edit agent row;
+      // it must not re-enable the write tool on the surviving desktop.
+      snapshot.agent.disabledTools = []
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+      held.open()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(desktop.approval.isDisabled('write')).toBe(true)
+      expect(desktop.approval.getPermissionMode()).toBe('default')
+    } finally {
+      held.open()
+    }
+  }, 20_000)
+
+  // A genuinely admitted turn interrupted by observation loss must settle
+  // with the retryable PiObservationError instead of hanging, reconcile must
+  // report rebuild, and the next send on a reconnected connection succeeds.
+  it('settles an admitted turn on mid-turn observation loss and rebuilds for the next send', async () => {
+    const held = gate()
+    script = respondingModel(() => held.wait(assistantReply('unfinished interrupted answer')))
+    const { connection, events } = await connect()
+    try {
+      await connection.send({ message: message('interrupted input') })
+      await held.reached
+      await (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+        aliases: {},
+        live: [],
+        backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+        events: [{ type: 'gap', reason: 'disconnected' }]
+      })
+      await done(events)
+      const failure = events.find((event) => event.type === 'error')
+      if (failure?.type !== 'error') throw new Error('Missing error event')
+      expect(isPiObservationError(failure.error)).toBe(true)
+      expect((failure.error as { isRetryable?: unknown }).isRetryable).toBe(true)
+      expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+
+      script = respondingModel(() => assistantReply('after reconnect'))
+      const reopened = await connect()
+      await reopened.connection.send({ message: message('after reconnect') })
+      await done(reopened.events)
+      expect(reopened.events.some((event) => event.type === 'turn-complete')).toBe(true)
+    } finally {
+      held.open()
+    }
+  }, 20_000)
 
   // Catches a finished child kept loaded because its run end arrives as an activity change, not a snapshot.
   it('releases a background child after its run ends and keeps its final answer', async () => {

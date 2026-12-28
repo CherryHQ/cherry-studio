@@ -2,6 +2,7 @@ import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { agentService } from '@data/services/AgentService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -62,6 +63,11 @@ export async function prepareDurableDesktop(
       : configured
   }
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
+  // Bumped when a reconcile starts and when live policy is applied, so a
+  // snapshot that finishes after it was superseded (e.g. abandoned when its
+  // connection began teardown) cannot overwrite newer policy with its
+  // stale agent row.
+  let policyEpoch = 0
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const builtin = snapshot.builtinMcp
   const mountedServers = builtin.mounted
@@ -375,12 +381,19 @@ export async function prepareDurableDesktop(
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
         if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
+        const epoch = ++policyEpoch
         const current = await capturePiConnectionSnapshot(
           next.sessionId,
           next.agentId,
           next.modelId,
           next.knowledgeBaseIds
         )
+        if (epoch !== policyEpoch) {
+          // Superseded while the snapshot was in flight (live policy applied
+          // or a newer reconcile started): discard the stale mutation. The
+          // caller that raced this snapshot away ignores the result.
+          return { signature: current.signature, permissionChanged: false }
+        }
         activeProvider = current.provider
         activeModel = current.model
         mediaPolicy = resolvePiDurableMediaPolicy(activeProvider, activeModel)
@@ -391,6 +404,26 @@ export async function prepareDurableDesktop(
         permissionMode = mode
         disabled = active ? new Set([...disabled, ...names]) : names
         return { signature: current.signature, permissionChanged }
+      },
+      // Policy-only reconcile for a connection that is closing/retained-failed
+      // and will rebuild anyway: the full snapshot (provider/model/media and
+      // the filesystem skill discovery inside it) would be discarded, yet
+      // `finishClose` drains queued reconciles inside the store-queue release,
+      // so a slow workspace read there would block sibling sessions sharing
+      // the store from connecting or forking. Reading the agent row directly
+      // applies the same permission-mode/disabled-tool update synchronously.
+      async applyLivePolicy(next: AgentRuntimeConnectInput, active: boolean) {
+        if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
+        // Invalidate any snapshot still in flight: its agent row predates
+        // this policy and must not overwrite it when discovery finishes.
+        policyEpoch++
+        const currentAgent = agentService.getAgent(next.agentId) ?? agent
+        const names = resolvePiDisabledTools(disabledNames(currentAgent), mcp.metadata)
+        const mode = next.permissionModeOverride ?? currentAgent.configuration?.permission_mode ?? 'default'
+        const permissionChanged = mode !== permissionMode
+        permissionMode = mode
+        disabled = active ? new Set([...disabled, ...names]) : names
+        return { permissionChanged }
       },
       async close() {
         try {

@@ -103,6 +103,23 @@ describe('nativeOutcomeTerminal', () => {
     })
   })
 
+  it('keeps a terminal 503 model-error retryable with its server diagnosis', () => {
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message: '503: {"message":"Temporary maintenance"}' }
+    })
+    expect(terminal).toMatchObject({
+      status: 'error',
+      error: {
+        name: 'Error',
+        reason: 'model-error',
+        statusCode: 503,
+        providerErrorCategory: 'server',
+        isRetryable: true
+      }
+    })
+  })
+
   it('tags compaction content_filter failures while preserving the raw error message', () => {
     const message = 'Compaction failed: Summarization failed: Provider finish_reason: content_filter'
     const terminal = nativeOutcomeTerminal({

@@ -124,4 +124,25 @@ required service tier.`,
     expect(failure.message).toContain('String must not contain null bytes')
     expect(executionFailureSchema.safeParse(failure).success).toBe(true)
   })
+
+  it('keeps local Pi observation loss on the runtime layer with stream retry guidance', () => {
+    const failure = toExecutionFailure(
+      {
+        name: 'PiObservationError',
+        message:
+          'Pi durable runtime observation interrupted (gap: disconnected). The turn stopped with an unknown outcome; if the original message does not resume automatically, send it again — the session reconnects automatically.',
+        stack: null,
+        runtime: 'pi-durable',
+        kind: 'gap',
+        sessionId: 'session-1',
+        providerErrorCategory: 'stream',
+        isRetryable: true
+      },
+      'openai::gpt-4o'
+    )
+
+    expect(failure.failure.reasonCode).toBe('stream_interrupted')
+    expect(failure.failure.source.layer).toBe('runtime')
+    expect(failure.retryable).toBe(true)
+  })
 })

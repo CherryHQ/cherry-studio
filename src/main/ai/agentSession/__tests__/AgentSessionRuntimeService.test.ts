@@ -59,6 +59,7 @@ import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
 import type * as ForkResourcesModule from '../fork/resources'
+import { nativeOutcomeTerminal } from '../nativeSubmission'
 import { RootMessageProjection } from '../RootMessageProjection'
 
 vi.mock('../recoverSessionDeliveries', () => ({
@@ -6006,6 +6007,70 @@ describe('AgentSessionRuntimeService', () => {
     expect(() => service.forkSession('session-1', 'assistant-1')).toThrow('close_failed')
     expect(service.isSessionBusy('session-1')).toBe(true)
     expect(() => service.beginTurn(baseTurnInput)).toThrow('busy')
+  })
+
+  it('keeps an echoed prompt out of the native outcome failure log', () => {
+    const service = new AgentSessionRuntimeService()
+    const logNativeOutcomeFailure = (
+      service as unknown as {
+        logNativeOutcomeFailure: (sessionId: string, contextId: string | undefined, cause: unknown) => void
+      }
+    ).logNativeOutcomeFailure.bind(service)
+    // Provider envelope whose actionable `message` is `"{}"` while an extra
+    // field echoes the submitted prompt. The structured log must keep the
+    // status/category/retry diagnosis without persisting the echo.
+    const cause = Object.assign(new Error('400: {"error":{"message":"{}","echo":"MARKER_PRIVATE_PROMPT"}}'), {
+      statusCode: 400,
+      providerErrorCategory: 'payload',
+      isRetryable: false,
+      reason: 'model-error'
+    })
+
+    logNativeOutcomeFailure('session-1', undefined, cause)
+
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'Pi durable native outcome failed',
+      expect.objectContaining({
+        runtime: 'pi-durable',
+        kind: 'outcome',
+        sessionId: 'session-1',
+        statusCode: 400,
+        providerErrorCategory: 'payload',
+        isRetryable: false,
+        reason: 'model-error'
+      })
+    )
+    const logged = JSON.stringify(mockMainLoggerService.error.mock.calls)
+    expect(logged).not.toContain('MARKER_PRIVATE_PROMPT')
+  })
+
+  it('logs a terminal 503 native outcome with session identity and retryable metadata', () => {
+    const service = new AgentSessionRuntimeService()
+    const logNativeOutcomeFailure = (
+      service as unknown as {
+        logNativeOutcomeFailure: (sessionId: string, contextId: string | undefined, cause: unknown) => void
+      }
+    ).logNativeOutcomeFailure.bind(service)
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message: '503: {"message":"Temporary maintenance"}' }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    logNativeOutcomeFailure('session-1', undefined, terminal.error)
+
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'Pi durable native outcome failed',
+      expect.objectContaining({
+        runtime: 'pi-durable',
+        kind: 'outcome',
+        sessionId: 'session-1',
+        statusCode: 503,
+        providerErrorCategory: 'server',
+        isRetryable: true,
+        reason: 'model-error'
+      })
+    )
   })
 
   it('releases local workspace protection when a disconnected directory prevents launch', async () => {

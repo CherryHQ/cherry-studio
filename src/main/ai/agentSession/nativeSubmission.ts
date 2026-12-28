@@ -14,7 +14,12 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 import { toProviderTransportError } from '@main/ai/utils/customFetch'
 import { isCompactionContentFilterError } from '@shared/ai/providerError'
-import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
+import {
+  classifyErrorCategory,
+  extractHttpStatus,
+  isIncompleteMaxOutputTokensError,
+  type ErrorCategory
+} from '@shared/utils/errorCategory'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
@@ -35,6 +40,19 @@ export function normalizeWorkOutputTruncationError(error: unknown): unknown {
   if (hasReportingOwner(error)) markReportingHandled(copy)
   return copy
 }
+
+/**
+ * Categories where an automatic retry on the next turn is safe. Mirrors
+ * `RETRYABLE_OBSERVATION_CATEGORIES` in piObservationError so a terminal
+ * provider failure (e.g. HTTP 503) keeps its retry policy instead of
+ * settling with `retryable: false`.
+ */
+const RETRYABLE_NATIVE_OUTCOME_CATEGORIES: ReadonlySet<ErrorCategory> = new Set([
+  'stream',
+  'network',
+  'server',
+  'rate_limit'
+])
 
 export function normalizeCompactionContentFilterError(error: unknown, compactionError = false): unknown {
   if (typeof error === 'object' && error !== null && 'i18nKey' in error && error.i18nKey) return error
@@ -120,20 +138,38 @@ export function nativeOutcomeTerminal(
       return { status: 'paused' }
     case 'failed':
     case 'unanswered': {
+      const message = input.error?.message ?? input.outcome
       const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
       const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
-      const failure = new Error(input.error?.message ?? input.outcome)
+      const failure = new Error(message)
       const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
-      return {
-        status: 'error',
-        error:
-          transport ??
-          Object.assign(failure, {
-            reason: input.error?.code,
-            ...(outputLimited && outputLimit),
-            ...(compactionFiltered && compactionContentFiltered)
-          })
+      // Preserve the provider diagnosis/retry policy on the terminal error:
+      // a terminal HTTP 503 must not settle with `retryable: false` just
+      // because the native converter dropped the classification. Transport
+      // errors keep their own `reason` provenance untouched.
+      const status = extractHttpStatus(message)
+      const category = classifyErrorCategory({ text: message, status })
+      if (transport) {
+        const classified = transport as typeof transport & {
+          providerErrorCategory?: ErrorCategory
+          isRetryable?: boolean
+        }
+        if (category !== 'unknown') classified.providerErrorCategory = category
+        classified.isRetryable = RETRYABLE_NATIVE_OUTCOME_CATEGORIES.has(category)
+        return { status: 'error', error: transport }
       }
+      const error = Object.assign(failure, {
+        reason: input.error?.code,
+        ...(outputLimited && outputLimit),
+        ...(compactionFiltered && compactionContentFiltered)
+      }) as Error & { statusCode?: number; providerErrorCategory?: ErrorCategory; isRetryable?: boolean }
+      if (status !== undefined) error.statusCode = status
+      // Leave `unknown` unset so downstream (`toExecutionFailure`, renderer
+      // `classifyError`) can still recover via its own status/text fallback
+      // instead of being suppressed by an explicit `unknown`.
+      if (category !== 'unknown') error.providerErrorCategory = category
+      error.isRetryable = RETRYABLE_NATIVE_OUTCOME_CATEGORIES.has(category)
+      return { status: 'error', error }
     }
     default:
       return undefined

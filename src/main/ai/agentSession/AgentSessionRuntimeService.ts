@@ -116,7 +116,7 @@ import {
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
-import { isCompactionContentFilterError } from '@shared/ai/providerError'
+import { getSafeProviderErrorMessage, isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
@@ -147,6 +147,7 @@ import { stripEditDraftMetadata } from '@shared/data/types/uiParts'
 import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import {
@@ -4447,6 +4448,8 @@ export class AgentSessionRuntimeService extends BaseService {
       // A native abort that Cherry did not start must still end the renderer stream as paused.
       if (outcome.status === 'paused' && !entry.closing)
         application.get('AiStreamManager').pauseRuntimeTurn(entry.topicId, 'agent-runtime-aborted')
+      if (outcome.status === 'error')
+        this.logNativeOutcomeFailure(entry.sessionId, event.nativeRun?.contextId, outcome.error)
       this.applyRuntimeStateEvent(entry, { type: 'runtime-terminal', turn, outcome })
     }
     this.clearApiRetry(entry)
@@ -5585,6 +5588,58 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  /**
+   * Structured log for a recorded native outcome failure at the host
+   * settlement boundary: the converter preserves provider classification and
+   * retry metadata on the error, and this records the session/backend/thread
+   * identity alongside it (secrets redacted before bounding, as provider
+   * text can carry credentials).
+   */
+  private logNativeOutcomeFailure(sessionId: string, contextId: string | undefined, cause: unknown): void {
+    const error = cause instanceof Error ? cause : new Error(String(cause ?? 'unknown'))
+    let backendId: string | undefined
+    let nativeThreadId: string | undefined
+    if (contextId) {
+      try {
+        const row = childContexts.context(contextId)
+        backendId = row.durableStoreId ?? undefined
+        nativeThreadId = row.nativeThreadId ?? undefined
+      } catch {
+        // Retired context rows are gone; the session/context ids still log.
+      }
+    }
+    const record = error as Error & {
+      statusCode?: unknown
+      providerErrorCategory?: unknown
+      isRetryable?: unknown
+      reason?: unknown
+    }
+    const preRedacted = redactSecretTokens(redactSecretText(error.message))
+    const safe = getSafeProviderErrorMessage({ message: preRedacted })
+    // No raw fallback when `safe` is empty: it is empty precisely for
+    // provider containers with no actionable message (e.g. an envelope
+    // whose `message` is `"{}"` and whose extra fields echo the submitted
+    // prompt). Logging the pre-redacted text would persist that prompt to
+    // rotating application logs; status/category/retry fields above keep
+    // the diagnosis instead.
+    const message = Array.from(redactSecretTokens(safe)).slice(0, 500).join('')
+    logger.error('Pi durable native outcome failed', {
+      runtime: 'pi-durable',
+      kind: 'outcome',
+      sessionId,
+      ...(contextId ? { contextId } : {}),
+      ...(backendId ? { backendId } : {}),
+      ...(nativeThreadId ? { nativeThreadId } : {}),
+      ...(typeof record.statusCode === 'number' ? { statusCode: record.statusCode } : {}),
+      ...(typeof record.providerErrorCategory === 'string'
+        ? { providerErrorCategory: record.providerErrorCategory }
+        : {}),
+      ...(typeof record.isRetryable === 'boolean' ? { isRetryable: record.isRetryable } : {}),
+      ...(typeof record.reason === 'string' && record.reason ? { reason: record.reason } : {}),
+      ...(message ? { message } : {})
+    })
+  }
+
   /** Persists a reply with the status that the native outcome maps to. */
   private settleFromNativeOutcome(
     entry: AgentSessionRuntimeEntry,
@@ -5594,6 +5649,7 @@ export class AgentSessionRuntimeService extends BaseService {
   ): void {
     const terminal = nativeOutcomeTerminal(input)
     if (!terminal) return
+    if (terminal.status === 'error') this.logNativeOutcomeFailure(entry.sessionId, projection.contextId, terminal.error)
     const { status } = terminal
     const row = agentSessionMessageService.getSessionMessage(entry.sessionId, replyId)
     const parts = projection.parts(replyId) ?? row.data.parts ?? []
