@@ -10,6 +10,7 @@ import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import { voiceTargetManager } from '@renderer/services/voice'
 import type { FileMetadata } from '@renderer/types/file'
+import { MAX_COORDINATOR_ACTIVITY_LENGTH } from '@shared/data/api/schemas/personalAssistant'
 import { FILE_TYPE } from '@shared/types/file'
 
 import PersonalAssistantComposer from '../PersonalAssistantComposer'
@@ -696,5 +697,42 @@ describe('PersonalAssistantComposer', () => {
         { type: 'file', fileEntryId: pastedTextId, composerFileKind: 'pasted-text' }
       ])
     )
+  })
+
+  it('shows single-line activity within the character limit without a 14em width cap and falls back when overlong', () => {
+    vi.useFakeTimers()
+    try {
+      const longValid = 'Checking repository history and delegating release summary'
+      expect(longValid.length).toBeLessThanOrEqual(MAX_COORDINATOR_ACTIVITY_LENGTH)
+      const overlong = 'x'.repeat(MAX_COORDINATOR_ACTIVITY_LENGTH + 1)
+      const renderWithActivity = (activity?: string) => (
+        <PersonalAssistantComposer
+          {...context}
+          entries={[
+            { id: '1', kind: 'input', text: 'Check', createdAt: 1, attachments: [], state: 'processing', activity }
+          ]}
+          onSubmit={vi.fn().mockResolvedValue(true)}
+        />
+      )
+
+      const view = render(renderWithActivity(longValid), { wrapper: QuickPanelProvider })
+      expect(screen.queryByRole('status', { name: enUs['personal_assistant.working'] })).not.toBeInTheDocument()
+
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      const status = screen.getByRole('status', { name: enUs['personal_assistant.working'] })
+      expect(status).toHaveTextContent(longValid)
+      expect(status.querySelector('[class*="14em"]')).toBeNull()
+
+      view.rerender(renderWithActivity(overlong))
+      expect(status).toHaveTextContent(enUs['personal_assistant.working'])
+      expect(status).not.toHaveTextContent(overlong)
+
+      view.rerender(renderWithActivity('Line 1\nLine 2'))
+      expect(status).toHaveTextContent(enUs['personal_assistant.working'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

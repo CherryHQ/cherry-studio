@@ -121,6 +121,14 @@ export interface AssistantEntry {
   activity?: string
 }
 
+export const MAX_COORDINATOR_ACTIVITY_LENGTH = 80
+
+export function normalizeCoordinatorActivityLabel(raw: string | undefined): string {
+  if (!raw || /[\r\n\u2028\u2029]/u.test(raw)) return ''
+  const trimmed = raw.trim()
+  return trimmed.length > 0 && trimmed.length <= MAX_COORDINATOR_ACTIVITY_LENGTH ? trimmed : ''
+}
+
 export type AssistantConversation = {
   schedulingEnabled?: true
   entries: AssistantEntry[]
