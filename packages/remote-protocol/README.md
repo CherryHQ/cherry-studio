@@ -244,3 +244,37 @@ They must never replace expired upload references inside an already submitted co
 
 Uploaded file history uses a revision-bound content reference, never a desktop filesystem path.
 Content pages are read under the current Agent grant and checked against the complete digest.
+
+## In-flight follow-up queue and steering
+
+`connection.hello.agentFollowupsVersion: 1` advertises the in-flight follow-up queue and steering
+contract under the existing Agent grant (`packages/remote-protocol/src/agent/followups.ts`).
+Session snapshots carry an optional bounded `sessionSchema.followups` summary
+(`revision`, `count`, `paused`, `persistence: 'durable' | 'memory'`, `canPause`, `canSteer`)
+without leaking queued message bodies, attachments, or internal host identifiers.
+
+Read queued items with `agent.followups.list` (`{ sessionId, cursor?, limit? }`), which returns
+a page of `AgentFollowupItem` entries (`followupId`, `revision`, `text`, `attachments`,
+`state: 'queued' | 'editing' | 'sending'`) alongside `queueRevision`, `paused`, `persistence`,
+`canPause`, and `canSteer`. Six durable `commandId`-backed mutations manage the queue:
+
+- `agent.followups.enqueue`: stages text and/or uploaded `attachments` (`uploadReferencesSchema`)
+  with optional `selectionId`, `mode: 'queue' | 'steer'` (default `'queue'`), and
+  `expectedExecutionId`.
+- `agent.followups.steer`: promotes a queued item into the active execution, guarded by
+  `followupId`, `expectedRevision`, and `expectedExecutionId`.
+- `agent.followups.edit`: updates queued `text` and/or attachments (`retainAttachmentIds`,
+  `addAttachments`), guarded by `followupId` and `expectedRevision` and rejecting empty results.
+- `agent.followups.reorder`: applies a permutation from `expectedOrder` to `order`.
+- `agent.followups.withdraw`: removes a queued item by `followupId` with optional `expectedRevision`.
+- `agent.followups.setPaused`: toggles queue drain with optional `expectedQueueRevision`; requesting
+  `paused: true` when `canPause: false` returns `CONFLICT` with `details.code: 'PAUSE_UNSUPPORTED'`.
+
+Queued attachment metadata (`followupAttachmentSchema`) exposes only opaque `attachmentId`,
+`filename`, `mediaType`, and optional `byteLength` / `sha256`—never host filesystem paths or
+internal URLs. Staging or mutating follow-ups emits `session.updated` with the updated `followups`
+summary without advancing `historyRevision` until a follow-up is promoted into conversation history.
+
+All added schemas use `.looseObject()` and optional fields (`connection.hello.agentFollowupsVersion`,
+`sessionSchema.followups`), preserving v1 backward compatibility: older clients ignore the summary
+and continue using existing `agent.messages.send` flows.
