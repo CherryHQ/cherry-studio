@@ -66,7 +66,7 @@ Keeping the built-in as a fallback leaves two sources of commands and couples fi
 
 ## Decision
 
-[Git](../../../../plugins/vcs/plugin.json) ships as `cherry.git` in the server-only `@cherrystudio/official-git` archive. Reuse the [distribution contract](2026-12-18-official-plugin-distribution-and-server.md) and [host publication](2026-12-28-plugin-host-extensions.md). Advertise SDK 1.3 for hosts that support the version control contract. Preserve the existing [Git operations](../feature/2026-12-03-git-github-plugins.md) and [shared diff surface](2026-12-15-host-diff-surface.md).
+[Git](../../../../plugins/vcs/plugin.json) ships as `cherry.git` in the server-only `@cherrystudio/official-git` archive. Reuse the [distribution contract](2026-12-18-official-plugin-distribution-and-server.md) and [host publication](2026-12-28-plugin-host-extensions.md). Host SDK 1.0.0 includes version control slots. Preserve the existing [Git operations](../feature/2026-12-03-git-github-plugins.md) and [shared diff surface](2026-12-15-host-diff-surface.md).
 
 The [package](../../../../plugins/vcs/src/server/surfaces.ts) declares controls, IDs, order, labels and visibility. The [host](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) binds them to its existing extension points, typed operations and events. The server retains the Git executable, filesystem checks and repository decisions. The package can change its configuration and workflow independently within this contract.
 
@@ -76,11 +76,11 @@ This decision retires the built-in Git exception and the proposed `builtin.vcs.g
 
 ## Consequences
 
-Git and GitHub can update independently. The desktop needs both compatible releases in the signed catalog before rollout. The local rehearsal uses Git 1.0.0 and GitHub 1.1.0 on SDK 1.3. Public distribution requires a separate release.
+Git and GitHub can update independently. The desktop needs both compatible releases in the signed catalog before rollout. Both packages start at 1.0.0 and require SDK `^1.0.0`. The isolated trial uses the repository version. Public distribution requires a separate release.
 
 ## Verification
 
-- AC1 — `reproduce.ts` built identical Git archives twice. The packaged trial loaded the server and icon. `verifyOfficialRelease` accepted both archives on SDK 1.3 and rejected SDK 1.2 and 2.0.
+- AC1 — `reproduce.ts` built identical Git archives twice. The packaged trial loaded the server and icon. `verifyOfficialRelease` accepted both locally signed releases with SDK 1.0.0 and the repository version. It rejected SDK 0.9.0 and 2.0.0.
 - AC2 — `SurfacePublication`, `PluginRegistryService` and `PluginHostIntegration` tests reject invalid declarations, bind the declared subset to its owner and withhold controls when the router is retired. The settings help action and branch warning use the same lifetime as the controls.
 - AC3 — The [packaged trial](../../../../scripts/official-plugins/trialCheck.mjs) excludes both implementations from the desktop build and verifies separate offers, cancellation, disabled installation and enablement.
 - AC4 — After restart, the trial reads the text-only turn and verifies identical Git trees and an empty summary. It switches branches and checks working-tree and commit patches. [Turn snapshot tests](../../../../plugins/vcs/src/server/__tests__/turnSnapshots.test.ts) edit files in a real repository and verify the changed paths. Clone, settings, worktree and GitHub integration tests cover local operations and optional provider lookup. Remote reviews work before installing Git.
