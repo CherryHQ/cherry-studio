@@ -95,7 +95,6 @@ const MissingAgentHomeComposerInner = ({
     <ComposerToolDerivedStateProvider couldAddImageFile={false} extensions={[]}>
       <ComposerSurface
         markdownLivePreview={renderInputMessageAsMarkdown}
-        showAiDisclaimer
         text={text}
         onTextChange={setText}
         tokens={[]}

@@ -1,9 +1,8 @@
-import { CopyPlus, Edit, Trash2, UserPen } from 'lucide-react'
+import { CopyPlus, Edit, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
-import ModelNotesPopup from '@renderer/pages/settings/ProviderSettings/ModelNotesPopup'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import { providerListClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
 import { getFancyProviderName } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
 import type { Provider } from '@shared/data/types/provider'
@@ -41,62 +40,56 @@ export default function ProviderListItemWithContextMenu({
 }: ProviderListItemWithContextMenuProps) {
   const { t } = useTranslation()
 
-  const menuItems = useMemo<readonly CommandContextMenuExtraItem[]>(() => {
-    const items: CommandContextMenuExtraItem[] = []
+  const menuItems = useMemo<readonly MenuAction[]>(() => {
+    const items: MenuAction[] = []
     if (showManagementActions) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'edit',
         label: t('common.edit'),
         icon: <Edit size={14} />,
-        onSelect: onEdit
+        run: onEdit
       })
     }
     if (onDuplicate) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'duplicate',
         label: t('settings.provider.duplicate.menu_label'),
         icon: <CopyPlus size={14} />,
-        onSelect: onDuplicate
+        run: onDuplicate
       })
     }
-    items.push({
-      type: 'item',
-      id: 'notes',
-      label: t('settings.provider.notes.title'),
-      icon: <UserPen size={14} />,
-      onSelect: () => ModelNotesPopup.show({ providerId: provider.id })
-    })
     if (showManagementActions) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'delete',
         label: t('common.delete'),
         icon: <Trash2 size={14} />,
         destructive: true,
-        onSelect: onDelete
+        run: onDelete
       })
     }
     return items
-  }, [onDelete, onDuplicate, onEdit, provider, showManagementActions, t])
+  }, [onDelete, onDuplicate, onEdit, showManagementActions, t])
 
   // Right-click stays uncontrolled — Radix handles cross-popup mutex naturally.
   // The more-button popup remains controlled so the parent's single-row-active-at-a-time
   // tracking (`contextProviderId`) keeps working across clicks between rows.
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={menuItems}>
+    <CommandContextMenu location="resource.context" target={{ resourceId: provider.id }} contributions={menuItems}>
       <div className="w-full" ref={(element) => onSetListItemRef(provider.id, element)}>
         <ProviderListItem
           provider={{ ...provider, name: getFancyProviderName(provider) }}
           selected={selected}
           dragging={listState.dragging}
           onClick={onSelect}
-          onOpenMenu={() => onContextOpenChange(true)}
+          onOpenMenu={menuItems.length > 0 ? () => onContextOpenChange(true) : undefined}
           renderMenuButton={(button) => (
             <CommandPopupMenu
-              location="webcontents.context"
-              extraItems={menuItems}
+              location="resource.context"
+              target={{ resourceId: provider.id }}
+              contributions={menuItems}
               open={contextOpen}
               onOpenChange={onContextOpenChange}
               align="end"

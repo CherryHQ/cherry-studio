@@ -60,7 +60,7 @@ describe('internal/entry/lifecycle', () => {
       if (key === 'feature.files.data') {
         return filename ? path.join(filesDir, filename) : filesDir
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
     deps = {
       fileEntryService,

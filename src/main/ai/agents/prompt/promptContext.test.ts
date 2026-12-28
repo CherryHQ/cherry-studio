@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
@@ -185,6 +186,29 @@ Always cite primary sources.`
     expect(result).toContain('Name: V')
   })
 
+  it('withdraws facts from a reused identity snapshot and restores them without losing personal context', async () => {
+    const root = posix('/workspace')
+    setupFiles({
+      [posix('/workspace/SOUL.md')]: 'My persona',
+      [posix('/workspace/USER.md')]: 'My profile',
+      [posix('/workspace/memory/FACT.md')]: 'Saved decision'
+    })
+    expect(await builder.buildMemoriesSection(root)).toContain('Saved decision')
+    mockBuiltinPlugins([], { 'builtin.workspace': { tools: { mcp: { memory: { enabled: false } } } } })
+    try {
+      const { text, resources } = await builder.buildMemoriesContext(root)
+      expect(text).toContain('My persona')
+      expect(text).toContain('My profile')
+      expect(text).not.toContain('Saved decision')
+      expect(resources.map((r) => r.name)).not.toContain('FACT.md')
+      expect(await builder.buildFactsSection(root)).toBeUndefined()
+      expect((await builder.buildPromptParts(root)).context).not.toContain('FACT.md')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+    expect(await builder.buildMemoriesSection(root)).toContain('Saved decision')
+  })
+
   it('includes memory/FACT.md in memories section', async () => {
     setupFiles({
       [posix('/workspace/memory/FACT.md')]: '# Active Projects\n\n- Cherry Studio'
@@ -301,6 +325,63 @@ Always cite primary sources.`
 
     expect(await builder.buildMemoriesSection(posix('/workspace'))).toContain('Cached soul')
     expect(await builder.buildMemoriesSection(posix('/workspace'))).toContain('Cached soul')
+  })
+
+  describe('bootstrap mode', () => {
+    it('honors explicit opt-out even after bootstrap is reset', async () => {
+      setupFiles({})
+      const { context } = await builder.buildPromptParts(posix('/workspace'), {
+        bootstrap_disabled: true,
+        bootstrap_completed: false
+      })
+      expect(context).not.toContain('## Bootstrap Mode')
+    })
+
+    it.each(['missing', 'empty'] as const)(
+      'honors explicit opt-out with no completion flag and %s SOUL.md',
+      async (soul) => {
+        setupFiles(soul === 'empty' ? { [posix('/workspace/SOUL.md')]: '' } : {})
+        const { context } = await builder.buildPromptParts(posix('/workspace'), {
+          bootstrap_disabled: true
+        })
+        expect(context).not.toContain('## Bootstrap Mode')
+      }
+    )
+
+    it('does not restart completed setup when the opt-out is turned off', async () => {
+      setupFiles({})
+      const { context } = await builder.buildPromptParts(posix('/workspace'), {
+        bootstrap_disabled: false,
+        bootstrap_completed: true
+      })
+      expect(context).not.toContain('## Bootstrap Mode')
+    })
+
+    it('honors an explicit reset over substantial SOUL.md when opt-out is off', async () => {
+      setupFiles({
+        [posix('/workspace/SOUL.md')]:
+          'I am a warm, direct assistant who gives concise answers and adapts to the user’s communication style.'
+      })
+      const { context } = await builder.buildPromptParts(posix('/workspace'), {
+        bootstrap_disabled: false,
+        bootstrap_completed: false
+      })
+      expect(context).toContain('## Bootstrap Mode')
+    })
+
+    it.each([
+      { soul: '', bootstrap: true },
+      { soul: '# Soul\n> Template only\n## Personality', bootstrap: true },
+      {
+        soul: 'I am a warm, direct assistant who gives concise answers and adapts to the user’s communication style.',
+        bootstrap: false
+      }
+    ])('preserves the SOUL fallback when opt-out is absent: $bootstrap', async ({ soul, bootstrap }) => {
+      setupFiles({ [posix('/workspace/SOUL.md')]: soul })
+      const { context } = await builder.buildPromptParts(posix('/workspace'))
+      if (bootstrap) expect(context).toContain('## Bootstrap Mode')
+      else expect(context).not.toContain('## Bootstrap Mode')
+    })
   })
 
   describe('buildFactsSection', () => {

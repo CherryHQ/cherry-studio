@@ -5,7 +5,9 @@ import { ipcApi } from '@renderer/ipc'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { CreateAssistantDto } from '@shared/data/api/schemas/assistants'
 import type { CreateMessageDto } from '@shared/data/api/schemas/messages'
+import { TOPIC_NAME_MAX_LENGTH } from '@shared/data/types/topic'
 import { isTrashTargetNotFoundError } from '@shared/ipc/errors/trash'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { AnthropicImporter } from './importers/AnthropicImporter'
 import { ChatgptImporter } from './importers/ChatgptImporter'
@@ -306,8 +308,19 @@ class ImportService {
     }
 
     for (const conversation of conversations) {
+      const createdAt =
+        conversation.createdAt ??
+        conversation.messages.reduce<string | undefined>((earliest, message) => {
+          const time = message.createdAt ?? message.updatedAt
+          return time && (!earliest || time < earliest) ? time : earliest
+        }, conversation.lastActivityAt)
       const createdTopic = await dataApiService.post('/topics', {
-        body: { name: conversation.name, assistantId: assistant.id }
+        body: {
+          name: conversation.name.slice(0, clampSurrogateBoundary(conversation.name, TOPIC_NAME_MAX_LENGTH)),
+          assistantId: assistant.id,
+          createdAt,
+          lastActivityAt: conversation.lastActivityAt
+        }
       })
       createdTopicIds?.push(createdTopic.id)
       completeStep()
@@ -346,7 +359,11 @@ class ImportService {
           }
 
           const created = await dataApiService.post(`/topics/${createdTopic.id}/messages`, {
-            body: this.toMessageDto(message, parentId, siblingGroupIds.get(message.sourceId), assistant)
+            body: {
+              ...this.toMessageDto(message, parentId, siblingGroupIds.get(message.sourceId), assistant),
+              createdAt: message.createdAt ?? message.updatedAt ?? createdAt,
+              updatedAt: message.updatedAt
+            }
           })
           createdIds.set(message.sourceId, created.id)
           pendingSourceIds.delete(message.sourceId)

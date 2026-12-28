@@ -7,7 +7,6 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { isMac } from '@main/core/platform'
 import { WindowType } from '@main/core/window/types'
 import type { PreferenceKeyType, PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
-import { IpcChannel } from '@shared/IpcChannel'
 import type {
   CommandShortcutPreferenceKey,
   ContextReader,
@@ -332,6 +331,6 @@ export class ShortcutService extends BaseService {
     accelerator?: string
     hasConflict: boolean
   }): void {
-    application.get('WindowManager').broadcastToType(WindowType.Main, IpcChannel.Shortcut_RegistrationConflict, payload)
+    application.get('IpcApiService').broadcastToType(WindowType.Main, 'shortcut.registration_conflict', payload)
   }
 }

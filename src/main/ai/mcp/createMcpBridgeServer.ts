@@ -132,7 +132,13 @@ export function createMcpBridgeServer(
     })
     catalogSubscription ??= application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
       if (serverId !== serverConfig.id) return
-      const notification = kind === 'prompts' ? server.sendPromptListChanged() : server.sendResourceListChanged()
+      const notification =
+        kind === 'prompts'
+          ? server.sendPromptListChanged()
+          : kind === 'resources'
+            ? server.sendResourceListChanged()
+            : undefined
+      if (!notification) return
       void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
     })
     toolsCacheSubscription ??= application.get('McpCatalogService').onToolsCacheUpdated(({ serverId }) => {
@@ -258,15 +264,26 @@ export function createMcpBridgeServer(
 
     try {
       logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
-      const result = await application.get('McpRuntimeService').callTool({
-        serverId: serverConfig.id,
-        name: request.params.name,
-        args: request.params.arguments,
-        audience,
-        onProgress,
-        signal,
-        interactionContext
-      })
+      const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
+      const result = taskService
+        ? await taskService.callToolWithTaskSupport({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience,
+            onProgress,
+            signal,
+            interactionContext
+          })
+        : await application.get('McpRuntimeService').callTool({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience,
+            onProgress,
+            signal,
+            interactionContext
+          })
       return mcpLegacyResult(result)
     } catch (error) {
       if (isMcpCancellation(error, signal)) {

@@ -6,7 +6,7 @@
  */
 
 import type { ReactNode } from 'react'
-import { createContext, use, useMemo } from 'react'
+import { createContext, use, useLayoutEffect, useMemo } from 'react'
 
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -22,6 +22,11 @@ export const PartsContext = createContext<MessagePartRows | null>(null)
 
 type PartsMap = MessagePartRows | null
 const EMPTY_MESSAGE_PARTS: CherryMessagePart[] = []
+export interface TerminalReading {
+  shown: number
+  scrollTop?: number
+}
+
 interface MessagePartsScopeValue {
   messageId: string
   parts: CherryMessagePart[]
@@ -30,7 +35,9 @@ interface MessagePartsScopeValue {
 
 const MessagePartsScopeContext = createContext<MessagePartsScopeValue | null>(null)
 const ToolPartScopeContext = createContext<PartsMap>(null)
-const MessageIdContext = createContext<string | undefined>(undefined)
+const MessageIdentityContext = createContext<{ messageId: string; terminals: Map<string, TerminalReading> } | null>(
+  null
+)
 
 /**
  * Provide the complete parts map. A nested message scope takes precedence for
@@ -57,13 +64,14 @@ export function MessagePartsScopeProvider({
   parts: CherryMessagePart[]
   children: ReactNode
 }) {
+  const identity = useMemo(() => ({ messageId, terminals: new Map<string, TerminalReading>() }), [messageId])
   const value = useMemo(() => ({ messageId, parts, partsMap: { [messageId]: parts } }), [messageId, parts])
   return (
-    <MessageIdContext value={messageId}>
+    <MessageIdentityContext value={identity}>
       <ToolPartScopeContext value={null}>
         <MessagePartsScopeContext value={value}>{children}</MessagePartsScopeContext>
       </ToolPartScopeContext>
-    </MessageIdContext>
+    </MessageIdentityContext>
   )
 }
 
@@ -79,6 +87,20 @@ export function ToolPartScopeProvider({
 }) {
   const value = useMemo(() => (messageId && part ? { [messageId]: [part] } : null), [messageId, part])
   return <ToolPartScopeContext value={value}>{children}</ToolPartScopeContext>
+}
+
+// The message outlives a shell moving between its process and the background rows.
+export function useTerminalReading(enabled = false) {
+  const scope = enabled && use(MessageIdentityContext)
+  const parts = use(ToolPartScopeContext)
+  const part = parts && scope ? messagePartsAt(parts, scope.messageId)?.[0] : undefined
+  const id = part && 'toolCallId' in part ? part.toolCallId : undefined
+  const terminals = scope ? scope.terminals : undefined
+  const reading = useMemo(() => (id && terminals ? (terminals.get(id) ?? { shown: 0 }) : undefined), [id, terminals])
+  useLayoutEffect(() => {
+    if (reading && id) terminals?.set(id, reading)
+  }, [id, reading, terminals])
+  return reading
 }
 
 /** Read the parts map from context (null when no provider is present). */
@@ -99,7 +121,7 @@ export function useScopedPartsMap(): PartsMap {
 
 /** Read the current message ID without subscribing to the complete parts map. */
 export function useMessagePartsScopeId(): string | undefined {
-  return use(MessageIdContext)
+  return use(MessageIdentityContext)?.messageId
 }
 
 // ============================================================================

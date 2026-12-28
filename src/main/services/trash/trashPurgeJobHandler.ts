@@ -11,13 +11,8 @@ import type { JobHandlerFor } from '@main/core/job/types'
 
 declare module '@main/core/job/jobRegistry' {
   interface JobRegistry {
-    /**
-     * Trash retention purge. `emptyAll: true` = "empty trash now" (ignores retention).
-     * `cutoffMs` pins a manual empty-all's deletion scope to the moment the user
-     * confirmed: a retry replayed after a restart must not permanently delete rows
-     * trashed after that confirmation.
-     */
-    'trash.purge': { emptyAll?: boolean; cutoffMs?: number }
+    /** Trash retention purge. `emptyAll: true` = "empty trash now" (ignores retention). */
+    'trash.purge': { emptyAll?: boolean }
   }
 }
 
@@ -33,17 +28,17 @@ interface PurgeBatch {
   readonly hasMore: boolean
   /** Run immediately after the batch's write transaction commits. */
   readonly notifyPurged: () => void
-  /** Workspace directories whose cleanup was deferred to the orphan sweep (a pack held the reservation). */
-  readonly deferredWorkspacePaths?: readonly string[]
+  /** Post-commit disk cleanup for this batch remains pending in background/sweep work. */
+  readonly hasDeferredCleanup?: boolean
 }
 
 function completedPurgeBatch(
   purgedIds: readonly string[],
   hasMore: boolean,
   notifyPurged: () => void,
-  deferredWorkspacePaths?: readonly string[]
+  hasDeferredCleanup = false
 ): PurgeBatch {
-  return { purgedIds, hasMore, notifyPurged, deferredWorkspacePaths }
+  return { purgedIds, hasMore, notifyPurged, hasDeferredCleanup }
 }
 
 /**
@@ -70,14 +65,14 @@ const PURGE_DOMAINS: ReadonlyArray<{
     name: 'session',
     purgeExpired: async (cutoffMs, limit) => {
       const batch = await application.get('AgentLifecycleService').purgeExpiredSessions(cutoffMs, limit)
-      return completedPurgeBatch(batch.purgedIds, batch.hasMore, () => {}, batch.deferredWorkspacePaths)
+      return completedPurgeBatch(batch.purgedIds, batch.hasMore, () => {}, batch.deferredWorkspacePaths.length > 0)
     }
   },
   {
     name: 'agent',
     purgeExpired: async (cutoffMs, limit) => {
       const batch = await application.get('AgentLifecycleService').purgeExpiredAgents(cutoffMs, limit)
-      return completedPurgeBatch(batch.purgedIds, batch.hasMore, () => {}, batch.deferredWorkspacePaths)
+      return completedPurgeBatch(batch.purgedIds, batch.hasMore, () => {})
     }
   },
   {
@@ -137,16 +132,16 @@ export const trashPurgeJobHandler: JobHandlerFor<'trash.purge'> = {
     const retentionDisabled = !emptyAll && retentionDays === 0
     if (retentionDisabled) logger.info('Trash auto-purge disabled (retention_days = 0) — sweeping residue only')
 
-    // Legacy manual jobs predate cutoffMs; their persisted creation time still bounds consent.
-    const savedCreatedAt =
-      emptyAll && ctx.input?.cutoffMs === undefined ? jobService.getById(ctx.jobId)?.createdAt : undefined
-    const manualCutoffMs = ctx.input?.cutoffMs ?? (savedCreatedAt ? Date.parse(savedCreatedAt) : undefined)
+    // A queued or recovered Empty Trash request covers only rows already in the bin when it was enqueued.
+    const job = emptyAll ? jobService.getById(ctx.jobId) : null
+    if (emptyAll && !job) throw new Error(`Missing Empty Archive job: ${ctx.jobId}`)
+    const manualCutoffMs = job ? Date.parse(job.createdAt) : undefined
     if (emptyAll && !Number.isFinite(manualCutoffMs)) throw new Error('Empty Archive job has no persisted cutoff')
     const cutoffMs = manualCutoffMs ?? Date.now() - retentionDays * DAY_MS
     const totalSteps = PURGE_DOMAINS.length + 3 // + task schedule, file, and agent-dir sweeps
     const purged: Record<string, number> = {}
 
-    const deferredWorkspacePaths: string[] = []
+    let hasDeferredCleanup = false
     for (const [index, domain] of retentionDisabled ? [] : PURGE_DOMAINS.entries()) {
       ctx.signal.throwIfAborted()
       const purgedIds: string[] = []
@@ -159,7 +154,7 @@ export const trashPurgeJobHandler: JobHandlerFor<'trash.purge'> = {
         ctx.signal.throwIfAborted()
         batch = await domain.purgeExpired(cutoffMs, PURGE_BATCH_SIZE)
         purgedIds.push(...batch.purgedIds)
-        if (batch.deferredWorkspacePaths) deferredWorkspacePaths.push(...batch.deferredWorkspacePaths)
+        if (batch.hasDeferredCleanup) hasDeferredCleanup = true
         // A later batch may fail after this transaction has already committed.
         if (batch.purgedIds.length > 0) batch.notifyPurged()
       } while (batch.hasMore)
@@ -212,13 +207,7 @@ export const trashPurgeJobHandler: JobHandlerFor<'trash.purge'> = {
       reclaimed = false
       logger.warn('Agent orphan sweep failed — residue retried next purge run', { error })
     }
-    // A workspace directory left for the orphan sweep (its pack held the
-    // reservation through the purge wait) means files remain on disk: report
-    // partial success instead of an unqualified reclaim.
-    if (deferredWorkspacePaths.length > 0) {
-      reclaimed = false
-      logger.warn('Workspace cleanup deferred to the orphan sweep', { deferredWorkspacePaths })
-    }
+    if (hasDeferredCleanup) reclaimed = false
     ctx.reportProgress(100)
 
     logger.info('Trash purge complete', {

@@ -10,7 +10,8 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startNewAgentTask } from '../helpers/agents'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
-import { openSettingsSection } from '../helpers/settings'
+import { openLaunchpadApp } from '../helpers/navigation'
+import { openSkillsLibrary } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
 // Uses the local mock model; the expected reply exists only in the installed SKILL.md.
@@ -21,7 +22,7 @@ export async function skillChatTrigger(app: RegressionApp, page: Page, testInfo:
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
   const providerId = await ensureCustomChatProvider(app, page)
-  await openSettingsSection(page, 'Unified Gateway')
+  await openLaunchpadApp(page, 'Unified Gateway')
   const startGateway = page.getByRole('button', { name: 'Start', exact: true })
   const stopGateway = page.getByRole('button', { name: 'Stop', exact: true })
   await expect(startGateway.or(stopGateway)).toBeVisible()
@@ -69,7 +70,7 @@ export async function skillChatTrigger(app: RegressionApp, page: Page, testInfo:
     const view = page.locator('[data-ui~="agent.view"]:visible')
     await view
       .getByRole('button', { name: 'Select Model', exact: true })
-      .or(view.locator('button:has(span[title*=" | "])'))
+      .or(view.locator('button[data-composer-model-picker], button:has(span[title*=" | "])'))
       .first()
       .click()
     await selectVisibleModel(page, app.config.customProvider.chatModel, providerId)
@@ -79,11 +80,17 @@ export async function skillChatTrigger(app: RegressionApp, page: Page, testInfo:
     .locator('[data-ui~="chat.message"]:visible')
     .filter({ has: page.locator('.message-assistant') })
     .last()
+  const openSampleSkill = async () => {
+    const library = await openSkillsLibrary(page)
+    await library.getByRole('button', { name: 'Search', exact: true }).click()
+    const searchInput = library.getByRole('searchbox', { name: 'Search', exact: true })
+    await expect(searchInput).toBeVisible()
+    await searchInput.fill('skill-sample')
+    await library.getByRole('tabpanel').getByRole('button', { name: 'skill-sample', exact: true }).click()
+  }
   try {
     await page.reload()
-    await openSettingsSection(page, 'Skills')
-    await page.getByPlaceholder('Search by name or description...').fill('skill-sample')
-    await page.getByText('skill-sample', { exact: true }).first().click()
+    await openSampleSkill()
     const toggle = page.getByRole('switch', { name: 'Globally enable skill skill-sample', exact: true })
     await expect(toggle).toBeVisible()
     if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click()
@@ -111,9 +118,7 @@ export async function skillChatTrigger(app: RegressionApp, page: Page, testInfo:
     })
     await screenshot('MP-138 enabled skill reply')
 
-    await openSettingsSection(page, 'Skills')
-    await page.getByPlaceholder('Search by name or description...').fill('skill-sample')
-    await page.getByText('skill-sample', { exact: true }).first().click()
+    await openSampleSkill()
     await toggle.click()
     await expect(toggle).not.toBeChecked()
     const owner = await page.evaluate(async (sessionId) => {

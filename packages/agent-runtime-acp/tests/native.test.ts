@@ -8,6 +8,7 @@ import { nativeFixture, observeNative, type NativeHarness } from './nativeFixtur
 
 for (const harness of ['claude', 'gemini'] satisfies NativeHarness[]) {
   const executable = harness === 'claude' ? process.env.ACP_CLAUDE_BIN : process.env.ACP_GEMINI_BIN
+  // oxlint-disable-next-line native-platform/explicit-tags -- The ACP integration is enabled by a separately supplied executable.
   it.skipIf(!executable || process.platform === 'win32')(
     `${harness}: native conversation, tool permission, cancellation and history reload`,
     async () => {

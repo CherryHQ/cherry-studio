@@ -6,6 +6,7 @@ import { splitTextWithOffsets, type TextChunk } from '../splitter'
 const expectVerbatimSlices = (text: string, chunks: TextChunk[]) => {
   for (const chunk of chunks) {
     expect(text.slice(chunk.start, chunk.end)).toBe(chunk.text)
+    expect(chunk.text.isWellFormed()).toBe(true)
     expect(chunk.start).toBeGreaterThanOrEqual(0)
     expect(chunk.end).toBeLessThanOrEqual(text.length)
     expect(chunk.end).toBeGreaterThan(chunk.start)
@@ -80,6 +81,21 @@ describe('splitTextWithOffsets', () => {
     expect(chunks.length).toBeGreaterThan(1)
     expectVerbatimSlices(text, chunks)
     expect(chunks.some((c) => c.text.startsWith('## '))).toBe(true)
+  })
+
+  it('never splits a code fence that starts the document', () => {
+    const fence = '```js\nconst a = 1\nconst b = 2\n```'
+    const body = '\n\n' + Array.from({ length: 8 }, (_, i) => `## Section ${i}\nshort body ${i}.`).join('\n\n')
+    const text = fence + body
+    const chunks = splitTextWithOffsets(text, { chunkSize: 10, chunkOverlap: 0 })
+
+    expect(chunks.length).toBeGreaterThan(1)
+    expectVerbatimSlices(text, chunks)
+    for (const chunk of chunks) {
+      if (chunk.start < fence.length) {
+        expect(chunk.end).toBeGreaterThanOrEqual(fence.length)
+      }
+    }
   })
 
   it('hard-splits a single oversized unpunctuated run', () => {
@@ -175,6 +191,7 @@ describe('splitTextWithOffsets — separator and strategy', () => {
     const fragments = [
       'Hello world. ',
       '一段中文。',
+      '𠮷😀',
       'A question? ',
       '\n\n',
       '## Head\n',

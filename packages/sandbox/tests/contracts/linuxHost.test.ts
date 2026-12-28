@@ -47,6 +47,7 @@ it('rejects proxy networking until Linux proxy enforcement is integrated', () =>
   ).toThrowError(expect.objectContaining({ code: 'POLICY_UNSUPPORTED' }))
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 it.skipIf(process.platform === 'win32')('preserves Linux mount aliases while reporting canonical policy paths', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'sandbox-policy-alias-')))
   try {

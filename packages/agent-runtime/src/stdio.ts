@@ -1,5 +1,12 @@
 import type { Readable, Writable } from 'node:stream'
 
+export {
+  spawnAgentChild,
+  spawnLocalAgentStdio,
+  stopLocalAgentProcess,
+  terminateProcessTree,
+  waitForProcessExit
+} from './process'
 export { runCliLogin } from './cliLogin'
 
 export interface LaunchSpec {
@@ -48,7 +55,12 @@ export async function withStartupSignal<T>(
   }
 }
 
-export async function runUsageCommand(launch: LaunchSpec, spawn: SpawnStdio, signal: AbortSignal) {
+export async function runUsageCommand(
+  launch: LaunchSpec,
+  spawn: SpawnStdio,
+  signal: AbortSignal,
+  outputLimit = 256 * 1024
+) {
   signal.throwIfAborted()
   const child = spawn(launch)
   const output: { stdout: Buffer[]; stderr: Buffer[] } = { stdout: [], stderr: [] }
@@ -58,7 +70,7 @@ export async function runUsageCommand(launch: LaunchSpec, spawn: SpawnStdio, sig
   for (const key of ['stdout', 'stderr'] as const) {
     child[key].on('data', (chunk: Buffer) => {
       bytes += chunk.byteLength
-      if (bytes > 256 * 1024) {
+      if (bytes > outputLimit) {
         tooLarge = true
         stop()
       } else output[key].push(chunk)

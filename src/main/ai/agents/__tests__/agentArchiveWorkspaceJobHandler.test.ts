@@ -1,3 +1,4 @@
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { JobContext } from '@main/core/job/types'
@@ -8,25 +9,23 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@data/services/AgentSessionService', () => ({
-  ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX: 'archive-system-workspace:',
   agentSessionService: {
     listSystemWorkspaceSessions: vi.fn()
   }
 }))
 
-vi.mock('../AgentWorkspaceStorageService', () => ({
-  agentWorkspaceStorageService: {
-    archiveWorkspace: vi.fn()
-  }
-}))
+import { MockApplicationUtils } from '@test-mocks/main/application'
 
 import { agentSessionService } from '@data/services/AgentSessionService'
 
 import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
-import { agentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 
 const listWorkspaces = vi.mocked(agentSessionService.listSystemWorkspaceSessions)
-const archiveWorkspace = vi.mocked(agentWorkspaceStorageService.archiveWorkspace)
+const archiveWorkspace = vi.fn()
+beforeEach(() => {
+  MockApplicationUtils.setService('AgentLifecycleService', { quiesceWorkspace: vi.fn() })
+  MockApplicationUtils.setService('AgentWorkspaceStorageService', { archiveWorkspace })
+})
 
 function makeContext(sessionId: string, signal?: AbortSignal): JobContext<{ sessionId: string }> {
   return {
@@ -37,7 +36,13 @@ function makeContext(sessionId: string, signal?: AbortSignal): JobContext<{ sess
   } as unknown as JobContext<{ sessionId: string }>
 }
 
-const archivedWorkspace = { id: 'session', path: '/workspaces/session', deletedAt: 123, agentDeletedAt: 123 }
+const archivedWorkspace = {
+  id: 'session',
+  path: '/workspaces/session',
+  deletedAt: 123,
+  agentDeletedAt: 123,
+  sharedWithLiveSession: false
+}
 
 describe('agentArchiveWorkspaceJobHandler', () => {
   beforeEach(() => {
@@ -56,13 +61,27 @@ describe('agentArchiveWorkspaceJobHandler', () => {
     await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({
       archived: '/workspaces/session'
     })
-    expect(archiveWorkspace).toHaveBeenCalledWith(archivedWorkspace, expect.any(Function))
+    expect(archiveWorkspace).toHaveBeenCalledWith(archivedWorkspace, expect.any(Function), expect.any(Function))
   })
 
   it('skips a workspace restored after the task was queued (AC3)', async () => {
     listWorkspaces.mockReturnValue([{ ...archivedWorkspace, deletedAt: null }] as never)
     await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({ skipped: true })
     expect(archiveWorkspace).not.toHaveBeenCalled()
+  })
+
+  // Catches a pack of a directory another live session (a task run) is still working in.
+  it('skips a workspace another live session references, also when that starts during the close', async () => {
+    listWorkspaces.mockReturnValue([{ ...archivedWorkspace, sharedWithLiveSession: true }] as never)
+    await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({ skipped: true })
+    expect(archiveWorkspace).not.toHaveBeenCalled()
+
+    listWorkspaces.mockReturnValue([archivedWorkspace] as never)
+    archiveWorkspace.mockImplementationOnce(async (_workspace, isStillArchivable) => {
+      listWorkspaces.mockReturnValue([{ ...archivedWorkspace, sharedWithLiveSession: true }] as never)
+      return (isStillArchivable as () => boolean)() ? 'archived' : 'skipped'
+    })
+    await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({ skipped: true })
   })
 
   it('skips when the workspace row is gone, e.g. permanently deleted (AC5)', async () => {
@@ -93,7 +112,7 @@ describe('agentArchiveWorkspaceJobHandler', () => {
 
   it('stops the pack when a purge commits while the strict close is held', async () => {
     listWorkspaces.mockReturnValue([archivedWorkspace] as never)
-    archiveWorkspace.mockImplementationOnce(async (_workspace, isStillArchivable) => {
+    archiveWorkspace.mockImplementationOnce(async (_workspace, _quiesce, isStillArchivable) => {
       // The purge lands mid-close, under the storage reservation.
       listWorkspaces.mockReturnValue([] as never)
       return (isStillArchivable as () => boolean)() ? 'archived' : 'skipped'
@@ -107,6 +126,17 @@ describe('agentArchiveWorkspaceJobHandler', () => {
     await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).rejects.toThrow(/reserved/)
   })
 
+  it('skips when a registered workspace claim blocks the reservation', async () => {
+    listWorkspaces.mockReturnValue([archivedWorkspace] as never)
+    archiveWorkspace.mockResolvedValueOnce('blocked')
+    const ctx = makeContext('session')
+    await expect(agentArchiveWorkspaceJobHandler.execute(ctx)).resolves.toEqual({ skipped: true })
+    expect(ctx.logger.info).toHaveBeenCalledWith(
+      expect.stringContaining('registered workspace claim blocks'),
+      expect.objectContaining({ sessionId: 'session' })
+    )
+  })
+
   it('rejects when cancelled before the archive starts', async () => {
     const controller = new AbortController()
     controller.abort()
@@ -117,6 +147,7 @@ describe('agentArchiveWorkspaceJobHandler', () => {
   })
 
   it('logs task failures with the session context for diagnosis (AC4)', async () => {
+    mockMainLoggerService.error.mockClear()
     const settled = {
       jobId: 'job-1',
       type: 'agent.archive-system-workspace',
@@ -126,6 +157,10 @@ describe('agentArchiveWorkspaceJobHandler', () => {
       attempt: 1,
       metadata: {}
     }
-    expect(() => agentArchiveWorkspaceJobHandler.onSettled?.(settled as never)).not.toThrow()
+    await agentArchiveWorkspaceJobHandler.onSettled?.(settled as never)
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'System workspace archive failed; directory retained for retry',
+      { sessionId: 'session', error: 'disk full' }
+    )
   })
 })

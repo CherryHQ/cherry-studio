@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const useProviderMock = vi.fn()
 const updateProviderMock = vi.fn()
 const deleteApiKeyMock = vi.fn()
-const copilotLogoutMock = vi.fn()
+const ipcRequestMock = vi.fn()
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: (...args: unknown[]) => ipcRequestMock(...args) }
+}))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProvider: (...args: any[]) => useProviderMock(...args)
@@ -38,14 +42,13 @@ describe('GithubCopilotSettings', () => {
     vi.clearAllMocks()
     updateProviderMock.mockResolvedValue(undefined)
     deleteApiKeyMock.mockResolvedValue(undefined)
-    copilotLogoutMock.mockResolvedValue(undefined)
+    ipcRequestMock.mockResolvedValue(undefined)
     useProviderMock.mockReturnValue({
       provider: authedProvider,
       updateProvider: updateProviderMock,
       addApiKey: vi.fn(),
       deleteApiKey: deleteApiKeyMock
     })
-    ;(window as any).api = { copilot: { logout: copilotLogoutMock } }
   })
 
   it('clears stored custom headers with a whole-key null merge patch on logout', async () => {
@@ -65,6 +68,6 @@ describe('GithubCopilotSettings', () => {
         }
       })
     })
-    expect(copilotLogoutMock).toHaveBeenCalledTimes(1)
+    expect(ipcRequestMock.mock.calls).toEqual([['copilot.logout']])
   })
 })

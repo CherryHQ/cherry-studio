@@ -28,6 +28,8 @@ vi.mock('@application', async () => {
       pauseRuntimeTurn: vi.fn()
     },
     AgentSessionRuntimeService: {
+      getSessionBusyState: () =>
+        mocks.runtimeBusy ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
       isSessionBusy: () => mocks.runtimeBusy,
       isSessionBusyForArchive: () => mocks.runtimeBusy,
       closeSession: vi.fn(),
@@ -181,8 +183,7 @@ describe('conversation owner permanent deletion', () => {
     dbh.db.update(agentTable).set({ deletedAt: 123 }).where(eq(agentTable.id, 'agent')).run()
     await expect(new TrashService().deleteActiveAssistantPermanently('assistant', true)).rejects.toThrow()
     await expect(new AgentLifecycleService().deleteActiveAgentPermanently('agent', true)).resolves.toEqual({
-      deleted: false,
-      deferredWorkspacePaths: []
+      deleted: false
     })
     expect(dbh.db.select().from(assistantTable).get()?.deletedAt).toBe(123)
     expect(dbh.db.select().from(agentTable).get()?.deletedAt).toBe(123)

@@ -48,11 +48,11 @@ const Harness = ({
 }: Parameters<typeof WorkflowTool>[0] & {
   showChildren?: boolean
 }) => {
-  const item = WorkflowTool(props)
+  const presentation = WorkflowTool(props)
   return (
     <>
-      {item.label}
-      {showChildren ? item.children : null}
+      {presentation.header}
+      {showChildren ? presentation.renderBody?.() : null}
     </>
   )
 }

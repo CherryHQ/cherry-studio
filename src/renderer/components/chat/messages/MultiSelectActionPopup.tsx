@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { getMessageDeleteUnavailableText } from '@renderer/components/chat/messages/utils/messageDeleteAvailability'
-import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import CopyIcon from '@renderer/components/icons/CopyIcon'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import type { MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
@@ -47,25 +47,25 @@ const MultiSelectActionPopup: FC<Props> = ({
   onClose
 }) => {
   const { t } = useTranslation()
-  const exportItems = useMemo<CommandContextMenuExtraItem[]>(() => {
+  const exportItems = useMemo<MenuAction[]>(() => {
     if (!onExport) return []
-    const toItem = ({ target, labelKey }: (typeof messageExportTargets)[number]): CommandContextMenuExtraItem => ({
-      type: 'item',
+    const toItem = ({ target, labelKey }: (typeof messageExportTargets)[number]): MenuAction => ({
+      type: 'command',
       id: `multi-select-export.${target}`,
       label: t(labelKey),
-      onSelect: () => onExport(target)
+      run: () => onExport(target)
     })
     const enabledTargets = messageExportTargets.filter(({ option }) => exportMenuOptions?.[option])
     const fileItems = enabledTargets.filter(({ group }) => group === 'file').map(toItem)
     const externalItems = enabledTargets.filter(({ group }) => group === 'external').map(toItem)
-    const separator: CommandContextMenuExtraItem = { type: 'separator' }
+    const separator: MenuAction = { type: 'separator' }
     return [...fileItems, ...(fileItems.length > 0 && externalItems.length > 0 ? [separator] : []), ...externalItems]
   }, [exportMenuOptions, onExport, t])
 
   if (!isMultiSelectMode) return null
 
   const isActionDisabled = selectedMessageIds.length === 0
-  const deleteTooltip = getMessageDeleteUnavailableText(deleteDisabledReason, t) ?? t('common.delete')
+  const deleteTooltip = getMessageDeleteUnavailableText(deleteDisabledReason, t)
 
   return (
     <Container>
@@ -84,43 +84,50 @@ const MultiSelectActionPopup: FC<Props> = ({
         </div>
         <ActionButtons>
           {onSave && (
-            <Tooltip content={t('common.save')}>
-              <Button className="rounded-full" variant="ghost" disabled={isActionDisabled} onClick={onSave} size="icon">
-                <Save size={16} />
-              </Button>
-            </Tooltip>
+            <Button
+              className="rounded-full"
+              variant="ghost"
+              aria-label={t('common.save')}
+              disabled={isActionDisabled}
+              onClick={onSave}
+              size="icon">
+              <Save size={16} />
+            </Button>
           )}
           {onCopy && (
-            <Tooltip content={t('common.copy')}>
-              <Button className="rounded-full" variant="ghost" disabled={isActionDisabled} onClick={onCopy} size="icon">
-                <CopyIcon size={16} />
-              </Button>
-            </Tooltip>
+            <Button
+              className="rounded-full"
+              variant="ghost"
+              aria-label={t('common.copy')}
+              disabled={isActionDisabled}
+              onClick={onCopy}
+              size="icon">
+              <CopyIcon size={16} />
+            </Button>
           )}
           {exportItems.length > 0 && (
-            <Tooltip content={t('chat.topics.export.title')}>
-              <CommandPopupMenu
-                location="webcontents.context"
-                extraItems={exportItems}
-                align="center"
-                side="top"
-                deferActionsUntilClosed>
-                <Button
-                  className="rounded-full"
-                  variant="ghost"
-                  disabled={isActionDisabled || isSelectAllLoading}
-                  aria-label={t('chat.topics.export.title')}
-                  size="icon">
-                  <Upload size={16} />
-                </Button>
-              </CommandPopupMenu>
-            </Tooltip>
+            <CommandPopupMenu
+              location="resource.context"
+              contributions={exportItems}
+              align="center"
+              side="top"
+              deferActionsUntilClosed>
+              <Button
+                className="rounded-full"
+                variant="ghost"
+                disabled={isActionDisabled || isSelectAllLoading}
+                aria-label={t('chat.topics.export.title')}
+                size="icon">
+                <Upload size={16} />
+              </Button>
+            </CommandPopupMenu>
           )}
           {onDelete && (
             <Tooltip content={deleteTooltip}>
               <Button
                 className="rounded-full"
                 variant="ghost"
+                aria-label={t('common.delete')}
                 disabled={isActionDisabled || !!deleteDisabledReason}
                 onClick={onDelete}
                 size="icon">
@@ -129,11 +136,14 @@ const MultiSelectActionPopup: FC<Props> = ({
             </Tooltip>
           )}
         </ActionButtons>
-        <Tooltip content={t('chat.navigation.close')}>
-          <Button className="rounded-full" variant="ghost" onClick={onClose} size="icon">
-            <X size={16} />
-          </Button>
-        </Tooltip>
+        <Button
+          className="rounded-full"
+          variant="ghost"
+          aria-label={t('chat.navigation.close')}
+          onClick={onClose}
+          size="icon">
+          <X size={16} />
+        </Button>
       </ActionBar>
     </Container>
   )

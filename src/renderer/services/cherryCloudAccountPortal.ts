@@ -1,5 +1,5 @@
 import { ipcApi } from '@renderer/ipc'
-import { getAppEdition } from '@renderer/utils/appEdition'
+import { appEditionService } from '@renderer/services/AppEditionService'
 import type { InputFor } from '@shared/ipc/types'
 
 import { openExternalWebsite } from './website'
@@ -17,7 +17,7 @@ const CN_SUBSCRIPTION_FAQ_URL = 'https://cherryai.com.cn/subscription/faq'
 
 /** The global path is a placeholder until the web team provides that edition's subscription FAQ page. */
 export async function openCherryCloudFaq(): Promise<void> {
-  if (getAppEdition() === 'cn') return openExternalWebsite(CN_SUBSCRIPTION_FAQ_URL)
+  if (appEditionService.getEdition() === 'cn') return openExternalWebsite(CN_SUBSCRIPTION_FAQ_URL)
   const origin = await ipcApi.request('cherry_cloud.account_origin.get')
   return openExternalWebsite(new URL('/account/faq', origin).toString())
 }

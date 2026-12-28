@@ -120,14 +120,21 @@ function McpAppResultView({ open, messageId, toolCallId }: ResultCardProps) {
         </p>
       )}
       {state.kind === 'mounted' && (
-        <webview
-          key={state.view.id}
-          src={state.view.src}
-          partition={state.view.partition}
-          aria-label={t('message.tools.mcp_app.open')}
-          className="flex w-full overflow-hidden rounded-sm"
-          style={{ height }}
-        />
+        <div
+          className={
+            state.view.prefersBorder
+              ? 'overflow-hidden rounded-lg border border-border bg-card'
+              : 'overflow-hidden rounded-sm'
+          }>
+          <webview
+            key={state.view.id}
+            src={state.view.src}
+            partition={state.view.partition}
+            aria-label={t('message.tools.mcp_app.open')}
+            className="flex w-full"
+            style={{ height }}
+          />
+        </div>
       )}
     </>
   )
@@ -158,7 +165,7 @@ function McpAppResultCard(props: ResultCardProps) {
 }
 
 export function McpAppResultCards({ messageId, parts }: { messageId: string; parts: readonly CherryMessagePart[] }) {
-  const open = useOptionalMessageListActions()?.openMcpApp
+  const open = useOptionalMessageListActions('tool')?.openMcpApp
   if (!open) return null
   const renderedCalls = new Set<string>()
   return parts.flatMap((part) => {

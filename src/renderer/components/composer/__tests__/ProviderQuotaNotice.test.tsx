@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   startCherryCloudSubscription: vi.fn()
 }))
 
-vi.mock('@renderer/utils/appEdition', () => ({ getAppEdition: () => mocks.edition }))
+vi.mock('@renderer/hooks/useAppEdition', () => ({ useAppEdition: () => mocks.edition }))
 vi.mock('@renderer/hooks/command', () => ({ useCommandRuntime: () => ({ execute: mocks.execute }) }))
 vi.mock('@renderer/services/cherryCloudSubscription', () => ({
   startCherryCloudSubscription: mocks.startCherryCloudSubscription
@@ -97,11 +97,11 @@ describe('ProviderQuotaNotice', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
-  it('stays hidden in the global edition', async () => {
+  it('suggests subscribing in the global edition too', async () => {
     mocks.edition = 'global'
     serveAccount('signed-out', unknownPlans)
     await renderNotice()
 
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByText(NOTICE_TEXT)).toBeInTheDocument()
   })
 })
