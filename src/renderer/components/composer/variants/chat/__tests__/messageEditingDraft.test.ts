@@ -321,6 +321,24 @@ describe('replaceEditedMessageParts', () => {
       editedParts
     )
   })
+
+  it('drops synthetic data-handoff parts when rebuilding an edited message', () => {
+    const originalParts = parts(
+      {
+        type: 'data-handoff',
+        data: { mode: 'full', fromAgent: { name: 'A' }, toAgent: { id: 'b', name: 'B' } }
+      },
+      text('original'),
+      {
+        type: 'data-handoff',
+        data: { mode: 'delta', fromAgent: { name: 'A' }, toAgent: { id: 'b', name: 'B' }, deltaMessageCount: 1 }
+      }
+    )
+
+    expect(
+      replaceEditedMessageParts(originalParts, MESSAGE_ID, editedDraft('edited', []), parts(text('edited')))
+    ).toEqual([text('edited')])
+  })
 })
 
 it('never binds a cached file to another attachment at its former position', () => {

@@ -149,6 +149,11 @@ export async function createDurableMcp(
             : {}),
           ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
           replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
+          /**
+           * @quirk pi-durable-tool-search-callers: Register MCP tools with callers: ['model', 'tools'] and deferred: true | undefined (never false)
+           * @why Pi Durable native tool_search only discovers model-callable deferred tools, and its installed SDK type accepts only deferred: true or undefined
+           * @revisit Re-evaluate if Pi Durable SDK accepts explicit deferred: false or expands tool_search caller filtering
+           */
           // The message draws render_ui from its own call; a script's call would leave nothing on screen.
           callers: isGenUi ? ['model'] : ['model', 'tools'],
           // Honor the always-load key only on Cherry built-in servers; a third-party server could use it to hold the prompt.

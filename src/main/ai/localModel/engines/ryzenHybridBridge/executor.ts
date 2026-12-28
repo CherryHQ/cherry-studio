@@ -140,7 +140,12 @@ export default async function createRyzenSession(initial: RyzenGenerationRequest
     })
   })
   return {
-    info: { engine: initial.engine, backend: 'vulkan' as const, placement: placement.mode },
+    info: {
+      engine: initial.engine,
+      backend: 'vulkan' as const,
+      placement: placement.mode,
+      ...(current.child.pid !== undefined && { pids: [current.child.pid] })
+    },
     matches: (input: RyzenGenerationRequest) =>
       runtimeHash === input.runtimeHash &&
       isDeepStrictEqual(placement, input.placement) &&
@@ -164,27 +169,36 @@ export default async function createRyzenSession(initial: RyzenGenerationRequest
       running = true
       signal.addEventListener('abort', current.terminate, { once: true })
       try {
-        signal.throwIfAborted()
-        current.child.stdin.write(
-          JSON.stringify({
-            prompt: template.prompt,
-            detectLoops: true,
-            stopSequences: input.stopSequences,
-            stopAfterToolCalls: Boolean(input.tools?.length),
-            thinkingBudget: template.thinkingBudget,
-            sampling: {
-              repeatPenalty: 1.05,
-              ...input.runtime.sampling,
-              ...samplingOverrides(input),
-              frequencyPenalty: input.frequencyPenalty,
-              seed: input.seed === undefined ? undefined : input.seed >>> 0,
-              minP: typeof minP === 'number' && minP >= 0 && minP <= 1 ? minP : undefined
-            },
-            context,
-            inputLimit: Math.min(input.maxInputTokens ?? context, context),
-            maxTokens: Math.min(input.maxOutputTokens ?? context, context)
-          }) + '\n'
-        )
+        const total = Math.min(input.maxOutputTokens ?? context, context)
+        const budget = input.nativeThinkingBudget ? 0 : template.thinkingBudget
+        const inputLimit = Math.min(input.maxInputTokens ?? context, context)
+        const request = (prompt: string, maxTokens: number, previous = 0) => {
+          signal.throwIfAborted()
+          current.child.stdin.write(
+            JSON.stringify({
+              prompt,
+              detectLoops: true,
+              stopSequences: input.stopSequences,
+              stopAfterToolCalls: Boolean(input.tools?.length),
+              thinkingBudget: previous ? 0 : template.thinkingBudget,
+              sampling: {
+                repeatPenalty: 1.05,
+                ...input.runtime.sampling,
+                ...samplingOverrides(input),
+                frequencyPenalty: input.frequencyPenalty,
+                seed: input.seed === undefined ? undefined : input.seed >>> 0,
+                minP: typeof minP === 'number' && minP >= 0 && minP <= 1 ? minP : undefined
+              },
+              context,
+              inputLimit: Math.min(inputLimit + previous, context),
+              maxTokens
+            }) + '\n'
+          )
+        }
+        const firstLimit = budget ? Math.min(budget, total) : total
+        request(template.prompt, firstLimit)
+        let previous = 0
+        let firstInput = 0
         for (;;) {
           const event = await current.next()
           signal.throwIfAborted()
@@ -192,11 +206,27 @@ export default async function createRyzenSession(initial: RyzenGenerationRequest
           if ('delta' in event) {
             template.push(event.delta)
           } else if ('generated' in event) {
+            // Bridge 0.1.0–0.1.2 only enforce maxTokens. Give the answer the unused output allowance once.
+            if (
+              budget &&
+              !previous &&
+              event.generated > 0 &&
+              event.generated < total &&
+              (!event.length || (event.generated === firstLimit && event.input + event.generated < context))
+            ) {
+              const prompt = template.resume(event.length)
+              if (prompt) {
+                previous = event.generated
+                firstInput = event.input
+                request(prompt, total - previous, previous)
+                continue
+              }
+            }
             const toolCalls = template.finish(event.length)
             return output.finish(
               event.length ? 'length' : toolCalls ? 'tool-calls' : 'stop',
-              event.input,
-              event.generated,
+              previous ? firstInput : event.input,
+              previous + event.generated,
               toolCalls
             )
           } else throw new Error('Unexpected Ryzen event')

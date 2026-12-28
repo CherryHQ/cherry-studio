@@ -24,6 +24,9 @@ interface MessageEditingContextType {
   cancelEditing: () => void
   stopEditing: () => void
   stopEditingSession: (editingSessionId: number) => void
+  savingEditingSessionId: number | null
+  beginSaving: (sessionId: number) => boolean
+  endSaving: (sessionId: number) => void
 }
 
 const MessageEditingContext = createContext<MessageEditingContextType | null>(null)
@@ -34,7 +37,10 @@ const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
   startEditing: () => {},
   cancelEditing: () => {},
   stopEditing: () => {},
-  stopEditingSession: () => {}
+  stopEditingSession: () => {},
+  savingEditingSessionId: null,
+  beginSaving: () => false,
+  endSaving: () => {}
 }
 
 export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
@@ -45,6 +51,8 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
     snapshot: EditingMessageSnapshot
   } | null>(null)
   const editingSessionIdRef = useRef(0)
+  const savingSessionRef = useRef<number | null>(null)
+  const [savingEditingSessionId, setSavingEditingSessionId] = useState<number | null>(null)
   const scopeKeyRef = useRef(scopeKey)
   scopeKeyRef.current = scopeKey
   if (prevScopeKey !== scopeKey) {
@@ -79,6 +87,20 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
     setEditingState((current) => (current?.snapshot.editingSessionId === editingSessionId ? null : current))
   }, [])
 
+  // The provider outlives keyed composers, including their synchronous double-submit guard.
+  const beginSaving = useCallback((sessionId: number) => {
+    if (savingSessionRef.current === sessionId) return false
+    savingSessionRef.current = sessionId
+    setSavingEditingSessionId(sessionId)
+    return true
+  }, [])
+
+  const endSaving = useCallback((sessionId: number) => {
+    if (savingSessionRef.current !== sessionId) return
+    savingSessionRef.current = null
+    setSavingEditingSessionId(null)
+  }, [])
+
   const value = useMemo<MessageEditingContextType>(
     () => ({
       editingMessageId: editingMessage?.message.id ?? null,
@@ -86,9 +108,12 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
       startEditing,
       cancelEditing: stopEditing,
       stopEditing,
-      stopEditingSession
+      stopEditingSession,
+      savingEditingSessionId,
+      beginSaving,
+      endSaving
     }),
-    [editingMessage, startEditing, stopEditing, stopEditingSession]
+    [editingMessage, startEditing, stopEditing, stopEditingSession, savingEditingSessionId, beginSaving, endSaving]
   )
 
   if (parent) return <>{children}</>

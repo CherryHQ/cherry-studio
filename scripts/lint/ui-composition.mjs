@@ -121,6 +121,48 @@ const explicitNestedButtonIconSize = {
   }
 }
 
+const noHandwrittenMenuRow = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      menuRow:
+        'Use MenuList and MenuItem from @cherrystudio/ui for selectable list rows. Set active on MenuItem and preserve the accessible selection state.'
+    }
+  },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        if (node.name.name !== 'button') return
+        const attributes = node.attributes.filter((attr) => attr.type === 'JSXAttribute')
+        if (attributes.some((attr) => attr.name.name === 'role')) return
+        if (
+          !attributes.some((attr) =>
+            ['aria-pressed', 'aria-current', 'data-active', 'data-selected'].includes(attr.name.name)
+          )
+        )
+          return
+        const classes = attributes.find((attr) => attr.name.name === 'className')
+        if (!extractTokenBranches(classes?.value).some((branch) => branch.some(({ token }) => token === 'w-full')))
+          return
+        const inList = hasAncestor(
+          node.parent,
+          ({ openingElement }) =>
+            openingElement.name.name === 'li' ||
+            openingElement.attributes.some(
+              (attr) =>
+                attr.type === 'JSXAttribute' &&
+                attr.name.name === 'role' &&
+                ['list', 'listitem'].includes(attr.value?.value ?? attr.value?.expression?.value)
+            ) ||
+            uiComponentName(context, openingElement.name) === 'MenuList'
+        )
+        if (inList) context.report({ node, messageId: 'menuRow' })
+      }
+    }
+  }
+}
+
 const noPopoverMenu = {
   meta: {
     type: 'problem',
@@ -534,6 +576,7 @@ export default {
   meta: { name: 'cherry-ui' },
   rules: {
     'explicit-nested-button-icon-size': explicitNestedButtonIconSize,
+    'no-handwritten-menu-row': noHandwrittenMenuRow,
     'no-popover-menu': noPopoverMenu,
     'no-header-in-setting-group': noHeaderInSettingGroup,
     'dropdown-consistent-inset': dropdownConsistentInset,
@@ -548,6 +591,10 @@ const uiFiles = [
 ]
 
 export const overrides = [
+  {
+    files: ['src/renderer/**/*.tsx'],
+    rules: { 'cherry-ui/no-handwritten-menu-row': 'error' }
+  },
   {
     files: [...uiFiles, 'plugins/*/src/**/*.tsx'],
     rules: { 'cherry-ui/explicit-nested-button-icon-size': 'error' }

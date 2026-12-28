@@ -59,6 +59,11 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
   return { archive, path, out: join(dir, 'catalog.json') }
 }
 
+it('refuses to publish an independently built module with an unsupported import', () => {
+  const { path } = fixture('import main from "@main/application"; export default main')
+  expect(() => cli(undefined, 'check', path, sha)).toThrow('Unexpected external import')
+}, 30000)
+
 it('checks an npm tarball and publishes a catalog that the host can renew and revoke', async () => {
   const { archive, path, out } = fixture()
   const { pluginId, version } = archive.manifest

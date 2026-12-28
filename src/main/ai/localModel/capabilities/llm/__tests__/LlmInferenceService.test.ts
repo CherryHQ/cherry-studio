@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 
+import type * as RuntimeStorage from '../../../acquisition/runtimeStorage'
 import { generationOutput } from '../../../engines/sdk'
 import { materializeChatModel } from '../../../installation/modelBundles'
 import { chatCandidates } from '../../../installation/modelResolution'
 import { resolveExecutionPlan } from '../../../runtime/executionPlan'
 import type * as ChatSettingsModule from '../chatSettings'
+import type * as HardwareModule from '../hardware'
 
 const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleTimeoutMock } = vi.hoisted(() => ({
   clientRequestMock: vi.fn(),
@@ -45,15 +47,28 @@ vi.mock('@application', async () => {
   return factory
 })
 
-vi.mock('../../../acquisition/llamaAcceleration', () => ({ detectLlamaAcceleration: async () => 'cuda' }))
-const hasAccelerator = vi.hoisted(() => vi.fn(() => false))
+const probe = vi.hoisted(() => vi.fn())
+vi.mock('../hardware', async (original) => ({
+  ...(await original<typeof HardwareModule>()),
+  probeChatHost: probe
+}))
+vi.mock('../../../acquisition/llamaAcceleration', () => ({
+  detectLlamaAcceleration: async () => 'cuda',
+  availableLlamaAccelerators: () => ['cuda', 'vulkan']
+}))
+const cudaPaths = vi.hoisted(() => vi.fn())
+vi.mock('../../../acquisition/runtimeStorage', async (original) => ({
+  ...(await original<typeof RuntimeStorage>()),
+  llamaServerCudaPaths: cudaPaths
+}))
 
 vi.mock('../../../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
-    getInstallation: (id: string) =>
-      id === MLX_MODEL || id === MODEL_A || id === MODEL_B || id === 'lfm2.5-1.2b-q4_k_m'
-        ? chatCandidates().get(id)
-        : undefined,
+    getInstallation: (id: string) => {
+      if (id === 'lfm2.5-1.2b-q4_k_m' || id === MLX_MODEL || id === MODEL_A || id === MODEL_B)
+        return chatCandidates().get(id)
+      return undefined
+    },
     bundleFilePath: (_bundle: unknown, file: { relPath: string }, dir: string) => dir + '/' + file.relPath,
     isCommitted: () => true,
     resolveInstalledDir: () => '/models/chat'
@@ -63,7 +78,6 @@ vi.mock('../../../installation/RuntimeArtifactManager', () => ({
   runtimeArtifactManager: {
     isReady: () => true,
     isSupported: () => true,
-    hasAccelerator,
     entryPath: (id: string) => `/bins/${id}`
   }
 }))
@@ -113,7 +127,6 @@ it('resolves Vulkan and split execution from the same GGUF with separate depende
   const plan = (selected: typeof release) =>
     resolveExecutionPlan({
       bundle: materializeChatModel(selected).bundle,
-      profile: selected.engine,
       modelDir: '/models/chat',
       modelPath,
       settings: getLocalChatSettings(selected.id).settings,
@@ -147,6 +160,7 @@ it('returns SDK content directly without streaming when no listener is supplied'
   clientRequestMock.mockResolvedValueOnce(response)
   await expect(service.generate(MODEL_A, { prompt: [] }, {})).resolves.toEqual(response)
   expect(clientRequestMock.mock.calls[0][1].stream).toBe(false)
+  expect(service.recent.at(-1)).toMatchObject({ id: MODEL_A, timeFirstTokenMs: null, inputTokens: 3, outputTokens: 2 })
 })
 
 it('disables idle release for zero and restores the next model timeout on load', async () => {
@@ -185,6 +199,35 @@ it('reloads after commit only when the updated model was resident', async () => 
   expect(service.residency()?.state).toBe('loaded')
 })
 
+it('keeps the current memory plan when a cancelled load finishes probing late', async () => {
+  const host = { backend: 'cpu', totalBytes: 64 * 1024 ** 3, availableBytes: 40 * 1024 ** 3 }
+  const delayed = Promise.withResolvers<typeof host>()
+  const started = Promise.withResolvers<void>()
+  probe.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(host)
+  let stale!: Promise<unknown>
+  clientRequestMock
+    .mockImplementationOnce(async (_, __, { signal, onHostCall }) => {
+      stale = onHostCall('prepareLoad', null, signal).catch(() => undefined)
+      started.resolve()
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    })
+    .mockImplementationOnce(async (_, __, { signal, onHostCall }) => {
+      await onHostCall('prepareLoad', null, signal)
+      return { engine: 'llama-server', effectiveContextSize: CONFIGURED_CTX }
+    })
+  const first = service.load(MODEL_A)
+  await started.promise
+  service.cancelLoad(MODEL_A)
+  await first
+  await service.load(MODEL_B)
+  delayed.resolve(host)
+  await stale
+  expect(service.getResidentPlan()).toMatchObject({
+    id: MODEL_B,
+    releaseId: chatCandidates().get(MODEL_B)!.bundle.releaseId
+  })
+})
+
 it('does not report a failed load as resident', async () => {
   clientRequestMock.mockRejectedValueOnce(new Error('allocation failed'))
   await expect(service.load(MODEL_A)).rejects.toThrow('allocation failed')
@@ -195,7 +238,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
   it.each([
     [MLX_MODEL, 'mlx'],
     [MODEL_A, 'llama-server'],
-    ['lfm2.5-1.2b-q4_k_m', 'node-llama-cpp']
+    ['lfm2.5-1.2b-q4_k_m', 'llama-server']
   ] as const)('routes installed %s through %s', async (id, engine) => {
     clientRequestMock.mockResolvedValueOnce(result)
     await service.generate(id, { prompt: [] }, { onEvent: vi.fn() })
@@ -205,7 +248,10 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     expect(input.bindingPath).toBe(engine === 'mlx' ? '/bins/mlx-node' : undefined)
     expect(input.executable).toBe(engine === 'llama-server' ? '/bins/llama-server' : undefined)
     if (engine === 'mlx') expect(input.modelPath).toMatch(/model\.safetensors$/)
-    if (engine === 'llama-server') expect(input.projector).toMatch(/mmproj/i)
+    if (id === MODEL_A) {
+      expect(input.projector).toMatch(/mmproj/i)
+      expect(input.imageMinTokens).toBe(512)
+    }
   })
 
   it('rejects an available but uncommitted chat model before launching inference', async () => {
@@ -213,26 +259,71 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     expect(clientRequestMock).not.toHaveBeenCalled()
   })
 
-  it('restarts once on the next request when CUDA becomes complete for the resident model', async () => {
-    const platform = process.platform
-    Object.defineProperty(process, 'platform', { value: 'linux' })
-    try {
-      clientRequestMock.mockResolvedValue(result)
-      const generate = () => service.generate('lfm2.5-1.2b-q4_k_m', { prompt: [] }, { onEvent: vi.fn() })
-      await generate()
-      hasAccelerator.mockReturnValue(true)
-      await generate()
-      await generate()
-      expect(clientStopMock).toHaveBeenCalledOnce()
-      expect(clientRequestMock.mock.calls.map(([, input]) => input.backend)).toEqual([false, 'cuda', 'cuda'])
-    } finally {
-      Object.defineProperty(process, 'platform', { value: platform })
-      hasAccelerator.mockReturnValue(false)
+  it('checks the live budget at allocation time and requires the selected accelerator', async ({ onTestFinished }) => {
+    vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64' })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+      cudaPaths.mockReset()
       clientRequestMock.mockReset()
+    })
+    const gpu = { kind: 'dedicated', totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }
+    probe.mockResolvedValue({
+      backend: 'cuda',
+      gpuMemory: gpu,
+      totalBytes: 32 * 1024 ** 3,
+      availableBytes: 20 * 1024 ** 3
+    })
+    clientRequestMock.mockImplementation(async (_method, _input, options) => {
+      const plan = await options.onHostCall('prepareLoad', null, new AbortController().signal)
+      expect(plan.backend).toBe('cuda')
+      if (gpu.freeBytes === 1024 ** 3) expect(plan).toMatchObject({ slots: 1, fitTargetMiB: 256 })
+      return { finishReason: 'stop' }
+    })
+    const generate = () => service.generate('lfm2.5-1.2b-q4_k_m', { prompt: [] }, { onEvent: vi.fn() })
+    await expect(generate()).rejects.toThrow(/accelerator|runtime/i)
+    cudaPaths.mockReturnValue({ runtimeDir: '/cuda', plugin: '/cuda/plugin' })
+    await expect(generate()).resolves.toMatchObject({ finishReason: 'stop' })
+    gpu.freeBytes = 1024 ** 3
+    await expect(generate()).resolves.toMatchObject({ finishReason: 'stop' })
+    gpu.freeBytes = 0
+    await expect(generate()).rejects.toThrow(/budget/i)
+  })
+
+  it('keeps only 30 successful request metrics and measures the first non-empty reasoning delta', async () => {
+    const now = vi.spyOn(performance, 'now')
+    let clock = 0
+    now.mockImplementation(() => clock)
+    try {
+      for (let i = 0; i < 31; i++) {
+        clientRequestMock.mockImplementationOnce(
+          async (_method: string, _input: unknown, options: { onEvent: (event: unknown) => void }) => {
+            options.onEvent({ type: 'session_info', session: { engine: 'llama-server', effectiveContextSize: 16384 } })
+            options.onEvent({ type: 'text-delta', id: '0', delta: '' })
+            clock += 15
+            options.onEvent({ type: 'reasoning-delta', id: '0', delta: 'private' })
+            clock += 20
+            options.onEvent({ type: 'text-delta', id: '0', delta: 'answer' })
+            return generationOutput(true, vi.fn()).finish('stop', i, 2)
+          }
+        )
+        await service.generate(MODEL_A, { prompt: [] }, { onEvent: vi.fn() })
+      }
+      expect(service.recent).toHaveLength(30)
+      expect(service.recent[0]).toEqual({
+        id: MODEL_A,
+        contextSize: 16384,
+        inputTokens: 1,
+        outputTokens: 2,
+        timeFirstTokenMs: 15,
+        timeCompletionMs: 35
+      })
+    } finally {
+      now.mockRestore()
     }
   })
 
   it('publishes capped context size on allocation even if the first prompt fails, and does not leak session_info to callers', async () => {
+    const before = [...service.recent]
     const forwarded: unknown[] = []
     clientRequestMock.mockImplementationOnce(
       async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
@@ -250,6 +341,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
       )
     ).rejects.toThrow('prompt overflow')
 
+    expect(service.recent).toEqual(before)
     expect(forwarded).toEqual([{ type: 'text-delta', id: '0', delta: 'hi' }])
     expect(service.getEffectiveContextSize(MODEL_A, CONFIGURED_CTX)).toBe(16_384)
   })
@@ -313,6 +405,31 @@ it('rejects media against the installed text-only deployment before opening a wo
     )
   ).rejects.toThrow('image/png')
   expect(clientRequestMock).not.toHaveBeenCalled()
+})
+
+it('keeps the foreground turn running while a title completes and a manual load is queued', async () => {
+  const started = Promise.withResolvers<void>()
+  const done = Promise.withResolvers<void>()
+  const session = { engine: 'llama-server', backend: 'vulkan', slots: 4, effectiveContextSize: CONFIGURED_CTX }
+  clientRequestMock
+    .mockImplementationOnce(async (_, __, { onEvent }) => {
+      onEvent({ type: 'session_info', session })
+      started.resolve()
+      await done.promise
+      return result
+    })
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce(session)
+  const foreground = service.generate(MODEL_A, { prompt: [] }, {})
+  await started.promise
+  await service.generate(MODEL_A, { prompt: [], utilityTask: true }, {})
+  const manual = service.load(MODEL_A)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const during = service.residency()
+  done.resolve()
+  await Promise.all([foreground, manual])
+  expect(during).toMatchObject({ id: MODEL_A, state: 'running', session })
+  expect(service.residency()).toMatchObject({ id: MODEL_A, state: 'loaded', session })
 })
 
 it('drains generation before explicit offload with keep-alive enabled', async () => {

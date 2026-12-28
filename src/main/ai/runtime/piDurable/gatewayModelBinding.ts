@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { AssistantMessage, Usage } from '@earendil-works/pi-ai'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
+import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -17,6 +18,7 @@ import {
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { gatewayAddressForUniqueModelId, resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -42,7 +44,9 @@ import {
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 
 type PiStreamSimple = NonNullable<Parameters<ModelRuntime['registerProvider']>[1]['streamSimple']>
-type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>
+type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'> & {
+  agentContextId?: string
+}
 interface BindingOptions {
   nativeProviders?: readonly [string, ...string[]]
   transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
@@ -85,6 +89,7 @@ export async function createPiGatewayModelBinding(
 ): Promise<{
   modelRuntime: ModelRuntime
   model: NonNullable<ReturnType<ModelRuntime['getModel']>>
+  compaction?: AgentChange['compaction']
   onRetry?: typeof onRetry
 }> {
   if (!isPiCompatibleModel(provider, model)) {
@@ -121,9 +126,11 @@ export async function createPiGatewayModelBinding(
     ...(api === 'anthropic-messages' && (matchesPreset(provider, 'cherryin') || !isAnthropicModel(model))
       ? { allowEmptySignature: true }
       : {}),
-    // Cherry's endpoint capability overrides pi's always-true stream usage inference
-    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
-    // `stream_options` is chat-completions-only; Responses never carries it.
+    /**
+     * @quirk openai-compat-stream-options-usage: Forward dialect streamOptions into pi-ai compat.supportsUsageInStreaming so incompatible hosts omit stream_options.include_usage
+     * @why pi-ai sends stream_options.include_usage whenever supportsUsageInStreaming !== false, causing HTTP 400 Unknown parameter on incompatible OpenAI-compatible hosts
+     * @revisit Remove only if incompatible OpenAI-compatible proxies stop rejecting stream_options.include_usage
+     */
     ...(api === 'openai-completions'
       ? {
           supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions,
@@ -227,6 +234,11 @@ export async function createPiGatewayModelBinding(
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
+          /**
+           * @quirk pi-google-thought-signature-replay-id: Normalize Cherry connection-scoped provider/API identities to native google-generative-ai during Pi replay
+           * @why Pi compares provider+API+model on history replay and strips Google thoughtSignature when Cherry's session/generation provider alias differs
+           * @revisit Remove once Pi supports stable logical provider identities decoupled from per-connection gateway registrations
+           */
           const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
             ...options,
             // Anthropic Messages requires a request budget even when the model ceiling is unknown.
@@ -317,7 +329,22 @@ export async function createPiGatewayModelBinding(
   }
   const registered = modelRuntime.getModel(providerName, modelId)
   if (!registered) throw new Error(`Pi gateway model ${modelId} was not registered`)
-  return { modelRuntime, model: registered, ...(onRetry && { onRetry }) }
+  // Pi normally reserves 16K plus 32K for background compaction. Even the first tool
+  // exchange can cross both thresholds in a local 32K slot.
+  const reserveTokens = Math.min(16384, Math.floor(registered.contextWindow / 8))
+  const compaction =
+    provider.id === LOCAL_LLM_PROVIDER_ID
+      ? {
+          modelOverrides: {
+            [registered.provider + '/' + registered.id]: {
+              reserveTokens,
+              keepRecentTokens: reserveTokens,
+              backgroundTokens: 0
+            }
+          }
+        }
+      : undefined
+  return { modelRuntime, model: registered, compaction, ...(onRetry && { onRetry }) }
 }
 
 /**
