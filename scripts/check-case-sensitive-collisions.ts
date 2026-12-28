@@ -53,7 +53,10 @@ export function findCaseOnlyStemCollisions(files: readonly string[]): string[][]
     if (group) group.push(file)
     else groups.set(key, [file])
   }
-  return [...groups.values()].filter((group) => new Set(group.map(stemOf)).size > 1)
+  return [...groups.values()].filter(
+    (group) =>
+      new Set(group.map(stemOf)).size > 1 || new Set(group.map((file) => file.toLowerCase())).size < new Set(group).size
+  )
 }
 
 function main(): void {
