@@ -41,10 +41,8 @@ export interface FileProcessingPrepareContext {
   /** Provider-owned recovery data, validated by the capability before use. */
   remoteState?: unknown
   /**
-   * Provider-specific task identifier (e.g. MinerU's `data_id`), supplied by the
-   * caller. Optional at this generic boundary because most processors do not use
-   * it; processors that require it assert during `prepare()` and throw when it is
-   * missing (see `mineru/document-to-markdown/handler.ts`'s `if (!dataId)` guard).
+   * Optional caller correlation ID (e.g. `knowledge_item.id`). Most processors ignore it.
+   * MinerU forwards it as `data_id` or generates a UUID when it is missing or blank.
    */
   dataId?: string
 }

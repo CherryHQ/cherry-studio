@@ -271,6 +271,21 @@ describe('TranslateHistory', () => {
       expect(screen.queryByRole('button', { name: 'translate.history.file.preview' })).not.toBeInTheDocument()
     })
 
+    it('prevents file actions when neither history reference resolves to a path', async () => {
+      fileMocks.loadTranslationFiles.mockResolvedValue({
+        source: { entryId: TRANSLATION_FILES.source.entryId, path: null },
+        target: { entryId: TRANSLATION_FILES.target.entryId, path: null }
+      })
+
+      await openPdfDetail()
+
+      expect(toast.error).toHaveBeenCalledWith('translate.history.file.unavailable')
+      expect(screen.getByRole('button', { name: 'translate.history.file.open' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'translate.history.file.reveal' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'translate.history.file.export' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'translate.history.file.preview' })).not.toBeInTheDocument()
+    })
+
     it('does not offer preview when the source ref is missing', async () => {
       fileMocks.loadTranslationFiles.mockResolvedValue({
         source: null,

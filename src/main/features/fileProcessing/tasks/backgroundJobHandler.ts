@@ -1,5 +1,6 @@
 import type { JobContext, JobHandler } from '@main/core/job/types'
 
+import { isLocalOcrModelNotDownloadedError } from '../errors'
 import { createFileProcessingJobOutput } from '../persistence/artifacts'
 import { prepareFileProcessingJob } from './jobExecution'
 import { executeRemotePolling } from './remotePolling'
@@ -34,7 +35,16 @@ const backgroundJobDefaults = {
   recovery: 'abandon',
   defaultRetryPolicy: { maxAttempts: 1, backoff: 'none', baseDelayMs: 0, maxDelayMs: 0 },
   defaultTimeoutMs: 15 * 60_000,
-  execute: executeBackgroundJob
+  async execute(ctx) {
+    try {
+      return await executeBackgroundJob(ctx)
+    } catch (error) {
+      if (isLocalOcrModelNotDownloadedError(error)) {
+        await ctx.patchMetadata({ errorCode: error.code })
+      }
+      throw error
+    }
+  }
 } as const satisfies Partial<JobHandler<FileProcessingJobPayload>>
 
 /**

@@ -41,6 +41,9 @@ export const CreateMessageSchema = z.strictObject({
    *   parent doesn't exist, or INVALID_OPERATION if parent belongs to a different topic.
    */
   parentId: z.string().nullable().optional(),
+  /** Source timestamps when importing existing messages. */
+  createdAt: z.iso.datetime().optional(),
+  updatedAt: z.iso.datetime().optional(),
   /** Message role — content roles only; the virtual root is created internally, not via this DTO */
   role: ContentMessageRoleSchema,
   /** Message content */

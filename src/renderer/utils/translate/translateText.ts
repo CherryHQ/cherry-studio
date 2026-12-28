@@ -48,15 +48,6 @@ export const translateText = async (
     if (signal && abortListener) signal.removeEventListener('abort', abortListener)
   }
 
-  if (signal) {
-    abortListener = () => {
-      void ipcApi.request('ai.stream.abort', { topicId: streamId }).catch(() => {
-        // Already aborted / stream gone — main drives the final reject via the stream error event.
-      })
-    }
-    signal.addEventListener('abort', abortListener, { once: true })
-  }
-
   return new Promise<string>((resolve, reject) => {
     // Subscribe **before** calling main. Main starts the stream synchronously
     // inside `translate.open`, so the first chunk can land between `open()`'s
@@ -95,11 +86,27 @@ export const translateText = async (
         cleanup()
         // Preserve error.name (e.g. 'AbortError') so downstream
         // `isAbortError(...)` classifies user stops correctly.
-        const err = new Error(error?.message ?? 'Translation stream error')
+        const message =
+          error?.i18nKey === 'output_token_limit_reached'
+            ? t('error.output_token_limit_reached')
+            : (error?.message ?? 'Translation stream error')
+        const err = new Error(message)
         if (error?.name) err.name = error.name
+        if (error?.i18nKey) Object.assign(err, { i18nKey: error.i18nKey })
+        if (error?.finishReason) Object.assign(err, { finishReason: error.finishReason })
         reject(err)
       })
     )
+
+    if (signal) {
+      abortListener = () => {
+        // A paused stream can emit done. Settle locally before it can look like a completed translation.
+        cleanup()
+        reject(new DOMException('Translation aborted', 'AbortError'))
+        void ipcApi.request('ai.stream.abort', { topicId: streamId }).catch(() => undefined)
+      }
+      signal.addEventListener('abort', abortListener, { once: true })
+    }
 
     ipcApi.request('translate.open', { streamId, text, targetLangCode }).catch((openError: unknown) => {
       cleanup()

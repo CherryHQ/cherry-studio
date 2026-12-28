@@ -14,7 +14,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
@@ -32,9 +32,7 @@ const TopicNamingSettings = lazy(() =>
   import('./TopicNamingSettings').then((module) => ({ default: module.TopicNamingSettings }))
 )
 const TranslateSettingsPanelContent = lazy(() =>
-  // Preserve the existing cross-page panel ownership while moving its cost behind the activation boundary.
-  // eslint-disable-next-line import-x/no-restricted-paths
-  import('@renderer/pages/translate/TranslateSettings').then((module) => ({
+  import('@renderer/components/translate/TranslateSettings').then((module) => ({
     default: module.TranslateSettingsPanelContent
   }))
 )
@@ -58,6 +56,7 @@ interface ModelSettingRowProps {
   icon: ReactNode
   title: ReactNode
   description?: ReactNode
+  actions?: ReactNode
   compact?: boolean
   inlineWhenCompact?: boolean
   children: ReactNode
@@ -71,6 +70,7 @@ const ModelSettingRow: FC<ModelSettingRowProps> = ({
   icon,
   title,
   description,
+  actions,
   compact,
   inlineWhenCompact,
   children,
@@ -96,18 +96,25 @@ const ModelSettingRow: FC<ModelSettingRowProps> = ({
       </div>
       <div
         className={cn(
-          'relative flex items-center gap-2',
-          compact ? (inlineWhenCompact ? 'shrink-0' : 'w-full') : settingsControlClasses.model
+          'relative flex items-center justify-end gap-2',
+          compact ? (inlineWhenCompact ? 'shrink-0' : 'w-full') : 'max-w-full shrink-0'
         )}>
         {showFocusGuide && (
           <span
             aria-hidden="true"
             data-testid="model-settings-focus-guide"
-            className="animation-provider-model-pull-guide motion-reduce:-translate-y-1/2 motion-reduce:!animate-none pointer-events-none absolute top-1/2 right-full z-10 mr-1 flex h-4 w-5 items-center justify-end text-muted-foreground">
+            className="animation-provider-model-pull-guide pointer-events-none absolute top-1/2 right-full z-10 mr-1 flex h-4 w-5 items-center justify-end text-muted-foreground motion-reduce:-translate-y-1/2 motion-reduce:!animate-none">
             <ArrowRight className="size-4" strokeWidth={2.5} />
           </span>
         )}
-        {children}
+        {actions}
+        <div
+          className={cn(
+            'flex min-w-0 items-center',
+            compact ? (inlineWhenCompact ? 'shrink-0' : 'flex-1') : settingsControlClasses.model
+          )}>
+          {children}
+        </div>
       </div>
     </SettingRow>
   </div>
@@ -231,6 +238,7 @@ const ModelSettings: FC<ModelSettingsProps> = ({
   }, [compact, focus, setTimeoutTimer])
 
   const groupStyle = compact ? { padding: 0, border: 'none', background: 'transparent' } : undefined
+  const dividerClassName = compact ? undefined : 'bg-border/70'
 
   const ContainerComponent = compact ? SettingContainer : SettingsContentColumn
   const containerProps = compact ? { style: { padding: 0, background: 'transparent' } } : {}
@@ -238,13 +246,12 @@ const ModelSettings: FC<ModelSettingsProps> = ({
   return (
     <div className={cn('relative flex min-h-0 flex-1', className)}>
       <ContainerComponent theme={theme} {...containerProps}>
-        <SettingGroup theme={theme} style={groupStyle} className={compact ? 'space-y-3' : undefined}>
-          {!compact && (
-            <>
-              <SettingTitle>{t('settings.model')}</SettingTitle>
-              <SettingDivider />
-            </>
-          )}
+        {!compact && <SettingsPageHeader title={t('settings.model')} description={t('settings.models.description')} />}
+        <SettingGroup
+          theme={theme}
+          variant={compact ? 'card' : 'plain'}
+          style={groupStyle}
+          className={compact ? 'space-y-3' : 'mt-0 border-t-0 px-4 pt-0'}>
           <ModelSettingRow
             compact={compact}
             id={compact ? undefined : 'setting-model-default-assistant-model'}
@@ -263,7 +270,7 @@ const ModelSettings: FC<ModelSettingsProps> = ({
               placeholder={t('settings.models.empty')}
             />
           </ModelSettingRow>
-          {showDividers && <SettingDivider />}
+          {showDividers && <SettingDivider className={dividerClassName} />}
           <ModelSettingRow
             compact={compact}
             id={compact ? undefined : 'setting-model-quick-model'}
@@ -274,6 +281,18 @@ const ModelSettings: FC<ModelSettingsProps> = ({
                 {showDescription && <p>{t('settings.models.quick_model.description')}</p>}
                 <p>{t('settings.models.quick_model.tooltip')}</p>
               </div>
+            }
+            actions={
+              showSettingsButton && (
+                <Button
+                  aria-label={t('settings.models.quick_model.setting_title')}
+                  className="shrink-0"
+                  onClick={() => setActivePanel('quick-model')}
+                  size="icon-sm"
+                  variant="outline">
+                  <Settings2 size={16} />
+                </Button>
+              )
             }>
             <DefaultModelSelector
               model={selectableQuickModel}
@@ -284,18 +303,8 @@ const ModelSettings: FC<ModelSettingsProps> = ({
               onSelect={onSelectQuick}
               placeholder={t('settings.models.empty')}
             />
-            {showSettingsButton && (
-              <Button
-                aria-label={t('settings.models.quick_model.setting_title')}
-                className="shrink-0"
-                onClick={() => setActivePanel('quick-model')}
-                size="icon-sm"
-                variant="outline">
-                <Settings2 size={16} />
-              </Button>
-            )}
           </ModelSettingRow>
-          {showDividers && <SettingDivider />}
+          {showDividers && <SettingDivider className={dividerClassName} />}
           <ModelSettingRow
             compact={compact}
             id={compact ? undefined : 'setting-model-translate-model'}
@@ -303,39 +312,42 @@ const ModelSettings: FC<ModelSettingsProps> = ({
             showFocusGuide={focus === 'translate' && showFocusGuide}
             icon={<Languages size={16} className="lucide-custom shrink-0 text-foreground" />}
             title={t('settings.models.translate_model')}
-            description={showDescription ? t('settings.models.translate_model_description') : undefined}>
+            description={showDescription ? t('settings.models.translate_model_description') : undefined}
+            actions={
+              showSettingsButton && (
+                <>
+                  {translateModelPrompt !== TRANSLATE_PROMPT && (
+                    <Tooltip content={t('common.reset')}>
+                      <Button className="shrink-0" onClick={onResetTranslatePrompt} size="icon-sm" variant="outline">
+                        <RotateCcw size={16} />
+                      </Button>
+                    </Tooltip>
+                  )}
+                  <Button
+                    aria-label={t('settings.translate.title')}
+                    className="shrink-0"
+                    onClick={() => setActivePanel('translate')}
+                    size="icon-sm"
+                    variant="outline">
+                    <Settings2 size={16} />
+                  </Button>
+                </>
+              )
+            }>
             <DefaultModelSelector
               model={selectableTranslateModel}
               providers={providers}
               filter={translateModelFilter}
               showSubscriptionOffers={!modelFilter}
+              forUtilityTask
               compact={compact}
               onSelect={onSelectTranslate}
               placeholder={t('settings.models.empty')}
             />
-            {showSettingsButton && (
-              <>
-                <Button
-                  aria-label={t('settings.translate.title')}
-                  className="shrink-0"
-                  onClick={() => setActivePanel('translate')}
-                  size="icon-sm"
-                  variant="outline">
-                  <Settings2 size={16} />
-                </Button>
-                {translateModelPrompt !== TRANSLATE_PROMPT && (
-                  <Tooltip content={t('common.reset')}>
-                    <Button className="shrink-0" onClick={onResetTranslatePrompt} size="icon-sm" variant="outline">
-                      <RotateCcw size={16} />
-                    </Button>
-                  </Tooltip>
-                )}
-              </>
-            )}
           </ModelSettingRow>
           {showPaintingModel && (
             <>
-              <SettingDivider />
+              <SettingDivider className={dividerClassName} />
               <ModelSettingRow
                 compact={compact}
                 id={compact ? undefined : 'setting-model-painting-model'}

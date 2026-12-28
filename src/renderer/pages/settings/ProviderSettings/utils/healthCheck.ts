@@ -172,7 +172,7 @@ export function getModelHealthCheckSkipReason(model: Model): ModelHealthCheckSki
     }
   }
 
-  if (isTextToSpeechModel(model) || isSpeechToTextModel(model)) {
+  if (model.supportsChat === false || isTextToSpeechModel(model) || isSpeechToTextModel(model)) {
     return { kind: 'unsupported_probe' }
   }
 

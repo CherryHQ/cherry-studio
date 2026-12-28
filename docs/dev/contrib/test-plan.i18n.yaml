@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write docs/dev/contrib/test-plan.md
+test-plan.md: aad4d98861a81b2eb0a909ca0fa4ea89fa7e8767
+test-plan.zh.md: d2ce73bd44bd6c3c91bf3802193bd6a273a9345d

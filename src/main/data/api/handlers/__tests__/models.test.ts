@@ -22,7 +22,8 @@ const {
   createMock,
   bulkUpdateMock,
   reconcileForProviderMock,
-  lookupModelMock,
+  getEffectiveProviderContextMock,
+  resolveModelMock,
   resolveModelsMock,
   getImageGenerationSupportMock
 } = vi.hoisted(() => ({
@@ -34,7 +35,8 @@ const {
   createMock: vi.fn(),
   bulkUpdateMock: vi.fn(),
   reconcileForProviderMock: vi.fn(),
-  lookupModelMock: vi.fn(),
+  getEffectiveProviderContextMock: vi.fn(),
+  resolveModelMock: vi.fn(),
   resolveModelsMock: vi.fn(),
   getImageGenerationSupportMock: vi.fn()
 }))
@@ -54,7 +56,8 @@ vi.mock('@data/services/ModelService', () => ({
 
 vi.mock('@data/services/ProviderRegistryService', () => ({
   providerRegistryService: {
-    lookupModel: lookupModelMock,
+    getEffectiveProviderContext: getEffectiveProviderContextMock,
+    resolveModel: resolveModelMock,
     resolveModels: resolveModelsMock,
     getImageGenerationSupport: getImageGenerationSupportMock
   }
@@ -66,6 +69,7 @@ const DISABLED_REASONING_PROFILE = { format: 'none', wire: { disabled: true } } 
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getEffectiveProviderContextMock.mockImplementation((providerId: string) => ({ providerId }))
 })
 
 describe('Model handler validation', () => {
@@ -83,6 +87,39 @@ describe('Model handler validation', () => {
     }))
 
     expect(() => CreateModelsSchema.parse(items)).not.toThrow()
+  })
+
+  it('accepts intrinsic providerReasoning controls on create and rejects defaultEffort or PATCH updates', () => {
+    const [parsed] = CreateModelsSchema.parse([
+      {
+        providerId: 'openrouter',
+        modelId: 'stealth/crouton-alpha',
+        providerReasoning: {
+          controls: [{ kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }]
+        }
+      }
+    ])
+
+    expect(parsed.providerReasoning?.controls).toEqual([
+      { kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }
+    ])
+    expect(() =>
+      CreateModelsSchema.parse([
+        {
+          providerId: 'openrouter',
+          modelId: 'stealth/crouton-alpha',
+          providerReasoning: {
+            controls: [{ kind: 'effort', values: ['max'] }],
+            defaultEffort: 'max'
+          }
+        }
+      ])
+    ).toThrow()
+    expect(() =>
+      UpdateModelSchema.parse({
+        providerReasoning: { controls: [{ kind: 'effort', values: ['high'] }] }
+      })
+    ).toThrow()
   })
 
   it('rejects single-object payloads for /models', () => {
@@ -156,14 +193,15 @@ describe('/models', () => {
       registryOverride: null,
       reasoningProfile: { format: 'openai-chat' as const, wire: { disabled: true as const } }
     }
-    lookupModelMock.mockReturnValue(registryData)
+    resolveModelMock.mockReturnValue(registryData)
     createMock.mockReturnValue([{ id: 'openai::gpt-4o' }])
 
     await modelHandlers['/models'].POST({
       body: [{ providerId: 'openai', modelId: 'gpt-4o' }]
     })
 
-    expect(lookupModelMock).toHaveBeenCalledWith('openai', 'gpt-4o')
+    expect(getEffectiveProviderContextMock).toHaveBeenCalledWith('openai')
+    expect(resolveModelMock).toHaveBeenCalledWith({ providerId: 'openai' }, 'gpt-4o')
     expect(createMock).toHaveBeenCalledWith([
       {
         dto: { providerId: 'openai', modelId: 'gpt-4o' },
@@ -174,7 +212,7 @@ describe('/models', () => {
 
   it('falls back to custom model creation when registry lookup returns NOT_FOUND', async () => {
     const warnSpy = vi.spyOn(mockMainLoggerService, 'warn').mockImplementation(() => {})
-    lookupModelMock.mockImplementation(() => {
+    resolveModelMock.mockImplementation(() => {
       throw DataApiErrorFactory.notFound('Registry model', 'custom-model')
     })
     createMock.mockReturnValue([{ id: 'openai::custom-model' }])
@@ -198,7 +236,7 @@ describe('/models', () => {
   it('rethrows non-NOT_FOUND registry lookup errors instead of creating custom models', async () => {
     const error = new Error('registry down')
     const errorSpy = vi.spyOn(mockMainLoggerService, 'error').mockImplementation(() => {})
-    lookupModelMock.mockImplementation(() => {
+    resolveModelMock.mockImplementation(() => {
       throw error
     })
 
@@ -228,7 +266,7 @@ describe('/models', () => {
     }
     const created = [{ id: 'openai::gpt-4o' }, { id: 'openai::gpt-5' }]
 
-    lookupModelMock.mockReturnValueOnce(registryData1).mockReturnValueOnce(registryData2)
+    resolveModelMock.mockReturnValueOnce(registryData1).mockReturnValueOnce(registryData2)
     createMock.mockReturnValue(created)
 
     const result = await modelHandlers['/models'].POST({
@@ -237,6 +275,11 @@ describe('/models', () => {
         { providerId: 'openai', modelId: 'gpt-5' }
       ]
     })
+
+    expect(getEffectiveProviderContextMock).toHaveBeenCalledTimes(1)
+    expect(getEffectiveProviderContextMock).toHaveBeenCalledWith('openai')
+    expect(resolveModelMock).toHaveBeenNthCalledWith(1, { providerId: 'openai' }, 'gpt-4o')
+    expect(resolveModelMock).toHaveBeenNthCalledWith(2, { providerId: 'openai' }, 'gpt-5')
 
     expect(createMock).toHaveBeenCalledWith([
       {
@@ -259,7 +302,7 @@ describe('/models', () => {
       reasoningProfile: DISABLED_REASONING_PROFILE
     }
 
-    lookupModelMock.mockReturnValueOnce(registryData).mockImplementationOnce(() => {
+    resolveModelMock.mockReturnValueOnce(registryData).mockImplementationOnce(() => {
       throw DataApiErrorFactory.notFound('Model', 'my-model')
     })
     createMock.mockReturnValue([])
@@ -295,7 +338,7 @@ describe('/models', () => {
       reasoningProfile: DISABLED_REASONING_PROFILE
     }
 
-    lookupModelMock.mockReturnValueOnce(registryData)
+    resolveModelMock.mockReturnValueOnce(registryData)
     createMock.mockImplementationOnce(() => {
       throw serviceError
     })

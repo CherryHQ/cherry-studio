@@ -28,6 +28,7 @@ export async function miniAppDetail(appId: string): Promise<MiniAppDetail> {
   const manifest = MiniAppManifestSchema.parse(row.manifestJson)
   const locale = getAppLanguage()
   const runtime = application.get('MiniAppRuntimeService')
+  const grants = listGrants(appId)
   // The same resolution the launcher tile uses — one place knows how a logo becomes a URL.
   const { logo, logoSrc } = miniAppService.getByAppId(appId)
   return {
@@ -41,13 +42,13 @@ export async function miniAppDetail(appId: string): Promise<MiniAppDetail> {
     // `pendingAdditions`, so a panel rendering only those two can never offer it back.
     declared: (() => {
       const { required, optional } = declaredGrants(manifest)
-      const granted = new Set(listGrants(appId))
+      const granted = new Set(grants)
       return [
         ...required.map((key) => ({ key, optional: false, granted: true })),
         ...optional.map((key) => ({ key, optional: true, granted: granted.has(key) }))
       ]
     })(),
-    grants: listGrants(appId),
+    grants,
     // Straight off the manifest — hosts are the network permission's scope, not grants,
     // so there is nothing in the grant table to read them from (design §7).
     network: manifest.network,

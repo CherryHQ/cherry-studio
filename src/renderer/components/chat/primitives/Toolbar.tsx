@@ -19,7 +19,7 @@ const densityClassNames: Record<ToolbarDensity, string> = {
 
 const variantClassNames: Record<ToolbarVariant, string> = {
   plain: '',
-  surface: 'border-border-subtle border-b bg-background'
+  surface: 'border-border border-b-[0.5px] bg-background'
 }
 
 export function Toolbar({
@@ -48,7 +48,7 @@ export function Toolbar({
         {children}
       </div>
       {trailing && (
-        <div data-slot="chat-toolbar-trailing" className="flex shrink-0 items-center gap-1">
+        <div data-slot="chat-toolbar-trailing" className="flex shrink-0 items-center gap-1 empty:hidden">
           {trailing}
         </div>
       )}

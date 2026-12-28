@@ -2,13 +2,13 @@
 icon: bridge
 ---
 
-# API 网关
+# 统一网关
 
-API 网关把 Cherry Studio 已配置的模型能力通过 OpenAI 和 Anthropic 兼容的 HTTP API 提供给本机程序。它也是智能体运行所需的内部服务。
+统一网关让外部程序调用 Cherry Studio 中已配置的模型。本机程序还可以检索知识库和连接 MCP 服务。
 
-路径：【设置】→【API 网关】。
+路径：【启动台】→【统一网关】。
 
-<figure><img src="../../assets/69025f11c87bd83f70af4a07.webp" alt="API 网关设置中的运行状态、连接地址、端口和访问凭据"><figcaption><p>外部程序连接前先检查状态和端口；密钥只提供给可信的本机程序或受控网络。</p></figcaption></figure>
+<figure><img src="../../assets/69025f11c87bd83f70af4a07.webp" alt="统一网关设置中的运行状态、连接地址、端口和访问凭据"><figcaption><p>外部程序连接前先检查状态和端口；密钥只提供给可信的本机程序或受控网络。</p></figcaption></figure>
 
 <a id="agent-shi-yong-yu-wai-bu-diao-yong-yao-qu-fen"></a>
 <a id="agent-使用与外部调用要区分"></a>
@@ -16,8 +16,20 @@ API 网关把 Cherry Studio 已配置的模型能力通过 OpenAI 和 Anthropic 
 ## 智能体使用与外部调用要区分
 
 * 只使用 Cherry Studio 智能体：按应用提示【启用并启动】即可，不需要把 URL 或密钥复制给其他程序；
-* 本机程序需要调用 Cherry Studio：启动网关，复制 URL 和 API 密钥，并按 API 文档选择兼容接口；
+* 本机程序需要调用 Cherry Studio：启动网关，按 API 文档选择接口，并根据下表确认是否需要密钥；
 * 要让其他设备访问：这会扩大暴露范围，需要自行确认网络监听、防火墙和访问控制，不建议在没有安全措施时开放。
+
+## 外部程序可以访问哪些接口？
+
+在本机打开【API 文档】或访问网关根地址下的 `/openapi/json`，核对当前版本支持的参数和返回格式。
+
+| 接口 | 访问范围 |
+| --- | --- |
+| OpenAI 兼容的 `/v1/models`、`/v1/chat/completions`、`/v1/responses`，Anthropic 兼容的 `/v1/messages` | 本机可用。启用局域网 HTTP 共享后，其他设备可凭密钥调用 |
+| Gemini 兼容的 `/v1beta/models/…:generateContent` | 与其他模型接口相同。使用的是预览版协议，升级后请核对接口定义 |
+| `/v1/knowledge-bases`、`/v1/knowledge-bases/search`、`/v1/mcps` 和 MCP 代理 | 仅限本机。密钥可以授权读取知识库内容和调用工具，请只交给可信程序 |
+
+统一网关不提供任意读写桌面设置或对话历史的通用接口。应用内部通信接口不属于外部集成 API。
 
 ## 启动与连接
 
@@ -37,7 +49,7 @@ API 网关把 Cherry Studio 已配置的模型能力通过 OpenAI 和 Anthropic 
 {% step %}
 ### 3. 配置授权
 
-外部程序使用 `Authorization: Bearer <API 密钥>`。页面可以直接复制授权标头，不要把密钥写入代码仓库或截图。
+本机命令行程序通过 `127.0.0.1` 调用模型时可以免密。跨站网页不享有此权限。本机知识库、MCP 和局域网模型请求需要网关密钥，可使用 `Authorization: Bearer <API 密钥>`。不要把密钥写入代码仓库或截图。
 {% endstep %}
 
 {% step %}
@@ -49,7 +61,7 @@ API 网关把 Cherry Studio 已配置的模型能力通过 OpenAI 和 Anthropic 
 
 ## 使用场景：让本机脚本调用模型
 
-先在【设置】→【模型服务】确认模型可以正常对话，再启动 API 网关。脚本只保存本机网关地址和密钥，先请求模型列表，再发送一句短文本。接入完整程序前，确认客户端支持 OpenAI 或 Anthropic 兼容接口。
+先在【设置】→【模型服务】确认模型可以正常对话，再启动统一网关。脚本只保存本机网关地址和密钥，先请求模型列表，再发送一句短文本。接入完整程序前，确认客户端支持 OpenAI 或 Anthropic 兼容接口。
 
 | 配置 | 建议起点 | 作用 | 注意事项 |
 | ------ | ---------- | --------- | ----------------- |
@@ -70,13 +82,13 @@ API 密钥可以调用你在 Cherry Studio 中配置的模型服务。密钥泄�
 * 网关运行时端口和密钥保持只读，修改前先停止；
 * 不在公共仓库、Issue、日志或教程截图中展示密钥；
 * 只给需要调用的程序保存密钥；
-* 用量和费用仍由实际模型服务商产生，可在【设置】→【用量统计】查看 Cherry Studio 记录。
+* 用量和费用仍由实际模型服务商产生，可在【启动台】→【用量】查看 Cherry Studio 记录。
 
 <details>
 
-<summary>API 网关与模型服务有什么关系？</summary>
+<summary>统一网关与模型服务有什么关系？</summary>
 
-模型服务保存上游服务商连接；API 网关把这些能力转换成兼容接口。网关本身不提供模型，仍需要至少一个可用服务商和模型。
+模型服务保存上游服务商连接；统一网关把这些能力转换成兼容接口。网关本身不提供模型，仍需要至少一个可用服务商和模型。
 
 </details>
 

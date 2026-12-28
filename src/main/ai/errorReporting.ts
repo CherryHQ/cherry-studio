@@ -1,14 +1,24 @@
 import type { LoggerService } from '@logger'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import type { FailureFacts } from '@shared/types/errorReporting'
-import { classifyErrorCategory } from '@shared/utils/errorCategory'
+import { classifyErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 export function providerFailureFacts(error: unknown): FailureFacts | undefined {
   if (!error || typeof error !== 'object') return
   const value = error as Record<string, unknown>
   const status = typeof value.statusCode === 'number' ? value.statusCode : undefined
-  const category = classifyErrorCategory({ text: typeof value.message === 'string' ? value.message : '', status })
+  const explicitCategory =
+    isErrorCategory(value.providerErrorCategory) && value.providerErrorCategory !== 'unknown'
+      ? value.providerErrorCategory
+      : undefined
+  const category =
+    explicitCategory ??
+    classifyErrorCategory({
+      text: typeof value.message === 'string' ? value.message : '',
+      status,
+      finishReason: typeof value.finishReason === 'string' ? value.finishReason : undefined
+    })
   if (
     ![
       'auth',
@@ -19,6 +29,7 @@ export function providerFailureFacts(error: unknown): FailureFacts | undefined {
       'model',
       'deprecated',
       'context_length',
+      'prefill_memory',
       'payload',
       'content',
       'network',
