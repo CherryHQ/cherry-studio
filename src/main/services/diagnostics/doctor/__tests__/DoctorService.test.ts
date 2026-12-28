@@ -1,7 +1,6 @@
 import { resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
@@ -14,6 +13,7 @@ import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { BaseService } from '@main/core/lifecycle'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import type { DoctorScopeKey } from '@shared/types/doctor'
 import { doctorStateCacheKey } from '@shared/utils/doctor'
 
@@ -109,7 +109,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   MockMainCacheServiceUtils.resetMocks()
   BaseService.resetInstances()
-  MockApplicationUtils.setService('DesktopRegionService', { getEdition: () => 'global' })
+  vi.spyOn(desktopRegionService, 'getEdition').mockReturnValue('global')
   registryMocks.bootConfigRun.mockResolvedValue({ status: 'pass' })
   registryMocks.hardwareAccelerationRun.mockResolvedValue({ status: 'pass' })
   registryMocks.mcpConnectedRun.mockResolvedValue({ status: 'pass' })

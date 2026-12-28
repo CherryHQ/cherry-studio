@@ -56,6 +56,15 @@ describe('AgentEntitySchema', () => {
     expect(AgentConfigurationSchema.safeParse({ service_tier: 'invalid' }).success).toBe(false)
   })
 
+  it('validates the persisted agent subagent context policy', () => {
+    expect(AgentConfigurationSchema.parse({ subagent_context: 'clean' }).subagent_context).toBe('clean')
+    expect(AgentConfigurationSchema.parse({ subagent_context: 'inherit' }).subagent_context).toBe('inherit')
+    expect(AgentConfigurationSchema.safeParse({ subagent_context: 'full' }).success).toBe(false)
+    expect(UpdateAgentSchema.parse({ configuration: { subagent_context: 'inherit' } }).configuration).toEqual({
+      subagent_context: 'inherit'
+    })
+  })
+
   it('bounds the per-agent language label: trimmed, non-empty, nullable, length-capped', () => {
     expect(AgentConfigurationSchema.parse({ language: '  Thai  ' }).language).toBe('Thai')
     expect(AgentConfigurationSchema.parse({ language: null }).language).toBeNull()

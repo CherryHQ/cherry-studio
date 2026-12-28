@@ -9,6 +9,7 @@
 import * as z from 'zod'
 
 import { application } from '@application'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { RateLimitedError } from './quota'
 
@@ -21,7 +22,8 @@ const ShowParams = z.object({
   body: z.string().max(500).optional()
 })
 
-const clip = (value: string, max: number) => (value.length <= max ? value : `${value.slice(0, max - 1)}…`)
+const clip = (value: string, max: number) =>
+  value.length <= max ? value : `${value.slice(0, clampSurrogateBoundary(value, max - 1))}…`
 
 const WINDOW_MS = 60_000
 const MAX_PER_WINDOW = 5

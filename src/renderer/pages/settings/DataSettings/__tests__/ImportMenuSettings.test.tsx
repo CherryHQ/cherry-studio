@@ -38,7 +38,7 @@ it('opens Agent import directly and restores its latest progress', async () => {
         remaining: 0,
         missingFiles: ['destination-only.pdf'],
         sessionIds: []
-      } as never
+      }
     }
     throw new Error('Wrong import destination')
   })

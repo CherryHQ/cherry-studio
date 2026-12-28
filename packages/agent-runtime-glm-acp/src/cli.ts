@@ -2,6 +2,8 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const glmCli = {
   modelConfig: { tool: 'glm-acp-agent', target: 'glm-credentials', overrides: [] },
+  modelSupport: { endpoints: ['openai-chat-completions'] },
+  launchBinding: { kind: 'environment' },
   id: 'glm-acp-agent',
   permissionMode: {
     values: { default: 'default', accept_edits: 'acceptEdits', bypass_permissions: 'bypassPermissions' }

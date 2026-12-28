@@ -1,5 +1,6 @@
 import { preferenceService } from '@data/PreferenceService'
 import { DataApiDevtools } from '@data/utils/dataApiDevtools'
+import { registerCherryCloudModelPresentation } from '@renderer/components/cherryCloud/modelPresentation'
 import { initI18n } from '@renderer/i18n/resolver'
 import { appEditionService } from '@renderer/services/AppEditionService'
 import { initSentry } from '@renderer/services/sentry'
@@ -21,6 +22,7 @@ interface PrepareWindowOptions {
  */
 export async function prepareWindow(options: PrepareWindowOptions): Promise<void> {
   initSentry()
+  registerCherryCloudModelPresentation()
 
   // Window-scoped dev bootstrap: expose the DataApi DevTools control surface
   // before the first render (and thus the first DataApi request) so payload

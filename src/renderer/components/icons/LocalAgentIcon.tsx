@@ -2,8 +2,8 @@ import { Terminal } from 'lucide-react'
 
 import { Avatar } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
-import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
-import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
+import { resolveLocalAgentIconId } from '@shared/data/presets/localAgents'
+import { LOCAL_AGENT_TERMINAL_SCALE } from '@shared/utils/cliIconArtwork'
 
 import { CliIcon } from './CliIcon'
 import { SETTINGS_LIST_ICON_FRAME_CLASS } from './iconDisplayConfig'
@@ -23,12 +23,7 @@ export function LocalAgentIcon({
   variant?: 'avatar' | 'card'
   className?: string
 }) {
-  const preset = LOCAL_AGENT_PRESETS.find((entry) => entry.id === presetId)
-  const iconId =
-    cliId ??
-    (preset
-      ? (CODE_CLI_TOOL_PRESETS.find((tool) => tool.executable === preset.executable)?.id ?? preset.id)
-      : undefined)
+  const iconId = cliId ?? resolveLocalAgentIconId(presetId)
   if (iconId) {
     return (
       <CliIcon
@@ -50,7 +45,7 @@ export function LocalAgentIcon({
         className
       )}
       style={{ width: size, height: size }}>
-      <Terminal size={glyphSize ?? size * 0.55} />
+      <Terminal size={glyphSize ?? size * LOCAL_AGENT_TERMINAL_SCALE} />
     </Avatar>
   )
 }

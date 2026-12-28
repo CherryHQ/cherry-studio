@@ -1,0 +1,113 @@
+{
+  "elements": [
+    {
+      "id": "card",
+      "type": "Card",
+      "props": {
+        "title": "Plan a weekend trip",
+        "description": "Fill this in and choose Plan my trip; I will plan around your preferences.",
+        "padding": "lg"
+      },
+      "children": ["basics", "pace", "interests", "notes", "actions"]
+    },
+    {
+      "id": "basics",
+      "type": "Grid",
+      "props": {
+        "columns": 2,
+        "gap": "xs"
+      },
+      "children": ["city", "budget"]
+    },
+    {
+      "id": "city",
+      "type": "Input",
+      "props": {
+        "name": "city",
+        "label": "Destination",
+        "required": true,
+        "placeholder": "For example, Kyoto"
+      }
+    },
+    {
+      "id": "budget",
+      "type": "Select",
+      "props": {
+        "name": "budget",
+        "label": "Budget",
+        "options": ["Under $300", "$300–$800", "Over $800"],
+        "placeholder": "Choose a budget",
+        "defaultValue": "$300–$800"
+      }
+    },
+    {
+      "id": "pace",
+      "type": "RadioGroup",
+      "props": {
+        "name": "pace",
+        "label": "Pace",
+        "required": true,
+        "options": ["Relaxed", "Moderate", "Packed"],
+        "direction": "horizontal",
+        "defaultValue": "Moderate"
+      }
+    },
+    {
+      "id": "interests",
+      "type": "CheckboxGroup",
+      "props": {
+        "name": "interests",
+        "label": "Interests",
+        "options": ["Food", "Museums", "Hiking", "Shopping"],
+        "defaultValue": ["Food"]
+      }
+    },
+    {
+      "id": "notes",
+      "type": "Input",
+      "props": {
+        "name": "notes",
+        "label": "Anything else",
+        "multiline": true,
+        "defaultValue": "Traveling with a grandparent"
+      }
+    },
+    {
+      "id": "actions",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "sm",
+        "justify": "end"
+      },
+      "children": ["plan", "suggest", "skip"]
+    },
+    {
+      "id": "plan",
+      "type": "Button",
+      "props": {
+        "label": "Plan my trip",
+        "message": "Plan a weekend trip to {city}: budget {budget}, {pace} pace, interested in {interests}. {notes}",
+        "variant": "primary"
+      }
+    },
+    {
+      "id": "suggest",
+      "type": "Button",
+      "props": {
+        "label": "Surprise me",
+        "message": "With a budget of {budget}, just suggest a weekend destination.",
+        "variant": "secondary"
+      }
+    },
+    {
+      "id": "skip",
+      "type": "Button",
+      "props": {
+        "label": "Not now",
+        "message": "Let's skip the trip planning for now, thanks.",
+        "variant": "outline"
+      }
+    }
+  ]
+}

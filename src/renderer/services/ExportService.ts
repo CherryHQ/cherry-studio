@@ -2,9 +2,12 @@ import type { Client } from '@notionhq/client'
 import type { markdownToBlocks } from '@tryfabric/martian'
 import dayjs from 'dayjs'
 import DOMPurify from 'dompurify'
-import type { Blockquote } from 'mdast'
+import type { Blockquote, Image, Link } from 'mdast'
 import type { appendBlocks } from 'notion-helper'
+import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
+import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
@@ -44,7 +47,9 @@ import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
-import { createFilePathHandle } from '@shared/utils/file'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
+import { createFilePathHandle, FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   collectExportableImages,
@@ -226,7 +231,7 @@ const getRoleText = async (
     return '🤖 System'
   } else {
     // Prefer the frozen producing author (survives rename/delete); fall back to the generic label.
-    const emoji = author?.emoji || '🤖'
+    const emoji = author?.emoji && !isCherryIpAvatar(author.emoji) ? author.emoji : '🤖'
     const authorLabel = author?.name || 'Assistant'
     let assistantText = `${emoji} `
     if (showModelNameInMarkdown && modelName) {
@@ -247,21 +252,23 @@ const getRoleText = async (
   }
 }
 
+const CITATION_LINE_RE = /^\[(\d+)\]\s*(.+)/
+
 /**
  * 标准化引用内容为Markdown脚注格式
  * @param citations 引用列表
  * @returns Markdown脚注格式的引用内容
  */
-const formatCitationsAsFootnotes = (citations: string): string => {
+const formatCitationsAsFootnotes = (citations: string, formatLabel: (num: string) => string = (num) => num): string => {
   if (!citations.trim()) return ''
 
   // 将引用列表转换为脚注格式
   const lines = citations.split('\n\n')
   const footnotes = lines.map((line) => {
-    const match = line.match(/^\[(\d+)\]\s*(.+)/)
+    const match = line.match(CITATION_LINE_RE)
     if (match) {
       const [, num, content] = match
-      return `[^${num}]: ${content}`
+      return `[^${formatLabel(num)}]: ${content}`
     }
     return line
   })
@@ -269,13 +276,17 @@ const formatCitationsAsFootnotes = (citations: string): string => {
   return footnotes.join('\n\n')
 }
 
+const getMarkdownContent = (message: ExportableMessage, includeImages = true) =>
+  getComposerTextFromMessage(message, getMainTextContent(message, { includeImages }))
+
 const createBaseMarkdown = async (
   message: ExportableMessage,
   includeReasoning: boolean = false,
   excludeCitations: boolean = false,
   normalizeCitations: boolean = true,
   rawContentOverride?: string,
-  attributeModel: boolean = false
+  attributeModel: boolean = false,
+  footnotePrefix?: string
 ): Promise<{ titleSection: string; reasoningSection: string; contentSection: string; citation: string }> => {
   const forceDollarMathInMarkdown = await preferenceService.get('data.export.markdown.force_dollar_math')
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
@@ -319,10 +330,7 @@ const createBaseMarkdown = async (
   // Image-bearing exports pass an interleaved text+image serialization here (already
   // composer-token processed) and bypass the shared extraction — user messages would
   // otherwise have their parts text re-extracted, dropping the images again.
-  const rawContent =
-    rawContentOverride !== undefined
-      ? rawContentOverride
-      : getComposerTextFromMessage(message, getMainTextContent(message))
+  const rawContent = rawContentOverride ?? getMarkdownContent(message)
   // Tool-derived citations live as `[cite:id]` markers in the text with no persisted
   // reference metadata, so resolve them to plain `[N]` here — otherwise the internal
   // marker leaks into the export and the sources list comes back empty. Messages that
@@ -336,8 +344,17 @@ const createBaseMarkdown = async (
   if (excludeCitations) {
     processedContent = processCitations(processedContent, 'remove')
   } else if (normalizeCitations) {
-    processedContent = processCitations(processedContent, 'normalize')
-    citation = formatCitationsAsFootnotes(citation)
+    let formatLabel: ((num: string) => string) | undefined
+    if (footnotePrefix && citation.trim()) {
+      const defined = new Set<string>()
+      for (const line of citation.split('\n\n')) {
+        const match = line.match(CITATION_LINE_RE)
+        if (match) defined.add(match[1])
+      }
+      formatLabel = (num) => (defined.has(num) ? `${footnotePrefix}-${num}` : num)
+    }
+    processedContent = processCitations(processedContent, 'normalize', formatLabel)
+    citation = formatCitationsAsFootnotes(citation, formatLabel)
   }
 
   return { titleSection, reasoningSection, contentSection: processedContent, citation }
@@ -375,49 +392,45 @@ export async function getMessageTitle(message: ExportableMessage, length = 30): 
   return title
 }
 
-export const messageToMarkdown = async (
+const convertMessageToMarkdown = async (
   message: ExportableMessage,
+  exportReasoning?: boolean,
   excludeCitations?: boolean,
   rawContentOverride?: string,
-  attributeModel?: boolean
+  attributeModel?: boolean,
+  footnotePrefix?: string
 ): Promise<string> => {
   const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
     excludeCitationsInExport: 'data.export.markdown.exclude_citations',
     standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
   })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, contentSection, citation } = await createBaseMarkdown(
+  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
     message,
-    false,
-    shouldExcludeCitations,
+    exportReasoning,
+    excludeCitations ?? excludeCitationsInExport,
     standardizeCitationsInExport,
     rawContentOverride,
-    attributeModel
+    attributeModel,
+    footnotePrefix
   )
-  return [titleSection, '', contentSection, citation].join('\n')
+  return exportReasoning
+    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
+    : [titleSection, '', contentSection, citation].join('\n')
 }
+
+export const messageToMarkdown = async (
+  message: ExportableMessage,
+  excludeCitations?: boolean,
+  rawContentOverride?: string,
+  attributeModel?: boolean
+): Promise<string> => convertMessageToMarkdown(message, false, excludeCitations, rawContentOverride, attributeModel)
 
 export const messageToMarkdownWithReasoning = async (
   message: ExportableMessage,
   excludeCitations?: boolean,
   rawContentOverride?: string,
   attributeModel?: boolean
-): Promise<string> => {
-  const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
-    excludeCitationsInExport: 'data.export.markdown.exclude_citations',
-    standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
-  })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
-    message,
-    true,
-    shouldExcludeCitations,
-    standardizeCitationsInExport,
-    rawContentOverride,
-    attributeModel
-  )
-  return [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-}
+): Promise<string> => convertMessageToMarkdown(message, true, excludeCitations, rawContentOverride, attributeModel)
 
 export const messagesToMarkdown = async (
   messages: ExportableMessage[],
@@ -426,10 +439,16 @@ export const messagesToMarkdown = async (
   rawContentOverrides?: Map<string, string>,
   attributeModel?: boolean
 ): Promise<string> => {
-  const converter = exportReasoning ? messageToMarkdownWithReasoning : messageToMarkdown
   const markdowns = await Promise.all(
-    messages.map((message) =>
-      converter(message, excludeCitations, rawContentOverrides?.get(message.id), attributeModel)
+    messages.map((message, index) =>
+      convertMessageToMarkdown(
+        message,
+        exportReasoning,
+        excludeCitations,
+        rawContentOverrides?.get(message.id),
+        attributeModel,
+        messages.length > 1 ? String(index + 1) : undefined
+      )
     )
   )
   return markdowns.join('\n---\n')
@@ -472,6 +491,13 @@ export const topicToPlainText = async (topic: Topic): Promise<string> => {
   return topicName
 }
 
+function getMarkdownExportFilename(title: string, timestamp?: string): string {
+  const suffix = timestamp ? ` ${timestamp}.md` : '.md'
+  const stem = removeSpecialCharactersForFileName(title)
+  const end = clampSurrogateBoundary(stem, FILE_NAME_MAX_LENGTH - suffix.length)
+  return stem.slice(0, end) + suffix
+}
+
 export const exportMarkdownContentAsFile = async (title: string, markdown: string): Promise<void> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
@@ -483,7 +509,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
   const markdownExportPath = await preferenceService.get('data.export.markdown.path')
   if (!markdownExportPath) {
     try {
-      const fileName = removeSpecialCharactersForFileName(title) + '.md'
+      const fileName = getMarkdownExportFilename(title)
       const result = await window.api.file.save(fileName, markdown)
       if (result) {
         toast.success(i18n.t('message.success.markdown.export.specified'))
@@ -497,7 +523,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
   } else {
     try {
       const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
-      const fileName = removeSpecialCharactersForFileName(title) + ` ${timestamp}.md`
+      const fileName = getMarkdownExportFilename(title, timestamp)
       await window.api.file.write(markdownExportPath + '/' + fileName, markdown)
       toast.success(i18n.t('message.success.markdown.export.preconf'))
     } catch (error: any) {
@@ -553,8 +579,11 @@ const buildMarkdownWithImages = async (
     logger.warn('No image-mode chooser provided; aborting an image-bearing markdown export')
     return null
   }
-  if (mode === null || mode === 'none') {
-    return mode === null ? null : { markdown: await build(), pendingWrites: [] }
+  if (mode === null) return null
+  if (mode === 'none') {
+    // A GenUI image can live in a different message from the attachment that opened the chooser.
+    const overrides = new Map(messages.map((message) => [message.id, getMarkdownContent(message, false)]))
+    return { markdown: await build(overrides), pendingWrites: [] }
   }
   const { overrides, pendingWrites, skippedCount } = await serializeMessagesWithImages(hydrated, mode, refs)
   const totalSkipped = skippedCount + unresolved
@@ -657,7 +686,7 @@ export const exportTopicAsMarkdown = async (
   const markdownExportPath = await preferenceService.get('data.export.markdown.path')
   if (!markdownExportPath) {
     try {
-      const fileName = removeSpecialCharactersForFileName(topic.name) + '.md'
+      const fileName = getMarkdownExportFilename(topic.name)
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
@@ -679,7 +708,7 @@ export const exportTopicAsMarkdown = async (
   } else {
     try {
       const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
-      const fileName = removeSpecialCharactersForFileName(topic.name) + ` ${timestamp}.md`
+      const fileName = getMarkdownExportFilename(topic.name, timestamp)
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
@@ -727,8 +756,8 @@ export const exportMessagesAsMarkdown = async (
   try {
     markdownExportPath = await preferenceService.get('data.export.markdown.path')
     const fileTitle = title?.trim() || (await getMessageTitle(messages[0]))
-    const timestamp = markdownExportPath ? ` ${dayjs().format('YYYY-MM-DD-HH-mm-ss')}` : ''
-    const fileName = removeSpecialCharactersForFileName(fileTitle) + timestamp + '.md'
+    const timestamp = markdownExportPath ? dayjs().format('YYYY-MM-DD-HH-mm-ss') : undefined
+    const fileName = getMarkdownExportFilename(fileTitle, timestamp)
     const built = await buildMarkdownWithImages(
       messages,
       (overrides) => messagesToMarkdown(messages, exportReasoning, excludeCitations, overrides),
@@ -885,9 +914,264 @@ export const rewriteAlertQuotesToCallouts = (blocks: any[], markdown: string): a
   return blocks.map(rewriteBlock)
 }
 
+// Martian drops reference nodes and their definitions. Rewrite only those spans so
+// code examples, math and the original alert markers stay intact.
+function resolveNotionReferences(markdown: string): string {
+  if (!markdown.includes(']:')) return markdown
+
+  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify)
+  const tree = processor.parse(markdown)
+  const urls = new Map<string, string>()
+  visit(tree, 'definition', ({ identifier, url }) => {
+    if (!urls.has(identifier)) urls.set(identifier, url)
+  })
+
+  const tableNodes = new WeakSet<object>()
+  visit(tree, 'tableCell', (cell) => {
+    visit(cell, (node) => {
+      tableNodes.add(node)
+    })
+  })
+
+  let result = ''
+  let cursor = 0
+  visit(tree, (node) => {
+    if (node.type !== 'linkReference' && node.type !== 'imageReference' && node.type !== 'footnoteDefinition') return
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined || start < cursor) return
+    if (node.type === 'footnoteDefinition') {
+      // Keep the label as visible text and let Martian parse the source links after it.
+      result += markdown.slice(cursor, start) + '\\'
+      cursor = start
+      return
+    }
+    const url = urls.get(node.identifier)
+    if (url === undefined) return
+    const inline: Link | Image =
+      node.type === 'linkReference'
+        ? { type: 'link', url, children: node.children }
+        : { type: 'image', url, alt: node.alt }
+    // Serialize in the original table context so escaped pipes remain inside the cell.
+    const serialized = tableNodes.has(node)
+      ? processor
+          .stringify({
+            type: 'root',
+            children: [
+              { type: 'table', children: [{ type: 'tableRow', children: [{ type: 'tableCell', children: [inline] }] }] }
+            ]
+          })
+          .split('\n', 1)[0]
+          .slice(1, -1)
+          .trim()
+      : processor.stringify({ type: 'root', children: [inline] }).trimEnd()
+    result += markdown.slice(cursor, start) + serialized
+    cursor = end
+  })
+  return result + markdown.slice(cursor)
+}
+
+function isNotionImageUrl(url: string): boolean {
+  if (url.length > 2000 || !URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return /^https?:$/.test(parsed.protocol) && /[^/]\.(png|jpg|jpeg|gif|tif|tiff|bmp|svg|heic)$/.test(parsed.pathname)
+}
+
+function restoreInvalidNotionImages(blocks: any[]): any[] {
+  return blocks.flatMap((block) => {
+    if (block?.type === 'image' && block.image.type === 'external') {
+      const url = block.image.external.url
+      if (!isNotionImageUrl(url)) {
+        const paragraphs: any[] = []
+        let start = 0
+        // Notion accepts at most 2,000 characters per text object; its append helper batches blocks.
+        do {
+          const end = clampSurrogateBoundary(url, Math.min(url.length, start + 2000))
+          paragraphs.push({
+            object: 'block',
+            type: 'paragraph',
+            paragraph: { rich_text: [{ type: 'text', text: { content: url.slice(start, end) } }] }
+          })
+          start = end
+        } while (start < url.length)
+        return paragraphs
+      }
+    }
+    const payload = block?.[block.type]
+    return Array.isArray(payload?.children)
+      ? [{ ...block, [block.type]: { ...payload, children: restoreInvalidNotionImages(payload.children) } }]
+      : [block]
+  })
+}
+
+// Leave room for the block envelope below notion-helper's 450 KB batch limit.
+const NOTION_BLOCK_CONTENT_BYTES = 400_000
+const notionPayloadEncoder = new TextEncoder()
+const notionPayloadBytes = (item: unknown): number => notionPayloadEncoder.encode(JSON.stringify(item)).length + 1
+
+function partitionNotionItems(items: any[], maxItems = 100): any[][] {
+  const chunks: any[][] = [[]]
+  let bytes = 0
+  for (const item of items) {
+    const size = notionPayloadBytes(item)
+    const chunk = chunks[chunks.length - 1]
+    if (chunk.length >= maxItems || (chunk.length > 0 && bytes + size > NOTION_BLOCK_CONTENT_BYTES)) {
+      chunks.push([])
+      bytes = 0
+    }
+    chunks[chunks.length - 1].push(item)
+    bytes += size
+  }
+  return chunks
+}
+
+function partitionNotionRichText(parts: any[]): any[][] {
+  const normalized = parts.map((part) => {
+    const url = part.text?.link?.url
+    if (typeof url !== 'string' || (url.length <= 2000 && URL.canParse(url))) return part
+    const { link: _link, ...text } = part.text
+    return { ...part, text }
+  })
+
+  // Martian slices long labels by UTF-16 code units. Rejoin a pair split across matching runs.
+  for (let index = 1; index < normalized.length; index++) {
+    const previous = normalized[index - 1]
+    const current = normalized[index]
+    if (
+      previous.type !== 'text' ||
+      current.type !== 'text' ||
+      previous.text.link?.url !== current.text.link?.url ||
+      JSON.stringify(previous.annotations) !== JSON.stringify(current.annotations)
+    ) {
+      continue
+    }
+    const left = previous.text.content
+    const right = current.text.content
+    const boundary = clampSurrogateBoundary(left + right, left.length)
+    if (boundary !== left.length) {
+      normalized[index - 1] = { ...previous, text: { ...previous.text, content: left.slice(0, boundary) } }
+      normalized[index] = { ...current, text: { ...current.text, content: left.slice(boundary) + right } }
+    }
+  }
+
+  return partitionNotionItems(
+    normalized.flatMap((part) => {
+      if (part.type !== 'text' || part.text.content.length <= 2000) return [part]
+      const pieces: any[] = []
+      const content = part.text.content
+      let start = 0
+      while (start < content.length) {
+        const end = clampSurrogateBoundary(content, Math.min(content.length, start + 2000))
+        pieces.push({ ...part, text: { ...part.text, content: content.slice(start, end) } })
+        start = end
+      }
+      return pieces
+    })
+  )
+}
+
+function normalizeNotionTableRow(block: any): any[] {
+  const cells = block.table_row.cells as any[][]
+  const rows: any[][][] = [cells.map(() => [])]
+  let bytes = 0
+  cells.forEach((cell, column) => {
+    for (const part of partitionNotionRichText(cell)) {
+      if (part.length === 0) continue
+      let row = rows[rows.length - 1]
+      const size = notionPayloadBytes(part)
+      if (row[column].length > 0 || (bytes > 0 && bytes + size > NOTION_BLOCK_CONTENT_BYTES)) {
+        row = cells.map(() => [])
+        rows.push(row)
+        bytes = 0
+      }
+      row[column] = part
+      bytes += size
+    }
+  })
+  return rows.map((cells) => ({ ...block, table_row: { ...block.table_row, cells } }))
+}
+
+function normalizeNotionRichText(blocks: any[]): any[] {
+  return blocks.flatMap((block) => {
+    if (block?.type === 'table_row') return normalizeNotionTableRow(block)
+    const payload = block?.[block.type]
+    if (!payload) return [block]
+    const children = Array.isArray(payload.children) ? normalizeNotionRichText(payload.children) : payload.children
+    if (block.type === 'table') {
+      return partitionNotionItems(children, Infinity).map((rows, index) => ({
+        ...block,
+        table: { ...payload, children: rows, has_column_header: index === 0 && payload.has_column_header }
+      }))
+    }
+    const normalized = { ...payload, ...(children === undefined ? {} : { children }) }
+    if (!Array.isArray(payload.rich_text)) return [{ ...block, [block.type]: normalized }]
+
+    const [first, ...rest] = partitionNotionRichText(payload.rich_text)
+    const withText = { ...normalized, rich_text: first }
+    if (rest.length === 0) return [{ ...block, [block.type]: withText }]
+
+    const continuation = rest.map((rich_text) => ({ object: 'block', type: 'paragraph', paragraph: { rich_text } }))
+    // Keep one list item/callout/quote; continuation paragraphs precede its original children.
+    if (['bulleted_list_item', 'numbered_list_item', 'to_do', 'quote', 'callout'].includes(block.type)) {
+      return [{ ...block, [block.type]: { ...withText, children: [...continuation, ...(children ?? [])] } }]
+    }
+    if (block.type === 'code') {
+      return [first, ...rest].map((rich_text) => ({ ...block, code: { ...normalized, rich_text } }))
+    }
+    return [{ ...block, [block.type]: withText }, ...continuation]
+  })
+}
+
+async function appendNotionBlocks(
+  append: typeof appendBlocks,
+  client: Client,
+  blockId: string,
+  blocks: any[]
+): Promise<void> {
+  const appendBatch = async (children: any[]) => {
+    const result = await append({ block_id: blockId, children, client })
+    if ('error' in result || ('apiResponses' in result && result.apiResponses === null)) {
+      throw new Error(
+        'error' in result && typeof result.error === 'string' && result.error
+          ? result.error
+          : i18n.t('message.error.notion.export')
+      )
+    }
+    return result
+  }
+  let pending: any[] = []
+  for (const block of blocks) {
+    const payload = block?.[block.type]
+    if (!payload?.children?.length || notionPayloadBytes(block) <= NOTION_BLOCK_CONTENT_BYTES) {
+      pending.push(block)
+      continue
+    }
+
+    // notion-helper splits sibling batches, but a single oversized parent needs separate child requests.
+    if (pending.length > 0) {
+      await appendBatch(pending)
+      pending = []
+    }
+    const [initial, remaining] =
+      block.type === 'table' ? [payload.children.slice(0, 1), payload.children.slice(1)] : [[], payload.children]
+    const result = await appendBatch([{ ...block, [block.type]: { ...payload, children: initial } }])
+    const responses = 'apiResponses' in result ? result.apiResponses : undefined
+    const createdId = Array.isArray(responses) ? responses[0]?.results?.[0]?.id : undefined
+    if (typeof createdId !== 'string') throw new Error(i18n.t('message.error.notion.export'))
+    await appendNotionBlocks(append, client, createdId, remaining)
+  }
+  if (pending.length > 0) await appendBatch(pending)
+}
+
 const convertMarkdownToNotionBlocks = async (markdown: string): Promise<any[]> => {
   const { markdownToBlocks } = await loadNotionDependencies()
-  return rewriteAlertQuotesToCallouts(markdownToBlocks(markdown), markdown)
+  // Martian's strict validation calls Node URL/path APIs unavailable in the renderer.
+  // Append batching is handled by notion-helper; never truncate the converted document.
+  const blocks = markdownToBlocks(resolveNotionReferences(markdown), {
+    strictImageUrls: false,
+    notionLimits: { truncate: false }
+  })
+  return normalizeNotionRichText(rewriteAlertQuotesToCallouts(restoreInvalidNotionImages(blocks), markdown))
 }
 
 const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<any[]> => {
@@ -896,12 +1180,10 @@ const convertThinkingToNotionBlocks = async (thinkingContent: string): Promise<a
   }
 
   try {
-    const { markdownToBlocks } = await loadNotionDependencies()
     // 预处理思维链内容：将HTML的<br>标签转换为真正的换行符
     const processedContent = thinkingContent.replace(/<br\s*\/?>/g, '\n')
 
-    // 使用 markdownToBlocks 处理思维链内容
-    const childrenBlocks = rewriteAlertQuotesToCallouts(markdownToBlocks(processedContent), processedContent)
+    const childrenBlocks = await convertMarkdownToNotionBlocks(processedContent)
 
     return [
       {
@@ -1028,25 +1310,14 @@ const executeNotionExport = async (title: string, buildBlocks: () => Promise<any
     })
     const response = await responsePromise
 
-    const exportPromise = appendBlocks({
-      block_id: response.id,
-      children: allBlocks,
-      client: notion
-    })
+    const exportPromise = appendNotionBlocks(appendBlocks, notion, response.id, allBlocks)
     const exportingToastKey = 'notion-export:exporting'
     toast.loading({
       key: exportingToastKey,
       title: i18n.t('message.loading.notion.exporting_progress'),
       promise: exportPromise.finally(() => toast.closeToast(exportingToastKey)).catch(() => undefined)
     })
-    const result = await exportPromise
-    if ('error' in result || ('apiResponses' in result && result.apiResponses === null)) {
-      throw new Error(
-        'error' in result && typeof result.error === 'string' && result.error
-          ? result.error
-          : i18n.t('message.error.notion.export')
-      )
-    }
+    await exportPromise
 
     toast.success(i18n.t('message.success.notion.export'))
     return true
@@ -1550,7 +1821,7 @@ export const exportTopicToNotes = async (topic: Topic, folderPath: string): Prom
 // scope for breaking the MessagesService <-> utils/export cycle.
 const exportNoteAsMarkdown = async (noteName: string, content: string): Promise<void> => {
   const markdown = `# ${noteName}\n\n${content}`
-  const fileName = removeSpecialCharactersForFileName(noteName) + '.md'
+  const fileName = getMarkdownExportFilename(noteName)
   const result = await window.api.file.save(fileName, markdown)
   if (result) {
     toast.success(i18n.t('message.success.markdown.export.specified'))
@@ -1607,15 +1878,15 @@ const exportNoteAsImageFile = async (noteName: string, noteId: string): Promise<
   }
 }
 
-interface NoteExportOptions {
+type NoteExportOptions = {
   node: { id: string; name: string; externalPath: string }
-  platform: 'markdown' | 'docx' | 'notion' | 'yuque' | 'joplin' | 'siyuan' | 'copyImage' | 'exportImage'
-}
+} & (
+  | { platform: 'markdown' | 'docx' | 'notion' | 'yuque' | 'joplin' | 'siyuan'; content: string }
+  | { platform: 'copyImage' | 'exportImage'; content?: never }
+)
 
-export const exportNote = async ({ node, platform }: NoteExportOptions): Promise<void> => {
+export const exportNote = async ({ node, platform, content }: NoteExportOptions): Promise<void> => {
   try {
-    const content = await window.api.file.readExternal(node.externalPath)
-
     switch (platform) {
       case 'copyImage':
         return await exportNoteAsImageToClipboard(node.id)

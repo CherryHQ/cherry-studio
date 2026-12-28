@@ -30,6 +30,7 @@ export interface SourceCandidate {
   readonly latestAt: number
   readonly malformedLineCount: number
   readonly sourcePath: AbsoluteFilePath
+  readonly excludeVerboseLogs?: boolean
 }
 
 export interface SourceCollection {

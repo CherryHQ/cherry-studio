@@ -563,13 +563,12 @@ describe('useInfiniteQuery / useInfiniteFlatItems type contracts', () => {
       const r = useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: '' } })
       // `pages[0]` is BranchMessagesResponse — assigning to that type compiles only
       // if the precise subtype (including `activeNodeId`) is preserved.
-      const _firstPage: BranchMessagesResponse | undefined = r.pages[0]
+      r.pages[0] satisfies BranchMessagesResponse | undefined
       // The `activeNodeId` extension field is exposed without cast.
-      const _activeNodeId: string | null | undefined = r.pages[0]?.activeNodeId
+      r.pages[0]?.activeNodeId satisfies string | null | undefined
       // mutate accepts the full subtype array (issue 14593 — would have failed
       // when mutate was typed `KeyedMutator<CursorPaginationResponse<T>[]>`).
-      const _mutate: SWRInfiniteKeyedMutator<BranchMessagesResponse[]> = r.mutate
-      void [_firstPage, _activeNodeId, _mutate]
+      r.mutate satisfies SWRInfiniteKeyedMutator<BranchMessagesResponse[]>
     }
   })
 
@@ -577,7 +576,7 @@ describe('useInfiniteQuery / useInfiniteFlatItems type contracts', () => {
     if ((false as boolean) === true) {
       const r = useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: '' } })
       // @ts-expect-error - `items` was removed; derive via useInfiniteFlatItems
-      void r.items
+      r.items
     }
   })
 
@@ -618,8 +617,7 @@ describe('useInfiniteQuery / useInfiniteFlatItems type contracts', () => {
       const messages = useInfiniteFlatItems(r.pages, { reverseItems: true })
       // messages is BranchMessage[] — assigning the head must match the page item
       // type, not collapse to unknown / any.
-      const _first: BranchMessagesResponse['items'][number] | undefined = messages[0]
-      void _first
+      messages[0] satisfies BranchMessagesResponse['items'][number] | undefined
     }
   })
 })
@@ -688,7 +686,6 @@ describe('unified useInfiniteQuery mock parity', () => {
           modelId: null,
           messageSnapshot: null,
           stats: null,
-          runtimeResumeToken: null,
           createdAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-01T00:00:00.000Z'
         } satisfies AgentSessionMessageEntity

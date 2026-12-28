@@ -153,6 +153,8 @@ describe('AnthropicImporter', () => {
       const [userMessage, assistantMessage] = importedConversation.messages
       expect(userMessage).toEqual({
         sourceId: 'msg-human-Hello',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:01.000Z',
         role: 'user',
         parts: [{ type: 'text', text: 'Hello' }]
       })
@@ -429,6 +431,80 @@ describe('AnthropicImporter', () => {
 
       const second = await importer.parse(JSON.stringify([noTitle]))
       expect(second.conversations[0].name).toBe('import.claude.untitled_conversation')
+    })
+
+    it('imports conversations with null or omitted name and summary', async () => {
+      const nullFields = conversation({
+        name: null,
+        summary: null,
+        chat_messages: [textMessage('human', 'hi')]
+      })
+      const omittedFields = conversation({
+        name: undefined,
+        summary: undefined,
+        chat_messages: [textMessage('human', 'hi')]
+      })
+      const nullNameWithSummary = conversation({
+        name: null,
+        summary: 'Recovered title',
+        chat_messages: [textMessage('human', 'hi')]
+      })
+
+      const result = await importer.parse(JSON.stringify([nullFields, omittedFields, nullNameWithSummary]))
+      expect(result.conversations.map((c) => c.name)).toEqual([
+        'import.claude.untitled_conversation',
+        'import.claude.untitled_conversation',
+        'Recovered title'
+      ])
+    })
+
+    it('handles tool_result blocks with null, omitted, or string content', async () => {
+      const assistant = {
+        uuid: 'a1',
+        text: '',
+        sender: 'assistant' as const,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+        content: [
+          { type: 'tool_use', id: 'tool-null', name: 'empty_tool', input: {} },
+          { type: 'tool_result', tool_use_id: 'tool-null', content: null, is_error: false },
+          { type: 'tool_use', id: 'tool-omitted', name: 'omitted_tool', input: {} },
+          { type: 'tool_result', tool_use_id: 'tool-omitted', is_error: true },
+          { type: 'tool_use', id: 'tool-string', name: 'string_tool', input: {} },
+          { type: 'tool_result', tool_use_id: 'tool-string', content: 'plain output', is_error: false }
+        ]
+      }
+
+      const result = await importer.parse(
+        JSON.stringify([conversation({ chat_messages: [textMessage('human', 'Q'), assistant] })])
+      )
+
+      expect(result.conversations[0].messages[1].parts).toEqual([
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'tool-null',
+          toolName: 'empty_tool',
+          input: {},
+          state: 'output-available',
+          output: ''
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'tool-omitted',
+          toolName: 'omitted_tool',
+          input: {},
+          state: 'output-error',
+          errorText: ''
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'tool-string',
+          toolName: 'string_tool',
+          input: {},
+          state: 'output-available',
+          output: 'plain output'
+        }
+      ])
     })
 
     it('imports multiple conversations separately', async () => {

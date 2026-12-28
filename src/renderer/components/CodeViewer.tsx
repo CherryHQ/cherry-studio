@@ -39,6 +39,11 @@ function isOutsideCodeViewport(virtualizer: {
   return offset + (virtualizer.scrollRect?.height ?? 0) < margin || offset > margin + virtualizer.getTotalSize()
 }
 
+/**
+ * @quirk tanstack-virtual-visibility-boundary: Wrap element/window offset observers to trigger React re-render whenever viewport visibility flips
+ * @why TanStack Virtual skips React notifications during ongoing scroll when a short block's [0, 0] range stays unchanged across viewport re-entry
+ * @revisit Remove wrapper if TanStack Virtual exposes visibility-change notifications independent of virtual row range deltas
+ */
 function observeCodeViewportOffset<TScroll extends Element | Window, TItem extends Element>(
   instance: Virtualizer<TScroll, TItem>,
   callback: (offset: number, isScrolling: boolean) => void
@@ -205,6 +210,16 @@ const CodeViewer = ({
   useLayoutEffect(() => {
     const root = shikiThemeRef.current
     if (!root) return
+    const isCurrentRoot = () => shikiThemeRef.current === root
+    const commitCapture = (nextCapture: typeof capture) =>
+      new Promise<void>((resolve) => {
+        captureCommitRef.current = resolve
+        setCapture(nextCapture)
+      })
+    const restoreScroll = (scrollTop: number) => {
+      const scroller = scrollerRef.current
+      if (scroller) scroller.scrollTop = scrollTop
+    }
     const prepare = async () => {
       const captureId = `${callerId}-capture`
       let captureTokens: HighlightResult | null = null
@@ -214,19 +229,13 @@ const CodeViewer = ({
       } finally {
         if (highlight) cleanupTokenizers(captureId)
       }
-      if (shikiThemeRef.current !== root) return () => {}
+      if (!isCurrentRoot()) return () => {}
       const scrollTop = scrollerRef.current?.scrollTop ?? 0
-      await new Promise<void>((resolve) => {
-        captureCommitRef.current = resolve
-        setCapture({ lines: rawLines, tokens: captureTokens })
-      })
+      await commitCapture({ lines: rawLines, tokens: captureTokens })
       return async () => {
-        if (shikiThemeRef.current !== root) return
-        await new Promise<void>((resolve) => {
-          captureCommitRef.current = resolve
-          setCapture(null)
-        })
-        if (scrollerRef.current) scrollerRef.current.scrollTop = scrollTop
+        if (!isCurrentRoot()) return
+        await commitCapture(null)
+        restoreScroll(scrollTop)
       }
     }
     const onPrepare = (event: Event) => {
@@ -597,6 +606,11 @@ const CodeViewer = ({
 
   // measure() drops every cached size and mounted rows never re-run measureElement, so seed
   // the rebuild from the DOM. Real deltas apply first; after measure() they are estimate error.
+  /**
+   * @quirk tanstack-virtual-measure-reseed: Observe a zero-height width probe and synchronously reseed mounted row offsetHeights after virtualizer.measure()
+   * @why TanStack measure() drops cached sizes without re-measuring mounted rows, causing CJK wrap underestimates, scrollbar oscillation, and ResizeObserver loops
+   * @revisit Remove manual DOM reseed if TanStack Virtual preserves or re-measures mounted row sizes synchronously during measure()
+   */
   const remeasureRows = useCallback(() => {
     const scroller = scrollerRef.current
     if (!scroller || capture) return
@@ -966,10 +980,13 @@ const VirtualizedRow = memo(
         )}
         style={{
           contain: wrapped ? 'content' : 'none',
+          // Paint containment clips to the line box; the margin keeps the fold button's focus halo whole.
+          overflowClipMargin: 3,
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
         }}>
         {showLineNumbers && (
           <span
+            data-message-search-exclude
             className="line-number mr-4 shrink-0 overflow-hidden text-right font-[inherit] tabular-nums opacity-[0.35] select-none"
             style={{ width: 'var(--gutter-width, 1.2ch)' }}>
             {index + 1}
@@ -983,7 +1000,8 @@ const VirtualizedRow = memo(
               size="icon-sm"
               aria-label={foldLabel}
               aria-expanded={!folded}
-              className="h-[var(--line-height)] w-4 select-none text-current opacity-65 hover:opacity-100 focus-visible:opacity-100"
+              // Positioned so its halo paints above the next token's forced-colors text backplate.
+              className="relative h-[var(--line-height)] w-4 text-current opacity-65 select-none hover:opacity-100 focus-visible:opacity-100"
               onClick={() => onToggleFold(index)}>
               {folded ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
             </Button>

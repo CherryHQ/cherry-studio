@@ -175,3 +175,97 @@
     Pop $1
     Pop $0
 !macroend
+
+!ifndef BUILD_UNINSTALLER
+  ; Canonicalize path syntax (., .., repeated/trailing backslashes) without requiring the directory to exist.
+  Function normalizeInstallPath
+    Exch $R0
+    Push $R1
+    Push $R2
+    ${If} $R0 != ""
+      StrCpy $R1 ""
+      System::Call 'kernel32::GetFullPathName(t R0, i ${NSIS_MAX_STRLEN}, t .R1, p 0) i.R2'
+      ${If} $R2 > 0
+      ${AndIf} $R2 < ${NSIS_MAX_STRLEN}
+      ${AndIf} $R1 != ""
+        StrCpy $R0 "$R1"
+      ${EndIf}
+      ${Do}
+        StrLen $R1 "$R0"
+        ${If} $R1 <= 3
+          ${Break}
+        ${EndIf}
+        StrCpy $R2 "$R0" 1 -1
+        ${If} $R2 != "\"
+          ${Break}
+        ${EndIf}
+        StrCpy $R0 "$R0" -1
+      ${Loop}
+    ${EndIf}
+    Pop $R2
+    Pop $R1
+    Exch $R0
+  FunctionEnd
+
+  !macro customInstall
+    ; NSIS records $OUTDIR as the shortcut working directory.
+    SetOutPath "$INSTDIR"
+
+    Push $R0
+    Push $R1
+    ; Use the selected scope's pre-uninstall folder; HKCU cleanup can clobber $installationDir.
+    ${If} $installMode == "all"
+      StrCpy $R0 "$perMachineInstallationFolder"
+    ${Else}
+      StrCpy $R0 "$perUserInstallationFolder"
+    ${EndIf}
+    ${If} $R0 != ""
+      Push $R0
+      Call normalizeInstallPath
+      Pop $R0
+      Push "$INSTDIR"
+      Call normalizeInstallPath
+      Pop $R1
+      ${If} $R0 != $R1
+        StrCpy $R0 "true"
+      ${Else}
+        StrCpy $R0 "false"
+      ${EndIf}
+    ${Else}
+      StrCpy $R0 "false"
+    ${EndIf}
+    Pop $R1
+
+    !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
+      ${IfNot} ${FileExists} "$newStartMenuLink"
+      ${OrIf} $R0 == "true"
+        !insertmacro createMenuDirectory
+        ClearErrors
+        CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+        ; Fall back to $appExe on creation or relocation-refresh failure so doStartApp never targets a missing or stale link.
+        ${IfNot} ${Errors}
+        ${AndIf} ${FileExists} "$newStartMenuLink"
+          WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+          StrCpy $launchLink "$newStartMenuLink"
+        ${Else}
+          ClearErrors
+          StrCpy $launchLink "$appExe"
+        ${EndIf}
+      ${EndIf}
+    !endif
+
+    !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
+      ${IfNot} ${isNoDesktopShortcut}
+        ${IfNot} ${FileExists} "$newDesktopLink"
+        ${OrIf} $R0 == "true"
+          CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+          ClearErrors
+          WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+          System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+        ${EndIf}
+      ${EndIf}
+    !endif
+
+    Pop $R0
+  !macroend
+!endif

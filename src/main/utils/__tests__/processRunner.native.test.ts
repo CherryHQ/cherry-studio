@@ -14,6 +14,19 @@ describe('executeCommand', () => {
     await expect(executeCommand(process.execPath, printStdout, { env: process.env })).resolves.toBe('command output')
   })
 
+  it('spawns cleanly when options.env contains embedded NUL bytes', async () => {
+    const poisonedEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      CHERRY_TEST_NUL: 'before\0after',
+      'CHERRY_BAD\0KEY': 'dropped'
+    }
+    await expect(
+      executeCommand(process.execPath, ['-e', 'process.stdout.write(process.env.CHERRY_TEST_NUL ?? "")'], {
+        env: poisonedEnv
+      })
+    ).resolves.toBe('beforeafter')
+  })
+
   it('can include status written to stderr without changing default stdout capture', async () => {
     const args = ['-e', "process.stderr.write('account status')"]
     await expect(executeCommand(process.execPath, args, { env: process.env, includeStderr: true })).resolves.toContain(

@@ -190,8 +190,6 @@ describe('poll', () => {
   it('fails fast on a terminal 4xx history response rather than looping to the timeout', async () => {
     const doFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
       // The signature is what types the recorded calls, and every answer is a 404.
-      void _input
-      void _init
       return new Response('not found', { status: 404 })
     })
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })

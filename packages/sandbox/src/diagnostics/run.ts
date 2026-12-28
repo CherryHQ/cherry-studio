@@ -26,7 +26,7 @@ export interface DiagnosticStep {
 
 /** Runs owned fixtures through the public manager. The caller owns the temporary root. */
 export async function runDiagnostics(
-  manager: SandboxManager,
+  manager: Pick<SandboxManager, 'probe' | 'start'>,
   group: DiagnosticGroup,
   base: SandboxSpec,
   signal: AbortSignal,

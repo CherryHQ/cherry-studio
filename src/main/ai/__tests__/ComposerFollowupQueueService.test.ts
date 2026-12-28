@@ -1,9 +1,12 @@
+import path from 'node:path'
+
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
+import type * as MainFileUtils from '@main/utils/file'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, COMPOSER_FOLLOWUPS_CACHE_KEY } from '@shared/ai/composerFollowups'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -11,14 +14,31 @@ import type { AbsoluteFilePath } from '@shared/types/file'
 import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
 
 const agentWorkspace = vi.hoisted(() => ({ path: '/workspace', type: 'user' as 'user' | 'system' }))
+const agentEnvironment = vi.hoisted(() => ({ current: null as { path: string } | null }))
+const useWin32Paths = vi.hoisted(() => ({ enabled: false }))
 
 vi.mock('@main/data/services/AgentSessionService', () => ({
-  agentSessionService: { getById: vi.fn(() => ({ workspace: agentWorkspace })) }
+  agentSessionService: { getById: vi.fn(() => ({ workspace: agentWorkspace, environment: agentEnvironment.current })) }
 }))
 
 vi.mock('@main/services/file', () => ({
   getMetadataByPath: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 }))
 }))
+
+vi.mock('@main/utils/file', async (importOriginal) => {
+  const actual = await importOriginal<typeof MainFileUtils>()
+  return {
+    ...actual,
+    isSameOrInside: vi.fn((candidate: string, container: string) => {
+      if (!useWin32Paths.enabled) return actual.isSameOrInside(candidate, container)
+      const a = path.win32.resolve(candidate).toLowerCase()
+      const b = path.win32.resolve(container).toLowerCase()
+      if (a === b) return true
+      const rel = path.win32.relative(b, a)
+      return rel.length > 0 && rel !== '..' && !rel.startsWith('..\\') && !path.win32.isAbsolute(rel)
+    })
+  }
+})
 
 const draft = { text: 'queued follow-up', tokens: [] }
 const payload = (overrides: Partial<ComposerQueuedMessagePayload> = {}): ComposerQueuedMessagePayload => ({
@@ -58,9 +78,13 @@ describe('ComposerFollowupQueueService', () => {
   let windows: ReturnType<typeof createWindowManager>
   let statusListeners: Map<string, (value: unknown) => void>
   let createInternalEntry: ReturnType<typeof vi.fn>
+  let deliveryKick: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
+    agentWorkspace.path = '/workspace'
     agentWorkspace.type = 'user'
+    agentEnvironment.current = null
+    useWin32Paths.enabled = false
     BaseService.resetInstances()
     MockMainCacheServiceUtils.resetMocks()
     MockApplicationUtils.resetServices()
@@ -75,6 +99,8 @@ describe('ComposerFollowupQueueService', () => {
     dispatch = vi.fn(async () => ({ mode: 'started' }))
     createInternalEntry = vi.fn(async () => ({ id: 'entry-1' }))
     windows = createWindowManager()
+    deliveryKick = vi.fn()
+    MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: deliveryKick })
     MockApplicationUtils.setService('AiStreamManager', { dispatch })
     MockApplicationUtils.setService('WindowManager', windows.manager)
     MockApplicationUtils.setService('FileManager', {
@@ -122,6 +148,22 @@ describe('ComposerFollowupQueueService', () => {
     expect(item.id).toBeTruthy()
   })
 
+  it('lets composer follow-ups own the next turn and wakes deliveries once they no longer block', () => {
+    const agentTopicId = 'agent-session:agent-session-1'
+    const item = service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    expect(service.hasRunnableItemsForSession('agent-session-1')).toBe(true)
+    expect(deliveryKick).not.toHaveBeenCalled()
+
+    service.setPaused(agentTopicId, true)
+    expect(service.hasRunnableItemsForSession('agent-session-1')).toBe(false)
+    expect(deliveryKick).toHaveBeenCalledWith('agent-session-1')
+
+    deliveryKick.mockClear()
+    service.remove(agentTopicId, item.id)
+    expect(deliveryKick).toHaveBeenCalledWith('agent-session-1')
+  })
+
   it('resolves concurrent cross-window edit and remove operations in main memory', () => {
     const item = service.enqueue({ topicId, draft, payload: payload() })
 
@@ -134,6 +176,23 @@ describe('ComposerFollowupQueueService', () => {
 
     expect(service.remove(topicId, item.id)).toBe(true)
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+  })
+
+  it('retains the composer Default choice for editing but dispatches its captured effective effort', async () => {
+    const item = service.enqueue({
+      topicId,
+      draft,
+      payload: payload({ reasoningEffort: 'low', reasoningEffortSelection: 'default' })
+    })
+    expect(service.beginEdit(topicId, item.id, 'window-1')?.payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+    expect(service.releaseEdit(topicId, item.id, 'window-1')).toBe(true)
+    await expect(service.send(topicId, item.id)).resolves.toBe(true)
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.reasoningEffort).toBe('low')
+    expect(request).not.toHaveProperty('reasoningEffortSelection')
   })
 
   it('steers a queued item through the normal stream dispatch path', async () => {
@@ -287,6 +346,206 @@ describe('ComposerFollowupQueueService', () => {
     )
   })
 
+  it('uses a direct file reference for files inside the bound workspace environment', async () => {
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '/worktrees/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const envFilePath = '/worktrees/session-env/src/index.ts' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-env',
+            path: envFilePath,
+            name: 'index.ts',
+            origin_name: 'index.ts',
+            ext: '.ts',
+            size: 12,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).not.toHaveBeenCalled()
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject({
+      type: 'file',
+      url: 'file:///worktrees/session-env/src/index.ts',
+      filename: 'index.ts',
+      providerMetadata: {
+        cherry: {
+          fileTokenSourceId: 'source-env',
+          originalPath: envFilePath
+        }
+      }
+    })
+    expect(request.userMessageParts.at(-1)?.providerMetadata?.cherry?.fileEntryId).toBeUndefined()
+  })
+
+  it('internalizes parent-workspace files outside the bound workspace environment', async () => {
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '/worktrees/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const parentFilePath = '/workspace/parent.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-parent',
+            path: parentFilePath,
+            name: 'parent.txt',
+            origin_name: 'parent.txt',
+            ext: '.txt',
+            size: 8,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: parentFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject({
+      type: 'file',
+      url: 'file:///internal/entry-1.txt',
+      filename: 'parent.txt',
+      providerMetadata: {
+        cherry: {
+          fileEntryId: 'entry-1',
+          fileTokenSourceId: 'source-parent',
+          originalPath: parentFilePath
+        }
+      }
+    })
+  })
+
+  it('internalizes files when a system workspace carries an environment path', async () => {
+    agentWorkspace.type = 'system'
+    agentEnvironment.current = { path: '/worktrees/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const envFilePath = '/worktrees/session-env/notes.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-system-env',
+            path: envFilePath,
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: envFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+  })
+
+  it('internalizes Windows UNC environment attachments via managed copy without pausing the queue', async () => {
+    useWin32Paths.enabled = true
+    agentWorkspace.path = 'C:\\workspace'
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '\\\\server\\share\\session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const uncFilePath = '\\\\server\\share\\session-env\\notes.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-unc',
+            path: uncFilePath,
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: uncFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject({
+      type: 'file',
+      url: 'file:///internal/entry-1.txt',
+      filename: 'notes.txt',
+      providerMetadata: {
+        cherry: {
+          fileEntryId: 'entry-1',
+          fileTokenSourceId: 'source-unc',
+          originalPath: uncFilePath
+        }
+      }
+    })
+    expect(service.hasQueuedItems(agentTopicId)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))).toBeUndefined()
+  })
+
+  it('internalizes forward-slash UNC environment attachments instead of collapsing leading slashes', async () => {
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '//server/share/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const uncFilePath = '//server/share/session-env/notes.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-unc-slash',
+            path: uncFilePath,
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: uncFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    expect(service.hasQueuedItems(agentTopicId)).toBe(false)
+  })
+
   it('materializes attachment bytes in main when dispatching a queued draft', async () => {
     const item = service.enqueue({
       topicId,
@@ -318,5 +577,171 @@ describe('ComposerFollowupQueueService', () => {
       mediaType: 'text/plain',
       filename: 'notes.txt'
     })
+  })
+
+  it('does not drain a second queued item while the head item is still preparing attachments', async () => {
+    let resolveEntry!: (entry: { id: string }) => void
+    createInternalEntry.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveEntry = resolve
+        })
+    )
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first with attachment', tokens: [] },
+      payload: payload({
+        text: 'first with attachment',
+        userMessageParts: [{ type: 'text', text: 'first with attachment' }],
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            data: Uint8Array.from([1, 2, 3]),
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 3,
+            type: 'document'
+          }
+        ]
+      })
+    })
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second plain text', tokens: [] },
+      payload: payload({
+        text: 'second plain text',
+        userMessageParts: [{ type: 'text', text: 'second plain text' }]
+      })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(createInternalEntry).toHaveBeenCalledTimes(1))
+
+    // Enqueuing a third follow-up while `first` is preparing attachments triggers maybeDrain
+    // before the stream status leaves `done`.
+    const third = service.enqueue({
+      topicId,
+      draft: { text: 'third', tokens: [] },
+      payload: payload({ text: 'third', userMessageParts: [{ type: 'text', text: 'third' }] })
+    })
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+
+    resolveEntry({ id: 'entry-1' })
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({
+      topicId,
+      userMessageParts: [
+        { type: 'text', text: 'first with attachment' },
+        expect.objectContaining({ type: 'file', filename: 'notes.txt' })
+      ]
+    })
+
+    const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+    expect(snapshot?.paused).toBe(false)
+    expect(snapshot?.items.map((item) => item.id)).toEqual([second.id, third.id])
+    expect(first.id).toBeTruthy()
+  })
+
+  it('does not double-dispatch or spuriously pause when a drain trigger arrives during an in-flight dispatch', async () => {
+    let resolveDispatch!: (response: { mode: 'started' }) => void
+    dispatch.mockImplementationOnce(
+      () =>
+        new Promise<{ mode: 'started' }>((resolve) => {
+          resolveDispatch = resolve
+        })
+    )
+    dispatch.mockImplementationOnce(async () => ({ mode: 'blocked' }))
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first', tokens: [] },
+      payload: payload({ text: 'first', userMessageParts: [{ type: 'text', text: 'first' }] })
+    })
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second', tokens: [] },
+      payload: payload({ text: 'second', userMessageParts: [{ type: 'text', text: 'second' }] })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+
+    const third = service.enqueue({
+      topicId,
+      draft: { text: 'third', tokens: [] },
+      payload: payload({ text: 'third', userMessageParts: [{ type: 'text', text: 'third' }] })
+    })
+    await Promise.resolve()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+
+    resolveDispatch({ mode: 'started' })
+    await vi.waitFor(() => {
+      const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+      expect(snapshot?.items.map((item) => item.id)).toEqual([second.id, third.id])
+    })
+
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.paused).toBe(false)
+    expect(first.id).toBeTruthy()
+  })
+
+  it('refuses to remove a queued item while its dispatch is already in flight', async () => {
+    let resolveEntry!: (entry: { id: string }) => void
+    createInternalEntry.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveEntry = resolve
+        })
+    )
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first', tokens: [] },
+      payload: payload({
+        text: 'first',
+        userMessageParts: [{ type: 'text', text: 'first' }],
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            data: Uint8Array.from([1, 2, 3]),
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 3,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(createInternalEntry).toHaveBeenCalledTimes(1))
+
+    expect(service.remove(topicId, first.id)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([
+      expect.objectContaining({ id: first.id, sending: true })
+    ])
+
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second', tokens: [] },
+      payload: payload({ text: 'second', userMessageParts: [{ type: 'text', text: 'second' }] })
+    })
+    await Promise.resolve()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    resolveEntry({ id: 'entry-1' })
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items.map((item) => item.id)).toEqual([
+      second.id
+    ])
   })
 })

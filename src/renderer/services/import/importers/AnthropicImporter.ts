@@ -3,6 +3,7 @@ import i18n from '@renderer/i18n/resolver'
 import type { DynamicToolUIPart, ModelSnapshot, ReasoningUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 
+import { importTimestamp } from '../importTimestamp'
 import type { ConversationImporter, ImportConversation, ImportMessageNode, ImportResult } from '../types'
 
 const logger = loggerService.withContext('AnthropicImporter')
@@ -45,7 +46,7 @@ interface AnthropicToolUseBlock {
 interface AnthropicToolResultBlock {
   type: 'tool_result'
   tool_use_id: string | null
-  content: AnthropicToolResultContent[]
+  content?: string | AnthropicToolResultContent[] | null
   is_error: boolean
 }
 
@@ -62,6 +63,8 @@ type AnthropicContentBlock =
 
 interface AnthropicMessage {
   uuid: string
+  created_at?: string
+  updated_at?: string
   parent_message_uuid?: string | null
   text?: string
   content?: AnthropicContentBlock[]
@@ -70,9 +73,10 @@ interface AnthropicMessage {
 
 interface AnthropicConversation {
   uuid: string
-  name: string
-  summary: string
+  name?: string | null
+  summary?: string | null
   created_at: string
+  updated_at?: string
   model?: string | null
   current_leaf_message_uuid?: string | null
   chat_messages: AnthropicMessage[]
@@ -177,7 +181,16 @@ export class AnthropicImporter implements ConversationImporter {
    * Extract text from tool_result content items
    */
   private extractToolResultContent(block: AnthropicToolResultBlock): string {
-    return block.content.map((item) => item.text).join('\n\n')
+    if (typeof block.content === 'string') {
+      return block.content
+    }
+    if (!Array.isArray(block.content)) {
+      return ''
+    }
+    return block.content
+      .map((item) => (typeof item?.text === 'string' ? item.text : ''))
+      .filter(Boolean)
+      .join('\n\n')
   }
 
   /**
@@ -322,6 +335,8 @@ export class AnthropicImporter implements ConversationImporter {
 
     return {
       sourceId: anthropicMessage.uuid,
+      createdAt: importTimestamp(anthropicMessage.created_at),
+      updatedAt: importTimestamp(anthropicMessage.updated_at),
       ...(parentSourceId ? { parentSourceId } : {}),
       role,
       parts,
@@ -347,7 +362,9 @@ export class AnthropicImporter implements ConversationImporter {
     }
 
     const name =
-      conversation.name.trim() || conversation.summary.trim() || i18n.t('import.claude.untitled_conversation')
+      (typeof conversation.name === 'string' ? conversation.name.trim() : '') ||
+      (typeof conversation.summary === 'string' ? conversation.summary.trim() : '') ||
+      i18n.t('import.claude.untitled_conversation')
 
     const messagesById = new Map(conversation.chat_messages.map((message) => [message.uuid, message]))
     const usableMessageIds = new Set(usableMessages.map((message) => message.uuid))
@@ -382,6 +399,8 @@ export class AnthropicImporter implements ConversationImporter {
     return {
       name,
       messages,
+      createdAt: importTimestamp(conversation.created_at),
+      lastActivityAt: importTimestamp(conversation.updated_at),
       // API-style exports name the active branch leaf, which is not always the last
       // exported message; fall back to export order when it is missing or unusable.
       activeSourceId: resolveUsableSourceId(conversation.current_leaf_message_uuid) ?? messages.at(-1)?.sourceId

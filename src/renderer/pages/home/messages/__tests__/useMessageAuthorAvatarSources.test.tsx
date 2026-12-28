@@ -85,7 +85,7 @@ describe('frozen message avatar sources', () => {
       .mockReturnValueOnce(
         new Promise((resolve) => {
           finish = resolve
-        }) as never
+        })
       )
       .mockResolvedValueOnce({ [id(1)]: '/new.webp' })
     const { result, rerender } = renderHook(({ items }) => useMessageAuthorAvatarSources(items), {
