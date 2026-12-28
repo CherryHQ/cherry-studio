@@ -311,3 +311,48 @@ it('keeps the last selection across locale changes even if an older request fini
   const page = await publication.openPage('a', { kind: 'selection', token: latest, scope }, signal)
   expect(page.request).toMatchObject({ locale: 'en-us', target: { number: 13 } })
 })
+
+it('limits display props to the approved contribution and requires a matching fallback in the same reading', async () => {
+  const { provider, read } = fixture()
+  const pages = new Map([['detail', 'page']])
+  const declaration = { ...provider.declaration, header: { id: 'current', label: 'Current' } }
+  const workers = { protocol: 1 as const, digest: 'b'.repeat(128), header: { id: 'current', source: 'code' } }
+  const publication = new SurfacePublication({ ...provider, declaration }, pages, undefined, workers)
+  expect(() => new SurfacePublication(provider, pages, undefined, workers)).toThrow(/contribution/)
+  expect(
+    () =>
+      new SurfacePublication(
+        {
+          ...provider,
+          declaration: {
+            ...declaration,
+            header: { ...declaration.header, route: 'detail' }
+          }
+        },
+        pages,
+        undefined,
+        workers
+      )
+  ).toThrow(/contribution/)
+  const viewProps = { header: { number: 42 }, summary: { number: 17 } }
+  const source = { ...snapshot(17), header: snapshot(42).summary, actions: snapshot(42, 17).actions, viewProps }
+  read.mockResolvedValueOnce(source)
+  const first = await publication.read(windowA, scope, signal)
+  expect(first.viewProps?.header).toEqual({ number: 42 })
+  expect(first.viewProps?.summary).toBeUndefined()
+  expect(read).toHaveBeenCalledOnce()
+  read.mockResolvedValueOnce({ ...snapshot(17), viewProps })
+  await expect(publication.read(windowA, scope, signal)).rejects.toThrow(/fallback/)
+  await expect(publication.select(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  const invalid: Array<Record<string, string | number | string[]>> = [
+    { key: 'replace' },
+    { ref: 'replace' },
+    { children: ['other'] },
+    { title: 'x'.repeat(65536) },
+    { n: NaN }
+  ]
+  for (const header of invalid) {
+    read.mockResolvedValueOnce({ ...source, viewProps: { header } })
+    await expect(publication.read(windowA, scope, signal)).rejects.toThrow()
+  }
+})

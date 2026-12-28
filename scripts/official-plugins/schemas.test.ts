@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { releaseVersion } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
-import { generateSchemas } from './schemas'
+import { generateSchemas, generateWorkerSchema } from './schemas'
 
 const files = generateSchemas()
 const ajv = new Ajv2020({ strictRequired: false })
@@ -13,6 +13,23 @@ const validatePlugin = ajv.compile(load('plugin.schema.json'))
 const validateCatalog = ajv.compile(load('catalog.schema.json'))
 
 describe('generated plugin schemas', () => {
+  it('keeps the reviewed Worker entry out of the published 1.0 extension contract', () => {
+    const schema = JSON.parse(generateWorkerSchema())
+    const validate = ajv.compile(schema)
+    const entry = { id: 'reviews', entry: './com.cherryai.studio/workers/summary.mjs' }
+    const extension = {
+      ...load('examples/github.json').extensions['com.cherryai.studio'],
+      $schema: schema.$id,
+      engines: { sdk: '^1.1.0', cherry: '^2' },
+      hostAccess: ['ui.worker'],
+      workers: { protocol: 1, summary: entry }
+    }
+    expect(validate(extension)).toBe(true)
+    expect(validateExtension(extension)).toBe(false)
+    expect(validate({ ...extension, hostAccess: [] })).toBe(false)
+    expect(validate({ ...extension, workers: { protocol: 1, header: entry } })).toBe(false)
+  })
+
   it('reproduces both examples and validates them with the standalone, composed and offline contracts', () => {
     expect(generateSchemas()).toEqual(files)
     for (const file of ['examples/minimal.json', 'examples/github.json']) {

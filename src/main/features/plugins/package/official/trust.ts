@@ -30,7 +30,12 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
   const access = {
     hostAccess: [...extension.hostAccess].sort(),
     native: Object.keys(extension.native).sort(),
-    hosted: Object.keys(extension.contributes?.mcpServers ?? {}).sort()
+    hosted: Object.keys(extension.contributes?.mcpServers ?? {}).sort(),
+    workers: extension.workers && {
+      protocol: extension.workers.protocol,
+      summary: extension.workers.summary?.id,
+      header: extension.workers.header?.id
+    }
   }
   return createHash('sha256').update(JSON.stringify(access)).digest('hex')
 }
