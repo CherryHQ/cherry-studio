@@ -5539,7 +5539,7 @@ it('wires MCP alias identity against the full inline and deferred request catalo
   } finally {
     names.forEach((name) => registry.deregister(name))
   }
-  })
+})
 
 describe('model custom reasoning opt-out vocabulary', () => {
   async function sendCustomReasoning(
