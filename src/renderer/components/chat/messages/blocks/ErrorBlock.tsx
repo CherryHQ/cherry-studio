@@ -96,10 +96,13 @@ function useProviderDisplayName(providerId: string | undefined): string {
 const ProviderLinkedErrorText: React.FC<{ i18nKey: string; providerId: string }> = ({ i18nKey, providerId }) => {
   const { navigateToRoute } = useMessageListActions()
   const providerName = useProviderDisplayName(providerId)
+  // Trans parses interpolated text as markup, so a name like `Backup <strong>QA</strong>` would
+  // render as elements. An empty value plus element children keeps the configured name literal.
+  const providerLabelNode = <React.Fragment key="provider-name">{providerName}</React.Fragment>
   return (
     <Trans
       i18nKey={i18nKey}
-      values={{ provider: providerName }}
+      values={{ provider: '' }}
       components={{
         provider:
           navigateToRoute && !isManagedCherryProviderId(providerId) ? (
@@ -109,10 +112,11 @@ const ProviderLinkedErrorText: React.FC<{ i18nKey: string; providerId: string }>
               onClick={(event) => {
                 event.stopPropagation()
                 void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
-              }}
-            />
+              }}>
+              {[providerLabelNode]}
+            </button>
           ) : (
-            <span />
+            <span>{[providerLabelNode]}</span>
           )
       }}
     />
@@ -131,7 +135,8 @@ const MessageErrorInfo: React.FC<{
     navigateErrorTarget,
     notifyError,
     regenerateMessage,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    renderCompactionRecoveryActions
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -154,15 +159,23 @@ const MessageErrorInfo: React.FC<{
     (!errorI18nKey &&
       (errorMessage === 'Durable response ended: length' ||
         (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
+  // A durable submission only lands here with `stop` when the message ended
+  // while a tool call was still open (#27765): the producer classifies it as
+  // `no-final-answer` precisely because the final answer never came. The raw
+  // string is an internal detail — show the actionable retry heading instead.
+  const isToolCallStreamEnded = !errorI18nKey && errorMessage === 'Durable response ended: stop'
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
-    : typeof errorI18nKey === 'string'
-      ? `error.${errorI18nKey}`
-      : ''
+    : isToolCallStreamEnded
+      ? 'error.stream_ended_before_tool_completed'
+      : typeof errorI18nKey === 'string'
+        ? `error.${errorI18nKey}`
+        : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
   // A key that names an explicit provider or interpolates <provider> stays in the info (link form).
   const useAppOwnedHeading =
-    hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
+    hasAppOwnedI18nKey &&
+    (isOutputTruncation || isToolCallStreamEnded || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
   const messageErrorKey = errorMessage ? `error.${errorMessage}` : ''
 
   const authentication = getProviderAuthenticationFailure(error)
@@ -262,8 +275,8 @@ const MessageErrorInfo: React.FC<{
     if (claudeCodeExitMessage) return claudeCodeExitMessage
     if (claudeCodeLogin) return t('error.notice.claude_code_login.info')
     if (hasAppOwnedI18nKey) {
-      // The output cutoff heading already says what happened and how to recover.
-      if (isOutputTruncation) return undefined
+      // The output cutoff and open-tool-call headings already say what happened and how to recover.
+      if (isOutputTruncation || isToolCallStreamEnded) return undefined
       const linkedProviderId = useAppOwnedHeading ? undefined : (errorProviderId ?? providerId)
       if (linkedProviderId) {
         return <ProviderLinkedErrorText i18nKey={appOwnedErrorKey} providerId={linkedProviderId} />
@@ -363,7 +376,13 @@ const MessageErrorInfo: React.FC<{
       info={info}
       wrapInfo={currentDiagnosis?.status === 'failed'}
       action={action}
-      extra={classification.i18nKey === CODEX_MODEL_UNSUPPORTED_KEY ? renderLocalAgentUpgrade?.() : undefined}
+      extra={
+        classification.i18nKey === CODEX_MODEL_UNSUPPORTED_KEY
+          ? renderLocalAgentUpgrade?.()
+          : classification.i18nKey === 'error.diagnosis.compaction_content_filtered'
+            ? renderCompactionRecoveryActions?.(message)
+            : undefined
+      }
       onOpenDetail={openErrorDetail ? showErrorDetail : undefined}
       onDismiss={removeMessageErrorPart ? onRemoveErrorPart : undefined}
     />

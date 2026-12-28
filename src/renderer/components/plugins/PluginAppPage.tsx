@@ -30,7 +30,7 @@ export function PluginAppPage({
   const { t } = useTranslation()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const entry = useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return registry
       .getExtensions(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginId && item.contribution.id === pageId)

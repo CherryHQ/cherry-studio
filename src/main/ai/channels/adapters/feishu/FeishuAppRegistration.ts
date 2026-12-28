@@ -11,6 +11,7 @@ import { delay } from 'es-toolkit'
 
 import { loggerService } from '@logger'
 import type { FeishuDomain } from '@shared/data/types/channel'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { ChannelQrLoginError } from '../../utils'
 
@@ -57,7 +58,7 @@ async function postRegistration(
     return JSON.parse(text) as Record<string, unknown>
   } catch {
     throw new ChannelQrLoginError(
-      `Invalid JSON from Feishu registration API: ${text.slice(0, 200)}`,
+      `Invalid JSON from Feishu registration API: ${text.slice(0, clampSurrogateBoundary(text, 200))}`,
       'INVALID_RESPONSE'
     )
   }

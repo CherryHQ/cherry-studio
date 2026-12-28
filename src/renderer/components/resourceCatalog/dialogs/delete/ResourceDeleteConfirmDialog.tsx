@@ -18,6 +18,7 @@ import {
   useSkillMutationsById
 } from '@renderer/hooks/resourceCatalog'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
+import { useRestoreSessionForUndo, useRestoreTopic } from '@renderer/hooks/useConversationRestore'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { ipcApi } from '@renderer/ipc'
 import { restoreRecycleBinUndoGroup, showRecycleBinUndo } from '@renderer/services/recycleBinFeedback'
@@ -74,7 +75,7 @@ const AssistantDeleteDialog: FC<{
   const { trigger: restoreAssistant } = useMutation('POST', '/assistants/:id/restore', {
     refresh: ['/assistants', '/assistants/*']
   })
-  const { trigger: restoreTopic } = useMutation('POST', '/topics/:id/restore', { refresh: ['/topics'] })
+  const restoreTopic = useRestoreTopic()
   const refreshAffected = useCallback(async () => {
     const outcomes = await Promise.allSettled(['/assistants', '/assistants/*', '/topics'].map((key) => invalidate(key)))
     for (const outcome of outcomes) {
@@ -113,7 +114,7 @@ const AssistantDeleteDialog: FC<{
             },
             related: {
               ids: deletedTopicIds,
-              restore: (id) => restoreTopic({ params: { id } }),
+              restore: restoreTopic,
               getActive: (id) => dataApiService.get(`/topics/${id}`)
             },
             refresh: refreshAffected
@@ -144,10 +145,7 @@ const AgentDeleteDialog: FC<{
   const invalidate = useInvalidateCache()
   const closeConversationTabs = useCloseConversationTabs()
   const restoreAgent = useCallback((agentId: string) => ipcApi.request('ai.agent.restore', { agentId }), [])
-  const restoreSession = useCallback(
-    (sessionId: string) => ipcApi.request('ai.agent.session.restore', { sessionId }),
-    []
-  )
+  const restoreSession = useRestoreSessionForUndo()
   const refreshAffected = useCallback(async () => {
     const outcomes = await Promise.allSettled(['/agents', '/agents/*', '/agent-sessions'].map((key) => invalidate(key)))
     for (const outcome of outcomes) {

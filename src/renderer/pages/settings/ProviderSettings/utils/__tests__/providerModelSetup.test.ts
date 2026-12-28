@@ -4,8 +4,10 @@ import type { BulkUpdateModelsDto } from '@shared/data/api/schemas/models'
 import { MODELS_BULK_UPDATE_MAX_ITEMS } from '@shared/data/api/schemas/models'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { persistProviderModels } from '../providerModelSetup'
+import { getProviderSetupErrorDetails, persistProviderModels } from '../providerModelSetup'
 
 function makeModel(index: number): Model {
   return {
@@ -43,5 +45,45 @@ describe('persistProviderModels', () => {
     expect(updateModels.mock.calls.map(([items]) => items.length)).toEqual([MODELS_BULK_UPDATE_MAX_ITEMS, 1])
     expect(persisted).toHaveLength(models.length)
     expect(persisted.every((model) => model.isEnabled && !model.isHidden)).toBe(true)
+  })
+})
+
+describe('getProviderSetupErrorDetails', () => {
+  function makeProviderError(statusCode: number, message: string) {
+    return new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
+      name: 'AI_APICallError',
+      message,
+      stack: null,
+      statusCode,
+      responseBody: null,
+      data: null
+    })
+  }
+
+  it('masks a saved key in the diagnostic while keeping its HTTP status and diagnosis', () => {
+    const { i18nKey, diagnostic } = getProviderSetupErrorDetails(
+      makeProviderError(403, 'Access denied for sk-existing'),
+      ['sk-existing']
+    )
+
+    expect(i18nKey).toBe('error.diagnosis.permission')
+    expect(diagnostic).toMatchObject({ statusCode: 403 })
+    expect(JSON.stringify(diagnostic)).not.toContain('sk-existing')
+    expect(diagnostic.message).toContain('Access denied for')
+  })
+
+  it('preserves the detail when a header value is shorter than four characters', () => {
+    const { diagnostic } = getProviderSetupErrorDetails(makeProviderError(502, 'Gateway failed after 2 attempts'), [
+      ' 2 '
+    ])
+
+    expect(diagnostic.message).toBe('Gateway failed after 2 attempts')
+  })
+
+  it('masks a saved key in a plain error without a structured status', () => {
+    const { diagnostic } = getProviderSetupErrorDetails(new Error('Request rejected for sk-existing'), ['sk-existing'])
+
+    expect(diagnostic.message).toContain('Request rejected for')
+    expect(diagnostic.message).not.toContain('sk-existing')
   })
 })

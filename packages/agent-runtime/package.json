@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "description": "Harness-neutral agent runtime contracts and observation utilities.",
   "license": "MIT",
   "repository": {
@@ -40,10 +40,13 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/agent-runtime/tsconfig.json"
   },
   "dependencies": {
+    "@types/json-schema": "7.0.15",
     "ai": "6.0.185",
+    "cross-spawn": "7.1.2",
     "zod": "4.6.6"
   },
   "devDependencies": {
+    "@types/cross-spawn": "6.0.6",
     "@types/node": "^24.10.4",
     "tsdown": "0.23.8",
     "typescript": "7.1.2",

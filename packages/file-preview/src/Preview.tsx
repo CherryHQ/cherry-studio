@@ -14,7 +14,12 @@ import {
 import { ErrorBoundary } from 'react-error-boundary'
 import { I18nextProvider, useTranslation } from 'react-i18next'
 
-import { DialogPortalContainerProvider, EmptyState, PortalContainerProvider } from '@cherrystudio/ui'
+import {
+  DialogPortalContainerProvider,
+  EmptyState,
+  PortalContainerProvider,
+  useDialogPortalContainer
+} from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { FilePreviewLayout } from './FilePreviewLayout'
@@ -96,6 +101,7 @@ function PreviewSession({
   onRequestOpen,
   errorDetail
 }: Omit<PreviewProps, 'locale'>) {
+  const outerDialogPortalContainer = useDialogPortalContainer()
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const [session, setSession] = useState<{
     source: PreviewSource
@@ -163,6 +169,7 @@ function PreviewSession({
   const host = useMemo(
     () => ({
       root,
+      dialogPortalContainer: outerDialogPortalContainer,
       resources,
       options,
       onDiagnostic: reportDiagnostic,
@@ -174,6 +181,7 @@ function PreviewSession({
     }),
     [
       root,
+      outerDialogPortalContainer,
       resources,
       options,
       reportDiagnostic,

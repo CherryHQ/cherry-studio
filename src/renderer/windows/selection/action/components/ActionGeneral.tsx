@@ -11,7 +11,7 @@ import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { chat, writing, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import { useAssistant } from '@renderer/hooks/useAssistant'
-import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
+import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
@@ -88,7 +88,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
     sendMessage,
     stop: stopChat,
     projection
-  } = useStreamCommands(temporaryTopicId ?? '', (_err, cause) => {
+  } = useProjectedStream(temporaryTopicId ?? '', (_err, cause) => {
     setIsPreparing(false)
     setCompletionError({ message: getSelectionActionErrorMessage(cause, t), cause })
   })

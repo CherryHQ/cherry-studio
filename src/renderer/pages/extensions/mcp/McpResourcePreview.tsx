@@ -77,7 +77,7 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
         uri,
         requestId,
         maxChars: 16_384,
-        refresh: revision > 0
+        refresh: true
       })
       .then(
         (result) => {

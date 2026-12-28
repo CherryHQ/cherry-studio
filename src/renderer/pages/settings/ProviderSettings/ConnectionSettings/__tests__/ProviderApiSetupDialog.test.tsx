@@ -705,6 +705,167 @@ describe('ProviderApiSetupDialog', () => {
     ).toBeInTheDocument()
   })
 
+  async function failVerification(message: string, statusCode: number, modelName = 'alpha') {
+    checkApiMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
+        name: 'AI_APICallError',
+        message,
+        stack: null,
+        statusCode,
+        responseBody: null,
+        data: null
+      })
+    )
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+    await screen.findAllByText(modelName)
+    fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
+    return screen.findByRole('listitem', {
+      name: `settings.provider.api_setup.progress.check_model_named:${modelName} settings.models.check.failed`
+    })
+  }
+
+  async function openedDiagnostic() {
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+    await waitFor(() => expect(showErrorDetailPopup).toHaveBeenCalled())
+    return JSON.stringify(showErrorDetailPopup.mock.calls[0]?.[0])
+  }
+
+  // The upstream text is the raw cause: the notice names the diagnosis and Details carries the masked text.
+  it.each([
+    {
+      scenario: 'keeps the HTTP 403 migration message in Details',
+      statusCode: 403,
+      message: 'Sonar is now the Agent API. Use /v1/responses instead of /chat/completions.',
+      diagnosis: 'error.diagnosis.permission',
+      keysUnavailable: false,
+      detail: 'Sonar is now the Agent API.'
+    },
+    {
+      scenario: 'masks the rejected key for HTTP 401',
+      statusCode: 401,
+      message: 'Invalid API key: sk-existing',
+      diagnosis: 'error.diagnosis.auth',
+      keysUnavailable: false,
+      detail: 'Invalid API key:'
+    },
+    {
+      scenario: 'offers no Details for HTTP 401 when stored keys are unavailable',
+      statusCode: 401,
+      message: 'Invalid API key: sk-existing',
+      diagnosis: 'error.diagnosis.auth',
+      keysUnavailable: true
+    },
+    {
+      scenario: 'offers no Details for HTTP 401 when a saved key is too short to mask',
+      statusCode: 401,
+      message: 'Gateway rejected k12',
+      diagnosis: 'error.diagnosis.auth',
+      keysUnavailable: false,
+      savedKey: 'k12'
+    },
+    {
+      scenario: 'preserves HTTP 502 prose containing a short descriptive header value',
+      statusCode: 502,
+      message: 'Gateway failed after 2 attempts',
+      diagnosis: 'error.diagnosis.server',
+      keysUnavailable: false,
+      extraHeaders: { 'X-Client-Version': '2' },
+      detail: 'Gateway failed after 2 attempts'
+    }
+  ])(
+    '$scenario in the failed verification row',
+    async ({ statusCode, message, diagnosis, keysUnavailable, savedKey = 'sk-existing', extraHeaders, detail }) => {
+      storedApiKeys = [{ id: 'saved-key', key: savedKey, isEnabled: true }]
+      storedApiKeysUnavailable = keysUnavailable
+      if (extraHeaders) provider.settings = { extraHeaders }
+
+      await failVerification(message, statusCode)
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(diagnosis)
+      expect(alert).not.toHaveTextContent(message)
+
+      if (!detail) {
+        expect(screen.queryByRole('button', { name: 'common.detail' })).not.toBeInTheDocument()
+        return
+      }
+      const report = await openedDiagnostic()
+      expect(report).toContain(detail)
+      expect(report).not.toContain(savedKey)
+    }
+  )
+
+  it('masks custom header values and bare authorization tokens in the verification Details', async () => {
+    provider.settings = {
+      extraHeaders: { 'X-Gateway-Token': 'gw-secret', Authorization: 'Bearer gw-bearer', 'X-Title': 'Cherry Studio' }
+    }
+    storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
+    fetchResolvedProviderModelsMock.mockResolvedValue({ models: [{ ...createModel('alpha'), name: 'Cherry Studio' }] })
+
+    await failVerification('Gateway rejected gw-secret, gw-bearer, and Cherry Studio', 403, 'Cherry Studio')
+
+    const report = await openedDiagnostic()
+    expect(report).toContain('Gateway rejected')
+    expect(report).not.toMatch(/gw-secret|gw-bearer/)
+  })
+
+  it.each<{ scenario: string; extraHeaders: Record<string, string>; echoedValue: string; preserveEcho?: boolean }>([
+    {
+      scenario: 'masks a numeric legacy header value',
+      extraHeaders: { 'X-Legacy': 123456789 as unknown as string },
+      echoedValue: '123456789'
+    },
+    {
+      scenario: 'masks a bare token from a custom authorization scheme',
+      extraHeaders: { Authorization: 'Token abcdef123456' },
+      echoedValue: 'abcdef123456'
+    },
+    {
+      scenario: 'masks a partially echoed header',
+      extraHeaders: { Cookie: 'sid=private-id; session=private-session' },
+      echoedValue: 'sid=private-id'
+    },
+    {
+      scenario: 'masks an echoed cookie value without its name',
+      extraHeaders: { Cookie: 'sid=private-id; theme=dark' },
+      echoedValue: 'private-id'
+    },
+    {
+      scenario: 'masks the echoed value of a single cookie pair',
+      extraHeaders: { Cookie: 'sid=private-session' },
+      echoedValue: 'private-session'
+    },
+    {
+      scenario: 'masks the complete padded value of a single cookie pair',
+      extraHeaders: { Cookie: 'sid=c2VjcmV0dG9rZW4==' },
+      echoedValue: 'c2VjcmV0dG9rZW4=='
+    },
+    {
+      scenario: 'masks the complete padded value in a multi-cookie header',
+      extraHeaders: { Cookie: 'sid=c2VjcmV0dG9rZW4=; theme=dark' },
+      echoedValue: 'c2VjcmV0dG9rZW4='
+    },
+    {
+      scenario: 'preserves ordinary prose that shares a word with a descriptive header',
+      extraHeaders: { 'X-Title': 'Cherry Studio' },
+      echoedValue: 'Studio model is unavailable',
+      preserveEcho: true
+    }
+  ])('$scenario in the verification Details', async ({ extraHeaders, echoedValue, preserveEcho }) => {
+    provider.settings = { extraHeaders }
+    storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
+
+    await failVerification(preserveEcho ? echoedValue : `Gateway rejected ${echoedValue}`, 403)
+
+    const report = await openedDiagnostic()
+    if (preserveEcho) {
+      expect(report).toContain(echoedValue)
+    } else {
+      expect(report).toContain('Gateway rejected')
+      expect(report).not.toContain(echoedValue)
+    }
+  })
+
   it('waits for manual retry after failures and reuses a successful check when enabling fails', async () => {
     const user = userEvent.setup()
     checkApiMock.mockRejectedValueOnce(new Error('Request timed out'))

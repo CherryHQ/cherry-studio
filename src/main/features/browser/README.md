@@ -147,4 +147,4 @@ Conversation panes retain multiple independent pages. The renderer runtime owns 
 selection and guests; main verifies each stable `pageId` and issues a fresh binding `tabId` on attachment.
 Switching pages changes only presentation anchors. Agent handles retain their exact target independently
 of user selection, and closing a page revokes only that binding. Page collection restoration after restart
-is not provided. See the [session-browser Spec](../../../../.agents/notes/proposed/feature/2026-11-14-session-browser-tabs.md).
+is not provided. See the [session-browser Spec](../../../../.agents/notes/implemented/feature/2026-11-14-session-browser-tabs.md).

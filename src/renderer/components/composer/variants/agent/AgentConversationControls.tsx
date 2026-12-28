@@ -56,9 +56,12 @@ export interface AgentConversationControlsProps {
   selectModelLabel: string
   selectWorkspaceLabel: string
   agentChanging?: boolean
+  agentDisabled?: boolean
+  agentDisabledTooltip?: string
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
+  agentNameRef?: React.Ref<HTMLSpanElement>
   showModelControl?: boolean
   agentTriggerMode: 'selector' | 'edit' | 'hidden'
   canChangeModel: boolean
@@ -74,10 +77,13 @@ function AgentControl({
   agent,
   selectAgentLabel,
   agentChanging,
+  agentDisabled,
+  agentDisabledTooltip,
   shouldAutoSelectCreatedAgent,
   side,
   iconOnly = false,
   agentTriggerMode,
+  agentNameRef,
   onAgentDialogCloseAutoFocus,
   onAgentChange
 }: Pick<
@@ -85,10 +91,13 @@ function AgentControl({
   | 'agent'
   | 'selectAgentLabel'
   | 'agentChanging'
+  | 'agentDisabled'
+  | 'agentDisabledTooltip'
   | 'shouldAutoSelectCreatedAgent'
   | 'side'
   | 'iconOnly'
   | 'agentTriggerMode'
+  | 'agentNameRef'
   | 'onAgentDialogCloseAutoFocus'
   | 'onAgentChange'
 >) {
@@ -101,12 +110,14 @@ function AgentControl({
   const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
   const [agentEditDialogTarget, setAgentEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
 
+  const isDisabled = Boolean(agentChanging || agentDisabled || (agentTriggerMode === 'edit' && !agent))
+
   const agentTrigger = (
     <Button
       variant="ghost"
       size="sm"
       className={triggerClassName}
-      disabled={agentChanging || (agentTriggerMode === 'edit' && !agent)}
+      disabled={isDisabled}
       onClick={
         agentTriggerMode === 'edit' && agent
           ? () => setAgentEditDialogTarget({ kind: 'agent', id: agent.id })
@@ -117,6 +128,7 @@ function AgentControl({
           agent={agent}
           avatarSize={20}
           iconOnly={iconOnly}
+          nameRef={agentNameRef}
           classNames={{
             name: 'max-w-40 text-xs',
             container: 'gap-1.5'
@@ -135,9 +147,17 @@ function AgentControl({
   )
 
   if (agentTriggerMode !== 'selector') {
+    const editTriggerNode =
+      agentTriggerMode === 'edit' ? (
+        agentDisabled && agentDisabledTooltip ? (
+          <Tooltip content={agentDisabledTooltip}>{agentTrigger}</Tooltip>
+        ) : (
+          agentTrigger
+        )
+      ) : null
     return (
       <>
-        {agentTriggerMode === 'edit' && agentTrigger}
+        {editTriggerNode}
         {agentEditDialogTarget ? (
           <React.Suspense fallback={null}>
             <ResourceEditDialogHost
@@ -155,7 +175,7 @@ function AgentControl({
     )
   }
 
-  return (
+  const selectorNode = (
     <AgentSelector
       value={agent?.id ?? null}
       onChange={onAgentChange}
@@ -166,6 +186,16 @@ function AgentControl({
       onDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
       trigger={agentTrigger}
     />
+  )
+
+  return (
+    <>
+      {agentDisabled && agentDisabledTooltip ? (
+        <Tooltip content={agentDisabledTooltip}>{selectorNode}</Tooltip>
+      ) : (
+        selectorNode
+      )}
+    </>
   )
 }
 
@@ -230,15 +260,7 @@ function ModelControl({
         )}>
         {modelDisplayLabel}
       </span>
-      <ChevronDown
-        size={compact ? 13 : 14}
-        aria-hidden
-        className={cn(
-          'text-muted-foreground',
-          compact && 'group-data-[composer-model-icon-only]/composer:hidden',
-          iconOnly && model && 'hidden'
-        )}
-      />
+      {!compact && !(iconOnly && model) && <ChevronDown size={14} aria-hidden className="text-muted-foreground" />}
     </Button>
   )
 

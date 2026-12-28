@@ -626,7 +626,7 @@ describe('DurableBackend retired resource reclamation', () => {
   it.each(['pending', 'running', 'waiting', 'sleeping', 'completing'] as const)(
     'defers reclamation while a grandchild has a %s task and reclaims automatically once terminal',
     async (status) => {
-      const { primaryId, primary, siblingId, sibling, owner, primaryContext } = await openSiblingPair()
+      const { primaryId, primary, owner, primaryContext } = await openSiblingPair()
       const rootConvId = Number(primaryContext.nativeThreadId!) as ConversationId
 
       // Pause scheduler or gate execution cleanly per status on a grandchild conversation.
@@ -751,7 +751,7 @@ describe('DurableBackend retired resource reclamation', () => {
         defineExtension({ name: `test.ext-${status}`, tasks: [leafTask, blockerTask, waitingTask, ownerSetupTask] })
       )
 
-      const { gcId, blockerId } = await owner.runtime.durable.commit(async (tx) => {
+      const { blockerId } = await owner.runtime.durable.commit(async (tx) => {
         const childOwner = await tx.createTask(ownerSetupTask, null, {
           conversationId: rootConvId,
           ownership: { kind: 'conversation' },
@@ -801,7 +801,7 @@ describe('DurableBackend retired resource reclamation', () => {
             background: true
           })
         }
-        return { gcId: gc.id, blockerId: taskId }
+        return { blockerId: taskId }
       }, BACKGROUND_CONTEXT)
 
       // Ensure ownerSetupTasks finish and our target non-terminal state is reached before rebuilding.
@@ -824,7 +824,7 @@ describe('DurableBackend retired resource reclamation', () => {
       const primaryDesktop = createdDesktops[0]
       await primary.connection.close()
       connections.splice(connections.indexOf(primary.connection), 1)
-      const rebuilt = await connectFor({ ...input, sessionId: primaryId, reasoningEffort: 'high' })
+      await connectFor({ ...input, sessionId: primaryId, reasoningEffort: 'high' })
 
       // Must NOT reclaim while grandchild task is in `status`.
       expect(primaryDesktop.closeSpy).not.toHaveBeenCalled()
@@ -856,10 +856,6 @@ describe('DurableBackend retired resource reclamation', () => {
         await (owner.runtime.durable as unknown as Harness).abortTask(blockerId, BACKGROUND_CONTEXT)
       }
       release.open()
-      void gcId
-      void sibling
-      void siblingId
-      void rebuilt
 
       await expect.poll(() => primaryDesktop.closeSpy.mock.calls.length, { timeout: 10_000 }).toBe(1)
       expect([...owner['retired']]).toHaveLength(0)

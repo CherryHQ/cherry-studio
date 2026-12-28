@@ -146,6 +146,8 @@ interface FilePreviewPluginRendererProps {
   metadataRequest?: FilePreviewMetadataRequest
   onSelectionReference?: FilePreviewPluginProps['onSelectionReference']
   onLineComment?: FilePreviewPluginProps['onLineComment']
+  committedComments?: FilePreviewPluginProps['committedComments']
+  onRemoveCommittedComment?: FilePreviewPluginProps['onRemoveCommittedComment']
   plugin: { descriptor: FilePreviewPlugin; component: ComponentType<FilePreviewPluginProps> }
   refreshKey: number
   type: FilePreviewType
@@ -170,6 +172,8 @@ function FilePreviewPluginRenderer({
   metadataRequest,
   onSelectionReference,
   onLineComment,
+  committedComments,
+  onRemoveCommittedComment,
   location,
   plugin,
   refreshKey,
@@ -196,6 +200,8 @@ function FilePreviewPluginRenderer({
         metadataRequest={metadataRequest}
         onSelectionReference={onSelectionReference}
         onLineComment={onLineComment}
+        committedComments={committedComments}
+        onRemoveCommittedComment={onRemoveCommittedComment}
         location={location}
         refreshKey={refreshKey}
         type={type}
@@ -215,6 +221,8 @@ export interface FilePreviewProps {
   /** See {@link FilePreviewPluginProps.onSelectionReference}; callbacks from obsolete metadata are ignored. */
   onSelectionReference?: FilePreviewPluginProps['onSelectionReference']
   onLineComment?: FilePreviewPluginProps['onLineComment']
+  committedComments?: FilePreviewPluginProps['committedComments']
+  onRemoveCommittedComment?: FilePreviewPluginProps['onRemoveCommittedComment']
 }
 
 interface NormalizedFilePreviewTarget {
@@ -244,6 +252,8 @@ export function FilePreview({
   type = 'file',
   onSelectionReference,
   onLineComment,
+  committedComments,
+  onRemoveCommittedComment,
   onLoadStateChange,
   location
 }: FilePreviewProps) {
@@ -416,6 +426,8 @@ export function FilePreview({
         metadataRequest={metadataRequest?.read}
         onSelectionReference={onSelectionReference ? reportSelection : undefined}
         onLineComment={onLineComment}
+        committedComments={committedComments}
+        onRemoveCommittedComment={onRemoveCommittedComment}
         location={location}
         plugin={resolution.plugin}
         refreshKey={pluginGeneration.current.value}

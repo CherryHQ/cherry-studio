@@ -38,7 +38,7 @@ import type { ClaudeArchive, ClaudeNativeMessage } from './types'
 
 type Part = RuntimeMessage['parts'][number]
 type ToolPart = Extract<Part, { type: 'dynamic-tool' }>
-function deniedTool(part: ToolPart): ToolPart {
+function deniedTool(part: ToolPart, reason?: string): ToolPart {
   return {
     type: 'dynamic-tool',
     toolName: part.toolName,
@@ -46,7 +46,8 @@ function deniedTool(part: ToolPart): ToolPart {
     input: part.input,
     callProviderMetadata: part.callProviderMetadata,
     state: 'output-denied',
-    approval: { id: part.toolCallId, approved: false }
+    // reason is the CLI's model-facing rejection text, so the denied card shows what the model saw.
+    approval: { id: part.toolCallId, approved: false, ...(reason?.trim() ? { reason } : {}) }
   }
 }
 
@@ -81,7 +82,7 @@ export class ClaudeProjection {
   private readonly calls = new Map<string, { id: string; index: number; part: ToolPart }>()
   private readonly results = new Map<string, Set<string>>()
   private readonly aborted = new Set<string>()
-  private readonly denied = new Set<string>()
+  private readonly denied = new Map<string, string | undefined>()
   private opening?: { toolCallId: string } | { nativeId: string }
   private stream?: {
     apiId: string
@@ -121,7 +122,9 @@ export class ClaudeProjection {
     message = {
       ...message,
       parts: message.parts.map((part) =>
-        part.type === 'dynamic-tool' && this.denied.has(part.toolCallId) ? deniedTool(part) : part
+        part.type === 'dynamic-tool' && this.denied.has(part.toolCallId)
+          ? deniedTool(part, this.denied.get(part.toolCallId))
+          : part
       )
     }
     const previous = this.messages.get(message.id)
@@ -137,8 +140,10 @@ export class ClaudeProjection {
     return messageObservation(this.ref(message.id), previous, message, replaces, changedParts)
   }
 
-  deny(toolCallId: string): ObservationPayload[] {
-    this.denied.add(toolCallId)
+  deny(toolCallId: string, reason?: string): ObservationPayload[] {
+    const previous = this.denied.get(toolCallId)
+    const next = reason?.trim() ? reason : previous
+    this.denied.set(toolCallId, next)
     const call = this.calls.get(toolCallId)
     const owner = call && this.messages.get(call.id)
     const part = call && owner?.parts[call.index]
@@ -150,7 +155,7 @@ export class ClaudeProjection {
       part.state === 'output-denied'
     )
       return []
-    const value = deniedTool(part)
+    const value = deniedTool(part, next)
     owner.parts[call.index] = value
     return [{ type: 'message.parts', ref: this.ref(call.id), changes: [{ type: 'put', part: call.index, value }] }]
   }
@@ -390,7 +395,7 @@ export class ClaudeProjection {
       if (!projected || !('part' in projected) || stream.blocks.has(event.index)) return []
       const value =
         projected.part.type === 'dynamic-tool' && this.denied.has(projected.part.toolCallId)
-          ? deniedTool(projected.part)
+          ? deniedTool(projected.part, this.denied.get(projected.part.toolCallId))
           : projected.part
       const events: ObservationPayload[] = []
       let owner = this.messages.get(stream.id)

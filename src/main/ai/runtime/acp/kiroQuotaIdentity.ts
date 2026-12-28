@@ -14,6 +14,15 @@ const tokenSchema = z.object({
 })
 const profileSchema = z.object({ arn: z.string().min(1) })
 
+function parseJson(value: string | undefined): unknown {
+  if (value === undefined) return undefined
+  try {
+    return JSON.parse(value)
+  } catch {
+    return undefined
+  }
+}
+
 export function readKiroQuotaIdentity(env: Readonly<Record<string, string>>): KiroQuotaIdentity | undefined {
   if (isWin || env.KIRO_API_KEY?.trim()) return
   const root =
@@ -36,20 +45,22 @@ export function readKiroQuotaIdentity(env: Readonly<Record<string, string>>): Ki
     `)
       .all()
     const profile = profileSchema.safeParse(
-      JSON.parse(rows.find(({ key }) => key === 'api.codewhisperer.profile')?.value ?? 'null')
+      parseJson(rows.find(({ key }) => key === 'api.codewhisperer.profile')?.value)
     )
     if (!profile.success) return
     const profileArn = profile.data.arn
     const tokens = new Set<string>()
     for (const row of rows) {
       if (row.key === 'api.codewhisperer.profile') continue
-      const token = tokenSchema.safeParse(JSON.parse(row.value))
+      const token = tokenSchema.safeParse(parseJson(row.value))
       if (!token.success || !(Date.parse(token.data.expires_at) > Date.now())) continue
       if (token.data.profile_arn && token.data.profile_arn !== profileArn) continue
       tokens.add(token.data.access_token)
     }
     const [accessToken] = tokens
     return tokens.size === 1 ? { accessToken, profileArn } : undefined
+  } catch {
+    return
   } finally {
     db.close()
   }
