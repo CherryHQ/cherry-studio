@@ -1,1 +1,2 @@
-ALTER TABLE `agent_session` ADD `context_usage` text;
+ALTER TABLE `agent_session` ADD `context_usage` text;--> statement-breakpoint
+CREATE INDEX `agent_session_message_session_local_turn_usage_idx` ON `agent_session_message` (`session_id`) WHERE json_valid("agent_session_message"."data") AND json_type("agent_session_message"."data", '$.localTurnUsage') = 'object';

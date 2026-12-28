@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "56ed1b4f-8119-48b9-b2f9-3f271862006a",
+  "id": "b066b219-97eb-47c1-a6ef-04ec609fee5b",
   "prevId": "4c52dd74-4ae0-4d0e-baf6-a7ac18bf7601",
   "tables": {
     "agent": {
@@ -2035,6 +2035,14 @@
           "name": "agent_session_message_local_turn_usage_idx",
           "columns": [
             "\"data\" ->> '$.localTurnUsage.reportedAt'"
+          ],
+          "isUnique": false,
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
+        },
+        "agent_session_message_session_local_turn_usage_idx": {
+          "name": "agent_session_message_session_local_turn_usage_idx",
+          "columns": [
+            "session_id"
           ],
           "isUnique": false,
           "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
