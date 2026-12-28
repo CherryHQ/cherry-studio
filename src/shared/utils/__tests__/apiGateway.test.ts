@@ -92,6 +92,30 @@ describe('gateway provider slugs (#27432)', () => {
     expect(slug).toBe('my-provider-home')
   })
 
+  // Fault evidence: an ASCII-only slugifier reduces an entirely Chinese
+  // display name to the generic `provider` fallback, so every such provider
+  // advertises `provider~<uuid>:<model>` — the raw UUID (as suffix) is again
+  // the only distinguishing text in a third-party picker (#27432 AC1).
+  it('keeps non-Latin display names readable instead of collapsing to the generic fallback', () => {
+    expect(slugifyGatewayProviderSegment('本地工作室')).toBe('本地工作室')
+    expect(slugifyGatewayProviderSegment('我的 Provider @home')).toBe('我的-provider-home')
+    expect(slugifyGatewayProviderSegment('Café Déjà')).toBe('café-déjà')
+    // Decomposed accents keep their combining mark instead of losing it.
+    expect(slugifyGatewayProviderSegment('Café')).toBe('café')
+    expect(getGatewayProviderSlug({ id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: '本地工作室' })).toBe(
+      '本地工作室~fae1d7524c88412092424968c74847b2'
+    )
+  })
+
+  it('gives two Chinese-named UUID providers distinct readable segments', () => {
+    const map = buildGatewayProviderSlugMap([
+      { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: '本地工作室' },
+      { id: '0ae1d752-4c88-4120-9242-4968c74847b2', name: '云端工作室' }
+    ])
+    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).toBe('本地工作室~fae1d7524c88412092424968c74847b2')
+    expect(map.get('0ae1d752-4c88-4120-9242-4968c74847b2')).toBe('云端工作室~0ae1d7524c88412092424968c74847b2')
+  })
+
   it('keeps stable registry ids verbatim and binds UUID slugs to their owner', () => {
     expect(getGatewayProviderSlug({ id: 'openai', name: 'OpenAI' })).toBe('openai')
     expect(getGatewayProviderSlug({ id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work Provider' })).toBe(

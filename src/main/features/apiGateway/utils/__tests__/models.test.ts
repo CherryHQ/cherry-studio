@@ -526,6 +526,57 @@ describe('api gateway model listing', () => {
       })
     })
 
+    // Fault evidence: an ASCII-only slugifier collapsed entirely Chinese
+    // display names to `provider~<uuid>:<model>`, leaving the raw UUID as
+    // the only distinguishing text between two such providers in a picker.
+    it('lists Chinese-named UUID providers under their readable names and resolves each to its own provider', async () => {
+      const otherProviderId = '0ae1d752-4c88-4120-9242-4968c74847b2'
+      const otherModel = {
+        id: `${otherProviderId}::Qwen3-32B`,
+        providerId: otherProviderId,
+        apiModelId: 'Qwen3-32B',
+        name: 'Qwen3 32B',
+        ownedBy: '云端工作室',
+        capabilities: []
+      }
+      const providers = [
+        { id: uuidProviderId, name: '本地工作室', isEnabled: true },
+        { id: otherProviderId, name: '云端工作室', isEnabled: true },
+        { id: 'openai', name: 'OpenAI', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...providers]
+        return providers.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...providers])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        if (providerId === otherProviderId) return [otherModel]
+        return [
+          { id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o', ownedBy: 'OpenAI', capabilities: [] }
+        ]
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const catalog = await getGatewayModelCatalog()
+      const localId = catalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id
+      const cloudId = catalog.find(({ model }) => model.providerId === otherProviderId)?.apiModel.id
+      expect(localId).toBe('本地工作室~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      expect(cloudId).toBe('云端工作室~0ae1d7524c88412092424968c74847b2:Qwen3-32B')
+      await expect(resolveGatewayModelAddress(localId as string)).resolves.toMatchObject({
+        providerId: uuidProviderId,
+        uniqueModelId: uuidModel.id
+      })
+      await expect(resolveGatewayModelAddress(cloudId as string)).resolves.toMatchObject({
+        providerId: otherProviderId,
+        uniqueModelId: otherModel.id
+      })
+    })
+
     // Raw ids are senior to generated slugs: a restored claimant whose raw
     // id equals the UUID provider's would-be readable slug keeps resolving
     // exactly as its raw address did before readable slugs existed, and the

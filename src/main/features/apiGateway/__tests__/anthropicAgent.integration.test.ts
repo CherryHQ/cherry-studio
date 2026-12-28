@@ -41,6 +41,7 @@ import type { ApiGatewayService } from '../ApiGatewayService'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
+import { getGatewayModelCatalog } from '../utils/models'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
@@ -363,6 +364,56 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(
       mocks.transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('CommandCode-Session-Id'))
     ).toEqual(['agent-session', 'agent-session', 'other-session', 'other-session'])
+  })
+
+  // End-to-end alias coverage: discover the Chinese readable id from the real
+  // catalog, send it through the production gateway pipeline, and verify the
+  // request dispatches to that provider's upstream endpoint with the canonical
+  // apiModelId while the response echoes the discovered readable address.
+  it('routes a discovered Chinese readable gateway id to its own provider and echoes it in the response', async () => {
+    const cnProviderId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId: cnProviderId,
+        name: '本地工作室',
+        isEnabled: true,
+        orderKey: 'a1',
+        apiKeys: [{ id: 'cn-key', key: 'cn-secret', isEnabled: true }],
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://chinese.test/v1' }
+        },
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: `${cnProviderId}::Qwen3-32B`,
+        providerId: cnProviderId,
+        modelId: 'Qwen3-32B',
+        name: 'Qwen3 32B',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a1',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+      })
+      .run()
+
+    const catalog = await getGatewayModelCatalog()
+    const discoveredId = catalog.find(({ model }) => model.providerId === cnProviderId)?.apiModel.id
+    expect(discoveredId).toBe('本地工作室~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+
+    mocks.internal = false
+    mocks.transport.mockImplementation(async () => anthropicResponse(false))
+    const response = await request([{ role: 'user', content: 'Hi' }], false, { model: discoveredId as string })
+
+    expect(response.model).toBe(discoveredId)
+    expect(mocks.transport).toHaveBeenCalledTimes(1)
+    const [url, init] = mocks.transport.mock.calls[0]
+    expect(new URL(String(url)).hostname).toBe('chinese.test')
+    expect(JSON.parse(String(init?.body)).model).toBe('Qwen3-32B')
   })
 
   it('applies configured 1h cache ttl to Pi Durable anthropic-messages breakpoints through object transport', async () => {

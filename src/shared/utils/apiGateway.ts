@@ -47,18 +47,22 @@ export function isGatewayReadableProviderSegment(segment: string): boolean {
 
 /**
  * Slugify a provider display name into a gateway-safe segment: lowercase,
- * non-alphanumerics to `-`, no leading/trailing dashes, max 64 chars. Never
- * emits `:` or `@`, so the result always round-trips through the first-`:`
- * split and never leaks a hostname-like `@host` suffix.
+ * non-alphanumeric runs to `-`, no leading/trailing dashes, max 64 chars.
+ * Unicode letters/numbers are kept verbatim, so a non-Latin display name
+ * (e.g. Chinese) stays human-readable in third-party pickers instead of
+ * collapsing every such provider onto the same generic `provider` segment.
+ * Never emits `:` or `@`, so the result always round-trips through the
+ * first-`:` split and never leaks a hostname-like `@host` suffix.
  */
 export function slugifyGatewayProviderSegment(input: string): string {
   const slug = input
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
-  return slug || 'provider'
+  // Truncate by code point so a surrogate pair is never split in half.
+  const truncated = Array.from(slug).slice(0, 64).join('')
+  return truncated || 'provider'
 }
 
 /**
@@ -86,7 +90,8 @@ export function getGatewayProviderSlug(provider: {
 }): string {
   if (!isUuidLikeProviderId(provider.id)) return provider.id
   const base = provider.name?.trim() || provider.presetProviderId?.trim() || provider.id
-  const slugBase = slugifyGatewayProviderSegment(base).slice(0, 31).replace(/-+$/g, '') || 'provider'
+  const slugBase =
+    Array.from(slugifyGatewayProviderSegment(base)).slice(0, 31).join('').replace(/-+$/g, '') || 'provider'
   // Preserve the id's case: ids differing only by case are distinct providers
   // (the providers table primary key is case-sensitive), so their suffixes
   // must stay distinct for the suffix lookup to identify exactly one owner.

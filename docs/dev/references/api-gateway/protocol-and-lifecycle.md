@@ -355,8 +355,13 @@ The OpenAI, Anthropic, and Gemini generation routes call
 1. **Resolve model.** Read `params.model`, split on the first `:` into
    `providerSegment` / `modelId`, resolve the segment to its provider (the raw
    provider id, or the readable slug currently allocated to that provider;
-   unallocated readable segments fail closed), then build a `uniqueModelId`
-   via `createUniqueModelId`. `params.stream === true` selects streaming vs. JSON.
+   unallocated readable segments fail closed), then match the enabled,
+   routable models for that provider by `apiModelId` (with the Claude context
+   marker normalization fallback) and reuse the matched catalog model's stored
+   id (`match.candidate.id`, a `UniqueModelId`) as the internal model id — it
+   is not rebuilt via `createUniqueModelId`, so a stored id that differs from
+   the reconstructed form still routes. `params.stream === true` selects
+   streaming vs. JSON.
 2. **Validate trusted Agent history.** After the request authenticates with the
    internal Agent key, Anthropic-format history is checked before conversion.
    Deeply identical duplicate `tool_use` / `tool_result` blocks are
