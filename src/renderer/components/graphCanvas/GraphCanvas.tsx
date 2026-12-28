@@ -91,6 +91,7 @@ export default function GraphCanvas<TNode = unknown, TEdge = unknown>({
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
   const [hoveredNode, setHoveredNode] = useState<GraphNode<TNode> | null>(null)
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
+  const focusedNodeIdRef = useRef<string | null>(null)
   const [pointerCursor, setPointerCursor] = useState<'default' | 'pointer' | 'grabbing'>('default')
 
   const onViewportChangeRef = useRef(onViewportChange)
@@ -441,13 +442,16 @@ export default function GraphCanvas<TNode = unknown, TEdge = unknown>({
         event.key === 'ArrowLeft' ||
         event.key === 'ArrowRight'
       ) {
-        const current =
-          (focusedNodeId ? scene.nodes.find((node) => node.id === focusedNodeId) : undefined) ?? scene.nodes[0]
+        const activeDomNodeId =
+          document.activeElement instanceof HTMLElement ? document.activeElement.dataset.graphNodeId : undefined
+        const currentId = activeDomNodeId ?? focusedNodeIdRef.current ?? focusedNodeId
+        const current = (currentId ? scene.nodes.find((node) => node.id === currentId) : undefined) ?? scene.nodes[0]
         if (!current) return
 
         const next = findDirectionalNeighbor(scene.nodes, current, event.key)
         if (!next) return
         event.preventDefault()
+        focusedNodeIdRef.current = next.id
         setFocusedNodeId(next.id)
         engine.setFocusedNodeId(next.id)
         const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(next.id) : next.id
@@ -566,10 +570,12 @@ export default function GraphCanvas<TNode = unknown, TEdge = unknown>({
               height: node.height
             }}
             onFocus={() => {
+              focusedNodeIdRef.current = node.id
               setFocusedNodeId(node.id)
               engine.setFocusedNodeId(node.id)
             }}
             onBlur={() => {
+              if (focusedNodeIdRef.current === node.id) focusedNodeIdRef.current = null
               setFocusedNodeId((prev) => (prev === node.id ? null : prev))
               engine.setFocusedNodeId(null)
             }}

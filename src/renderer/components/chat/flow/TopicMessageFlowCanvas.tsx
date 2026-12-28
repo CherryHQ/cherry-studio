@@ -136,7 +136,9 @@ const TopicMessageFlowCanvas = ({
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const hasNodes = graph.nodes.length > 0
-  const [canvasHandle, setCanvasHandle] = useState<GraphCanvasHandle | null>(null)
+  const canvasHandleRef = useRef<GraphCanvasHandle | null>(null)
+  const readyViewportRef = useRef<GraphViewport | null>(null)
+  const appliedViewportRef = useRef<GraphViewport | null>(null)
 
   const normalizedNodes = useMemo(
     (): TopicMessageFlowNodeModel[] =>
@@ -227,6 +229,7 @@ const TopicMessageFlowCanvas = ({
   const focusSignature =
     focusReady === true && rootFocusKey ? `${focusKey ?? 'initial'}:${graph.activeNodeId ?? 'root'}` : null
   const [readyViewport, setReadyViewport] = useState<GraphViewport | null>(null)
+  readyViewportRef.current = readyViewport
   const initialViewportSignatureRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -274,11 +277,21 @@ const TopicMessageFlowCanvas = ({
     }
   }, [focusSignature, focusReady, layoutReady, rootFocusCenterX, rootFocusCenterY, rootFocusPositionY, focusActive])
 
-  useEffect(() => {
-    if (!canvasHandle || !readyViewport) return
+  const handleCanvasInit = useCallback((handle: GraphCanvasHandle) => {
+    canvasHandleRef.current = handle
+    const pending = readyViewportRef.current
+    if (pending && appliedViewportRef.current !== pending) {
+      appliedViewportRef.current = pending
+      handle.setViewport(pending, rootFocusOptions)
+    }
+  }, [])
 
-    canvasHandle.setViewport(readyViewport, rootFocusOptions)
-  }, [canvasHandle, readyViewport])
+  useEffect(() => {
+    if (!canvasHandleRef.current || !readyViewport || appliedViewportRef.current === readyViewport) return
+
+    appliedViewportRef.current = readyViewport
+    canvasHandleRef.current.setViewport(readyViewport, rootFocusOptions)
+  }, [readyViewport])
 
   const minimapConfig = useMemo(
     () => ({
@@ -337,7 +350,7 @@ const TopicMessageFlowCanvas = ({
           maxZoom={1.4}
           minZoom={0.08}
           minimap={minimapConfig}
-          onInit={setCanvasHandle}
+          onInit={handleCanvasInit}
           onNodeClick={handleNodeClick}
           onNodeContextMenu={handleNodeContextMenu}
           panOnDrag
