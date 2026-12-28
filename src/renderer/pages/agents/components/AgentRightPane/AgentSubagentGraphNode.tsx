@@ -33,8 +33,21 @@ const AgentSubagentGraphNode = memo(({ data, selected }: NodeProps<SubagentGraph
           selected ? 'border-border-selected ring-1 ring-ring' : 'border-border-strong'
         )}>
         <Handle
+          id="target-top"
           type="target"
           position={Position.Top}
+          className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
+        />
+        <Handle
+          id="target-left"
+          type="target"
+          position={Position.Left}
+          className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
+        />
+        <Handle
+          id="target-right"
+          type="target"
+          position={Position.Right}
           className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
         />
         <div className="flex min-w-0 items-center gap-2">
@@ -58,6 +71,7 @@ const AgentSubagentGraphNode = memo(({ data, selected }: NodeProps<SubagentGraph
           )}
         </div>
         <Handle
+          id="source-bottom"
           type="source"
           position={Position.Bottom}
           className="pointer-events-none !size-1.5 !border-0 !bg-border-strong"
@@ -80,9 +94,40 @@ const AgentSubagentGraphNode = memo(({ data, selected }: NodeProps<SubagentGraph
             : 'border-border hover:border-border-strong'
       )}>
       <Handle
+        id="target-top"
         type="target"
         position={Position.Top}
         className="pointer-events-none !size-1.5 !border-0 !bg-border-strong"
+      />
+      <Handle
+        id="source-top"
+        type="source"
+        position={Position.Top}
+        className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="target-left"
+        type="target"
+        position={Position.Left}
+        className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="source-left"
+        type="source"
+        position={Position.Left}
+        className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="target-right"
+        type="target"
+        position={Position.Right}
+        className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
+      />
+      <Handle
+        id="source-right"
+        type="source"
+        position={Position.Right}
+        className="pointer-events-none !size-1.5 !border-0 !bg-transparent"
       />
 
       <div className="flex min-w-0 items-center gap-1.5">
@@ -151,6 +196,7 @@ const AgentSubagentGraphNode = memo(({ data, selected }: NodeProps<SubagentGraph
       </div>
 
       <Handle
+        id="source-bottom"
         type="source"
         position={Position.Bottom}
         className="pointer-events-none !size-1.5 !border-0 !bg-border-strong"

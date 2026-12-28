@@ -52,9 +52,10 @@ describe('agentSubagentGraphProjection', () => {
         taskType: 'subagent',
         subagentType: 'worker',
         toolUseId: 'tc-worker-b',
+        cwd: 'inherit',
+        activeText: 'swarm_wait',
         groupId: 't1',
-        groupTitle: 'Remote protocol',
-        summary: 'Tasks endpoint done'
+        groupTitle: 'Remote protocol'
       },
       {
         id: 'shell-1',
@@ -134,11 +135,22 @@ describe('agentSubagentGraphProjection', () => {
     const peerEdge = messageEdges.find((edge) => edge.source === 'worker-a' && edge.target === 'worker-b')
     expect(peerEdge?.data?.isPeer).toBe(true)
     expect(peerEdge?.data?.count).toBe(1)
+    expect(['source-left', 'source-right']).toContain(peerEdge?.sourceHandle)
+    expect(['target-left', 'target-right']).toContain(peerEdge?.targetHandle)
+
+    const reportEdge = messageEdges.find((edge) => edge.source === 'worker-b' && edge.target === SUBAGENT_GRAPH_ROOT_ID)
+    expect(reportEdge?.sourceHandle).toBe('source-top')
+    expect(['target-left', 'target-right']).toContain(reportEdge?.targetHandle)
 
     const workerANode = layout.nodes.find((node) => node.id === 'worker-a')
     expect(workerANode?.data.shortCwd).toBe('impl-controls')
     expect(workerANode?.data.model).toBe('Gemini Neon (High)')
     expect(workerANode?.data.sentCount).toBe(1)
+
+    const workerBNode = layout.nodes.find((node) => node.id === 'worker-b')
+    expect(workerBNode?.data.cwd).toBeUndefined()
+    expect(workerBNode?.data.shortCwd).toBeUndefined()
+    expect(workerBNode?.data.summary).toBe('Merged schema looks good.')
   })
 
   it('keeps ancestors visible when filtering to active or hiding stopped nodes', () => {

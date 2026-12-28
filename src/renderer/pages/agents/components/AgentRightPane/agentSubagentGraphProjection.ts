@@ -181,12 +181,16 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed || undefined
 }
 
+function normalizeWorkspaceCwd(rawCwd: string | undefined): string | undefined {
+  const trimmed = rawCwd?.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'inherit') return undefined
+  return trimmed
+}
+
 function shortenPath(rawPath: string | undefined): string | undefined {
-  if (!rawPath) return undefined
-  const segments = rawPath
-    .trim()
-    .split(/[/\\]+/)
-    .filter(Boolean)
+  const normalized = normalizeWorkspaceCwd(rawPath)
+  if (!normalized) return undefined
+  const segments = normalized.split(/[/\\]+/).filter(Boolean)
   if (segments.length === 0) return undefined
   return segments.at(-1)
 }
@@ -601,6 +605,13 @@ export function buildSubagentGraphLayout({
   ]
 
   for (const worker of sortedVisibleWorkers) {
+    const normalizedCwd = normalizeWorkspaceCwd(worker.cwd)
+    const sentMessages = (messagesByNodeId.get(worker.id) ?? []).filter((msg) => msg.senderId === worker.id)
+    const fallbackSummary =
+      worker.summary ??
+      (worker.status === 'completed' && (!worker.activeText || worker.activeText === 'swarm_wait')
+        ? sentMessages.at(-1)?.preview
+        : undefined)
     nodes.push({
       id: worker.id,
       type: SUBAGENT_GRAPH_NODE_TYPE,
@@ -616,12 +627,12 @@ export function buildSubagentGraphLayout({
         status: worker.status,
         subagentType: worker.subagentType,
         model: worker.model,
-        cwd: worker.cwd,
-        shortCwd: shortenPath(worker.cwd),
+        cwd: normalizedCwd,
+        shortCwd: shortenPath(normalizedCwd),
         groupId: worker.groupId,
         groupTitle: worker.groupTitle,
         activeText: worker.activeText,
-        summary: worker.summary,
+        summary: fallbackSummary,
         toolCallId: worker.toolCallId,
         agentId: worker.agentId,
         role: worker.role,
@@ -643,6 +654,35 @@ export function buildSubagentGraphLayout({
     else messagesByPair.set(pairKey, [msg])
   }
 
+  const nodeCenterById = new Map<string, { x: number; y: number }>()
+  for (const node of nodes) {
+    const size = node.data.isRoot ? SUBAGENT_GRAPH_ROOT_SIZE : SUBAGENT_GRAPH_NODE_SIZE
+    nodeCenterById.set(node.id, {
+      x: node.position.x + size.width / 2,
+      y: node.position.y + size.height / 2
+    })
+  }
+
+  const resolveMessageHandles = (
+    sourceId: string,
+    targetId: string
+  ): { sourceHandle: string; targetHandle: string } => {
+    const src = nodeCenterById.get(sourceId)
+    const dst = nodeCenterById.get(targetId)
+    if (!src || !dst) return { sourceHandle: 'source-bottom', targetHandle: 'target-top' }
+    if (Math.abs(src.y - dst.y) < 48) {
+      return src.x > dst.x
+        ? { sourceHandle: 'source-left', targetHandle: 'target-right' }
+        : { sourceHandle: 'source-right', targetHandle: 'target-left' }
+    }
+    if (src.y > dst.y) {
+      return src.x < dst.x
+        ? { sourceHandle: 'source-top', targetHandle: 'target-left' }
+        : { sourceHandle: 'source-top', targetHandle: 'target-right' }
+    }
+    return { sourceHandle: 'source-bottom', targetHandle: 'target-top' }
+  }
+
   const edges: SubagentGraphEdgeModel[] = []
   const spawnPairKeys = new Set<string>()
 
@@ -657,6 +697,8 @@ export function buildSubagentGraphLayout({
       id: `spawn:${effectiveParent}:${worker.id}`,
       source: effectiveParent,
       target: worker.id,
+      sourceHandle: 'source-bottom',
+      targetHandle: 'target-top',
       type: 'smoothstep',
       // Keep edges static to avoid xyflow's non-compositable stroke-dashoffset SVG redraw (#20874).
       animated: false,
@@ -683,11 +725,14 @@ export function buildSubagentGraphLayout({
     const first = pairMessages[0]
     if (!first) continue
     const isPeer = first.isPeer
+    const handles = resolveMessageHandles(first.senderId, first.recipientId)
     edges.push({
       id: `msg:${first.senderId}:${first.recipientId}`,
       source: first.senderId,
       target: first.recipientId,
-      type: isPeer ? 'default' : 'smoothstep',
+      sourceHandle: handles.sourceHandle,
+      targetHandle: handles.targetHandle,
+      type: 'default',
       label: String(pairMessages.length),
       markerEnd: {
         type: MarkerType.ArrowClosed,
