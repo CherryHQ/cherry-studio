@@ -1897,6 +1897,22 @@ describe('KnowledgeItemService', () => {
       expect(result.nextCursor).toBeDefined()
     })
 
+    it.each(['', '{truncated', 'null'])(
+      'complete-membership reads throw instead of omitting an unreadable row (data = %j)',
+      async (rawData) => {
+        await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/docs' }, status: 'completed' })
+        await seedItem({ id: CHILD_A_ID, groupId: DIR_ROOT_ID, data: { source: 'ok', content: 'ok' } })
+        await seedItem({ id: CHILD_B_ID, groupId: DIR_ROOT_ID, data: { source: 'bad', content: 'bad' } })
+        await seedItem({ id: ITEM_1_ID, data: { source: 'root', content: 'root' } })
+        corruptItemData(CHILD_B_ID, rawData)
+        corruptItemData(ITEM_1_ID, rawData)
+
+        expect(() => service.getSubtreeItems(KNOWLEDGE_BASE_ID, [DIR_ROOT_ID], { includeRoots: true })).toThrow()
+        expect(() => service.getItemsByBaseId(KNOWLEDGE_BASE_ID)).toThrow()
+        expect(() => service.getRootItemsByBaseId(KNOWLEDGE_BASE_ID)).toThrow()
+      }
+    )
+
     it('delete physically removes a row with malformed JSON data', async () => {
       await seedItem({ id: ITEM_1_ID, data: { source: 'broken', content: 'bad' } })
       corruptItemData(ITEM_1_ID, '')
