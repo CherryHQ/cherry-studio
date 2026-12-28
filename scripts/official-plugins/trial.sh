@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local smoke package only. Native dependencies and shared resources stay in the checkout.
 set -euo pipefail
-[[ $# == 0 || ( $# == 1 && "$1" == --verify ) ]] || { echo 'Usage: bash scripts/official-plugins/trial.sh [--verify]' >&2; exit 1; }
+[[ $# == 0 || ( $# == 1 && ( "$1" == --verify || "$1" == --static ) ) ]] || { echo 'Usage: bash scripts/official-plugins/trial.sh [--verify|--static]' >&2; exit 1; }
 [[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Requires macOS arm64' >&2; exit 1; }
 [[ -d out/utility-process && -d out/pi-acp ]] || { echo 'Run pnpm build:utility-process first' >&2; exit 1; }
 unset ELECTRON_RUN_AS_NODE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -82,15 +82,18 @@ app.setAppLogsPath(path.join(home, 'logs'))
 console.log('Packaged trial', app.getVersion(), home)
 require('./out/main/main.js')
 JS
-(cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run build) > "$run/build.log"
+build=build:live
+if [[ ${1:-} == --static ]]; then build=build; fi
+(cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run "$build") > "$run/build.log"
 cp "$run/build/plugin.json" "$resources/trial/plugin.json"
 GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/build" "$resources/trial" >> "$run/build.log"
 node - "$resources/trial" "$(git rev-parse HEAD)" <<'JS'
-const {generateKeyPairSync}=require('node:crypto')
-const {writeFileSync}=require('node:fs')
+const {createHash,generateKeyPairSync}=require('node:crypto')
+const {readFileSync,writeFileSync}=require('node:fs')
 const {execFileSync}=require('node:child_process')
 const [folder,sha]=process.argv.slice(2)
 const archive=folder+'/package.tgz'
+writeFileSync(folder+'/approved-digest',createHash('sha512').update(readFileSync(archive)).digest('hex'))
 const {publicKey,privateKey}=generateKeyPairSync('ed25519')
 const pem=publicKey.export({format:'pem',type:'spki'})
 writeFileSync(folder+'/catalog.pub',pem)

@@ -11,6 +11,7 @@ Host platform SDK providing domain clients and defining Cherry Studio's plugin r
 | Assemble UI host bridges and scope providers inside the app | `./host` (gated behind the `cherry-host` condition) | Host renderer |
 | Ask the host to perform an operation | The domain client supplied by the host | Host domain |
 | Describe a summary from a server plugin | The [GenUI authoring entry](src/server/genUi.ts) at `./gen-ui` | The host renders validated data |
+| Keep local state in an approved summary or dynamic header | [Worker adapter](src/worker/index.ts) at `./gen-ui/worker` | Each mount owns its React state. Cherry renders its controls. |
 | Render host UI inside a page | Component exports under `./ui` or `./ui/agent` | Host UI |
 | Let the host call your plugin | The slot, hook, provisioner or extension point declared by the host | Host declaring the call site |
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
@@ -38,6 +39,48 @@ export function summary(label: string) {
 Keep IDs stable across updates. Call `genUi` before publishing to validate structure and props.
 A reference identifies a requested action only within a live host binding. Copying the
 document into chat or omitting the binding leaves the button disabled.
+
+## Add local interaction to a slot
+
+Return the static document and its display props together from the server's `read`, for example
+`{ summary, viewProps: { summary: { items, showFailed, showAll } }, actions }`. Keep accounts, clients
+and route targets on the server. The [GitHub filter](../../plugins/github/src/worker/ReviewSummary.tsx)
+uses a second entry with the normal React JSX transform.
+
+```tsx
+import { useState } from 'react'
+import { mountView, ui } from '@cherrystudio/plugin-sdk/gen-ui/worker'
+
+type Props = {
+  items: { id: string; label: string; openRef: string; failed: boolean }[]
+  showFailed: string
+  showAll: string
+}
+
+function Summary({ items, showFailed, showAll }: Props) {
+  const [filtered, setFiltered] = useState(false)
+  return (
+    <ui.Stack id="list">
+      <ui.Button id="filter" label={filtered ? showAll : showFailed} onClick={() => setFiltered((v) => !v)} />
+      {items.filter((row) => !filtered || row.failed).map(({ id, label, openRef }) => (
+        <ui.Button key={id} id={id} label={label} actionRef={openRef} />
+      ))}
+    </ui.Stack>
+  )
+}
+
+mountView(Summary)
+```
+
+`onClick` stays inside this Worker. A business button supplies the same ID, label and `actionRef`
+as its static counterpart. Cherry restores the visible button contents from that document and
+checks the binding again on selection. Keep IDs stable across reordering. A refresh preserves
+state on the same mount. Reopening a collapsed section starts fresh.
+
+Bundle the adapter with a matching React and `react-reconciler` pair. Do not import the server JSX
+runtime, window components or host clients in this entry. See the
+[packaging and approval requirements](../../docs/dev/references/plugin/README.md#interactive-plugin-slots)
+before opting in. Without approval the user still sees the server document.
 
 ## Call the host from a trusted plugin
 

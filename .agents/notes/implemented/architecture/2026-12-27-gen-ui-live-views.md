@@ -1,6 +1,6 @@
 # Agent Note: React state and events in live GenUI views
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-27-gen-ui-live-views.zh.md)
 
@@ -10,9 +10,9 @@ A reviewer clicks “Failed only” in the overview, receives a refreshed list a
 
 ## Current behavior and evidence
 
-[GenUI composition](../../implemented/architecture/2026-12-27-gen-ui-composition.md) already supports local field edits, tabs and table sorting. The [server JSX runtime](../../../../packages/plugin-sdk/src/server/genUi.ts) calls node constructors and strips JSX metadata. It publishes data and has no React root to retain hook state. A [Button](../../../../packages/gen-ui-protocol/src/schema.ts) has exactly one of `message` and `actionRef`. Passing `onClick` through that document cannot preserve a closure.
+[GenUI composition](2026-12-27-gen-ui-composition.md) already supports local field edits, tabs and table sorting. The [server JSX runtime](../../../../packages/plugin-sdk/src/server/genUi.ts) calls node constructors and strips JSX metadata. It publishes data and has no React root to retain hook state. A [Button](../../../../packages/gen-ui-protocol/src/schema.ts) has exactly one of `message` and `actionRef`. Passing `onClick` through that document cannot preserve a closure.
 
-A Chromium prototype sent a filtered list from a Web Worker to the host's [GenUiRenderer](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx). Updating props on a stable React root kept the filter. A separate slot test reproduced the reset when replacing that root. The [plugin slot Spec](2026-12-27-plugin-slot-web-worker.md) describes both experiments and owns package approval, mounting, account lifetime and Worker termination.
+A Chromium prototype sent a filtered list from a Web Worker to the host's [GenUiRenderer](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx). Updating props on a stable React root kept the filter. A separate slot test reproduced the reset when replacing that root. The [slot decision](2026-12-27-plugin-slot-web-worker.md) describes both experiments and owns package approval, mounting, account lifetime and Worker termination.
 
 ## Bounded context and domain model
 
@@ -29,7 +29,7 @@ A Chromium prototype sent a filtered list from a Web Worker to the host's [GenUi
 - The plugin server supplies data, translated labels and opaque references. Its scoped RPC context stays on the server.
 - The plugin author uses normal React TSX in a separate Web Worker entry. React owns hook state, derives values and retains callbacks there.
 - The host adapts a completed frame to the existing [catalog](../../../../packages/gen-ui-protocol/src/catalog.ts), [structural checks](../../../../packages/gen-ui-protocol/src/checks.ts) and [json-render registry](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx). Cherry controls own layout, theme, focus, keyboard input and accessibility.
-- Chat owns the original `render_ui` input. The portable [protocol core](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md) stays independent of React, Workers and plugin identity.
+- Chat owns the original `render_ui` input. The portable [protocol core](2026-12-14-gen-ui-protocol-core-module.md) stays independent of React, Workers and plugin identity.
 
 ## Invariants
 
@@ -46,6 +46,7 @@ flowchart TD
   Server[Plugin server TSX] -->|fallback| Check
   Server -->|display props| Root[React root in Web Worker]
   Root -->|complete frame| Host[Host checks mount and binds events]
+  Server -->|approved button contents| Host
   Host --> Check
   Check --> UI[Cherry controls via GenUiRenderer]
   UI -->|local click| Local[Host checks current event]
@@ -58,32 +59,41 @@ On a new reading, retire the previous frame's callbacks, update props on the sam
 
 ## Falsifiable assumptions and revisit conditions
 
-A complete frame should suffice for short, bounded summaries. Exercise rapid filtering and refresh at the supported size limit in Electron. If serialization delays input or unchanged controls lose focus, measure frame size, latency and identity reuse before considering incremental patches. A missing chart encoding requires a catalog decision even with React.
+Full frames suffice for short summaries. In packaged Electron a synthetic reading at the limits of 65,536 UTF-16 code units of display props and 1,024 projected nodes retained the focused button across 20 rapid toggles. Recheck latency and element reuse before increasing those limits or adding incremental patches. A missing chart encoding still requires a catalog decision.
 
 ## Alternatives considered
 
 A `Computed` expression language duplicates ordinary JavaScript for derived values. A remote DOM would also need to reproduce browser behavior that Cherry controls already provide. A WebView remains appropriate for a self-styled editor. Changing to OpenUI would still leave event ownership and replay to the host.
 
-## Proposal
+## Decision
 
 ### Author the interaction
 
-Use the normal React JSX transform for the optional Worker entry. Its SDK components represent catalog nodes. This proposed example receives localized labels and stable item IDs from the server.
+The [Worker SDK](../../../../packages/plugin-sdk/src/worker/index.ts) uses the normal React JSX transform. The server supplies localized labels and stable item IDs. This simplified [GitHub view](../../../../plugins/github/src/worker/ReviewSummary.tsx) filters a reading without querying the server.
 
 ```tsx
-function Summary({ items, showAll, showFailed }: SummaryProps) {
-  const [failedOnly, setFailedOnly] = useState(false)
-  const visible = failedOnly ? items.filter((item) => item.failed) : items
+import { useState } from 'react'
+import { mountView, ui } from '@cherrystudio/plugin-sdk/gen-ui/worker'
 
+type Props = {
+  items: { id: string; label: string; openRef: string; failed: boolean }[]
+  showFailed: string
+  showAll: string
+}
+
+function Summary({ items, showFailed, showAll }: Props) {
+  const [filtered, setFiltered] = useState(false)
   return (
-    <Stack id="summary" gap="sm">
-      <Button id="filter" label={failedOnly ? showAll : showFailed} onClick={() => setFailedOnly((v) => !v)} />
-      {visible.map((item) => (
-        <Button key={item.id} id={item.id} label={item.label} actionRef={item.openRef} />
+    <ui.Stack id="list">
+      <ui.Button id="filter" label={filtered ? showAll : showFailed} onClick={() => setFiltered((v) => !v)} />
+      {items.filter((row) => !filtered || row.failed).map(({ id, label, openRef }) => (
+        <ui.Button key={id} id={id} label={label} actionRef={openRef} />
       ))}
-    </Stack>
+    </ui.Stack>
   )
 }
+
+mountView(Summary)
 ```
 
 The Worker entry bundles React and a matching custom renderer. After each React commit the adapter sends the complete component tree and a transient event table via `postMessage`. Closures stay in the Worker. The host creates real controls in the existing slot. This requires no DOM emulation in the Worker, JSX compiler service or separate backend.
@@ -93,7 +103,7 @@ The Worker entry bundles React and a matching custom renderer. After each React 
 | Author input | Accepted representation and effect |
 | --- | --- |
 | `onClick` | The Worker sends the button ID and an `eventId` in the transient table. The button has no business reference or message. A real activation sends only the scoped event back to the Worker. React may commit another frame. |
-| `actionRef` | The button's ID, accessible label and exact reference must match one button in this slot's current fallback. The reference must still be bound. Only user activation enters `plugin.surface.select`. Main resolves the target. The Worker cannot invoke this path by posting a message. |
+| `actionRef` | The ID, accessible label and exact reference must match one bound button in the current slot fallback. The host restores that button’s visible contents from the fallback and rejects replacement children. Only a user activation enters `plugin.surface.select`. Main resolves the target. |
 | `message` | Chat validates fields and submits a user message. Plugin frames reject this effect. Chat rejects plugin references and event tables. |
 
 Scope each frame and event to `mountId`, `revision` and a monotonically increasing `frame` within that revision. Derive ownership from the channel. On a user gesture the host checks that the frame is still displayed. The Worker also checks the event against its current handler table before invoking the closure.
@@ -104,14 +114,16 @@ For a local button, the host checks the table entry, allocates a private referen
 
 Keep the current server JSX import source for static documents and fallback. Opt into the Worker entry only for a view that needs custom interaction. Existing fields, tabs and sorting keep their current owners. The first new callback is `Button.onClick`. Controlled field callbacks, general server commands and model-authored programs are outside this change. Do not serialize the transient frame into history or extend the model tool schema.
 
-## Acceptance criteria
-
-- AC1 — A packaged summary written with `useState` filters and restores rows in a real slot by mouse and keyboard. The filter keeps focus, the badge stays unchanged and no plugin read or selection occurs. (verification: packaged Electron)
-- AC2 — Two mounts of one reading filter independently. A refresh and reorder preserve the first filter, a new mount starts clean and a late event from the retired view has no effect. (verification: Worker and renderer)
-- AC3 — A fresh business click opens only its bound target. Swapping two rows' references, copying a header-only action into the summary, using a stale frame or posting a navigation message cannot open a page. (verification: renderer and main)
-- AC4 — A mixed button, duplicate event, invalid tree or exceeded limit cannot partially replace a good view. Recovery displays the authorized fallback with no obsolete callbacks. (verification: protocol and renderer)
-- AC5 — Existing server TSX still renders. Chat rejects live bindings, and replaying or exporting an answer offline starts no Worker and preserves its original content. (verification: SDK, chat and export)
-
-## Risks
+## Consequences
 
 [React's custom renderer API](https://github.com/react/react/blob/main/packages/react-reconciler/README.md) is experimental. Keep the React and reconciler versions paired in the Worker adapter. Verify state retention, focus and event retirement before upgrading either. Bound queued work and discard superseded frames so local interaction cannot build an unbounded backlog.
+
+The [host channel](../../../../src/renderer/services/SurfaceWorker.ts) accepts complete JSON frames up to 262,144 UTF-16 code units. It coalesces pending readings to the newest revision and never queues a click for a future frame. The adapter acknowledges a click even when React keeps the same state.
+
+## Verification
+
+- AC1 — In packaged Electron, `trialCheck.mjs` toggled the filter by mouse, Enter and Space. Focus stayed on the button, the badge was unchanged and there were no extra reads or selections.
+- AC2 — `plugins/github/tests/build.test.ts` ran two independent Workers against reordered props. `PluginSurfaceWorker.test.tsx` verifies fresh mounts, coalescing and stale events. Recreating the React root on refresh lost the filter in the test.
+- AC3 — `PluginSurfaceWorker.test.tsx` rejects swapped references, other slots, relabeled controls and fake child content. In a two-view Electron trial an unsolicited navigation message opened nothing and the next authorized click opened only PR 17.
+- AC4 — The same renderer suite rejects mixed buttons, duplicate or dangling events, malformed trees and oversized frames. It verifies that the Worker and its URL are retired and only the current fallback remains actionable.
+- AC5 — `genUi.test.tsx` covers server JSX. `GenUiTool.test.ts` checks chat correction. `MessageGenUi.test.tsx` and `find.test.ts` verify that saved content stays readable, its source stays unchanged and copying or exporting it restores neither Worker code nor action bindings.

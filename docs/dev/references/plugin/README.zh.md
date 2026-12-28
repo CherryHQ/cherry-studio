@@ -4,13 +4,18 @@ sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
   - plugins/github/vite.config.ts
+  - plugins/github/buildLive.mjs
   - plugins/github/src/server/official.ts
+  - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/plugin-sdk/src/ui/query.ts
   - packages/plugin-sdk/src/server/cache.ts
+  - packages/plugin-sdk/src/worker/index.ts
   - packages/ui/src/components/primitives/portal-container.tsx
   - src/main/services/plugins/registerBuiltinPlugins.ts
   - src/main/services/plugins/pluginPersistCache.ts
+  - src/main/services/plugins/SurfacePublication.ts
+  - src/renderer/services/SurfaceWorker.ts
   - src/renderer/services/plugins/registerBuiltinUiPlugins.ts
   - src/renderer/services/plugins/pluginUiQuery.ts
   - src/main/features/plugins/PluginManagerService.ts
@@ -42,7 +47,7 @@ sources:
 | `dependencies` | 插件在内部使用该库，可以自行选择兼容版本。 | `lucide-react`、`swr`、`@tanstack/react-virtual`、`zod` |
 | `devDependencies` | 插件在本地开发、类型检查或测试时需要该包。 | TypeScript、Vitest、本地测试用的 React |
 
-宿主提供的这三个 peer 都应设为必需。两个插件的组件都挂载在宿主的 React 树中。如果插件另带一份 SDK，就会创建独立的[插件作用域](../../../../packages/plugin-sdk/src/ui/scope.ts)，导致 `usePluginRpcClient` 等 Hook 无法读取宿主提供的上下文。同理，另带一份 UI 库也会让组件无法读取宿主的 [Portal 上下文](../../../../packages/ui/src/components/primitives/portal-container.tsx)。即使服务端入口可以脱离 UI 运行，UI 入口仍然需要这些依赖。
+内置插件应将宿主提供的这三个 peer 都设为必需。两个插件的组件都挂载在宿主的 React 树中。如果插件另带一份 SDK，就会创建独立的[插件作用域](../../../../packages/plugin-sdk/src/ui/scope.ts)，导致 `usePluginRpcClient` 等 Hook 无法读取宿主提供的上下文。同理，另带一份 UI 库也会让组件无法读取宿主的 [Portal 上下文](../../../../packages/ui/src/components/primitives/portal-container.tsx)。即使服务端入口可以脱离 UI 运行，UI 入口仍然需要这些依赖。
 
 插件局部的 UI 或领域库（例如虚拟列表或图标库）即使应用已经使用，也应在插件自身清单中直接声明。相对地，跨插槽查询缓存、语义事件同步以及受生命周期屏障保护的存储（`usePluginQuery`、`usePluginEvent`、`useSharedCache`、`usePersistCache`、`ctx.cache`）属于宿主拥有的平台一致性原语，通过 [Plugin SDK](../../../../packages/plugin-sdk/README.md) 统一暴露，以便宿主集中强制执行 `(generation, cacheEpoch)` 屏障、清理缓存失效以及按插件分区的有界淘汰，让插件开发者只需关注业务逻辑。
 
@@ -58,6 +63,16 @@ sources:
 
 详情页使用 `com.cherryai.studio/apps/` 下的本地 HTML，由独立的 WebView 显示。包内没有供宿主渲染进程加载的 React 入口或样式表。隔离试跑验证功能一致前，生产环境保留内置注册。
 
+### 可交互的插件插槽
+
+如需本地筛选，服务端应同时返回静态文档和对应的 `viewProps.summary` 或 `viewProps.header`。在独立入口用 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 和 React TSX 编写交互。[GitHub 构建脚本](../../../../plugins/github/buildLive.mjs)把 React、匹配的 `react-reconciler` 和适配器打包在一起。宿主负责绘制控件，局部 `onClick` 只影响当前挂载实例。业务按钮的 ID、标签和 `actionRef` 必须与当前插槽文档一致，宿主按该文档绘制按钮内容。
+
+官方扩展 1.1 要求声明服务端入口，将 SDK 版本范围限制在 `^1.1.0` 内，在 `hostAccess` 中请求 `ui.worker`，并将 `workers.protocol` 设为 `1`。每个插槽都要声明贡献 ID 和独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。运行 `pnpm plugin:schemas --worker <directory>` 在本地生成 schema，不影响已发布的 1.0 schema 和社区包。
+
+用户同意安装后，受信任的启动代码还须批准插件 ID 和确切的归档摘要。目前只有隔离试跑提供这项批准。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
+
+每个入口最多 512 KiB，每个插槽的属性序列化后最多 65,536 个 UTF-16 码元，每帧最多 262,144 个码元和 1,024 个投影元素。每个[渲染进程](../../../../src/renderer/services/SurfaceWorker.ts)最多同时挂载八个实例，每个实例每秒最多 60 帧。徽标和固定入口不启动 Worker。未获批准、崩溃、帧无效或等待超出三秒时，服务端文档仍可用。读取失败会禁用动作，折叠区块会终止对应的 Worker。
+
 ### 试跑打包后的 GitHub 插件
 
 在 macOS arm64 上，从仓库根目录依次运行以下命令。试跑脚本会检查 Electron 能否打开内存中的 SQLite 数据库。如果缺少 Electron 或检查失败，脚本会自动运行 `pnpm rebuild:electron`，再次检查通过后才复制应用。
@@ -69,6 +84,8 @@ bash scripts/official-plugins/trial.sh --verify
 ```
 
 [试跑构建](../../../../scripts/official-plugins/trial.config.ts)同时排除内置 GitHub 插件的服务端和渲染端，并在临时配置目录中安装本地签名的包。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)使用本地 Git 仓库、模拟的 `gh` 和本地模型服务。创建 PR 只会写入一条测试记录。回放会确认智能体回复已成功保存，并检查从确认创建到崩溃恢复、重启的整个过程，确保创建命令只启动一次并成功完成。
+
+默认的 `build:live` 回放用鼠标和键盘切换失败筛选，确认焦点保留且不触发读取或选择。运行 `bash scripts/official-plugins/trial.sh --static` 可手动对照普通 1.0 包。
 
 回放会检查超长 Git 日志是否影响进度上报。并行准备两个工作区时，在身份验证期间取消其中一个，另一个应继续运行，直到登录状态变化。脚本会在未打开插件页面的情况下等待一次正常刷新，并检查设置、两个启动台页面、徽标和摘要、引用代码、智能体回合、创建 PR、崩溃恢复、重启和禁用。脚本会打印 `.context/official-plugins/` 下的试跑目录，截图保存在其中的 `captures/`。省略 `--verify` 时可用输出的 `start` 命令手动启动。关闭试跑应用后，删除本次试跑目录即可清除应用副本和临时配置。
 
@@ -86,7 +103,7 @@ bash scripts/official-plugins/trial.sh --verify
 
 ## 已废弃与反模式（Deprecated & Anti-patterns）
 
-- **各自打包宿主 peer 的独立副本**：绝不可将 `react`、`@cherrystudio/plugin-sdk` 或 `@cherrystudio/ui` 移出必需的 `peerDependencies`（也不可因服务端入口无 UI 而设为可选）；独立副本会割裂 `usePluginRpcClient` 作用域与宿主 Portal 上下文。
+- **在窗口入口内打包宿主 peer**：内置 UI 应将 `react`、`@cherrystudio/plugin-sdk` 和 `@cherrystudio/ui` 保留在必需的 `peerDependencies` 中。独立副本会割裂 `usePluginRpcClient` 作用域与宿主 Portal 上下文。
 - **依赖未声明的宿主依赖或宿主路径别名**：插件直接导入的每个库都必须声明在自身 `package.json` 中，且禁止使用宿主路径别名、服务端 DOM 全局对象或 UI 端 Node 全局对象。
 - **指望 `PluginManagerService` 为 UI 插件解析任意 npm 导入**：外部 UI 扩展通过 `plugin.json` 声明；独立分发的插件必须自行打包内部依赖并显式解析宿主共享模块。
 - **绕过预览授权绑定或覆盖冲突归档**：官方插件安装必须校验发起者、摘要与提交锁定，并拒绝覆盖磁盘上不匹配的归档字节。

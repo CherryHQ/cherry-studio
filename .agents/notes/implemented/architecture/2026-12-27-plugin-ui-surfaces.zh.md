@@ -95,7 +95,7 @@ sequenceDiagram
 
 按交互归属选择展示方式。宿主在插槽中渲染紧凑值和 GenUI 文档。隔离 WebView 承载完整页面。两者使用相同范围内的业务事实。
 
-[Web Worker 提案](../../proposed/architecture/2026-12-27-plugin-slot-web-worker.md)允许获准的插件根据局部手势更新顶部操作或摘要。下文保留已实现的路径。宿主仍负责插槽注册、渲染和动作校验。仅获准运行服务端或页面的插件没有启动 Worker 的权限。
+获准的插件还可以通过 [Web Worker](2026-12-27-plugin-slot-web-worker.md) 根据局部手势更新动态顶部操作或摘要。宿主仍负责插槽注册、渲染和动作校验。仅获准运行服务端或页面的插件没有启动 Worker 的权限。
 
 ```mermaid
 flowchart TD

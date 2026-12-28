@@ -1,6 +1,6 @@
 # Agent Note: 用 Web Worker 编排插件插槽中的交互
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-27-plugin-slot-web-worker.md) | 中文
 
@@ -10,7 +10,7 @@ Status: proposed
 
 ## 现状与证据
 
-根据[插槽与 WebView 的现有决策](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md)，[GitHub 服务端](../../../../plugins/github/src/server/official.ts)发布一份数据快照，[SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) 让多个订阅者共用它。[宿主适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)在 `agentSessionDetailsSlot` 中注册组件。[SurfaceContent](../../../../src/renderer/components/plugins/PluginSurface.tsx) 绘制收到的文档并绑定点击。这条路径不会在插槽里运行插件的 React 组件。
+根据[插槽与 WebView 的现有决策](2026-12-27-plugin-ui-surfaces.md)，[GitHub 服务端](../../../../plugins/github/src/server/official.ts)发布一份数据快照，[SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) 让多个订阅者共用它。[宿主适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)在 `agentSessionDetailsSlot` 中注册组件。[SurfaceContent](../../../../src/renderer/components/plugins/PluginSurface.tsx) 绘制收到的文档并绑定点击。窗口不导入插件 React 代码。单独获准的组件通过 [Worker 通道](../../../../src/renderer/services/SurfaceWorker.ts)更新插槽。
 
 基于 `e23832e` 的两次本地实验分别验证了这条路径的不同环节。
 
@@ -55,6 +55,7 @@ sequenceDiagram
   participant V as Overview slot
   S->>H: Reading 7 with fallback and bindings
   H->>V: Show approved fallback
+  H->>H: Check approved entry for this generation and slot
   H->>W: Mount with display props for 7
   W->>H: Frame 1 for 7
   H->>V: Validate and render
@@ -63,6 +64,7 @@ sequenceDiagram
   W->>H: Filtered frame 2 for 7
   H->>V: Render with existing bindings
   S->>H: Reading 8 replaces 42 with 17
+  H->>V: Retire old bindings and show fallback for 8
   H->>W: Update props on same root
   V->>H: Late click on 42 from 7
   H-->>V: Ignore expired gesture
@@ -84,37 +86,41 @@ sequenceDiagram
 
 ## 考虑过的替代方案
 
-QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些限制适用于另一种信任模型。原型中的筛选逻辑已能直接在浏览器 Worker 中运行。让 Cherry 直接加载外部 React 会重新引入[已退役的渲染进程导出依赖](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)。为每份摘要挂载 WebView 则会把焦点、布局和样式移到另一份文档中。
+QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些限制适用于另一种信任模型。原型中的筛选逻辑已能直接在浏览器 Worker 中运行。让 Cherry 直接加载外部 React 会重新引入[已退役的渲染进程导出依赖](2026-12-18-official-plugin-distribution-and-server.md)。为每份摘要挂载 WebView 则会把焦点、布局和样式移到另一份文档中。
 
-## 提案
+## 决策
 
 ### 单独批准可执行代码
 
-可信插件可为摘要或动态顶部操作声明一个预先构建、依赖齐全的 Worker 入口。入口与贡献、获准的软件包摘要、激活代次和支持的协议版本绑定。宿主负责取得已校验的字节。拒绝远程脚本 URL、运行时导入和未声明入口。保持 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)关闭，不放宽窗口内容安全策略，不暴露 preload API。
+[官方 1.1 扩展](../../../../src/main/features/plugins/package/official/contracts.ts)要求声明服务端入口、将 SDK 版本范围限制在 `^1.1.0` 内并取得 `ui.worker` 授权。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../src/main/features/plugins/package/official/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
 
-浏览器 Worker 将执行调度与宿主 DOM 操作分开。[Worker API](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope) 仍包含网络与按源划分的存储能力。[Blob Worker 继承创建者的策略](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy)，而[主窗口策略](../../../../src/renderer/windows/main/index.html)允许广泛的网络连接。准入时必须明确认可代码在该环境下运行。若无法落实所需限制，保留声明式路径。[社区评审](../../implemented/architecture/2026-12-26-community-plugin-distribution.md)不授予此类信任。
+只有受信任的启动代码批准了插件 ID 和确切的归档 SHA-512 摘要，[加载器](../../../../src/main/features/plugins/package/official/runtime.ts)才会把经过校验的代码交给当前发布实例。服务端不能通过自己的声明授权。发布实例检查贡献 ID、按插槽筛选展示属性，并要求同时提供对应的降级文档。固定的 `header.route` 不能使用 Worker。
+
+浏览器 Worker 将执行调度与宿主 DOM 操作分开。[Worker API](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope) 仍包含网络与按源划分的存储能力。[Blob Worker 继承创建者的策略](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy)，而[主窗口策略](../../../../src/renderer/windows/main/index.html)允许广泛的网络连接。准入时必须明确认可代码在该环境下运行。若无法落实所需限制，保留声明式路径。[社区评审](2026-12-26-community-plugin-distribution.md)不授予此类信任。
 
 ### 接入现有插槽
 
-保留 `createSurfaceModule` 在 `agentSessionDetailsSlot` 和 `agentSessionHeaderSlot` 注册的宿主组件。在 `SurfaceContent` 中，每项交互贡献实际挂载时才启动一个专用 Web Worker。分区标题、计数和折叠控件仍由宿主管理。徽标、固定入口和普通文档沿用现有路径。
+`createSurfaceModule` 在 `agentSessionDetailsSlot` 和 `agentSessionHeaderSlot` 注册宿主组件。每项交互贡献实际挂载时，`SurfaceContent` 才启动一个专用 Web Worker。分区标题、计数和折叠控件仍由宿主管理。徽标、固定入口和普通文档不启动 Worker。
 
 服务端从同一组事实生成降级文档和展示属性。只发送有大小限制、可序列化的视图数据与该插槽可用的引用。稳定的对象 ID 与会过期的动作引用分别管理。业务数据和导航沿用 `plugin.surface.read` 和 `plugin.surface.select`，不新增任意 RPC 方法分发器、本地 HTTP 服务或每个会话常驻的后台 Worker。
 
 ## 兼容性与迁移
 
-[当前加载器](../../../../src/main/features/plugins/package/official/runtime.ts)拒绝 `native.ui`，保留该规则。通过带版本的包契约引入 Worker 入口，明确引擎兼容范围，审查新增访问需求并征得同意。分发前同步更新打包、清单校验、归档检查和准入。旧宿主继续使用兼容版本。宿主若已接纳软件包但不允许可选 Worker，则使用经过校验的降级文档。无效包在准入阶段被拒绝。
+加载器继续拒绝 `native.ui`。旧宿主沿用 1.0 服务端包。兼容新契约但未单独批准 Worker 的宿主展示校验过的降级文档。无效包在准入阶段被拒绝。`pnpm plugin:schemas --worker <directory>` 单独生成本地扩展 schema，保留已发布的 1.0 schema。
 
-现有服务端 TSX 和 WebView 页面无需改动。先在隔离试跑中接入打包版 GitHub 摘要。独立包路径通过自身验收前，发行版默认保留内置注册。
+[隔离试跑](../../../../scripts/official-plugins/trial.sh)批准本地构建的 GitHub 归档。生产环境继续使用内置注册。1.1 schema 和软件包尚未发布。
 
-## 验收标准
+## 后果
 
-- AC1 — 只有兼容且明确获准的代码包能启动。摘要不符、未经批准的入口、社区包或粘贴的文档都不能在 Worker 或窗口内启动代码。 (verification: 插件 CLI 和主进程)
-- AC2 — 打包版 GitHub 摘要出现在真实概览中，沿用 Cherry 主题和键盘焦点。徽标不需要 Worker 或页面。两处挂载独立筛选，每次刷新共用一次提供方读取。 (verification: 打包版 Electron)
-- AC3 — 刷新用 17 替换 42 后，筛选条件保留，旧点击无效，新点击经现有选择校验只打开 17。 (verification: 渲染进程和主进程)
-- AC4 — Worker 崩溃、超时或输出无效时，显示当前仍获授权的摘要。数据刷新失败后业务动作全部失效。恢复时不重复执行命令。 (verification: 打包版 Electron)
-- AC5 — 切换会话或账号、停用插件、关闭窗口时，相关 Worker 退役，迟到的消息被忽略。其余订阅者仍能正常工作，已受理的智能体回合继续运行。 (verification: Electron 和主进程)
-- AC6 — 不含 Worker 的包仍能显示服务端 TSX 并打开隔离的详情页。不兼容新契约的宿主不会加载可执行入口。 (verification: 打包产物)
+每次挂载都要占用内存。每个渲染进程最多同时挂载八个实例，每次请求最多等待三秒，每个实例每秒最多接收 60 帧。达到容量上限后仍可使用服务端文档。接纳不受信任的代码前，须重新评估源、存储、网络和资源隔离。
 
-## 风险
+## 验证
 
-空闲 Worker 仍占用内存。由宿主限制并发挂载数、消息大小和渲染时间，在打包版本上验证限制。需要运行非可信代码时，须先单独评审源、存储、网络与资源隔离，再扩大准入范围。
+打包版验证在 macOS arm64 上使用临时配置、GitHub CLI 测试替身和本地模型服务。附加试跑在同一区块中挂载两个实例并注入故障。试跑未改动远端数据。
+
+- AC1 — `officialArchive.test.ts`、`schemas.test.ts` 和 `PluginManagerService.test.ts` 验证兼容性、拒绝社区包、安装授权、确切摘要与激活。未获批准的试跑包启动了零个 Worker。`MessageGenUi.test.tsx` 回放粘贴的帧也未启动 Worker。
+- AC2 — `trialCheck.mjs` 用鼠标和键盘操作沿用宿主主题的概览。只有徽标时没有启动 Worker 或页面。两个摘要独立筛选，每次刷新共用一次读取。
+- AC3 — 用 PR 17 替换 42 后筛选条件保留。旧点击无效，新点击只触发一次选择并打开 17。`PluginSurfaceWorker.test.tsx` 和 `SurfacePublication.test.ts` 分别验证边界两端。
+- AC4 — 点击超时、异常和非法消息均恢复到可用的降级控件。读取失败后控件变为禁用。恢复时没有重放选择或命令。
+- AC5 — 切换会话、重新登录、关闭窗口和停用插件都终止了对应的 Worker。另一窗口仍可操作。试跑确认页面关闭后已接纳的智能体回合正常完成。
+- AC6 — `--static` 包和批准摘要不匹配的交互包都能在不启动 Worker 的情况下打开 PR 42 详情页。归档测试验证 SDK 1.0 拒绝 1.1 入口。

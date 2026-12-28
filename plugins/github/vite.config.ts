@@ -27,6 +27,7 @@ export default defineConfig({
   publicDir: false,
   envDir: false,
   define: {
+    __GITHUB_LIVE__: 'false',
     __GITHUB_RELEASE__: JSON.stringify({ id: manifest.name, version: manifest.version }),
     __GITHUB_LABELS__: JSON.stringify(languages)
   },
