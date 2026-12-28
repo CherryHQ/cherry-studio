@@ -57,7 +57,7 @@ sources:
 
 ## 宿主如何加载插件
 
-[应用构建](../../../../electron.vite.config.ts)包含 Git 的[服务端](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)。即使官方目录不可用，Git 仍可使用。要在目录中提供 GitHub，需先发布兼容的 `cherry.github` 签名版本。
+[应用构建](../../../../electron.vite.config.ts)包含 Git 的[服务端](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)。即使官方目录不可用，Git 仍可使用。要在目录中提供 GitHub，需先[发布兼容的 `cherry.github` 签名版本](publishing.md)。
 
 打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
 
