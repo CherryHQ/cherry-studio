@@ -164,11 +164,11 @@ export class SurfacePublication {
     }
     const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
     const html = this.pages.get(request.route)!
-    const read = async (signal: AbortSignal) => {
+    const read = async (signal: AbortSignal, query?: string) => {
       signal = AbortSignal.any([signal, lifetime])
       await this.identify(signal)
       signal.throwIfAborted()
-      const data = await this.provider.readPage?.(request, signal)
+      const data = await this.provider.readPage?.(query ? { ...request, query } : request, signal)
       await this.identify(signal)
       signal.throwIfAborted()
       return data

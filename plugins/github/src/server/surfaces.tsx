@@ -234,14 +234,17 @@ export function createReviewSurfaces(
       if (!rows.length && unavailable) throw unavailable
       return snapshot(rows, language(scope.locale), account, hasRepository)
     },
-    async readPage({ route, scope, target, locale }, signal) {
+    async readPage({ route, scope, target, locale, query }, signal) {
       const configured = await adapter.getAuthStatus(signal, true)
       const account = getGitHubIdentityKey(configured)
       if (!account && (route === 'inbox' || route === 'issues')) throw new Error('Sign in to GitHub')
       const labels = language(locale)
-      if (route === 'inbox')
-        return { labels, items: (await adapter.listAccountPullRequests({ force: true }, signal)).items }
-      if (route === 'issues') return { labels, items: (await adapter.listAccountIssues({ force: true }, signal)).items }
+      if (route === 'inbox') {
+        const { items, partialFailures } = await adapter.listAccountPullRequests({ force: true, query }, signal)
+        return { labels, items, failedCategories: partialFailures?.map(({ category }) => category) }
+      }
+      if (route === 'issues')
+        return { labels, items: (await adapter.listAccountIssues({ force: true, query }, signal)).items }
       if (route === 'create' && scope?.workspacePath) {
         const { status, account: viewer } = await workspace(scope.workspacePath, scope.sessionId, signal, configured)
         if (!status.isGitHubRepo || !status.host || !status.ghAuthenticated || !viewer)

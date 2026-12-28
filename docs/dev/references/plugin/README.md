@@ -3,6 +3,8 @@ description: How VCS and GitHub declare host-provided modules, plugin dependenci
 sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
+  - plugins/github/vite.config.ts
+  - plugins/github/src/server/official.ts
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/plugin-sdk/src/ui/query.ts
   - packages/plugin-sdk/src/server/cache.ts
@@ -47,6 +49,8 @@ Declare direct imports for plugin-local UI or domain libraries in the plugin's o
 The app currently registers VCS and GitHub through static [server](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts) imports. The [app build](../../../../electron.vite.config.ts) resolves their workspace modules. Declaring a peer alone neither excludes a module from a bundle nor provides a runtime loader.
 
 The [external package loader](../../../../src/main/features/plugins/PluginManagerService.ts) reads UI contributions from `plugin.json`. It does not resolve arbitrary npm imports for installed UI plugins. An independently distributed plugin would need to package its private dependencies and resolve shared modules, including their subpaths, through a compatible host.
+
+The [standalone GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into a single server entry. The host supplies the SDK, including the GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries. Detailed views use local HTML under `com.cherryai.studio/apps/` in isolated WebViews. The package includes no React entry or stylesheet for the host renderer. Keep the built-in registration in production until the isolated trial verifies feature parity.
 
 ## Invariants
 

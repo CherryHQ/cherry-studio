@@ -20,7 +20,8 @@ export async function officialFixture(entries?: { server: string; ui?: string },
   const assets = new Map<string, Buffer>()
   const releases: Release[] = []
   const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
-  if (entries && !entries.ui) delete manifest.extensions['com.cherryai.studio'].native.ui
+  if (!entries || entries.ui)
+    manifest.extensions['com.cherryai.studio'].native.ui = './com.cherryai.studio/ui/index.mjs'
   const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
   if (extraId) targets.push({ name: extraId, version: '1.0.0' })
   for (const { name, version } of targets) {

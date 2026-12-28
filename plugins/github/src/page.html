@@ -1,0 +1,251 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GitHub</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #22252b;
+        --dim: #626b78;
+        --rule: #dce0e5;
+        --accent: #155cc1;
+        --surface: #fafbfc;
+        --bg: #fff;
+      }
+      :root.dark {
+        color-scheme: dark;
+        --ink: #e0e4ea;
+        --dim: #a2acb9;
+        --rule: #353b44;
+        --accent: #81b4ff;
+        --surface: #21252b;
+        --bg: #17191d;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font: 13px/1.5 system-ui;
+        margin: 0 auto;
+        max-width: 960px;
+        padding: 16px;
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        font-size: 17px;
+        letter-spacing: -0.02em;
+        line-height: 1.35;
+        margin: 4px 0 12px;
+      }
+      p {
+        white-space: pre-wrap;
+        margin: 10px 0;
+      }
+      small {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      strong {
+        font-weight: 550;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      button,
+      input,
+      textarea {
+        color: inherit;
+        background: var(--bg);
+        font: inherit;
+        border: 1px solid var(--rule);
+        border-radius: 7px;
+        padding: 6px 9px;
+      }
+      button {
+        cursor: pointer;
+        font-weight: 500;
+      }
+      input:not([type='checkbox']),
+      textarea {
+        display: block;
+        width: 100%;
+        margin: 6px 0 12px;
+      }
+      textarea {
+        min-height: 140px;
+        resize: vertical;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      article {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--rule);
+        display: grid;
+        gap: 3px;
+      }
+      article strong {
+        font-size: 14px;
+      }
+      code {
+        color: var(--accent);
+        font:
+          12px ui-monospace,
+          monospace;
+      }
+      pre {
+        overflow: auto;
+        background: var(--surface);
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        font:
+          12px/1.65 ui-monospace,
+          monospace;
+      }
+      pre span {
+        display: block;
+        padding: 0 8px;
+        min-width: max-content;
+        min-height: 1lh;
+      }
+      .add {
+        background: rgb(27 176 95 / 0.14);
+      }
+      .remove {
+        background: rgb(243 62 62 / 0.13);
+      }
+      .hunk {
+        color: var(--accent);
+        background: rgb(39 120 244 / 0.08);
+      }
+      .path {
+        font-weight: bold;
+        border-top: 1px solid var(--rule);
+        padding-block: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <main aria-busy="true"><progress></progress></main>
+    <script type="module">
+      const root = document.querySelector('main')
+      function el(tag, text, cls) {
+        const node = document.createElement(tag)
+        if (text != null) node.textContent = text
+        if (cls) node.className = cls
+        return node
+      }
+      async function readModel(query = '', signal) {
+        const url = query ? '/model?' + new URLSearchParams({ query }) : '/model'
+        const response = await fetch(url, { cache: 'no-store', signal })
+        if (!response.ok) throw new Error()
+        return response.json()
+      }
+      function list(route, data, refresh) {
+        const { labels } = data
+        const search = el('input')
+        search.type = 'search'
+        search.maxLength = 256
+        search.placeholder = labels[route + '.search_placeholder']
+        search.setAttribute('aria-label', search.placeholder)
+        const result = el('section')
+        function show({ items, failedCategories }) {
+          result.replaceChildren()
+          if (failedCategories?.length) {
+            const categories = failedCategories.map((category) => labels['inbox.category.' + category]).join(', ')
+            result.append(el('p', labels['inbox.partial_load_warning'].replace('{{categories}}', categories)))
+          } else if (!items.length) result.append(el('p', labels[route + '.empty']))
+          for (const item of items) {
+            const row = el('article')
+            row.append(el('small', item.nameWithOwner + ' · #' + item.number), el('strong', item.title))
+            result.append(row)
+          }
+        }
+        let pending
+        let timer
+        function update(delay = 0) {
+          clearTimeout(timer)
+          pending?.abort()
+          pending = new AbortController()
+          const { signal } = pending
+          result.replaceChildren(el('progress'))
+          timer = setTimeout(async () => {
+            try {
+              const model = await readModel(search.value.trim(), signal)
+              if (!signal.aborted) show(model.data)
+            } catch {
+              if (signal.aborted) return
+              const retry = el('button', labels['common.retry'])
+              retry.onclick = () => update()
+              result.replaceChildren(retry)
+            }
+          }, delay)
+        }
+        search.oninput = () => update(300)
+        refresh.onclick = () => update()
+        root.append(search, result)
+        show(data)
+      }
+      function detail(data) {
+        root.append(el('code', data.baseRefOid.slice(0, 8) + ' … ' + data.headRefOid.slice(0, 8)))
+        if (data.body) root.append(el('p', data.body))
+        if (data.truncated) root.append(el('p', data.labels['inbox.diff_truncated']))
+        if (!data.diff) return root.append(el('p', data.labels['inbox.no_diff']))
+        const diff = el('pre')
+        for (const line of data.diff.split('\n')) {
+          const kind = line.startsWith('diff --git')
+            ? 'path'
+            : line.startsWith('@@')
+              ? 'hunk'
+              : line.startsWith('+')
+                ? 'add'
+                : line.startsWith('-')
+                  ? 'remove'
+                  : ''
+          diff.append(el('span', line, kind))
+        }
+        root.append(diff)
+      }
+      async function load() {
+        root.replaceChildren(el('progress'))
+        try {
+          const { route, locale, dark, data } = await readModel()
+          document.documentElement.lang = locale
+          document.documentElement.classList.toggle('dark', dark)
+          const { labels } = data
+          const header = el('header')
+          const refresh = el('button', labels['common.refresh'])
+          refresh.onclick = load
+          header.append(el('small', data.repo ? data.owner + '/' + data.repo : 'GitHub'), refresh)
+          root.replaceChildren(
+            header,
+            el(
+              'h1',
+              route === 'detail'
+                ? data.title + ' #' + data.number
+                : labels[route === 'create' ? 'dialog.create_pr.title' : route + '.sidebar.title']
+            )
+          )
+          if (route === 'detail') detail(data)
+          else if (route === 'create')
+            root.append(el('code', (data.branch ?? '—') + ' → ' + (data.targetBranch ?? '—')))
+          else list(route, data, refresh)
+        } catch {
+          const retry = el('button', '↻ GitHub')
+          retry.onclick = load
+          root.replaceChildren(retry)
+        }
+        root.setAttribute('aria-busy', 'false')
+      }
+      void load()
+    </script>
+  </body>
+</html>

@@ -111,7 +111,7 @@ describe('generated plugin schemas', () => {
         extensions: {
           [key]: {
             ...extension,
-            native: { ui: extension.native.ui },
+            native: { ui: './com.cherryai.studio/ui/index.mjs' },
             contributes: { mcpServers: { review: { kind: 'hosted' } } }
           }
         }

@@ -3,6 +3,8 @@ description: VCS 和 GitHub 插件如何声明宿主提供的模块、插件自�
 sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
+  - plugins/github/vite.config.ts
+  - plugins/github/src/server/official.ts
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/plugin-sdk/src/ui/query.ts
   - packages/plugin-sdk/src/server/cache.ts
@@ -47,6 +49,8 @@ sources:
 应用目前通过静态导入注册 VCS 和 GitHub 的[服务端入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI 入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)，由[应用构建配置](../../../../electron.vite.config.ts)解析工作区模块。声明 peer 本身不会将模块排除在构建产物之外，也不会提供运行时加载机制。
 
 [外部插件包加载器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取 UI 扩展声明，不会为已安装的 UI 插件解析任意 npm 导入。若要独立分发，插件需要自行打包内部依赖，并通过兼容的宿主解析共享模块及其子路径。
+
+[GitHub 独立构建](../../../../plugins/github/vite.config.ts)把私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。详情页使用 `com.cherryai.studio/apps/` 下的本地 HTML，由独立的 WebView 显示。包内没有供宿主渲染进程加载的 React 入口或样式表。隔离试跑验证功能一致前，生产环境保留内置注册。
 
 ## 不变量
 

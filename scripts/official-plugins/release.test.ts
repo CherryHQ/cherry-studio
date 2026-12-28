@@ -50,7 +50,7 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
   const archive = packFixture(
     new Map([
       ['plugin.json', readFileSync('plugins/github/plugin.json')],
-      ...['server', 'ui'].map((side) => [`com.cherryai.studio/${side}/index.mjs`, Buffer.from(source)] as const)
+      ['com.cherryai.studio/server/index.mjs', Buffer.from(source)]
     ]),
     npmMetadata({ pluginId: 'cherry.github', version: '1.0.0' }, sha)
   )
