@@ -7,7 +7,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState
@@ -29,6 +28,7 @@ import { ModelSelectorRow, ModelSelectorRowActionButton } from '@renderer/compon
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
+import { useListboxKeyboardNavigation } from '@renderer/hooks/useListboxKeyboardNavigation'
 import {
   useWorkspaceCreationTasks,
   workspaceCreationTaskService,
@@ -131,8 +131,6 @@ export function WorkspaceSelector({
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const { isPresent: isCreateDialogPresent } = useExitPresence(createDialogOpen ? true : null)
   const open = openProp ?? internalOpen
-  const listboxId = useId()
-  const listRef = useRef<HTMLDivElement>(null)
 
   const allTasks = useWorkspaceCreationTasks()
   const { data: workspaces, isLoading, refetch } = useQuery('/agent-workspaces')
@@ -171,10 +169,13 @@ export function WorkspaceSelector({
     setSearchValue('')
   }, [open, refetch])
 
-  const filteredWorkspaces = useMemo(
-    () => (workspaces ?? []).filter((workspace) => workspaceMatchesSearch(workspace, searchValue)),
-    [searchValue, workspaces]
-  )
+  const workspaceOptions = useMemo(() => {
+    if (isLoading) return []
+    return (workspaces ?? [])
+      .filter((workspace) => workspaceMatchesSearch(workspace, searchValue))
+      .map((workspace) => ({ value: workspace.id, workspace, disabled }))
+  }, [disabled, isLoading, searchValue, workspaces])
+  type WorkspaceOption = (typeof workspaceOptions)[number]
 
   const activeTasks = useMemo(
     () =>
@@ -183,15 +184,6 @@ export function WorkspaceSelector({
       ),
     [allTasks, searchValue]
   )
-
-  useEffect(() => {
-    if (!open || selectedId === null || !filteredWorkspaces.some((workspace) => workspace.id === selectedId)) {
-      return
-    }
-
-    const element = listRef.current?.querySelector<HTMLElement>(`[data-option-id="${CSS.escape(selectedId)}"]`)
-    element?.scrollIntoView({ block: 'start' })
-  }, [filteredWorkspaces, open, selectedId])
 
   const handleSelectWorkspace = useCallback(
     async (workspaceId: string | null) => {
@@ -205,6 +197,20 @@ export function WorkspaceSelector({
     },
     [handleOpenChange, onChange, selectedId]
   )
+
+  const { activeIndex, activeOptionId, getOptionId, handleKeyDown, listboxId, listRef, setActiveIndex } =
+    useListboxKeyboardNavigation({
+      open,
+      options: workspaceOptions,
+      value: selectedId,
+      onSelect: (option) => void handleSelectWorkspace(option.value)
+    })
+
+  useEffect(() => {
+    if (!open || selectedId === null || !workspaceOptions.some((option) => option.value === selectedId)) return
+    const element = listRef.current?.querySelector<HTMLElement>(`[data-option-id="${CSS.escape(selectedId)}"]`)
+    element?.scrollIntoView({ block: 'start' })
+  }, [listRef, open, selectedId, workspaceOptions])
 
   const handleOpenCreateDialog = useCallback(() => {
     launchSelectedIdRef.current = selectedIdRef.current
@@ -334,13 +340,17 @@ export function WorkspaceSelector({
     )
   }
 
-  const renderWorkspaceRow = (workspace: AgentWorkspaceEntity) => {
+  const renderWorkspaceRow = (option: WorkspaceOption, index: number) => {
+    const { workspace } = option
     const selected = workspace.id === selectedId
+    const active = index === activeIndex
 
     return (
-      <div key={workspace.id} className="py-0.5">
+      <div key={workspace.id} className="py-0.5" data-listbox-option-index={index}>
         <ModelSelectorRow
           selected={selected}
+          disabled={disabled}
+          focused={active}
           showSelectedIndicator={selected}
           leading={
             <WorkspaceIcon
@@ -361,10 +371,14 @@ export function WorkspaceSelector({
               <Trash2 className="size-3.5" />
             </ModelSelectorRowActionButton>
           }
-          onSelect={() => void handleSelectWorkspace(workspace.id)}
+          onSelect={() => void handleSelectWorkspace(option.value)}
           rootProps={{ 'data-option-row': workspace.id, className: 'pr-1' }}
           optionProps={{
+            id: getOptionId(index),
+            // Scrolling with the keyboard can move a row under a stationary pointer.
+            onMouseMove: () => !disabled && !active && setActiveIndex(index),
             'aria-selected': selected,
+            'data-active': active || undefined,
             'data-option-id': workspace.id
           }}>
           <span className="truncate text-foreground">{workspace.name}</span>
@@ -378,14 +392,14 @@ export function WorkspaceSelector({
       {activeTasks.length > 0 ? (
         <div
           data-testid="workspace-selector-tasks"
-          className={filteredWorkspaces.length > 0 ? 'mb-1.5 border-b border-border-subtle pb-1.5' : ''}>
+          className={workspaceOptions.length > 0 ? 'mb-1.5 border-b border-border-subtle pb-1.5' : ''}>
           <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
             {t('agent.workspace.create.task.section_in_progress')}
           </div>
           {activeTasks.map(renderTaskRow)}
         </div>
       ) : null}
-      {isLoading ? null : filteredWorkspaces.length === 0 ? (
+      {isLoading ? null : workspaceOptions.length === 0 ? (
         activeTasks.length === 0 ? (
           <EmptyState
             compact
@@ -394,7 +408,7 @@ export function WorkspaceSelector({
           />
         ) : null
       ) : (
-        filteredWorkspaces.map(renderWorkspaceRow)
+        workspaceOptions.map(renderWorkspaceRow)
       )}
     </>
   )
@@ -413,6 +427,8 @@ export function WorkspaceSelector({
           contentHeight={DEFAULT_SELECTOR_CONTENT_HEIGHT}>
           <Selector.Search
             value={searchValue}
+            onKeyDown={handleKeyDown}
+            activeDescendant={activeOptionId}
             onChange={setSearchValue}
             placeholder={t('agent.session.workspace_selector.search_placeholder')}
             clearLabel={t('common.clear')}
