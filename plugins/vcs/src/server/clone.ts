@@ -360,10 +360,10 @@ async function inspectExistingCheckout(
 
   const parsedLocalOrigin = parseGitRemoteUrl(rawLocalOrigin)
   const resolvedOrigin =
-    parsedLocalOrigin?.canonicalKey === parsed.canonicalKey
+    parsedLocalOrigin?.repositoryKey === parsed.repositoryKey
       ? parsedLocalOrigin
       : parseGitRemoteUrl((await readOriginRaw(['remote', 'get-url', 'origin'])) ?? '')
-  if (!resolvedOrigin || resolvedOrigin.canonicalKey !== parsed.canonicalKey) {
+  if (!resolvedOrigin || resolvedOrigin.repositoryKey !== parsed.repositoryKey) {
     throw new PluginError(
       PluginErrorCode.CONFLICT,
       `Target directory "${targetDir}" already exists for another repository`,
