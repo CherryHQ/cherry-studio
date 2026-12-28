@@ -149,6 +149,20 @@ describe('workspace icon filesystem boundary', () => {
     await expect(files.list('')).rejects.toBeInstanceOf(DirectoryScanLimit)
   })
 
+  it.each([0, 1])('charges overflow probes to the scan budget (extra tail entries: %i)', async (extra) => {
+    const files = await reader()
+    const count = ICON_LIMITS.entriesPerDirectory + 1
+    await Promise.all(Array.from({ length: count }, (_, i) => writeFile(join(project, String(i)), '')))
+    const remaining = ICON_LIMITS.entries % count
+    await mkdir(join(project, 'tail'))
+    for (let i = 0; i < remaining + extra; i++) await writeFile(join(project, 'tail', 'x'.repeat(90) + i), '')
+    for (let i = 0; i < Math.floor(ICON_LIMITS.entries / count); i++) {
+      await expect(files.list('')).rejects.toBeInstanceOf(DirectoryScanLimit)
+    }
+    if (!extra) expect(await files.list('tail')).toHaveLength(remaining)
+    await expect(files.list('tail')).rejects.toMatchObject({ scope: 'scan' })
+  })
+
   it('counts skipped links against the task budget before filtering the directory', async () => {
     const files = await reader()
     await Promise.all(

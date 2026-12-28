@@ -164,27 +164,47 @@ describe('project icon containers and vector images', () => {
     expect([...data.subarray(0, 4)]).toEqual([170, 187, 204, 255])
   })
 
+  const svgDocument = (body: string) =>
+    '<svg viewBox="0 0 64 64" xmlns:xlink="http://www.w3.org/1999/xlink">' + body + '</svg>'
+
+  it('accepts plain geometry in the SVG wrapper used by the rejection cases', async () => {
+    const svg = Buffer.from(svgDocument('<path d="M0 0l2 2"/>'))
+    expect(await workspaceIconDecoderService.decodeIcon('icon.svg', svg, signal)).toMatchObject({
+      width: 64,
+      height: 64
+    })
+  })
+
   it.each([
     '<!DOCTYPE svg [<!ENTITY sample SYSTEM "file:///does-not-exist">]><svg>&sample;</svg>',
-    '<svg><script>void 0</script></svg>',
-    '<svg><image href="https://example.invalid/image.png"/></svg>',
-    '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="https://example.invalid/test.png"/></svg>',
-    '<svg><path onload="alert(0)" d="M0 0l2 2"/></svg>',
-    '<svg><path fill="u&#114;l(https://example.invalid/paint)" d="M0 0l2 2"/></svg>',
-    '<svg><style>@import "https://example.invalid/style.css";</style></svg>',
-    '<svg><path style="fill:url(https://example.invalid/paint)" d="M0 0l2 2"/></svg>',
-    '<svg><path clip-path="url(#missing)" d="M0 0l2 2"/></svg>',
-    '<svg><defs><clipPath id="self"><path clip-path="url(#self)" d="M0 0l2 2"/></clipPath></defs></svg>',
-    '<svg><defs><linearGradient id="self" href="#self"/></defs></svg>',
-    '<svg><filter id="blur"><feGaussianBlur stdDeviation="100"/></filter></svg>',
-    '<svg><use href="#self" id="self"/></svg>',
     '<svg width="4001" height="4000"><rect width="10" height="10"/></svg>',
     '<svg width="32" height="32" width="900"><rect width="10" height="10"/></svg>',
     '<svg><g><rect /></svg>',
-    '<svg>' + '<g>'.repeat(40) + '</g>'.repeat(40) + '</svg>',
-    '<svg><path d="M0 0 ' + 'l1 1 '.repeat(30000) + '"/></svg>'
+    svgDocument('<script>void 0</script>'),
+    svgDocument('<image href="https://example.invalid/image.png"/>'),
+    svgDocument('<image xlink:href="https://example.invalid/test.png"/>'),
+    svgDocument('<path onload="alert(0)" d="M0 0l2 2"/>'),
+    svgDocument('<path fill="u&#114;l(https://example.invalid/paint)" d="M0 0l2 2"/>'),
+    svgDocument('<style>@import "https://example.invalid/style.css";</style>'),
+    svgDocument('<path style="fill:url(https://example.invalid/paint)" d="M0 0l2 2"/>'),
+    svgDocument('<path clip-path="url(#missing)" d="M0 0l2 2"/>'),
+    svgDocument('<defs><clipPath id="self"><path clip-path="url(#self)" d="M0 0l2 2"/></clipPath></defs>'),
+    svgDocument('<defs><linearGradient id="self" href="#self"/></defs>'),
+    svgDocument('<filter id="blur"><feGaussianBlur stdDeviation="100"/></filter>'),
+    svgDocument('<use href="#self" id="self"/>'),
+    svgDocument('<g>'.repeat(40) + '</g>'.repeat(40)),
+    svgDocument('<path d="M0 0 ' + 'l1 1 '.repeat(30000) + '"/>')
   ])('rejects unsafe or unbounded SVG content %#', async (svg) => {
     expect(await workspaceIconDecoderService.decodeIcon('icon.svg', Buffer.from(svg), signal)).toBeNull()
+  })
+
+  it('validates an ICO frame against the encoded dimensions before orienting it', async () => {
+    const frame = ico(await image(32, 16).withMetadata({ orientation: 6 }).png().toBuffer())
+    frame[7] = 16
+    expect(await workspaceIconDecoderService.decodeIcon('icon.ico', frame, signal)).toMatchObject({
+      width: 16,
+      height: 32
+    })
   })
 
   it('unwraps matching PNG entries in ICO and ICNS into single-frame WebP', async () => {
