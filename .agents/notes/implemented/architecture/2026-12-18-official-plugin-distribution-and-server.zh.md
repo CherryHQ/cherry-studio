@@ -6,6 +6,8 @@ Status: implemented
 
 本文保留 12 月 18 日的分发与服务端决策。12 月 27 日退役外部 React 加载方案，共享宿主模块会使独立发布的界面依赖渲染进程导出。包校验通过不授予在窗口内执行界面代码的权限。[宿主扩展决策](2026-12-28-plugin-host-extensions.md)以手动安装和独立偏好替换 GitHub 最初的静态注册与跨所有者迁移。校验、用户确认与仓库归属规则继续适用。[外部插件界面](2026-12-27-plugin-ui-surfaces.md) 记录了独立包的试跑结果与适用范围。下文的迁移场景和验收目标不代表已经交付。
 
+[Git 官方包提案](../../proposed/architecture/2026-12-28-git-official-package.md)将取代 Git 的内置分发方式。仓库操作、工作树安全规则与现有宿主插槽契约继续适用。
+
 ## Problem
 
 GitHub 目前通过[后端启动入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和[窗口启动入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)随应用发布。只把文件移到应用外会丢失可信模块身份、样式和仓库路径映射。若把下载的清单直接当作内置模块，普通导入就能请求执行特权。

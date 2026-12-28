@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
+[Git 官方包提案](../../proposed/architecture/2026-12-28-git-official-package.md)将取代 Git 的内置分发方式。仓库操作、工作树安全规则与现有宿主插槽契约继续适用。
+
 ## 问题
 
 在最初的独立包中，用户安装并启用 GitHub 后打开“创建项目”，看到 GitHub 排在 Git 前面，图标变成了拼图。用户尚未选择显示 PR 徽标，侧栏就已经显示了它。独立包应能还原预期布局，无需桌面端再随附一套 GitHub 实现。
