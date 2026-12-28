@@ -8,7 +8,7 @@ import {
   type VcsTurnSnapshotsUpdatedPayload,
   type GitRefItem,
   type VcsRpcContract
-} from '../contract/controls'
+} from './contract'
 import { GitRefPicker } from './GitRefPickerPopover'
 import { formatRefDisplayName } from './groupGitRefs'
 import { notifyVcsChangesUpdated } from './vcsChangesEvents'

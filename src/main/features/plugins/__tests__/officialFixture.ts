@@ -14,7 +14,7 @@ export async function officialFixture(entries?: { server: string; ui?: string; w
   const host = {
     platform: 'linux-x64',
     channel: 'stable',
-    sdk: '1.2.0',
+    sdk: '1.3.0',
     cherry: '2.3.0'
   } as const
   const assets = new Map<string, Buffer>()

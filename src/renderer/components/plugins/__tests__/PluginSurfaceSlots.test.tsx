@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
@@ -104,6 +105,19 @@ it('publishes the entire group atomically and retracts retired contributions', a
   expect(host.getExtensions(appLaunchpadPageSlot)).toHaveLength(0)
   expect(host.getSettingsPage(active.id)).toBeUndefined()
   expect(off).toHaveBeenCalledTimes(2)
+})
+
+it('publishes a clone-only version control source without granting a renderer API', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => {})
+  request.mockResolvedValueOnce({
+    ...publication,
+    declaration: { versionControl: { version: 1, clone: { id: 'clone', labelKey: 'Clone' } } }
+  })
+  await host.sync(active, false, loadSurfaces)
+  expect(host.getExtensions(agentWorkspaceSourceSlot)).toHaveLength(1)
+  expect(host.getApi(active.id)).toBeUndefined()
+  host.releaseInstallations()
 })
 
 it('opens only from a valid selection, closes on unmount, and reopens after a crash without replaying the action', async () => {
@@ -398,6 +412,7 @@ it('closes a pending launchpad page if the entry is unmounted before creation fi
 it.each(['same login', 'different host', 'manual selection', 'account reset'])(
   'restores a failed task only when its own workspace choice reappears (%s)',
   async (scenario) => {
+    const user = userEvent.setup()
     const host = new UiPluginRegistry()
     on.mockReturnValue(() => {})
     const workspace = { id: 'clone', label: 'Clone', empty: 'None', search: 'Search', more: 'More' }
@@ -410,7 +425,8 @@ it.each(['same login', 'different host', 'manual selection', 'account reset'])(
     const Source = host.getExtensions(agentWorkspaceSourceSlot)[0].contribution.component
     const change = vi.fn()
     const start = render(<Source disabled={false} onDraftChange={change} />)
-    fireEvent.click(await start.findByText(original.label))
+    await user.click(await start.findByRole('button', { name: original.label }))
+    await waitFor(() => expect(change.mock.lastCall![0].canSubmit).toBe(true))
     const saved = change.mock.lastCall![0].formState
     start.unmount()
     on.mockClear()
@@ -421,24 +437,26 @@ it.each(['same login', 'different host', 'manual selection', 'account reset'])(
         : { items: [other], next: 'p2' }
     )
     const edit = render(<Source disabled={false} initialState={saved} onDraftChange={change} />)
-    await edit.findByText(switched ? original.label : other.label)
+    const first = await edit.findByRole('button', { name: switched ? original.label : other.label })
+    expect(first).toHaveAttribute('aria-pressed', 'false')
     expect(change.mock.lastCall![0].canSubmit).toBe(false)
     if (!switched) {
-      if (scenario === 'manual selection') fireEvent.click(edit.getByText(other.label))
+      if (scenario === 'manual selection') await user.click(first)
       request.mockResolvedValueOnce({ items: [original] })
       if (scenario === 'account reset') {
         const reset = on.mock.calls.find(([name]) => name === 'plugin.surface.reset')![1]
         await act(() => reset({ pluginId: active.id, generation: active.generation }))
-      } else fireEvent.click(edit.getByText('More'))
-      await edit.findByText(original.label)
+      } else await user.click(edit.getByRole('button', { name: 'More' }))
       const selected = scenario === 'account reset' ? undefined : scenario === 'manual selection' ? other : original
-      expect(change.mock.lastCall![0]).toMatchObject({
-        canSubmit: Boolean(selected),
-        targetPathPreview: selected?.path
-      })
-      expect(edit.getByRole('button', { name: original.label })).toHaveAttribute(
+      expect(await edit.findByRole('button', { name: original.label })).toHaveAttribute(
         'aria-pressed',
         String(selected === original)
+      )
+      await waitFor(() =>
+        expect(change.mock.lastCall![0]).toMatchObject({
+          canSubmit: Boolean(selected),
+          targetPathPreview: selected?.path
+        })
       )
     }
     host.releaseInstallations()

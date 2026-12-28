@@ -1,3 +1,4 @@
+import { versionControlPublication } from '@test-helpers/renderer/versionControl'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -7,8 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../contract/controls'
-import englishCatalog from '../../locales/en-us.json'
+import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../contract'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
 
 const mockGetReposRoot = vi.fn()
@@ -151,7 +151,7 @@ describe('GitCloneWorkspaceSource', () => {
   })
 
   it('lists the accepted HTTP scheme in the invalid repository URL hint', async () => {
-    const catalog: Record<string, string> = englishCatalog
+    const catalog = versionControlPublication.declaration.i18n!['en-us']
     mockTranslate.mockImplementation((key) => catalog[key] ?? key)
     const user = userEvent.setup()
     const onDraftChange = vi.fn<(draft: AgentWorkspaceSourceDraft) => void>()

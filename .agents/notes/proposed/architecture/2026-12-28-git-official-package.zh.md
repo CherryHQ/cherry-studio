@@ -10,7 +10,7 @@ Status: proposed
 
 ## 现状与证据
 
-在 `f8c0acfa6763` 的全新打包环境中，`builtin.vcs` 默认处于禁用状态。[服务端启动入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)提供仓库路径。[界面启动入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)导入控件、设置和翻译。[GitHub 服务端](../../../../plugins/github/src/server/index.ts)按需查找 Git 提供方。[发布选择器](../../../../scripts/official-plugins/target.ts)找不到 Git 清单。签名试跑目录只提供 GitHub。
+在 `f8c0acfa6763` 的全新打包环境中，`builtin.vcs` 默认处于禁用状态。[服务端启动入口](https://github.com/CherryHQ/cherry-studio/blob/f8c0acfa6763d7324e78d18b640eb82945a290e4/src/main/services/plugins/registerBuiltinPlugins.ts)提供仓库路径。[界面启动入口](https://github.com/CherryHQ/cherry-studio/blob/f8c0acfa6763d7324e78d18b640eb82945a290e4/src/renderer/services/plugins/registerBuiltinUiPlugins.ts)导入控件、设置和翻译。[GitHub 服务端](../../../../plugins/github/src/server/index.ts)按需查找 Git 提供方。[发布选择器](../../../../scripts/official-plugins/target.ts)找不到 Git 清单。签名试跑目录只提供 GitHub。
 
 ## 限界上下文与领域模型
 

@@ -13,7 +13,7 @@ import {
   type ParsedGitRemoteUrl,
   parseGitRemoteUrl,
   type VcsRpcContract
-} from '../contract/controls'
+} from './contract'
 
 const AVATAR_PROBE_TIMEOUT_MS = 5_000
 

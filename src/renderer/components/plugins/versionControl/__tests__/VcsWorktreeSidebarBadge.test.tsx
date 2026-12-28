@@ -2,13 +2,16 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { gitProviderId, gitWorktreeId } from '../../contract'
 import { VcsWorktreeSidebarBadge } from '../VcsWorktreeSidebarBadge'
 
+const gitProviderId = 'test.version-control'
+const gitWorktreeId = 'tree'
 describe('VcsWorktreeSidebarBadge', () => {
   it('renders the worktree name for an active VCS worktree environment', () => {
     render(
       <VcsWorktreeSidebarBadge
+        pluginId={gitProviderId}
+        provisionerId={gitWorktreeId}
         scope={{
           sessionId: 'sess-1',
           workspaceId: 'ws-1',
@@ -33,6 +36,8 @@ describe('VcsWorktreeSidebarBadge', () => {
   it('shows only the branch for legacy combined environment names', () => {
     render(
       <VcsWorktreeSidebarBadge
+        pluginId={gitProviderId}
+        provisionerId={gitWorktreeId}
         scope={{
           sessionId: 'sess-1',
           workspaceId: 'ws-1',
@@ -57,6 +62,8 @@ describe('VcsWorktreeSidebarBadge', () => {
   it('renders nothing when there is no matching worktree environment', () => {
     const { container, rerender } = render(
       <VcsWorktreeSidebarBadge
+        pluginId={gitProviderId}
+        provisionerId={gitWorktreeId}
         scope={{
           sessionId: 'sess-1',
           workspaceId: 'ws-1',
@@ -70,6 +77,8 @@ describe('VcsWorktreeSidebarBadge', () => {
 
     rerender(
       <VcsWorktreeSidebarBadge
+        pluginId={gitProviderId}
+        provisionerId={gitWorktreeId}
         scope={{
           sessionId: 'sess-1',
           workspaceId: 'ws-1',

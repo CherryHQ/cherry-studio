@@ -587,28 +587,72 @@ describe('Agent fork publication', () => {
       }
     )
 
+    async function pendingRollback(pluginId: string, provisionerId: string) {
+      await mkdir(childPath)
+      await mkdir(forkRoot)
+      const operationId = randomUUID()
+      const journal = {
+        version: 1 as const,
+        operationId,
+        targetSessionId: randomUUID(),
+        createdAt: Date.now(),
+        artifactDirectory: path.join(forkRoot, operationId),
+        published: [],
+        provisionedEnvironment: {
+          pluginId,
+          provisionerId,
+          path: AbsoluteFilePathSchema.parse(childPath),
+          identity: forkDirectoryIdentity(childPath),
+          state: { source: directory }
+        }
+      }
+      await writeForkResources(journal)
+      return journal
+    }
+
+    it.each([
+      ['worktree', 'builtin', 'official', true],
+      ['worktree', undefined, 'official', true],
+      ['worktree', 'local', 'official', false],
+      ['worktree', 'builtin', 'local', false],
+      ['other', 'builtin', 'official', false]
+    ] as const)(
+      'retries pending %s rollback after Git moves from %s to %s',
+      async (provisionerId, source, installed, retry) => {
+        if (source) dbh.db.insert(pluginTable).values({ id: 'builtin.vcs', source, enabled: false }).run()
+        const journal = await pendingRollback('builtin.vcs', provisionerId)
+        const operations = new AgentSessionForkOperations()
+        await operations.recover()
+        expect(await readForkResources()).toEqual([journal])
+
+        dbh.db.insert(pluginTable).values({ id: 'cherry.git', source: installed, enabled: true }).run()
+        await registry.registerPlugin(
+          defineServerPlugin({
+            id: 'cherry.git',
+            setup: (ctx) =>
+              void ctx.registerProvider(agentWorkspaceProvisionerToken, { ...provider, id: provisionerId })
+          })
+        )
+        await operations.recoverForPlugin('cherry.git')
+        if (retry) {
+          expect(provider.rollback).toHaveBeenCalledWith(
+            { path: childPath, state: { source: directory } },
+            expect.anything()
+          )
+          expect(await readForkResources()).toEqual([])
+          await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+        } else {
+          expect(provider.rollback).not.toHaveBeenCalled()
+          expect(await readForkResources()).toEqual([journal])
+          expect(await readdir(childPath)).toEqual([])
+        }
+      }
+    )
+
     it.each(['after', 'during'] as const)(
       'recovers when the owner activates %s an unavailable rollback attempt',
       async (timing) => {
-        await mkdir(childPath)
-        await mkdir(forkRoot)
-        const operationId = randomUUID()
-        const journal = {
-          version: 1 as const,
-          operationId,
-          targetSessionId: randomUUID(),
-          createdAt: Date.now(),
-          artifactDirectory: path.join(forkRoot, operationId),
-          published: [],
-          provisionedEnvironment: {
-            pluginId: target.pluginId,
-            provisionerId: target.provisionerId,
-            path: AbsoluteFilePathSchema.parse(childPath),
-            identity: forkDirectoryIdentity(childPath),
-            state: { source: directory }
-          }
-        }
-        await writeForkResources(journal)
+        const journal = await pendingRollback(target.pluginId, target.provisionerId)
         const operations = new AgentSessionForkOperations()
         let recovery: Promise<void> | undefined
         registry.onDidActivate((id) => {

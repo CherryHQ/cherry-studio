@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type CurrentBranchInput, REF_LIST_LIMIT } from '../../contract/controls'
+import { type CurrentBranchInput, REF_LIST_LIMIT } from '../contract'
 import { GitBranchStatusPill } from '../GitBranchStatusPill'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
@@ -22,6 +22,8 @@ const mockRpcClient = {
     switch: vi.fn()
   }
 }
+
+vi.unmock('@cherrystudio/ui')
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
@@ -49,8 +51,10 @@ describe('GitBranchStatusPill', () => {
     mockRpcClient.branch.switch.mockReset()
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup()
+    // Let Radix restore focus while its owning document is still mounted.
+    await new Promise((resolve) => setTimeout(resolve, 0))
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
