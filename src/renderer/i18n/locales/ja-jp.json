@@ -6391,6 +6391,7 @@
   "settings.mcp.argsTooltip": "1行に1つの引数を入力してください",
   "settings.mcp.baseUrlTooltip": "リモートURLアドレス",
   "settings.mcp.builtinServers": "組み込みサーバー",
+  "settings.mcp.builtinServersDescriptions.arcmira": "YouTube やポッドキャストの文字起こしからタイムスタンプ付きの引用、話者、スポンサー、言及モニターを検索します。Arcmira アカウントが必要です（無料プランあり）。有料の読み取りとモニター通知はプランのクレジットを使用します。",
   "settings.mcp.builtinServersDescriptions.brave_search": "Brave検索APIを統合したMCPサーバーの実装で、ウェブ検索とローカル検索の両機能を提供します。BRAVE_API_KEY環境変数の設定が必要です",
   "settings.mcp.builtinServersDescriptions.browser": "ページのスナップショットを確認し、要素のクリックや入力、タブの移動、ダイアログの操作ができます。既定ではバックグラウンドで動作します。",
   "settings.mcp.builtinServersDescriptions.cloudbase": "CloudBase の MCP サーバー。データベース、クラウド関数、オブジェクトストレージ、静的ホスティング、デプロイを提供します。CloudBase アカウントでのサインインが必要です",

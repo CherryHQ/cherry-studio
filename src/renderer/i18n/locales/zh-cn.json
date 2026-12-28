@@ -6391,6 +6391,7 @@
   "settings.mcp.argsTooltip": "每个参数占一行",
   "settings.mcp.baseUrlTooltip": "远程 URL 地址",
   "settings.mcp.builtinServers": "内置服务器",
+  "settings.mcp.builtinServersDescriptions.arcmira": "搜索 YouTube 和播客文字稿中的带时间戳引用、说话人、赞助商及提及监控。需要 Arcmira 账户（提供免费套餐）。付费读取和监控提醒会使用您套餐中的额度。",
   "settings.mcp.builtinServersDescriptions.brave_search": "一个集成了Brave 搜索 API 的 MCP 服务器实现，提供网页与本地搜索双重功能。需要配置 BRAVE_API_KEY 环境变量",
   "settings.mcp.builtinServersDescriptions.browser": "通过页面快照浏览网页，点击和输入、切换标签页及处理对话框。默认在后台运行。",
   "settings.mcp.builtinServersDescriptions.cloudbase": "腾讯云开发 CloudBase 的 MCP 服务器，提供数据库、云函数、云存储、静态托管与部署能力。需要通过 CloudBase 账号完成登录授权",

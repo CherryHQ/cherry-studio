@@ -6391,6 +6391,7 @@
   "settings.mcp.argsTooltip": "Cada argumento en una línea",
   "settings.mcp.baseUrlTooltip": "Dirección URL remota",
   "settings.mcp.builtinServers": "Servidores integrados",
+  "settings.mcp.builtinServersDescriptions.arcmira": "Busca en transcripciones de YouTube y podcasts citas con marca de tiempo, hablantes, patrocinadores y monitores de menciones. Requiere una cuenta de Arcmira (plan gratuito disponible). Las lecturas de pago y las alertas de monitoreo consumen créditos de tu plan.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Una implementación de servidor MCP que integra la API de búsqueda de Brave, proporcionando funciones de búsqueda web y búsqueda local. Requiere configurar la variable de entorno BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.browser": "Explora páginas con instantáneas, haz clic y escribe en los elementos, navega entre pestañas y gestiona diálogos. Se ejecuta en segundo plano de forma predeterminada.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "Servidor MCP de CloudBase para bases de datos, funciones en la nube, almacenamiento de objetos, alojamiento estático y despliegues. Requiere iniciar sesión con una cuenta de CloudBase",

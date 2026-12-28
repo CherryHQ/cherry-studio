@@ -6493,6 +6493,7 @@
   "settings.mcp.argsTooltip": "Каждый аргумент с новой строки",
   "settings.mcp.baseUrlTooltip": "Адрес удаленного URL",
   "settings.mcp.builtinServers": "Встроенные серверы",
+  "settings.mcp.builtinServersDescriptions.arcmira": "Ищите в расшифровках YouTube и подкастов цитаты с таймкодами, спикеров, спонсоров и мониторы упоминаний. Требуется аккаунт Arcmira (есть бесплатный тариф). Платные запросы и уведомления мониторов расходуют кредиты вашего тарифа.",
   "settings.mcp.builtinServersDescriptions.brave_search": "реализация сервера MCP с интеграцией API поиска Brave, обеспечивающая функции веб-поиска и локального поиска. Требуется настройка переменной среды BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.browser": "Просматривайте снимки страниц, нажимайте элементы и вводите текст, переключайте вкладки и управляйте диалогами. По умолчанию работает в фоновом режиме.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "MCP-сервер CloudBase для баз данных, облачных функций, объектного хранилища, статического хостинга и деплоя. Требуется вход с учётной записью CloudBase",

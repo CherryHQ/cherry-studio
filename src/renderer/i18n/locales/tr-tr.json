@@ -6391,6 +6391,7 @@
   "settings.mcp.argsTooltip": "Her satıra bir bağımsız değişken",
   "settings.mcp.baseUrlTooltip": "Uzak sunucunun temel URL'si",
   "settings.mcp.builtinServers": "Yerleşik Sunucular",
+  "settings.mcp.builtinServersDescriptions.arcmira": "YouTube ve podcast dökümlerinde zaman damgalı alıntıları, konuşmacıları, sponsorları ve bahsetme izleyicilerini arayın. Arcmira hesabı gerekir (ücretsiz plan mevcuttur). Ücretli okumalar ve izleyici uyarıları planınızdaki kredileri kullanır.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Hem web hem de yerel arama işlevleri sunan, Brave Search API ile entegre bir MCP sunucu uygulaması. BRAVE_API_KEY ortam değişkeninin yapılandırılmasını gerektirir",
   "settings.mcp.builtinServersDescriptions.browser": "Sayfa anlık görüntüleriyle gezinin, öğelere tıklayıp metin girin, sekmeler arasında geçiş yapın ve iletişim kutularını yönetin. Varsayılan olarak arka planda çalışır.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "CloudBase MCP sunucusu: veritabanları, bulut işlevleri, nesne depolama, statik barındırma ve dağıtımlar. CloudBase hesabıyla oturum açmanız gerekir",

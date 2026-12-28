@@ -99,6 +99,31 @@ describe('PRESET_MCP_SERVERS', () => {
     expect(resolveMcpSourceToolAccess(installed, { name: 'search' })).toEqual({ enabled: true, approval: 'auto' })
   })
 
+  it('keeps @cherry/arcmira opt-in without a preset Authorization header and prompts before metered or write tools', () => {
+    const server = preset(BuiltinMcpServerNames.arcmira)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.arcmira.com/mcp',
+      isActive: false
+    })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(Object.keys(server.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('authorization')
+    const installed = { ...server, id: 'arcmira', isActive: true }
+    for (const tool of [
+      'arcmira_youtube_search',
+      'arcmira_youtube_transcript',
+      'arcmira_execute_read',
+      'arcmira_execute_write',
+      'arcmira_feedback'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'arcmira_describe' })).toEqual({
+      enabled: true,
+      approval: 'auto'
+    })
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({
