@@ -3,8 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePluginEvent, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentDiffHeaderActionProps } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload } from '../events'
-import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
+import {
+  VCS_TURN_SNAPSHOTS_UPDATED_EVENT,
+  type VcsTurnSnapshotsUpdatedPayload,
+  type GitRefItem,
+  type VcsRpcContract
+} from '../contract/controls'
 import { GitRefPicker } from './GitRefPickerPopover'
 import { formatRefDisplayName } from './groupGitRefs'
 import { notifyVcsChangesUpdated } from './vcsChangesEvents'

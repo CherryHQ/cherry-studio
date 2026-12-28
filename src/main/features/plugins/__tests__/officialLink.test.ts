@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import * as sdk from '@cherrystudio/plugin-sdk/server'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 
-import { linkPluginEntry } from '../package/official/link'
+import { linkPluginEntry, serverHostModules } from '../package/official/link'
 
 it('uses the host SDK and resolves all bindings before evaluating an entry', () => {
   const from = '@cherrystudio/plugin-sdk/server'
@@ -20,7 +20,9 @@ it('uses the host SDK and resolves all bindings before evaluating an entry', () 
 })
 
 it.each([
-  'import { createHash as hash } from "node:crypto"',
+  'import { createHmac as hash } from "node:crypto"',
+  'import { userInfo } from "node:os"',
+  'import { inspect } from "node:util"',
   'import fs from "node:fs"',
   'import { readFileSync } from "node:fs"',
   'import { default as decoder } from "node:string_decoder"'
@@ -72,4 +74,20 @@ it('leaves await inside async methods intact without executing the entry during 
 it('hoists a named default function and returns the same binding', () => {
   const entry = linkPluginEntry('plugin.label = "ready"; export default function plugin() {}', 'ui')
   expect(instantiatePluginModule(entry, new Map())).toHaveProperty('label', 'ready')
+})
+
+it('links only the named server primitives used by repository providers', () => {
+  const linked = linkPluginEntry(
+    `
+    import { homedir, tmpdir } from 'node:os'
+    import { createHash, randomBytes } from 'node:crypto'
+    import { realpathSync } from 'node:fs'
+    import { promisify } from 'node:util'
+    export default [homedir, tmpdir, createHash, randomBytes, realpathSync, promisify]
+  `,
+    'server'
+  )
+  expect(instantiatePluginModule(linked, new Map(Object.entries(serverHostModules)))).toEqual(
+    Array(6).fill(expect.any(Function))
+  )
 })

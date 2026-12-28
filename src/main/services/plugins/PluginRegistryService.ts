@@ -698,6 +698,8 @@ export class PluginRegistryService extends BaseService {
       if (typeof teardown === 'function') {
         session.asyncCleanups.push(teardown)
       }
+      if (session.surfaces?.declaration.versionControl && !session.rpc)
+        throw new Error('Missing version control RPC router')
       if (!record.staged) this.publishActivation(record)
     } catch (err) {
       if (

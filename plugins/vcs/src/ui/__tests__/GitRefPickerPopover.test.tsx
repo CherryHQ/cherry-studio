@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BranchRow, GitRefItem } from '../../server/rpcContract'
+import type { BranchRow, GitRefItem } from '../../contract/controls'
 import { GitRefPicker } from '../GitRefPickerPopover'
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
 import { makeVcsTargetScopeId } from '../vcsDiffScopeIds'

@@ -105,8 +105,7 @@ describe('PluginRegistryService', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
-  it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
-    const id = 'cherry.demo'
+  function mockSurfaceWindows() {
     const destroyed = new Emitter<{ id: string }>()
     const reset = new Emitter<{ id: string }>()
     const pooled = new Emitter<{ id: string }>()
@@ -121,6 +120,32 @@ describe('PluginRegistryService', () => {
         } as never
       return baseGet(name)
     })
+    return { reset, pooled }
+  }
+
+  it('rejects version controls without a router and disposes the incomplete activation', async () => {
+    mockSurfaceWindows()
+    const teardown = vi.fn()
+    const mod = defineServerPlugin({
+      id: 'cherry.example',
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: { versionControl: { version: 1, branch: { id: 'status' } } },
+          identity: async () => 'local',
+          read: async () => ({ actions: [] })
+        })
+        return teardown
+      }
+    })
+    await expect(service.preparePlugin(mod, 1, new AbortController().signal)).rejects.toThrow(
+      'Missing version control RPC router'
+    )
+    expect(teardown).toHaveBeenCalledOnce()
+  })
+
+  it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
+    const id = 'cherry.demo'
+    const { reset, pooled } = mockSurfaceWindows()
     const document = {
       summary: { elements: [{ type: 'Button' as const, id: 'first', props: { label: 'Open', actionRef: 'open' } }] },
       actions: [{ ref: 'open', route: 'detail', target: { number: 42 } }]

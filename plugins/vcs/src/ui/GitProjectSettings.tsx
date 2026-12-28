@@ -4,7 +4,7 @@ import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-s
 import type { AgentWorkspaceSettingsProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 
-import type { VcsRpcContract } from '../server/rpcContract'
+import type { VcsRpcContract } from '../contract/controls'
 
 type ProjectMode = 'current' | 'worktree'
 

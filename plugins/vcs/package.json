@@ -16,6 +16,10 @@
     "./ui": {
       "types": "./src/ui/index.ts",
       "default": "./src/ui/index.ts"
+    },
+    "./controls": {
+      "types": "./src/contract/controls.ts",
+      "default": "./src/contract/controls.ts"
     }
   },
   "scripts": {

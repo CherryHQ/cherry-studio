@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../events'
+import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../contract/controls'
 import englishCatalog from '../../locales/en-us.json'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
 

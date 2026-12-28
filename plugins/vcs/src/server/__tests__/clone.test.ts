@@ -13,7 +13,7 @@ import {
   sanitizeCloneLogLine
 } from '@cherrystudio/plugin-vcs/contract'
 
-import { isValidGitBranchName, parseGitRemoteUrl } from '../../remoteUrl'
+import { isValidGitBranchName, parseGitRemoteUrl } from '../../contract/remoteUrl'
 import { cloneGitRepository, getCloneLockPath, preflightGitClone } from '../clone'
 import { createGit, GitCommandError } from '../git'
 

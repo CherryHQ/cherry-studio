@@ -2,8 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CurrentBranchInput } from '../../server/rpcContract'
-import { REF_LIST_LIMIT } from '../../shared/refList'
+import { type CurrentBranchInput, REF_LIST_LIMIT } from '../../contract/controls'
 import { GitBranchStatusPill } from '../GitBranchStatusPill'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
