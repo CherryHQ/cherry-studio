@@ -693,6 +693,8 @@ describe('privacyRedactionFeature', () => {
       ]
     })
     expect(openRes.degraded).toBe(true)
+    expect(openRes.degradedReason).toBe('scan_failed')
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain('detector boom')
     expect(openRes.redactedText).toBe('alice@example.com')
 
     expect(() =>
@@ -704,6 +706,21 @@ describe('privacyRedactionFeature', () => {
         ]
       })
     ).toThrow(RedactionBlockedError)
+  })
+
+  it('keeps private transform errors out of audit records, live events and logs', async () => {
+    const source = 'person@example.test'
+    const failure = vi.spyOn(redactionService, 'redactTextsSafe').mockRejectedValueOnce(new Error(source))
+    try {
+      const middleware = createPrivacyRedactionMiddleware(baseContext, () => enabled)
+      const params = await middleware.transformParams!({ params: message(source) } as never)
+      await middleware.wrapGenerate!({ params, doGenerate: async () => ({ content: [] }) } as never)
+      expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ status: 'degraded', degradedReason: 'scan_failed' })
+      expect(mockBroadcastLive.mock.calls[0][0].degradedReason).toBe('scan_failed')
+      expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(source)
+    } finally {
+      failure.mockRestore()
+    }
   })
 
   it('skips an explicitly unavailable L3 model even in strict mode', async () => {
@@ -846,7 +863,7 @@ describe('privacyRedactionFeature', () => {
     detectEntities.mockRejectedValue(Object.assign(new Error(`Timeout processing ${text}`), { reason: 'timeout' }))
     const result = await redactionService.redactTextsSafe([text], 'timeout', l3Settings)
     expect(result.degraded).toBe(true)
-    expect(result.degradedReason).toContain('timed out')
+    expect(result.degradedReason).toBe('model_timeout')
     expect(result.degradedReason).not.toContain(text)
     expect(result.results[0].redactedText).toBe('Contact 张三 at [CS_EMAIL_1]')
     await expect(redactionService.redactTextsSafe([text], 'closed', strictSettings)).rejects.toThrow(

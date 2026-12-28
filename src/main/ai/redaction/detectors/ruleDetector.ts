@@ -1,7 +1,7 @@
 import { isIPv6 } from 'node:net'
 import { Script } from 'node:vm'
 
-import { validateCustomRulePattern } from '@shared/data/types/redaction'
+import { type RedactionDegradedReason, validateCustomRulePattern } from '@shared/data/types/redaction'
 
 import type { DetectedSpan, DetectionContext } from '../types'
 import { isValidCreditCode, isValidIban, passesLuhnCheck } from './checksums'
@@ -80,7 +80,7 @@ function escapeRegExp(literal: string): string {
 export function detectRules(text: string, context: DetectionContext): DetectedSpan[] {
   if (!text) return []
   const spans: DetectedSpan[] = []
-  function incomplete(reason: string) {
+  function incomplete(reason: RedactionDegradedReason) {
     if (!context.onIncomplete) throw new Error(reason)
     context.onIncomplete(reason)
   }
@@ -89,7 +89,7 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
     let count = 0
     for (const match of text.matchAll(regex)) {
       if (++count > MATCH_LIMIT) {
-        incomplete('Privacy redaction rule match limit exceeded')
+        incomplete('match_limit')
         break
       }
       if (match[0]) {
@@ -185,7 +185,7 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
       scan()
     } else if (!scanBeforeDeadline(scan, (deadline ??= performance.now() + 150))) {
       timedOut = true
-      incomplete('Privacy redaction custom regex timed out')
+      incomplete('regex_timeout')
     }
   }
 

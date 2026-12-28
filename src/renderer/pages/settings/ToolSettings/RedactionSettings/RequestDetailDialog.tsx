@@ -12,7 +12,7 @@ import {
   ScrollArea
 } from '@cherrystudio/ui'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
-import type { RedactionAuditStatus } from '@shared/data/types/redaction'
+import type { RedactionAuditStatus, RedactionDegradedReason } from '@shared/data/types/redaction'
 
 import { RequestRoute } from './RedactionIndicators'
 import { RedactionValueRow } from './RedactionValueRow'
@@ -35,6 +35,16 @@ const statusLabels = {
   degraded: 'settings.redaction.audit.degraded_badge',
   bypassed: 'settings.redaction.audit.bypassed'
 } as const satisfies Record<RedactionAuditStatus, string>
+
+const reasonLabels = {
+  entries_unavailable: 'settings.redaction.audit.reason.entries_unavailable',
+  match_limit: 'settings.redaction.audit.reason.match_limit',
+  model_failed: 'settings.redaction.audit.reason.model_failed',
+  model_timeout: 'settings.redaction.audit.reason.model_timeout',
+  regex_timeout: 'settings.redaction.audit.reason.regex_timeout',
+  scan_failed: 'settings.redaction.audit.reason.scan_failed',
+  scan_timeout: 'settings.redaction.audit.reason.scan_timeout'
+} as const satisfies Record<RedactionDegradedReason, string>
 
 export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDialogProps) {
   const { t } = useTranslation()
@@ -105,7 +115,7 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
             </div>
             {request.degradedReason && (
               <div className="rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-xs wrap-anywhere text-warning-subtle-foreground">
-                {request.degradedReason}
+                {t(reasonLabels[request.degradedReason])}
               </div>
             )}
             <ScrollArea className="min-h-0 max-h-[55dvh]" contentProps={{ className: 'pr-1' }}>
