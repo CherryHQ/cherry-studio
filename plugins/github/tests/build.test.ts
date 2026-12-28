@@ -4,7 +4,12 @@ import { join } from 'node:path'
 
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
-import { invokePluginRpc, isDefinedServerPlugin, resolveRouterProcedure } from '@cherrystudio/plugin-sdk/server'
+import {
+  createPluginCache,
+  invokePluginRpc,
+  isDefinedServerPlugin,
+  resolveRouterProcedure
+} from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 async function load() {
   const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
@@ -80,7 +85,7 @@ it('preserves GitHub actions and Agent context preferences in the built server',
     isGitHubRepo: true,
     pr: { state: 'OPEN', number: 42, title: 'Archive test', headRefName: 'feature', baseRefName: 'main' }
   }
-  const memoryCache = { get: (key: string) => (key.startsWith('workspace:') ? status : undefined), set: vi.fn() }
+  const cache = createPluginCache({ memoryCache: new Map() })
   await server.setup({
     system: {},
     paths: { data: output, userAssets: output },
@@ -88,7 +93,7 @@ it('preserves GitHub actions and Agent context preferences in the built server',
     registerRpcRouter,
     registerSurfaces: vi.fn(),
     hooks: { tap },
-    memoryCache,
+    cache,
     storage: { kv: { list: async () => [{ key: 'settings.agent.injectContext', record: { value: inject } }] } }
   })
   expect(resolveRouterProcedure(registerRpcRouter.mock.calls[0][0], ['pr', 'merge'])).toBeDefined()
@@ -102,6 +107,7 @@ it('preserves GitHub actions and Agent context preferences in the built server',
   expect(result).toMatchObject({ ok: false, error: { code: 'VCS_UNAVAILABLE' } })
   const [hook, provide] = tap.mock.calls[0]
   expect(hook).toBe(agentContextProviderHook)
+  cache.namespace('workspace').set([output, '', 'github.com', ''].join('\0'), status)
   const context = () => provide({ workspacePath: output }, { signal: new AbortController().signal })
   expect(await context()).toMatchObject({ id: 'github.pr', content: expect.stringContaining('#42') })
   inject = false
