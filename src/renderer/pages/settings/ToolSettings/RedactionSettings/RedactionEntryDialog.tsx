@@ -82,7 +82,7 @@ function EntryForm({ kind, controller, onSaved }: EntryProps & { onSaved: () => 
   const [saving, setSaving] = useState(false)
   const inputId = useId()
   const isRule = kind === 'rule'
-  const patternError = isRule && value ? validateCustomRulePattern(value.trim(), isRegex) : null
+  const patternError = isRule && value ? validateCustomRulePattern(value, isRegex) : null
   const duplicate = !isRule && controller.settings.whitelist.some((item) => item.value === value.trim())
   const error = patternError
     ? t(patternErrors[patternError])
@@ -100,7 +100,7 @@ function EntryForm({ kind, controller, onSaved }: EntryProps & { onSaved: () => 
     setSaving(true)
     try {
       if (isRule) {
-        await controller.addCustomRule({ name: name.trim(), pattern: value.trim(), category, isRegex, enabled: true })
+        await controller.addCustomRule({ name: name.trim(), pattern: value, category, isRegex, enabled: true })
         toast.success(t('settings.redaction.custom_rules.added'))
       } else {
         await controller.addWhitelistItem(value, note)

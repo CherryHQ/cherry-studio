@@ -62,6 +62,7 @@ function DetectionLayers({ controller }: { controller: RedactionController }) {
   const { t } = useTranslation()
   const { settings } = controller
   const localModel = useLocalModel(LOCAL_REDACTION_BUNDLE_ID)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const [removing, setRemoving] = useState(false)
   const { status } = localModel
 
@@ -168,7 +169,7 @@ function DetectionLayers({ controller }: { controller: RedactionController }) {
                   <RemoveButton
                     label={t('settings.redaction.layers.local_model.remove_model')}
                     loading={removing}
-                    onClick={() => void remove()}
+                    onClick={() => setConfirmRemove(true)}
                   />
                 )}
                 <Switch
@@ -182,6 +183,19 @@ function DetectionLayers({ controller }: { controller: RedactionController }) {
           </div>
         )
       })}
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        destructive
+        title={t('settings.redaction.layers.local_model.remove_model')}
+        description={t('settings.dependencies.localModels.uninstallConfirm', {
+          name: t('settings.redaction.layers.local_model.title')
+        })}
+        cancelText={t('common.cancel')}
+        confirmText={t('settings.dependencies.localModels.uninstall')}
+        confirmDisabled={status !== 'ready'}
+        onConfirm={remove}
+      />
       {status === 'downloading' && <LocalModelDownloadProgress percent={localModel.percent} className="mt-2 pb-2" />}
     </Group>
   )

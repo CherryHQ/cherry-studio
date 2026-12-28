@@ -221,7 +221,7 @@ describe('RedactionSettings', () => {
     const download = vi.fn(async () => true)
     const cancel = vi.fn(async () => {})
     const removal = Promise.withResolvers<{ removed: boolean }>()
-    const remove = () => removal.promise
+    const remove = vi.fn(() => removal.promise)
 
     MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
       ...DEFAULT_REDACTION_SETTINGS,
@@ -262,6 +262,13 @@ describe('RedactionSettings', () => {
     rerender(<Config />)
     const removeButton = screen.getByRole('button', { name: en['settings.redaction.layers.local_model.remove_model'] })
     await user.click(removeButton)
+    await user.click(screen.getByRole('button', { name: en['common.cancel'] }))
+    expect(remove).not.toHaveBeenCalled()
+
+    await user.click(removeButton)
+    const dialog = within(screen.getByRole('dialog'))
+    await user.click(dialog.getByRole('button', { name: en['settings.dependencies.localModels.uninstall'] }))
+    expect(remove).toHaveBeenCalledTimes(1)
     expect(removeButton).toBeDisabled()
 
     // Main disables the layer using the latest settings, including another window's retention change.
@@ -287,7 +294,7 @@ describe('RedactionSettings', () => {
     })
   })
 
-  it('rejects invalid regex syntax and keeps the corrected rule draft until a save succeeds', async () => {
+  it('rejects invalid regex syntax and preserves corrected pattern whitespace on retry', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<Config />, { wrapper: Locale })
 
@@ -307,18 +314,18 @@ describe('RedactionSettings', () => {
     expect(addRuleButton).toBeDisabled()
 
     await user.clear(patternInput)
-    await user.type(patternInput, 'PROJ-\\d+')
+    await user.type(patternInput, ' PROJ-\\d+ ')
     expect(addRuleButton).toBeEnabled()
     mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
     await user.click(addRuleButton)
     await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(en['common.save_failed']))
     expect(nameInput).toHaveValue('InternalID')
-    expect(patternInput).toHaveValue('PROJ-\\d+')
+    expect(patternInput).toHaveValue(' PROJ-\\d+ ')
     expect(regexToggle).toBeChecked()
     expect(mockToastSuccess).not.toHaveBeenCalled()
 
     await user.click(addRuleButton)
-    const rule = { name: 'InternalID', pattern: 'PROJ-\\d+', isRegex: true, category: 'custom', enabled: true }
+    const rule = { name: 'InternalID', pattern: ' PROJ-\\d+ ', isRegex: true, category: 'custom', enabled: true }
     expect(mockIpcRequest).toHaveBeenCalledTimes(2)
     expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', { action: 'addRule', rule })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

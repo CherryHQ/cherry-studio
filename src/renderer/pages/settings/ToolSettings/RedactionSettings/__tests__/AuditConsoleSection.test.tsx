@@ -190,7 +190,7 @@ describe('AuditConsoleSection', () => {
 
   it.each(['requests', 'values'])('sends only the settled %s keyword through managed IPC', async (mode) => {
     const user = userEvent.setup()
-    render(<AuditConsoleSection days={30} overview={overview} />)
+    render(<AuditConsoleSection days={30} overview={overview} enabled />)
     if (mode === 'values') await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' }))
     const input = screen.getByPlaceholderText('settings.redaction.audit.search_placeholder')
     mockIpcRequest.mockResolvedValueOnce([])
@@ -198,7 +198,7 @@ describe('AuditConsoleSection', () => {
     for (const [, options] of mockUseQuery.mock.calls) {
       if (options?.query) expect(options.query).not.toHaveProperty('search')
     }
-    expect(await screen.findByText('settings.redaction.audit.empty_' + mode)).toBeInTheDocument()
+    expect(await screen.findByText('common.no_results')).toBeInTheDocument()
     expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('redaction.search_' + mode, { days: 30, search: 'private' })
     await user.clear(input)
     expect(screen.getByText(mode === 'values' ? 'a***@example.com' : 'Codex')).toBeInTheDocument()
