@@ -137,7 +137,7 @@ describe('PluginRegistryService', () => {
       }
     })
     const signal = new AbortController().signal
-    const stage = await service.preparePlugin(mod, 4, signal)
+    const stage = await service.preparePlugin(mod, 4, signal, new Map([['detail', 'test']]))
     const input = {
       pluginId: id,
       generation: 4,
@@ -152,6 +152,12 @@ describe('PluginRegistryService', () => {
     const view = await load('primary')
     expect(view.refs).toEqual(['open'])
     await expect(load('other')).rejects.toThrow()
+    const click = { pluginId: id, generation: 4, instance: input.instance, revision: view.revision, ref: 'open' }
+    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'other' })).rejects.toThrow()
+    const token = await pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })
+    const route = { kind: 'selection' as const, token, scope: input.scope }
+    const open = () => service.getSurfaces(id, 4)!.openPage('primary', route, signal)
+    await expect(open()).resolves.toMatchObject({ request: { target: { number: 42 } } })
     const owner = { windowId: 'primary', instance: input.instance }
     const resolve = () => service.getSurfaces(id, 4)!.resolve(owner, view.revision, 'open', signal)
     await expect(resolve()).resolves.toMatchObject({ target: { number: 42 } })
@@ -170,6 +176,7 @@ describe('PluginRegistryService', () => {
     gate.resolve()
     await expect(pending).rejects.toThrow()
     expect(inFlight.aborted).toBe(true)
+    await expect(open()).rejects.toThrow()
     await expect(resolve()).rejects.toThrow()
     const reloaded = await load('primary')
     pooled.fire({ id: 'primary' })
@@ -177,7 +184,10 @@ describe('PluginRegistryService', () => {
     await load('primary')
     await stage.dispose()
     await expect(load('primary')).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
-    const replacement = await service.preparePlugin(mod, 6, signal)
+    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
+    const replacement = await service.preparePlugin(mod, 6, signal, new Map([['detail', 'test']]))
     replacement.publish()
     await expect(load('primary')).rejects.toThrow()
     await expect(
@@ -671,6 +681,7 @@ describe('PluginRegistryService', () => {
           return {
             getWindow: () => ({ isDestroyed: () => false }),
             onWindowDestroyed: destroyed.event,
+            onWindowRendererReset: new Emitter<{ id: string }>().event,
             onWindowReleasedToPool: pooled.event
           } as never
         return baseGet(name)

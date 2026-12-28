@@ -56,7 +56,14 @@ export type {
   PluginCacheReadOptions,
   PluginCacheReadResult
 } from './cache'
-export type { SurfaceAction, SurfaceDeclaration, SurfaceProvider, SurfaceScope, SurfaceSnapshot } from './surfaces'
+export type {
+  SurfaceAction,
+  SurfaceDeclaration,
+  SurfacePageRequest,
+  SurfaceProvider,
+  SurfaceScope,
+  SurfaceSnapshot
+} from './surfaces'
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
