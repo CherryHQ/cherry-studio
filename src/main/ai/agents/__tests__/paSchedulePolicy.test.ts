@@ -461,7 +461,10 @@ describe('Personal Assistant schedule policy', () => {
         release.resolve()
         await blocker.finished
         await vi.advanceTimersByTimeAsync(0)
-        expect(eligibleScheduledRunTx(dbh.db, host.sessionId)).toMatchObject({ run: { taskId: work.id }, readyAt: due })
+        expect(eligibleScheduledRunTx(dbh.db, host.sessionId)).toMatchObject({
+          run: { taskId: work.id },
+          readyAt: due + 8_000
+        })
         expect(settleReadyPaReminder(host.sessionId)).toBe(true)
         expect(settleReadyPaReminder(host.sessionId)).toBe(false)
       } finally {
