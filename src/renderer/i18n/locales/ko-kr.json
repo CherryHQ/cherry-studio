@@ -380,6 +380,7 @@
   "agent.right_pane.info.plan": "계획",
   "agent.right_pane.info.session_cost": "세션 누적 비용",
   "agent.right_pane.info.session_stats.cache_hit_rate": "캐시 적중률",
+  "agent.right_pane.info.session_stats.cache_hit_short": "캐시 {{value}}",
   "agent.right_pane.info.session_stats.invocation_count_one": "{{count}}회 호출",
   "agent.right_pane.info.session_stats.invocation_count_other": "{{count}}회 호출",
   "agent.right_pane.info.session_stats.latest_ttft": "최근 {{value}}",

@@ -327,6 +327,9 @@ describe('AgentContextUsageSummary', () => {
     }
 
     const { unmount } = renderSummary({ usage, percentage: 20, sessionStats })
+    const trigger = screen.getByRole('button', { name: 'Context' })
+    expect(trigger).toHaveTextContent('Cache 84.2%')
+    expect(trigger).toHaveTextContent('20%')
     await expandSummary()
 
     const statsBlock = screen.getByTestId('agent-session-stats')
@@ -361,6 +364,7 @@ describe('AgentContextUsageSummary', () => {
         ttftInvocationCount: 0
       }
     })
+    expect(screen.getByRole('button', { name: 'Context' })).toHaveTextContent('Cache 0%')
     await expandSummary()
 
     const statsBlock = screen.getByTestId('agent-session-stats')

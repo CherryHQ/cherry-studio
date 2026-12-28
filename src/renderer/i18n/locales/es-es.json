@@ -380,6 +380,7 @@
   "agent.right_pane.info.plan": "Plan",
   "agent.right_pane.info.session_cost": "Coste total de la sesión",
   "agent.right_pane.info.session_stats.cache_hit_rate": "Tasa de aciertos de caché",
+  "agent.right_pane.info.session_stats.cache_hit_short": "Caché {{value}}",
   "agent.right_pane.info.session_stats.invocation_count_one": "{{count}} llamada",
   "agent.right_pane.info.session_stats.invocation_count_other": "{{count}} llamadas",
   "agent.right_pane.info.session_stats.latest_ttft": "Última {{value}}",

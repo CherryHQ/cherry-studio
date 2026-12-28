@@ -380,6 +380,7 @@
   "agent.right_pane.info.plan": "Plan",
   "agent.right_pane.info.session_cost": "Costul total al sesiunii",
   "agent.right_pane.info.session_stats.cache_hit_rate": "Rată de acces cache reușit",
+  "agent.right_pane.info.session_stats.cache_hit_short": "Cache {{value}}",
   "agent.right_pane.info.session_stats.invocation_count_one": "{{count}} apel",
   "agent.right_pane.info.session_stats.invocation_count_other": "{{count}} apeluri",
   "agent.right_pane.info.session_stats.latest_ttft": "Ultimul {{value}}",

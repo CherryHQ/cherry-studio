@@ -390,6 +390,7 @@
   "agent.right_pane.info.plan": "План",
   "agent.right_pane.info.session_cost": "Общая стоимость сеанса",
   "agent.right_pane.info.session_stats.cache_hit_rate": "Коэффициент попадания в кэш",
+  "agent.right_pane.info.session_stats.cache_hit_short": "Кэш {{value}}",
   "agent.right_pane.info.session_stats.invocation_count_few": "{{count}} вызова",
   "agent.right_pane.info.session_stats.invocation_count_many": "{{count}} вызовов",
   "agent.right_pane.info.session_stats.invocation_count_one": "{{count}} вызов",

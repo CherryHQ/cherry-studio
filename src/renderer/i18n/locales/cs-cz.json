@@ -380,6 +380,7 @@
   "agent.right_pane.info.plan": "Plán",
   "agent.right_pane.info.session_cost": "Celková cena relace",
   "agent.right_pane.info.session_stats.cache_hit_rate": "Míra zásahů do mezipaměti",
+  "agent.right_pane.info.session_stats.cache_hit_short": "Mezipaměť {{value}}",
   "agent.right_pane.info.session_stats.invocation_count_one": "{{count}} volání",
   "agent.right_pane.info.session_stats.invocation_count_other": "{{count}} volání",
   "agent.right_pane.info.session_stats.latest_ttft": "Poslední {{value}}",

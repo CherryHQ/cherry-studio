@@ -380,6 +380,7 @@
   "agent.right_pane.info.plan": "Σχέδιο",
   "agent.right_pane.info.session_cost": "Συνολικό κόστος συνεδρίας",
   "agent.right_pane.info.session_stats.cache_hit_rate": "Ποσοστό επιτυχίας κρυφής μνήμης",
+  "agent.right_pane.info.session_stats.cache_hit_short": "Κρυφή μνήμη {{value}}",
   "agent.right_pane.info.session_stats.invocation_count_one": "{{count}} κλήση",
   "agent.right_pane.info.session_stats.invocation_count_other": "{{count}} κλήσεις",
   "agent.right_pane.info.session_stats.latest_ttft": "Τελευταία {{value}}",

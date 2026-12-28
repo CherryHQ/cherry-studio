@@ -380,6 +380,7 @@
   "agent.right_pane.info.plan": "计划",
   "agent.right_pane.info.session_cost": "会话累计费用",
   "agent.right_pane.info.session_stats.cache_hit_rate": "缓存命中率",
+  "agent.right_pane.info.session_stats.cache_hit_short": "缓存 {{value}}",
   "agent.right_pane.info.session_stats.invocation_count_one": "{{count}} 次调用",
   "agent.right_pane.info.session_stats.invocation_count_other": "{{count}} 次调用",
   "agent.right_pane.info.session_stats.latest_ttft": "最近一次 {{value}}",

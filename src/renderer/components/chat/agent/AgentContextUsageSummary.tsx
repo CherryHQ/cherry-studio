@@ -112,6 +112,15 @@ export function AgentContextUsageSummary({
 }: AgentContextUsageSummaryProps) {
   const { t, i18n } = useTranslation()
   const disclosure = useOverviewDisclosure('context')
+  const collapsedCacheSummary =
+    showCategories && typeof sessionStats?.cacheHitRate === 'number'
+      ? t('agent.right_pane.info.session_stats.cache_hit_short', {
+          value: new Intl.NumberFormat(i18n.resolvedLanguage, {
+            style: 'percent',
+            maximumFractionDigits: 1
+          }).format(sessionStats.cacheHitRate)
+        })
+      : undefined
   const costFormatter = cost
     ? new Intl.NumberFormat(i18n.resolvedLanguage, {
         style: 'currency',
@@ -184,6 +193,7 @@ export function AgentContextUsageSummary({
       className={className}
       summaryClassName={showCategories ? 'px-3' : undefined}
       disclosure={showCategories ? disclosure : undefined}
+      collapsedSummary={collapsedCacheSummary}
       tokenFormat={tokenFormat}
       description={[
         usage?.breakdown?.coverage === 'partial' && t('agent.right_pane.info.context_details.partial'),
