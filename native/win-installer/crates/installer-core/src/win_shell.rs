@@ -1,0 +1,477 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::error::{InstallerError, Result};
+use crate::state::InstallScope;
+use crate::ui_contract::BlockingProcess;
+use crate::{APP_DESCRIPTION, APP_ID, APP_NAME, LAUNCHER_EXE_NAME, PROTOCOL_SCHEME, UNINSTALL_REG_GUID, UPDATER_EXE_NAME};
+
+#[derive(Debug, Clone)]
+pub struct ShellRegistrationOptions {
+    pub install_root: PathBuf,
+    pub version: String,
+    pub scope: InstallScope,
+    pub create_desktop_shortcut: bool,
+    pub create_start_menu_shortcut: bool,
+    /// When `true` (in-place update), never recreate a Desktop shortcut the user deleted.
+    pub preserve_deleted_desktop_shortcut: bool,
+}
+
+/// Default per-user installation root (`%LOCALAPPDATA%\Programs\Cherry Studio` on Windows).
+pub fn default_install_dir(scope: InstallScope) -> PathBuf {
+    match scope {
+        InstallScope::PerUser => {
+            if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+                return PathBuf::from(local_app_data).join("Programs").join(APP_NAME);
+            }
+            if let Ok(home) = std::env::var("HOME") {
+                return PathBuf::from(home).join("Applications").join(APP_NAME);
+            }
+            PathBuf::from(APP_NAME)
+        }
+        InstallScope::PerMachine => {
+            if let Ok(program_files) = std::env::var("ProgramFiles") {
+                return PathBuf::from(program_files).join(APP_NAME);
+            }
+            PathBuf::from("C:\\Program Files").join(APP_NAME)
+        }
+    }
+}
+
+/// Probe whether the current process can create and remove files in `dir` (or its nearest existing ancestor).
+/// Used to decide whether UAC elevation is required before touching a user-chosen install directory.
+pub fn is_directory_writable(dir: &Path) -> bool {
+    let mut probe_parent = dir.to_path_buf();
+    while !probe_parent.exists() {
+        match probe_parent.parent() {
+            Some(p) if !p.as_os_str().is_empty() => probe_parent = p.to_path_buf(),
+            _ => return false,
+        }
+    }
+    let probe = probe_parent.join(format!(".cherry-write-probe-{}", std::process::id()));
+    match fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Compute the stable launcher executable path (`<install_root>\Cherry Studio.exe`).
+/// All OS integrations (Desktop/Start Menu shortcuts, Taskbar RelaunchCommand, Tray GUID,
+/// login item, protocol registration, and `boot-config.json` `app.user_data_path`) anchor here.
+pub fn launcher_exe_path(install_root: &Path) -> PathBuf {
+    install_root.join(LAUNCHER_EXE_NAME)
+}
+
+pub fn updater_exe_path(install_root: &Path) -> PathBuf {
+    install_root.join(UPDATER_EXE_NAME)
+}
+
+/// Register or update Windows shortcuts (with `System.AppUserModel.ID`), `cherrystudio://`
+/// protocol handler, and Add/Remove Programs Uninstall registry entry.
+pub fn register_windows_shell(opts: &ShellRegistrationOptions) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win32_impl::register_windows_shell_impl(opts)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (opts, APP_ID, APP_DESCRIPTION, PROTOCOL_SCHEME, UNINSTALL_REG_GUID);
+        Ok(())
+    }
+}
+
+/// Remove Desktop/Start Menu shortcuts, Uninstall registry entry, and protocol handler on uninstall.
+pub fn unregister_windows_shell(install_root: &Path, scope: InstallScope) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win32_impl::unregister_windows_shell_impl(install_root, scope)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (install_root, scope);
+        Ok(())
+    }
+}
+
+/// Query Windows Restart Manager for running processes locking files under `paths`.
+pub fn find_blocking_processes(paths: &[PathBuf]) -> Vec<BlockingProcess> {
+    #[cfg(windows)]
+    {
+        win32_impl::find_blocking_processes_impl(paths)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = paths;
+        Vec::new()
+    }
+}
+
+/// Re-launch the current executable with UAC elevation (`ShellExecuteW("runas")`) on Windows.
+pub fn relaunch_elevated(args: &[String]) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win32_impl::relaunch_elevated_impl(args)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = args;
+        Err(InstallerError::ElevationRequired(PathBuf::from(
+            "elevation is only supported on Windows",
+        )))
+    }
+}
+
+#[cfg(windows)]
+mod win32_impl {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, HWND};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize, IPersistFile,
+    };
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE,
+        REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+    };
+    use windows::Win32::System::RestartManager::{
+        CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
+        RmStartSession,
+    };
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellExecuteW, ShellLink};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{GUID, Interface, PCWSTR, PWSTR};
+
+    use super::{ShellRegistrationOptions, launcher_exe_path, updater_exe_path};
+    use crate::error::{InstallerError, Result};
+    use crate::state::InstallScope;
+    use crate::ui_contract::BlockingProcess;
+    use crate::{APP_DESCRIPTION, APP_ID, APP_NAME, PROTOCOL_SCHEME, UNINSTALL_REG_GUID};
+
+    /// `PKEY_AppUserModel_ID` = `{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}`, pid `5`.
+    const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+        pid: 5,
+    };
+
+    fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+        s.as_ref().encode_wide().chain(Some(0)).collect()
+    }
+
+    fn shortcut_paths(scope: InstallScope) -> (Option<PathBuf>, Option<PathBuf>) {
+        let lnk_name = format!("{APP_NAME}.lnk");
+        match scope {
+            InstallScope::PerUser => {
+                let desktop = std::env::var("USERPROFILE")
+                    .ok()
+                    .map(|p| PathBuf::from(p).join("Desktop").join(&lnk_name));
+                let start_menu = std::env::var("APPDATA").ok().map(|p| {
+                    PathBuf::from(p)
+                        .join("Microsoft")
+                        .join("Windows")
+                        .join("Start Menu")
+                        .join("Programs")
+                        .join(&lnk_name)
+                });
+                (desktop, start_menu)
+            }
+            InstallScope::PerMachine => {
+                let desktop = std::env::var("PUBLIC")
+                    .ok()
+                    .map(|p| PathBuf::from(p).join("Desktop").join(&lnk_name));
+                let start_menu = std::env::var("ProgramData").ok().map(|p| {
+                    PathBuf::from(p)
+                        .join("Microsoft")
+                        .join("Windows")
+                        .join("Start Menu")
+                        .join("Programs")
+                        .join(&lnk_name)
+                });
+                (desktop, start_menu)
+            }
+        }
+    }
+
+    fn write_shortcut_with_aumid(
+        lnk_path: &Path,
+        target_exe: &Path,
+        working_dir: &Path,
+    ) -> Result<()> {
+        if let Some(parent) = lnk_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| InstallerError::io(parent, e))?;
+        }
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let should_uninit = hr.is_ok();
+            let result = (|| -> Result<()> {
+                let link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(|e| {
+                        InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                    })?;
+                let target_w = wide(target_exe);
+                let dir_w = wide(working_dir);
+                let desc_w = wide(APP_DESCRIPTION);
+                link.SetPath(PCWSTR(target_w.as_ptr()))
+                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                link.SetWorkingDirectory(PCWSTR(dir_w.as_ptr()))
+                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                link.SetIconLocation(PCWSTR(target_w.as_ptr()), 0)
+                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                link.SetDescription(PCWSTR(desc_w.as_ptr()))
+                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+
+                let store: IPropertyStore = link.cast().map_err(|e| {
+                    InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                })?;
+                let aumid_pv = PROPVARIANT::from(APP_ID);
+                store
+                    .SetValue(&PKEY_APP_USER_MODEL_ID, &aumid_pv)
+                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                store
+                    .Commit()
+                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+
+                let persist: IPersistFile = link.cast().map_err(|e| {
+                    InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                })?;
+                let lnk_w = wide(lnk_path);
+                persist
+                    .Save(PCWSTR(lnk_w.as_ptr()), true)
+                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                Ok(())
+            })();
+            if should_uninit {
+                CoUninitialize();
+            }
+            result
+        }
+    }
+
+    fn reg_set_sz(root: HKEY, subkey: &str, name: Option<&str>, value: &str) -> Result<()> {
+        let subkey_w = wide(subkey);
+        let name_w = name.map(wide);
+        let val_w = wide(value);
+        unsafe {
+            let mut hkey = HKEY::default();
+            RegCreateKeyExW(
+                root,
+                PCWSTR(subkey_w.as_ptr()),
+                0,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut hkey,
+                None,
+            )
+            .ok()
+            .map_err(|e| InstallerError::RawIo(std::io::Error::other(e.to_string())))?;
+
+            let bytes = std::slice::from_raw_parts(
+                val_w.as_ptr() as *const u8,
+                val_w.len() * std::mem::size_of::<u16>(),
+            );
+            let res = RegSetValueExW(
+                hkey,
+                name_w
+                    .as_ref()
+                    .map(|v| PCWSTR(v.as_ptr()))
+                    .unwrap_or(PCWSTR::null()),
+                0,
+                REG_SZ,
+                Some(bytes),
+            );
+            let _ = RegCloseKey(hkey);
+            res.ok()
+                .map_err(|e| InstallerError::RawIo(std::io::Error::other(e.to_string())))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn register_windows_shell_impl(opts: &ShellRegistrationOptions) -> Result<()> {
+        let stub = launcher_exe_path(&opts.install_root);
+        let updater = updater_exe_path(&opts.install_root);
+        let (desktop_lnk, start_menu_lnk) = shortcut_paths(opts.scope);
+
+        if opts.create_desktop_shortcut
+            && let Some(desktop) = desktop_lnk
+            && (!opts.preserve_deleted_desktop_shortcut || desktop.exists())
+        {
+            write_shortcut_with_aumid(&desktop, &stub, &opts.install_root)?;
+        }
+        if opts.create_start_menu_shortcut
+            && let Some(start_menu) = start_menu_lnk
+        {
+            write_shortcut_with_aumid(&start_menu, &stub, &opts.install_root)?;
+        }
+
+        let hive = match opts.scope {
+            InstallScope::PerUser => HKEY_CURRENT_USER,
+            InstallScope::PerMachine => HKEY_LOCAL_MACHINE,
+        };
+
+        // Add/Remove Programs Uninstall entry anchored to the stable stub & updater.
+        let uninstall_key = format!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{UNINSTALL_REG_GUID}"
+        );
+        let stub_str = stub.to_string_lossy();
+        let updater_str = updater.to_string_lossy();
+        let root_str = opts.install_root.to_string_lossy();
+        reg_set_sz(hive, &uninstall_key, Some("DisplayName"), APP_NAME)?;
+        reg_set_sz(hive, &uninstall_key, Some("DisplayVersion"), &opts.version)?;
+        reg_set_sz(hive, &uninstall_key, Some("Publisher"), "CherryHQ")?;
+        reg_set_sz(
+            hive,
+            &uninstall_key,
+            Some("DisplayIcon"),
+            &format!("{stub_str},0"),
+        )?;
+        reg_set_sz(hive, &uninstall_key, Some("InstallLocation"), &root_str)?;
+        reg_set_sz(
+            hive,
+            &uninstall_key,
+            Some("UninstallString"),
+            &format!("\"{updater_str}\" --uninstall --install-dir \"{root_str}\""),
+        )?;
+        reg_set_sz(
+            hive,
+            &uninstall_key,
+            Some("QuietUninstallString"),
+            &format!("\"{updater_str}\" --uninstall --silent --install-dir \"{root_str}\""),
+        )?;
+
+        // Register `cherrystudio://` URL protocol anchored to the stable stub.
+        let proto_key = format!("Software\\Classes\\{PROTOCOL_SCHEME}");
+        reg_set_sz(hive, &proto_key, None, "URL:Cherry Studio Protocol")?;
+        reg_set_sz(hive, &proto_key, Some("URL Protocol"), "")?;
+        reg_set_sz(
+            hive,
+            &format!("{proto_key}\\DefaultIcon"),
+            None,
+            &format!("\"{stub_str}\",0"),
+        )?;
+        reg_set_sz(
+            hive,
+            &format!("{proto_key}\\shell\\open\\command"),
+            None,
+            &format!("\"{stub_str}\" \"%1\""),
+        )?;
+
+        Ok(())
+    }
+
+    pub(super) fn unregister_windows_shell_impl(
+        _install_root: &Path,
+        scope: InstallScope,
+    ) -> Result<()> {
+        let (desktop_lnk, start_menu_lnk) = shortcut_paths(scope);
+        if let Some(desktop) = desktop_lnk {
+            let _ = std::fs::remove_file(desktop);
+        }
+        if let Some(start_menu) = start_menu_lnk {
+            let _ = std::fs::remove_file(start_menu);
+        }
+
+        let hive = match scope {
+            InstallScope::PerUser => HKEY_CURRENT_USER,
+            InstallScope::PerMachine => HKEY_LOCAL_MACHINE,
+        };
+        let uninstall_key = wide(format!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{UNINSTALL_REG_GUID}"
+        ));
+        let proto_key = wide(format!("Software\\Classes\\{PROTOCOL_SCHEME}"));
+        unsafe {
+            let _ = RegDeleteTreeW(hive, PCWSTR(uninstall_key.as_ptr()));
+            let _ = RegDeleteTreeW(hive, PCWSTR(proto_key.as_ptr()));
+        }
+        Ok(())
+    }
+
+    pub(super) fn find_blocking_processes_impl(paths: &[PathBuf]) -> Vec<BlockingProcess> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        unsafe {
+            let mut session: u32 = 0;
+            let mut session_key = [0u16; (CCH_RM_SESSION_KEY + 1) as usize];
+            if RmStartSession(&mut session, 0, PWSTR(session_key.as_mut_ptr())) != 0 {
+                return Vec::new();
+            }
+            let wide_paths: Vec<Vec<u16>> = paths.iter().map(wide).collect();
+            let ptrs: Vec<PCWSTR> = wide_paths.iter().map(|v| PCWSTR(v.as_ptr())).collect();
+            let mut result = Vec::new();
+            if RmRegisterResources(session, Some(&ptrs), None, None) == 0 {
+                let mut needed: u32 = 0;
+                let mut count: u32 = 0;
+                let mut reboot_reasons: u32 = 0;
+                let status = RmGetList(session, &mut needed, &mut count, None, &mut reboot_reasons);
+                if status == ERROR_MORE_DATA.0 && needed > 0 {
+                    let mut infos = vec![RM_PROCESS_INFO::default(); needed as usize];
+                    count = needed;
+                    if RmGetList(
+                        session,
+                        &mut needed,
+                        &mut count,
+                        Some(infos.as_mut_ptr()),
+                        &mut reboot_reasons,
+                    ) == 0
+                    {
+                        for info in &infos[..count as usize] {
+                            let end = info
+                                .strAppName
+                                .iter()
+                                .position(|&c| c == 0)
+                                .unwrap_or(info.strAppName.len());
+                            let name = String::from_utf16_lossy(&info.strAppName[..end]);
+                            result.push(BlockingProcess {
+                                pid: info.Process.dwProcessId,
+                                name,
+                            });
+                        }
+                    }
+                }
+            }
+            let _ = RmEndSession(session);
+            result
+        }
+    }
+
+    pub(super) fn relaunch_elevated_impl(args: &[String]) -> Result<()> {
+        let exe = std::env::current_exe()?;
+        let verb_w = wide("runas");
+        let exe_w = wide(&exe);
+        let joined_args = args
+            .iter()
+            .map(|a| {
+                if a.contains(' ') {
+                    format!("\"{a}\"")
+                } else {
+                    a.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let args_w = wide(&joined_args);
+        unsafe {
+            let hinst = ShellExecuteW(
+                HWND::default(),
+                PCWSTR(verb_w.as_ptr()),
+                PCWSTR(exe_w.as_ptr()),
+                PCWSTR(args_w.as_ptr()),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+            if (hinst.0 as isize) <= 32 {
+                return Err(InstallerError::ElevationRequired(exe));
+            }
+        }
+        Ok(())
+    }
+}

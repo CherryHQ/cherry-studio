@@ -6,6 +6,8 @@ The [terminal process scope](terminal-scope/README.md) supplies per-resource sup
 
 [System speech](system-speech/README.md) provides the macOS and Windows voice helpers.
 
+[Windows Rust installer and updater](win-installer/README.md) provides the native Windows installer, stub launcher, incremental updater, and bundle packager workspace.
+
 ## Selection Assistant native panel
 
 `selection-panel/selectionPanel.mm` is a macOS Node-API addon for the action result window and

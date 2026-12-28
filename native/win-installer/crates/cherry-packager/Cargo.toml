@@ -1,0 +1,16 @@
+[package]
+name = "cherry-packager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "cherry-packager"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+installer-core.workspace = true
+serde_json.workspace = true

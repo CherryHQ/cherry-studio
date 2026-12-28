@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/installer-core",
+  "crates/installer-ui",
+  "crates/cherry-launcher",
+  "crates/cherry-updater",
+  "crates/cherry-setup",
+  "crates/cherry-packager",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+installer-core = { path = "crates/installer-core" }
+installer-ui = { path = "crates/installer-ui" }
+
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+hex = "0.4"
+rand = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3.15"
+thiserror = "2.0"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+walkdir = "2.5"
+zstd = "0.13"
+
+# Stable longbridge/nsh (0.11.1, Apache-2.0) — isolated exclusively to installer-ui.
+nsh-core = { version = "0.11.1", default-features = false, features = ["svg"] }
+nsh-base = { version = "0.11.1", default-features = false }
+nsh-platform-windows = { version = "0.11.1", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "0.11.1", default-features = false, features = ["svg"] }
+nsh-platform-linux = { version = "0.11.1", default-features = false, features = ["svg"] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
