@@ -17,7 +17,6 @@ import type { Disposable } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type { FileAttachment, ImageAttachment } from '@main/utils/downloadAsBase64'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
@@ -90,7 +89,7 @@ function streamResponseOptionsFor(
 }
 
 export class ChannelMessageHandler {
-  // TODO: in v2 use cacheService
+  // Track sessions for agent teardown only. Reassignment can deactivate a binding between messages.
   private readonly sessionTracker = new Map<string, string>() // `${agentId}:${channelId}:${conversationId}` -> sessionId
   private readonly pendingResolutions = new Map<string, Promise<AgentSessionEntity | null>>()
   /** Per-chat debounce buffer — accumulates rapid messages before flushing */
@@ -708,7 +707,7 @@ export class ChannelMessageHandler {
       name: cmd.name,
       description: cmd.description
     }))
-    const sessionId = this.peekSessionId(agentId, channelId, conversationId)
+    const sessionId = this.findBoundSession(agentId, channelId, conversationId)?.id
     if (!sessionId) return merged
 
     const sessionCommands = await application
@@ -724,26 +723,6 @@ export class ChannelMessageHandler {
       merged.push({ name: cmd.name, description: cmd.description })
     }
     return merged
-  }
-
-  /** Read-only lookup of the session currently bound to a conversation — tracker first, then the persisted
-   *  conversation binding. Mirrors {@link doResolveSession}'s ownership guard (`session.agentId === agentId`)
-   *  so a stale/reassigned channel link can't surface another agent's commands; returns null when no
-   *  session is bound to this agent yet (unlike {@link resolveSession}, never creates one). */
-  private peekSessionId(agentId: string, channelId: string, conversationId: string): string | null {
-    const trackerKey = conversationKey(agentId, channelId, conversationId)
-    const trackedId = this.sessionTracker.get(trackerKey)
-    if (trackedId) {
-      const session = this.findSessionOwnedByAgent(trackedId, agentId)
-      if (session) return session.id
-    }
-
-    const persistedId = channelService.getActiveSessionId(channelId, conversationId)
-    if (persistedId) {
-      const session = this.findSessionOwnedByAgent(persistedId, agentId)
-      if (session) return session.id
-    }
-    return null
   }
 
   private async resolveSession(
@@ -772,26 +751,11 @@ export class ChannelMessageHandler {
     conversationId: string,
     trackerKey: string
   ): Promise<AgentSessionEntity | null> {
-    const channelRow = channelService.getChannel(channelId)
-
-    // Check tracker first
-    const trackedId = this.sessionTracker.get(trackerKey)
-    if (trackedId) {
-      const session = this.findSessionOwnedByAgent(trackedId, agentId)
-      if (session) {
-        return session
-      }
-      this.sessionTracker.delete(trackerKey)
-    }
-
-    const persistedId = channelService.getActiveSessionId(channelId, conversationId)
-    if (persistedId) {
-      const existingSession = this.findSessionOwnedByAgent(persistedId, agentId)
-      if (existingSession) {
-        this.sessionTracker.set(trackerKey, existingSession.id)
-        this.evictSessionTracker()
-        return existingSession
-      }
+    const existingSession = this.findBoundSession(agentId, channelId, conversationId)
+    if (existingSession) {
+      this.sessionTracker.set(trackerKey, existingSession.id)
+      this.evictSessionTracker()
+      return existingSession
     }
 
     // No existing session found — create a new one
@@ -802,19 +766,14 @@ export class ChannelMessageHandler {
       trackerKey
     })
 
-    const newSession = this.createSessionForConversation(agentId, channelId, conversationId, channelRow ?? undefined)
+    const newSession = this.createSessionForConversation(agentId, channelId, conversationId)
     this.sessionTracker.set(trackerKey, newSession.id)
     this.evictSessionTracker()
     return newSession
   }
 
-  private createSessionForConversation(
-    agentId: string,
-    channelId: string,
-    conversationId: string,
-    channel?: AgentChannelEntity
-  ): AgentSessionEntity {
-    const channelRow = channel ?? channelService.getChannel(channelId)
+  private createSessionForConversation(agentId: string, channelId: string, conversationId: string): AgentSessionEntity {
+    const channelRow = channelService.getChannel(channelId)
     if (!channelRow) {
       throw new Error(`Channel not found: ${channelId}`)
     }
@@ -835,7 +794,9 @@ export class ChannelMessageHandler {
     return agentSessionService.getById(sessionId)
   }
 
-  private findSessionOwnedByAgent(sessionId: string, agentId: string): AgentSessionEntity | null {
+  private findBoundSession(agentId: string, channelId: string, conversationId: string): AgentSessionEntity | null {
+    const sessionId = channelService.getActiveSessionId(channelId, conversationId)
+    if (!sessionId) return null
     try {
       const session = agentSessionService.getById(sessionId)
       return session?.agentId === agentId ? session : null

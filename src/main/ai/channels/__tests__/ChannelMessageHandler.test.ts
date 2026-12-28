@@ -835,6 +835,28 @@ describe('ChannelMessageHandler', () => {
     })
   })
 
+  it('does not reuse an inactive channel session after it returns to the original agent', async () => {
+    const adapter = createMockAdapter()
+    const chat = { chatId: 'chat-1', userId: 'user-1', userName: 'User' }
+    await channelMessageHandler.handleCommand(adapter, { ...chat, command: 'new' })
+    const original = persistedChannelSessions.bindings.get('channel-1:chat-1')
+    // Reassigning the session deactivates its binding even if its owner later changes back.
+    persistedChannelSessions.bindings.delete('channel-1:chat-1')
+    listSessionCommands.mockResolvedValue([{ name: 'deploy', description: 'Old session command' }])
+
+    await channelMessageHandler.handleCommand(adapter, { ...chat, command: 'help' })
+    const help = adapter.sendMessage.mock.calls.at(-1)?.[1]
+    expect(help).toContain('/new')
+    expect(help).not.toContain('/deploy')
+    expect(persistedChannelSessions.bindings.size).toBe(0)
+
+    simulateStream([{ type: 'text-delta', delta: 'Ready' }])
+    await handleIncomingAndFlush(adapter, { ...chat, text: 'Continue' })
+    const target = mockStartAgentSessionRun.mock.calls[0][0].sessionId
+    expect(target).not.toBe(original)
+    expect(target).toBe(persistedChannelSessions.bindings.get('channel-1:chat-1'))
+  })
+
   it('clearSessionTracker causes fresh session resolution', async () => {
     const adapter = createMockAdapter()
     const session1 = {
