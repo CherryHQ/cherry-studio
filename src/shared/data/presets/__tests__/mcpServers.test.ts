@@ -194,6 +194,7 @@ describe('PRESET_MCP_SERVERS', () => {
       'report_file_for_me',
       'billing_change_plan',
       'company_members_invite',
+      'own_yelp_reviews_set',
       'review_remove'
     ]) {
       expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })

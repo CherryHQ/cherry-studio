@@ -123,7 +123,8 @@ const hypepaperManualApprovalTools = [
 ] as const
 
 // Every Grades.com tool that is not read-only asks first: replies, review requests, disputes, billing and settings.
-// Reads such as review_search and review_stats stay auto-approved.
+// Reads such as review_search and review_stats stay auto-approved. Keep this list in step with every tool whose
+// readOnlyHint is not true in the server's tools/list.
 const gradesManualApprovalTools = [
   'agency_client_invitation_resend',
   'agency_client_invitation_revoke',
@@ -214,6 +215,7 @@ const gradesManualApprovalTools = [
   'locations_settings_apply',
   'notification_settings_update',
   'notifications_mark_read',
+  'own_yelp_reviews_set',
   'radar_dismiss',
   'radar_mark_seen',
   'radar_question_add',
