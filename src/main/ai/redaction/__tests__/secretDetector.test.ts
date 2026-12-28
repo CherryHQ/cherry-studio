@@ -38,6 +38,16 @@ describe('secretDetector (L1)', () => {
     expect(detectSecrets(text, ctx).map((span) => span.value)).toEqual(['orchid demo 123', 'private value'])
   })
 
+  it.each(['"', "'"])('masks quoted assignment fragments at the end of an attachment page (%s)', (quote) => {
+    const prefix = 'PASSWORD=' + quote
+    for (const value of ['partial', 'partial with spaces', 'partial\\', 'escaped\\' + quote + 'quote']) {
+      expect(detectSecrets(prefix + value, ctx)).toEqual([
+        expect.objectContaining({ start: prefix.length, end: prefix.length + value.length, value })
+      ])
+    }
+    expect(detectSecrets(prefix + 'partial\npublic text', ctx).map((span) => span.value)).toEqual(['partial'])
+  })
+
   it('captures only the secret value in config assignments and skips obvious placeholders', () => {
     const text = 'PASSWORD=my_real_password_99\nAPI_KEY=changeme\nDB_PASS=${DB_PASSWORD}'
     const spans = detectSecrets(text, ctx)
