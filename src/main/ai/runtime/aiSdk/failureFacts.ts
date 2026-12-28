@@ -276,6 +276,10 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
     if (statusCode === 413 && providerErrorCategory === 'payload') {
       return { ...facts, source: 'provider', kind: 'expected', reason: 'payload' }
     }
+    if (!('errorSource' in error && error.errorSource === 'local')) {
+      const provider = providerFailureFacts(error)
+      if (provider) return { ...facts, ...provider }
+    }
   }
   // Raw upstream HTTP/2 transport failures surface as plain Errors (no statusCode),
   // e.g. `Upstream HTTP/2 stream failed` from a gateway, or as plain-object

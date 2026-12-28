@@ -11,6 +11,7 @@ import { parse as parseCss } from 'postcss'
 import * as sdk from '@cherrystudio/plugin-sdk'
 import * as api from '@cherrystudio/plugin-sdk/api'
 import { allowedImports, type HostModules, pluginCssPrefix, type PluginSide } from '@cherrystudio/plugin-sdk/build'
+import * as genUi from '@cherrystudio/plugin-sdk/gen-ui'
 import * as server from '@cherrystudio/plugin-sdk/server'
 import * as agent from '@cherrystudio/plugin-sdk/server/agent'
 
@@ -21,6 +22,9 @@ import type { parseOfficialManifest } from './manifest'
 /** The linker and server loader must expose exactly the same host modules and exports. */
 export const serverHostModules = {
   '@cherrystudio/plugin-sdk': sdk,
+  '@cherrystudio/plugin-sdk/gen-ui': genUi,
+  '@cherrystudio/plugin-sdk/gen-ui/jsx-runtime': genUi,
+  '@cherrystudio/plugin-sdk/gen-ui/jsx-dev-runtime': genUi,
   '@cherrystudio/plugin-sdk/api': api,
   '@cherrystudio/plugin-sdk/server': server,
   '@cherrystudio/plugin-sdk/server/agent': agent,

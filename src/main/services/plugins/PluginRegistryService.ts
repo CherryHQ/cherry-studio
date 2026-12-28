@@ -46,6 +46,7 @@ import { parsePluginIdFromUiSharedCacheKey, pluginUiSharedCachePrefix } from '@s
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
+import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 import { HookRegistry } from './HookRegistry'
 import { createHostApiDispatcher } from './host/hostApi'
@@ -57,6 +58,7 @@ import {
   PluginPersistCacheStore
 } from './pluginPersistCache'
 import { createServerPluginApi } from './serverPluginApi'
+import { SurfacePublication } from './SurfacePublication'
 
 const logger = loggerService.withContext('PluginRegistryService')
 
@@ -76,11 +78,14 @@ interface ActivationSession {
   readonly inFlightOperations: Set<Promise<void>>
   readonly lifetime: AbortController
   rpc?: { router: AnyRouter }
+  surfaces?: SurfacePublication
   disposed: boolean
 }
 
 interface PluginRecord {
   staged: boolean
+  pages?: ReadonlyMap<string, string>
+  workers?: SurfaceWorkers
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -207,7 +212,13 @@ export class PluginRegistryService extends BaseService {
   }
 
   /** Register privately until the manager commits the verified installation. */
-  async preparePlugin(mod: ServerPluginModule, generation: number, signal: AbortSignal) {
+  async preparePlugin(
+    mod: ServerPluginModule,
+    generation: number,
+    signal: AbortSignal,
+    pages?: ReadonlyMap<string, string>,
+    workers?: SurfaceWorkers
+  ) {
     signal.throwIfAborted()
     const retry = this.retrySetupCleanup(mod.id)
     if (retry) {
@@ -217,6 +228,8 @@ export class PluginRegistryService extends BaseService {
     const record = this.reserve(mod)
     const id = mod.id
     record.staged = true
+    record.pages = pages
+    record.workers = workers
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -261,6 +274,20 @@ export class PluginRegistryService extends BaseService {
   private publishActivation(record: PluginRecord) {
     record.runtimeState = 'active'
     this._onDidActivate.fire(record.module.id)
+  }
+
+  getSurfaces(pluginId: string, generation: number) {
+    const record = this.plugins.get(pluginId)
+    const session = record?.activeSession
+    if (
+      record?.staged ||
+      record?.runtimeState !== 'active' ||
+      session?.generation !== generation ||
+      session.disposed ||
+      session.lifetime.signal.aborted
+    )
+      return
+    return session.surfaces
   }
 
   getRuntime(pluginId: string): Pick<PluginRecord, 'runtimeState' | 'generation' | 'lastError'> {
@@ -866,6 +893,32 @@ export class PluginRegistryService extends BaseService {
           const disposable = this.hooks.tap(pluginId, generation, token, handler, declaration.onError)
           return session.store.add(disposable)
         }
+      },
+      registerSurfaces: (provider) => {
+        if (!record.staged || record.runtimeState !== 'activating' || isStale() || session.surfaces)
+          throw new PluginError(
+            PluginErrorCode.PERMISSION_DENIED,
+            'Surface registration requires private server preparation'
+          )
+        const surfaces = new SurfacePublication(
+          provider,
+          record.pages,
+          () => {
+            application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
+          },
+          record.workers
+        )
+        const windows = application.get('WindowManager')
+        const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
+        session.store.add(windows.onWindowDestroyed(release))
+        session.store.add(windows.onWindowRendererReset(release))
+        session.store.add(windows.onWindowReleasedToPool(release))
+        session.lifetime.signal.addEventListener('abort', () => surfaces.dispose(), { once: true })
+        session.surfaces = surfaces
+        session.store.addCleanup(() => {
+          session.surfaces = undefined
+          surfaces.dispose()
+        })
       },
       registerRpcRouter: (router) => {
         if (isStale()) return toDisposable(() => {})

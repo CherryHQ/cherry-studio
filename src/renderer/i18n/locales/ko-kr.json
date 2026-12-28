@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "UI를 렌더링하지 못했습니다. 다음 문제를 해결하고 {{toolName}} 도구를 다시 호출하세요.",
   "chat.genUi.error.imageFilePathUnsupported": "이미지 “{{id}}”의 src는 파일 경로입니다. 이 대화에서는 로컬 이미지를 표시할 수 없습니다. HTTP 또는 HTTPS 이미지 URL을 사용하거나 이미지를 삭제하세요.",
   "chat.genUi.error.imageInvalidSource": "이미지 “{{id}}”의 src가 잘못되었습니다. HTTP 또는 HTTPS 이미지 URL을 사용하세요. 로컬 이미지를 지원하는 대화에서는 로컬 이미지 파일 경로도 사용할 수 있습니다.",
+  "chat.genUi.error.invalidComposition": "요소 {{id}}의 하위 요소 구조와 데이터 바인딩을 확인하세요.",
   "chat.genUi.error.missingChild": "요소 “{{id}}”가 존재하지 않는 하위 요소 “{{childId}}”를 참조합니다.",
   "chat.genUi.error.pieMultipleSeries": "원형 차트 “{{id}}”에는 계열이 하나만 허용되지만 현재 {{count}}개입니다.",
   "chat.genUi.error.pieNegativeValue": "원형 차트 “{{id}}”의 계열 “{{seriesName}}”에 음수({{value}})가 있습니다. 원형 차트는 양수 합계의 구성 비율을 나타냅니다. 음수에는 막대 차트를 사용하세요.",

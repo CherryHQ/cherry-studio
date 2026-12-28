@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { discoverLocalPlugins } from '@main/features/plugins'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
@@ -16,11 +17,13 @@ async function withSendingWindow<T>(
     if (id === senderId) controller.abort()
   }
   const destroyed = windows.onWindowDestroyed(onClose)
+  const reset = windows.onWindowRendererReset(onClose)
   const released = windows.onWindowReleasedToPool(onClose)
   try {
     return await run(senderId, controller.signal)
   } finally {
     destroyed.dispose()
+    reset.dispose()
     released.dispose()
   }
 }
@@ -45,6 +48,74 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.rpc.cancel': async ({ callId }, { senderId }) => ({
     cancelled: senderId !== null && application.get('PluginRegistryService').cancelRpc(senderId, callId)
   }),
+  'plugin.surface.read': ({ pluginId, generation, instance, scope }, ctx) =>
+    withSendingWindow(ctx.senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const surfaces = registry.getSurfaces(pluginId, generation)
+      if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(
+        pluginId,
+        (ctx) => surfaces.read({ windowId, instance }, scope, ctx.signal),
+        signal
+      )
+    }),
+  'plugin.surface.select': ({ pluginId, generation, instance, revision, ref }, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const surfaces = registry.getSurfaces(pluginId, generation)
+      if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(
+        pluginId,
+        (ctx) => surfaces.select({ windowId, instance }, revision, ref, ctx.signal),
+        signal
+      )
+    }),
+  'plugin.workspace.list': ({ pluginId, generation, cursor }, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const workspace = registry.getSurfaces(pluginId, generation)?.workspace
+      if (!workspace) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(pluginId, (ctx) => workspace.list(windowId, cursor, ctx.signal), signal)
+    }),
+  'plugin.workspace.resolve': (input, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const workspace = registry.getSurfaces(input.pluginId, input.generation)?.workspace
+      if (!workspace) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(
+        input.pluginId,
+        (ctx) =>
+          workspace.resolve(windowId, input, ctx.signal, (event) =>
+            application.get('IpcApiService').send(windowId, 'plugin.workspace.progress', event)
+          ),
+        signal
+      )
+    }),
+  'plugin.workspace.cancel': async ({ pluginId, generation, operationId }, { senderId }) => {
+    if (senderId)
+      application
+        .get('PluginRegistryService')
+        .getSurfaces(pluginId, generation)
+        ?.workspace?.cancel(senderId, operationId)
+  },
+  'plugin.page.open': (input, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) =>
+      application.get('PluginPageService').open(windowId, input, signal)
+    ),
+  'plugin.page.decide': (input, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) =>
+      application.get('PluginPageService').decide(windowId, input, signal)
+    ),
+  'plugin.page.close': async ({ id }, { senderId }) => {
+    if (senderId) application.get('PluginPageService').close(senderId, id)
+  },
+  'plugin.surface.release': async ({ pluginId, generation, instance }, { senderId }) => {
+    if (senderId)
+      application
+        .get('PluginRegistryService')
+        .getSurfaces(pluginId, generation)
+        ?.release({ windowId: senderId, instance })
+  },
   'plugin.ui_manifest': async ({ pluginId }) => application.get('PluginManagerService').readUiManifest(pluginId),
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),

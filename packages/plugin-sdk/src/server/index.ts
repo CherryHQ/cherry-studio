@@ -23,6 +23,7 @@ import {
   type ProviderToken
 } from '../shared'
 import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
+import type { SurfaceProvider } from './surfaces'
 
 export {
   createPluginCache,
@@ -55,6 +56,18 @@ export type {
   PluginCacheReadOptions,
   PluginCacheReadResult
 } from './cache'
+export type {
+  SurfaceAction,
+  SurfaceDeclaration,
+  SurfacePageAction,
+  SurfacePageRequest,
+  SurfaceProvider,
+  SurfaceScope,
+  SurfaceSnapshot,
+  SurfaceWorkspaceChoice,
+  SurfaceWorkspaceSource,
+  WorkspaceProgress
+} from './surfaces'
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -248,6 +261,7 @@ export interface ServerPluginContext {
       handler: HookHandler<TInput, TOutput>
     ): Disposable
   }
+  registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[]

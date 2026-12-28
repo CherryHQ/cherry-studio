@@ -3,6 +3,8 @@ description: VCS 和 GitHub 插件如何声明宿主提供的模块、插件自�
 sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
+  - plugins/github/vite.config.ts
+  - plugins/github/src/server/official.ts
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/plugin-sdk/src/ui/query.ts
   - packages/plugin-sdk/src/server/cache.ts
@@ -13,6 +15,8 @@ sources:
   - src/renderer/services/plugins/pluginUiQuery.ts
   - src/main/features/plugins/PluginManagerService.ts
   - src/main/features/plugins/package/community.ts
+  - scripts/official-plugins/trial.sh
+  - scripts/official-plugins/trialCheck.mjs
   - scripts/official-plugins/package.ts
   - scripts/official-plugins/registry.ts
 ---
@@ -47,6 +51,26 @@ sources:
 应用目前通过静态导入注册 VCS 和 GitHub 的[服务端入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI 入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)，由[应用构建配置](../../../../electron.vite.config.ts)解析工作区模块。声明 peer 本身不会将模块排除在构建产物之外，也不会提供运行时加载机制。
 
 [外部插件包加载器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取 UI 扩展声明，不会为已安装的 UI 插件解析任意 npm 导入。若要独立分发，插件需要自行打包内部依赖，并通过兼容的宿主解析共享模块及其子路径。
+
+[GitHub 独立构建](../../../../plugins/github/vite.config.ts)把私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
+
+插件用服务端 TSX 在同一份快照中编排概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。在声明中指定 `header.route` 可显示固定入口。省略它时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
+
+详情页使用 `com.cherryai.studio/apps/` 下的本地 HTML，由独立的 WebView 显示。包内没有供宿主渲染进程加载的 React 入口或样式表。隔离试跑验证功能一致前，生产环境保留内置注册。
+
+### 试跑打包后的 GitHub 插件
+
+在 macOS arm64 上，从仓库根目录依次运行以下命令。试跑脚本会检查 Electron 能否打开内存中的 SQLite 数据库。如果缺少 Electron 或检查失败，脚本会自动运行 `pnpm rebuild:electron`，再次检查通过后才复制应用。
+
+```sh
+pnpm install
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh --verify
+```
+
+[试跑构建](../../../../scripts/official-plugins/trial.config.ts)同时排除内置 GitHub 插件的服务端和渲染端，并在临时配置目录中安装本地签名的包。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)使用本地 Git 仓库、模拟的 `gh` 和本地模型服务。创建 PR 只会写入一条测试记录。回放会确认智能体回复已成功保存，并检查从确认创建到崩溃恢复、重启的整个过程，确保创建命令只启动一次并成功完成。
+
+回放会检查超长 Git 日志是否影响进度上报。并行准备两个工作区时，在身份验证期间取消其中一个，另一个应继续运行，直到登录状态变化。脚本会在未打开插件页面的情况下等待一次正常刷新，并检查设置、两个启动台页面、徽标和摘要、引用代码、智能体回合、创建 PR、崩溃恢复、重启和禁用。脚本会打印 `.context/official-plugins/` 下的试跑目录，截图保存在其中的 `captures/`。省略 `--verify` 时可用输出的 `start` 命令手动启动。关闭试跑应用后，删除本次试跑目录即可清除应用副本和临时配置。
 
 ## 不变量
 

@@ -4,13 +4,21 @@ import { application } from '@application'
 import * as server from '@cherrystudio/plugin-sdk/server'
 import { getBuiltinServerPlugins, officialServerBinding } from '@main/services/plugins/registerBuiltinPlugins'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
+import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
+import { namespace } from './contracts'
 import { linkPluginEntry, serverHostModules } from './link'
-import type { PrepareOfficialPlugin } from './OfficialActivation'
+import type { VerifiedPackage } from './OfficialPluginClient'
 
 const modules = new Map(Object.entries(serverHostModules))
 
-export const prepareOfficialServer: PrepareOfficialPlugin = async (pkg, signal, generation) => {
+/** Only trusted bootstrap can approve a reviewed archive for the renderer's Worker environment. */
+export async function prepareOfficialServer(
+  pkg: VerifiedPackage,
+  signal: AbortSignal,
+  generation: number,
+  approval?: { pluginId: string; digest: string }
+) {
   signal.throwIfAborted()
   const { pluginId, version, extension } = pkg.archive.manifest
   const bind = officialServerBinding(pluginId, getBuiltinServerPlugins())
@@ -22,5 +30,23 @@ export const prepareOfficialServer: PrepareOfficialPlugin = async (pkg, signal, 
   const mod = instantiatePluginModule(entry, modules) as server.ServerPluginModule
   if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
     throw new Error('Unexpected server identity')
-  return application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal)
+  const pages = new Map<string, string>()
+  const prefix = namespace + '/apps/'
+  for (const [name, bytes] of Object.entries(files)) {
+    if (name.startsWith(prefix) && name.endsWith('.html'))
+      pages.set(name.slice(prefix.length, -5), new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  }
+  let workers: SurfaceWorkers | undefined
+  if (extension.workers && approval?.pluginId === pluginId && approval.digest === pkg.archive.digest) {
+    workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
+    for (const slot of ['summary', 'header'] as const) {
+      const worker = extension.workers[slot]
+      if (worker)
+        workers[slot] = {
+          id: worker.id,
+          source: new TextDecoder('utf-8', { fatal: true }).decode(files[worker.entry.slice(2)])
+        }
+    }
+  }
+  return application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal, pages, workers)
 }

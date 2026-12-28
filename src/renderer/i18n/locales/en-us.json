@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "The UI was not rendered. Fix these issues and call {{toolName}} again:",
   "chat.genUi.error.imageFilePathUnsupported": "Image \"{{id}}\" src is a file path, which this conversation cannot show. Use an HTTP or HTTPS image URL, or remove the Image.",
   "chat.genUi.error.imageInvalidSource": "Image \"{{id}}\" src is invalid. Use an HTTP or HTTPS image URL, or a local image file path in a conversation that supports local images.",
+  "chat.genUi.error.invalidComposition": "Check the child structure and data bindings of element {{id}}.",
   "chat.genUi.error.missingChild": "Element \"{{id}}\" lists missing child \"{{childId}}\".",
   "chat.genUi.error.pieMultipleSeries": "Chart \"{{id}}\" is a pie, which takes a single series; it has {{count}}.",
   "chat.genUi.error.pieNegativeValue": "Chart \"{{id}}\" is a pie with a negative value in series \"{{seriesName}}\" ({{value}}). A pie shows parts of a positive total; use a bar chart for values below zero.",

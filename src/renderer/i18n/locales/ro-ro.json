@@ -1110,6 +1110,7 @@
   "chat.genUi.error.header": "Interfața nu a putut fi afișată. Corectează problemele de mai jos și apelează din nou {{toolName}}:",
   "chat.genUi.error.imageFilePathUnsupported": "Atributul src al imaginii „{{id}}” este o cale de fișier. Această conversație nu acceptă imagini locale. Folosește o adresă URL HTTP sau HTTPS pentru imagine sau elimină imaginea.",
   "chat.genUi.error.imageInvalidSource": "Atributul src al imaginii „{{id}}” nu este valid. Folosește o adresă URL HTTP sau HTTPS pentru imagine sau, dacă această conversație acceptă imagini locale, calea unui fișier imagine local.",
+  "chat.genUi.error.invalidComposition": "Verifică structura elementelor secundare și legăturile de date ale elementului {{id}}.",
   "chat.genUi.error.missingChild": "Elementul „{{id}}” face referire la elementul copil „{{childId}}”, care lipsește.",
   "chat.genUi.error.pieMultipleSeries": "Diagrama circulară „{{id}}” are {{count}} serii, dar acceptă doar una.",
   "chat.genUi.error.pieNegativeValue": "În diagrama circulară „{{id}}”, seria „{{seriesName}}” conține o valoare negativă ({{value}}). O diagramă circulară arată părți dintr-un total pozitiv. Folosește o diagramă cu bare pentru valori negative.",

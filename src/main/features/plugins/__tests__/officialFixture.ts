@@ -4,28 +4,40 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { vi } from 'vitest'
 
-import type { Catalog, Release } from '../package/official/contracts'
+import { type Catalog, type Release, workerExtensionId, workerEntries } from '../package/official/contracts'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
 import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
-export async function officialFixture(entries?: { server: string; ui?: string }, extraId?: string) {
+export async function officialFixture(entries?: { server: string; ui?: string; worker?: string }, extraId?: string) {
   const catalog = generateKeyPairSync('ed25519')
   const host = {
     platform: 'linux-x64',
     channel: 'stable',
-    sdk: '1.0.0',
+    sdk: entries?.worker ? '1.1.0' : '1.0.0',
     cherry: '2.3.0'
   } as const
   const assets = new Map<string, Buffer>()
   const releases: Release[] = []
   const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
-  if (entries && !entries.ui) delete manifest.extensions['com.cherryai.studio'].native.ui
+  const extra = new Map<string, Buffer>()
+  if (entries?.worker) {
+    const extension = manifest.extensions['com.cherryai.studio']
+    extension.$schema = workerExtensionId
+    extension.engines.sdk = '^1.1.0'
+    extension.hostAccess.push('ui.worker')
+    extension.workers = { protocol: 1, summary: { id: 'list', entry: workerEntries.summary } }
+    extra.set(workerEntries.summary.slice(2), Buffer.from(entries.worker))
+    extra.set('com.cherryai.studio/apps/detail.html', Buffer.from('<p>Detail</p>'))
+  }
+  if (!entries || entries.ui)
+    manifest.extensions['com.cherryai.studio'].native.ui = './com.cherryai.studio/ui/index.mjs'
   const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
   if (extraId) targets.push({ name: extraId, version: '1.0.0' })
   for (const { name, version } of targets) {
     const archive = packFixture(
       new Map([
+        ...extra,
         ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
         ...Object.keys(manifest.extensions['com.cherryai.studio'].native).map(
           (side) =>
@@ -73,7 +85,7 @@ export async function officialFixture(entries?: { server: string; ui?: string },
     return new Response(new Uint8Array(raw), { headers: { etag: '"revision"' } })
   })
   return {
-    client: () => new OfficialPluginClient(catalog.publicKey, host),
+    client: (request?: typeof globalThis.fetch) => new OfficialPluginClient(catalog.publicKey, host, request),
     publish,
     releases,
     fetch,

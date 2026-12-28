@@ -46,6 +46,7 @@ async function readCheckpoint() {
 }
 
 async function download(
+  request: typeof fetch,
   url: string,
   limit: number,
   signal: AbortSignal,
@@ -54,7 +55,7 @@ async function download(
   let retried = false
   for (;;) {
     signal.throwIfAborted()
-    const response = await fetch(url, {
+    const response = await request(url, {
       redirect: 'manual',
       credentials: 'omit',
       signal,
@@ -103,7 +104,8 @@ export class OfficialPluginClient {
   private session: { stop: AbortController; refreshing?: Promise<Release[]> } = { stop: new AbortController() }
   constructor(
     private readonly key: KeyObject,
-    private readonly host: OfficialHost
+    private readonly host: OfficialHost,
+    private readonly request: typeof fetch = fetch
   ) {}
 
   get signal() {
@@ -130,7 +132,7 @@ export class OfficialPluginClient {
     const signal = AbortSignal.any([this.signal, AbortSignal.timeout(30000)])
     // A previous session may still be finishing an atomic checkpoint write.
     const previous = await this.policy.runExclusive(readCheckpoint)
-    const result = await download(catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    const result = await download(this.request, catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
     return this.policy.runExclusive(async () => {
       const raw = result?.raw ?? previous?.raw
       if (!raw) throw new Error('Missing catalog')
@@ -167,7 +169,9 @@ export class OfficialPluginClient {
         !semver.satisfies(request.cherry, release.engines.cherry)
       )
         throw new Error('Incompatible release')
-      const pkg = await download(release.assetUrl, release.tarballLength, signal, { progress: options.progress })
+      const pkg = await download(this.request, release.assetUrl, release.tarballLength, signal, {
+        progress: options.progress
+      })
       if (!pkg) throw new Error('Missing npm package')
       return this.withVerified(pluginId, version, { bytes: pkg.raw }, (verified) => {
         signal.throwIfAborted()

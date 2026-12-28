@@ -71,7 +71,34 @@ const extension = z
     }
   })
 
-export type OfficialExtension = z.infer<typeof extension>
+// The published 1.0 schema remains immutable. Only the official channel may opt in to the 1.1 contract.
+export const workerExtensionId =
+  'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.1.0/extension.schema.json'
+export const workerEntries = {
+  summary: `./${namespace}/workers/summary.mjs`,
+  header: `./${namespace}/workers/header.mjs`
+} as const
+export const maxWorkerBytes = 512 * 1024
+const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
+const workerExtension = extension
+  .extend({
+    $schema: z.literal(workerExtensionId),
+    native: z.strictObject({ server: z.literal(nativeEntries.server), ui: z.never().optional() }),
+    hostAccess: z
+      .array(z.enum([...hostCapability.options, 'ui.worker']))
+      .meta({ uniqueItems: true, contains: { const: 'ui.worker' } }),
+    workers: z
+      .strictObject({
+        protocol: z.literal(1),
+        summary: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.summary) }).optional(),
+        header: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.header) }).optional()
+      })
+      .meta({ minProperties: 2 })
+  })
+  .meta({ $id: workerExtensionId })
+
+export type OfficialExtension = (z.infer<typeof extension> & { workers?: never }) | z.infer<typeof workerExtension>
+export const workerExtensionSchema = z.toJSONSchema(workerExtension, { io: 'input' })
 
 export const extensionSchema = z.toJSONSchema(extension, { io: 'input' })
 export const rootSchema = upstream

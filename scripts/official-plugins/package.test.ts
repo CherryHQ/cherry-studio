@@ -33,7 +33,9 @@ function fixture() {
   const root = join(build, 'com.cherryai.studio')
   mkdirSync(join(root, 'ui'), { recursive: true })
   mkdirSync(join(root, 'server'))
-  writeFileSync(join(build, 'plugin.json'), generateSchemas().get('examples/github.json')!)
+  const manifest = JSON.parse(generateSchemas().get('examples/github.json')!)
+  manifest.extensions['com.cherryai.studio'].native.ui = './com.cherryai.studio/ui/index.mjs'
+  writeFileSync(join(build, 'plugin.json'), JSON.stringify(manifest))
   for (const part of ['server', 'ui'])
     writeFileSync(join(root, part, 'index.mjs'), 'throw new Error("unexpected module execution"); export default {}')
   function independentArchive() {

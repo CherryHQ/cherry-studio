@@ -917,12 +917,15 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'network'
   }
 
-  // Server errors (5xx / overloaded)
+  // Server errors (5xx / overloaded / busy)
   if (
     msg.includes('overloaded') ||
     msg.includes('overload') ||
     msg.includes('service unavailable') ||
-    msg.includes('internal server error')
+    msg.includes('internal server error') ||
+    msg.includes('server is busy') ||
+    msg.includes('server_busy') ||
+    msg.includes('服务器繁忙')
   ) {
     return 'server'
   }
