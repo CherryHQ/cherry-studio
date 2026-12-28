@@ -39,6 +39,7 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   const { name, version, extensions } = JSON.parse(manifest.toString())
   const root = join(output, 'com.cherryai.studio')
   expect(Object.keys(extensions['com.cherryai.studio'].native)).toEqual(['server'])
+  expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide'])
   expect(readdirSync(root).sort()).toEqual(['apps', 'server'])
   const server = readFileSync(join(root, 'server/index.mjs'), 'utf8')
   expect(server).not.toContain('builtin.github')
