@@ -121,6 +121,15 @@ describe('download', () => {
         const element = mockCreateElement.mock.results[0].value
         expect(element.download).toBe('文档.pdf')
       })
+
+      it('falls back to raw filename when file:// URL has malformed percent-encoding', () => {
+        void download('file:///path/to/100%_report.pdf')
+
+        const element = mockCreateElement.mock.results[0].value
+        expect(element.href).toBe('file:///path/to/100%_report.pdf')
+        expect(element.download).toBe('100%_report.pdf')
+        expect(mockClick).toHaveBeenCalled()
+      })
     })
 
     describe('Network download', () => {

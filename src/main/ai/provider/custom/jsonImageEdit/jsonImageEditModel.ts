@@ -71,23 +71,55 @@ function hasDefaultResponseFormat(modelId: string): boolean {
  * message here is `getSafeProviderErrorMessage` output (see `postJson`).
  *
  * Edits are stricter than generations: the message must say the parameter
- * itself is unknown/unsupported, with the qualifier tied to `response_format`
- * (an unknown/unsupported *parameter* naming it, or it being called not
- * supported/unsupported) — not merely mention it, and not carry an unrelated
- * "unsupported" elsewhere in the message (e.g. an invalid-value safety
- * refusal). A message echoing an `image_url` data URL never qualifies. A
- * vendor that rejects the parameter as unknown/unsupported refused the
- * request at validation, before any edit ran, so resubmitting without our
- * own injected default cannot double-charge.
+ * itself is unknown/unsupported, with the qualifier *adjacent* to
+ * `response_format` (an unknown/unsupported *parameter* naming it, or it being
+ * called not supported/unsupported) — not merely mention it, and not carry an
+ * unrelated "unsupported" elsewhere in the message (e.g. an invalid-value
+ * safety refusal, or `Unsupported field 'watermark' (received
+ * response_format=…)` where the qualifier belongs to `watermark`). Adjacency
+ * is enforced per occurrence: only punctuation/quotes and the linking words
+ * (`named`/`called` before the name; `is`/`was`/`an`/`a`/`the` after it) may
+ * sit between the qualifier and the parameter, so a rejected sibling field
+ * named in between breaks the tie. A message echoing an `image_url` data URL
+ * never qualifies — the safe message has data URLs stripped, so the raw
+ * `responseBody` is checked too. A vendor that rejects the parameter as
+ * unknown/unsupported refused the request at validation, before any edit ran,
+ * so resubmitting without our own injected default cannot double-charge.
  */
-const RESPONSE_FORMAT = String.raw`response[_\s-]?format`
-const UNKNOWN_PARAMETER_FOR_RESPONSE_FORMAT = new RegExp(
-  String.raw`\b(?:unknown|unrecognized|unexpected|unsupported)\s+(?:parameter|field|key|argument|property)\b[^.]{0,40}?${RESPONSE_FORMAT}\b` +
-    String.raw`|\b${RESPONSE_FORMAT}\b[^.]{0,40}?\b(?:unknown|unrecognized|unexpected|unsupported)\s+(?:parameter|field|key|argument|property)\b` +
-    String.raw`|\b(?:unsupported|unknown|unrecognized)\s+['"]?${RESPONSE_FORMAT}\b` +
-    String.raw`|\b${RESPONSE_FORMAT}['"]?\s*(?::|=)?\s*(?:is\s+)?(?:not\s+(?:supported|allowed)|unsupported|unknown|unrecognized)\b`,
+const QUOTE_CHARS = String.raw`'"` + '\u2018\u2019\u201c\u201d'
+const BRIDGE_PUNCT = String.raw`[\s:'"` + '\u2018\u2019\u201c\u201d' + String.raw`=\-]`
+const PARAM_NOUN = String.raw`(?:parameter|field|key|argument|property)`
+const PARAM_QUALIFIER = String.raw`(?:unknown|unrecognized|unexpected|unsupported)`
+// `… unknown parameter: 'response_format` / `… unsupported response_format`
+const QUALIFIED_PARAMETER_BEFORE = new RegExp(
+  String.raw`\b${PARAM_QUALIFIER}\s+${PARAM_NOUN}(?:${BRIDGE_PUNCT}|\bnamed\b|\bcalled\b)*$`,
   'i'
 )
+const QUALIFIER_BEFORE_NAME = new RegExp(
+  String.raw`\b(?:unsupported|unknown|unrecognized)\s*[${QUOTE_CHARS}]?\s*$`,
+  'i'
+)
+// `response_format' is not supported` / `response_format: unsupported`
+const SUPPORT_STATE_AFTER = new RegExp(
+  String.raw`^[${QUOTE_CHARS}]?\s*(?::|=)?\s*(?:is\s+)?(?:not\s+(?:supported|allowed)|unsupported|unknown|unrecognized)\b`,
+  'i'
+)
+// `'response_format' is an unknown parameter` / `response_format: unknown parameter`
+const QUALIFIED_PARAMETER_AFTER = new RegExp(
+  String.raw`^(?:${BRIDGE_PUNCT}|\b(?:is|was|were|an|a|the)\b)*${PARAM_QUALIFIER}\s+${PARAM_NOUN}\b`,
+  'i'
+)
+// `response_format parameter is unsupported`
+const PARAMETER_STATE_AFTER = new RegExp(
+  String.raw`^[${QUOTE_CHARS}]?\s+${PARAM_NOUN}\s+(?:(?:is|was|were)\s+)?(?:not\s+(?:supported|allowed)|unsupported|unknown|unrecognized)\b`,
+  'i'
+)
+const RESPONSE_FORMAT_OCCURRENCE = /response[_\s-]?format/gi
+const DATA_URL_PATTERN = /\bdata:[^\s'"<>\])}]+/i
+
+function containsDataUrl(value: unknown): boolean {
+  return typeof value === 'string' && DATA_URL_PATTERN.test(value)
+}
 
 function isResponseFormatRejection(error: unknown, isEdit: boolean): boolean {
   if (!error || typeof error !== 'object' || !('statusCode' in error)) return false
@@ -96,8 +128,25 @@ function isResponseFormatRejection(error: unknown, isEdit: boolean): boolean {
   const message = 'message' in error && typeof error.message === 'string' ? error.message : ''
   if (!/response[_\s-]?format/i.test(message)) return false
   if (!isEdit) return true
-  if (/data:image[^,\s]*;base64,/i.test(message)) return false
-  return UNKNOWN_PARAMETER_FOR_RESPONSE_FORMAT.test(message)
+  // The safe message already has data URLs stripped; an echoed reference
+  // image survives only in the raw body, which must disqualify just the same.
+  const record = error as { responseBody?: unknown; data?: unknown }
+  if (containsDataUrl(message) || containsDataUrl(record.responseBody) || containsDataUrl(record.data)) return false
+  for (const match of message.matchAll(RESPONSE_FORMAT_OCCURRENCE)) {
+    const start = match.index
+    const before = message.slice(Math.max(0, start - 80), start)
+    const after = message.slice(start + match[0].length, start + match[0].length + 80)
+    if (
+      QUALIFIED_PARAMETER_BEFORE.test(before) ||
+      QUALIFIER_BEFORE_NAME.test(before) ||
+      SUPPORT_STATE_AFTER.test(after) ||
+      QUALIFIED_PARAMETER_AFTER.test(after) ||
+      PARAMETER_STATE_AFTER.test(after)
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 function imageUsageMetadata(raw: unknown): Record<string, unknown> {

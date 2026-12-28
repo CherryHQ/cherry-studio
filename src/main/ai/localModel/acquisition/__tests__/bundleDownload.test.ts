@@ -156,6 +156,25 @@ describe('downloadBundleFiles', () => {
     expect(fractions).toContain(0.99)
     expect(fractions.at(-1)).toBe(1)
   })
+
+  it('honors an explicit preferredHost instead of racing mirrors by speed', async () => {
+    const largeFile: BundleFile = {
+      ...WEIGHTS,
+      sizeBytes: 8 * 1024 * 1024
+    }
+    const hosts: string[] = []
+    await downloadBundleFiles(
+      BUNDLE,
+      [largeFile],
+      options({
+        sourceOrder: ['modelscope', 'huggingface'],
+        preferredHost: 'www.modelscope.cn',
+        onSource: (host) => hosts.push(host)
+      })
+    )
+    expect(hosts).toEqual(['www.modelscope.cn'])
+    expect(fetchMock.mock.calls.every(([url]) => String(url).startsWith('https://www.modelscope.cn/'))).toBe(true)
+  })
 })
 
 it('fetches a pinned distribution URL without rewriting it as a model registry URL', async () => {

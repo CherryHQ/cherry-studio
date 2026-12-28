@@ -36,6 +36,19 @@ describe('classifyAutoFailure', () => {
     expect(classifyAutoFailure(error)).toBe(kind)
   })
 
+  it('classifies a canonical-case Cherry-Error-Code header', () => {
+    const error = new APICallError({
+      message: 'Request rejected by provider',
+      url: 'https://cloud.cherryai.com/v1/messages',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders: { 'Cherry-Error-Code': 'QUOTA_EXHAUSTED' },
+      responseBody: JSON.stringify({ error: { message: 'Request rejected by provider' } })
+    })
+
+    expect(classifyAutoFailure(error)).toBe('quota_exhausted')
+  })
+
   it.each([
     ['a bad request', apiError(400)],
     ['a sign-in error', apiError(401, 'AUTH_REQUIRED')],

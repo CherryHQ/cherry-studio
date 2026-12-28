@@ -270,7 +270,7 @@ const JSON_IMAGE_EDIT_UNREACHABLE_PRESETS = [
  * and image-extension presets never reach the SDK path at all.
  */
 export function supportsJsonImageEditDialect(
-  provider: Pick<Provider, 'endpointConfigs' | 'id' | 'presetProviderId'>
+  provider: Pick<Provider, 'endpointConfigs' | 'id' | 'presetProviderId' | 'defaultChatEndpoint'>
 ): boolean {
   if (JSON_IMAGE_EDIT_UNREACHABLE_PRESETS.some((presetId) => matchesPreset(provider, presetId))) return false
   const configs = provider.endpointConfigs
@@ -281,7 +281,19 @@ export function supportsJsonImageEditDialect(
   // bespoke `openrouter` adapter), which keeps the resolved SDK provider off
   // the `openai-compatible` path the JSON model requires.
   const generationFamily = configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.adapterFamily
-  return !generationFamily || generationFamily === 'openai-compatible'
+  if (generationFamily) return generationFamily === 'openai-compatible'
+  // An image endpoint configured without a family (a custom relay's baseUrl,
+  // or the persisted dialect override itself) falls back to openai-compatible
+  // in main-process resolution — that path can honor the dialect.
+  if (configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT] || configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]) return true
+  // No image endpoint at all: image calls resolve through the provider's
+  // default endpoint, so a declared non-compatible family there (built-in
+  // Gemini's `google`, Vertex, …) keeps the SDK provider off the JSON path
+  // just as an explicit image family would.
+  const defaultFamily = provider.defaultChatEndpoint
+    ? configs?.[provider.defaultChatEndpoint]?.adapterFamily
+    : undefined
+  return !defaultFamily || defaultFamily === 'openai-compatible'
 }
 
 // These hosted SKUs search through Responses or Anthropic, never Chat enable_search.

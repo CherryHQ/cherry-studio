@@ -260,6 +260,33 @@ describe('messageMenuBarActions', () => {
     expect(resolveMessageMenuBarMenuActions(context).some((action) => action.id === 'new-branch')).toBe(false)
   })
 
+  it('exposes and runs Fork from the user-message toolbar when available', async () => {
+    const forkSession = vi.fn()
+    const context = createActionContext({
+      message: {
+        id: 'message-1',
+        role: 'user',
+        topicId: 'topic-1',
+        parentId: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      },
+      actions: {
+        forkSession: {
+          label: 'Fork this conversation',
+          availability: () => ({ visible: true, enabled: true }),
+          run: forkSession
+        }
+      },
+      isAssistantMessage: false,
+      isUserMessage: true
+    })
+    const toolbarActions = resolveMessageMenuBarToolbarActions(context)
+    expect(toolbarActions.some((action) => action.id === 'user-fork-session')).toBe(true)
+    await executeMessageMenuBarAction('user-fork-session', context)
+    expect(forkSession).toHaveBeenCalledWith('message-1')
+  })
+
   it('keeps write actions hidden when capabilities are absent', () => {
     const toolbarActions = resolveMessageMenuBarToolbarActions(
       createActionContext({

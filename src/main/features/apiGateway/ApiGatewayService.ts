@@ -494,6 +494,11 @@ export class ApiGatewayService extends BaseService implements Activatable {
   private async startInternalGateway(): Promise<ApiGateway> {
     const { ApiGateway } = await import('./server')
     const endpoint = { host: INTERNAL_GATEWAY_HOST, port: 0 }
+    /**
+     * @quirk internal-gateway-eacces-bind: ephemeral loopback listen can fail EACCES on Windows
+     * @why OS port exclusions can refuse an OS-assigned port while another ephemeral bind succeeds
+     * @revisit Node/OS ephemeral port allocation stops handing out excluded loopback ports
+     */
     const gateway = await retry(
       async () => {
         const candidate = new ApiGateway(endpoint, 'internal')

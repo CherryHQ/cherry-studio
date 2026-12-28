@@ -135,6 +135,7 @@ export interface AgentSessionDetailsSectionContribution extends SlotContribution
 }
 
 export interface AgentWorkspaceProvisionerOptionsProps {
+  readonly workspaceId?: string
   readonly parentPath: string
   readonly intent?: 'create' | 'fork'
   readonly sourceWorkingDirectory?: string

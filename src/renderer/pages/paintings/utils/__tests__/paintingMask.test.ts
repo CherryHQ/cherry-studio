@@ -161,4 +161,20 @@ describe('supportsMaskedEditing', () => {
     })
     expect(supportsMaskedEditing(modelId, multipartDialect, { endpointTypes: [edit] })).toBe(true)
   })
+
+  it('keeps native Gemini masks when a persisted JSON dialect cannot take effect there', () => {
+    // Built-in Gemini resolves image calls to the native `google` adapter,
+    // where AiService never activates the JSON model — a persisted
+    // `json-images` override is inert and must not strip the mask.
+    const geminiJson = provider({
+      id: 'gemini',
+      defaultChatEndpoint: vertex,
+      endpointConfigs: {
+        [vertex]: { baseUrl: 'https://generativelanguage.googleapis.com', adapterFamily: 'google' },
+        [edit]: { dialect: { imageEditDialect: 'json-images' } }
+      }
+    })
+    expect(supportsMaskedEditing(modelId, geminiJson, { endpointTypes: [vertex] })).toBe(true)
+    expect(supportsMaskedEditing(modelId, geminiJson)).toBe(true)
+  })
 })

@@ -170,9 +170,21 @@ vi.mock('@renderer/hooks/useWindowFrame', () => ({
 }))
 
 vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
-  ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } | null }) => {
+  ResourceEditDialogHost: ({
+    target,
+    onOpenChange
+  }: {
+    target: { kind: string; id: string } | null
+    onOpenChange: (open: boolean) => void
+  }) => {
     resourceEditDialogMocks.renderHost(target)
-    return target ? <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id} /> : null
+    return target ? (
+      <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id}>
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Close editor
+        </button>
+      </div>
+    ) : null
   }
 }))
 
@@ -405,7 +417,7 @@ vi.mock('react-i18next', () => ({
         if (key === 'assistants.groups.create') return 'New Group'
         if (key === 'chat.topics.display.time') return 'Time'
         if (key === 'chat.topics.display.assistant') return 'Assistant'
-        if (key === 'chat.topics.draft') return 'Draft'
+        if (key === 'chat.topics.draft') return 'Draft: '
         if (key === 'chat.topics.group.today') return 'Today'
         if (key === 'chat.topics.group.yesterday') return 'Yesterday'
         if (key === 'chat.topics.group.this_week') return 'This week'
@@ -2790,7 +2802,7 @@ describe('Topics', () => {
     topicRow = getTopicRow('Gamma topic')
   })
 
-  it('keeps stream status, draft, and pin actions inside the shared trailing slot', () => {
+  it('keeps stream status and pin actions inside the shared trailing slot', () => {
     setTopicStreamCacheStatus('topic-c', 'pending')
     let view = renderTopicList()
 
@@ -2816,10 +2828,8 @@ describe('Topics', () => {
 
     row = getTopicRow('Gamma topic')
     slot = row.querySelector('[data-resource-list-trailing-slot="true"]')
-    expect(
-      slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [role="img"][aria-label="Draft"]')
-    ).toBeInTheDocument()
-    expect(within(slot as HTMLElement).queryByTestId('topic-stream-indicator')).not.toBeInTheDocument()
+    expect(slot?.querySelector('[data-testid="topic-draft-prefix"]')).not.toBeInTheDocument()
+    expect(row.querySelector('[data-testid="topic-draft-prefix"]')).toBeInTheDocument()
     act(() => setTopicDraft('topic-c', ''))
     view.unmount()
   })
@@ -2848,24 +2858,44 @@ describe('Topics', () => {
     view.unmount()
   })
 
-  it('shows and clears the draft indicator as draft content changes', () => {
+  it('shows and clears the draft prefix before the title as draft content changes', () => {
     renderTopicList()
 
     let topicRow = getTopicRow('Gamma topic')
-    expect(within(topicRow).queryByRole('img', { name: 'Draft' })).not.toBeInTheDocument()
+    expect(within(topicRow).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
 
     act(() => setTopicDraft('topic-c', 'First draft'))
 
     topicRow = getTopicRow('Gamma topic')
-    expect(within(topicRow).getByRole('img', { name: 'Draft' })).toBeInTheDocument()
+    let prefix = within(topicRow).getByTestId('topic-draft-prefix')
+    expect(prefix).toHaveTextContent('Draft:')
+    expect(prefix.textContent).toBe('Draft: ')
+    expect(prefix).toHaveClass('text-warning-subtle-foreground')
+    expect(prefix.parentElement).toHaveTextContent('Draft: Gamma topic')
+    expect(prefix.nextSibling?.textContent).toBe('Gamma topic')
 
     act(() => setTopicDraft('topic-c', 'Updated draft'))
 
-    expect(within(topicRow).getByRole('img', { name: 'Draft' })).toBeInTheDocument()
+    prefix = within(getTopicRow('Gamma topic')).getByTestId('topic-draft-prefix')
+    expect(prefix).toHaveTextContent('Draft:')
 
     act(() => setTopicDraft('topic-c', ''))
 
-    expect(within(topicRow).queryByRole('img', { name: 'Draft' })).not.toBeInTheDocument()
+    expect(within(getTopicRow('Gamma topic')).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
+  })
+
+  it('shows the draft prefix on the active topic alongside a stream status', () => {
+    const activeTopic = createRendererTopic({ id: 'topic-a', assistantId: 'assistant-1', name: 'Alpha topic' })
+
+    setTopicStreamCacheStatus('topic-a', 'pending')
+    act(() => setTopicDraft('topic-a', 'Draft'))
+    const view = renderTopicList({ activeTopic })
+
+    const topicRow = getTopicRow('Alpha topic')
+    expect(within(topicRow).getByTestId('topic-draft-prefix').textContent).toBe('Draft: ')
+    expect(topicRow.querySelector('[data-testid="topic-stream-indicator"]')).toBeInTheDocument()
+
+    view.unmount()
   })
 
   it('keeps running and error indicators on the active topic but suppresses its completion dot', () => {
@@ -3566,6 +3596,11 @@ describe('Topics', () => {
       expect.anything()
     )
     requestAnimationFrameSpy.mockRestore()
+
+    const closeEditor = within(editDialogHost).getByRole('button', { name: 'Close editor' })
+    closeEditor.focus()
+    fireEvent.click(closeEditor)
+    expect(moreButton).toHaveFocus()
 
     await userEvent.setup().click(moreButton)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin Assistant' }))

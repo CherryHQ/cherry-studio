@@ -216,7 +216,12 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     // An unrelated "unsupported"/"unknown" elsewhere in the message must not
     // qualify either: the qualifier has to be tied to the parameter itself.
     [400, "Unsupported content: 'response_format' blocked by safety policy"],
-    [422, "'response_format' was rejected: unknown image size"]
+    [422, "'response_format' was rejected: unknown image size"],
+    // The qualifier belongs to a sibling field; `response_format` is only
+    // mentioned afterwards (e.g. as the received value), so the tie is broken
+    // by the intervening field name either way around.
+    [400, "Unsupported field 'watermark' (received response_format=b64_json)"],
+    [400, "response_format=b64_json was set, but unknown parameter: 'watermark'"]
   ])('does not retry a paid edit on a generic %s rejection', async (status, message) => {
     const bodies: Array<Record<string, unknown>> = []
     const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {
@@ -232,6 +237,45 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     await expect(capturing.doGenerate(opts({ files: [file(1)] }))).rejects.toMatchObject({ statusCode: status })
     expect(bodies).toHaveLength(1)
     expect(bodies[0]).toHaveProperty('response_format', 'b64_json')
+  })
+
+  it.each([
+    "'response_format' is an unknown parameter",
+    'response_format is not supported',
+    'Unknown parameter named response_format',
+    'response_format: unknown parameter',
+    'Unsupported response_format'
+  ])('retries without response_format when the rejection is tied to it: %s', async (message) => {
+    const bodies: Array<Record<string, unknown>> = []
+    const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {
+      provider: 'custom',
+      url: ({ path }) => `https://token.sensenova.cn/v1${path}`,
+      headers: () => ({}),
+      fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return bodies.length === 1 ? fail(400, message) : ok({ data: [{ b64_json: 'QUJD' }] })
+      }
+    })
+
+    const result = await capturing.doGenerate(opts({ files: [file(1)] }))
+    expect(result.images).toEqual(['QUJD'])
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toHaveProperty('response_format', 'b64_json')
+    expect(bodies[1]).not.toHaveProperty('response_format')
+  })
+
+  it('strips a data URL carried inside the provider error message itself', async () => {
+    const { image, requests } = model(async () =>
+      fail(400, "Unknown parameter: 'response_format' data:image/png;base64,QUJDREVGRw==")
+    )
+    const error = await image.doGenerate(opts({ files: [file(1)] })).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(APICallError)
+    expect((error as Error).message).toContain("Unknown parameter: 'response_format'")
+    expect((error as Error).message).not.toContain('data:image')
+    expect((error as Error).message).not.toContain('QUJDREVGRw')
+    expect((error as Error).stack ?? '').not.toContain('data:image')
+    // The echoed image still disqualifies the retry (raw body check).
+    expect(requests).toHaveLength(1)
   })
 
   it('rejects more than 5 reference images and n!=1 client-side', async () => {

@@ -50,6 +50,33 @@ export function isArtifactInstalled(artifact: SharedArtifact): boolean {
   return !!release && platformFilesInstalled(artifact, release.base)
 }
 
+/** Directory containing the artifact's installed base files when present on disk. */
+export function installedArtifactDir(artifact: SharedArtifact): string | undefined {
+  const release = getRuntimeRelease(artifact)
+  if (!release) return undefined
+  const dir = artifactInstallDir(artifact, release.base)
+  return fs.existsSync(dir) ? dir : undefined
+}
+
+/** Version recorded in an intact on-disk receipt for this platform, even when older than the pinned release. */
+export function installedArtifactVersion(artifact: SharedArtifact): string | undefined {
+  const release = getRuntimeRelease(artifact)
+  if (!release) return undefined
+  const dir = artifactInstallDir(artifact, release.base)
+  const file = path.join(dir, receiptName)
+  try {
+    const receipt = receiptSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')))
+    const [receiptId, receiptVersion, receiptPlatform] = receipt.release.split(':')
+    if (receiptId !== artifact.id || !receiptVersion || receiptPlatform !== currentPlatformKey()) return undefined
+    const entries = Object.entries(receipt.files)
+    if (entries.length === 0) return undefined
+    const intact = entries.every(([name, record]) => fileIdentity(path.join(dir, name)) === record.identity)
+    return intact ? receiptVersion : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function isAcceleratorInstalled(artifact: SharedArtifact, backend: RuntimeAccelerator): boolean {
   const archives = getRuntimeRelease(artifact)?.accelerators?.[backend]
   return !!archives?.length && archives.every((item) => platformFilesInstalled(artifact, item))

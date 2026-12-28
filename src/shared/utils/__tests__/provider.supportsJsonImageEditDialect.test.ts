@@ -82,6 +82,38 @@ describe('supportsJsonImageEditDialect', () => {
     ).toBe(true)
   })
 
+  it('does not support providers whose only endpoint is a native non-compatible family', () => {
+    const google = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    // Built-in Gemini declares only `google-generate-content` (`google` adapter):
+    // image calls resolve to the native Google SDK, never the JSON model path.
+    expect(
+      supportsJsonImageEditDialect({
+        id: 'gemini',
+        defaultChatEndpoint: google,
+        endpointConfigs: { [google]: { adapterFamily: 'google' } }
+      })
+    ).toBe(false)
+    expect(
+      supportsJsonImageEditDialect({
+        id: 'gemini',
+        defaultChatEndpoint: google,
+        endpointConfigs: { [google]: { adapterFamily: 'openai-compatible' } }
+      })
+    ).toBe(true)
+    // A family-less image endpoint config still falls back to compatible even
+    // under a non-compatible chat default.
+    expect(
+      supportsJsonImageEditDialect({
+        ...base,
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'anthropic' },
+          [edit]: { baseUrl: 'https://relay.example.com/v1' }
+        }
+      })
+    ).toBe(true)
+  })
+
   it('lets an explicit edit family win over the generation family', () => {
     expect(
       supportsJsonImageEditDialect({

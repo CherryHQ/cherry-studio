@@ -1,5 +1,23 @@
 # @cherrystudio/provider-registry
 
+## 0.13.7
+
+### Patch Changes
+
+- [#30443](https://github.com/CherryHQ/cherry-studio/pull/30443) [`f6894dc`](https://github.com/CherryHQ/cherry-studio/commit/f6894dc7417d2e6e1f6ad6fbdbb366ed450ff27d) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native Gemini search and URL context for Gemini 4 Carbon and Helium, including alongside function tools, and resolve the AI Studio `gemini-4-helium` alias to `gemini-helium`.
+
+## 0.13.6
+
+### Patch Changes
+
+- [#30442](https://github.com/CherryHQ/cherry-studio/pull/30442) [`be2a2ec`](https://github.com/CherryHQ/cherry-studio/commit/be2a2ec871b598ef57fd5ad5c5d898a89e3b2b24) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native search for Claude 5 models on Anthropic, Vertex AI, AiHubMix and Claude Code, and send the Vertex web-search beta header for Claude 5 requests.
+
+## 0.13.5
+
+### Patch Changes
+
+- [#30055](https://github.com/CherryHQ/cherry-studio/pull/30055) [`c30b0ea`](https://github.com/CherryHQ/cherry-studio/commit/c30b0ea429199921faa17a9873bd4108fec3b9a1) Thanks [@DeJeune](https://github.com/DeJeune)! - Add local model browser display metadata and mirror fields to the local model catalog schema and generated data.
+
 ## 0.13.4
 
 ### Patch Changes

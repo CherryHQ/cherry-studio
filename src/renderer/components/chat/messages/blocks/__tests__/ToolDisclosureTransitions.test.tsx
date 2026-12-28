@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { ipcApi } from '@renderer/ipc'
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
-import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
+import { invalidateCachedMessageUiStates, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import { WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -408,7 +408,7 @@ it('does not lock an outer mixed process group open when thoughtAutoCollapse tog
   expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
 })
 
-it('separates settled same-type sub-folds across commentary paragraphs while folding same-program Bash and leaving edits flat', async () => {
+it('folds each commentary-delimited tool stretch inside the single settled Processed group while leaving edits flat', async () => {
   seedShellCommandProgramCache([
     { command: 'git status', result: { program: 'git', detail: 'status' } },
     { command: 'cd /repo && git diff', result: { program: 'git', detail: 'diff' } }
@@ -432,21 +432,98 @@ it('separates settled same-type sub-folds across commentary paragraphs while fol
 
   render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
   expect(screen.getByText('All done.')).toBeVisible()
+  expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
   fireEvent.click(screen.getByTestId('completed-process-trigger'))
 
   expect(await screen.findByText('Checking files and git history.')).toBeVisible()
   expect(screen.getByText('Applying the edit now.')).toBeVisible()
 
-  const subfolds = screen.getAllByTestId('tool-subfold-trigger')
-  expect(subfolds).toHaveLength(2)
-  expect(subfolds[0]).toHaveTextContent(i18n.t('message.tools.digest.readFiles', { count: 2 }))
-  expect(subfolds[0]).toHaveTextContent('a.ts, b.ts')
-  expect(subfolds[1]).toHaveTextContent(
-    i18n.t('message.tools.digest.shellProgramCommands', { program: 'git', count: 2 })
-  )
-  expect(subfolds[1]).toHaveTextContent('status, diff')
-  // Edit remains flat and directly visible without a sub-fold.
+  const stretch = screen.getByTestId('tool-stretch-trigger')
+  expect(stretch).toHaveAttribute('aria-expanded', 'false')
+  expect(stretch).toHaveTextContent(i18n.t('message.tools.digest.readFiles', { count: 2 }))
+  expect(stretch).toHaveTextContent(i18n.t('message.tools.digest.shellProgramCommands', { program: 'git', count: 2 }))
+  expect(stretch).toHaveTextContent('a.ts, b.ts')
+  expect(stretch).toHaveTextContent('status, diff')
+  expect(screen.queryByTestId('tool-subfold-trigger')).toBeNull()
+  // The single Edit stretch stays flat and directly visible inside the group.
   expect(screen.getByText('a.ts', { selector: 'span' })).toBeVisible()
+
+  fireEvent.click(stretch)
+  const content = await screen.findByTestId('tool-stretch-content')
+  expect(stretch).toHaveAttribute('aria-expanded', 'true')
+  expect(content.querySelectorAll('[data-block-id]')).toHaveLength(4)
+})
+
+it('folds a mixed tool stretch between commentary paragraphs into one row inside the single Processed group', async () => {
+  seedShellCommandProgramCache([{ command: 'git status', result: { program: 'git', detail: 'status' } }])
+  const parts = [
+    { type: 'text', text: 'First update.', providerMetadata: { cherry: { phase: 'commentary' } } },
+    { ...read, toolCallId: 'r1', input: { file_path: 'src/a.ts' } },
+    { ...shell, toolCallId: 'g1', preliminary: false, input: { command: 'git status' }, output: 'clean' },
+    { type: 'text', text: 'Second update.', providerMetadata: { cherry: { phase: 'commentary' } } },
+    { type: 'text', text: 'Final answer.', providerMetadata: { cherry: { phase: 'final_answer' } } }
+  ] as CherryMessagePart[]
+
+  render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
+  fireEvent.click(screen.getByTestId('completed-process-trigger'))
+
+  expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
+  expect(screen.getByText('First update.')).toBeVisible()
+  expect(screen.getByText('Second update.')).toBeVisible()
+
+  const stretch = screen.getByTestId('tool-stretch-trigger')
+  expect(stretch).toHaveAttribute('aria-expanded', 'false')
+  expect(stretch).toHaveTextContent(i18n.t('message.tools.groupHeader', { count: 2 }))
+
+  fireEvent.click(stretch)
+  const content = await screen.findByTestId('tool-stretch-content')
+  expect(content.querySelectorAll('[data-block-id]')).toHaveLength(2)
+})
+
+it('keeps ineligible edits standalone while folding adjacent eligible tools in a commentary stretch', async () => {
+  const parts = [
+    { type: 'text', text: 'Reviewing changes.', providerMetadata: { cherry: { phase: 'commentary' } } },
+    { ...read, toolCallId: 'r1', input: { file_path: 'src/a.ts' } },
+    { ...read, toolCallId: 'r2', input: { file_path: 'src/b.ts' } },
+    {
+      type: 'tool-Edit',
+      toolCallId: 'e1',
+      state: 'output-available',
+      input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' },
+      output: 'ok'
+    },
+    { type: 'text', text: 'Applying done.', providerMetadata: { cherry: { phase: 'commentary' } } },
+    { type: 'text', text: 'Done.', providerMetadata: { cherry: { phase: 'final_answer' } } }
+  ] as CherryMessagePart[]
+
+  render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
+  fireEvent.click(screen.getByTestId('completed-process-trigger'))
+
+  const stretch = screen.getByTestId('tool-stretch-trigger')
+  expect(stretch).toHaveTextContent(i18n.t('message.tools.digest.readFiles', { count: 2 }))
+  expect(screen.queryAllByTestId('tool-stretch-trigger')).toHaveLength(1)
+  expect(screen.getByText('a.ts', { selector: 'span' })).toBeVisible()
+})
+
+it('keeps an explicitly opened tool detail visible when a commentary stretch settles', () => {
+  seedShellCommandProgramCache([{ command: 'git status', result: { program: 'git', detail: 'status' } }])
+  const parts = [
+    { type: 'text', text: 'Checking status.', providerMetadata: { cherry: { phase: 'commentary' } } },
+    { ...read, toolCallId: 'r1', input: { file_path: 'src/a.ts' } },
+    { ...shell, toolCallId: 'g1', preliminary: false, input: { command: 'git status' }, output: 'clean' },
+    { type: 'text', text: 'All done.', providerMetadata: { cherry: { phase: 'final_answer' } } }
+  ] as CherryMessagePart[]
+
+  updateCachedMessageUiState(id, (current) => ({
+    ...current,
+    disclosures: { ...current.disclosures, 'live-scope\0agent-tool:g1': true }
+  }))
+
+  render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+  const stretch = screen.getByTestId('tool-stretch-trigger')
+  expect(stretch).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('tool-stretch-content')).toBeVisible()
 })
 
 it('defers addressed shell IPC while live group is collapsed and folds adjacent same-program Bash on expand', async () => {

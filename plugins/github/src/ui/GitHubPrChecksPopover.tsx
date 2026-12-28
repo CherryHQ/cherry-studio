@@ -589,7 +589,7 @@ export function GitHubPrChecksTab({
       <div className="space-y-3">
         {primaryGroups.map((group) => (
           <section
-            key={group.workflowName ?? '__other__'}
+            key={JSON.stringify(group.workflowName)}
             className="overflow-hidden rounded-xl border border-border-subtle bg-card shadow-2xs">
             <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-muted/40 px-3.5 py-2 text-xs">
               <div className="flex min-w-0 items-center gap-2">
@@ -635,7 +635,7 @@ export function GitHubPrChecksTab({
             {showSkippedWorkflows &&
               skippedGroups.map((group) => (
                 <section
-                  key={group.workflowName ?? '__other__'}
+                  key={JSON.stringify(group.workflowName)}
                   className="overflow-hidden rounded-xl border border-border-subtle bg-card shadow-2xs">
                   <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-muted/40 px-3.5 py-2 text-xs">
                     <span className="truncate font-medium text-muted-foreground">

@@ -38,4 +38,16 @@ describe('resolveGatewayChatRoute', () => {
       )
     ).toEqual({ endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES, providerOptionsKey: 'openai' })
   })
+
+  it('routes a mixed-case AiHubMix model id to its native endpoint', () => {
+    expect(
+      resolveGatewayChatRoute(
+        provider({
+          id: SystemProviderIds.aihubmix,
+          endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://example.com' } }
+        }),
+        model('Claude-Opus-4-6')
+      )
+    ).toEqual({ endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES, providerOptionsKey: 'anthropic' })
+  })
 })

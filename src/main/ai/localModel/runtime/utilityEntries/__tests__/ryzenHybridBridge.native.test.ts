@@ -183,9 +183,20 @@ lines.on('line',line=>{
       { type: 'text', text: '\n' },
       { type: 'tool-call', toolName: 'get_weather', input: '{"city":"Paris","days":2}', toolCallId: expect.any(String) }
     ])
-    expect(emit.mock.calls.flat()).toEqual([
-      { type: 'session_info', session: { engine: input.engine, backend: 'vulkan', placement: 'split' } }
+    const emitted = emit.mock.calls.flat()
+    expect(emitted).toEqual([
+      {
+        type: 'session_info',
+        session: {
+          engine: input.engine,
+          backend: 'vulkan',
+          placement: 'split',
+          loadMs: expect.any(Number),
+          pids: [expect.any(Number)]
+        }
+      }
     ])
+    expect(emitted[0].type === 'session_info' && emitted[0].session.pids?.[0]).not.toBe(process.pid)
     const budgetRequest = {
       ...input,
       runtime: { ...input.runtime, maxContextSize: 8192 },
