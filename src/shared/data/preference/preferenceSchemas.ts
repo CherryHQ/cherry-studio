@@ -580,7 +580,7 @@ export interface PreferenceSchemas {
     // redux/settings/readClipboardAtStartup
     'feature.quick_assistant.read_clipboard_at_startup': boolean
     // target-key-definitions/complex/complex
-    'feature.redaction.settings': PreferenceTypes.RedactionSettings
+    'feature.redaction.settings': PreferenceTypes.RedactionPreferences
     // target-key-definitions/complex/complex
     'feature.remote_access.advertised_endpoint': PreferenceTypes.AdvertisedRemoteEndpoint | null
     // target-key-definitions/complex/complex
@@ -1113,7 +1113,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.quick_assistant.enabled': false,
     'feature.quick_assistant.model_id': null,
     'feature.quick_assistant.read_clipboard_at_startup': true,
-    'feature.redaction.settings': { enabled: false, layers: { secrets: true, rules: true, localModel: false }, customRules: [], whitelist: [], exemptProviderIds: [], exemptModelIds: [], exemptLocalModels: true, retentionDays: 30, failureMode: 'fail-open' },
+    'feature.redaction.settings': { enabled: false, layers: { secrets: true, rules: true, localModel: false }, exemptProviderIds: [], exemptModelIds: [], exemptLocalModels: true, retentionDays: 30, failureMode: 'fail-open' },
     'feature.remote_access.advertised_endpoint': null,
     'feature.remote_access.relay_enabled': false,
     'feature.remote_access.relay_mode': 'auto',

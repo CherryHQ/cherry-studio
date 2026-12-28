@@ -2019,7 +2019,7 @@
     },
     {
       "targetKey": "feature.redaction.settings",
-      "type": "PreferenceTypes.RedactionSettings",
+      "type": "PreferenceTypes.RedactionPreferences",
       "defaultValue": {
         "enabled": false,
         "layers": {
@@ -2027,8 +2027,6 @@
           "rules": true,
           "localModel": false
         },
-        "customRules": [],
-        "whitelist": [],
         "exemptProviderIds": [],
         "exemptModelIds": [],
         "exemptLocalModels": true,

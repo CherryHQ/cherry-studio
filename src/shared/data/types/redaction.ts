@@ -98,6 +98,8 @@ export const RedactionSettingsSchema = z.object({
   failureMode: RedactionFailureModeSchema
 })
 export type RedactionSettings = z.infer<typeof RedactionSettingsSchema>
+export type RedactionEntries = Pick<RedactionSettings, 'customRules' | 'whitelist'>
+export type RedactionPreferences = Omit<RedactionSettings, keyof RedactionEntries>
 
 export const DEFAULT_REDACTION_SETTINGS: RedactionSettings = {
   enabled: false,
