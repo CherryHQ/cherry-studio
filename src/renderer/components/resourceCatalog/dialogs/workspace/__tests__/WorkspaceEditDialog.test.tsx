@@ -391,6 +391,30 @@ describe('WorkspaceEditDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith({ icon: 'project:build/icon.png' })
   })
 
+  it.each(['build/icon.svg', 'favicon.ico', 'App.icns', 'Studio.icon/icon.json'])(
+    'pins the detected source %s when automatic discovery is turned off and shows it on reopen',
+    async (source) => {
+      query.mockResolvedValue([{ ...saved, source }])
+      const { user, openFiles, onSubmit } = renderEditor()
+      const panel = await openFiles()
+      expect(await screen.findByText(source)).toBeVisible()
+      await user.click(automatic())
+      expect(automatic()).not.toBeChecked()
+      expectThumbnail(panel, savedThumbnail)
+      expect(onSubmit).not.toHaveBeenCalled()
+      await user.click(button('Save'))
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ icon: `project:${source}` })
+
+      cleanup()
+      query.mockResolvedValue([{ ...saved, source, pinned: true }])
+      const reopened = renderEditor({ initialIcon: 'project' })
+      const reopenedPanel = await reopened.openFiles()
+      expect(await screen.findByText(source)).toBeVisible()
+      expect(automatic()).not.toBeChecked()
+      expectThumbnail(reopenedPanel, savedThumbnail)
+    }
+  )
+
   it('drops a manual image when switching back to automatic without a registered workspace', async () => {
     const { user, openFiles, onSubmit } = renderEditor({
       initialIcon: 'project:assets/logo.png',
