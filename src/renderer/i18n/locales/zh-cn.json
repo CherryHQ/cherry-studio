@@ -211,8 +211,6 @@
   "agent.diff.turn_scope_label_other": "第 {{turn}} 轮（{{count}} 个文件）",
   "agent.diff.unmodified_lines_one": "{{count}} 行未修改",
   "agent.diff.unmodified_lines_other": "{{count}} 行未修改",
-  "agent.diff.unwrap_lines": "取消自动换行",
-  "agent.diff.wrap_lines": "自动换行",
   "agent.edit.title": "编辑智能体",
   "agent.edit_resend.error.attachment_unavailable": "附件无法读取，请移除或重新添加。",
   "agent.edit_resend.error.busy": "会话仍在忙碌中，请等待当前工作结束后再试。",

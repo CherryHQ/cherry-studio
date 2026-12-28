@@ -211,8 +211,6 @@
   "agent.diff.turn_scope_label_other": "턴 {{turn}} ({{count}}개 파일)",
   "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
   "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
-  "agent.diff.unwrap_lines": "줄 바꿈 해제",
-  "agent.diff.wrap_lines": "줄 바꿈",
   "agent.edit.title": "에이전트 편집",
   "agent.edit_resend.error.attachment_unavailable": "첨부 파일을 읽을 수 없습니다. 제거하거나 다시 첨부하세요.",
   "agent.edit_resend.error.busy": "세션이 아직 작업 중입니다. 현재 작업이 끝난 후 다시 시도하세요.",

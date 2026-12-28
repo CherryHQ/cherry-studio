@@ -211,8 +211,6 @@
   "agent.diff.turn_scope_label_other": "Runda {{turn}} ({{count}} fișiere)",
   "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
   "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
-  "agent.diff.unwrap_lines": "Dezactivează încadrarea rândurilor",
-  "agent.diff.wrap_lines": "Încadrare rânduri",
   "agent.edit.title": "Editează agentul",
   "agent.edit_resend.error.attachment_unavailable": "Un atașament nu poate fi citit. Elimină-l sau atașează-l din nou.",
   "agent.edit_resend.error.busy": "Sesiunea este încă ocupată. Așteptați să se încheie activitatea curentă, apoi încercați din nou.",

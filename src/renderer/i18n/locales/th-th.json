@@ -211,8 +211,6 @@
   "agent.diff.turn_scope_label_other": "รอบ {{turn}} ({{count}} ไฟล์)",
   "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
   "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
-  "agent.diff.unwrap_lines": "ปิดการตัดคำอัตโนมัติ",
-  "agent.diff.wrap_lines": "ตัดคำอัตโนมัติ",
   "agent.edit.title": "แก้ไขเอเจนต์",
   "agent.edit_resend.error.attachment_unavailable": "อ่านไฟล์แนบบางรายการไม่ได้ ให้นำออกหรือแนบใหม่",
   "agent.edit_resend.error.busy": "เซสชันยังทำงานอยู่ รองานปัจจุบันเสร็จก่อนแล้วจึงลองใหม่",

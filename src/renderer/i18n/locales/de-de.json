@@ -211,8 +211,6 @@
   "agent.diff.turn_scope_label_other": "Zug {{turn}} ({{count}} Dateien)",
   "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
   "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
-  "agent.diff.unwrap_lines": "Zeilenumbruch deaktivieren",
-  "agent.diff.wrap_lines": "Zeilenumbruch aktivieren",
   "agent.edit.title": "Agent bearbeiten",
   "agent.edit_resend.error.attachment_unavailable": "Ein Anhang ist nicht lesbar. Entfernen oder erneut anhängen.",
   "agent.edit_resend.error.busy": "Die Sitzung ist noch beschäftigt. Warten Sie, bis die aktuelle Arbeit abgeschlossen ist, und versuchen Sie es dann erneut.",

@@ -211,8 +211,6 @@
   "agent.diff.turn_scope_label_other": "Turno {{turn}} ({{count}} file)",
   "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
   "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
-  "agent.diff.unwrap_lines": "Disattiva a capo automatico",
-  "agent.diff.wrap_lines": "A capo automatico",
   "agent.edit.title": "Modifica agente",
   "agent.edit_resend.error.attachment_unavailable": "Impossibile leggere un allegato. Rimuovilo o allegalo di nuovo.",
   "agent.edit_resend.error.busy": "La sessione è ancora occupata: attendi che il lavoro in corso termini, poi riprova.",

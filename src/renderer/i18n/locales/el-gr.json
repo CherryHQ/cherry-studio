@@ -211,8 +211,6 @@
   "agent.diff.turn_scope_label_other": "Γύρος {{turn}} ({{count}} αρχεία)",
   "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
   "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
-  "agent.diff.unwrap_lines": "Απενεργοποίηση αναδίπλωσης γραμμών",
-  "agent.diff.wrap_lines": "Αναδίπλωση γραμμών",
   "agent.edit.title": "Επεξεργαστής Agent",
   "agent.edit_resend.error.attachment_unavailable": "Δεν είναι δυνατή η ανάγνωση συνημμένου. Αφαιρέστε το ή επισυνάψτε το ξανά.",
   "agent.edit_resend.error.busy": "Η συνεδρία είναι ακόμη απασχολημένη. Περιμένετε να ολοκληρωθεί η τρέχουσα εργασία και δοκιμάστε ξανά.",
