@@ -26,7 +26,7 @@ import {
   toBootConfigKey
 } from '@shared/data/preference/preferenceUtils'
 import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
-import type { RedactionSettings } from '@shared/data/types/redaction'
+import type { RedactionPreferences } from '@shared/data/types/redaction'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { preferenceTable } from './db/schemas/preference'
@@ -445,10 +445,10 @@ export class PreferenceService extends BaseService {
   public clearDeletedProviderExemptionsTx(
     tx: Pick<DbType, 'select' | 'update'>,
     providerId: string
-  ): RedactionSettings | undefined {
+  ): RedactionPreferences | undefined {
     const where = and(eq(preferenceTable.scope, DefaultScope), eq(preferenceTable.key, 'feature.redaction.settings'))
     const row = tx.select({ value: preferenceTable.value }).from(preferenceTable).where(where).get()
-    const settings = row?.value as RedactionSettings | undefined
+    const settings = row?.value as RedactionPreferences | undefined
     if (!settings || !Array.isArray(settings.exemptProviderIds) || !Array.isArray(settings.exemptModelIds)) return
 
     const exemptProviderIds = settings.exemptProviderIds.filter((id) => id !== providerId)

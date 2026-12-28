@@ -123,7 +123,7 @@ describe('redaction commands', () => {
 
   it('updates model exemptions individually and accepts unqualified IDs only for removing old entries', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue(key, {
-      ...DEFAULT_REDACTION_SETTINGS,
+      ...DefaultPreferences.default[key],
       exemptProviderIds: ['keep'],
       exemptModelIds: ['legacy', 'first::shared']
     })
