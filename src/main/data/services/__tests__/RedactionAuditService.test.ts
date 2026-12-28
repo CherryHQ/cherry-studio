@@ -3,6 +3,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { redactionHandlers as dataHandlers } from '@data/api/handlers/redaction'
 import { redactionRequestAuditTable, redactionValueHitTable } from '@data/db/schemas/redactionAudit'
 import {
   redactionAuditService,
@@ -12,6 +13,7 @@ import {
 import type { EncryptedRedactionValue } from '@data/services/redactionValueCrypto'
 import { hashRedactionValue } from '@main/ai/redaction/engine'
 import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
+import { redactionHandlers as ipcHandlers } from '@main/ipc/handlers/redaction'
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 const mockCrypto = vi.hoisted(() => ({
@@ -142,6 +144,23 @@ describe('RedactionAuditService', () => {
     expect(redactionAuditService.revealOriginalByHash(emailHash)).toBe(email)
   })
 
+  it('keeps original matching behind managed IPC even when a legacy DataApi request includes a keyword', async () => {
+    const original = 'contact@example.com'
+    redactionAuditService.recordRequestAudit({ ...sample(), hits: [emailHit(original)] })
+    redactionAuditService.recordRequestAudit({ ...sample(), requestId: 'other', hits: [emailHit('other@example.com')] })
+    const query = { days: 7, search: 'contact' } as const
+    expect(await dataHandlers['/redaction/requests'].GET({ query })).toHaveLength(2)
+    expect(await dataHandlers['/redaction/values'].GET({ query })).toHaveLength(2)
+    expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalled()
+
+    const context = { senderId: 'settings' }
+    const requests = await ipcHandlers['redaction.search_requests'](query, context)
+    const values = await ipcHandlers['redaction.search_values'](query, context)
+    expect(requests.map((row) => row.requestId)).toEqual(['test-request'])
+    expect(values.map((row) => row.valueHash)).toEqual([hashRedactionValue(original)])
+    expect(JSON.stringify({ requests, values })).not.toContain(original)
+  })
+
   it('degrades cleanly when encryption is unavailable (masked_only)', () => {
     mockCrypto.encryptRedactionOriginal.mockReturnValue({
       encryptedOriginal: null,
@@ -225,7 +244,7 @@ describe('RedactionAuditService', () => {
       retentionDays: 7
     })
     expect.soft(redactionAuditService.getRequestDetail(id)).toBeNull()
-    expect.soft(redactionAuditService.listRequests({ days: 30, search: 'private' })).toEqual([])
+    expect.soft(redactionAuditService.listRequests({ days: 30 }, 'private')).toEqual([])
     expect.soft(redactionAuditService.listDistinctValues({ days: 30 })).toEqual([])
     expect.soft(redactionAuditService.getOverviewStats(30).checkedRequestCount).toBe(0)
     expect.soft(redactionAuditService.revealOriginalByHash(valueHash)).toBeNull()
@@ -258,9 +277,9 @@ describe('RedactionAuditService', () => {
     const orderedHashes = originals.map(hashRedactionValue).sort()
 
     for (const search of [undefined, '@EXAMPLE.COM']) {
-      const filter = { limit: 10, offset: 250, search }
-      const requests = redactionAuditService.listRequests(filter)
-      const values = redactionAuditService.listDistinctValues(filter)
+      const filter = { limit: 10, offset: 250 }
+      const requests = redactionAuditService.listRequests(filter, search)
+      const values = redactionAuditService.listDistinctValues(filter, search)
       expect(requests).toEqual(orderedRecords.slice(250, 260))
       expect(values.map((row) => row.valueHash)).toEqual(orderedHashes.slice(250, 260))
     }
@@ -322,7 +341,7 @@ describe('RedactionAuditService', () => {
       }
     ])
     expect(redactionAuditService.listDistinctValues({ sourceType: 'gateway', providerId: 'provider' })).toEqual([])
-    expect(redactionAuditService.listDistinctValues({ sourceType: 'gateway', search: 'contact' })).toEqual([])
+    expect(redactionAuditService.listDistinctValues({ sourceType: 'gateway' }, 'contact')).toEqual([])
   })
 
   it('reuses only successful original matches per search and still checks every preview', () => {
@@ -342,14 +361,14 @@ describe('RedactionAuditService', () => {
     mockCrypto.encryptRedactionOriginal.mockReturnValueOnce({ encryptedOriginal: null, storageMode: 'masked_only' })
     save('masked', 3, email)
 
-    const searchIds = (search: string) => redactionAuditService.listRequests({ search }).map((row) => row.requestId)
+    const searchIds = (search: string) => redactionAuditService.listRequests({}, search).map((row) => row.requestId)
     expect(searchIds('contact')).toEqual(['first', 'second'])
     expect(mockCrypto.decryptRedactionOriginal).toHaveBeenCalledTimes(2)
 
     mockCrypto.decryptRedactionOriginal.mockClear()
     expect(searchIds('***@example.com')).toEqual(['masked'])
     expect(mockCrypto.decryptRedactionOriginal).toHaveBeenCalledTimes(2)
-    expect(redactionAuditService.listDistinctValues({ search: '***@example.com' })).toMatchObject([
+    expect(redactionAuditService.listDistinctValues({}, '***@example.com')).toMatchObject([
       { valueHash: email.valueHash, requestCount: 4 }
     ])
     expect(mockCrypto.decryptRedactionOriginal).toHaveBeenCalledTimes(2)
@@ -372,11 +391,12 @@ describe('RedactionAuditService', () => {
       hits: [emailHit('metadata@example.com')]
     })
 
-    const filter = { providerId: 'provider', search: ' NEEDLE ', limit: 1, offset: 1 }
-    expect(redactionAuditService.listRequests(filter).map((row) => row.requestId)).toEqual(['first'])
+    const filter = { providerId: 'provider', limit: 1, offset: 1 }
+    const search = ' NEEDLE '
+    expect(redactionAuditService.listRequests(filter, search).map((row) => row.requestId)).toEqual(['first'])
     expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalledWith('enc:metadata@example.com')
     expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalledWith('enc:second-needle@example.com')
-    expect(redactionAuditService.listDistinctValues(filter).map((row) => row.valueHash)).toEqual([
+    expect(redactionAuditService.listDistinctValues(filter, search).map((row) => row.valueHash)).toEqual([
       hashRedactionValue('second-needle@example.com')
     ])
     expect(mockCrypto.decryptRedactionOriginal).not.toHaveBeenCalledWith('enc:excluded-needle@example.com')

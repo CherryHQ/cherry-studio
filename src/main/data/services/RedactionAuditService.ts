@@ -65,7 +65,6 @@ export interface RedactionQueryFilter {
   layer?: RedactionLayer
   sourceType?: RedactionRequestSourceType
   providerId?: string
-  search?: string
   limit?: number
   offset?: number
 }
@@ -375,7 +374,8 @@ export class RedactionAuditService {
     }
   }
 
-  listRequests(filter: RedactionQueryFilter = {}): RedactionAuditRecord[] {
+  // Only managed IPC supplies the separate search argument. DataApi list filters cannot trigger decryption.
+  listRequests(filter: RedactionQueryFilter = {}, search?: string): RedactionAuditRecord[] {
     const days = filter.days ?? 30
     const now = Date.now()
     const cutoff = windowStart(days, now)
@@ -396,7 +396,7 @@ export class RedactionAuditService {
       .select()
       .from(request)
       .orderBy(...ordering.orderBy)
-    const needle = filter.search?.trim().toLowerCase()
+    const needle = search?.trim().toLowerCase()
     if (!needle)
       return requests
         .where(and(...conditions))
@@ -480,7 +480,7 @@ export class RedactionAuditService {
     return { request: toAuditRecord(row), hits }
   }
 
-  listDistinctValues(filter: RedactionQueryFilter = {}): RedactionDistinctValueItem[] {
+  listDistinctValues(filter: RedactionQueryFilter = {}, search?: string): RedactionDistinctValueItem[] {
     const days = filter.days ?? 30
     const now = Date.now()
     const cutoff = windowStart(days, now)
@@ -520,7 +520,7 @@ export class RedactionAuditService {
       .groupBy(hit.valueHash)
       .orderBy(desc(totalOccurrences), desc(lastSeenAt), asc(hit.valueHash))
 
-    const needle = filter.search?.trim().toLowerCase()
+    const needle = search?.trim().toLowerCase()
     const page = needle
       ? searchAuditPage(chunk(groups.all(), SEARCH_BATCH_SIZE), {
           needle,
