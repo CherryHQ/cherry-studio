@@ -3085,4 +3085,100 @@ describe('AgentSessionService local session models', () => {
     expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
     expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
   })
+
+  it('persists, deduplicates, and clears agent session context usage without bumping updatedAt', () => {
+    const workspace = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'cherry-context-usage-workspace'))
+    )
+    const agentId = 'agent-context-usage-test'
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'claude-code',
+        name: 'Context Usage Test Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a9'
+      })
+      .run()
+    const session = agentSessionService.create({
+      agentId,
+      name: 'Context Usage Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const initialUpdatedAt = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, session.id))
+      .get()?.updatedAt
+
+    expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+
+    const snapshot = {
+      modelId: 'openai::gpt-5',
+      sessionId: session.id,
+      result: {
+        status: 'confirmed' as const,
+        value: {
+          model: 'gpt-5',
+          revision: 'rev-1',
+          contextWindow: 200_000,
+          used: { tokens: 72_000, precision: 'reported' as const },
+          basis: 'current-context' as const
+        }
+      }
+    }
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.saveContextUsage(session.id, snapshot)
+    expect(agentSessionService.getContextUsage(session.id)).toEqual(snapshot)
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
+    ])
+
+    const updatedAtAfterSave = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, session.id))
+      .get()?.updatedAt
+    expect(updatedAtAfterSave).toBe(initialUpdatedAt)
+
+    // Saving an identical snapshot is a no-op and emits no change notification.
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.saveContextUsage(session.id, snapshot)
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+    // Clearing removes persisted context usage and notifies readers.
+    agentSessionService.saveContextUsage(session.id, null)
+    expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
+    ])
+
+    // Changing the session model clears any persisted context usage.
+    const modelId = createUniqueModelId('openai', 'gpt-5-mini')
+    dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: modelId,
+        providerId: 'openai',
+        modelId: 'gpt-5-mini',
+        name: 'GPT-5 Mini',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      .run()
+    agentSessionService.saveContextUsage(session.id, snapshot)
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.update(session.id, { model: modelId })
+    expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
+      ])
+    )
+  })
 })

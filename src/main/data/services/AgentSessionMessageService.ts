@@ -44,6 +44,7 @@ import {
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -3656,6 +3657,9 @@ export class AgentSessionMessageService {
         : []),
       ...(result.hasLocalSessionCost
         ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+        : []),
+      ...(result.hasLocalTurnUsage || result.hasUsageRecord
+        ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
         : [])
     ])
   }
@@ -3988,7 +3992,7 @@ export class AgentSessionMessageService {
     tx: DbOrTx,
     sessionId: string,
     messageId: string
-  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean } {
+  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean; hasUsageRecord?: boolean } {
     const existing = tx
       .select({
         role: sessionMessagesTable.role,
@@ -4059,10 +4063,19 @@ export class AgentSessionMessageService {
       deleteMessageProvenanceTx(tx, sessionId, messageId)
       refreshImportedHistoryMessageCountTx(tx, sessionId)
     }
+    const hasUsageRecord =
+      result.changes > 0 &&
+      tx
+        .select({ id: aiUsageRecordTable.id })
+        .from(aiUsageRecordTable)
+        .where(and(eq(aiUsageRecordTable.messageKind, 'agent-session'), eq(aiUsageRecordTable.messageId, messageId)))
+        .limit(1)
+        .get() !== undefined
     return {
       rowsAffected: result.changes,
       hasLocalTurnUsage: existing?.localTurnUsageType === 'object',
-      hasLocalSessionCost: existing?.localSessionCostType === 'object'
+      hasLocalSessionCost: existing?.localSessionCostType === 'object',
+      hasUsageRecord
     }
   }
 
@@ -4895,6 +4908,9 @@ export class AgentSessionMessageService {
           : []),
         ...(result.entity.data.localSessionCost
           ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+          : []),
+        ...(result.entity.data.localTurnUsage
+          ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
           : []),
         ...agentSessionReadModelEffects(result.activityTimestamp !== null ? [sessionId] : [], 'projection'),
         {

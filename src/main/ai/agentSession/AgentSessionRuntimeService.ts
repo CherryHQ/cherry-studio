@@ -1952,7 +1952,7 @@ export class AgentSessionRuntimeService extends BaseService {
       // the agent default so an agent edit can't clobber a session that pinned its own model.
       if (effectiveModel && entry.modelId !== effectiveModel) {
         entry.modelId = effectiveModel
-        this.invalidateContextUsage(entry)
+        this.invalidateContextUsage(entry, { clearPersisted: true })
       }
       reconciles.push(this.reconcileEntryConnection(entry, agent))
     }
@@ -3580,8 +3580,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const previousContextUsageModel = entry.contextUsageModel
     entry.contextUsageModel = modelId
     entry.usageCapture = connection.usageCapture
+    const preserveContextUsage = previousContextUsageModel === undefined || previousContextUsageModel === modelId
     this.resetConnectionRuntimeState(entry, connection, {
-      preserveContextUsage: previousContextUsageModel === undefined || previousContextUsageModel === modelId
+      preserveContextUsage,
+      clearPersistedContextUsage: !preserveContextUsage
     })
     this.publishRuntimeControls(entry, connection)
     if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry, connection)
@@ -3831,7 +3833,7 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'context-boundary': {
         entry.branchHead = event.anchor
-        this.invalidateContextUsage(entry)
+        this.invalidateContextUsage(entry, { clearPersisted: true })
         delete entry.goal
         application.get('AgentTaskNotificationService').invalidateShellWakeups({
           conversationId: terminalConversationId.parse(entry.sessionId),
@@ -4504,7 +4506,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
       return { accepted: false, reason: 'stale' }
     if (result.status === 'confirmed') {
-      this.invalidateContextUsage(entry)
+      this.invalidateContextUsage(entry, { clearPersisted: true })
       this.handleCompactionComplete(entry, {
         phase: 'agent-session',
         status: result.value?.compacted === false ? 'skipped' : 'done',
@@ -4611,7 +4613,7 @@ export class AgentSessionRuntimeService extends BaseService {
     parentId?: string
   ): void {
     if (entry.compactionAnchorId) return
-    if (!parentId) this.invalidateContextUsage(entry)
+    if (!parentId) this.invalidateContextUsage(entry, { clearPersisted: true })
     const startedAt = new Date().toISOString()
     entry.compactionAnchorId = crypto.randomUUID()
     const part: AgentSessionCompactionPart = {
@@ -4797,10 +4799,17 @@ export class AgentSessionRuntimeService extends BaseService {
     return refresh.promise
   }
 
-  private invalidateContextUsage(entry: AgentSessionRuntimeEntry): void {
+  private invalidateContextUsage(entry: AgentSessionRuntimeEntry, options?: { clearPersisted?: boolean }): void {
     entry.prediction?.controller.abort()
     entry.contextUsageEpoch = (entry.contextUsageEpoch ?? 0) + 1
     application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
+    if (options?.clearPersisted) {
+      try {
+        agentSessionService.saveContextUsage(entry.sessionId, null)
+      } catch (error) {
+        logger.warn('Failed to clear persisted agent session context usage', { sessionId: entry.sessionId, error })
+      }
+    }
   }
 
   private persistSessionCost(entry: AgentSessionRuntimeEntry, snapshot: AgentSessionCostSnapshot): void {
@@ -4816,11 +4825,23 @@ export class AgentSessionRuntimeService extends BaseService {
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
     if (entry.contextUsageModel !== entry.modelId) return
-    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
+    const snapshot = {
       modelId: entry.modelId,
       sessionId: entry.sessionId,
       result
-    })
+    }
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), snapshot)
+    if (result.status === 'confirmed') {
+      try {
+        agentSessionService.saveContextUsage(entry.sessionId, {
+          ...(entry.modelId ? { modelId: entry.modelId } : {}),
+          sessionId: entry.sessionId,
+          result
+        })
+      } catch (error) {
+        logger.warn('Failed to persist agent session context usage', { sessionId: entry.sessionId, error })
+      }
+    }
   }
 
   /**
@@ -5233,11 +5254,13 @@ export class AgentSessionRuntimeService extends BaseService {
   private resetConnectionRuntimeState(
     entry: AgentSessionRuntimeEntry,
     connection: AgentRuntimeConnection,
-    options?: { preserveContextUsage?: boolean }
+    options?: { preserveContextUsage?: boolean; clearPersistedContextUsage?: boolean }
   ): void {
     if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
     delete entry.goal
-    if (!options?.preserveContextUsage) this.invalidateContextUsage(entry)
+    if (!options?.preserveContextUsage) {
+      this.invalidateContextUsage(entry, { clearPersisted: options?.clearPersistedContextUsage })
+    }
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'background', active: false })
     if (entry.runtimeState.execution.kind === 'autonomous-turn') {
       this.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
@@ -5767,7 +5790,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const effectiveModel = this.getAgentExecutionId(liveAgent, sessionOverride)
     if (effectiveModel && effectiveModel !== entry.modelId) {
       entry.modelId = effectiveModel
-      this.invalidateContextUsage(entry)
+      this.invalidateContextUsage(entry, { clearPersisted: true })
     }
     const effectiveModelName =
       sessionOverride && sessionOverride !== liveAgent?.model

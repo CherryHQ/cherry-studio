@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray, or, type SQL, sql } from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
@@ -45,6 +46,10 @@ import { Emitter, type Event } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import {
+  type PersistedAgentSessionContextUsage,
+  PersistedAgentSessionContextUsageSchema
+} from '@shared/ai/agentSessionContextUsage'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
@@ -356,6 +361,14 @@ export class AgentSessionService {
       { endpoint: '/ai-usage-records/local', kind: 'membership' },
       ...sessionIds.map((sessionId) => ({
         endpoint: '/agent-sessions/:sessionId/cost' as const,
+        routeParams: { sessionId }
+      })),
+      ...sessionIds.map((sessionId) => ({
+        endpoint: '/agent-sessions/:sessionId/context-usage' as const,
+        routeParams: { sessionId }
+      })),
+      ...sessionIds.map((sessionId) => ({
+        endpoint: '/agent-sessions/:sessionId/stats' as const,
         routeParams: { sessionId }
       }))
     ])
@@ -1411,6 +1424,9 @@ export class AgentSessionService {
     const effects = agentSessionReadModelEffects([id], 'projection')
     if (result.artifactOwnershipChanged) effects.push({ endpoint: '/agents/:agentId/artifacts', kind: 'membership' })
     if (dto.name !== undefined) effects.push({ endpoint: '/ai-usage-records/local', kind: 'projection' })
+    if (result.contextUsageCleared) {
+      effects.push({ endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: id } })
+    }
     notifyDataApiDataChange(effects)
     this.sessionUpdated.fire({ sessionId: id })
     return this.getById(id)
@@ -1425,19 +1441,27 @@ export class AgentSessionService {
     clearedTaskScheduleIds: string[]
     deactivatedChannelIds: string[]
     artifactOwnershipChanged: boolean
+    contextUsageCleared: boolean
   } {
     const [current] = tx
       .select({
         agentId: sessionsTable.agentId,
         ownerSessionId: sessionsTable.ownerSessionId,
-        model: sessionsTable.model
+        model: sessionsTable.model,
+        hasContextUsage: sql<number>`CASE WHEN ${sessionsTable.contextUsage} IS NOT NULL THEN 1 ELSE 0 END`
       })
       .from(sessionsTable)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
     if (!current) {
-      return { row: undefined, clearedTaskScheduleIds: [], deactivatedChannelIds: [], artifactOwnershipChanged: false }
+      return {
+        row: undefined,
+        clearedTaskScheduleIds: [],
+        deactivatedChannelIds: [],
+        artifactOwnershipChanged: false,
+        contextUsageCleared: false
+      }
     }
     if (patch.agentId !== undefined) this.assertAgentExistsTx(tx, patch.agentId)
     if (patch.groupId !== undefined) validateSessionGroupTx(tx, patch.groupId)
@@ -1503,15 +1527,20 @@ export class AgentSessionService {
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
     const completionOnly = Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'completedAt')
+    const modelChanged = patch.model !== undefined && patch.model !== current.model
+    const clearContextUsage = reassigned || modelChanged
+    const contextUsageCleared = clearContextUsage && current.hasContextUsage === 1
     const [row] = tx
       .update(sessionsTable)
       .set(
         reassigned
-          ? { ...patch, localModel: null }
+          ? { ...patch, localModel: null, contextUsage: null }
           : completionOnly
             ? // Keep completion toggles from bumping updatedAt ahead of newer empty placeholders.
               { ...patch, updatedAt: sessionsTable.updatedAt }
-            : patch
+            : clearContextUsage
+              ? { ...patch, contextUsage: null }
+              : patch
       )
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
@@ -1536,7 +1565,46 @@ export class AgentSessionService {
         .run()
       artifactOwnershipChanged = result.changes > 0
     }
-    return { row, clearedTaskScheduleIds, deactivatedChannelIds, artifactOwnershipChanged }
+    return { row, clearedTaskScheduleIds, deactivatedChannelIds, artifactOwnershipChanged, contextUsageCleared }
+  }
+
+  getContextUsage(sessionId: string): PersistedAgentSessionContextUsage | null {
+    const row = application
+      .get('DbService')
+      .getDb()
+      .select({ contextUsage: sessionsTable.contextUsage })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .limit(1)
+      .get()
+    if (!row) throw DataApiErrorFactory.notFound('Session', sessionId)
+    if (row.contextUsage == null) return null
+    const parsed = PersistedAgentSessionContextUsageSchema.safeParse(row.contextUsage)
+    return parsed.success ? parsed.data : null
+  }
+
+  saveContextUsage(sessionId: string, snapshot: PersistedAgentSessionContextUsage | null): void {
+    const next = snapshot === null ? null : PersistedAgentSessionContextUsageSchema.parse(snapshot)
+    const changed = application.get('DbService').withWriteTx((tx) => {
+      const existing = tx
+        .select({ contextUsage: sessionsTable.contextUsage })
+        .from(sessionsTable)
+        .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+        .limit(1)
+        .get()
+      if (!existing) return false
+      if (isDeepStrictEqual(existing.contextUsage ?? null, next)) return false
+      // Passive context-usage persistence must not bump updatedAt or reorder sessions.
+      const result = tx
+        .update(sessionsTable)
+        .set({ contextUsage: next, updatedAt: sessionsTable.updatedAt })
+        .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+        .run()
+      return result.changes > 0
+    })
+    if (changed) {
+      notifyDataApiDataChange([{ endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId } }])
+    }
   }
 
   assertWorkspaceChangeAllowed(id: string): void {

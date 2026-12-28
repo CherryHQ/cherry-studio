@@ -108,6 +108,11 @@ export function ContextUsageSummary({
         </div>
         {children}
       </div>
+    ) : children ? (
+      <div className="space-y-2">
+        <p className={cn('text-muted-foreground', summaryClassName)}>{emptyLabel}</p>
+        {children}
+      </div>
     ) : (
       <p className={cn('text-muted-foreground', summaryClassName)}>{emptyLabel}</p>
     )

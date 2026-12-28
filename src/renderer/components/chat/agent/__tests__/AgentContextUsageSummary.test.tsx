@@ -310,4 +310,63 @@ describe('AgentContextUsageSummary', () => {
     )
     expect(screen.getByText('Not reported by this agent')).toBeVisible()
   })
+
+  it('renders session cache hit rate, TPS, and TTFT inside expanded context details and omits them in composer mode', async () => {
+    const sessionStats = {
+      invocationCount: 4,
+      cacheHitRate: 0.842,
+      cacheReadTokens: 120_000,
+      cacheWriteTokens: 8_000,
+      noCacheTokens: 14_500,
+      tokensPerSecond: 62.4,
+      measuredOutputTokens: 1_248,
+      generationDurationMs: 20_000,
+      avgTimeFirstTokenMs: 420,
+      latestTimeFirstTokenMs: 310,
+      ttftInvocationCount: 4
+    }
+
+    const { unmount } = renderSummary({ usage, percentage: 20, sessionStats })
+    await expandSummary()
+
+    const statsBlock = screen.getByTestId('agent-session-stats')
+    expect(within(statsBlock).getByText('Cache hit rate')).toBeVisible()
+    expect(within(statsBlock).getByText('84.2%')).toBeVisible()
+    expect(within(statsBlock).getByText('TPS')).toBeVisible()
+    expect(within(statsBlock).getByText('62.4 Tokens/s')).toBeVisible()
+    expect(within(statsBlock).getByText('TTFT')).toBeVisible()
+    expect(within(statsBlock).getByText('420ms')).toBeVisible()
+
+    unmount()
+    renderSummary({ usage, percentage: 20, sessionStats, showCategories: false })
+    expect(screen.queryByTestId('agent-session-stats')).not.toBeInTheDocument()
+  })
+
+  it('renders partial session stats even when context usage is unavailable', async () => {
+    renderSummary({
+      usage: null,
+      percentage: null,
+      status: 'unsupported',
+      sessionStats: {
+        invocationCount: 2,
+        cacheHitRate: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        noCacheTokens: 2_000,
+        tokensPerSecond: null,
+        measuredOutputTokens: 0,
+        generationDurationMs: 0,
+        avgTimeFirstTokenMs: null,
+        latestTimeFirstTokenMs: null,
+        ttftInvocationCount: 0
+      }
+    })
+    await expandSummary()
+
+    const statsBlock = screen.getByTestId('agent-session-stats')
+    expect(within(statsBlock).getByText('Cache hit rate')).toBeVisible()
+    expect(within(statsBlock).getByText('0%')).toBeVisible()
+    expect(within(statsBlock).queryByText('TPS')).not.toBeInTheDocument()
+    expect(within(statsBlock).queryByText('TTFT')).not.toBeInTheDocument()
+  })
 })
