@@ -1101,6 +1101,45 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1227', 'daily-20261227'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-213',
+    title: 'Scheduled task run lists group runs by actual local start day with one header per day, newest first',
+    tasks: ['agents', 'daily-1228', 'daily-20261228'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-215',
+    title:
+      'Resume of an MCP event trigger whose ttl has passed is refused with the expired warning and the record stays paused across reopening and restart, while an unexpired paused trigger still resumes',
+    tasks: ['mcp-skills', 'daily-1228', 'daily-20261228'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-216',
+    title:
+      'Plugin detail description with an unbroken URL shows Expand, reveals the full wrapped selectable text and collapses again while a fitting description shows no control',
+    tasks: ['mcp-skills', 'daily-1228', 'daily-20261228'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-214',
+    title:
+      'Agent workbench Bash output view keeps no action bar or footer buttons: Copy, Attach, Find, Run in background and Stop live in the header More menu without cursor settings, Find focuses its input, and completed commands lose the Agent badge',
+    tasks: ['agents', 'daily-1228', 'daily-20261228'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-212',
+    title:
+      'Agent prompt prediction shows the next prompt after a reply, fills the draft from the Tab badge click or the Tab key without sending, restores it after the draft is cleared or the task is reopened, dismisses it with Escape for that reply, and stops once Settings → General turns Prompt prediction off',
+    tasks: ['agents', 'daily-1228', 'daily-20261228'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

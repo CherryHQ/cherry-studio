@@ -21,8 +21,20 @@ export const INTERNAL_EVENTS_SERVER_NAME = 'Cherry Studio Events'
 /**
  * How a seeded watch ends up saved. `kill_switch` is left to the caller, which pauses it through the
  * `mcp.events.kill_all` IpcApi route; the others are written here by the service methods the product uses.
+ * `paused` is paused with no reason, as the Pause button leaves it; `expiredAfterMs` saves a ttl watch that is
+ * paused at once, so it stays paused after `expiresAt` passes instead of completing.
  */
-export type SeededWatchOutcome = 'kill_switch' | 'server_changed' | 'circuit_breaker' | { transportError: string }
+export type SeededWatchOutcome =
+  | 'kill_switch'
+  | 'server_changed'
+  | 'circuit_breaker'
+  | 'paused'
+  | { transportError: string }
+  | { expiredAfterMs: number }
+
+/** The ttl of an `expiredAfterMs` outcome; every other outcome saves a persistent watch. */
+const ttlMsOf = (outcome: SeededWatchOutcome): number | undefined =>
+  typeof outcome === 'object' && 'expiredAfterMs' in outcome ? outcome.expiredAfterMs : undefined
 
 export interface SeededMcpEventWatch {
   /** Names the entry for the caller; the returned summaries carry no key and are not in spec order. */
@@ -55,18 +67,21 @@ export async function seedOwnedMcpEventWatches(
     const service = ${OWNED_APPLICATION_EXPRESSION}.get('McpEventSubscriptionService')
     const created = []
     for (const watch of ${JSON.stringify(watches)}) {
-      created.push(
-        await service.createSubscription({
-          scope: watch.scope,
-          agentId: ${JSON.stringify(agentId)},
-          sessionId: watch.scope === 'session' ? ${JSON.stringify(sessionId)} : null,
-          serverId: ${JSON.stringify(INTERNAL_EVENTS_SERVER_ID)},
-          eventName: watch.eventName,
-          lifecycle: 'persistent',
-          instruction: watch.instruction,
-          permissionProfile: 'readonly_notify'
-        })
-      )
+      const ttlMs = typeof watch.outcome === 'object' && 'expiredAfterMs' in watch.outcome ? watch.outcome.expiredAfterMs : undefined
+      const summary = await service.createSubscription({
+        scope: watch.scope,
+        agentId: ${JSON.stringify(agentId)},
+        sessionId: watch.scope === 'session' ? ${JSON.stringify(sessionId)} : null,
+        serverId: ${JSON.stringify(INTERNAL_EVENTS_SERVER_ID)},
+        eventName: watch.eventName,
+        ...(ttlMs === undefined ? { lifecycle: 'persistent' } : { lifecycle: 'ttl', ttlMs }),
+        instruction: watch.instruction,
+        permissionProfile: 'readonly_notify'
+      })
+      // Paused here, before its expiry timer can run; the pause clears that timer, so the record outlives its ttl.
+      if (ttlMs !== undefined && !service.pauseSubscription(summary.id))
+        throw new Error('Seeded ttl watch ' + summary.id + ' could not be paused')
+      created.push(summary)
     }
     return created
   })()`
@@ -74,7 +89,9 @@ export async function seedOwnedMcpEventWatches(
   const ids = created.map((summary) => McpEventSubscriptionSummarySchema.parse(summary).id)
   expect(ids, 'every requested watch must be created').toHaveLength(watches.length)
   const outcomes = watches.flatMap((watch, index) =>
-    watch.outcome === 'kill_switch' ? [] : [{ id: ids[index]!, outcome: watch.outcome }]
+    watch.outcome === 'kill_switch' || ttlMsOf(watch.outcome) !== undefined
+      ? []
+      : [{ id: ids[index]!, outcome: watch.outcome }]
   )
   return evaluateOwnedMainProcess<McpEventSubscriptionSummary[]>(
     app.record,
@@ -98,7 +115,8 @@ export async function seedOwnedMcpEventWatches(
         await service.flushBatch(id)
         continue
       }
-      const reason = outcome === 'server_changed' ? { code: 'server_changed' } : outcome.transportError
+      const reason =
+        outcome === 'server_changed' ? { code: 'server_changed' } : outcome === 'paused' ? undefined : outcome.transportError
       if (!service.pauseSubscription(id, reason)) throw new Error('Seeded watch ' + id + ' could not be paused')
     }
     return service.listSubscriptions({ agentId: ${JSON.stringify(agentId)} })

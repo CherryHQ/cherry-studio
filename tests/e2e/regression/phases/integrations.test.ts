@@ -20,9 +20,11 @@ import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { openMcpServers, openSkillsLibrary } from '../helpers/settings'
 import { mcpEventPauseReasonLocalization } from '../scenarios/mcpEventPauseReasonLocalization'
+import { mcpEventResumeExpired } from '../scenarios/mcpEventResumeExpired'
 import { mcpImportAtomicBatch } from '../scenarios/mcpImportAtomicBatch'
 import { mcpImportDialogLongErrors } from '../scenarios/mcpImportDialogLongErrors'
 import { mcpImportTrustWorkingDirectory } from '../scenarios/mcpImportTrustWorkingDirectory'
+import { pluginDescriptionOverflow } from '../scenarios/pluginDescriptionOverflow'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
 import { toolSettings } from '../scenarios/toolSettings'
 
@@ -358,4 +360,12 @@ test(...caseDefinition('MP-192'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-206'), async ({ app, mainWindow: page }, testInfo) => {
   await mcpEventPauseReasonLocalization(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-215'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpEventResumeExpired(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-216'), async ({ app, mainWindow: page }, testInfo) => {
+  await pluginDescriptionOverflow(app, page, testInfo)
 })

@@ -28,6 +28,7 @@ async function ensureAgentModel(
 }
 import { agentPermissionDecisions } from '../scenarios/agentPermissionDecisions'
 import { agentPreviewPanel } from '../scenarios/agentPreviewPanel'
+import { agentPromptPrediction } from '../scenarios/agentPromptPrediction'
 import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentScheduledTaskConversation } from '../scenarios/agentScheduledTaskConversation'
 import { agentSessionList } from '../scenarios/agentSessionList'
@@ -35,6 +36,7 @@ import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
 import { agentTaskPlanHashSubject } from '../scenarios/agentTaskPlanHashSubject'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { agentTerminalOutputHeaderMenu } from '../scenarios/agentTerminalOutputHeaderMenu'
 import { agentWorkbenchDockToggles } from '../scenarios/agentWorkbenchDockToggles'
 import { agentWorkbenchLauncherFocus } from '../scenarios/agentWorkbenchLauncherFocus'
 import { agentWorkdirSessionLogos } from '../scenarios/agentWorkdirSessionLogos'
@@ -43,6 +45,7 @@ import { boundTaskNameDialogs } from '../scenarios/boundTaskNameDialogs'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
 import { gitBranchReselectCurrentBranch } from '../scenarios/gitBranchReselectCurrentBranch'
 import { queuedTaskRunStatus } from '../scenarios/queuedTaskRunStatus'
+import { scheduledRunDayGrouping } from '../scenarios/scheduledRunDayGrouping'
 import { scheduledRunInPlaceOpen } from '../scenarios/scheduledRunInPlaceOpen'
 import { scheduledRunProcessTaskNameTooltip } from '../scenarios/scheduledRunProcessTaskNameTooltip'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
@@ -232,4 +235,19 @@ test(...caseDefinition('MP-209'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-211'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(5 * 60_000)
   await agentTaskPlanHashSubject(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-213'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await scheduledRunDayGrouping(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-214'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  await agentTerminalOutputHeaderMenu(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-212'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(12 * 60_000)
+  await agentPromptPrediction(app, page, testInfo)
 })
