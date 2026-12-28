@@ -236,15 +236,15 @@ it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
 )
 
 // A DeepSeek Harness session address carries the gateway provider segment: the
-// readable slug for current sessions, the legacy raw UUID id for sessions
-// persisted before readable ids. Both must resolve to the same gateway model.
+// legacy raw UUID id for current sessions (rename-invariant), or a currently
+// allocated readable slug for sessions persisted under that spelling. Both
+// must resolve to the same gateway model. A readable segment whose owner was
+// renamed since launch is allocated to nobody and is not guessed by suffix,
+// matching the gateway's fail-closed resolution.
 it.each([
   ['readable slug session', 'work~fae1d7524c88412092424968c74847b2', 'Work'],
   ['legacy UUID session', 'fae1d752-4c88-4120-9242-4968c74847b2', 'Work'],
-  // The provider was renamed after the session launched, so its current slug
-  // is `studio~<uuid>`; the session segment still carries the old name. The
-  // owner suffix is the provider's full id, so it still identifies the owner.
-  ['readable slug session from before a provider rename', 'work~fae1d7524c88412092424968c74847b2', 'Studio']
+  ['legacy UUID session after a provider rename', 'fae1d752-4c88-4120-9242-4968c74847b2', 'Studio']
 ] as const)(
   'recognizes a UUID provider model from a %s DeepSeek Harness session',
   async (_label, segment, providerName) => {

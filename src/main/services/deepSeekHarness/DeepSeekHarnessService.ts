@@ -29,11 +29,7 @@ import {
 } from '@shared/types/codeCli'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { ManagedToolStatus, ManagedToolStatusState } from '@shared/types/managedTool'
-import {
-  buildGatewayProviderSlugMap,
-  formatGatewayModelId,
-  getGatewayLegacyProviderSegment
-} from '@shared/utils/apiGateway'
+import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { isNonChatModel } from '@shared/utils/model'
 import { isLoginBasedProvider, resolveEndpointDialect } from '@shared/utils/provider'
 import { redactLiteral, redactSecretText } from '@shared/utils/redaction'
@@ -521,22 +517,15 @@ export class DeepSeekHarnessService extends BaseService {
   private resolveGatewayTarget(uniqueModelId: UniqueModelId): GatewayTarget {
     const { providerId, modelId, model } = this.resolveModel(uniqueModelId)
     // DSH-internal addresses (launch native model, credential scope, patch
-    // catalog, live-switch target) use the legacy rename-invariant segment
-    // — the same form as the catalog `legacyId`s written in
-    // `prepareGatewayLaunch` — never the readable slug: a provider rename
-    // must not strand a running session on an address the gateway no longer
-    // advertises, nor miss the live-switch exact match and force a rebuild.
-    // The readable address remains the external `/v1/models` spelling.
-    let segment: string
-    try {
-      segment = getGatewayLegacyProviderSegment(
-        providerId,
-        buildGatewayProviderSlugMap(providerService.listProviderIdentities())
-      )
-    } catch {
-      segment = providerId
-    }
-    return { model, modelId: formatGatewayModelId(segment, model.apiModelId ?? modelId) }
+    // catalog, live-switch target) use the raw provider id — the same form
+    // as the catalog `legacyId`s written in `prepareGatewayLaunch` — never
+    // the readable slug: the raw id is rename-invariant, whereas a readable
+    // segment the slug map no longer allocates (after a rename) fails
+    // closed. A rename must not strand a running session on an address the
+    // gateway no longer advertises, nor miss the live-switch exact match
+    // and force a rebuild. The readable address remains the external
+    // `/v1/models` spelling.
+    return { model, modelId: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
   }
 
   private async resolveProjection(input: DeepSeekHarnessStartInput): Promise<DeepSeekHarnessProjection> {

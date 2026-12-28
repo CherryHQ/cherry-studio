@@ -8,9 +8,7 @@ import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data
 import type { Provider } from '@shared/data/types/provider'
 import {
   buildGatewayProviderSlugMap,
-  findGatewayProviderIdByReadableSegmentOwner,
   formatGatewayModelId,
-  getGatewayLegacyProviderSegment,
   isGatewayReadableProviderSegment,
   parseGatewayModelAddress
 } from '@shared/utils/apiGateway'
@@ -169,18 +167,17 @@ function legacyModelAddress(model: Model, apiModelId: string): string | undefine
 
 /**
  * Look up a readable slug in the map built from every stored provider identity.
- * The allocated slug owner always wins: allocation guarantees an allocated
- * slug is the segment its owner advertises (and never another provider's raw
- * id), so a restored raw-id claimant that legitimately holds its segment in
- * the map keeps routing to itself. Only when no provider allocates the
- * segment does the owner-suffix fallback apply — a spelling saved before
- * its owner was renamed, whose name prefix is now stale, including a
- * collision-suffixed variant (`<base>-2`) the owner advertised before the
- * rename freed it, while the base is still a current raw id (see
- * `findGatewayProviderIdByReadableSegmentOwner`, which refuses prefixes
- * slug generation could never emit, matches suffixes case-exactly, and
- * never hands a suffixed segment whose base no current provider owns to
- * the suffix owner — a deleted claimant's address must fail, not switch).
+ * Allocation is the sole authority: allocation guarantees an allocated slug
+ * is the segment its owner advertises (and never another provider's raw id),
+ * so a restored raw-id claimant that legitimately holds its segment in the
+ * map keeps routing to itself. A segment no provider currently allocates
+ * fails closed rather than resolving by owner suffix — its ownership cannot
+ * be recovered from the current population: a readable address saved before
+ * its owner was renamed (including a collision-suffixed variant the rename
+ * freed) is indistinguishable from a deleted restored provider's own raw
+ * address, and handing either to the suffix owner would silently switch a
+ * deleted provider's endpoint. Clients re-copy the current catalog address
+ * or use the rename-invariant legacy raw-id address.
  */
 function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   let slugMap: Map<string, string>
@@ -189,9 +186,7 @@ function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   } catch {
     return undefined
   }
-  const ownerId =
-    [...slugMap].find(([, slug]) => slug === providerSegment)?.[0] ??
-    findGatewayProviderIdByReadableSegmentOwner(providerSegment, slugMap.keys())
+  const ownerId = [...slugMap].find(([, slug]) => slug === providerSegment)?.[0]
   if (!ownerId) return undefined
   try {
     return providerService.getByProviderId(ownerId)
@@ -203,8 +198,7 @@ function resolveProviderBySlug(providerSegment: string): Provider | undefined {
 /**
  * Resolve a provider segment (raw id or readable slug) to its real provider record.
  * Marked segments (readable slugs, identified by the reserved `~` separator)
- * resolve ONLY through the slug map — the single allocation authority —
- * plus its owner-suffix fallback for a stale name prefix after a rename.
+ * resolve ONLY through the slug map — the single allocation authority.
  * An exact-lookup fallthrough would bypass the map's claim decisions
  * whenever the map misses (e.g. the identity projection failed), letting a
  * raw provider id equal to a readable slug win a segment the map never
@@ -340,17 +334,10 @@ export async function getGatewayModelCatalog(): Promise<
         // CherryAI default): skip it but keep every other valid model.
         continue
       }
-      // In a restored pre-validation database a claimant's raw id can equal
-      // another provider's readable slug; that legacy address then resolves
-      // to the slug owner, not this model, so expose the readable address.
-      // `getGatewayLegacyProviderSegment` is the single rule for when the
-      // raw segment still identifies this provider (shared with internal
-      // consumers such as DeepSeek Harness session addressing).
-      const advertisedSegment = slugMap.get(model.providerId) ?? model.providerId
-      const legacyId =
-        getGatewayLegacyProviderSegment(model.providerId, slugMap) === advertisedSegment
-          ? apiModel.id
-          : (legacyModelAddress(model, apiModelId) ?? apiModel.id)
+      // Allocation guarantees every provider's raw id resolves to itself
+      // (raw ids are senior to generated slugs), so the legacy address is
+      // always the raw-id form — rename-invariant, unlike the readable slug.
+      const legacyId = legacyModelAddress(model, apiModelId) ?? apiModel.id
       if (!uniqueModels.has(apiModel.id)) {
         uniqueModels.set(apiModel.id, { apiModel, name: model.name, model, legacyId })
       }

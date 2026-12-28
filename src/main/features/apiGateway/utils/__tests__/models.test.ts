@@ -620,10 +620,13 @@ describe('api gateway model listing', () => {
     })
 
     // Fault evidence: renaming a UUID provider changes its advertised slug
-    // (`mlx-serve~<uuid>` → `studio~<uuid>`), but an address saved or already
-    // in flight under the old name must keep routing to the same owner — the
-    // suffix is the owner's full id, so the stale name prefix is advisory.
-    it('resolves a readable address saved before its provider was renamed', async () => {
+    // (`mlx-serve~<uuid>` → `studio~<uuid>`). The pre-rename readable segment
+    // is allocated to nobody afterwards and must fail closed: ownership of a
+    // stale segment cannot be recovered from the current population (it is
+    // indistinguishable from a deleted restored provider's raw address), so
+    // suffix guessing could silently switch endpoints. The legacy raw-id
+    // address is the rename-invariant form and keeps routing.
+    it('rejects a readable address saved before its provider was renamed, while the legacy address still routes', async () => {
       const renamedProviders = [
         { id: uuidProviderId, name: 'Studio', isEnabled: true },
         { id: 'openai', name: 'OpenAI', isEnabled: true }
@@ -643,20 +646,29 @@ describe('api gateway model listing', () => {
       expect(catalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id).toBe(
         'studio~fae1d7524c88412092424968c74847b2:Qwen3-32B'
       )
-      // The pre-rename spelling still resolves to the same provider and model.
+      // The pre-rename spelling is unallocated after the rename: fail closed.
       await expect(
         resolveGatewayModelAddress('mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      ).rejects.toMatchObject({ status: 400 })
+      // The current readable spelling and the legacy raw-id address route.
+      await expect(
+        resolveGatewayModelAddress('studio~fae1d7524c88412092424968c74847b2:Qwen3-32B')
       ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
+      await expect(resolveGatewayModelAddress(`${uuidProviderId}:Qwen3-32B`)).resolves.toMatchObject({
+        providerId: uuidProviderId,
+        uniqueModelId: uuidModel.id
+      })
     })
 
     // Fault evidence: with a restored claimant present before the rename,
     // the catalog advertises the claimant at its raw segment and the owner
     // at the suffixed variant. Reserving the owner's former segment for the
-    // owner after the rename swapped both saved addresses on rename: the
-    // claimant's segment resolved to the owner by suffix and the owner's
-    // suffixed segment resolved to the claimant by allocation. Renaming the
-    // owner must keep each saved address with its pre-rename owner.
-    it('keeps both catalog addresses with their owners when a UUID provider with a restored claimant is renamed', async () => {
+    // owner after the rename swapped both saved addresses on rename. Raw
+    // seniority is unconditional, so the claimant's saved address keeps its
+    // owner; the owner's freed suffixed variant is allocated to nobody and
+    // fails closed (it is indistinguishable from a deleted claimant's raw
+    // address) — the owner's legacy raw-id address still routes.
+    it('keeps the claimant catalog address with its owner when a UUID provider with a restored claimant is renamed', async () => {
       const claimantSegment = 'mlx-serve~fae1d7524c88412092424968c74847b2'
       const claimantId = claimantSegment
       const claimantModel = {
@@ -698,8 +710,10 @@ describe('api gateway model listing', () => {
 
       providers[0] = { ...providers[0], name: 'Studio' }
 
-      // Neither saved address changes owner on rename.
-      await expect(resolveGatewayModelAddress(savedOwnerAddress as string)).resolves.toMatchObject({
+      // The claimant's saved address keeps its owner on rename; the owner's
+      // freed suffixed variant fails closed instead of switching or guessing.
+      await expect(resolveGatewayModelAddress(savedOwnerAddress as string)).rejects.toMatchObject({ status: 400 })
+      await expect(resolveGatewayModelAddress(`${uuidProviderId}:Qwen3-32B`)).resolves.toMatchObject({
         providerId: uuidProviderId,
         uniqueModelId: uuidModel.id
       })
@@ -719,9 +733,9 @@ describe('api gateway model listing', () => {
 
     // Fault evidence: a restored claimant whose raw id is the suffixed
     // variant of another provider's would-be slug advertises that segment
-    // itself. Deleting the claimant must make its saved address fail —
-    // counter-stripped suffix fallback may not hand it to the suffix owner
-    // (Studio), which never allocated that variant.
+    // itself. Deleting the claimant must make its saved address fail — no
+    // suffix fallback may hand it to the suffix owner (Studio), which never
+    // allocated that variant.
     it('rejects a deleted claimant suffixed address instead of switching to the suffix owner', async () => {
       const claimantId = 'work~fae1d7524c88412092424968c74847b2-2'
       const claimantModel = {
@@ -775,6 +789,71 @@ describe('api gateway model listing', () => {
       })
     })
 
+    // Fault evidence (latest review): with a surviving base claimant whose
+    // raw id is `work~<uuid>`, deleting the suffixed claimant `work~<uuid>-2`
+    // must still make its saved address fail. A guard that only checked for
+    // the base claimant's presence let the suffix fallback hand the deleted
+    // provider's address to the UUID owner (Studio), which never advertised
+    // it — the same segment is also what the owner would have advertised as
+    // `work~<uuid>-2` before a rename, so ownership is unrecoverable from
+    // the current population and resolution fails closed.
+    it('rejects a deleted suffixed claimant address even when the base claimant survives', async () => {
+      const baseClaimantId = 'work~fae1d7524c88412092424968c74847b2'
+      const suffixedClaimantId = `${baseClaimantId}-2`
+      const modelFor = (providerId: string) => ({
+        id: `${providerId}::Qwen3-32B`,
+        providerId,
+        apiModelId: 'Qwen3-32B',
+        name: 'Qwen3 32B',
+        ownedBy: providerId,
+        capabilities: []
+      })
+      const providers = [
+        { id: uuidProviderId, name: 'Studio', isEnabled: true },
+        { id: baseClaimantId, name: 'Restored A', isEnabled: true },
+        { id: suffixedClaimantId, name: 'Restored B', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...providers]
+        return providers.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...providers])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        if (providerId === baseClaimantId || providerId === suffixedClaimantId) return [modelFor(providerId)]
+        return []
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const beforeCatalog = await getGatewayModelCatalog()
+      const savedSuffixedAddress = beforeCatalog.find(({ model }) => model.providerId === suffixedClaimantId)?.apiModel
+        .id
+      expect(savedSuffixedAddress).toBe(`${suffixedClaimantId}:Qwen3-32B`)
+      await expect(resolveGatewayModelAddress(savedSuffixedAddress as string)).resolves.toMatchObject({
+        providerId: suffixedClaimantId,
+        uniqueModelId: `${suffixedClaimantId}::Qwen3-32B`
+      })
+
+      providers.splice(
+        providers.findIndex((provider) => provider.id === suffixedClaimantId),
+        1
+      )
+
+      await expect(resolveGatewayModelAddress(savedSuffixedAddress as string)).rejects.toMatchObject({ status: 400 })
+      // The surviving providers' own addresses are unaffected.
+      await expect(resolveGatewayModelAddress(`${baseClaimantId}:Qwen3-32B`)).resolves.toMatchObject({
+        providerId: baseClaimantId,
+        uniqueModelId: `${baseClaimantId}::Qwen3-32B`
+      })
+      await expect(
+        resolveGatewayModelAddress('studio~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
+    })
+
     // Fault evidence: a restored raw id whose suffix matches a UUID owner
     // but whose prefix slug generation could never emit (`qa_team`, where
     // slugification yields `qa-team`) must keep resolving to itself exactly
@@ -825,10 +904,11 @@ describe('api gateway model listing', () => {
     })
 
     // Fault evidence: providers whose ids differ only by case are distinct
-    // records. After the uppercase provider is renamed, its saved readable
-    // address must still identify it by its exact-case suffix, not transfer
-    // to the lowercase sibling sharing the case-folded suffix.
-    it('keeps a renamed case-variant UUID provider address with its exact-case owner', async () => {
+    // records with distinct exact-case slugs. After the uppercase provider
+    // is renamed, its previous readable segment is allocated to nobody and
+    // fails closed — never transferring to the lowercase sibling sharing
+    // the case-folded suffix. Its current slug and legacy address route.
+    it('keeps case-variant UUID providers distinct when the uppercase provider is renamed', async () => {
       const upperProviderId = 'FAE1D752-4C88-4120-9242-4968C74847B2'
       const upperModel = {
         id: `${upperProviderId}::Qwen3-32B`,
@@ -863,7 +943,11 @@ describe('api gateway model listing', () => {
       expect(savedAddress).toBe('beta~FAE1D7524C88412092424968C74847B2:Qwen3-32B')
 
       providers[1] = { ...providers[1], name: 'Alpha' }
-      await expect(resolveGatewayModelAddress(savedAddress as string)).resolves.toMatchObject({
+      await expect(resolveGatewayModelAddress(savedAddress as string)).rejects.toMatchObject({ status: 400 })
+      await expect(
+        resolveGatewayModelAddress('alpha~FAE1D7524C88412092424968C74847B2:Qwen3-32B')
+      ).resolves.toMatchObject({ providerId: upperProviderId, uniqueModelId: upperModel.id })
+      await expect(resolveGatewayModelAddress(`${upperProviderId}:Qwen3-32B`)).resolves.toMatchObject({
         providerId: upperProviderId,
         uniqueModelId: upperModel.id
       })

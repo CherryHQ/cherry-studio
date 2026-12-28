@@ -21,11 +21,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
-import {
-  buildGatewayProviderSlugMap,
-  findGatewayProviderIdByReadableSegmentOwner,
-  parseGatewayModelAddress
-} from '@shared/utils/apiGateway'
+import { buildGatewayProviderSlugMap, parseGatewayModelAddress } from '@shared/utils/apiGateway'
 import { isPublicGatewayRoutableModel } from '@shared/utils/model'
 
 export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
@@ -91,20 +87,15 @@ export function useLocalAgentModelSelection(
       ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelGatewayAvailable(model))
       : []
   // A DeepSeek Harness session address carries the gateway provider segment:
-  // the legacy raw provider id for current sessions (rename-invariant), the
-  // readable slug for sessions persisted under that earlier spelling.
-  // Resolve either form to the real provider id through the same slug map
-  // the catalog and resolver use. A readable segment whose name prefix went
-  // stale after a provider rename still identifies its owner through the
-  // full-id suffix.
+  // the legacy raw provider id for current sessions (rename-invariant), or a
+  // currently allocated readable slug for sessions persisted under that
+  // spelling. Resolve through the same slug map the catalog and resolver
+  // use; a readable segment no provider currently allocates (its owner was
+  // renamed) is not guessed from its owner suffix, matching the gateway's
+  // fail-closed resolution.
   const dshSession = dshSessionAddress ? parseGatewayModelAddress(dshSessionAddress) : undefined
   const dshSessionProviderId = dshSession
-    ? (providerSlugOwners.get(dshSession.providerSegment) ??
-      findGatewayProviderIdByReadableSegmentOwner(
-        dshSession.providerSegment,
-        providers.map((provider) => provider.id)
-      ) ??
-      dshSession.providerSegment)
+    ? (providerSlugOwners.get(dshSession.providerSegment) ?? dshSession.providerSegment)
     : undefined
   const gatewayModelId = isDeepSeekHarness
     ? dshSessionAddress
