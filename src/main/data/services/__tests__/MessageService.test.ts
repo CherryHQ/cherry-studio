@@ -1331,6 +1331,19 @@ describe('MessageService', () => {
   })
 
   describe('search', () => {
+    it('finds code in a fenced example by component name', async () => {
+      const message = messageService.create('topic-code', {
+        parentId: await seedTopicWithRoot('topic-code'),
+        role: 'user',
+        data: partsText('```tsx\n<CheckoutForm />\n```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'CheckoutForm' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<CheckoutForm />') }
+      ])
+    })
+
     it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
       const topicId = 'topic-unicode'
       const text = 'Москва — столица России.'

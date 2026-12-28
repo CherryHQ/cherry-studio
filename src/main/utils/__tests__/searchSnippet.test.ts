@@ -33,6 +33,25 @@ describe('searchSnippet', () => {
     }
   )
 
+  it('preserves code inside formatted prose without exposing the link destination', () => {
+    expect(stripMarkdownFormatting('**See** [`List<Order>`](https://example.com) and `unit * count * tax`.')).toBe(
+      'See List<Order> and unit * count * tax.'
+    )
+  })
+
+  it('keeps markup literal inside tilde fences and strips tags in prose', () => {
+    const text = '~~~html\n<input name="address">\n~~~\n<span class="label">Name</span>'
+    expect(
+      stripMarkdownFormatting(text)
+        .trim()
+        .split(/\s*\n\s*/)
+    ).toEqual(['<input name="address">', 'Name'])
+  })
+
+  it('preserves literal markers and backticks in a multi-backtick span', () => {
+    expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
+  })
+
   it('still removes HTML tags, comments and declarations around searchable text', () => {
     const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'
 
