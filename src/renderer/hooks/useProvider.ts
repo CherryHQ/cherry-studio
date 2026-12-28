@@ -126,7 +126,7 @@ export function useProviderMutations(providerId: string) {
     trigger: deleteTrigger,
     isLoading: isDeleting,
     error: deleteError
-  } = useMutation('DELETE', '/providers/:providerId', { refresh })
+  } = useMutation('DELETE', '/providers/:providerId', { refresh: [...refresh, '/models', '/models/*'] })
 
   // addApiKey/deleteApiKey use template paths so body/response types are schema-inferred.
   const {
@@ -309,7 +309,7 @@ export function useProviderActions() {
 
   const { trigger: deleteTrigger } = useMutation('DELETE', '/providers/:providerId', {
     // args is always present — callers always supply params.providerId
-    refresh: ({ args }) => providerRefreshPaths(args!.params.providerId)
+    refresh: ({ args }) => [...providerRefreshPaths(args!.params.providerId), '/models', '/models/*']
   })
 
   const updateProviderById = useCallback(

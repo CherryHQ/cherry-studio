@@ -328,6 +328,14 @@ export function colonVariantTagToHyphen(modelId: string): string {
   return modelId
 }
 
+const MODEL_ALIASES = new Map<string, string>([
+  // AI Studio's Models API returns this undocumented alias for the Helium row.
+  ['gemini-4-helium', 'gemini-helium']
+])
+
+/** Fold undocumented provider aliases onto the catalog's canonical id. */
+export const foldModelAliases = (modelId: string): string => MODEL_ALIASES.get(modelId) ?? modelId
+
 /**
  * Normalize a model ID to its canonical form.
  * This is the single source of truth for model ID normalization.
@@ -363,5 +371,5 @@ export function normalizeModelId(modelId: string, options: { keepParameterSize?:
   // Underscores are an interchangeable separator (HF-style `bce-embedding-base_v1`). The catalog folds
   // them to `-` (every base id is dash-only), so fold here too or such ids would never resolve.
   baseName = baseName.replace(/_/g, '-')
-  return baseName
+  return foldModelAliases(baseName)
 }

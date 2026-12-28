@@ -3,6 +3,8 @@ import type { FileLocation } from '@renderer/types/fileLocation'
 const PATH_SEGMENT_PATTERN = String.raw`[^/\n\r\`"'<>|]+`
 const WINDOWS_PATH_SEGMENT_PATTERN = String.raw`[^/\\\n\r\`"'<>|:?]+`
 const RELATIVE_SEGMENT_PATTERN = String.raw`[^/\\\n\r\`"'<>|]+`
+const WORKSPACE_RELATIVE_SEGMENT_PATTERN = '[^\\s/\\\\`"\'<>|*?;&=:]+'
+const FILE_EXTENSION_PATTERN = String.raw`(?=[\p{L}\p{N}_+-]*\p{L})[\p{L}\p{N}][\p{L}\p{N}_+-]*`
 const ABSOLUTE_FILE_PATH_PATTERN = new RegExp(
   String.raw`^/(?!/)(?:${PATH_SEGMENT_PATTERN}/)+${PATH_SEGMENT_PATTERN}/?$`
 )
@@ -15,9 +17,13 @@ const RELATIVE_EXPLICIT_PATH_PATTERN = new RegExp(
 const HOME_RELATIVE_FILE_PATH_PATTERN = new RegExp(
   String.raw`^~[/\\](?:${PATH_SEGMENT_PATTERN}[/\\])*${PATH_SEGMENT_PATTERN}/?$`
 )
+// Unprefixed relative paths cannot reliably distinguish spaces from shell commands or multi-path lists.
 const WORKSPACE_RELATIVE_FILE_PATH_PATTERN = new RegExp(
-  String.raw`^(?:${RELATIVE_SEGMENT_PATTERN}[/\\])+${RELATIVE_SEGMENT_PATTERN}\.[^/\\\`"'<>|.]+$`
+  String.raw`^(?:${WORKSPACE_RELATIVE_SEGMENT_PATTERN}[/\\])+${WORKSPACE_RELATIVE_SEGMENT_PATTERN}\.${FILE_EXTENSION_PATTERN}$`,
+  'u'
 )
+const INLINE_PATH_SHELL_OR_MULTI_PATH_PATTERN =
+  /(?:\s[/\\]|[/\\]\s|\s(?:\.{1,2}|~)[/\\]|\s[A-Za-z]:[/\\]|\s--[A-Za-z0-9]|\s&&\s|;)/
 const INLINE_FILE_PATH_LOCATION_PATTERN = /(?::(\d+)(?::(\d+))?|#L(\d+)(?:-L(\d+))?)$/
 const WINDOWS_DRIVE_FILE_PATH_PATTERN = /^[A-Za-z]:[/\\]/
 const URI_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:/i
@@ -84,6 +90,9 @@ export const resolveInlineFilePath = (value: string, options: { preserveWrapping
 
 export function isInlineFilePath(value: string, platform?: 'posix' | 'windows'): boolean {
   const normalizedPath = normalizeInlineFilePath(value)
+  if (!normalizedPath || INLINE_PATH_SHELL_OR_MULTI_PATH_PATTERN.test(normalizedPath)) {
+    return false
+  }
   const resolvedPath = resolveInlineFilePath(value)
   const isWorkspaceRelative =
     !URI_SCHEME_PATTERN.test(normalizedPath) && WORKSPACE_RELATIVE_FILE_PATH_PATTERN.test(normalizedPath)

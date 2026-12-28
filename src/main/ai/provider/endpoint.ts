@@ -3,6 +3,7 @@
  * `docs/dev/references/ai/adapter-family.md` for design rationale.
  */
 
+import { resolveAihubmixChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -65,14 +66,28 @@ export function resolveEffectiveEndpoint(
       : undefined
   const endpointType =
     preferred ?? model.endpointTypes?.[0] ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
-  const providerOptionsKey =
+  let providerOptionsKey =
     gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
+  // An older AiHubMix row may only have a chat URL. Its adapter still sends GPT
+  // models through the Responses SDK, which reads options from the OpenAI namespace.
+  if (
+    !providerOptionsKey &&
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    provider.endpointConfigs?.[endpointType]?.adapterFamily === 'aihubmix'
+  ) {
+    const route = resolveAihubmixChatRoute(model.apiModelId ?? model.id)
+    if (route.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) providerOptionsKey = route.providerOptionsKey
+  }
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
-export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {
-  const endpointType = ENDPOINT_TYPE.OPENAI_EMBEDDINGS
-  if (model.endpointTypes?.includes(endpointType)) {
+/** A declared modality uses its own URL or the provider default, even if a different endpoint comes first. */
+export function resolveModalityEndpoint(
+  provider: Provider,
+  model: Model,
+  endpointType?: EndpointType
+): ResolvedEndpoint {
+  if (endpointType && model.endpointTypes?.includes(endpointType)) {
     return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
   }
   return resolveEffectiveEndpoint(provider, model)

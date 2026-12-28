@@ -60,6 +60,10 @@ vi.mock('@application', async () => {
       retryWorkspaceCleanup: vi.fn(),
       cancelSessionForks: async () => {},
       recoverSessionForks: async () => {},
+      getSessionBusyState: (sessionId: string, options?: { scope?: string }) =>
+        options?.scope === 'archive' && mocks.busyForArchive(sessionId)
+          ? { busy: true as const, reason: 'foreground_busy' as const }
+          : { busy: false as const },
       isSessionBusy: () => false,
       isSessionBusyForArchive: mocks.busyForArchive,
       closeSession: mocks.closeSession,

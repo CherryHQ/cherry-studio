@@ -38,7 +38,10 @@ const state = vi.hoisted(() => ({
   bundledClaude: undefined as { path: string; version: string } | undefined,
   exit: '0',
   busy: false,
-  busySessions: {} as Record<string, Partial<Record<'foreground' | 'runtime' | 'archive' | 'idle', boolean>>>,
+  busySessions: {} as Record<
+    string,
+    Partial<Record<'foreground' | 'runtime' | 'archive' | 'idle' | 'teardown', boolean>>
+  >,
   runningHosts: {} as Record<string, boolean>,
   openSessions: [] as string[],
   liveSessions: {} as Record<string, LocalAgentRuntime>,
@@ -89,9 +92,13 @@ vi.mock('@application', async () => {
         ...new Set([...state.openSessions, ...Object.keys(state.liveSessions), ...Object.keys(state.busySessions)])
       ],
       getConnectedLocalRuntime: (sessionId: string) => state.liveSessions[sessionId],
-      getSessionBusyState: (sessionId: string, options?: { scope?: 'foreground' | 'runtime' | 'archive' | 'idle' }) => {
+      getSessionBusyState: (
+        sessionId: string,
+        options?: { scope?: 'foreground' | 'runtime' | 'archive' | 'idle' | 'teardown' }
+      ) => {
         const scope = options?.scope ?? 'idle'
-        const scoped = state.busySessions[sessionId]?.[scope]
+        const entry = state.busySessions[sessionId]
+        const scoped = scope === 'teardown' ? (entry?.teardown ?? (entry?.idle || entry?.archive)) : entry?.[scope]
         if (scoped !== undefined) return { busy: scoped }
         return { busy: state.busy && state.openSessions.includes(sessionId) }
       },
@@ -1231,6 +1238,19 @@ else process.exit(1);
 
     expect(formatInstallErrorDetail('npm warn cleanup only\nplain failure')).toContain('npm warn cleanup only')
     expect(formatInstallErrorDetail('npm WARN cleanup only\nplain failure')).toContain('npm WARN cleanup only')
+  })
+
+  it('does not start a truncated install error detail on a lone low surrogate', async () => {
+    const suffix = 'y'.repeat(1999)
+    const stderr = `npm error EACCES 🍎${suffix}`
+    expect(formatInstallErrorDetail(stderr)).toBe(suffix)
+    state.exit = '1'
+    state.env = { INSTALL_STDERR: stderr }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: suffix
+    })
   })
 
   it('replaces mixed-case empty shell proxy keys when app proxy provides both casings', () => {

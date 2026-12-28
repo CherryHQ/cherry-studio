@@ -194,8 +194,12 @@ export const mainResolveAlias = {
   '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
   '@cherrystudio/protocol/domain/command-target': resolve('packages/protocol/src/domain/commandTarget.ts'),
   '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+  '@cherrystudio/protocol/domain/plugin-event': resolve('packages/protocol/src/domain/pluginEvent.ts'),
+  '@cherrystudio/plugin-sdk/build': resolve('packages/plugin-sdk/src/shared/hostImports.ts'),
+  '@cherrystudio/plugin-sdk/gen-ui/jsx-dev-runtime': resolve('packages/plugin-sdk/src/server/genUi.ts'),
+  '@cherrystudio/plugin-sdk/gen-ui/jsx-runtime': resolve('packages/plugin-sdk/src/server/genUi.ts'),
+  '@cherrystudio/plugin-sdk/gen-ui': resolve('packages/plugin-sdk/src/server/genUi.ts'),
   '@cherrystudio/plugin-sdk/server/agent': resolve('packages/plugin-sdk/src/server/agent/index.ts'),
-  '@cherrystudio/plugin-github/server': resolve('plugins/github/src/server/index.ts'),
   '@cherrystudio/plugin-vcs/contract': resolve('plugins/vcs/src/contract/index.ts'),
   '@cherrystudio/plugin-vcs/server': resolve('plugins/vcs/src/server/index.ts'),
   '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
@@ -506,12 +510,13 @@ const allConfigs: UserConfig = {
         '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
         '@cherrystudio/protocol/domain/command-target': resolve('packages/protocol/src/domain/commandTarget.ts'),
         '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+        '@cherrystudio/protocol/domain/plugin-event': resolve('packages/protocol/src/domain/pluginEvent.ts'),
         '@cherrystudio/protocol/ui/diff': resolve('packages/protocol/src/ui/diff.ts'),
         '@cherrystudio/protocol/ui/menu': resolve('packages/protocol/src/ui/menu.ts'),
         '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
+        '@cherrystudio/plugin-sdk/build': resolve('packages/plugin-sdk/src/shared/hostImports.ts'),
         '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
         '@cherrystudio/plugin-sdk/host': resolve('packages/plugin-sdk/src/host/index.ts'),
-        '@cherrystudio/plugin-github/ui': resolve('plugins/github/src/ui/index.ts'),
         '@cherrystudio/plugin-vcs/ui': resolve('plugins/vcs/src/ui/index.ts'),
         '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
         '@cherrystudio/plugin-sdk/api': resolve('packages/plugin-sdk/src/api/index.ts'),
@@ -519,7 +524,8 @@ const allConfigs: UserConfig = {
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
-        '@test-mocks': resolve('tests/__mocks__')
+        '@test-mocks': resolve('tests/__mocks__'),
+        '@test-helpers/renderer': resolve('tests/helpers/renderer')
       }
     },
     optimizeDeps: {

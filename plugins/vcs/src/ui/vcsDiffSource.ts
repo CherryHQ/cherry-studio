@@ -12,7 +12,7 @@ import type {
   VcsRpcContract,
   VcsStatusDto,
   VcsTurnSnapshotDto
-} from '../server/rpcContract'
+} from '../contract/controls'
 import { formatRefDisplayName } from './groupGitRefs'
 import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
 import { VcsDiffHeaderActions } from './VcsDiffHeaderActions'

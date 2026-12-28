@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { nativeOutcomeTerminal } from '../nativeSubmission'
+import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
 
 describe('nativeOutcomeTerminal', () => {
   it.each([
@@ -28,6 +28,63 @@ describe('nativeOutcomeTerminal', () => {
     expect(shouldReportFailure(failure)).toBe(false)
   })
 
+  it.each(['model_error', 'model-error'])(
+    'keeps an unloaded model rejection local for %s without HTTP status',
+    (code) => {
+      const message = 'The model "example-35b" is not loaded; currently serving "small".'
+      const terminal = nativeOutcomeTerminal({
+        outcome: 'failed',
+        error: { operation: 'input', code, message }
+      })
+      if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+      expect(terminal.error).toMatchObject({ message, reason: code })
+      const failure = classifyAiSdkFailure(terminal.error)
+      expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'model', outcome: 'failed' })
+      expect(shouldReportFailure(failure)).toBe(false)
+      expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+    }
+  )
+
+  it('recognizes the serialized gateway rejection after the native relay loses the HTTP status', () => {
+    const detail = 'The model "example-35b" is not loaded; currently serving "small".'
+    const message = '404 ' + JSON.stringify({ error: { message: detail } })
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model_error', message }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error.message).toBe(message)
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'model' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each(['model_error', 'model-error'])('keeps a native 403 quota rejection local for %s', (code) => {
+    const message = '403: {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000"}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error.message).toBe(message)
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each([
+    ['model_error', 'Unexpected state while reading the response'],
+    ['model-error', 'Unexpected state while reading the response'],
+    ['model-error', '403: Forbidden'],
+    ['model_error', 'Failed to read local quota settings']
+  ])('keeps an unrecognized native %s failure reportable: %s', (code, message) => {
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code, message }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(shouldReportFailure(classifyAiSdkFailure(terminal.error))).toBe(true)
+  })
+
   it('keeps non-transport native failure details', () => {
     expect(
       nativeOutcomeTerminal({
@@ -44,5 +101,51 @@ describe('nativeOutcomeTerminal', () => {
       status: 'error',
       error: { reason: 'output-truncated', finishReason: 'length', i18nKey: 'output_token_limit_reached' }
     })
+  })
+
+  it('tags compaction content_filter failures while preserving the raw error message', () => {
+    const message = 'Compaction failed: Summarization failed: Provider finish_reason: content_filter'
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message }
+    })
+    expect(terminal).toMatchObject({
+      status: 'error',
+      error: { name: 'Error', message, reason: 'model-error', i18nKey: 'compaction_content_filtered' }
+    })
+
+    const normalContentFilter = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message: 'Provider finish_reason: content_filter' }
+    })
+    if (normalContentFilter?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(normalContentFilter.error).not.toHaveProperty('i18nKey')
+  })
+})
+
+describe('normalizeCompactionContentFilterError', () => {
+  it('tags unprefixed content_filter errors when compactionError is true', () => {
+    const message = 'Provider finish_reason: content_filter'
+    const normalized = normalizeCompactionContentFilterError(new Error(message), true)
+    expect(normalized).toMatchObject({
+      name: 'Error',
+      message,
+      i18nKey: 'compaction_content_filtered'
+    })
+  })
+
+  it('returns non-content errors unchanged when compactionError is true', () => {
+    const error = new Error('429: CONCURRENCY_LIMITED')
+    expect(normalizeCompactionContentFilterError(error, true)).toBe(error)
+  })
+
+  it('returns errors that already carry an i18nKey unchanged', () => {
+    const error = Object.assign(
+      new Error('Compaction failed: Summarization failed: Provider finish_reason: content_filter'),
+      {
+        i18nKey: 'custom_key'
+      }
+    )
+    expect(normalizeCompactionContentFilterError(error, true)).toBe(error)
   })
 })

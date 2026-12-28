@@ -3090,6 +3090,45 @@
           "baseUrl": "https://api.commandcode.ai/provider/v1",
           "modelsApiUrls": {
             "default": "https://api.commandcode.ai/provider/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat",
+            "wire": {
+              "auto": {
+                "effortMap": {
+                  "auto": "medium"
+                },
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "effort": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "off": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "literal",
+                      "value": "off"
+                    }
+                  }
+                ]
+              }
+            }
           }
         },
         "openai-responses": {
@@ -3130,5 +3169,5 @@
       "name": "Voight"
     }
   ],
-  "version": "27eec8b434c3117f"
+  "version": "f99d8c9481e2b2a2"
 }

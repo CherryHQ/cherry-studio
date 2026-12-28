@@ -2,8 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CurrentBranchInput } from '../../server/rpcContract'
-import { REF_LIST_LIMIT } from '../../shared/refList'
+import { type CurrentBranchInput, REF_LIST_LIMIT } from '../../contract/controls'
 import { GitBranchStatusPill } from '../GitBranchStatusPill'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
@@ -32,7 +31,15 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
 
 describe('GitBranchStatusPill', () => {
   beforeEach(() => {
-    // jsdom has no layout, so give the virtualizer the popover viewport height.
+    // jsdom has no layout or ResizeObserver, so stub them for Radix ScrollArea and virtualizer.
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(288)
     mockGetCurrentBranch.mockReset()
     mockGetCachedRefs.mockReset().mockResolvedValue(null)
@@ -45,6 +52,7 @@ describe('GitBranchStatusPill', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('requests a preload and replaces the cached branch with a live read without opening the menu', async () => {
@@ -188,6 +196,8 @@ describe('GitBranchStatusPill', () => {
     expect(mockListRefs).toHaveBeenCalledTimes(2)
     expect(mockListRefs.mock.calls[1][0].activeRef).toBeUndefined()
     expect(screen.getByTestId('git-branch-switcher-trigger').textContent).toBe('feature/refreshed')
-    expect(screen.getByTitle('feature/refreshed').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTitle('feature/refreshed').closest('[role="option"]')?.getAttribute('aria-selected')).toBe(
+      'true'
+    )
   })
 })

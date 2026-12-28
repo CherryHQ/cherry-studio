@@ -31,7 +31,7 @@ export function validateEventArgumentsAgainstSchema(
   if (!inputSchema) return
   if (Array.isArray(inputSchema.required)) {
     const missing = inputSchema.required.filter(
-      (key): key is string => typeof key === 'string' && (!args || args[key] === undefined)
+      (key): key is string => typeof key === 'string' && (!args || !Object.hasOwn(args, key) || args[key] === undefined)
     )
     if (missing.length > 0) {
       throw new Error(`Event "${eventName}" requires argument(s): ${missing.join(', ')}`)
@@ -39,7 +39,7 @@ export function validateEventArgumentsAgainstSchema(
   }
   if (inputSchema.additionalProperties === false && isPlainSchemaRecord(inputSchema.properties) && args) {
     const allowed = inputSchema.properties
-    const unknown = Object.keys(args).filter((key) => !(key in allowed))
+    const unknown = Object.keys(args).filter((key) => !Object.hasOwn(allowed, key))
     if (unknown.length > 0) {
       throw new Error(`Event "${eventName}" does not accept unknown argument(s): ${unknown.join(', ')}`)
     }

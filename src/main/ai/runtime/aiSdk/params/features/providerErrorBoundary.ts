@@ -10,7 +10,9 @@ import {
 
 export function isCloudGenerationConflict(error: unknown): error is APICallError {
   if (!APICallError.isInstance(error) || error.statusCode !== 409) return false
-  const code = error.responseHeaders?.['cherry-error-code']
+  const code = Object.entries(error.responseHeaders ?? {}).find(
+    ([name]) => name.toLowerCase() === 'cherry-error-code'
+  )?.[1]
   return code === 'REQUEST_ALREADY_COMPLETED' || code === 'REQUEST_OUTCOME_UNKNOWN' || code === 'REQUEST_IN_PROGRESS'
 }
 

@@ -52,6 +52,7 @@ export default defineConfig({
             'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',
             'tests/helpers/**/__tests__/**/*.{test,spec}.{ts,tsx}'
           ],
+          exclude: ['tests/helpers/renderer/**'],
           benchmark: {
             include: ['src/main/**/*.bench.{ts,tsx}', 'src/main/**/__tests__/**/*.bench.{ts,tsx}']
           }
@@ -68,7 +69,11 @@ export default defineConfig({
           name: 'renderer',
           environment: 'jsdom',
           setupFiles: ['@vitest/web-worker', 'tests/renderer.setup.ts'],
-          include: ['src/renderer/**/*.{test,spec}.{ts,tsx}', 'src/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}'],
+          include: [
+            'src/renderer/**/*.{test,spec}.{ts,tsx}',
+            'src/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}',
+            'tests/helpers/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}'
+          ],
           benchmark: {
             include: ['src/renderer/**/*.bench.{ts,tsx}', 'src/renderer/**/__tests__/**/*.bench.{ts,tsx}']
           }
@@ -93,7 +98,15 @@ export default defineConfig({
       {
         extends: true,
         resolve: {
-          alias: rendererConfig.resolve.alias
+          alias: {
+            '@cherrystudio/plugin-sdk/gen-ui': resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts'),
+            '@cherrystudio/plugin-sdk/server/agent': resolve(
+              __dirname,
+              'packages/plugin-sdk/src/server/agent/index.ts'
+            ),
+            '@cherrystudio/plugin-sdk/server': resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts'),
+            ...rendererConfig.resolve.alias
+          }
         },
         test: {
           name: 'scripts',
@@ -242,6 +255,10 @@ export default defineConfig({
             {
               find: '@cherrystudio/plugin-sdk/build',
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/hostImports.ts')
+            },
+            {
+              find: /^@cherrystudio\/plugin-sdk\/gen-ui(?:\/jsx(?:-dev)?-runtime)?$/,
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts')
             },
             {
               find: '@cherrystudio/plugin-sdk/server/agent',

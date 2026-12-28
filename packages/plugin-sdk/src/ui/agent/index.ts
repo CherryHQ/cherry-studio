@@ -1,6 +1,7 @@
 import { type ComponentType, createElement, Suspense, type ReactNode, use } from 'react'
 
 import type { AgentSessionEnvironmentScope, AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { LabeledSlot, PanelSlot, WorkspaceSourceSlot } from '@cherrystudio/protocol/domain/plugin-slots'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -91,14 +92,11 @@ export interface AgentRightPanelProps {
   readonly scope: AgentSessionScope
 }
 
-export type AgentRightPanelSlotContribution = SlotContributionBase & {
-  /** Opt into overview shortcuts independently of workbench order. */
-  readonly overview?: { readonly order?: number; readonly defaultVisible?: boolean }
+export type AgentRightPanelSlotContribution = PanelSlot & {
   readonly whenHidden?: 'close' | 'keep'
   readonly widthPreset?: RightPanePublicWidthPreset
   readonly icon?: PluginIconComponent
   readonly svgIcon?: PluginSvgIcon
-  readonly titleKey?: string
   readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
 } & (
     | { readonly component: ComponentType<AgentRightPanelProps>; readonly view?: never }
@@ -114,20 +112,14 @@ export interface AgentSessionListSlotContribution extends SlotContributionBase {
  * A badge contributed into Agent session sidebar rows and surfaced in the
  * sidebar Show menu. Components must return `null` when they have nothing to display.
  */
-export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionListSlotContribution {
-  /** Plugin i18n key for the toggle label in the sidebar Show menu. Falls back to `id`. */
-  readonly labelKey?: string
+export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionListSlotContribution, LabeledSlot {
   readonly icon?: PluginIconComponent
   readonly svgIcon?: PluginSvgIcon
-  /** Whether this badge is shown before the user explicitly toggles it. Defaults to `false`. */
-  readonly defaultVisible?: boolean
 }
 
 /** Return null for empty data. Use renderSection for host layout once data is available. */
-export interface AgentSessionDetailsSectionContribution extends SlotContributionBase {
-  readonly labelKey?: string
+export interface AgentSessionDetailsSectionContribution extends LabeledSlot {
   readonly icon?: PluginIconComponent
-  readonly defaultVisible?: boolean
   readonly component: ComponentType<{
     readonly scope: AgentSessionScope
     readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
@@ -135,6 +127,7 @@ export interface AgentSessionDetailsSectionContribution extends SlotContribution
 }
 
 export interface AgentWorkspaceProvisionerOptionsProps {
+  readonly workspaceId?: string
   readonly parentPath: string
   readonly intent?: 'create' | 'fork'
   readonly sourceWorkingDirectory?: string
@@ -233,9 +226,7 @@ export interface AgentWorkspaceSourceProps {
  * workspace directory in `prepare`, while Host owns naming, icon selection,
  * and workspace registration.
  */
-export interface AgentWorkspaceSourceContribution extends SlotContributionBase {
-  readonly labelKey: string
-  readonly descriptionKey?: string
+export interface AgentWorkspaceSourceContribution extends WorkspaceSourceSlot {
   readonly icon?: PluginIconComponent
   readonly svgIcon?: PluginSvgIcon
   readonly component: ComponentType<AgentWorkspaceSourceProps>

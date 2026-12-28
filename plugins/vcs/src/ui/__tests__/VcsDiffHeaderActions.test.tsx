@@ -4,8 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentDiffHeaderActionProps } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload } from '../../events'
-import type { GitRefItem } from '../../server/rpcContract'
+import {
+  VCS_TURN_SNAPSHOTS_UPDATED_EVENT,
+  type VcsTurnSnapshotsUpdatedPayload,
+  type GitRefItem
+} from '../../contract/controls'
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
 import { makeVcsTargetScopeId } from '../vcsDiffScopeIds'
 
@@ -47,25 +50,32 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async () => {
 })
 
 let latestOnSelect: ((item: GitRefItem) => void) | null = null
+let latestActiveRef: string | undefined
 
 vi.mock('../GitRefPickerPopover', () => ({
-  GitRefPickerPopover: ({
-    activeRef,
-    triggerText,
-    triggerTestId,
-    onSelect
-  }: {
-    activeRef?: string
-    triggerText: string
-    triggerTestId: string
-    onSelect: (item: GitRefItem) => void
-  }) => {
-    latestOnSelect = onSelect
-    return (
-      <button type="button" data-testid={triggerTestId} data-active-ref={activeRef}>
-        {triggerText}
+  useGitRefPicker: () => ({ actions: { selectItem: (item: GitRefItem) => latestOnSelect?.(item) } }),
+  GitRefPicker: {
+    Root: ({
+      activeRef,
+      onSelect,
+      children
+    }: {
+      activeRef?: string
+      onSelect: (item: GitRefItem) => void
+      children: React.ReactNode
+    }) => {
+      latestOnSelect = onSelect
+      latestActiveRef = activeRef
+      return <>{children}</>
+    },
+    Trigger: ({ text, testId }: { text: string; testId: string }) => (
+      <button type="button" data-testid={testId} data-active-ref={latestActiveRef}>
+        {text}
       </button>
-    )
+    ),
+    Content: () => null,
+    List: () => null,
+    BranchRow: () => null
   }
 }))
 

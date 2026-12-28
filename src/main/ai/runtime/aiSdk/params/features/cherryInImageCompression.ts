@@ -63,7 +63,7 @@ function extractInlineImage(
     return data.protocol === 'data:' ? parseDataUrlBytes(data.toString(), mediaType) : null
   }
   if (typeof data === 'string') {
-    if (data.startsWith('data:')) return parseDataUrlBytes(data, mediaType)
+    if (/^data:/i.test(data)) return parseDataUrlBytes(data, mediaType)
     if (!COMPRESSIBLE_IMAGE_MIME_RE.test(mediaType)) return null
     if (!data || /^(?:https?:|file-)/i.test(data)) return null
     return { bytes: Buffer.from(data, 'base64'), mediaType, originalBase64Length: data.length }

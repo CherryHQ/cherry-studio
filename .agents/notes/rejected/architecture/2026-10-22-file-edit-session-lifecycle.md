@@ -6,7 +6,7 @@ English | [中文](2026-10-22-file-edit-session-lifecycle.zh.md)
 
 ## Problem
 
-Scope revision: [Independent file editing instances and bounded persistence](../../proposed/architecture/2026-10-23-independent-file-edit-lifecycle.md) now owns the proposed current-PR scope and acceptance gate. The broader design below is retained for its alternatives and future lifecycle discussion; its shared-session, observation-pool and close requirements are not additional delivery prerequisites. Implementation and acceptance evidence follow that revision.
+Scope revision: [Independent file editing instances and bounded persistence](../../implemented/architecture/2026-10-23-independent-file-edit-lifecycle.md) now owns the proposed current-PR scope and acceptance gate. The broader design below is retained for its alternatives and future lifecycle discussion; its shared-session, observation-pool and close requirements are not additional delivery prerequisites. Implementation and acceptance evidence follow that revision.
 
 Notes can expose one file's draft under another file's identity during a cached switch. Markdown normalization then triggers the page's string-comparison synchronization, which previously emitted an edit callback and saved the old content through the new file's model. The [bounded repair](../../archived/bug-fix/2026-10-22-notes-session-isolation.md) binds callbacks to model instances, hides mismatched snapshots, and makes rich-editor snapshot loading silent. It preserves the live Markdown getter. Its local regressions and Electron reproduction establish that repair, not the absence of races throughout the editing lifecycle.
 
@@ -425,7 +425,7 @@ Tests must control read/write completion with deferred operations and assert vis
 
 This broader lifecycle design—shared cross-feature drafts, canonical resource-key deduplication across path/entry aliases, single-writable-binding election, and a generic window/application close coordinator—was superseded rather than delivered.
 
-[Independent file editing instances and bounded persistence](../../proposed/architecture/2026-10-23-independent-file-edit-lifecycle.md) replaced this note's editing scope with independent editing instances and bounded persistence, dropping shared cross-feature drafts, address normalization in the I/O path, writer election, and close coordination as unnecessary prerequisites for preventing cross-file overwrites.
+[Independent file editing instances and bounded persistence](../../implemented/architecture/2026-10-23-independent-file-edit-lifecycle.md) replaced this note's editing scope with independent editing instances and bounded persistence, dropping shared cross-feature drafts, address normalization in the I/O path, writer election, and close coordination as unnecessary prerequisites for preventing cross-file overwrites.
 
 [File observation ownership and view consistency](../../implemented/architecture/2026-11-17-file-observation-and-view-consistency.md) delivered dedicated file observation (`FileObservationService`) and view consistency while retaining independent drafts, existing write leases, conditional saves, and recovery, explicitly without reinstating shared drafts, alias merging, writer election, or a window-close coordinator.
 
