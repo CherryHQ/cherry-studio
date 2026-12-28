@@ -86,6 +86,15 @@ describe('RedactionAuditService', () => {
     )
   })
 
+  it('keeps legacy exception text out of the audit list and detail response', () => {
+    const request = redactionAuditService.recordRequestAudit({ ...sample(), status: 'degraded', hits: [] })
+    dbh.sqlite
+      .prepare('UPDATE redaction_request_audit SET degraded_reason = ? WHERE id = ?')
+      .run('Error in /private/input', request.id)
+    expect(redactionAuditService.listRequests()[0].degradedReason).toBe('scan_failed')
+    expect(redactionAuditService.getRequestDetail(request.id)?.request.degradedReason).toBe('scan_failed')
+  })
+
   it('records audit summaries and hits atomically and aggregates overview, sources, and flow edges', () => {
     const now = Date.now()
     const email = 'alice@example.com'

@@ -5,7 +5,7 @@ import type { RedactionLayer, RedactionSettings } from '@shared/data/types/redac
 import { detectRules } from './detectors/ruleDetector'
 import { detectSecrets } from './detectors/secretDetector'
 import { filterFalsePositives } from './filters/falsePositiveFilter'
-import type { DetectedSpan, RedactionDetector } from './types'
+import type { DetectedSpan, DetectionContext, RedactionDetector } from './types'
 
 const LAYER_PRIORITY: Record<RedactionLayer, number> = {
   secret: 3,
@@ -40,7 +40,7 @@ export function detectSensitiveSpans(
   text: string,
   settings: RedactionSettings,
   extraDetectors: readonly RedactionDetector[] = [],
-  onIncomplete?: (reason: string) => void,
+  onIncomplete?: DetectionContext['onIncomplete'],
   regexDeadline?: number
 ): DetectedSpan[] {
   if (!text) return []

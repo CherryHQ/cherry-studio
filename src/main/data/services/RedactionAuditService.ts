@@ -10,11 +10,12 @@ import {
   redactionValueHitTable
 } from '@data/db/schemas/redactionAudit'
 import { loggerService } from '@logger'
-import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
+import { DEFAULT_REDACTION_SETTINGS, RedactionDegradedReasonSchema } from '@shared/data/types/redaction'
 import type {
   RedactionAuditRecord,
   RedactionAuditStatus,
   RedactionCategory,
+  RedactionDegradedReason,
   RedactionDistinctValueItem,
   RedactionFlowEdge,
   RedactionLayer,
@@ -53,7 +54,7 @@ export interface RecordRedactionRequestInput {
   providerName: string
   modelId: string
   status: RedactionAuditStatus
-  degradedReason?: string | null
+  degradedReason?: RedactionDegradedReason | null
   restoredCount?: number
   unrestoredCount?: number
   hits: RecordRedactionHitInput[]
@@ -69,6 +70,9 @@ export interface RedactionQueryFilter {
   offset?: number
 }
 
+// Older audit rows can contain exception messages. Keep them out of all DataApi responses.
+const storedReason = RedactionDegradedReasonSchema.nullable().catch('scan_failed')
+
 function toAuditRecord(row: RedactionRequestAuditRow): RedactionAuditRecord {
   return {
     id: row.id,
@@ -80,7 +84,7 @@ function toAuditRecord(row: RedactionRequestAuditRow): RedactionAuditRecord {
     providerName: row.providerName,
     modelId: row.modelId,
     status: row.status,
-    degradedReason: row.degradedReason ?? null,
+    degradedReason: storedReason.parse(row.degradedReason),
     redactedCount: row.redactedCount,
     distinctValueCount: row.distinctValueCount,
     restoredCount: row.restoredCount,
@@ -236,7 +240,7 @@ export class RedactionAuditService {
           providerName: input.providerName,
           modelId: input.modelId,
           status: input.status,
-          degradedReason: input.degradedReason ?? null,
+          degradedReason: storedReason.parse(input.degradedReason ?? null),
           redactedCount,
           distinctValueCount,
           restoredCount,

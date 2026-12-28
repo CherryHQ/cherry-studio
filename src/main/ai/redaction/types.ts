@@ -1,4 +1,9 @@
-import type { RedactionCategory, RedactionLayer, RedactionSettings } from '@shared/data/types/redaction'
+import type {
+  RedactionCategory,
+  RedactionDegradedReason,
+  RedactionLayer,
+  RedactionSettings
+} from '@shared/data/types/redaction'
 
 export interface DetectedSpan {
   start: number
@@ -13,7 +18,7 @@ export interface DetectedSpan {
 
 export interface DetectionContext {
   settings: RedactionSettings
-  onIncomplete?: (reason: string) => void
+  onIncomplete?: (reason: RedactionDegradedReason) => void
   /** Monotonic deadline shared by all custom regexes in this batch. */
   regexDeadline?: number
 }

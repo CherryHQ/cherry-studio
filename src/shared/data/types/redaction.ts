@@ -46,6 +46,17 @@ export const REDACTION_AUDIT_STATUSES = ['clean', 'redacted', 'degraded', 'bypas
 export const RedactionAuditStatusSchema = z.enum(REDACTION_AUDIT_STATUSES)
 export type RedactionAuditStatus = z.infer<typeof RedactionAuditStatusSchema>
 
+export const RedactionDegradedReasonSchema = z.enum([
+  'entries_unavailable',
+  'match_limit',
+  'model_failed',
+  'model_timeout',
+  'regex_timeout',
+  'scan_failed',
+  'scan_timeout'
+])
+export type RedactionDegradedReason = z.infer<typeof RedactionDegradedReasonSchema>
+
 export const REDACTION_STORAGE_MODES = ['encrypted', 'masked_only'] as const
 export const RedactionStorageModeSchema = z.enum(REDACTION_STORAGE_MODES)
 export type RedactionStorageMode = z.infer<typeof RedactionStorageModeSchema>
@@ -131,7 +142,7 @@ export const RedactionAuditRecordSchema = z.object({
   providerName: z.string(),
   modelId: z.string(),
   status: RedactionAuditStatusSchema,
-  degradedReason: z.string().nullable(),
+  degradedReason: RedactionDegradedReasonSchema.nullable(),
   redactedCount: z.number().int().nonnegative(),
   distinctValueCount: z.number().int().nonnegative(),
   restoredCount: z.number().int().nonnegative(),

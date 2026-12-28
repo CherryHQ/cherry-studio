@@ -265,7 +265,7 @@ describe('AuditConsoleSection', () => {
       id: 'req-2',
       sourceName: 'Second',
       status: 'degraded',
-      degradedReason: 'Detector timeout',
+      degradedReason: 'model_timeout',
       redactedCount: 0,
       restoredCount: 0,
       distinctValueCount: 0,
@@ -287,7 +287,7 @@ describe('AuditConsoleSection', () => {
     expect(screen.queryByRole('button', { name: 'settings.redaction.audit.add_whitelist' })).not.toBeInTheDocument()
     expect(screen.getByText('settings.redaction.audit.detail_loading')).toBeInTheDocument()
     await act(async () => pending.resolve({ request: second, hits: [] }))
-    expect(await screen.findByText('Detector timeout')).toBeInTheDocument()
+    expect(await screen.findByText('settings.redaction.audit.reason.model_timeout')).toBeInTheDocument()
     expect(screen.queryByText('settings.redaction.audit.no_hits')).not.toBeInTheDocument()
   })
 
