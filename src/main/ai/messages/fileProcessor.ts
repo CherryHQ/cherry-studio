@@ -236,7 +236,7 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   const normalized = sanitizeFilePartMediaType(materialized)
   // Validate only locally available formats in this contract. Do not fetch
   // remote URLs or reject other formats merely because this decoder lacks them.
-  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:'))
+  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !/^data:/i.test(normalized.url))
     return normalized
   // History images repeat on every native model call; validate each content once.
   const key = hash('sha256', normalized.url)
@@ -413,6 +413,7 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       // Metadata alone accepts truncated pixel data. Decode before passing through.
       await image.stats()
     }
+    let requiresResize = false
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
       const metadata = await sharp(bytes, {
@@ -423,7 +424,8 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       let height = metadata.pageHeight ?? metadata.height
       if (!width || !height) throw new Error('Image dimensions are unavailable')
       // Keep geometry intact for routes that do not request compression.
-      const clamped = Math.max(width, height) > MAX_ATTACHMENT_IMAGE_EDGE ? await clampImageForModel(bytes) : null
+      requiresResize = Math.max(width, height) > MAX_ATTACHMENT_IMAGE_EDGE
+      const clamped = requiresResize ? await clampImageForModel(bytes) : null
       if (clamped) {
         bytes = Buffer.from(clamped)
         const clampedMetadata = await sharp(bytes, {
@@ -466,8 +468,8 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
             .toBuffer()
       return { ...prepared, url: `data:${prepared.mediaType};base64,${Buffer.from(padded).toString('base64')}` }
     } catch (error) {
-      // An over-budget APNG must not reach the model at all; surface the per-file failure note.
-      if (error instanceof ImageDecodeError) throw error
+      // Falling back to the original after a required resize would send the oversized image.
+      if (requiresResize || error instanceof ImageDecodeError) throw error
       logger.warn('Failed to pad image attachment', {
         filename: normalized.filename,
         reason: error instanceof Error ? error.message : String(error)

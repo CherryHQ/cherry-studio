@@ -108,6 +108,11 @@ describe('materializeNativeFilePart — file:// inline', () => {
     expect(out).toBeNull()
   })
 
+  it('rejects undecodable image data: URLs with a mixed-case scheme', async () => {
+    const out = await materializeNativeFilePart(filePart({ url: 'DATA:image/png;base64,AAA', mediaType: 'image/png' }))
+    expect(out).toBeNull()
+  })
+
   it('leaves http(s) URLs untouched', async () => {
     const out = await materializeNativeFilePart(filePart({ url: 'https://example.com/a.png', mediaType: 'image/png' }))
     expect(out?.url).toBe('https://example.com/a.png')
@@ -295,6 +300,23 @@ describe('attachment image padding', () => {
     })
     try {
       expect(await materializeNativeFilePart(part)).toEqual(part)
+    } finally {
+      extend.mockRestore()
+    }
+  })
+
+  it('does not send the original oversized animation if padding fails after resizing', async () => {
+    const width = 9000
+    const raw = Buffer.concat([Buffer.alloc(width * 3, 40), Buffer.alloc(width * 3, 200)])
+    const bytes = await sharp(raw, { raw: { width, height: 2, channels: 3, pageHeight: 1 } })
+      .gif({ delay: [100, 200] })
+      .toBuffer()
+    const part = filePart({ url: `data:image/gif;base64,${bytes.toString('base64')}`, mediaType: 'image/gif' })
+    const extend = vi.spyOn(sharp.prototype, 'extend').mockImplementationOnce(() => {
+      throw new Error('encoder failed')
+    })
+    try {
+      expect(await materializeNativeFilePart(part)).toBeNull()
     } finally {
       extend.mockRestore()
     }
