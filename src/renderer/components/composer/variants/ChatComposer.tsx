@@ -401,6 +401,7 @@ const ChatComposerRoot = ({
     initialDraftRef.current = { scopeKey: draftCacheScopeKey, draft: readChatDraftCache(draftCacheScopeKey) }
   }
   const initialDraft = initialDraftRef.current.draft
+  const [draftRevision, setDraftRevision] = useState(0)
   const initialState = useMemo(
     () => ({
       files: initialDraft.files,
@@ -416,6 +417,7 @@ const ChatComposerRoot = ({
   return (
     <MessageEditingProvider scopeKey={resolvedScopeKey}>
       <ComposerToolRuntimeProvider
+        key={draftRevision}
         initialState={initialState}
         actions={{
           addNewTopic: () => actionsRef.current.addNewTopic(),
@@ -435,6 +437,10 @@ const ChatComposerRoot = ({
             externalContextControls={externalContextControls}
             onConversationControlsChange={onConversationControlsChange}
             initialDraft={initialDraft}
+            onDraftRefresh={(draft) => {
+              initialDraftRef.current = { scopeKey: draftCacheScopeKey, draft }
+              setDraftRevision((revision) => revision + 1)
+            }}
             draftCacheScopeKey={draftCacheScopeKey}
             actionsRef={actionsRef}
             onSend={onSend}
@@ -461,6 +467,7 @@ const ChatComposerRoot = ({
 interface ChatComposerInnerProps extends Omit<ChatComposerProps, 'scopeKey'>, ChatComposerPresentationProps {
   scopeKey: string
   initialDraft: ChatComposerDraftCache
+  onDraftRefresh: (draft: ChatComposerDraftCache) => void
   draftCacheScopeKey: string
   actionsRef: React.RefObject<ProviderActionHandlers>
   renderControls: ChatComposerControlsRenderer
@@ -481,6 +488,7 @@ const ChatComposerInner = ({
   externalContextControls = false,
   onConversationControlsChange,
   initialDraft,
+  onDraftRefresh,
   draftCacheScopeKey,
   actionsRef,
   onSend,
@@ -1269,7 +1277,15 @@ const ChatComposerInner = ({
 
   const applyDraftScopeSwitch = useEffectEvent((nextScopeKey: string) => {
     const prevScopeKey = activeDraftScopeKeyRef.current
-    if (prevScopeKey === nextScopeKey) return
+    if (prevScopeKey === nextScopeKey) {
+      // Activity reconnects effects with the old editor still mounted. Only reseed the
+      // editor and its tools when another tab actually changed the shared draft.
+      const previous = lastSyncedDraftRef.current
+      if (composerMountedRef.current || !previous || editingMessage || isInputHistoryActive) return
+      const latest = readChatDraftCache(nextScopeKey, previous)
+      if (!isSameChatDraftCache(previous, latest)) onDraftRefresh(latest)
+      return
+    }
 
     persistFinalDraft(prevScopeKey)
     activeDraftScopeKeyRef.current = nextScopeKey
@@ -1309,7 +1325,6 @@ const ChatComposerInner = ({
   })
 
   useLayoutEffect(() => {
-    if (activeDraftScopeKeyRef.current === draftCacheScopeKey) return
     applyDraftScopeSwitch(draftCacheScopeKey)
   }, [draftCacheScopeKey])
 

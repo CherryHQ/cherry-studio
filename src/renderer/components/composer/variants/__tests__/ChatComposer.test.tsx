@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
@@ -4133,6 +4134,33 @@ describe('ChatComposer', () => {
       }),
       expect.any(Number)
     )
+  })
+
+  it('continues the newer draft when returning to the original tab and appending text', () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const tab = (mode: 'visible' | 'hidden') => (
+      <KeepAliveActivity mode={mode}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </KeepAliveActivity>
+    )
+
+    const original = render(tab('visible'))
+    act(() => mocks.surfaceProps?.onTextChange('Monday meeting\nBring notes'))
+    original.rerender(tab('hidden'))
+    const copy = render(tab('visible'))
+    act(() => mocks.surfaceProps?.onTextChange('Friday meeting\nBring notes'))
+    copy.unmount()
+
+    original.rerender(tab('visible'))
+    expect(mocks.surfaceProps?.text).toBe('Friday meeting\nBring notes')
+    act(() => mocks.surfaceProps?.onTextChange(mocks.surfaceProps.text + '. Bring coffee.'))
+    original.unmount()
+    expect(cache.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: 'Friday meeting\nBring notes. Bring coffee.'
+    })
   })
 
   it('does not let an unedited composer overwrite a newer draft from another tab on unmount', () => {

@@ -36,9 +36,9 @@ export function normalizeChatDraftCache(draft: ChatComposerDraftCache): ChatComp
   return draft
 }
 
-export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
+export function readChatDraftCache(topicId: string, fallback = EMPTY_DRAFT_CACHE): ChatComposerDraftCache {
   const cached = cacheService.get(getChatDraftCacheKey(topicId))
-  if (!isRecord(cached)) return EMPTY_DRAFT_CACHE
+  if (!isRecord(cached)) return fallback
 
   return normalizeChatDraftCache({
     text: typeof cached.text === 'string' ? cached.text : '',
