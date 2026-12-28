@@ -1,25 +1,46 @@
+import dayjs from 'dayjs'
 import { ChevronLeft, CornerDownLeft, Loader2, Settings2, X } from 'lucide-react'
-import { type ReactNode, useRef } from 'react'
+import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { AgentDiffSourceContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import {
   RightPanel,
   type RightPanelCapability,
   type RightPanelComponentProps,
+  RightPanelHeaderControls,
   RightPanelProvider,
   RightPanelViewport,
-  useRightPanelActions
+  useRightPanelActions,
+  useRightPanelState
 } from '@renderer/components/chat/panes/Shell'
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
+import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/components/diff/LazyDiffReviewPanel'
+import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { cn } from '@renderer/utils/style'
-import type { WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { AssistantEntry, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 
 import { PlansPanel } from './PlanCard'
 import { AttachmentButtons, WorkNotices, WorkStatusBadge, workStatusKeys } from './WorkCard'
 import { WorkModelPanel } from './WorkModelPanel'
 import { WorkProcess } from './WorkProcess'
+import { WorkWorktreeSection } from './WorkWorktreeSection'
+
+const EMPTY_PA_DIFF_SOURCE: AgentDiffSourceContribution = {
+  id: 'pa-worktree-empty',
+  listScopes: () => [],
+  listFiles: async () => [],
+  loadFileDiff: async () => {
+    throw new Error('No built-in PA diff content')
+  }
+}
+
+function formatBriefTimestamp(createdAt: number): string {
+  const time = dayjs(createdAt)
+  return time.isSame(dayjs(), 'day') ? time.format('HH:mm') : time.format('MM/DD HH:mm')
+}
 
 export type SidebarTab = 'work' | 'plans'
 
@@ -69,9 +90,20 @@ type Details = {
   pendingApprovals?: readonly PersonalAssistantApproval[]
   onRespondApproval?: (approvalId: string, approved: boolean) => Promise<boolean>
   onPreviewWork?: (workRef: string) => void
+  briefEntry?: AssistantEntry
+  onOpenQuietHoursSettings?: () => void
+  onDiffLineComment?: (work: WorkCardData, filePath: string, comment: DiffLineComment) => void
+  onRequestRebase?: (work: WorkCardData, conflictFiles: string[]) => void
+  onWorktreeReleased?: () => void
 }
 
-type Scope = Details & { title: string }
+type Scope = Details & {
+  title: string
+  diffActive: boolean
+  diffTargetRequest: DiffReviewTargetRequest | null
+  onOpenDiff: (filePath?: string) => void
+  onCloseDiff: () => void
+}
 
 function WorkListDot({ status }: { status: WorkCardData['status'] | 'awaiting' }) {
   if (status === 'awaiting') return <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-warning" />
@@ -83,9 +115,10 @@ function WorkListDot({ status }: { status: WorkCardData['status'] | 'awaiting' }
   return <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-muted-foreground" />
 }
 
-function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
+function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
   const { t } = useTranslation()
   const rightPanelActions = useRightPanelActions()
+  const rightPanelState = useRightPanelState()
   const panelRef = useRef<HTMLDivElement>(null)
   const {
     title,
@@ -105,11 +138,71 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
     onContinue,
     pendingApprovals,
     onRespondApproval,
-    onPreviewWork
+    onPreviewWork,
+    briefEntry,
+    onOpenQuietHoursSettings,
+    onDiffLineComment,
+    onRequestRebase,
+    onWorktreeReleased,
+    diffActive,
+    diffTargetRequest,
+    onOpenDiff,
+    onCloseDiff
   } = scope
   const hasPendingApprovals = Boolean(pendingApprovals?.length)
   const available = work ? work.blocker !== 'unavailable' : false
   const showPlans = schedulingEnabled === true && tab === 'plans'
+  const activeWorktree = work?.worktree && work.worktree.releasedAt === null ? work.worktree : null
+  const worktreeSessionId = activeWorktree?.sessionId
+  const worktreePath = activeWorktree?.path
+  const workWorkspaceId = work?.workspaceId ?? ''
+  const isWorkStreaming = work?.status === 'running'
+  const diffScope = useMemo(
+    () =>
+      worktreeSessionId && worktreePath
+        ? {
+            sessionId: worktreeSessionId,
+            workspaceId: workWorkspaceId,
+            workspacePath: worktreePath,
+            isStreaming: isWorkStreaming
+          }
+        : null,
+    [isWorkStreaming, workWorkspaceId, worktreePath, worktreeSessionId]
+  )
+
+  if (diffActive && work && activeWorktree && diffScope) {
+    const handleBackToWork = () => {
+      if (rightPanelState.presentationMaximized) rightPanelActions.minimize()
+      onCloseDiff()
+    }
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-background">
+        <div
+          data-right-pane-header
+          className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5 [-webkit-app-region:no-drag]">
+          <button
+            type="button"
+            onClick={handleBackToWork}
+            className="-ml-1.5 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+            <ChevronLeft aria-hidden className="size-3.5 shrink-0" />
+            <span>{t('personal_assistant.worktree.back_to_work')}</span>
+          </button>
+          <RightPanelHeaderControls canMaximize />
+        </div>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <LazyDiffReviewPanel
+            active={active}
+            scope={diffScope}
+            builtInSource={EMPTY_PA_DIFF_SOURCE}
+            targetRequest={diffTargetRequest}
+            onLineComment={
+              onDiffLineComment ? (filePath, comment) => onDiffLineComment(work, filePath, comment) : undefined
+            }
+          />
+        </div>
+      </div>
+    )
+  }
 
   const count = groups.awaiting.length + groups.running.length + groups.recent.length
   const workGroups = [
@@ -200,6 +293,53 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
 
       {showPlans ? (
         <PlansPanel />
+      ) : briefEntry?.briefItems?.length ? (
+        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-4' }}>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col items-start gap-1">
+              <button
+                type="button"
+                aria-label={t('common.back')}
+                onClick={onBackToList}
+                className="-ml-1.5 mb-0.5 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                <ChevronLeft aria-hidden className="size-3.5 shrink-0" />
+                <span>{t('personal_assistant.work.list')}</span>
+              </button>
+              <h2 className="flex items-center gap-1.5 text-sm leading-5 font-semibold text-foreground">
+                <span aria-hidden>🌙</span>
+                <span>{t('personal_assistant.brief.panel_title')}</span>
+              </h2>
+              <p className="text-xs text-muted-foreground">{t('personal_assistant.brief.panel_description')}</p>
+            </div>
+            <ul className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-card">
+              {briefEntry.briefItems.map((item) => (
+                <li key={item.id} className="space-y-1 px-3.5 py-2.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                      {item.title || t('personal_assistant.notice_badge')}
+                    </span>
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {formatBriefTimestamp(item.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-xs leading-5 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+                    {item.text}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            {onOpenQuietHoursSettings ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenQuietHoursSettings}
+                className="w-fit text-xs">
+                {t('personal_assistant.brief.adjust_settings')}
+              </Button>
+            ) : null}
+          </div>
+        </ScrollArea>
       ) : workRef !== undefined ? (
         !work ? (
           <div className="space-y-3 p-4">
@@ -264,6 +404,16 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
                   </div>
                   <WorkNotices work={work} hasPendingApproval={hasPendingApprovals} />
                 </div>
+
+                {work.worktree ? (
+                  <WorkWorktreeSection
+                    work={work}
+                    artifactScope={artifactScope}
+                    onOpenDiff={onOpenDiff}
+                    onRequestRebase={onRequestRebase}
+                    onReleased={onWorktreeReleased}
+                  />
+                ) : null}
 
                 {work.artifacts.length > 0 ? (
                   <section className="space-y-2">
@@ -370,11 +520,11 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
 const panels: RightPanelCapability<Scope>[] = [
   {
     component: WorkDetails,
-    resolve: ({ title }) => ({
+    resolve: ({ title, diffActive }) => ({
       id: 'work-details',
       instanceKey: 'work-details',
       headerMode: 'content',
-      canMaximize: false,
+      canMaximize: diffActive,
       title,
       readiness: 'ready',
       whenHidden: 'close'
@@ -395,9 +545,47 @@ export function WorkDetailsPanel({
   onClose: () => void
 }) {
   const { t } = useTranslation()
+  const [diffReview, setDiffReview] = useState<{ workRef: string; filePath?: string; seq: number } | null>(null)
   const title = t('personal_assistant.work.details')
-  const asideLabel =
-    details.tab === 'plans' && details.schedulingEnabled === true
+  const diffActive = Boolean(
+    open &&
+    diffReview &&
+    details.workRef &&
+    diffReview.workRef === details.workRef &&
+    details.work?.worktree &&
+    details.work.worktree.releasedAt === null &&
+    !details.briefEntry &&
+    !(details.schedulingEnabled === true && details.tab === 'plans')
+  )
+  const diffTargetRequest = useMemo<DiffReviewTargetRequest | null>(() => {
+    if (!diffActive || !diffReview || !details.work?.worktree) return null
+    const baseRef = details.work.worktree.baseRef?.replace(/^refs\/heads\//, '')
+    const scopeId = baseRef ? `vcs:target:${encodeURIComponent(baseRef)}` : 'vcs:working'
+    return {
+      seq: diffReview.seq,
+      target: {
+        kind: 'scope',
+        scopeId,
+        ...(diffReview.filePath ? { filePath: diffReview.filePath } : {})
+      }
+    }
+  }, [details.work?.worktree, diffActive, diffReview])
+  const handleOpenDiff = (filePath?: string) => {
+    if (!details.workRef) return
+    setDiffReview((prev) => ({ workRef: details.workRef!, filePath, seq: (prev?.seq ?? 0) + 1 }))
+  }
+  const handleCloseDiff = () => setDiffReview(null)
+  const handleBackToList = () => {
+    setDiffReview(null)
+    details.onBackToList()
+  }
+  const handleClose = () => {
+    setDiffReview(null)
+    onClose()
+  }
+  const asideLabel = details.briefEntry
+    ? t('personal_assistant.brief.panel_title')
+    : details.tab === 'plans' && details.schedulingEnabled === true
       ? t('personal_assistant.plan.list')
       : details.workRef !== undefined
         ? details.work?.title || title
@@ -405,10 +593,18 @@ export function WorkDetailsPanel({
   return (
     <RightPanelProvider
       capabilities={panels}
-      scope={{ ...details, title }}
+      scope={{
+        ...details,
+        onBackToList: handleBackToList,
+        title,
+        diffActive,
+        diffTargetRequest,
+        onOpenDiff: handleOpenDiff,
+        onCloseDiff: handleCloseDiff
+      }}
       defaultOpen={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose()
+        if (!nextOpen) handleClose()
       }}>
       <ConversationShell
         hideLeftPane

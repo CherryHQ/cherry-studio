@@ -1,9 +1,11 @@
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { type FormEvent, type ReactElement, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Alert,
   Button,
+  Checkbox,
   ConfirmDialog,
   DateTimePicker,
   Dialog,
@@ -16,6 +18,7 @@ import {
   FieldError,
   FieldLabel,
   Input,
+  Label,
   ScrollArea,
   Select,
   SelectContent,
@@ -41,7 +44,7 @@ import {
 import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
-import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
+import type { PlanCardData, PlanRunReceipt } from '@shared/data/api/schemas/paSchedules'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { InputFor } from '@shared/ipc/types'
 
@@ -88,6 +91,22 @@ const blockers = {
   binding: 'personal_assistant.plan.binding_unavailable'
 } as const satisfies Record<NonNullable<PlanCardData['blocker']>, string>
 
+const receiptOutcomes = {
+  notified: 'personal_assistant.plan.receipt.notified',
+  dispatched_work: 'personal_assistant.plan.receipt.dispatched_work',
+  no_change: 'personal_assistant.plan.receipt.no_change',
+  quiet_hours: 'personal_assistant.plan.receipt.quiet_hours',
+  failed: 'personal_assistant.plan.receipt.failed',
+  missed: 'personal_assistant.plan.receipt.missed'
+} as const satisfies Record<PlanRunReceipt['outcome'], string>
+
+function receiptDotClass(outcome: PlanRunReceipt['outcome']): string {
+  if (outcome === 'failed') return 'bg-error'
+  if (outcome === 'missed') return 'bg-warning'
+  if (outcome === 'quiet_hours') return 'bg-info'
+  return 'bg-success'
+}
+
 function planTime(value: string | number, timezone: string, language: string) {
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return undefined
@@ -106,6 +125,7 @@ type Draft = {
   instruction: string
   delivery: PlanCardData['delivery']
   condition: string
+  notifyDuringQuietHours: boolean
 }
 
 type DraftError = 'instruction' | 'delivery' | 'condition' | 'schedule'
@@ -117,7 +137,8 @@ function draftFor(plan: PlanCardData): Draft {
     schedule: { ...triggerToFormState(plan.trigger), timeoutMinutes: '' },
     instruction: plan.instruction,
     delivery: plan.delivery,
-    condition: plan.condition ?? ''
+    condition: plan.condition ?? '',
+    notifyDuringQuietHours: Boolean(plan.notifyDuringQuietHours)
   }
 }
 
@@ -147,6 +168,9 @@ function patchFor(draft: Draft): EditPatch | DraftError {
     const preserved = preserveCompatibleTriggerMetadata(base.trigger, parsed)
     const trigger = preserved.kind === 'cron' ? { ...preserved, timezone } : preserved
     if (!triggersEqual(base.trigger, trigger)) patch.trigger = trigger
+  }
+  if (draft.notifyDuringQuietHours !== Boolean(base.notifyDuringQuietHours)) {
+    patch.notifyDuringQuietHours = draft.notifyDuringQuietHours
   }
   return patch
 }
@@ -186,7 +210,10 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
   const [conflictRevision, setConflictRevision] = useState<number>()
   const [removeRevision, setRemoveRevision] = useState<number>()
   const [invalid, setInvalid] = useState<DraftError>()
+  const [receiptsExpanded, setReceiptsExpanded] = useState(false)
   const planActions = plan.actions
+  const recentRuns = plan.recentRuns?.slice(0, 5) ?? []
+  const latestRun = recentRuns[0]
   const pendingRun = runRequests.get(plan.id)
   const language = i18n.resolvedLanguage ?? i18n.language
   const numbers = new Intl.NumberFormat(language)
@@ -294,6 +321,9 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
       ) {
         latest.delivery = draft.delivery
         latest.condition = draft.condition
+      }
+      if (draft.notifyDuringQuietHours !== base.notifyDuringQuietHours) {
+        latest.notifyDuringQuietHours = draft.notifyDuringQuietHours
       }
     }
     setDraft(latest)
@@ -406,6 +436,73 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
         <p role="status" className="text-sm text-muted-foreground">
           {t('personal_assistant.plan.run_requested')}
         </p>
+      ) : null}
+      {latestRun ? (
+        <div className="space-y-1.5 rounded-lg border border-border-subtle bg-muted/20 px-3 py-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', receiptDotClass(latestRun.outcome))} />
+              {when(latestRun.at) ? (
+                <span className="shrink-0 tabular-nums text-muted-foreground">{when(latestRun.at)}</span>
+              ) : null}
+              <span className="min-w-0 truncate text-foreground">{t(receiptOutcomes[latestRun.outcome])}</span>
+              {latestRun.workRef ? (
+                <span className="shrink-0 font-mono text-muted-foreground">#{latestRun.workRef}</span>
+              ) : null}
+            </div>
+            {recentRuns.length > 1 || latestRun.summary ? (
+              <button
+                type="button"
+                aria-expanded={receiptsExpanded}
+                onClick={() => setReceiptsExpanded((prev) => !prev)}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground">
+                <span>
+                  {t(
+                    receiptsExpanded
+                      ? 'personal_assistant.plan.receipt.collapse'
+                      : 'personal_assistant.plan.receipt.history'
+                  )}
+                </span>
+                {receiptsExpanded ? (
+                  <ChevronUp aria-hidden className="size-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown aria-hidden className="size-3.5 shrink-0" />
+                )}
+              </button>
+            ) : null}
+          </div>
+          {receiptsExpanded ? (
+            <div className="space-y-1.5 border-t border-border-subtle pt-1.5">
+              {latestRun.summary ? (
+                <p className="pl-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">{latestRun.summary}</p>
+              ) : null}
+              {recentRuns.length > 1 ? (
+                <ul className="space-y-1">
+                  {recentRuns.slice(1).map((run) => (
+                    <li key={run.id} className="space-y-0.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          aria-hidden
+                          className={cn('size-1.5 shrink-0 rounded-full', receiptDotClass(run.outcome))}
+                        />
+                        {when(run.at) ? (
+                          <span className="shrink-0 tabular-nums text-muted-foreground">{when(run.at)}</span>
+                        ) : null}
+                        <span className="min-w-0 truncate text-foreground">{t(receiptOutcomes[run.outcome])}</span>
+                        {run.workRef ? (
+                          <span className="shrink-0 font-mono text-muted-foreground">#{run.workRef}</span>
+                        ) : null}
+                      </div>
+                      {run.summary ? (
+                        <p className="pl-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">{run.summary}</p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : null}
       {planActions.length ? (
         <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-border-subtle pt-2.5">
@@ -755,6 +852,17 @@ function PlanEditFields({
         </Field>
       ) : null}
       {invalid === 'schedule' ? <Alert type="error" message={t('agent.tasks.error.triggerInvalid')} /> : null}
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id={`${id}-notify-quiet-hours`}
+          checked={draft.notifyDuringQuietHours}
+          disabled={disabled}
+          onCheckedChange={(checked) => onChange({ ...draft, notifyDuringQuietHours: checked === true })}
+        />
+        <Label htmlFor={`${id}-notify-quiet-hours`} className="text-sm font-normal text-foreground">
+          {t('personal_assistant.plan.notify_during_quiet_hours')}
+        </Label>
+      </div>
     </>
   )
 }
