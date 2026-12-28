@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { vaultMask } from '@renderer/utils/vaultCredentials'
+import { preferenceService } from '@data/PreferenceService'
 import type { FileProcessorId } from '@shared/data/preference/preferenceTypes'
 
 import { removeStoredApiKey } from '../../utils/apiKeys'
@@ -42,7 +42,7 @@ export function useFileProcessingApiKeyList({
     async (nextKeys: string[]) => {
       const normalizedKeys = normalizeFileProcessingApiKeys(nextKeys)
       await onSetApiKeys(processorId, normalizedKeys)
-      setKeys(normalizedKeys.map(() => vaultMask))
+      setKeys(preferenceService.getCachedValue('feature.file_processing.overrides')?.[processorId]?.apiKeys ?? [])
     },
     [onSetApiKeys, processorId]
   )

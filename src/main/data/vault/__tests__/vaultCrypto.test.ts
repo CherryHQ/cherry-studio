@@ -2,9 +2,10 @@ import { randomBytes } from 'node:crypto'
 
 import { describe, expect, it } from 'vitest'
 
-import { encodeVaultSecretKey, decodeVaultSecretKey, makeVaultRef } from '@shared/utils/vault'
+import { encodeVaultSecretKey } from '@shared/utils/vault'
 
 import { decryptSecretPayload, encryptSecretPayload, formatMaskedHint, type VaultSecretIdentity } from '../vaultCrypto'
+import { makeVaultRef } from '../vaultRefs'
 import { assertExpectedVaultRef, isSecretRevealable } from '../vaultRefs'
 
 describe('vault encryption and references', () => {
@@ -35,7 +36,6 @@ describe('vault encryption and references', () => {
   it('keeps reference segments distinct and rejects references to other fields', () => {
     const segments = ['OpenAI', 'a/b', '%_', '密钥']
     const encoded = encodeVaultSecretKey(segments)
-    expect(decodeVaultSecretKey(encoded)).toEqual(segments)
     expect(encoded).not.toBe(encodeVaultSecretKey(['OpenAI', 'a', 'b', '%_', '密钥']))
     const ref = makeVaultRef('providers', encoded)
     expect(() => assertExpectedVaultRef(ref, 'providers', encoded)).not.toThrow()

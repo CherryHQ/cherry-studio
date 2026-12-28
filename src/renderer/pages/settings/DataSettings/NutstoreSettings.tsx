@@ -87,7 +87,7 @@ const NutstoreSettings: FC = () => {
   useEffect(() => {
     async function decryptTokenEffect() {
       if (nutstoreToken) {
-        const decrypted = await ipcApi.request('nutstore.decrypt_token', undefined)
+        const decrypted = await ipcApi.request('nutstore.decrypt_token')
 
         if (decrypted) {
           setNutstoreUsername(decrypted.username)

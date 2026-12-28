@@ -1,5 +1,4 @@
 import {
-  decryptToken,
   getNutstoreSSOUrl,
   getSavedNutstoreAccount,
   listSavedNutstoreDirectory
@@ -9,8 +8,8 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const nutstoreHandlers: IpcHandlersFor<typeof nutstoreRequestSchemas> = {
   'nutstore.get_sso_url': () => getNutstoreSSOUrl(),
-  'nutstore.decrypt_token': async (token) => {
-    const account = token ? await decryptToken(token) : await getSavedNutstoreAccount()
+  'nutstore.decrypt_token': async () => {
+    const account = await getSavedNutstoreAccount()
     return account ? { username: account.username, userid: account.userid } : null
   },
   'nutstore.get_directory_contents': ({ path }) => listSavedNutstoreDirectory(path)

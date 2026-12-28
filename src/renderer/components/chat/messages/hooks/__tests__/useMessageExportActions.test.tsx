@@ -177,6 +177,7 @@ describe('message export actions', () => {
   })
 
   it('preserves the extra Notion topic heading only for selected-message exports', async () => {
+    await preferenceService.set('data.integration.notion.api_key', '••••••••')
     await preferenceService.set('data.integration.notion.database_id', 'test-database')
     const result = renderExports('Topic name')
     await act(async () => {
@@ -199,6 +200,7 @@ describe('message export actions', () => {
   it.each(['yuque', 'joplin', 'siyuan'] as const)(
     'reports %s HTTP failures and exports real combined content on retry',
     async (target) => {
+      await preferenceService.set(`data.integration.${target}.token`, '••••••••')
       await preferenceService.set('data.integration.yuque.repo_id', 'repo')
       await preferenceService.set('data.integration.joplin.url', 'http://joplin.test')
       await preferenceService.set('data.integration.siyuan.api_url', 'http://siyuan.test')

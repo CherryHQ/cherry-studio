@@ -61,7 +61,7 @@ export const codeCliRequestSchemas = {
     }),
     // content === null ⇔ the file does not exist (ENOENT); other read errors reject.
     output: z.object({
-      preview: z.object({ revision: z.string(), credentialMatchesProvider: z.boolean() }).optional(),
+      preview: z.object({ credentialMatchesProvider: z.boolean() }).optional(),
       files: z.array(
         z.object({
           target: z.enum(CLI_CONFIG_TARGET_IDS),
@@ -77,7 +77,6 @@ export const codeCliRequestSchemas = {
     // this route at an arbitrary file.
     input: z.object({
       cliTool: z.enum(FILE_CONFIGURED_CLI_TOOL_IDS),
-      previewRevision: z.string().optional(),
       expectedFiles: z
         .array(z.object({ target: z.enum(CLI_CONFIG_TARGET_IDS), content: z.string().nullable() }))
         .optional(),

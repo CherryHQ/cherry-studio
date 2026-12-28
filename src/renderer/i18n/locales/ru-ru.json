@@ -7906,6 +7906,7 @@
   "settings.use_system_title_bar.title": "Использовать системную строку заголовка (Linux)",
   "settings.vault.backupWarning": "Резервная копия содержит незашифрованные ключи API и пароли. Храните её в безопасном месте.",
   "settings.vault.clear": "Очистить",
+  "settings.vault.clearField": "Очистить {{label}}",
   "settings.vault.copy": "Копировать",
   "settings.vault.hide": "Скрыть учётные данные",
   "settings.vault.operationFailed": "Не удалось выполнить операцию с хранилищем.",

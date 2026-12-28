@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "Sử dụng thanh tiêu đề hệ thống (Linux)",
   "settings.vault.backupWarning": "Bản sao lưu chứa khóa API và mật khẩu chưa mã hóa. Hãy lưu ở nơi an toàn.",
   "settings.vault.clear": "Xóa",
+  "settings.vault.clearField": "Xóa {{label}}",
   "settings.vault.copy": "Sao chép",
   "settings.vault.hide": "Ẩn thông tin xác thực",
   "settings.vault.operationFailed": "Thao tác với kho bảo mật thất bại.",

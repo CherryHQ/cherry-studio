@@ -7789,6 +7789,7 @@
   "settings.use_system_title_bar.title": "Usa barra del titolo di sistema (Linux)",
   "settings.vault.backupWarning": "Il backup contiene chiavi API e password in chiaro. Conservalo in un luogo sicuro.",
   "settings.vault.clear": "Cancella",
+  "settings.vault.clearField": "Cancella {{label}}",
   "settings.vault.copy": "Copia",
   "settings.vault.hide": "Nascondi credenziale",
   "settings.vault.operationFailed": "Operazione sulla cassaforte non riuscita.",

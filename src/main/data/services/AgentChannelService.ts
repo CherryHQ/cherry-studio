@@ -312,9 +312,13 @@ export class AgentChannelService {
       if (credentialsChanged) {
         const previous = normalizeChannelConfig(existing.config)
         const patch = normalizeChannelConfig(configPatch ?? updates.config)
-        const draft = { ...previous, ...patch }
+        const draft = configPatch !== undefined ? { ...previous, ...patch } : patch
         for (const key of channelSecrets) {
-          if (!Object.hasOwn(patch, key)) continue
+          if (!Object.hasOwn(patch, key)) {
+            if (configPatch === undefined && previous[key])
+              application.get('VaultService').deleteSecretTx(tx, channelField(id, key))
+            continue
+          }
           const value = patch[key]
           if (value !== null && typeof value !== 'string') continue
           const old = typeof previous[key] === 'string' ? previous[key] : undefined

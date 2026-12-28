@@ -151,6 +151,7 @@ export class MockMainPreferenceService {
   )
 
   // Mock utility methods
+  public loadStorageCache = vi.fn()
   public refreshVaultPreferences = vi.fn(async () => {})
 
   public getAll = vi.fn((): UnifiedPreferenceType => {

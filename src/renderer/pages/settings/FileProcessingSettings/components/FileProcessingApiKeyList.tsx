@@ -172,6 +172,7 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ processor
 
 export const FileProcessingApiKeyList: FC<FileProcessingApiKeyListProps> = ({ processorId, apiKeys, onSetApiKeys }) => {
   const { t } = useTranslation()
+  const [version, setVersion] = useState(0)
   const { keys, displayItems, hasPendingNewKey, addPendingKey, updateListItem, removeListItem } =
     useFileProcessingApiKeyList({
       processorId,
@@ -189,11 +190,18 @@ export const FileProcessingApiKeyList: FC<FileProcessingApiKeyListProps> = ({ pr
             <div>
               {displayItems.map((item) => (
                 <FileProcessingApiKeyItem
-                  key={item.id}
+                  key={version + ':' + item.id}
                   processorId={processorId}
                   item={item}
-                  onUpdate={(key) => updateListItem(item, key)}
-                  onRemove={() => removeListItem(item)}
+                  onUpdate={async (key) => {
+                    const result = await updateListItem(item, key)
+                    if (result.isValid) setVersion((v) => v + 1)
+                    return result
+                  }}
+                  onRemove={async () => {
+                    await removeListItem(item)
+                    setVersion((v) => v + 1)
+                  }}
                 />
               ))}
             </div>

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AwsBedrockSettings from '@renderer/pages/settings/ProviderSettings/ProviderSpecific/AwsBedrockSettings'
@@ -78,19 +78,26 @@ describe('AwsBedrockSettings', () => {
     useProviderAuthConfigMock.mockReturnValue({ data: null })
   })
 
-  it('shows IAM credentials when authType is iam-aws', () => {
+  it('clears IAM drafts after save and on provider change', async () => {
     useProviderMock.mockReturnValue({
       provider: { id: 'aws-bedrock', authType: 'iam-aws' },
       updateAuthConfig: updateAuthConfigMock
     })
     useProviderAuthConfigMock.mockReturnValue({
-      data: { type: 'iam-aws', region: 'us-east-1', accessKeyId: 'access-key', secretAccessKey: 'secret-key' }
+      data: { type: 'iam-aws', region: 'us-east-1', hasSecret: true }
     })
 
-    render(<AwsBedrockSettings providerId="aws-bedrock" />)
-
-    expect(screen.getByDisplayValue('access-key')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('secret-key')).toBeInTheDocument()
+    const view = render(<AwsBedrockSettings providerId="aws-bedrock" />)
+    const [access, secret] = screen.getAllByPlaceholderText('settings.vault.secretSet')
+    fireEvent.change(access, { target: { value: 'replacement' } })
+    fireEvent.blur(access)
+    await waitFor(() => expect(access).toHaveValue(''))
+    expect(updateAuthConfigMock).toHaveBeenCalledWith(expect.objectContaining({ accessKeyId: 'replacement' }))
+    fireEvent.change(secret, { target: { value: 'draft' } })
+    view.rerender(<AwsBedrockSettings providerId="other" />)
+    expect(secret).toHaveValue('')
+    fireEvent.click(screen.getByText('settings.vault.clear'))
+    expect(updateAuthConfigMock).toHaveBeenLastCalledWith({ type: 'iam-aws', region: 'us-east-1' }, true)
     expect(screen.queryByDisplayValue('bedrock-api-key')).not.toBeInTheDocument()
   })
 
@@ -119,7 +126,7 @@ describe('AwsBedrockSettings', () => {
       updateAuthConfig: updateAuthConfigMock
     })
     useProviderAuthConfigMock.mockReturnValue({
-      data: { type: 'iam-aws', region: 'us-east-2', accessKeyId: 'a', secretAccessKey: 's' }
+      data: { type: 'iam-aws', region: 'us-east-2', hasSecret: true }
     })
 
     render(<AwsBedrockSettings providerId="aws-bedrock" />)
@@ -153,7 +160,7 @@ describe('AwsBedrockSettings', () => {
       updateAuthConfig: updateAuthConfigMock
     })
     useProviderAuthConfigMock.mockReturnValue({
-      data: { type: 'iam-aws', region: '', accessKeyId: 'a', secretAccessKey: 's' }
+      data: { type: 'iam-aws', region: '', hasSecret: true }
     })
 
     render(<AwsBedrockSettings providerId="aws-bedrock" />)
@@ -172,13 +179,13 @@ describe('AwsBedrockSettings', () => {
       updateAuthConfig: updateAuthConfigMock
     })
     useProviderAuthConfigMock.mockReturnValue({
-      data: { type: 'iam-aws', region: '', accessKeyId: 'a', secretAccessKey: 's' }
+      data: { type: 'iam-aws', region: '', hasSecret: true }
     })
 
     render(<AwsBedrockSettings providerId="aws-bedrock" />)
 
     // User edits the access key and blurs without touching region.
-    const accessKey = screen.getByDisplayValue('a')
+    const accessKey = screen.getAllByPlaceholderText('settings.vault.secretSet')[0]
     fireEvent.change(accessKey, { target: { value: 'a2' } })
     fireEvent.blur(accessKey)
 

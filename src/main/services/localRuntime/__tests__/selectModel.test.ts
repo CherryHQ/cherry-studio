@@ -7,7 +7,6 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import type * as Platform from '@main/core/platform'
 import { t } from '@main/i18n'
@@ -15,7 +14,7 @@ import { codeCliHandlers } from '@main/ipc/handlers/codeCli'
 import { CodeCliService } from '@main/services/cliHost/CodeCliService'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
+import { CodeCli } from '@shared/types/codeCli'
 
 import { selectLocalAgentModel } from '../selectModel'
 
@@ -29,7 +28,7 @@ vi.mock('@main/core/platform', async (importOriginal) => ({
 vi.mock('@main/utils/shellEnv', () => ({ getRawShellEnv: vi.fn(async () => ({})) }))
 
 describe('local Agent model selection', () => {
-  const database = setupTestDatabase()
+  setupTestDatabase()
   let home: string
   const service = new CodeCliService()
   const originalRead = application.get('CodeCliService').readConfigFiles
@@ -234,131 +233,6 @@ describe('local Agent model selection', () => {
     const runtime = agentService.getAgent(agent.id)?.localRuntime
     expect(runtime).toMatchObject({ sourceModelId, sourceModelViaGateway: true })
     expect(runtime?.nativeModel).toBeUndefined()
-  })
-
-  it.each([
-    ['local-token', true, 'custom'],
-    ['gateway-token', true, CLI_API_GATEWAY_PROVIDER_ID],
-    ['foreign-token', false, CLI_API_GATEWAY_PROVIDER_ID],
-    ['foreign-token', false, 'custom']
-  ])('matches a saved Claude credential in Main (%s)', async (token, matches, providerId) => {
-    await application.get('PreferenceService').set('feature.api_gateway.api_key', 'gateway-token')
-    database.db
-      .insert(userProviderTable)
-      .values({
-        providerId: 'custom',
-        name: 'Custom',
-        orderKey: 'a0',
-        apiKeys: [{ id: 'one', key: 'local-token', isEnabled: true }]
-      })
-      .run()
-    const content = JSON.stringify({
-      env: { ANTHROPIC_AUTH_TOKEN: token, ANTHROPIC_BASE_URL: 'https://example.test', ANTHROPIC_MODEL: 'test' }
-    })
-    await service.writeConfigFiles({ cliTool: CodeCli.CLAUDE_CODE, files: [{ target: 'claude-settings', content }] })
-    const { files, preview } = await codeCliHandlers['code_cli.read_config'](
-      { targets: ['claude-settings'], preview: { cliTool: CodeCli.CLAUDE_CODE, providerId } },
-      { senderId: 'test' }
-    )
-    expect(JSON.parse(files[0].content!).env.ANTHROPIC_AUTH_TOKEN).toBe('••••••••')
-    expect(preview?.credentialMatchesProvider).toBe(matches)
-    expect(await readFile(path.join(home, '.claude/settings.json'), 'utf8')).toBe(content)
-  })
-
-  it('preserves a Claude key only in its original field and rejects stale previews', async () => {
-    const cliTool = CodeCli.CLAUDE_CODE
-    const target = 'claude-settings'
-    const original = '{"env":{"ANTHROPIC_API_KEY":"fixture-key"},"model":"old"}'
-    const file = path.join(home, '.claude/settings.json')
-    await service.writeConfigFiles({ cliTool, files: [{ target, content: original }] })
-    const read = () =>
-      codeCliHandlers['code_cli.read_config'](
-        { targets: [target], preview: { cliTool, providerId: CLI_API_GATEWAY_PROVIDER_ID } },
-        { senderId: 'test' }
-      )
-    const { files, preview } = await read()
-    const masked = files[0].content!
-    expect(masked).toBe(original.replace('fixture-key', '••••••••'))
-    const save = (content: string, previewRevision = preview?.revision) =>
-      service.writeConfigFiles({ cliTool, files: [{ target, content }], previewRevision })
-    for (const bad of [
-      masked.replace('ANTHROPIC_API_KEY', 'note'),
-      masked.replace('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'),
-      masked.replace('old', '••••••••'),
-      masked.replace('"env":{', '"env":{"ANTHROPIC_BASE_URL":"https://other.test",'),
-      masked.replace('••••••••', '•••••••'),
-      masked.replace('••••••••', ''),
-      masked.replace('••••••••', '••••••••x')
-    ])
-      await expect(save(bad)).rejects.toThrow()
-    await expect(service.writeConfigFiles({ cliTool, files: [{ target, content: masked }] })).rejects.toThrow()
-    await expect(
-      service.writeConfigFiles({
-        cliTool: CodeCli.OPENAI_CODEX,
-        files: [{ target: 'codex-auth', content: masked }],
-        previewRevision: preview?.revision
-      })
-    ).rejects.toThrow()
-    await expect(
-      service.writeConfigFiles({
-        cliTool,
-        files: [{ target: 'codex-auth', content: masked }],
-        previewRevision: preview?.revision
-      })
-    ).rejects.toThrow()
-    expect(await readFile(file, 'utf8')).toBe(original)
-    await save(masked.replace('old', 'new'))
-    expect(await readFile(file, 'utf8')).toBe(original.replace('old', 'new'))
-    const next = await read()
-    await save(next.files[0].content!.replace('••••••••', 'explicit'), next.preview?.revision)
-    expect(await readFile(file, 'utf8')).toContain('"explicit"')
-    const stale = await read()
-    const external = original.replace('fixture-key', 'external-new')
-    await writeFile(file, external)
-    await expect(save(stale.files[0].content!, stale.preview?.revision)).rejects.toThrow()
-    await expect(
-      save(stale.files[0].content!.replace('••••••••', 'explicit'), stale.preview?.revision)
-    ).rejects.toThrow()
-    expect(await readFile(file, 'utf8')).toBe(external)
-    await writeFile(file, '{}')
-    await expect(save(masked, (await read()).preview?.revision)).rejects.toThrow()
-    expect(await readFile(file, 'utf8')).toBe('{}')
-    await writeFile(file, '{"env":{"ANTHROPIC_AUTH_TOKEN":"first","ANTHROPIC_API_KEY":"second"}}')
-    const dual = await read()
-    expect(dual.files[0].content).toBe('{"env":{"ANTHROPIC_AUTH_TOKEN":"••••••••","ANTHROPIC_API_KEY":"••••••••"}}')
-    await expect(save(dual.files[0].content!, dual.preview?.revision)).rejects.toThrow()
-  })
-
-  it('checks both Codex files before saving a foreign model edit', async () => {
-    const cliTool = CodeCli.OPENAI_CODEX
-    const config = 'model = "old"\nmodel_provider = "local"\n[model_providers.local]\nbase_url = "https://local.test"'
-    const auth = '{"OPENAI_API_KEY":"fixture-codex"}'
-    await service.writeConfigFiles({
-      cliTool,
-      files: [
-        { target: 'codex-config', content: config },
-        { target: 'codex-auth', content: auth }
-      ]
-    })
-    const { files, preview } = await codeCliHandlers['code_cli.read_config'](
-      { targets: ['codex-config', 'codex-auth'], preview: { cliTool, providerId: CLI_API_GATEWAY_PROVIDER_ID } },
-      { senderId: 'test' }
-    )
-    expect(files[1].content).toBe('{"OPENAI_API_KEY":"••••••••"}')
-    const edit = files.map(({ target, content }) => ({ target, content: content!.replace('old', 'new') }))
-    await expect(
-      service.writeConfigFiles({
-        cliTool,
-        files: [{ ...edit[0], content: config.replace('local.test', 'other.test') }, edit[1]],
-        previewRevision: preview?.revision
-      })
-    ).rejects.toThrow()
-    await service.writeConfigFiles({ cliTool, files: edit, previewRevision: preview?.revision })
-    expect(await readFile(path.join(home, '.codex/auth.json'), 'utf8')).toBe(auth)
-    expect(await readFile(path.join(home, '.codex/config.toml'), 'utf8')).toBe(config.replace('old', 'new'))
-    await expect(
-      service.writeConfigFiles({ cliTool, files: edit, previewRevision: preview?.revision })
-    ).rejects.toThrow()
   })
 
   it('retains model source for parameter edits and rejects an editor draft after an external edit', async () => {

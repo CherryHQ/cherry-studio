@@ -128,6 +128,7 @@ export const defaultServiceInstances = {
   // Tests that need encrypted storage use setupTestDatabase({ vault: true }).
   VaultService: {
     isLocked: false,
+    canAccessSecrets: true,
     assertWritable: vi.fn(),
     getSecretTx: vi.fn((_tx, _target, value: string) => value),
     setSecretTx: vi.fn((_tx, _target, value, previous) => (value === undefined ? previous : (value ?? undefined))),

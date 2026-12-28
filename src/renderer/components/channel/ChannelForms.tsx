@@ -31,7 +31,8 @@ import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { FeishuChannelConfig, FeishuDomain } from '@renderer/types/agent'
 import { cn } from '@renderer/utils/style'
-import { isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
+import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
+import { channelField } from '@shared/utils/vault'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import type { ChannelFormProps } from './channelTypes'
@@ -153,7 +154,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
                 type="button"
                 className="h-8"
                 variant="outline"
-                aria-label={t('settings.vault.clear') + ' ' + field.label}
+                aria-label={t('settings.vault.clearField', { label: field.label })}
                 disabled={!cfg[field.key] && !fieldValues[field.key]}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
@@ -164,7 +165,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
               </Button>
             )}
             {isCredentialPlaceholder(String(cfg[field.key] ?? '')) && (
-              <VaultSecretActions key={channel.id} address={vaultAddress('channels', channel.id, field.key)} />
+              <VaultSecretActions key={channel.id} address={channelField(channel.id, field.key)} />
             )}
           </div>
         ))}

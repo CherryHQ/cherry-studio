@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 
@@ -19,17 +19,20 @@ import { pluginSecretTable } from '@data/db/schemas/pluginStorage'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { vaultKeySlotTable, vaultSecretTable } from '@data/db/schemas/vault'
+import type * as PreferenceModule from '@data/PreferenceService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { discoverLocalMcpServers, importLocalMcpServer } from '@main/ai/mcp/localMcpDiscovery'
 import { BaseService } from '@main/core/lifecycle'
 import { vaultHandlers } from '@main/ipc/handlers/vault'
 import { IpcRouter } from '@main/ipc/IpcRouter'
 import { vaultRequestSchemas, type VaultPartition } from '@shared/ipc/schemas/vault'
-import { encodeVaultSecretKey, makeVaultRef } from '@shared/utils/vault'
+import { encodeVaultSecretKey } from '@shared/utils/vault'
 
 import { OsKeyStore } from '../OsKeyStore'
 import { projectPreferenceForRenderer, transformPreferenceForStorage } from '../sensitivePreferences'
 import { decryptSecretPayload } from '../vaultCrypto'
 import { vaultMetaKey } from '../vaultMigration'
+import { makeVaultRef } from '../vaultRefs'
 import { VaultLockedError, VaultService } from '../VaultService'
 
 function platformStore(backend: 'gnome_libsecret' | 'basic_text' = 'gnome_libsecret', format = 'v11') {
@@ -79,6 +82,56 @@ describe('VaultService with the production SQLite schema', () => {
   } as const
   const secret = 'fixture-credential-1234'
 
+  it('drops cached plaintext immediately when VACUUM fails after commit', async () => {
+    const { PreferenceService } = await vi.importActual<typeof PreferenceModule>('@data/PreferenceService')
+    const prefs = new PreferenceService()
+    const key = 'data.backup.webdav.pass'
+    database.db.insert(preferenceTable).values({ key, value: secret }).run()
+    prefs.loadStorageCache()
+    MockApplicationUtils.setService('PreferenceService', prefs)
+    expect(prefs['cache'][key]).toBe(secret)
+    const exec = database.sqlite.exec.bind(database.sqlite)
+    const spy = vi.spyOn(database.sqlite, 'exec').mockImplementation((sql) => {
+      if (sql === 'VACUUM') throw new Error('disk full')
+      return exec(sql)
+    })
+    try {
+      expect((await open()).isLocked).toBe(true)
+      expect(spy).toHaveBeenCalledWith('VACUUM')
+      expect(prefs['cache'][key]).toMatch(/^__cherry_vault_v1__:/)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('matches local MCP credentials without sending them to the renderer', async () => {
+    await open()
+    const root = mkdtempSync(resolve(tmpdir(), 'cherry-local-mcp-'))
+    try {
+      const configPath = resolve(root, 'mcp.json')
+      const options = { sources: [{ id: 'sample', name: 'sample', format: 'json-mcpServers' as const, configPath }] }
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          mcpServers: { sample: { command: 'node', args: ['--token', secret], env: { TOKEN: secret } } }
+        })
+      )
+      const [candidate] = await discoverLocalMcpServers(options)
+      expect(candidate.status).toBe('available')
+      expect(JSON.stringify(candidate)).not.toContain(secret)
+      await importLocalMcpServer(candidate.id, options)
+      const [created] = mcpServerService.list({}).items
+      expect(created).toMatchObject({ isActive: false, isTrusted: false })
+      expect(mcpServerService.getByIdWithSecrets(created.id).env?.TOKEN).toBe(secret)
+      expect((await discoverLocalMcpServers(options))[0].status).toBe('installed')
+      await open(new OsKeyStore('linux', platformStore('basic_text')))
+      const [locked] = await discoverLocalMcpServers(options)
+      expect(locked.status).toBe('installed')
+      expect(JSON.stringify(locked)).not.toContain(secret)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
   it('unlocks on restart with the same OS key store and blocks a mismatched fingerprint', async () => {
     const keyStore = new OsKeyStore('darwin', platformStore())
     const first = await open(keyStore)
@@ -134,6 +187,20 @@ describe('VaultService with the production SQLite schema', () => {
         apiKeys: [{ id: 'test', key: secret, isEnabled: true }]
       })
       .run()
+    const fileKey = 'feature.file_processing.overrides'
+    const write = (apiKeys: string[], previous: unknown) =>
+      transformPreferenceForStorage('default', fileKey, { mistral: { apiKeys } }, previous, (secretKey, value, prior) =>
+        empty.setSecretTx(
+          database.db,
+          { partition: 'preferences', secretKey, schemaType: 'preference.secret' },
+          value,
+          prior
+        )
+      )
+    const first = write([secret], {})
+    const projected = projectPreferenceForRenderer(fileKey, first) as { mistral: { apiKeys: string[] } }
+    expect(projected.mistral.apiKeys).toEqual(['••••••••'])
+    expect(write([...projected.mistral.apiKeys, 'second'], first)).toEqual({ mistral: { apiKeys: [secret, 'second'] } })
     expect(empty.revealSecret('providers', address.secretKey)).toBe(secret)
     expect(() => empty.revealSecret('plugins', 'plugin/key')).toThrow('cannot be revealed')
     database.db
@@ -177,6 +244,9 @@ describe('VaultService with the production SQLite schema', () => {
       configSample,
       args: ['--token', 'primary']
     })
+    expect(
+      mcpServerService.findByConfig({ name: 'remote', type: 'sse', baseUrl, args: ['--token', 'primary'] })
+    ).toEqual(server)
     const preview = mcpServerService.getById(server.id)
     expect(preview.baseUrl).toContain('example.test:8443/path?token=')
     expect(preview.baseUrl).toMatch(/^https:/)
@@ -188,6 +258,15 @@ describe('VaultService with the production SQLite schema', () => {
       configSample: preview.configSample
     })
     expect(mcpServerService.getByIdWithSecrets(server.id)).toMatchObject({ name: 'renamed', baseUrl, configSample })
+    const plain = { baseUrl: 'https://example.test/public', args: ['--format', 'json'] }
+    expect(mcpServerService.update(server.id, plain)).toMatchObject(plain)
+    const slots = database.db
+      .select()
+      .from(vaultSecretTable)
+      .all()
+      .map((row) => row.secretKey)
+    expect(slots).not.toContain(server.id + '/base-url')
+    expect(slots).not.toContain(server.id + '/args/1')
   })
 
   it('deletes only binary exact keys and decoded descendants in the selected partition', async () => {
@@ -335,6 +414,12 @@ describe('VaultService with the production SQLite schema', () => {
       expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
       const portable = new Database(path)
       try {
+        portable.pragma('secure_delete = OFF')
+        portable.exec(
+          "CREATE TABLE obsolete(payload TEXT); INSERT INTO obsolete VALUES(hex(zeroblob(8192)) || 'fixture-freelist-secret'); DROP TABLE obsolete"
+        )
+        portable.pragma('wal_checkpoint(TRUNCATE)')
+        expect(readFileSync(path).includes('fixture-freelist-secret')).toBe(true)
         const copy = drizzle({ client: portable, casing: 'snake_case' })
         expect(copy.select().from(vaultSecretTable).all()).toEqual([])
         expect(copy.select().from(vaultKeySlotTable).all()).toEqual([])
@@ -351,6 +436,9 @@ describe('VaultService with the production SQLite schema', () => {
       await expect(destination.prepareBackupDatabase(path, 'restore')).rejects.toThrow('key store offline')
       expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
       await destination.prepareBackupDatabase(path, 'restore')
+      const bytes = readFileSync(path)
+      expect(bytes.includes('fixture-backup-credential')).toBe(false)
+      expect(bytes.includes('fixture-freelist-secret')).toBe(false)
       const restored = new Database(path)
       try {
         const copy = drizzle({ client: restored, casing: 'snake_case' })
@@ -437,7 +525,7 @@ describe('VaultService with the production SQLite schema', () => {
 })
 
 describe('vault schema upgrade on a populated database', () => {
-  const database = setupTestDatabase({ beforeMigration: '0068_strong_earthquake' })
+  const database = setupTestDatabase({ beforeMigration: '0068_graceful_bloodaxe' })
 
   it('adds vault tables and can migrate a preference stored before the schema upgrade', async () => {
     const key = 'data.backup.webdav.pass'

@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "Use System Title Bar (Linux)",
   "settings.vault.backupWarning": "This backup contains readable API keys and passwords. Store it in a secure location.",
   "settings.vault.clear": "Clear",
+  "settings.vault.clearField": "Clear {{label}}",
   "settings.vault.copy": "Copy",
   "settings.vault.hide": "Hide credential",
   "settings.vault.operationFailed": "The vault operation failed.",

@@ -1660,6 +1660,15 @@ describe('CodeCliService', () => {
   })
 
   describe('writeConfigFiles', () => {
+    it.each(['••••••••', '\\u2022', '\\U00002022'])('rejects unresolved masks (%s)', async (value) => {
+      const { codeCliService } = await loadModules()
+      await expect(
+        codeCliService.writeConfigFiles({
+          cliTool: CodeCli.CLAUDE_CODE,
+          files: [{ target: 'claude-settings', content: '{"env":{"ANTHROPIC_AUTH_TOKEN":"' + value + '"}}' }]
+        })
+      ).rejects.toThrow(/configuration has changed/)
+    })
     it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
       'enforces the %s service write guard before touching files',
       async (tool) => {

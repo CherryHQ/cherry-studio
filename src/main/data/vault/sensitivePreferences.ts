@@ -1,13 +1,10 @@
 import { isSensitivePreferenceScalar } from '@shared/data/preference/vaultPreferences'
-import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
-import { encodeVaultSecretKey, isVaultRef } from '@shared/utils/vault'
-
-import { formatMaskedHint } from './vaultMask'
+import { MASKED_VAULT_SECRET, encodeVaultSecretKey, isCredentialPlaceholder } from '@shared/utils/vault'
 
 export { isSensitivePreference } from '@shared/data/preference/vaultPreferences'
 
 export function isNewCredential(value: unknown): value is string {
-  return typeof value === 'string' && value !== '' && !value.startsWith(MASKED_VAULT_SECRET) && !isVaultRef(value)
+  return typeof value === 'string' && value !== '' && !isCredentialPlaceholder(value)
 }
 
 type VisitSecret = (value: unknown, path: string[]) => unknown
@@ -55,16 +52,37 @@ export function preferenceSecretKey(scope: string, key: string, path: string[]):
   return encodeVaultSecretKey([scope, key, ...path])
 }
 
-export function projectPreferenceForRenderer(
-  key: string,
-  stored: unknown,
-  hint: (ref: string) => string | null = () => null
-): unknown {
-  return mapPreferenceSecrets(key, stored, (value) => {
-    if (isVaultRef(value)) return hint(value) ?? MASKED_VAULT_SECRET
-    if (typeof value === 'string' && value) return formatMaskedHint(value)
-    return value
-  })
+export function projectPreferenceForRenderer(key: string, stored: unknown): unknown {
+  return mapPreferenceSecrets(key, stored, (value) =>
+    typeof value === 'string' && value ? MASKED_VAULT_SECRET : value
+  )
+}
+
+export function clearPairedCredentials(
+  writes: Record<string, unknown>,
+  cache: Record<string, unknown>,
+  read: (key: string) => unknown,
+  clear: (key: string) => void
+) {
+  const changed = (key: string) => Object.hasOwn(writes, key) && writes[key] !== cache[key]
+  const password = 'data.backup.webdav.pass'
+  if (
+    cache[password] &&
+    !isNewCredential(writes[password]) &&
+    (changed('data.backup.webdav.host') || changed('data.backup.webdav.user'))
+  )
+    clear(password)
+  const secret = 'data.backup.s3.secret_access_key'
+  if (!cache[secret] || isNewCredential(writes[secret])) return
+  const id = 'data.backup.s3.access_key_id'
+  if (
+    changed('data.backup.s3.endpoint') ||
+    changed('data.backup.s3.region') ||
+    changed('data.backup.s3.bucket') ||
+    writes[id] === null ||
+    (isNewCredential(writes[id]) && writes[id] !== read(id))
+  )
+    clear(secret)
 }
 
 /** Array input uses explicit slot indexes. An omitted field retains its existing slots. */

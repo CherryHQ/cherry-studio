@@ -11,7 +11,7 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.request }
 }))
 
-const preview = { revision: 'original', credentialMatchesProvider: false }
+const preview = { credentialMatchesProvider: false }
 const codexConfigDraft: CliConfigFileDraft = {
   preview,
   target: 'codex-config',
@@ -27,7 +27,7 @@ const codexAuthDraft: CliConfigFileDraft = {
   label: 'Codex auth.json',
   path: '/tmp/cherry/.codex/auth.json',
   language: 'json',
-  content: '{ "OPENAI_API_KEY": "••••••••" }\n'
+  content: '{ "OPENAI_API_KEY": "replacement" }\n'
 }
 
 /**
@@ -53,7 +53,6 @@ describe('writeCliConfigDraft', () => {
     expect(mocks.request).toHaveBeenCalledTimes(2)
     expect(mocks.request).toHaveBeenCalledWith('code_cli.write_config', {
       cliTool: CodeCli.OPENAI_CODEX,
-      previewRevision: preview.revision,
       files: [
         { target: 'codex-config', content: codexConfigDraft.content },
         { target: 'codex-auth', content: codexAuthDraft.content }
@@ -61,13 +60,13 @@ describe('writeCliConfigDraft', () => {
     })
   })
 
-  it('rejects a foreign edit without a preview revision even with a new key', async () => {
+  it('rejects an unresolved credential before writing', async () => {
     await expect(
       writeCliConfigDraft({
         cliTool: CodeCli.OPENAI_CODEX,
-        files: [{ ...codexAuthDraft, preview: undefined, content: '{"OPENAI_API_KEY":"replacement"}' }]
+        files: [{ ...codexAuthDraft, content: '{"OPENAI_API_KEY":"••••••••"}' }]
       })
-    ).rejects.toThrow('Reopen')
+    ).rejects.toThrow('Unresolved credential')
     expect(mocks.request).not.toHaveBeenCalled()
   })
 

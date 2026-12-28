@@ -160,6 +160,7 @@ const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ providerId, item, o
 
 export const WebSearchApiKeyList: FC<WebSearchApiKeyListProps> = ({ providerId }) => {
   const { t } = useTranslation()
+  const [version, setVersion] = useState(0)
   const { provider, keys, displayItems, hasPendingNewKey, addPendingKey, updateListItem, removeListItem } =
     useWebSearchApiKeyList(providerId)
 
@@ -177,11 +178,18 @@ export const WebSearchApiKeyList: FC<WebSearchApiKeyListProps> = ({ providerId }
             <div>
               {displayItems.map((item) => (
                 <WebSearchApiKeyItem
-                  key={item.id}
+                  key={version + ':' + item.id}
                   providerId={providerId}
                   item={item}
-                  onUpdate={(key) => updateListItem(item, key)}
-                  onRemove={() => removeListItem(item)}
+                  onUpdate={async (key) => {
+                    const result = await updateListItem(item, key)
+                    if (result.isValid) setVersion((v) => v + 1)
+                    return result
+                  }}
+                  onRemove={async () => {
+                    await removeListItem(item)
+                    setVersion((v) => v + 1)
+                  }}
                 />
               ))}
             </div>

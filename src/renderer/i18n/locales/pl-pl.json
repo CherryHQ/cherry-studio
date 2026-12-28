@@ -7906,6 +7906,7 @@
   "settings.use_system_title_bar.title": "Użyj systemowego paska tytułu (Linux)",
   "settings.vault.backupWarning": "Kopia zapasowa zawiera niezaszyfrowane klucze API i hasła. Przechowuj ją w bezpiecznym miejscu.",
   "settings.vault.clear": "Wyczyść",
+  "settings.vault.clearField": "Wyczyść {{label}}",
   "settings.vault.copy": "Kopiuj",
   "settings.vault.hide": "Ukryj dane logowania",
   "settings.vault.operationFailed": "Operacja na sejfie nie powiodła się.",

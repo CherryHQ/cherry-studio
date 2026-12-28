@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { nutstoreService } = vi.hoisted(() => ({
   nutstoreService: {
     getNutstoreSSOUrl: vi.fn(),
-    decryptToken: vi.fn(),
     getSavedNutstoreAccount: vi.fn(),
     listSavedNutstoreDirectory: vi.fn()
   }
@@ -33,16 +32,8 @@ describe('nutstoreHandlers', () => {
 
   it('decrypt_token exposes account identity without returning the WebDAV access token', async () => {
     const account = { username: 'user', userid: '1', access_token: 'access' }
-    nutstoreService.decryptToken.mockResolvedValueOnce(account).mockResolvedValueOnce(null)
-
-    await expect(nutstoreHandlers['nutstore.decrypt_token']('encrypted', ctx)).resolves.toEqual({
-      username: 'user',
-      userid: '1'
-    })
-    await expect(nutstoreHandlers['nutstore.decrypt_token']('garbage', ctx)).resolves.toBeNull()
-    expect(nutstoreService.decryptToken.mock.calls).toEqual([['encrypted'], ['garbage']])
-
-    nutstoreService.getSavedNutstoreAccount.mockResolvedValue(account)
+    nutstoreService.getSavedNutstoreAccount.mockResolvedValueOnce(null).mockResolvedValueOnce(account)
+    await expect(nutstoreHandlers['nutstore.decrypt_token'](undefined, ctx)).resolves.toBeNull()
     await expect(nutstoreHandlers['nutstore.decrypt_token'](undefined, ctx)).resolves.toEqual({
       username: 'user',
       userid: '1'

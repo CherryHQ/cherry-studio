@@ -519,6 +519,7 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   public recoverActiveSubscriptions(): void {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     if (this.stopping || this.isWriteQuiesced) return
     const activeRows = this.listAllRecords(true).filter((record) => record.status === 'active')
 

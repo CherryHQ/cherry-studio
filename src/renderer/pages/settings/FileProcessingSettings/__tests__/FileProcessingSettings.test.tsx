@@ -1,4 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -288,6 +289,7 @@ describe('processing settings pages', () => {
   })
 
   afterEach(() => {
+    void mockPreferenceService.delete('feature.file_processing.overrides')
     // Unmount the host first so settling leftover popups triggers no React update on a
     // still-mounted tree, then drain the singleton popup store so the next test starts
     // empty. Fake timers fire the exit phase synchronously (no wall-clock wait).
@@ -725,7 +727,14 @@ describe('processing settings pages', () => {
     expect(apiHostInput).toHaveValue('not-a-url')
   })
 
+  async function saveMistralProjection({ mistral }: { mistral: { apiKeys: string[] } }) {
+    await mockPreferenceService.set('feature.file_processing.overrides', {
+      mistral: { apiKeys: mistral.apiKeys.map(() => '••••••••') }
+    })
+  }
+
   it('opens the file processing API key list popup from the API key field', async () => {
+    setOverridesMock.mockImplementation(saveMistralProjection)
     const user = userEvent.setup()
     render(
       <>
@@ -752,6 +761,7 @@ describe('processing settings pages', () => {
   })
 
   it('reopens the file processing API key list with keys saved from the popup', async () => {
+    setOverridesMock.mockImplementation(saveMistralProjection)
     const user = userEvent.setup()
     render(
       <>

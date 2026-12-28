@@ -39,6 +39,7 @@ import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
 import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+import { encodeVaultSecretKey } from '@shared/utils/vault'
 
 import McpDescription from './McpDescription'
 import McpInstructions from './McpInstructions'
@@ -575,8 +576,19 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   ...(server.args ?? []).map((value, index) => ({ path: ['args', String(index)], value }))
                 ].map(({ path, value }) =>
                   value && (isCredentialPlaceholder(value) || (path[0] === 'base-url' && value.includes(vaultMask))) ? (
-                    <div key={path.join('/')} className="flex items-center justify-between gap-2">
-                      <span>{path.join(' / ')}</span>
+                    <div
+                      key={server.id + ':' + encodeVaultSecretKey(path)}
+                      className="flex items-center justify-between gap-2">
+                      <span>
+                        {path[0] === 'env'
+                          ? t('settings.mcp.env')
+                          : path[0] === 'headers'
+                            ? t('settings.mcp.headers')
+                            : path[0] === 'args'
+                              ? t('settings.mcp.args')
+                              : t('settings.mcp.url')}{' '}
+                        {path[1]}
+                      </span>
                       <VaultSecretActions address={vaultAddress('mcp', server.id, ...path)} />
                     </div>
                   ) : null

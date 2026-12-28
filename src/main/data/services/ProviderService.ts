@@ -304,11 +304,17 @@ function storeProviderAuth(
   tx: DbOrTx,
   providerId: string,
   auth: AuthConfig | null,
-  previous: AuthConfig | null = null
+  previous: AuthConfig | null = null,
+  clearAuthCredentials = false
 ) {
   const priorRef = authReference(previous)
   if (authReference(auth)) throw DataApiErrorFactory.validation({ authConfig: ['Stored references are not accepted'] })
-  if (auth?.type === 'iam-aws' && previous?.type === 'iam-aws' && (priorRef || authSchema(previous))) {
+  if (
+    !clearAuthCredentials &&
+    auth?.type === 'iam-aws' &&
+    previous?.type === 'iam-aws' &&
+    (priorRef || authSchema(previous))
+  ) {
     const current = readProviderAuth(tx, providerId, previous)
     if (current?.type === 'iam-aws')
       auth = {
@@ -325,7 +331,12 @@ function storeProviderAuth(
             : auth.secretAccessKey
       }
   }
-  if (auth?.type === 'iam-gcp' && previous?.type === 'iam-gcp' && (priorRef || authSchema(previous))) {
+  if (
+    !clearAuthCredentials &&
+    auth?.type === 'iam-gcp' &&
+    previous?.type === 'iam-gcp' &&
+    (priorRef || authSchema(previous))
+  ) {
     const current = readProviderAuth(tx, providerId, previous)
     if (current?.type === 'iam-gcp') auth = { ...auth, credentials: { ...current.credentials, ...auth.credentials } }
   }
@@ -837,7 +848,13 @@ class ProviderService {
         )
       }
       if (dto.authConfig !== undefined)
-        updates.authConfig = storeProviderAuth(tx, providerId, dto.authConfig, current.authConfig)
+        updates.authConfig = storeProviderAuth(
+          tx,
+          providerId,
+          dto.authConfig,
+          current.authConfig,
+          dto.clearAuthCredentials
+        )
       const presetMetadata =
         dto.defaultChatEndpoint !== undefined
           ? getDataService('ProviderRegistryService').getProviderDisplayMetadata(providerId, current.presetProviderId)

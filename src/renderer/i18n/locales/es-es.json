@@ -7789,6 +7789,7 @@
   "settings.use_system_title_bar.title": "Usar la barra de título del sistema (Linux)",
   "settings.vault.backupWarning": "La copia contiene claves de API y contraseñas sin cifrar. Guárdala en un lugar seguro.",
   "settings.vault.clear": "Borrar",
+  "settings.vault.clearField": "Borrar {{label}}",
   "settings.vault.copy": "Copiar",
   "settings.vault.hide": "Ocultar credencial",
   "settings.vault.operationFailed": "Falló la operación en la bóveda.",

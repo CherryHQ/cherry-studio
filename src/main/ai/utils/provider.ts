@@ -8,8 +8,7 @@ import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
-import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
-import { isVaultRef } from '@shared/utils/vault'
+import { isCredentialPlaceholder, isVaultRef } from '@shared/utils/vault'
 
 const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -58,14 +57,14 @@ export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType 
 
 export function resolveProviderHeaders(provider: Provider): Record<string, string> {
   const headers = { ...provider.settings?.extraHeaders }
-  if (Object.values(headers).some((value) => value.startsWith(MASKED_VAULT_SECRET) || isVaultRef(value))) {
+  if (Object.values(headers).some((value) => typeof value === 'string' && isCredentialPlaceholder(value))) {
     const projected = providerService.getByProviderId(provider.id)
     if (!isEqual(provider.endpointConfigs, projected.endpointConfigs)) {
       throw new Error('Stored provider headers cannot be used with a different endpoint')
     }
     const saved = providerService.getByProviderIdForRuntime(provider.id).settings.extraHeaders
     for (const [name, value] of Object.entries(headers)) {
-      if (!value.startsWith(MASKED_VAULT_SECRET) && !isVaultRef(value)) continue
+      if (typeof value !== 'string' || !isCredentialPlaceholder(value)) continue
       if (isVaultRef(value) || projected.settings.extraHeaders?.[name] !== value || saved?.[name] === undefined) {
         throw new Error('Stored provider header is unavailable')
       }

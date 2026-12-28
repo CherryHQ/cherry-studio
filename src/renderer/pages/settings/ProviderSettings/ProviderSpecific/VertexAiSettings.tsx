@@ -3,7 +3,16 @@ import type { FC } from 'react'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Textarea, HelpTooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  Input,
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+  Textarea,
+  HelpTooltip
+} from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useProvider, useProviderAuthConfig, useProviderMutations } from '@renderer/hooks/useProvider'
 import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
@@ -19,6 +28,8 @@ interface Props {
   providerId: string
 }
 
+const selectPrivateKey = (raw: string) => JSON.parse(raw)?.credentials?.privateKey
+const selectClientEmail = (raw: string) => JSON.parse(raw)?.credentials?.clientEmail
 const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const { t } = useTranslation()
   const { provider } = useProvider(providerId)
@@ -26,19 +37,18 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const { updateAuthConfig: saveAuthConfigToServer } = useProviderMutations(providerId)
 
   const gcpConfig = authConfig?.type === 'iam-gcp' ? authConfig : null
-  const credentials = gcpConfig?.credentials as Record<string, string> | undefined
 
   const [localProjectId, setLocalProjectId] = useState(gcpConfig?.project ?? '')
   const [localLocation, setLocalLocation] = useState(gcpConfig?.location ?? '')
-  const [localPrivateKey, setLocalPrivateKey] = useState(credentials?.privateKey ?? '')
-  const [localClientEmail, setLocalClientEmail] = useState(credentials?.clientEmail ?? '')
+  const [localPrivateKey, setLocalPrivateKey] = useState('')
+  const [localClientEmail, setLocalClientEmail] = useState('')
   const [serviceAccountJson, setServiceAccountJson] = useState('')
   const [serviceAccountJsonError, setServiceAccountJsonError] = useState(false)
 
   // 敏感内容显示/隐藏的状态
   const address = gcpConfig?.hasSecret ? providerAuthConfig(providerId) : undefined
-  const email = useVaultSecretReveal(address, localClientEmail, 'clientEmail')
-  const privateKey = useVaultSecretReveal(address, localPrivateKey, 'privateKey')
+  const email = useVaultSecretReveal(address, localClientEmail, selectClientEmail)
+  const privateKey = useVaultSecretReveal(address, localPrivateKey, selectPrivateKey)
   const showClientEmail = email.visible,
     showPrivateKey = privateKey.visible
   const [showProjectId, setShowProjectId] = useState(false)
@@ -55,20 +65,30 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const resetLocalAuthConfig = useCallback(() => {
     setLocalProjectId(gcpConfig?.project ?? '')
     setLocalLocation(gcpConfig?.location ?? '')
-    setLocalPrivateKey(credentials?.privateKey ?? '')
-    setLocalClientEmail(credentials?.clientEmail ?? '')
+    setLocalPrivateKey('')
+    setLocalClientEmail('')
     if (!serviceAccountJsonError) {
       setServiceAccountJson('')
       setServiceAccountJsonError(false)
     }
-  }, [
-    credentials?.clientEmail,
-    credentials?.privateKey,
-    gcpConfig?.location,
-    gcpConfig?.project,
-    serviceAccountJsonError
-  ])
+  }, [gcpConfig?.location, gcpConfig?.project, serviceAccountJsonError])
 
+  function clearDraft() {
+    setLocalPrivateKey('')
+    setLocalClientEmail('')
+    setServiceAccountJson('')
+    setServiceAccountJsonError(false)
+    isDraftDirtyRef.current = false
+    privateKey.hide()
+    email.hide()
+  }
+  useEffect(() => {
+    isDraftDirtyRef.current = false
+    setLocalPrivateKey('')
+    setLocalClientEmail('')
+    setServiceAccountJson('')
+    setServiceAccountJsonError(false)
+  }, [providerId])
   useEffect(() => {
     if (!isDraftDirtyRef.current && activeSaveRequestsRef.current === 0) {
       resetLocalAuthConfig()
@@ -97,9 +117,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         location: localLocation,
         credentials: await editedCredentials()
       })
-      if (activeSaveRequestsRef.current === 1) {
-        isDraftDirtyRef.current = false
-      }
+      if (activeSaveRequestsRef.current === 1) clearDraft()
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
@@ -149,11 +167,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         setTimeout(() => {
           setServiceAccountJson('')
         }, 0)
-        setServiceAccountJsonError(false)
-        // Intentionally do NOT clear isDraftDirtyRef here: the useEffect reset
-        // will run on the next server refetch and re-sync local state from
-        // gcpConfig (which already contains the values we just saved). Clearing
-        // here would clobber a concurrent user edit in another field.
+        clearDraft()
         toast.success(t('settings.provider.vertex_ai.service_account.json_parse_success'))
       } catch (error) {
         logger.error('Failed to save Vertex AI auth config from JSON import', { providerId, error })
@@ -202,8 +216,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           clientEmail: parsed.clientEmail
         }
       })
-      setServiceAccountJson('')
-      setServiceAccountJsonError(false)
+      clearDraft()
       toast.success(t('settings.provider.vertex_ai.service_account.json_parse_success'))
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config from JSON import', { providerId, error })
@@ -233,9 +246,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         location: trimmedLocation,
         credentials: await editedCredentials()
       })
-      if (activeSaveRequestsRef.current === 1) {
-        isDraftDirtyRef.current = false
-      }
+      if (activeSaveRequestsRef.current === 1) clearDraft()
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config with location', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
@@ -251,6 +262,21 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   return (
     <div className="flex flex-col">
+      {address && (
+        <Button
+          variant="outline"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={async () => {
+            try {
+              await saveAuthConfigToServer({ type: 'iam-gcp', project: localProjectId, location: localLocation }, true)
+              clearDraft()
+            } catch {
+              toast.error(t('settings.provider.save_failed'))
+            }
+          }}>
+          {t('settings.vault.clear')}
+        </Button>
+      )}
       <ProviderSettingsSubtitle className="mt-1.5">
         {t('settings.provider.vertex_ai.service_account.title')}
       </ProviderSettingsSubtitle>

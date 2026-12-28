@@ -175,7 +175,7 @@ describe('ChannelManager', () => {
   })
 
   it('keeps saved channels offline when the vault is locked at startup', async () => {
-    const vault = { isLocked: true }
+    const vault = { canAccessSecrets: false }
     const existing = vi
       .spyOn(application, 'getExisting')
       .mockImplementation((name) => (name === 'VaultService' ? (vault as never) : undefined))

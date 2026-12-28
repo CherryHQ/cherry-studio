@@ -78,7 +78,7 @@ export class ChannelManager extends BaseService {
   }
 
   async start(): Promise<void> {
-    if (application.getExisting('VaultService')?.isLocked) return
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     this.acceptingConnections = true
     let channels: ReturnType<typeof channelService.listChannels>
     try {
@@ -241,7 +241,8 @@ export class ChannelManager extends BaseService {
   }
 
   private readDesired(channelId: string): ChannelRuntimeDesired {
-    if (!this.acceptingConnections || application.getExisting('VaultService')?.isLocked) return { kind: 'disconnected' }
+    if (!this.acceptingConnections || application.getExisting('VaultService')?.canAccessSecrets === false)
+      return { kind: 'disconnected' }
     const channel = channelService.getChannelWithSecrets(channelId)
     if (!channel?.isActive || !channel.agentId) return { kind: 'disconnected' }
     if (agentService.getLifecycleState(channel.agentId) !== 'active') return { kind: 'disconnected' }

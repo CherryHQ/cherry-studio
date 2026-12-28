@@ -1261,6 +1261,17 @@ describe('McpEventSubscriptionService', () => {
     )
   })
 
+  it.each(['locked', 'unavailable'])('preserves active watches while the vault is %s', async (status) => {
+    const h = setupHarness()
+    await h.start()
+    const watch = await h.service.createSubscription(externalWatch)
+    const read = () => dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()
+    const before = read()
+    h.setServerKey('unavailable')
+    MockApplicationUtils.setService('VaultService', { status, canAccessSecrets: false })
+    h.service.recoverActiveSubscriptions()
+    expect(read()).toEqual(before)
+  })
   it('pauses a saved watch when the server identity changed before recovery', async () => {
     const h = setupHarness()
     await h.start()

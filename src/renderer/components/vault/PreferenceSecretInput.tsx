@@ -1,16 +1,20 @@
+import type { Ref } from 'react'
+
 import { usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
 import { preferenceAddress } from '@renderer/utils/vaultCredentials'
-import type { UnifiedPreferenceKeyType, UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
+import type { SensitivePreferenceScalar } from '@shared/data/preference/vaultPreferences'
 
-import { VaultSecretInput } from './VaultSecretInput'
+import { VaultSecretInput, type SecretInputHandle } from './VaultSecretInput'
 
-export function PreferenceSecretInput<K extends UnifiedPreferenceKeyType>({
+export function PreferenceSecretInput({
+  ref,
   name,
   label,
   className
 }: {
-  name: K
+  ref?: Ref<SecretInputHandle>
+  name: SensitivePreferenceScalar
   label: string
   className?: string
 }) {
@@ -18,11 +22,12 @@ export function PreferenceSecretInput<K extends UnifiedPreferenceKeyType>({
 
   return (
     <VaultSecretInput
+      ref={ref}
       label={label}
       saved={typeof saved === 'string' ? saved : undefined}
       address={preferenceAddress(name)}
       className={className}
-      onCommit={(value) => preferenceService.set(name, value as UnifiedPreferenceType[K], { optimistic: false })}
+      onCommit={(value) => preferenceService.set(name, value, { optimistic: false })}
     />
   )
 }

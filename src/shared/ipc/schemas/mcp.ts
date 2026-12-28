@@ -127,6 +127,7 @@ export const mcpRequestSchemas = {
     output: z.string().nullable()
   }),
   'mcp.server.get_logs': defineRoute({ input: serverIdNonEmpty, output: z.custom<McpServerLogEntry[]>() }),
+  'mcp.server.import_local': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() }),
   'mcp.server.discover_local': defineRoute({
     input: z.void(),
     output: z.array(localMcpCandidateSchema)

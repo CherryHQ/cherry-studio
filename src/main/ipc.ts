@@ -49,7 +49,6 @@ export async function registerIpc() {
   handleGuarded(IpcChannel.Backup_ListWebdavFiles, async (event, config) =>
     backupManager.listWebdavFiles(event, await savedWebDavConfig(config))
   )
-  handleGuarded(IpcChannel.Backup_CheckConnection, backupManager.checkConnection.bind(backupManager))
   handleGuarded(IpcChannel.Backup_CreateDirectory, async (event, config, path, options) =>
     backupManager.createDirectory(event, await savedWebDavConfig(config), path, options)
   )

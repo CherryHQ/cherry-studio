@@ -3,7 +3,7 @@ import type { FC } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ControlRow, Input, Label, RadioGroup, RadioGroupItem, RowFlex, HelpTooltip } from '@cherrystudio/ui'
+import { Button, ControlRow, Input, Label, RadioGroup, RadioGroupItem, RowFlex, HelpTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { VaultSecretButtons } from '@renderer/components/vault/VaultSecretInput'
 import { useProvider, useProviderApiKeys, useProviderAuthConfig } from '@renderer/hooks/useProvider'
@@ -24,9 +24,11 @@ interface Props {
   providerId: string
 }
 
+const selectAccessKeyId = (raw: string) => JSON.parse(raw)?.accessKeyId
+const selectSecretAccessKey = (raw: string) => JSON.parse(raw)?.secretAccessKey
 const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
   const { t } = useTranslation()
-  const { provider, updateAuthConfig } = useProvider(providerId)
+  const { provider, updateAuthConfig, deleteApiKey } = useProvider(providerId)
   const { data: authConfig } = useProviderAuthConfig(providerId)
   const { inputApiKey, setInputApiKey, commitInputApiKeyNow, serverApiKey } = useAuthenticationApiKey()
   const primary = useProviderApiKeys(providerId).data?.keys.find((item) => item.isEnabled)
@@ -39,22 +41,34 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
 
   const apiKeyWebsite = provider?.websites?.apiKey
 
-  const [localAccessKeyId, setLocalAccessKeyId] = useState(iamConfig?.accessKeyId ?? '')
-  const [localSecretAccessKey, setLocalSecretAccessKey] = useState(iamConfig?.secretAccessKey ?? '')
+  const [localAccessKeyId, setLocalAccessKeyId] = useState('')
+  const [localSecretAccessKey, setLocalSecretAccessKey] = useState('')
   const address = iamConfig?.hasSecret ? providerAuthConfig(providerId) : undefined
-  const access = useVaultSecretReveal(address, localAccessKeyId, 'accessKeyId')
-  const secret = useVaultSecretReveal(address, localSecretAccessKey, 'secretAccessKey')
+  const access = useVaultSecretReveal(address, localAccessKeyId, selectAccessKeyId)
+  const secret = useVaultSecretReveal(address, localSecretAccessKey, selectSecretAccessKey)
   const apiAddress = primary && !isIamMode ? providerApiKey(providerId, primary.id) : undefined
   const api = useVaultSecretReveal(apiAddress, inputApiKey)
   const [localRegion, setLocalRegion] = useState(currentRegion)
   const isIamDraftDirtyRef = useRef(false)
 
   const resetLocalIamConfig = useCallback(() => {
-    setLocalAccessKeyId(iamConfig?.accessKeyId ?? '')
-    setLocalSecretAccessKey(iamConfig?.secretAccessKey ?? '')
+    setLocalAccessKeyId('')
+    setLocalSecretAccessKey('')
     setLocalRegion(currentRegion)
-  }, [iamConfig?.accessKeyId, iamConfig?.secretAccessKey, currentRegion])
+  }, [currentRegion])
 
+  const clearIamDraft = () => {
+    setLocalAccessKeyId('')
+    setLocalSecretAccessKey('')
+    isIamDraftDirtyRef.current = false
+    access.hide()
+    secret.hide()
+  }
+  useEffect(() => {
+    isIamDraftDirtyRef.current = false
+    setLocalAccessKeyId('')
+    setLocalSecretAccessKey('')
+  }, [providerId])
   useEffect(() => {
     if (!isIamDraftDirtyRef.current) {
       resetLocalIamConfig()
@@ -87,25 +101,22 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
       } else {
         await updateAuthConfig({ type: 'api-key-aws', region })
       }
-      isIamDraftDirtyRef.current = false
+      clearIamDraft()
     } catch (error) {
       logger.error('Failed to update AWS Bedrock auth type', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
     }
   }
 
-  const saveIamConfig = async () => {
+  const saveIamConfig = async (clear = false) => {
     if (!ensureRegionProvided()) {
       return
     }
     try {
-      await updateAuthConfig({
-        type: 'iam-aws' as const,
-        region: localRegion.trim(),
-        accessKeyId: localAccessKeyId,
-        secretAccessKey: localSecretAccessKey
-      })
-      isIamDraftDirtyRef.current = false
+      const auth = { type: 'iam-aws' as const, region: localRegion.trim() }
+      if (clear) await updateAuthConfig(auth, true)
+      else await updateAuthConfig({ ...auth, accessKeyId: localAccessKeyId, secretAccessKey: localSecretAccessKey })
+      clearIamDraft()
     } catch (error) {
       logger.error('Failed to save AWS Bedrock IAM config', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
@@ -117,7 +128,7 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
   const saveApiKeyAwsRegion = async () => {
     try {
       await updateAuthConfig({ type: 'api-key-aws', region: localRegion.trim() })
-      isIamDraftDirtyRef.current = false
+      clearIamDraft()
     } catch (error) {
       logger.error('Failed to save AWS Bedrock api-key region', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
@@ -202,6 +213,14 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
             {t('settings.provider.aws-bedrock.secret_access_key')}
             <HelpTooltip content={t('settings.provider.aws-bedrock.secret_access_key_help')} />
             <VaultSecretButtons reveal={secret} />
+            {iamConfig?.hasSecret && (
+              <Button
+                variant="outline"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void saveIamConfig(true)}>
+                {t('settings.vault.clear')}
+              </Button>
+            )}
           </ProviderSettingsSubtitle>
           <Input
             className="mt-1.5 w-full"
@@ -240,7 +259,23 @@ const AwsBedrockSettings: FC<Props> = ({ providerId }) => {
             {t('settings.provider.aws-bedrock.api_key')}
             <HelpTooltip content={t('settings.provider.aws-bedrock.api_key_help')} />
           </ProviderSettingsSubtitle>
-          <VaultSecretButtons reveal={api} address={apiAddress} />
+          <VaultSecretButtons reveal={api} address={inputApiKey ? undefined : apiAddress} />
+          {primary && (
+            <Button
+              variant="outline"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={async () => {
+                try {
+                  setInputApiKey('')
+                  await deleteApiKey(primary.id)
+                  api.hide()
+                } catch {
+                  toast.error(t('settings.provider.save_failed'))
+                }
+              }}>
+              {t('settings.vault.clear')}
+            </Button>
+          )}
           <Input
             className="mt-1.5 w-full"
             type={api.visible ? 'text' : 'password'}

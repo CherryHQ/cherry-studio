@@ -1517,7 +1517,6 @@ describe('ExtensionsScanPage', () => {
   it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-added-1', name: 'filesystem' })
 
     const discoveredPlugins = [
       {
@@ -1655,17 +1654,7 @@ describe('ExtensionsScanPage', () => {
     expect(within(mcpList).queryByText('STDIO')).not.toBeInTheDocument()
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'filesystem',
-          type: 'stdio',
-          command: 'npx',
-          args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
-          isActive: false,
-          isTrusted: false,
-          installSource: 'manual'
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-1' })
     })
 
     // Refresh re-triggers all three discovery channels.
@@ -1796,7 +1785,6 @@ describe('ExtensionsScanPage', () => {
     const user = userEvent.setup()
     mocks.toastWarning.mockReset()
     mocks.toastSuccess.mockReset()
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-codex-1', name: 'codex-api' })
     mocks.systemSkillsState.skills = []
     mocks.ipcRequest.mockImplementation(async (route: string) => {
       if (route === 'plugin.discover_local') return []
@@ -1825,24 +1813,15 @@ describe('ExtensionsScanPage', () => {
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
 
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'codex-api',
-          baseUrl: 'https://api.example.com/mcp',
-          reference: 'local-mcp-codex',
-          isActive: false,
-          isTrusted: false
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-codex' })
       expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining('API_TOKEN, ORG_HEADER_KEY'))
     })
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 
-  it('omits candidate reference when importing ordinary local MCP servers without manualAuthEnvVars', async () => {
+  it('imports an ordinary local MCP server by candidate ID', async () => {
     const user = userEvent.setup()
     mocks.toastSuccess.mockReset()
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-http-1', name: 'docs-http' })
     mocks.systemSkillsState.skills = []
     mocks.ipcRequest.mockImplementation(async (route: string) => {
       if (route === 'plugin.discover_local') return []
@@ -1868,16 +1847,8 @@ describe('ExtensionsScanPage', () => {
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
 
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'docs-http',
-          baseUrl: 'https://docs.example.com/mcp',
-          isActive: false,
-          isTrusted: false
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-ordinary' })
     })
-    expect(mocks.addMcpServer.mock.calls[0]?.[0]).not.toHaveProperty('reference')
   })
 
   it('prevents concurrent scan plugin previews from replacing an open review dialog', async () => {

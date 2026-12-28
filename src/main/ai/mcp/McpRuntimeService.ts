@@ -32,6 +32,7 @@ import { application } from '@application'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { mapMcpCredentials } from '@data/vault/vaultMigration'
+import { VaultLockedError } from '@data/vault/VaultService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { createBuiltinMcpEndpoint, resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
@@ -320,7 +321,8 @@ export class McpRuntimeService extends BaseService {
         // Projection changes are awaited by the plugin transaction owner. Removal already closes the connection.
         if (kind === 'projected' || this.removedServerIds.has(serverId)) return
         const listed = mcpServerService.findByIdOrName(serverId)
-        const server = listed && !vault?.isLocked ? mcpServerService.getByIdWithSecrets(serverId) : undefined
+        const server =
+          listed && vault?.canAccessSecrets !== false ? mcpServerService.getByIdWithSecrets(serverId) : undefined
         const currentKey = server ? this.getServerKey(server) : undefined
         const keys = [
           ...this.connections.keys(),
@@ -1292,7 +1294,8 @@ export class McpRuntimeService extends BaseService {
     try {
       const server = this.getServerById(serverId)
       return { id: server.id, name: server.name, serverKey: this.getServerKey(server) }
-    } catch {
+    } catch (error) {
+      if (error instanceof VaultLockedError) throw error
       return null
     }
   }
@@ -2086,7 +2089,7 @@ export class McpRuntimeService extends BaseService {
       servers.map((server) => server.id),
       'projected'
     )
-    const locked = application.getExisting('VaultService')?.isLocked
+    const locked = application.getExisting('VaultService')?.canAccessSecrets === false
     const updated = new Set(changes?.updatedIds)
     const pending: Promise<void>[] = []
     for (const server of servers) {

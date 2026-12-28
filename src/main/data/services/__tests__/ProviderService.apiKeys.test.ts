@@ -127,6 +127,15 @@ describe('ProviderService API keys', () => {
     })
     expect(JSON.stringify(row?.authConfig)).not.toContain('fixture-vertex-private-key')
     expect(providerService.getAuthConfigForRuntime('openai')).toEqual(authConfig)
+    const metadata = { type: authConfig.type, project: authConfig.project, location: 'regional' }
+    providerService.update('openai', { authConfig: metadata })
+    expect(providerService.getAuthConfigForRuntime('openai')).toEqual({
+      ...metadata,
+      credentials: authConfig.credentials
+    })
+    providerService.update('openai', { authConfig: metadata, clearAuthCredentials: true })
+    expect(providerService.getAuthConfigMetadata('openai')).toEqual({ ...metadata, hasSecret: false })
+    expect(providerService.getAuthConfigForRuntime('openai')).toEqual(metadata)
   })
 
   it('adds a new API key as enabled and skips duplicate values', async () => {

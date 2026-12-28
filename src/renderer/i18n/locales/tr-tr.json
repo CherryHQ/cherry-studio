@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "Sistem Başlık Çubuğunu Kullan (Linux)",
   "settings.vault.backupWarning": "Yedek, şifrelenmemiş API anahtarları ve parolalar içerir. Güvenli bir yerde saklayın.",
   "settings.vault.clear": "Temizle",
+  "settings.vault.clearField": "{{label}} alanını temizle",
   "settings.vault.copy": "Kopyala",
   "settings.vault.hide": "Kimlik bilgisini gizle",
   "settings.vault.operationFailed": "Kasa işlemi başarısız oldu.",

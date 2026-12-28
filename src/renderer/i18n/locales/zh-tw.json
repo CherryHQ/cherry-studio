@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "使用系統標題列（Linux）",
   "settings.vault.backupWarning": "備份包含未加密的 API 金鑰和密碼。請妥善保管備份檔案。",
   "settings.vault.clear": "清除",
+  "settings.vault.clearField": "清除{{label}}",
   "settings.vault.copy": "複製",
   "settings.vault.hide": "隱藏憑證",
   "settings.vault.operationFailed": "保險庫操作失敗。",

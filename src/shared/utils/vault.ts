@@ -6,14 +6,6 @@ export function encodeVaultSecretKey(segments: readonly string[]): string {
   return segments.map((segment) => encodeURIComponent(segment)).join('/')
 }
 
-export function decodeVaultSecretKey(secretKey: string): string[] {
-  return secretKey.split('/').map((segment) => decodeURIComponent(segment))
-}
-
-export function makeVaultRef(partition: VaultPartition, secretKey: string): string {
-  return `${VAULT_REF_PREFIX}${partition}/${secretKey}`
-}
-
 export function isVaultRef(value: unknown): value is `${typeof VAULT_REF_PREFIX}${string}` {
   return typeof value === 'string' && value.startsWith(VAULT_REF_PREFIX)
 }

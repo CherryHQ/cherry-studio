@@ -12,10 +12,10 @@ import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, Priority, ServicePhase } from '@main/core/lifecycle'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import { VaultErrorCode } from '@shared/ipc/errors/vault'
+import { vaultErrorCodes } from '@shared/ipc/errors/vault'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
 import { maskMcpUrl, type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
-import { isVaultRef, makeVaultRef } from '@shared/utils/vault'
+import { isVaultRef } from '@shared/utils/vault'
 
 import { PreferenceService } from '../PreferenceService'
 import { agentChannelService } from '../services/AgentChannelService'
@@ -37,7 +37,7 @@ import {
   type VaultMeta,
   vaultMetaKey
 } from './vaultMigration'
-import { assertExpectedVaultRef, isSecretRevealable } from './vaultRefs'
+import { assertExpectedVaultRef, isSecretRevealable, makeVaultRef } from './vaultRefs'
 
 function transformBusinessCredentialsTx(tx: DbOrTx, visit: (target: VaultTarget, value: string) => string) {
   const transform: TransformVaultCredentials = (partition, id) => (path, schemaType, value) =>
@@ -54,7 +54,7 @@ const logger = loggerService.withContext('VaultService')
 export class VaultLockedError extends IpcError {
   constructor(unavailable = false) {
     super(
-      unavailable ? VaultErrorCode.VAULT_UNAVAILABLE : VaultErrorCode.VAULT_LOCKED,
+      unavailable ? vaultErrorCodes.VAULT_UNAVAILABLE : vaultErrorCodes.VAULT_LOCKED,
       unavailable
         ? 'System key store unavailable'
         : 'Restore access to the system key store and restart, or restore a backup'
@@ -105,7 +105,7 @@ export class VaultService extends BaseService {
   }
 
   private assertRunning() {
-    if (!this.running) throw new IpcError(VaultErrorCode.VAULT_STOPPED, 'Credential vault has stopped')
+    if (!this.running) throw new IpcError(vaultErrorCodes.VAULT_STOPPED, 'Credential vault has stopped')
   }
 
   private requireKey() {
@@ -189,14 +189,19 @@ export class VaultService extends BaseService {
         if (slot) this.initializeTx(tx, key, slot)
         else this.migrateTx(tx, key)
       })
-      // Leave the marker unset until both the database and WAL are clean.
-      checkpointTruncateAssert(sqlite)
-      sqlite.exec('VACUUM')
-      checkpointTruncateAssert(sqlite)
-      this.completeMigration(db)
+      application.getExisting('PreferenceService')?.loadStorageCache()
+      this.finishMigration(db, sqlite)
     } finally {
       sqlite.pragma(`secure_delete = ${secureDelete}`)
     }
+  }
+
+  private finishMigration(db: DbType, sqlite: Database.Database) {
+    // Leave the marker unset until both the database and WAL are clean.
+    checkpointTruncateAssert(sqlite)
+    sqlite.exec('VACUUM')
+    checkpointTruncateAssert(sqlite)
+    this.completeMigration(db)
   }
 
   private initializeTx(tx: DbOrTx, key: Buffer, slot: Slot) {
@@ -240,7 +245,7 @@ export class VaultService extends BaseService {
             .get()
         )
           return
-        await this.prepareRestore(db)
+        await this.prepareRestore(db, sqlite)
       }
       checkpointTruncateAssert(sqlite)
     } finally {
@@ -263,7 +268,7 @@ export class VaultService extends BaseService {
     })
   }
 
-  private async prepareRestore(db: DbType) {
+  private async prepareRestore(db: DbType, sqlite: Database.Database) {
     if (readVaultMeta(db) || this.hasVaultData(db)) throw new Error('Backup contains device-bound credentials')
     if (this.usesLegacyStorage) return
     const key = randomBytes(32)
@@ -272,9 +277,9 @@ export class VaultService extends BaseService {
       this.assertRunning()
       db.transaction((tx) => {
         this.initializeTx(tx, key, slot)
-        this.completeMigration(tx)
         for (const row of tx.select().from(vaultSecretTable).all()) decryptSecretPayload(key, row, row).fill(0)
       })
+      this.finishMigration(db, sqlite)
     } finally {
       key.fill(0)
     }
@@ -291,7 +296,7 @@ export class VaultService extends BaseService {
     return this.status === 'unavailable' && this.osStatus.reason === 'insecure_backend'
   }
 
-  get canBackUpRemotely() {
+  get canAccessSecrets() {
     return this.status === 'unlocked' || this.usesLegacyStorage
   }
   get isLocked(): boolean {
@@ -343,7 +348,11 @@ export class VaultService extends BaseService {
         if (isVaultRef(previous)) assertExpectedVaultRef(previous, partition, secretKey)
         const hint = partition === 'preferences' ? null : this.getMaskedHintTx(tx, target)
         const expected =
-          target.schemaType === 'mcp.url' && !isVaultRef(previous) ? maskMcpUrl(previous) : maskSecret(previous, hint)
+          partition === 'preferences'
+            ? MASKED_VAULT_SECRET
+            : target.schemaType === 'mcp.url' && !isVaultRef(previous)
+              ? maskMcpUrl(previous)
+              : maskSecret(previous, hint)
         if (value !== expected) throw new Error('Invalid masked credential')
         return previous
       }
@@ -387,12 +396,12 @@ export class VaultService extends BaseService {
       if (partition === 'mcp') mcpServerService.transformVaultCredentialsTx(db, visit)
       if (partition === 'channels') agentChannelService.transformVaultCredentialsTx(db, visit)
       if (result !== undefined) return result
-      throw new IpcError(VaultErrorCode.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
+      throw new IpcError(vaultErrorCodes.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
     }
     this.requireKey()
     const row = this.dbService.getDb().select().from(vaultSecretTable).where(matchSecret(partition, secretKey)).get()
     if (!row || !isSecretRevealable(partition, row.schemaType)) {
-      throw new IpcError(VaultErrorCode.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
+      throw new IpcError(vaultErrorCodes.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
     }
     return this.decrypt(row)
   }
@@ -404,7 +413,8 @@ export class VaultService extends BaseService {
       const maskedHint =
         identity.schemaType === 'mcp.url'
           ? maskMcpUrl(value)
-          : isSecretRevealable(identity.partition, identity.schemaType) &&
+          : identity.partition !== 'preferences' &&
+              isSecretRevealable(identity.partition, identity.schemaType) &&
               identity.schemaType !== 'mcp.arg' &&
               identity.schemaType !== 'provider.aws' &&
               identity.schemaType !== 'provider.gcp'

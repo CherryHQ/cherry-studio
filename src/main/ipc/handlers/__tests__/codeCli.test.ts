@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { VaultLockedError } from '@data/vault/VaultService'
+import { CodeCliService } from '@main/services/cliHost/CodeCliService'
 import { codeCliRequestSchemas } from '@shared/ipc/schemas/codeCli'
 import { CLI_API_GATEWAY_PROVIDER_ID } from '@shared/types/codeCli'
 import { CodeCli } from '@shared/types/codeCli'
@@ -12,6 +13,7 @@ const codeCliService = Object.assign(application.get('CodeCliService'), {
   run: vi.fn(),
   writeConfigFiles: vi.fn(),
   readConfigFiles: vi.fn(),
+  readConfig: CodeCliService.prototype.readConfig,
   getAvailableTerminalsForPlatform: vi.fn()
 })
 
@@ -23,6 +25,31 @@ const ctx = { senderId: 'w1' }
 
 describe('codeCliHandlers', () => {
   describe('code_cli.read_config', () => {
+    it('keeps the local model name when it equals the credential', async () => {
+      codeCliService.readConfigFiles.mockResolvedValueOnce([
+        {
+          target: 'claude-settings',
+          path: 'settings.json',
+          content: JSON.stringify({
+            model: 'ollama',
+            env: { ANTHROPIC_AUTH_TOKEN: 'ollama', ANTHROPIC_BASE_URL: 'http://ollama.test' }
+          })
+        }
+      ])
+      vi.spyOn(application.get('PreferenceService'), 'get').mockImplementationOnce(() => 'ollama')
+      const result = await codeCliHandlers['code_cli.read_config'](
+        {
+          targets: ['claude-settings'],
+          preview: { cliTool: CodeCli.CLAUDE_CODE, providerId: CLI_API_GATEWAY_PROVIDER_ID }
+        },
+        ctx
+      )
+      expect(result.preview?.credentialMatchesProvider).toBe(true)
+      expect(JSON.parse(result.files[0].content!)).toEqual({
+        model: 'ollama',
+        env: { ANTHROPIC_AUTH_TOKEN: '••••••••', ANTHROPIC_BASE_URL: 'http://ollama.test' }
+      })
+    })
     it('shows a masked preview with a locked vault', async () => {
       codeCliService.readConfigFiles.mockResolvedValueOnce([
         { target: 'codex-auth', path: 'auth.json', content: '{"OPENAI_API_KEY":"fixture-key","other":true}' }

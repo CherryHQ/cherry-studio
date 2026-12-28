@@ -29,6 +29,13 @@ Treat ordinary backups as sensitive files. Anyone with the archive can read the 
 - AC1 — SQLite tests verified atomic migration of all five credential domains and rollback on a write failure.
 - AC2 — Preference and IPC tests verified masked responses, ownership checks and restricted reveal.
 - AC3 — BackupManager tests verified that OS key store failure prevents journal creation and removes staging.
-- AC4 — A SQLite snapshot test restored 16 credentials with a second simulated OS key store and compared every value.
+- AC4 — A SQLite snapshot test restored 17 credentials with a second simulated OS key store and compared every value.
 - AC5 — IPC tests rejected requests without a window. Locked preference writes preserved the saved value.
 - AC6 — The targeted service and renderer suites passed. The macOS backup dialog warned about readable credentials.
+
+Run these checks for migration, preferences, backup recovery and credential input.
+
+```sh
+pnpm db:migrations:check
+pnpm exec vitest run src/main/data/vault/__tests__/VaultService.test.ts src/main/data/__tests__/PreferenceService.vault.test.ts src/main/services/__tests__/LegacyBackupManager.test.ts src/renderer/components/vault/__tests__/VaultSecretInput.test.tsx
+```

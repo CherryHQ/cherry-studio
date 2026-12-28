@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 import { CodeCli } from '@shared/types/codeCli'
 
+import { extractConnectionFromCliConfigDraft } from '../parser'
 import { cliConfigConnectionMatchesProvider } from '../providerMatching'
 
 // Mirrors the provider-registry seed: chat endpoint at https://aihubmix.com/v1,
@@ -44,6 +45,24 @@ const anthropicProvider = {
 const apiKeys: ApiKeyEntry[] = [{ id: 'k1', key: 'sk-secret', isEnabled: true }]
 
 describe('cliConfigConnectionMatchesProvider', () => {
+  it.each([true, false])('uses the main process credential match (%s)', (credentialMatchesProvider) => {
+    const connection = extractConnectionFromCliConfigDraft(CodeCli.CLAUDE_CODE, [
+      {
+        target: 'claude-settings',
+        path: 'settings.json',
+        language: 'json',
+        label: 'Claude',
+        preview: { credentialMatchesProvider },
+        content: JSON.stringify({
+          env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ANTHROPIC_AUTH_TOKEN: '••••••••' }
+        })
+      }
+    ])
+    expect(cliConfigConnectionMatchesProvider(CodeCli.CLAUDE_CODE, connection, anthropicProvider, apiKeys)).toBe(
+      credentialMatchesProvider
+    )
+  })
+
   it.each([undefined, 'ollama'])('matches a local provider without a stored secret (%s)', (apiKey) => {
     expect(
       cliConfigConnectionMatchesProvider(

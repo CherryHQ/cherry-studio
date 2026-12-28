@@ -70,6 +70,19 @@ async function createService() {
   return new PreferenceService()
 }
 
+it('keeps a newer sensitive projection when a write fails', async () => {
+  const service = await createService()
+  const key = 'feature.api_gateway.api_key'
+  get.mockResolvedValueOnce('••••••••')
+  await service.get(key)
+  set.mockImplementationOnce(async () => {
+    emitChanged?.(key, '')
+    throw new Error('locked')
+  })
+  await expect(service.set(key, 'replacement')).rejects.toThrow()
+  expect(service.getCachedValue(key)).toBe('')
+  expect(service.getPendingOptimisticUpdates()).toEqual([])
+})
 describe('renderer PreferenceService preloadAll', () => {
   it('loads all preferences into cache and marks the full cache loaded', async () => {
     getAll.mockResolvedValue({ 'app.developer_mode.enabled': true })

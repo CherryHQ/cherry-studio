@@ -26,9 +26,9 @@ const nutstoreFileStatSchema = z.object({
  */
 export const nutstoreRequestSchemas = {
   'nutstore.get_sso_url': defineRoute({ input: z.void(), output: z.string() }),
-  'nutstore.decrypt_token': defineRoute({ input: z.string().optional(), output: nutstoreAccountSchema.nullable() }),
+  'nutstore.decrypt_token': defineRoute({ input: z.void(), output: nutstoreAccountSchema.nullable() }),
   'nutstore.get_directory_contents': defineRoute({
-    input: z.strictObject({ token: z.string().optional(), path: z.string() }),
+    input: z.strictObject({ path: z.string() }),
     output: z.array(nutstoreFileStatSchema)
   })
 }

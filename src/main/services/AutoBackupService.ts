@@ -322,7 +322,7 @@ export class AutoBackupService extends BaseService {
   }
 
   private scheduleNext(type: AutoBackupType, mode: ScheduleMode, generation: number, delayOverride?: number): void {
-    if (!this.isCurrent(type, generation) || this.isRemoteVaultLocked(type)) return
+    if (!this.isCurrent(type, generation) || this.isBackupBlocked()) return
 
     this.unregisterSchedule(type)
     const settings = this.getScheduleSettings(type)
@@ -668,12 +668,12 @@ export class AutoBackupService extends BaseService {
     }
   }
 
-  private isRemoteVaultLocked(type: AutoBackupType): boolean {
-    return type !== 'local' && application.getExisting('VaultService')?.canBackUpRemotely === false
+  private isBackupBlocked(): boolean {
+    return application.getExisting('VaultService')?.canAccessSecrets === false
   }
 
   private isEnabled(type: AutoBackupType, generation: number): boolean {
-    if (this.isRemoteVaultLocked(type)) return false
+    if (this.isBackupBlocked()) return false
     const settings = this.getScheduleSettings(type)
     return this.isCurrent(type, generation) && settings.enabled && settings.intervalMs > 0
   }

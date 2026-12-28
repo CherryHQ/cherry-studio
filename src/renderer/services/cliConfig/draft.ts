@@ -187,11 +187,7 @@ export async function writeCliConfigDraft(args: {
   } else if (!files?.length) {
     throw new Error('Cannot write CLI config without a model id')
   }
-  const previewRevision = !args.modelId ? files[0]?.preview?.revision : undefined
-  if (!args.modelId && (!previewRevision || files.some((file) => file.preview?.revision !== previewRevision)))
-    throw new Error('Reopen the CLI configuration before saving')
-  if (args.modelId && files.some((file) => file.content.includes(vaultMask)))
-    throw new Error('Unresolved credential in CLI config')
+  if (files.some((file) => file.content.includes(vaultMask))) throw new Error('Unresolved credential in CLI config')
   validateCliConfigDraftForWrite(files)
 
   if (!isFileConfiguredCli(args.cliTool)) {
@@ -199,7 +195,6 @@ export async function writeCliConfigDraft(args: {
   }
   const result = await ipcApi.request('code_cli.write_config', {
     cliTool: args.cliTool,
-    ...(previewRevision && { previewRevision }),
     files: files.map(({ target, content }) => ({ target, content }))
   })
   if (!result.success) {

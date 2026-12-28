@@ -7794,6 +7794,7 @@
   "settings.use_system_title_bar.title": "Používat systémovou titulkovou lištu (Linux)",
   "settings.vault.backupWarning": "Záloha obsahuje čitelné klíče API a hesla. Uložte ji na bezpečné místo.",
   "settings.vault.clear": "Vymazat",
+  "settings.vault.clearField": "Vymazat {{label}}",
   "settings.vault.copy": "Kopírovat",
   "settings.vault.hide": "Skrýt údaj",
   "settings.vault.operationFailed": "Operace s trezorem se nezdařila.",

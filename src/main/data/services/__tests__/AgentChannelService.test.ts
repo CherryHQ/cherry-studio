@@ -66,6 +66,19 @@ describe('AgentChannelService', () => {
     expect(agentChannelService.getChannelWithSecrets(original.id)?.config).toMatchObject(input.config)
   })
 
+  it('replaces omitted channel settings on a full config update', () => {
+    const channel = agentChannelService.createChannel({
+      type: 'wecom',
+      name: 'WeCom',
+      workspace: SYSTEM_WORKSPACE,
+      isActive: false,
+      config: { bot_id: 'old', secret: 'old', allowed_chat_ids: ['dm:alice'], allowed_user_ids: [] }
+    })
+    agentChannelService.updateChannel(channel.id, { config: { bot_id: 'replacement', secret: 'new' } })
+    expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).not.toMatchObject({
+      allowed_chat_ids: ['dm:alice']
+    })
+  })
   it('applies separate configuration field patches to the latest persisted channel', () => {
     const channel = agentChannelService.createChannel({
       type: 'wecom',

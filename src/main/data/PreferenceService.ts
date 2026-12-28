@@ -5,7 +5,7 @@ import { isEqual } from 'es-toolkit/compat'
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import {
-  isNewCredential,
+  clearPairedCredentials,
   isSensitivePreference,
   mapPreferenceSecrets,
   projectPreferenceForRenderer,
@@ -250,7 +250,7 @@ export class PreferenceService extends BaseService {
     }
   }
 
-  private loadStorageCache(): void {
+  public loadStorageCache(): void {
     const db = application.get('DbService').getDb()
     const rows = db.select().from(preferenceTable).where(eq(preferenceTable.scope, DefaultScope)).all()
     this.cache = { ...DefaultPreferences.default }
@@ -260,12 +260,8 @@ export class PreferenceService extends BaseService {
   }
 
   public async refreshVaultPreferences(): Promise<void> {
-    const previous = this.cache
-    this.loadStorageCache()
     const keys = Object.keys(this.cache).filter(
-      (key) =>
-        isSensitivePreference(key) &&
-        (!isEqual(previous[key], this.cache[key]) || !isEqual(DefaultPreferences.default[key], this.cache[key]))
+      (key) => isSensitivePreference(key) && !isEqual(DefaultPreferences.default[key], this.cache[key])
     )
     for (const key of keys) await this.notifyChange(key, this.cache[key])
   }
@@ -420,7 +416,7 @@ export class PreferenceService extends BaseService {
 
   /**
    * Get a single preference value from memory cache
-   * Fast synchronous access - no database queries after initialization
+   * Protected values resolve their vault references on each read.
    * @param key The preference key to retrieve
    * @returns The preference value with defaults applied
    */
@@ -476,7 +472,7 @@ export class PreferenceService extends BaseService {
 
   /**
    * Get multiple preferences at once from memory cache
-   * Fast synchronous access - no database queries
+   * Protected values resolve their vault references on each read.
    * @param keys Array of preference keys to retrieve
    * @returns Object with preference values for requested keys
    */
@@ -532,23 +528,6 @@ export class PreferenceService extends BaseService {
       // Reject inaccessible keys before any write. BootConfig and SQLite
       // commits are separate, not a single atomic transaction.
       const writes: Record<string, unknown> = { ...updates }
-      const changed = (key: keyof PreferenceDefaultScopeType) =>
-        Object.hasOwn(writes, key) && writes[key] !== this.cache[key]
-      if (
-        (changed('data.backup.webdav.host') || changed('data.backup.webdav.user')) &&
-        !isNewCredential(writes['data.backup.webdav.pass'])
-      )
-        writes['data.backup.webdav.pass'] = null
-      const accessId = writes['data.backup.s3.access_key_id']
-      if (
-        (changed('data.backup.s3.endpoint') ||
-          changed('data.backup.s3.region') ||
-          changed('data.backup.s3.bucket') ||
-          accessId === null ||
-          (isNewCredential(accessId) && accessId !== this.get('data.backup.s3.access_key_id'))) &&
-        !isNewCredential(writes['data.backup.s3.secret_access_key'])
-      )
-        writes['data.backup.s3.secret_access_key'] = null
       const items = Object.entries(writes).map(([key, value]) => ({ key, value, route: this.resolveKey(key) }))
 
       // Collect all changes for unified notification at the end
@@ -584,6 +563,16 @@ export class PreferenceService extends BaseService {
       if (pending.length) {
         const storedChanges = application.get('DbService').withWriteTx((tx) => {
           const changes: Array<[string, unknown, unknown]> = []
+          clearPairedCredentials(
+            writes,
+            this.cache,
+            (key) => this.readStored(key, this.cache[key], tx),
+            (key) => {
+              const item = pending.find((item) => item.key === key)
+              if (item) item.value = null
+              else pending.push({ key, route: this.resolveKey(key), value: null })
+            }
+          )
           for (const { value, route } of pending) {
             if (route.store !== 'preference') continue
             const key = route.key

@@ -1,5 +1,5 @@
 import { Copy, Eye, EyeOff } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useRef, useImperativeHandle, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input } from '@cherrystudio/ui'
@@ -68,7 +68,11 @@ export function VaultSecretButtons({
   )
 }
 
+export type SecretInputHandle = { flush: () => Promise<boolean> }
 export function VaultSecretInput({
+  ref,
+  id,
+  'aria-describedby': describedBy,
   label,
   saved,
   address,
@@ -78,6 +82,9 @@ export function VaultSecretInput({
   className,
   disabled
 }: {
+  ref?: Ref<SecretInputHandle>
+  id?: string
+  'aria-describedby'?: string
   label: string
   saved?: string | boolean | null
   address?: VaultAddress
@@ -99,15 +106,25 @@ export function VaultSecretInput({
         ? t('settings.vault.secretSet')
         : undefined
 
-  async function commit(value: string | null) {
-    if (busy) return
+  const pending = useRef<Promise<boolean> | undefined>(undefined)
+  function commit(value: string | null) {
+    return (pending.current ??= save(value))
+  }
+  useImperativeHandle(ref, () => ({
+    flush: async () => pending.current ?? (value && !isCredentialPlaceholder(value) ? commit(value) : true)
+  }))
+  async function save(value: string | null) {
     setBusy(true)
     try {
       await onCommit(value)
       setDraft('')
+      reveal.hide()
+      return true
     } catch {
       toast.error(t('settings.vault.operationFailed'))
+      return false
     } finally {
+      pending.current = undefined
       setBusy(false)
     }
   }
@@ -115,6 +132,8 @@ export function VaultSecretInput({
   return (
     <div className={cn('flex min-w-0 flex-wrap items-center justify-end gap-1.5', className)}>
       <Input
+        id={id}
+        aria-describedby={describedBy}
         aria-label={label}
         type={reveal.visible ? 'text' : 'password'}
         readOnly={reveal.plaintext !== undefined}
@@ -141,13 +160,17 @@ export function VaultSecretInput({
         }}
       />
       {((address && saved) || value) && (
-        <VaultSecretButtons reveal={reveal} address={saved ? address : undefined} disabled={disabled} />
+        <VaultSecretButtons
+          reveal={reveal}
+          address={saved && (!value || isCredentialPlaceholder(value)) ? address : undefined}
+          disabled={disabled || busy}
+        />
       )}
       <Button
         type="button"
         className="h-8"
         variant="outline"
-        aria-label={t('settings.vault.clear') + ' ' + label}
+        aria-label={t('settings.vault.clearField', { label })}
         disabled={disabled || busy || (!saved && !value)}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => void commit(null)}>

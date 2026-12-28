@@ -1,4 +1,4 @@
-export const VaultErrorCode = {
+export const vaultErrorCodes = {
   VAULT_WINDOW_REQUIRED: 'VAULT_WINDOW_REQUIRED',
   VAULT_UNAVAILABLE: 'VAULT_UNAVAILABLE',
   VAULT_LOCKED: 'VAULT_LOCKED',

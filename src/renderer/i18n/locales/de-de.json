@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "System-Titelleiste verwenden (Linux)",
   "settings.vault.backupWarning": "Die Sicherung enthält lesbare API-Schlüssel und Passwörter. Bewahren Sie sie sicher auf.",
   "settings.vault.clear": "Löschen",
+  "settings.vault.clearField": "{{label}} löschen",
   "settings.vault.copy": "Kopieren",
   "settings.vault.hide": "Zugangsdaten ausblenden",
   "settings.vault.operationFailed": "Der Tresorvorgang ist fehlgeschlagen.",

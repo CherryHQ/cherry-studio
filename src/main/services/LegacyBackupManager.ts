@@ -66,7 +66,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
-import { s3ConnectionDraft, savedWebDavConfig, webDavConnectionDraft } from './backupCredentials'
+import { savedWebDavConfig } from './backupCredentials'
 import type S3Storage from './S3Storage'
 import type WebDav from './WebDav'
 
@@ -373,6 +373,7 @@ class BackupManager {
     signal?: AbortSignal
   ): Promise<string> {
     signal?.throwIfAborted()
+    application.get('VaultService').assertWritable()
     this.assertNoActiveDataWriters()
 
     if (path.posix.basename(fileName) !== fileName || path.win32.basename(fileName) !== fileName) {
@@ -1911,17 +1912,6 @@ class BackupManager {
     logger.warn('[BackupManager] Skipping broken or unreadable symlink', { path: sourcePath, error })
   }
 
-  /**
-   * Check WebDAV connection
-   * @param _ - Electron IPC event
-   * @param webdavConfig - WebDAV configuration to test
-   * @returns True if connection is successful
-   */
-  async checkConnection(_: Electron.IpcMainInvokeEvent, webdavConfig: WebDavConfig) {
-    const webdavClient = await this.getWebDavInstance(webDavConnectionDraft(webdavConfig))
-    return await webdavClient.checkConnection()
-  }
-
   async checkNutstoreConnection(): Promise<boolean> {
     const config = await savedWebDavConfig({ webdavHost: NUTSTORE_HOST })
     const client = await this.getWebDavInstance({ ...config, webdavPath: '/' })
@@ -2088,17 +2078,6 @@ class BackupManager {
       cachedConfig.secretAccessKey === config.secretAccessKey &&
       cachedConfig.root === config.root
     )
-  }
-
-  /**
-   * Check S3 connection
-   * @param _ - Electron IPC event
-   * @param s3Config - S3 configuration to test
-   * @returns True if connection is successful
-   */
-  async checkS3Connection(s3Config: S3Config) {
-    const s3Client = await this.getS3Storage(s3ConnectionDraft(s3Config))
-    return await s3Client.checkConnection()
   }
 
   /**

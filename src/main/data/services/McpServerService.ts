@@ -148,7 +148,10 @@ function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
         !hasPrior ||
         args?.[index - 1] !== preceding
       )
-        throw new Error('Re-enter the moved MCP credential')
+        throw DataApiErrorFactory.validation(
+          { args: ['Re-enter the moved MCP credential'] },
+          'Re-enter the moved MCP credential'
+        )
     })
   }
   validateArgs(fields.args, previous?.args, 'args')
@@ -433,7 +436,8 @@ export class McpServerService {
   }
 
   findByConfig(config: CreateMcpServerDto): McpServer | undefined {
-    return this.findByNameTx(this.db, config.name).find((server) => isSameConnectionConfig(server, config))
+    const match = this.findByNameTx(this.db, config.name).find((server) => isSameConnectionConfig(server, config))
+    return match ? this.readById(this.db, match.id) : undefined
   }
 
   private findByNameTx(tx: DbOrTx, name: string): McpServer[] {

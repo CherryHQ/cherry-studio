@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "使用系统标题栏 (Linux)",
   "settings.vault.backupWarning": "备份包含未加密的 API 密钥和密码。请妥善保管备份文件。",
   "settings.vault.clear": "清除",
+  "settings.vault.clearField": "清除{{label}}",
   "settings.vault.copy": "复制",
   "settings.vault.hide": "隐藏凭据",
   "settings.vault.operationFailed": "密钥库操作失败。",

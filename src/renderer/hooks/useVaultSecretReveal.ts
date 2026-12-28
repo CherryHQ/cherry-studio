@@ -4,7 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { toast } from '@renderer/services/toast'
 import { type VaultAddress, revealCredential, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 
-export function useVaultSecretReveal(address: VaultAddress | undefined, draft = '', field?: string) {
+export function useVaultSecretReveal(
+  address: VaultAddress | undefined,
+  draft = '',
+  select?: (raw: string) => string | undefined
+) {
   const { t } = useTranslation()
   const failureMessage = t('settings.vault.operationFailed')
   const [shown, setShown] = useState<string>()
@@ -12,12 +16,12 @@ export function useVaultSecretReveal(address: VaultAddress | undefined, draft = 
   const saved = !!address && (!draft || isCredentialPlaceholder(draft))
   const partition = address?.partition,
     secretKey = address?.secretKey
-  const identity = JSON.stringify([partition, secretKey, field, saved])
+  const identity = JSON.stringify([partition, secretKey, saved])
   const visible = shown === identity
   useEffect(() => {
     setShown(undefined)
     setPlaintext(undefined)
-  }, [partition, secretKey, field, saved])
+  }, [partition, secretKey, saved])
   useEffect(() => {
     if (!visible || !saved || !partition || !secretKey) return
     let active = true
@@ -29,8 +33,7 @@ export function useVaultSecretReveal(address: VaultAddress | undefined, draft = 
     void revealCredential({ partition, secretKey })
       .then((value) => {
         if (!active) return
-        const auth = field ? JSON.parse(value) : undefined
-        const text = field ? (auth.credentials ?? auth)[field] : value
+        const text = select ? select(value) : value
         if (typeof text !== 'string') throw new Error('Missing credential')
         setPlaintext(text)
       })
@@ -43,7 +46,7 @@ export function useVaultSecretReveal(address: VaultAddress | undefined, draft = 
     return () => {
       active = false
     }
-  }, [visible, saved, partition, secretKey, field, failureMessage])
+  }, [visible, saved, partition, secretKey, select, failureMessage])
   return {
     visible,
     plaintext: visible && saved ? plaintext : undefined,

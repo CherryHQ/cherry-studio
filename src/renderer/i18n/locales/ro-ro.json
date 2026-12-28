@@ -7794,6 +7794,7 @@
   "settings.use_system_title_bar.title": "Folosește bara de titlu a sistemului (Linux)",
   "settings.vault.backupWarning": "Copia de rezervă conține chei API și parole necriptate. Păstrați-o într-un loc sigur.",
   "settings.vault.clear": "Șterge",
+  "settings.vault.clearField": "Șterge {{label}}",
   "settings.vault.copy": "Copiază",
   "settings.vault.hide": "Ascunde datele de autentificare",
   "settings.vault.operationFailed": "Operația asupra seifului a eșuat.",

@@ -1,8 +1,9 @@
-import type { FC } from 'react'
+import { useRef, type FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Input, RowFlex } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
@@ -12,6 +13,7 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
+import type { SecretInputHandle } from '@renderer/components/vault/VaultSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
@@ -37,7 +39,7 @@ const YuqueSettings: FC = () => {
   const { t } = useTranslation()
   const { theme } = useTheme()
 
-  const [yuqueTokenSummary] = usePreference('data.integration.yuque.token')
+  const secretRef = useRef<SecretInputHandle>(null)
   const [yuqueUrl, setYuqueUrl] = usePreference('data.integration.yuque.url')
   const [, setYuqueRepoId] = usePreference('data.integration.yuque.repo_id')
 
@@ -46,7 +48,9 @@ const YuqueSettings: FC = () => {
   }
 
   const handleYuqueConnectionCheck = async () => {
-    if (!yuqueTokenSummary) {
+    if (!(await secretRef.current?.flush())) return
+    const configured = await preferenceService.get('data.integration.yuque.token')
+    if (!configured) {
       toast.error(t('settings.data.yuque.check.empty_token'))
       return
     }
@@ -125,6 +129,7 @@ const YuqueSettings: FC = () => {
           </SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
             <PreferenceSecretInput
+              ref={secretRef}
               name="data.integration.yuque.token"
               label={t('settings.data.yuque.token')}
               className={dataSettingsInputClassName}

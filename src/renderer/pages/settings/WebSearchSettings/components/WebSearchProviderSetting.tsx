@@ -130,6 +130,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const serpApiEngineDirty = provider.id === 'serpapi' && normalizedSerpApiEngineInput !== savedSerpApiEngine
 
   const savedBasicAuthUsername = provider.basicAuthUsername || ''
+  const [passwordVersion, setPasswordVersion] = useState(0)
   const savedBasicAuthPassword = provider.basicAuthPassword || ''
   const [basicAuthUsernameInput, setBasicAuthUsernameInput] = useState(savedBasicAuthUsername)
   const [basicAuthPasswordInput, setBasicAuthPasswordInput] = useState(savedBasicAuthPassword)
@@ -232,9 +233,10 @@ export const WebSearchProviderSetting: FC<Props> = ({
       password: normalizedBasicAuthPasswordInput || null
     })
     setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+    setPasswordVersion((v) => v + 1)
+    setBasicAuthPasswordInput('')
     setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+    setBasicAuthPasswordBaseline('')
   }, [
     basicAuthPasswordDirty,
     basicAuthUsernameDirty,
@@ -291,9 +293,10 @@ export const WebSearchProviderSetting: FC<Props> = ({
     }
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+      setPasswordVersion((v) => v + 1)
+      setBasicAuthPasswordInput('')
       setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+      setBasicAuthPasswordBaseline('')
     }
   }, [
     apiHostDirty,
@@ -568,6 +571,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
               onClick={() =>
                 void persist(async () => {
                   await onSetBasicAuth(provider.id, { username: normalizedBasicAuthUsernameInput, password: null })
+                  setPasswordVersion((v) => v + 1)
                   setBasicAuthPasswordInput('')
                   setBasicAuthPasswordBaseline('')
                 }, 'Failed to clear basic auth password')
@@ -576,6 +580,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
             </Button>
             {savedBasicAuthPassword && (
               <VaultSecretActions
+                key={passwordVersion}
                 address={preferenceAddress('chat.web_search.provider_overrides', provider.id, 'basicAuthPassword')}
               />
             )}

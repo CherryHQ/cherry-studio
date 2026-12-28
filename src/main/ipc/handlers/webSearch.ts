@@ -1,9 +1,7 @@
-import { application } from '@application'
 import { isWebSearchError } from '@cherrystudio/web-search'
-import { providerService } from '@data/services/ProviderService'
 import { webSearchService } from '@main/services/webSearch'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import { VaultErrorCode } from '@shared/ipc/errors/vault'
+import { vaultErrorCodes } from '@shared/ipc/errors/vault'
 import { webSearchErrorCodes } from '@shared/ipc/errors/webSearch'
 import type { webSearchRequestSchemas } from '@shared/ipc/schemas/webSearch'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -31,13 +29,8 @@ function rethrowCheckError(error: unknown, capability: 'searchKeywords' | 'fetch
  */
 export const webSearchHandlers: IpcHandlersFor<typeof webSearchRequestSchemas> = {
   'web_search.sync_deepseek_keys': async (_, { senderId }) => {
-    if (senderId === null) throw new IpcError(VaultErrorCode.VAULT_WINDOW_REQUIRED)
-    const apiKeys = providerService.getApiKeysForRuntime('deepseek', { enabled: true }).map((entry) => entry.key)
-    if (!apiKeys.length) throw new Error('No enabled DeepSeek key')
-    const prefs = application.get('PreferenceService')
-    const name = 'chat.web_search.provider_overrides'
-    const overrides = prefs.get(name)
-    await prefs.set(name, { ...overrides, deepseek: { ...overrides.deepseek, apiKeys } })
+    if (senderId === null) throw new IpcError(vaultErrorCodes.VAULT_WINDOW_REQUIRED)
+    await webSearchService.syncDeepSeekKeys()
   },
   'web_search.search_keywords': async (request) => {
     await webSearchService

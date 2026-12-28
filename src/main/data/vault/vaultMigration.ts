@@ -5,7 +5,7 @@ import type { mcpServerTable } from '@data/db/schemas/mcpServer'
 import type { DbOrTx } from '@data/db/types'
 import type { AuthConfig } from '@shared/data/types/provider'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-import { containsUrlCredential, isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
+import { containsUrlCredential, MASKED_VAULT_SECRET, isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
 
 export const vaultMetaKey = 'vault:meta'
 export interface VaultMeta {
@@ -130,7 +130,11 @@ export function mapMcpCredentials(
       const sensitive =
         match?.[1] === '=' ||
         (previous !== undefined && sensitiveArg.exec(previous)?.[1] === '' && !arg.startsWith('--'))
-      return sensitive || isVaultRef(arg) || isPreviousSecret(path) ? (transform(path, 'mcp.arg', arg) ?? '') : arg
+      return sensitive ||
+        isVaultRef(arg) ||
+        ((arg === '' || arg.startsWith(MASKED_VAULT_SECRET)) && isPreviousSecret(path))
+        ? (transform(path, 'mcp.arg', arg) ?? '')
+        : arg
     })
   }
   if (configSample !== undefined) {
@@ -145,7 +149,10 @@ export function mapMcpCredentials(
   if (baseUrl !== undefined) {
     const path = ['base-url']
     result.baseUrl =
-      baseUrl !== null && (isVaultRef(baseUrl) || containsUrlCredential(baseUrl) || isPreviousSecret(path))
+      baseUrl !== null &&
+      (isVaultRef(baseUrl) ||
+        containsUrlCredential(baseUrl) ||
+        ((baseUrl === '' || baseUrl.includes(MASKED_VAULT_SECRET)) && isPreviousSecret(path)))
         ? (transform(path, 'mcp.url', baseUrl) ?? null)
         : baseUrl
   }

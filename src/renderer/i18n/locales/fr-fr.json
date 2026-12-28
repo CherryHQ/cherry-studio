@@ -7789,6 +7789,7 @@
   "settings.use_system_title_bar.title": "Utiliser la barre de titre du système (Linux)",
   "settings.vault.backupWarning": "La sauvegarde contient des clés API et des mots de passe en clair. Conservez-la en lieu sûr.",
   "settings.vault.clear": "Effacer",
+  "settings.vault.clearField": "Effacer {{label}}",
   "settings.vault.copy": "Copier",
   "settings.vault.hide": "Masquer l’identifiant",
   "settings.vault.operationFailed": "L’opération sur le coffre a échoué.",

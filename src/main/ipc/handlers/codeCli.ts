@@ -1,11 +1,6 @@
 import { application } from '@application'
-import { providerService } from '@data/services/ProviderService'
-import { VaultLockedError } from '@data/vault/VaultService'
-import { configRevision, maskConfigFiles } from '@main/services/cliHost'
-import { cliFallbackToken, createCliConfigDraftFiles, getAdapter } from '@shared/cliConfig'
 import type { codeCliRequestSchemas } from '@shared/ipc/schemas/codeCli'
 import type { IpcHandlersFor } from '@shared/ipc/types'
-import { isApiGatewayProviderId } from '@shared/types/codeCli'
 
 /** Thin adapters: delegate to CodeCliService. */
 export const codeCliHandlers: IpcHandlersFor<typeof codeCliRequestSchemas> = {
@@ -14,27 +9,7 @@ export const codeCliHandlers: IpcHandlersFor<typeof codeCliRequestSchemas> = {
     // CodeCliService.run() as the single source of truth; the handler just delegates.
     return application.get('CodeCliService').run(input)
   },
-  'code_cli.read_config': async (input) => {
-    // Non-ENOENT read errors propagate to the router's error model by design.
-    const files = await application.get('CodeCliService').readConfigFiles(input.targets)
-    if (!input.preview) return { files }
-    const { cliTool, providerId } = input.preview
-    const token = getAdapter(cliTool)?.extractConnection(createCliConfigDraftFiles(files))?.apiKey
-    const revision = configRevision(cliTool, files)
-    if (!token) return { files: maskConfigFiles(files, token), preview: { revision, credentialMatchesProvider: false } }
-    let matches = false
-    try {
-      const keys = isApiGatewayProviderId(providerId)
-        ? [application.get('PreferenceService').get('feature.api_gateway.api_key')]
-        : providerService.getApiKeysForRuntime(providerId, { enabled: true }).map((entry) => entry.key)
-      matches =
-        keys.includes(token) ||
-        (!keys.length && token === cliFallbackToken(providerService.getByProviderId(providerId), cliTool))
-    } catch (error) {
-      if (!(error instanceof VaultLockedError)) throw error
-    }
-    return { files: maskConfigFiles(files, token), preview: { revision, credentialMatchesProvider: matches } }
-  },
+  'code_cli.read_config': (input) => application.get('CodeCliService').readConfig(input),
   'code_cli.write_config': async (input) => {
     try {
       await application.get('CodeCliService').writeConfigFiles(input)

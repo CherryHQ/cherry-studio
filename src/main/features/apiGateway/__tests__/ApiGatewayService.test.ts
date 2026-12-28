@@ -177,7 +177,7 @@ async function startInternalGateway(service: ApiGatewayService, sessionId?: stri
 
 it('leaves the key slot untouched while locked', async () => {
   MockApplicationUtils.setService('VaultService', {
-    isLocked: true,
+    canAccessSecrets: false,
     assertWritable: () => {
       throw new VaultLockedError()
     }

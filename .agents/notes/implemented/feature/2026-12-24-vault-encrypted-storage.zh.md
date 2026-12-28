@@ -12,7 +12,7 @@ SQLite 存储提供商、MCP 服务器、偏好设置、智能体通道和插件
 
 在一个数据库事务中把五域凭据移入本地密钥库，在业务行中保存不透明引用，并用 AES-256-GCM 和每条秘密独立的数据密钥加密。将密文和封装后的数据密钥绑定到秘密的地址、结构及版本。使用前按存储的指纹校验密钥库主密钥。如果密钥库元数据缺失，但仍有密钥库数据或引用，则保持锁定并保留原记录。
 
-Electron `safeStorage` 保护本地主密钥。首次迁移提交前，应用会验证系统密钥槽。Linux 使用 `basic_text` 时，只有不存在密钥库数据或引用的数据库才沿用原有明文存储。系统无法解锁已有密钥槽时，应用会保留密文并暂停凭据操作。用户可以修复系统密钥存储后重启应用，也可以恢复普通备份。
+Electron `safeStorage` 保护本地主密钥。首次迁移提交前，应用会验证系统密钥槽。Linux 使用 `basic_text` 时，只有不存在密钥库数据或引用的数据库才沿用原有明文存储。系统无法解锁已有密钥槽时，应用会保留密文并阻止凭据操作。用户可以修复系统密钥存储后重启应用，也可以恢复普通备份。
 
 设置页接收脱敏数据。窗口每次只能请求查看一条允许展示的凭据。插件秘密和提供商 OAuth 令牌始终保留在主进程。
 
@@ -29,6 +29,13 @@ Electron `safeStorage` 保护本地主密钥。首次迁移提交前，应用会
 - AC1 — SQLite 测试验证了五类凭据的原子迁移和写入失败时的回滚。
 - AC2 — 偏好设置和 IPC 测试验证了响应脱敏、引用归属和查看权限。
 - AC3 — BackupManager 测试验证了系统密钥存储失败时阻止写入恢复日志并删除暂存目录。
-- AC4 — SQLite 快照测试使用第二套模拟系统密钥存储恢复了 16 条凭据，并逐条比对原值。
+- AC4 — SQLite 快照测试使用第二套模拟系统密钥存储恢复了 17 条凭据，并逐条比对原值。
 - AC5 — IPC 测试拒绝没有窗口身份的请求。密钥库锁定时，偏好设置写入失败并保留原值。
 - AC6 — 定向服务和渲染进程测试通过。macOS 备份弹窗提示用户备份中的凭据可直接读取。
+
+运行以下命令验证迁移、偏好设置、备份恢复和凭据输入。
+
+```sh
+pnpm db:migrations:check
+pnpm exec vitest run src/main/data/vault/__tests__/VaultService.test.ts src/main/data/__tests__/PreferenceService.vault.test.ts src/main/services/__tests__/LegacyBackupManager.test.ts src/renderer/components/vault/__tests__/VaultSecretInput.test.tsx
+```

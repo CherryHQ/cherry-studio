@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "시스템 제목 표시줄 사용(Linux)",
   "settings.vault.backupWarning": "백업에는 암호화되지 않은 API 키와 비밀번호가 포함됩니다. 안전한 곳에 보관하세요.",
   "settings.vault.clear": "지우기",
+  "settings.vault.clearField": "{{label}} 지우기",
   "settings.vault.copy": "복사",
   "settings.vault.hide": "인증 정보 숨기기",
   "settings.vault.operationFailed": "금고 작업에 실패했습니다.",

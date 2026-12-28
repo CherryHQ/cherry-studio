@@ -6,16 +6,13 @@ import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { vaultSecretTable } from '@data/db/schemas/vault'
 import { OsKeyStore } from '@data/vault/OsKeyStore'
 import { VaultLockedError, VaultService } from '@data/vault/VaultService'
 import { BaseService } from '@main/core/lifecycle'
-import {
-  savedWebDavConfig,
-  savedS3Config,
-  s3ConnectionDraft,
-  webDavConnectionDraft
-} from '@main/services/backupCredentials'
+import { webSearchHandlers } from '@main/ipc/handlers/webSearch'
+import { savedWebDavConfig, savedS3Config } from '@main/services/backupCredentials'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { PreferenceService } from '../PreferenceService'
@@ -63,11 +60,30 @@ describe('Preference vault integration', () => {
     return handler(event, ...args)
   }
 
+  it('syncs only enabled DeepSeek keys and returns a masked projection', async () => {
+    database.db
+      .insert(userProviderTable)
+      .values({
+        providerId: 'deepseek',
+        name: 'DeepSeek',
+        orderKey: 'a0',
+        apiKeys: [
+          { id: 'one', key: 'enabled-key', isEnabled: true },
+          { id: 'two', key: 'disabled-key', isEnabled: false }
+        ]
+      })
+      .run()
+    await webSearchHandlers['web_search.sync_deepseek_keys'](undefined, { senderId: 'window' })
+    const key = 'chat.web_search.provider_overrides'
+    expect(service.get(key).deepseek?.apiKeys).toEqual(['enabled-key'])
+    expect(call(IpcChannel.Preference_Get, key).deepseek.apiKeys).toEqual(['••••••••'])
+  })
   it('encrypts the SQLite value and masks reads, write responses and broadcasts', async () => {
     const mask = '••••••••'
     const secret = 'fixture-webdav-password'
     await expect(call(IpcChannel.Preference_Set, webdavPassword, secret)).resolves.toBe(mask)
     expect(service.get(webdavPassword)).toBe(secret)
+    expect(database.db.select().from(vaultSecretTable).get()?.maskedHint).toBeNull()
     const row = database.sqlite.prepare('SELECT value FROM preference WHERE key = ?').get(webdavPassword)
     expect(JSON.stringify(row)).toContain('__cherry_vault_v1__:')
     expect(JSON.stringify(row)).not.toContain(secret)
@@ -192,6 +208,8 @@ describe('Preference vault integration', () => {
     await locked._doInit()
     try {
       expect(locked.isLocked).toBe(true)
+      await service.setMultiple({ 'data.backup.s3.bucket': 'edited' })
+      expect(service.get('data.backup.s3.bucket')).toBe('edited')
       expect(() => service.get(webdavPassword)).toThrow(VaultLockedError)
       await expect(service.set(webdavPassword, 'overwrite')).rejects.toThrow(VaultLockedError)
       expect(call(IpcChannel.Preference_Get, webdavPassword)).toBe('••••••••')
@@ -199,32 +217,6 @@ describe('Preference vault integration', () => {
       await locked._doStop()
       MockApplicationUtils.setService('VaultService', original)
       expect(service.get(webdavPassword)).toBe('portable-webdav-password')
-    }
-  })
-
-  it('reuses backup credentials only for the exact saved target and account', async () => {
-    await service.setMultiple({
-      'data.backup.webdav.host': 'https://saved-webdav.example',
-      'data.backup.webdav.user': 'user',
-      [webdavPassword]: 'saved-password',
-      'data.backup.s3.endpoint': 'https://saved-s3.example',
-      'data.backup.s3.region': 'region',
-      'data.backup.s3.bucket': 'bucket',
-      'data.backup.s3.access_key_id': 'saved-access-id',
-      [s3Secret]: 'saved-secret'
-    })
-    const webdav = { webdavHost: 'https://saved-webdav.example', webdavUser: 'user', webdavPass: '' }
-    expect(webDavConnectionDraft(webdav).webdavPass).toBe('saved-password')
-    expect(() => webDavConnectionDraft({ ...webdav, webdavHost: 'https://other.example' })).toThrow()
-    expect(() => webDavConnectionDraft({ ...webdav, webdavUser: 'other' })).toThrow()
-    expect(webDavConnectionDraft({ ...webdav, webdavUser: 'other', webdavPass: 'new-password' }).webdavPass).toBe(
-      'new-password'
-    )
-
-    const s3 = { ...savedS3Config(), secretAccessKey: '' }
-    expect(s3ConnectionDraft(s3).secretAccessKey).toBe('saved-secret')
-    for (const field of ['endpoint', 'region', 'bucket', 'accessKeyId'] as const) {
-      expect(() => s3ConnectionDraft({ ...s3, [field]: 'other' })).toThrow()
     }
   })
 })

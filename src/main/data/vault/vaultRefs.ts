@@ -1,5 +1,10 @@
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-import { makeVaultRef } from '@shared/utils/vault'
+import { VAULT_REF_PREFIX } from '@shared/utils/vault'
+
+export function makeVaultRef(partition: VaultPartition, secretKey: string): string {
+  return VAULT_REF_PREFIX + partition + '/' + secretKey
+}
+
 export function assertExpectedVaultRef(
   inputRef: string,
   expectedPartition: VaultPartition,

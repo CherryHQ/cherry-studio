@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { preferenceService } from '@data/PreferenceService'
 import { toast } from '@renderer/services/toast'
 
 import { FileProcessingApiKeyList } from '../components/FileProcessingApiKeyList'
@@ -61,7 +62,9 @@ describe('FileProcessingApiKeyList', () => {
   beforeEach(() => {
     loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
     setApiKeysMock.mockReset()
-    setApiKeysMock.mockResolvedValue(undefined)
+    setApiKeysMock.mockImplementation((_id: string, keys: string[]) =>
+      preferenceService.set('feature.file_processing.overrides', { mistral: { apiKeys: keys.map(() => '••••••••') } })
+    )
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: {

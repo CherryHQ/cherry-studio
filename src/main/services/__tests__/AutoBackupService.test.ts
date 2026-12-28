@@ -186,15 +186,15 @@ describe('AutoBackupService', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.backupToS3).toHaveBeenCalledOnce()
   })
-  it('skips remote jobs when credentials are unavailable at startup', async () => {
-    mocks.getVault.mockReturnValue({ canBackUpRemotely: false })
+  it('skips local and remote jobs when credentials are unavailable at startup', async () => {
+    mocks.getVault.mockReturnValue({ canAccessSecrets: false })
     await service._doStop()
     BaseService.resetInstances()
     service = new AutoBackupService()
     await service._doInit()
     await service._doAllReady()
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.backupToLocalDir).toHaveBeenCalledOnce()
+    expect(mocks.backupToLocalDir).not.toHaveBeenCalled()
     expect(mocks.backupToS3).not.toHaveBeenCalled()
     expect(mocks.backupToWebdav).not.toHaveBeenCalled()
   })

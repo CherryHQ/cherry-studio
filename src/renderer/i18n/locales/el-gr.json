@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "Χρήση γραμμής τίτλου συστήματος (Linux)",
   "settings.vault.backupWarning": "Το αντίγραφο ασφαλείας περιέχει αναγνώσιμα κλειδιά API και κωδικούς πρόσβασης. Φυλάξτε το σε ασφαλές μέρος.",
   "settings.vault.clear": "Εκκαθάριση",
+  "settings.vault.clearField": "Εκκαθάριση {{label}}",
   "settings.vault.copy": "Αντιγραφή",
   "settings.vault.hide": "Απόκρυψη διαπιστευτηρίου",
   "settings.vault.operationFailed": "Η ενέργεια στη θυρίδα απέτυχε.",

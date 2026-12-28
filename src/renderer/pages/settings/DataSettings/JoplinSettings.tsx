@@ -1,8 +1,9 @@
-import type { FC } from 'react'
+import { useRef, type FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input, RowFlex, Switch, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
@@ -12,6 +13,7 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
+import type { SecretInputHandle } from '@renderer/components/vault/VaultSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
@@ -28,7 +30,7 @@ import {
 const logger = loggerService.withContext('JoplinSettings')
 
 const JoplinSettings: FC = () => {
-  const [joplinTokenSummary] = usePreference('data.integration.joplin.token')
+  const secretRef = useRef<SecretInputHandle>(null)
   const [joplinUrl, setJoplinUrl] = usePreference('data.integration.joplin.url')
   const [joplinExportReasoning, setJoplinExportReasoning] = usePreference('data.integration.joplin.export_reasoning')
 
@@ -48,8 +50,10 @@ const JoplinSettings: FC = () => {
   }
 
   const handleJoplinConnectionCheck = async () => {
+    if (!(await secretRef.current?.flush())) return
+    const configured = await preferenceService.get('data.integration.joplin.token')
     try {
-      if (!joplinTokenSummary) {
+      if (!configured) {
         toast.error(t('settings.data.joplin.check.empty_token'))
         return
       }
@@ -112,6 +116,7 @@ const JoplinSettings: FC = () => {
           </SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
             <PreferenceSecretInput
+              ref={secretRef}
               name="data.integration.joplin.token"
               label={t('settings.data.joplin.token')}
               className={dataSettingsInputClassName}

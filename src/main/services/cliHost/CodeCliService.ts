@@ -3,8 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'util'
 
+import { applyEdits, visit } from 'jsonc-parser'
+
 import { application } from '@application'
 import { antigravityTerminalArgs } from '@cherrystudio/agent-runtime-antigravity-acp/terminal'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { getClaudeSdkFallback } from '@main/ai/runtime/cli/installedCli'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -16,7 +19,13 @@ import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/b
 import { findAllCommandsInEnv } from '@main/utils/commandResolver'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import { getRawShellEnv, getShellEnv } from '@main/utils/shellEnv'
-import { getCliConfigTargets, type CliConfigTarget } from '@shared/cliConfig'
+import {
+  CLI_CONFIG_FILE_SPECS,
+  cliFallbackToken,
+  createCliConfigDraftFiles,
+  getAdapter,
+  type CliConfigTarget
+} from '@shared/cliConfig'
 import {
   CODE_CLI_TOOL_PRESET_BY_EXECUTABLE,
   CODE_CLI_TOOL_PRESET_MAP,
@@ -27,6 +36,7 @@ import type { InputFor } from '@shared/ipc/types'
 import type { BinaryInstallByNameRequest, BinaryRemoveRequest, BinaryRemoveResult } from '@shared/types/binary'
 import {
   CodeCli,
+  isApiGatewayProviderId,
   LOGIN_CAPABLE_CLI_TOOLS,
   TerminalApp,
   type TerminalConfig,
@@ -36,7 +46,6 @@ import type { OperationResult } from '@shared/types/codeTools'
 import { REDACTED } from '@shared/utils/redaction'
 import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
-import { resolvePreview } from './configPreview'
 import { type CliConfigReadFile, readCliConfigFiles, writeCliConfigFiles } from './configWriter'
 import { writeLaunchScript } from './launchScript'
 import { isShellSafeModelId, posixQuote } from './shellQuote'
@@ -428,15 +437,31 @@ export class CodeCliService extends BaseService {
     return []
   }
 
+  public async readConfig(input: InputFor<'code_cli.read_config'>) {
+    const files = await this.readConfigFiles(input.targets)
+    if (!input.preview) return { files }
+    const { cliTool, providerId } = input.preview
+    const token = getAdapter(cliTool)?.extractConnection(createCliConfigDraftFiles(files))?.apiKey
+    if (!token) return { files: maskConfigFiles(files, token), preview: { credentialMatchesProvider: false } }
+    let matches = false
+    try {
+      const keys = isApiGatewayProviderId(providerId)
+        ? [application.get('PreferenceService').get('feature.api_gateway.api_key')]
+        : providerService.getApiKeysForRuntime(providerId, { enabled: true }).map((entry) => entry.key)
+      matches =
+        keys.includes(token) ||
+        (!keys.length && token === cliFallbackToken(providerService.getByProviderId(providerId), cliTool))
+    } catch (error) {
+      const { VaultLockedError } = await import('@data/vault/VaultService')
+      if (!(error instanceof VaultLockedError)) throw error
+    }
+    return { files: maskConfigFiles(files, token), preview: { credentialMatchesProvider: matches } }
+  }
+
   private configWriteQueue: Promise<void> = Promise.resolve()
 
   /** Reject stale CLI drafts inside the write queue. */
-  public async writeConfigFiles({
-    cliTool,
-    files,
-    expectedFiles,
-    previewRevision
-  }: InputFor<'code_cli.write_config'>): Promise<void> {
+  public async writeConfigFiles({ cliTool, files, expectedFiles }: InputFor<'code_cli.write_config'>): Promise<void> {
     const operation = this.configWriteQueue
       .catch(() => {})
       .then(async () => {
@@ -450,13 +475,16 @@ export class CodeCliService extends BaseService {
             )
               throw new Error(t('code_cli.config_changed'))
           }
-          const resolved =
-            previewRevision === undefined
-              ? files
-              : resolvePreview(cliTool, await readCliConfigFiles(getCliConfigTargets(cliTool)), files, previewRevision)
-          if (resolved.some((file) => 'content' in file && file.content?.includes(MASKED_VAULT_SECRET)))
+          if (
+            files.some(
+              (file) =>
+                'content' in file &&
+                file.content &&
+                (file.content.includes(MASKED_VAULT_SECRET) || /\\u2022|\\U00002022/i.test(file.content))
+            )
+          )
             throw new Error(t('code_cli.config_changed'))
-          await writeCliConfigFiles(cliTool, resolved)
+          await writeCliConfigFiles(cliTool, files)
         }
         if (cliTool === CodeCli.HERMES) return application.get('HermesDashboardService').writeConfigFiles(apply)
         if (cliTool === CodeCli.OPENCLAW) return application.get('OpenClawService').writeConfigFiles(apply)
@@ -1002,4 +1030,33 @@ export function escapeBatchText(text: string): string {
     .replace(/"/g, '""') // Escape double quotes to prevent echo injection
     .replace(/\r\n/g, ' ') // Windows newline to space
     .replace(/\n/g, ' ') // Unix newline to space
+}
+
+function maskConfigFiles(files: CliConfigReadFile[], token?: string) {
+  return files.map((file) => {
+    if (!file.content) return file
+    const edits: { offset: number; length: number; content: string }[] = []
+    // Keep comments and non-credential fields intact, even when a local model and token share a name.
+    if (CLI_CONFIG_FILE_SPECS[file.target].language !== 'json') {
+      const content = file.content.replace(
+        /^([ \t]*(?:-[ \t]+)?["']?(?:apiKey|(?:\w+_)?API_KEY)["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s#]+)/gim,
+        (_, prefix) => prefix + JSON.stringify(MASKED_VAULT_SECRET)
+      )
+      return { ...file, content }
+    }
+    visit(file.content, {
+      onLiteralValue(value, offset, length, _line, _col, path) {
+        const keys = path()
+        const field = String(keys.at(-1))
+        if (typeof value !== 'string' || !value) return
+        if (
+          /^(?:apiKey|(?:\w+_)?API_KEY|ANTHROPIC_AUTH_TOKEN)$/i.test(field) ||
+          (value === token && keys.at(-2) === 'env')
+        ) {
+          edits.push({ offset, length, content: JSON.stringify(MASKED_VAULT_SECRET) })
+        }
+      }
+    })
+    return { ...file, content: applyEdits(file.content, edits) }
+  })
 }

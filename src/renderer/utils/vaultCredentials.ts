@@ -1,5 +1,5 @@
 import { ipcApi } from '@renderer/ipc'
-import type { ApiKeyEntry } from '@shared/data/types/provider'
+import type { MaskedApiKey } from '@shared/data/api/schemas/providers'
 import type { InputFor } from '@shared/ipc/types'
 import { encodeVaultSecretKey, preferenceSecret } from '@shared/utils/vault'
 
@@ -23,10 +23,7 @@ export async function revealCredential(address: VaultAddress): Promise<string> {
   return value
 }
 
-export type MaskedApiKey = Omit<ApiKeyEntry, 'key'> & {
-  maskedKey: string
-  hasKey: true
-}
+export type { MaskedApiKey }
 export function asMaskedEntry({ maskedKey, hasKey, ...entry }: MaskedApiKey) {
   return { ...entry, key: hasKey ? maskedKey : '' }
 }

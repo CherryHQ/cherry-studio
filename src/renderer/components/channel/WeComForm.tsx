@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Input, Label } from '@cherrystudio/ui'
 import { VaultSecretInput } from '@renderer/components/vault/VaultSecretInput'
-import { vaultAddress } from '@renderer/utils/vaultCredentials'
+import { channelField } from '@shared/utils/vault'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import { ChannelQrRegistration } from './ChannelQrRegistration'
@@ -35,10 +35,11 @@ export function WeComForm(props: ChannelFormProps) {
               </Label>
               {field.secret ? (
                 <VaultSecretInput
+                  id={`${id}-${field.key}`}
                   key={value}
                   label={field.label}
                   saved={value}
-                  address={vaultAddress('channels', channel.id, field.key)}
+                  address={draft ? undefined : channelField(channel.id, field.key)}
                   onCommit={(secret) => onConfigChange({ configPatch: { [field.key]: secret } })}
                 />
               ) : (

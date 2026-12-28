@@ -48,10 +48,11 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
-import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
+import { VaultSecretButtons } from '@renderer/components/vault/VaultSecretInput'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
@@ -208,11 +209,13 @@ function GatewayCredential({
 }: {
   apiKey: string
   running: boolean
-  regenerate: () => void
+  regenerate: () => Promise<void>
   description?: string
 }) {
   const { t } = useTranslation()
 
+  const address = preferenceAddress('feature.api_gateway.api_key')
+  const reveal = useVaultSecretReveal(address)
   const descriptionId = useId()
 
   return (
@@ -231,7 +234,7 @@ function GatewayCredential({
           aria-label={t('apiGateway.fields.apiKey.label')}
           aria-describedby={description ? descriptionId : undefined}
           type="text"
-          value={apiKey}
+          value={reveal.plaintext ?? apiKey}
           placeholder={t('apiGateway.fields.apiKey.placeholder')}
           readOnly
         />
@@ -242,11 +245,18 @@ function GatewayCredential({
               className="text-muted-foreground"
               aria-label={t('apiGateway.actions.regenerate')}
               title={t('apiGateway.actions.regenerate')}
-              onClick={regenerate}>
+              onClick={async () => {
+                try {
+                  await regenerate()
+                  reveal.hide()
+                } catch {
+                  toast.error(t('settings.vault.operationFailed'))
+                }
+              }}>
               <RotateCcw />
             </InputGroupButton>
           )}
-          <VaultSecretActions address={preferenceAddress('feature.api_gateway.api_key')} disabled={!apiKey} />
+          <VaultSecretButtons reveal={reveal} address={address} disabled={!apiKey} />
         </InputGroupAddon>
       </InputGroup>
     </SettingRow>

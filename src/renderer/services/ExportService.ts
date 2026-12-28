@@ -1273,13 +1273,15 @@ const executeNotionExport = async (title: string, buildBlocks: () => Promise<any
       notionDatabaseID: 'data.integration.notion.database_id',
       notionPageNameKey: 'data.integration.notion.page_name_key'
     })
-    const notionApiKey = await revealCredential(preferenceAddress('data.integration.notion.api_key')).catch(
-      () => undefined
-    )
-    if (!notionApiKey || !notionDatabaseID) {
+    if (!(await preferenceService.get('data.integration.notion.api_key')) || !notionDatabaseID) {
       toast.error(i18n.t('message.error.notion.no_api_key'))
       return false
     }
+    const notionApiKey = await revealCredential(preferenceAddress('data.integration.notion.api_key')).catch(() => {
+      toast.error(i18n.t('settings.vault.operationFailed'))
+      return undefined
+    })
+    if (!notionApiKey) return false
 
     if (allBlocks.length === 0) {
       toast.error(i18n.t('message.error.notion.export'))
@@ -1403,11 +1405,15 @@ export const exportMarkdownToYuque = async (title: string, content: string): Pro
     return
   }
 
-  const yuqueToken = await revealCredential(preferenceAddress('data.integration.yuque.token')).catch(() => undefined)
-  if (!yuqueToken || !yuqueRepoId) {
+  if (!(await preferenceService.get('data.integration.yuque.token')) || !yuqueRepoId) {
     toast.error(i18n.t('message.error.yuque.no_config'))
     return
   }
+  const yuqueToken = await revealCredential(preferenceAddress('data.integration.yuque.token')).catch(() => {
+    toast.error(i18n.t('settings.vault.operationFailed'))
+    return undefined
+  })
+  if (!yuqueToken) return
 
   setExportingState(true)
 
@@ -1578,11 +1584,15 @@ export const exportMarkdownToJoplin = async (
     return
   }
 
-  const joplinToken = await revealCredential(preferenceAddress('data.integration.joplin.token')).catch(() => undefined)
-  if (!joplinUrl || !joplinToken) {
+  if (!joplinUrl || !(await preferenceService.get('data.integration.joplin.token'))) {
     toast.error(i18n.t('message.error.joplin.no_config'))
     return
   }
+  const joplinToken = await revealCredential(preferenceAddress('data.integration.joplin.token')).catch(() => {
+    toast.error(i18n.t('settings.vault.operationFailed'))
+    return undefined
+  })
+  if (!joplinToken) return
 
   setExportingState(true)
 
@@ -1648,11 +1658,15 @@ export const exportMarkdownToSiyuan = async (title: string, content: string): Pr
     return false
   }
 
-  const siyuanToken = await revealCredential(preferenceAddress('data.integration.siyuan.token')).catch(() => undefined)
-  if (!siyuanApiUrl || !siyuanToken || !siyuanBoxId) {
+  if (!siyuanApiUrl || !(await preferenceService.get('data.integration.siyuan.token')) || !siyuanBoxId) {
     toast.error(i18n.t('message.error.siyuan.no_config'))
     return false
   }
+  const siyuanToken = await revealCredential(preferenceAddress('data.integration.siyuan.token')).catch(() => {
+    toast.error(i18n.t('settings.vault.operationFailed'))
+    return undefined
+  })
+  if (!siyuanToken) return false
 
   setExportingState(true)
 

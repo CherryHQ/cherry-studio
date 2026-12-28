@@ -121,14 +121,15 @@ export class ApiGatewayService extends BaseService implements Activatable {
     // subscription and IPC handlers below are cleaned up, so nothing calls `request()` anyway.
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.api_gateway.enabled', (enabled) => {
-        this.desiredEnabled = enabled && !application.getExisting('VaultService')?.isLocked
+        this.desiredEnabled = enabled && application.getExisting('VaultService')?.canAccessSecrets !== false
         this.reconciler.request()
       })
     )
   }
 
   protected async onReady(): Promise<void> {
-    this.desiredEnabled = !application.getExisting('VaultService')?.isLocked && this.getCurrentConfig().enabled
+    this.desiredEnabled =
+      application.getExisting('VaultService')?.canAccessSecrets !== false && this.getCurrentConfig().enabled
     this.reconciler.request()
     await this.reconciler.flush()
   }
@@ -592,7 +593,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
 
   async ensureValidApiKey(): Promise<string> {
     const vault = application.getExisting('VaultService')
-    if (vault?.isLocked) vault.assertWritable()
+    vault?.assertWritable()
     const preferenceService = application.get('PreferenceService')
     let apiKey = preferenceService.get('feature.api_gateway.api_key')
     if (typeof apiKey !== 'string' || apiKey.trim() === '') {

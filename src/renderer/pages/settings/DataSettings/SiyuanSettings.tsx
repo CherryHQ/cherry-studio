@@ -1,8 +1,9 @@
-import type { FC } from 'react'
+import { useRef, type FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Input, RowFlex } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
@@ -12,6 +13,7 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
+import type { SecretInputHandle } from '@renderer/components/vault/VaultSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
@@ -28,7 +30,7 @@ const logger = loggerService.withContext('SiyuanSettings')
 
 const SiyuanSettings: FC = () => {
   const [siyuanApiUrl, setSiyuanApiUrl] = usePreference('data.integration.siyuan.api_url')
-  const [siyuanTokenSummary] = usePreference('data.integration.siyuan.token')
+  const secretRef = useRef<SecretInputHandle>(null)
   const [siyuanBoxId, setSiyuanBoxId] = usePreference('data.integration.siyuan.box_id')
   const [siyuanRootPath, setSiyuanRootPath] = usePreference('data.integration.siyuan.root_path')
 
@@ -56,8 +58,10 @@ const SiyuanSettings: FC = () => {
   }
 
   const handleCheckConnection = async () => {
+    if (!(await secretRef.current?.flush())) return
+    const configured = await preferenceService.get('data.integration.siyuan.token')
     try {
-      if (!siyuanApiUrl || !siyuanTokenSummary) {
+      if (!siyuanApiUrl || !configured) {
         toast.error(t('settings.data.siyuan.check.empty_config'))
         return
       }
@@ -117,6 +121,7 @@ const SiyuanSettings: FC = () => {
           </SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
             <PreferenceSecretInput
+              ref={secretRef}
               name="data.integration.siyuan.token"
               label={t('settings.data.siyuan.token.label')}
               className={dataSettingsInputClassName}

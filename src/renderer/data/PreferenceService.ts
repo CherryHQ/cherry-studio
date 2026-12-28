@@ -666,9 +666,10 @@ export class PreferenceService {
   private rollbackOptimistic(key: UnifiedPreferenceKeyType, requestId: string): void {
     const optimisticState = this.optimisticValues.get(key)
     if (optimisticState && optimisticState.requestId === requestId) {
-      // Restore original value (the real original value from first request)
-      this.cache[key] = optimisticState.originalValue
-      this.notifyChangeListeners(key)
+      if (!isSensitivePreference(key)) {
+        this.cache[key] = optimisticState.originalValue
+        this.notifyChangeListeners(key)
+      }
 
       // Clear optimistic state
       this.optimisticValues.delete(key)

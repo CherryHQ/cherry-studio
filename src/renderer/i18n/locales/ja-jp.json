@@ -7788,6 +7788,7 @@
   "settings.use_system_title_bar.title": "システムタイトルバーを使用（Linux）",
   "settings.vault.backupWarning": "バックアップには暗号化されていない API キーとパスワードが含まれます。安全な場所に保存してください。",
   "settings.vault.clear": "クリア",
+  "settings.vault.clearField": "{{label}}をクリア",
   "settings.vault.copy": "コピー",
   "settings.vault.hide": "認証情報を隠す",
   "settings.vault.operationFailed": "保管庫の操作に失敗しました。",

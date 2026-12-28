@@ -282,7 +282,7 @@ export class McpCatalogService extends BaseService {
   }
 
   private async prewarmActiveServerTools(): Promise<void> {
-    if (application.getExisting('VaultService')?.isLocked) return
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     try {
       const { items: servers } = mcpServerService.list({ isActive: true })
       const configured = Number(process.env.CHERRY_MCP_PREWARM_CONCURRENCY)

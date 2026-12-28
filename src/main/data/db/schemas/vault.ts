@@ -9,7 +9,6 @@ export type VaultSlotKind = 'os-keychain'
 export const vaultKeySlotTable = sqliteTable('vault_key_slot', {
   kind: text().$type<VaultSlotKind>().primaryKey(),
   wrappedVmk: blob({ mode: 'buffer' }).notNull(),
-  salt: text(),
   backendHint: text(),
   ...createUpdateTimestamps
 })
@@ -27,7 +26,6 @@ export const vaultSecretTable = sqliteTable(
     cipherIv: blob({ mode: 'buffer' }).notNull(),
     cipherTag: blob({ mode: 'buffer' }).notNull(),
     maskedHint: text(),
-    displayName: text(),
     ...createUpdateTimestamps
   },
   (t) => [primaryKey({ columns: [t.partition, t.secretKey] })]

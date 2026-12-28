@@ -1,9 +1,10 @@
 import { Client } from '@notionhq/client'
-import type { FC } from 'react'
+import { useRef, type FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Input, RowFlex, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
@@ -13,6 +14,7 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
+import type { SecretInputHandle } from '@renderer/components/vault/VaultSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
@@ -29,7 +31,7 @@ import {
 const logger = loggerService.withContext('NotionSettings')
 
 const NotionSettings: FC = () => {
-  const [notionApiKeySummary] = usePreference('data.integration.notion.api_key')
+  const secretRef = useRef<SecretInputHandle>(null)
   const [notionDatabaseID, setNotionDatabaseID] = usePreference('data.integration.notion.database_id')
   const [notionPageNameKey, setNotionPageNameKey] = usePreference('data.integration.notion.page_name_key')
   const [notionExportReasoning, setNotionExportReasoning] = usePreference('data.integration.notion.export_reasoning')
@@ -46,7 +48,9 @@ const NotionSettings: FC = () => {
   }
 
   const handleNotionConnectionCheck = async () => {
-    if (!notionApiKeySummary?.trim()) {
+    if (!(await secretRef.current?.flush())) return
+    const configured = await preferenceService.get('data.integration.notion.api_key')
+    if (!configured?.trim()) {
       toast.error(t('settings.data.notion.check.empty_api_key'))
       return
     }
@@ -130,6 +134,7 @@ const NotionSettings: FC = () => {
           <SettingRowTitle>{t('settings.data.notion.api_key')}</SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
             <PreferenceSecretInput
+              ref={secretRef}
               name="data.integration.notion.api_key"
               label={t('settings.data.notion.api_key')}
               className={dataSettingsInputClassName}

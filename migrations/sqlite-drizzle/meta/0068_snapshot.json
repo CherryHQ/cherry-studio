@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "354234bf-c4c8-4a4d-abbb-b7cf0aac1b51",
+  "id": "43384549-9c41-424c-8239-188cf6a0fc1f",
   "prevId": "4c52dd74-4ae0-4d0e-baf6-a7ac18bf7601",
   "tables": {
     "agent": {
@@ -9350,13 +9350,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "salt": {
-          "name": "salt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "backend_hint": {
           "name": "backend_hint",
           "type": "text",
@@ -9455,13 +9448,6 @@
         },
         "masked_hint": {
           "name": "masked_hint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "display_name": {
-          "name": "display_name",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
