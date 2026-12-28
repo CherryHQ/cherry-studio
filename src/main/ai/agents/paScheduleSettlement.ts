@@ -16,6 +16,7 @@ import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdenti
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
+import { publishPaOutput } from '../agentSession/coordinatorEvents'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
 import { publishSettledRun } from './paScheduleAwareness'
 import { hasScheduledWorkTx } from './paScheduledWork'
@@ -306,7 +307,10 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
       logger.warn('Managed schedule publication remains pending', { runId: pending.id, error })
     }
   }
-  if (published) publications.notify()
+  if (published) {
+    publications.notify()
+    publishPaOutput(reportSessionId)
+  }
   return published
 }
 

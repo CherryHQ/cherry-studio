@@ -17,6 +17,7 @@ import { ChannelLogBuffer } from './ChannelLogBuffer'
 import { channelMessageHandler } from './ChannelMessageHandler'
 import { ChannelRegistration } from './ChannelRegistration'
 import { ChannelRuntime, type ChannelRuntimeDesired } from './ChannelRuntime'
+import { paChannelBridge } from './PaChannelBridge'
 import type { ChannelLogEntry, ChannelStatusEvent } from './types'
 import { formatChannelError } from './utils'
 
@@ -79,6 +80,7 @@ export class ChannelManager extends BaseService {
 
   async start(): Promise<void> {
     this.acceptingConnections = true
+    paChannelBridge.start()
     let channels: ReturnType<typeof channelService.listChannels>
     try {
       channels = channelService.listChannels()
@@ -95,6 +97,7 @@ export class ChannelManager extends BaseService {
 
   async stop(): Promise<void> {
     this.acceptingConnections = false
+    paChannelBridge.stop()
     this.registration.dispose()
     for (const [channelId, login] of this.qrLogins) {
       this.cancelQrLogin(login.owner, channelId, login.requestId)

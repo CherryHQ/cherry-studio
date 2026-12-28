@@ -698,7 +698,7 @@ export function CoordinatorConversation({
           </div>
         </ChatLayoutModeProvider>
       </WorkDetailsPanel>
-      <AssistantSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <AssistantSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} agentId={binding.agentId} />
     </>
   )
 }

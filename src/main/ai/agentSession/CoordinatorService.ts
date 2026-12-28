@@ -13,7 +13,9 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { eligibleScheduledRunTx } from '@main/ai/agents/paScheduleAdmission'
 import type { StreamListener } from '@main/ai/streamManager'
 import {
+  assertPersonalAssistantChannelUploadTx,
   assertPersonalAssistantUploadTx,
+  consumePersonalAssistantChannelUploads,
   consumePersonalAssistantUploads,
   assertClaimedWorkspaceFilesTx,
   type PendingWorkspaceFile,
@@ -38,7 +40,7 @@ type Input = Pick<
   'userMessageParts' | 'reasoningEffort' | 'fastMode' | 'serviceTier' | 'followUp'
 > &
   Partial<WorkSelection> &
-  CoordinatorQuery & { workspaceId?: string; workspaceFiles?: readonly PendingWorkspaceFile[] }
+  CoordinatorQuery & { workspaceId?: string; workspaceFiles?: readonly PendingWorkspaceFile[]; channelOwner?: object }
 export type CoordinatorAdmission = Readonly<
   { sessionId: string; ref: string; readyAt: number } & (
     | {
@@ -49,6 +51,7 @@ export type CoordinatorAdmission = Readonly<
         uploadIds: readonly FileEntryId[]
         workspaceFiles?: readonly PendingWorkspaceFile[]
         interactionWindowId?: WindowId
+        channelOwner?: object
       }
     | { recover: true; updatedAt: number }
   )
@@ -70,7 +73,7 @@ class CoordinatorService {
 
   async submit(input: Input, subscriber: StreamListener, interactionWindowId?: WindowId) {
     const tx = application.get('DbService').getDb()
-    const { coordinatorWorkspaceId, workspaceId, workRef, expectedRevision } = input
+    const { coordinatorWorkspaceId, workspaceId, workRef, expectedRevision, channelOwner } = input
     const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
     if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant', coordinatorWorkspaceId ?? 'global')
     if (coordinatorWorkspaceId !== undefined) {
@@ -121,14 +124,17 @@ class CoordinatorService {
         workspaceId: coordinatorWorkspaceId ?? workspaceId,
         uploadIds,
         workspaceFiles,
-        interactionWindowId
+        interactionWindowId,
+        channelOwner
       },
       { ...input, userMessageParts: parts },
       subscriber,
       interactionWindowId
     )
-    if (result.mode !== 'blocked' && interactionWindowId && uploadIds.length)
-      consumePersonalAssistantUploads(interactionWindowId, uploadIds)
+    if (result.mode !== 'blocked' && uploadIds.length) {
+      if (interactionWindowId) consumePersonalAssistantUploads(interactionWindowId, uploadIds)
+      else if (channelOwner) consumePersonalAssistantChannelUploads(channelOwner, uploadIds)
+    }
     return result
   }
 
@@ -178,7 +184,10 @@ class CoordinatorService {
         throw DataApiErrorFactory.notFound('Assistant request')
     }
     if (!admission.recover) {
-      for (const id of admission.uploadIds) assertPersonalAssistantUploadTx(tx, admission.interactionWindowId, id)
+      for (const id of admission.uploadIds) {
+        if (admission.channelOwner) assertPersonalAssistantChannelUploadTx(tx, admission.channelOwner, id)
+        else assertPersonalAssistantUploadTx(tx, admission.interactionWindowId, id)
+      }
       assertClaimedWorkspaceFilesTx(
         tx,
         admission.interactionWindowId,
