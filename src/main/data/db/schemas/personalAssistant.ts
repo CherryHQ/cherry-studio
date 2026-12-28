@@ -13,6 +13,14 @@ export interface ProjectPolicyOverride {
   disabledTools?: string[]
 }
 
+export interface ProjectRuleProposal {
+  id: string
+  source: 'steer' | 'approval_denied'
+  proposedRule: string
+  workRef?: string
+  createdAt: number
+}
+
 export const personalAssistantTable = sqliteTable(
   'personal_assistant',
   {
@@ -33,6 +41,7 @@ export const assistantProjectTable = sqliteTable(
       .references(() => agentWorkspaceTable.id, { onDelete: 'restrict' }),
     instructions: text().notNull().default(''),
     policyOverride: text({ mode: 'json' }).$type<ProjectPolicyOverride | null>(),
+    ruleProposals: text({ mode: 'json' }).$type<ProjectRuleProposal[] | null>(),
     state: text({ enum: ['active', 'paused', 'archived'] })
       .notNull()
       .default('active'),
