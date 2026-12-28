@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-27-plugin-slot-web-worker.md) | 中文
 
-[首发契约提案](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md)拟将 Worker 声明并入官方扩展。独立执行审批仍然适用。
+[首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将 Worker 声明并入官方扩展。独立执行审批仍然适用。
 
 ## 问题
 

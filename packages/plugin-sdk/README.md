@@ -68,7 +68,9 @@ can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the vis
 Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
 The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
 workspace source by itself. Declare a `panel` and matching HTML routes to open detail pages.
-Opt into the panel's Overview shortcut separately. Launchpad IDs can differ from page routes.
+Set `labelKey` to a translation key or a literal if there is no language bundle.
+Each route declares only an `id`. Add `launchpad` entries and the panel's Overview shortcut
+separately. Launchpad IDs can differ from page routes.
 
 The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
 verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory

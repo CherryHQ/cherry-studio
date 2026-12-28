@@ -70,7 +70,7 @@ The [GitHub build](../../../../plugins/github/vite.config.ts) bundles private de
 
 The manifest and verified package assets supply the name, description and icons even while disabled. [Slot defaults](../../../../plugins/github/src/slots.ts) belong to the package. Users choose shortcuts and badges again. Existing repositories stay in place. Use the [slot API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) to declare each placement.
 
-Plugins compose the sidebar badge, Overview header and summary in server TSX from the same snapshot. The host renders the components with the current theme and validates each `actionRef`. Declare `header.route` for a fixed shortcut. Omit it to return `SurfaceSnapshot.header` instead. Set `summaryCount` to display the number of items next to the summary title.
+Plugins compose the sidebar badge, Overview header and summary in server TSX from the same snapshot. The host renders the components with the current theme and validates each `actionRef`. Each `routes` entry declares only a page ID. Declare `launchpad` entries separately. A fixed shortcut needs a `panel` and a `header.route` that names a declared page. Omit `header.route` to return `SurfaceSnapshot.header`. Set `summaryCount` to display the number of items next to the summary title.
 
 Detail pages load local HTML from `com.cherryai.studio/apps/` in isolated WebViews. Keep custom CSS inside the page. Official packages reject `native.ui`, separate renderer stylesheets and hosted MCP declarations.
 

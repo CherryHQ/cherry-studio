@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-28-git-official-package.md) | 中文
 
-[首发契约提案](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md)拟替换开发阶段的 SDK 下限。Git 仍负责仓库操作和工作树保留。
+[首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)替换开发阶段的 SDK 下限。Git 仍负责仓库操作和工作树保留。
 
 ## 问题
 
