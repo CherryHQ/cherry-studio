@@ -95,6 +95,13 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
   const view = page.locator('[data-ui~="agent.view"]:visible').first()
   const composerSlot = view.locator('[data-ui~="chat.composer"]').filter({ visible: true })
   const composer = composerSlot.locator('[data-ui~="part:composer-input"] [contenteditable="true"]').first()
+  /** Clears the composer draft. Playwright's fill('') on the ProseMirror editor occasionally leaves the text behind, so retry. */
+  const clearComposer = async () => {
+    await expect(async () => {
+      await composer.fill('')
+      await expect(composer).toHaveText('')
+    }).toPass({ timeout: 15_000, intervals: [500, 1000, 2000] })
+  }
   const send = composerSlot.getByRole('button', { name: 'Send', exact: true })
   const pause = view.getByRole('button', { name: 'Pause', exact: true })
   const messages = view.locator('[data-ui~="chat.message"]:visible')
@@ -301,8 +308,7 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
     await expect(composer).toHaveText(`${prediction} now`)
 
     // Step 5: clearing the draft restores the prediction.
-    await composer.fill('')
-    await expect(composer).toHaveText('')
+    await clearComposer()
     await expect(ghost(prediction)).toBeVisible()
     await expect(tabBadge).toBeVisible()
 
@@ -311,7 +317,7 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
     await expect(composer).toHaveText(prediction)
     await expect(tabBadge).toHaveCount(0)
     await expect(userMessages, 'Tab fills the draft without sending').toHaveCount(2)
-    await composer.fill('')
+    await clearComposer()
     await expect(ghost(prediction)).toBeVisible()
     await expect(tabBadge).toBeVisible()
 
@@ -332,7 +338,7 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
     await expect(ghost(prediction)).toHaveCount(0)
     await expect(composer).toHaveText('')
     await composer.fill('x')
-    await composer.fill('')
+    await clearComposer()
     await expect(tabBadge, 'Clearing the draft must not revive a dismissed prediction').toHaveCount(0)
     await startNewAgentTask(page, agentName)
     await openSession(firstSession!)
