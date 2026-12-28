@@ -57,9 +57,11 @@ sources:
 
 ## 宿主如何加载插件
 
-[应用构建](../../../../electron.vite.config.ts)包含 Git 的[服务端](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)。即使官方目录不可用，Git 仍可使用。要在目录中提供 GitHub，需先发布兼容的 `cherry.github` 签名版本。
+[应用构建](../../../../electron.vite.config.ts)包含 Git 的[服务端](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)。即使官方目录不可用，Git 仍可使用。要在目录中提供 GitHub，需先[发布兼容的 `cherry.github` 签名版本](publishing.md)。
 
 打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
+
+启动时若无法刷新目录，即使上次签名的目录已过期，宿主也可以恢复原先已启用的版本。宿主会重新验证本地安装包、已知的撤销记录和最低安全版本。安装、重新启用和更新都需要有效的目录。如果宿主用过期目录离线恢复了原版本，已批准的更新会留到后续重启时再尝试。
 
 [GitHub 构建](../../../../plugins/github/vite.config.ts)将私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
 

@@ -64,6 +64,8 @@
   "agent.session.attachment.audio_unsupported": "Questo agente non supporta input audio. Rimuovi l’audio o scegli un altro agente.",
   "agent.session.attachment.image_unsupported": "Questo agente non supporta input immagine. Rimuovi l’immagine o scegli un altro agente.",
   "agent.session.attachment.unavailable": "Impossibile leggere l’allegato: {{name}}. Allega di nuovo il file.",
+  "agent.session.claude.refusal_generic": "Il modello ha rifiutato questa richiesta a causa della sua politica di sicurezza. Modifica il prompt, passa a un altro modello o avvia una nuova sessione per continuare.",
+  "agent.session.claude.refusal_with_target": "{{target}} ha rifiutato questa richiesta a causa della sua politica di sicurezza. Modifica il prompt, passa a un altro modello o avvia una nuova sessione per continuare.",
   "agent.session.claude.runtime_unavailable": "L'agente Claude non è pronto. Attendi il completamento del download o riprova.",
   "agent.session.fork.execution_not_inherited": "Questa diramazione della sessione non ha ereditato lo stato di esecuzione.",
   "agent.session.new": "Nuova attività",

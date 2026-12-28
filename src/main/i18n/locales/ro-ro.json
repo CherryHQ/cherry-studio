@@ -64,6 +64,8 @@
   "agent.session.attachment.audio_unsupported": "Acest agent nu acceptă intrări audio. Eliminați fișierul audio sau alegeți alt agent.",
   "agent.session.attachment.image_unsupported": "Acest agent nu acceptă imagini. Eliminați imaginea sau alegeți alt agent.",
   "agent.session.attachment.unavailable": "Atașamentul nu poate fi citit: {{name}}. Atașați din nou fișierul.",
+  "agent.session.claude.refusal_generic": "Modelul a refuzat această solicitare din cauza politicii sale de siguranță. Modificați mesajul, comutați la un alt model sau începeți o nouă sesiune pentru a continua.",
+  "agent.session.claude.refusal_with_target": "{{target}} a refuzat această solicitare din cauza politicii sale de siguranță. Modificați mesajul, comutați la un alt model sau începeți o nouă sesiune pentru a continua.",
   "agent.session.claude.runtime_unavailable": "Claude Agent nu este încă pregătit. Așteptați finalizarea descărcării sau încercați din nou.",
   "agent.session.fork.execution_not_inherited": "Execuția nu a fost preluată în această ramificare a sesiunii.",
   "agent.session.new": "Sarcină nouă",

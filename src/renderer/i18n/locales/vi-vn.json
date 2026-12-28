@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "Tiếp theo",
   "agent.askUserQuestion.previous": "Trước",
   "agent.askUserQuestion.progress": "{{current}} trên {{total}}",
+  "agent.askUserQuestion.recommended": "Khuyên dùng",
   "agent.askUserQuestion.skip": "Bỏ qua",
   "agent.askUserQuestion.skipInterview": "Bỏ qua câu hỏi và lập kế hoạch",
   "agent.askUserQuestion.submit": "Gửi",

@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "Sonraki",
   "agent.askUserQuestion.previous": "Önceki",
   "agent.askUserQuestion.progress": "{{total}} sorudan {{current}}.",
+  "agent.askUserQuestion.recommended": "Önerilen",
   "agent.askUserQuestion.skip": "Atla",
   "agent.askUserQuestion.skipInterview": "Soruları atla ve plan oluştur",
   "agent.askUserQuestion.submit": "Gönder",

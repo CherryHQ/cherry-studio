@@ -16,6 +16,7 @@ import {
   readCatalogCheckpoint,
   maxCatalogBytes,
   type ReleaseRequest,
+  type ReleaseUse,
   releaseAvailable,
   selectRelease,
   verifyCatalog,
@@ -196,14 +197,15 @@ export class OfficialPluginClient {
     pluginId: string,
     version: string,
     payload: OfficialPayload,
-    commit: (verified: VerifiedPackage) => T
+    commit: (verified: VerifiedPackage) => T,
+    use: ReleaseUse = 'admission'
   ) {
     const signal = this.signal
     return this.policy.runExclusive(async () => {
       const cached = await readCheckpoint()
       if (!cached) throw new Error('Missing catalog')
       const request = { ...this.host, pluginId, version }
-      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request })
+      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request }, use)
       signal.throwIfAborted()
       return commit({ ...payload, archive, release: archive.release })
     })

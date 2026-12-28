@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "Далее",
   "agent.askUserQuestion.previous": "Предыдущий",
   "agent.askUserQuestion.progress": "{{current}} из {{total}}",
+  "agent.askUserQuestion.recommended": "Рекомендуется",
   "agent.askUserQuestion.skip": "Пропустить",
   "agent.askUserQuestion.skipInterview": "Пропустить вопросы и составить план",
   "agent.askUserQuestion.submit": "Отправить",

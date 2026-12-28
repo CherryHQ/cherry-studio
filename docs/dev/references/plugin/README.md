@@ -57,9 +57,11 @@ Declare plugin-specific libraries in the plugin manifest. Use the [Plugin SDK](.
 
 ## What the host loads
 
-The [app build](../../../../electron.vite.config.ts) includes the Git [server](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts). Git remains available without a catalog. To offer GitHub, publish a compatible signed `cherry.github` release.
+The [app build](../../../../electron.vite.config.ts) includes the Git [server](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts). Git remains available without a catalog. To offer GitHub, [publish a compatible signed `cherry.github` release](publishing.md).
 
 Open **Plugins → Install Plugin → Official**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the catalog and lists compatible releases. Select **Download** to fetch and verify a package. Review permissions, then select **Install**. Cancelling discards the preview. The server first runs when you turn on the plugin in **Plugins**.
+
+If the catalog is unavailable at startup, the host can resume an already enabled version from the last signed catalog even after it expires. The host rechecks the installed archive, known revocations and the minimum safe version. Installation, re-enabling and updates require a current catalog. An approved update waits for a later restart if the enabled version resumes offline with an expired catalog.
 
 The [GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into one server entry. The host supplies the SDK and GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries.
 

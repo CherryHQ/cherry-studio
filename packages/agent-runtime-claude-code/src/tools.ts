@@ -204,11 +204,14 @@ function normalizeAskUserQuestions(questions: AskUserQuestionInput['questions'] 
     const options = Array.isArray(item.options)
       ? item.options.flatMap((option) => {
           if (!isPlainRecord(option) || typeof option.label !== 'string' || !option.label.trim()) return []
+          const recommended =
+            option.recommended === true || option.isRecommended === true || option.is_recommended === true
           return [
             {
               label: option.label,
               ...(typeof option.description === 'string' && { description: option.description }),
-              ...(typeof option.preview === 'string' && { preview: option.preview })
+              ...(typeof option.preview === 'string' && { preview: option.preview }),
+              ...(recommended && { recommended: true })
             }
           ]
         })
