@@ -1405,4 +1405,46 @@ describe('AiUsageRecordService', () => {
       ttftInvocationCount: 1
     })
   })
+
+  it('scopes getAgentSessionStats queries to session indexes without scanning all agent-session usage records', () => {
+    const plans: string[][] = []
+    const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+    const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+      const statement = prepare(source)
+      const get = statement.get.bind(statement)
+      statement.get = (...params: unknown[]) => {
+        const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+        plans.push(rows.map((row) => row.detail))
+        return get(...params)
+      }
+      return statement
+    })
+
+    try {
+      aiUsageRecordService.getAgentSessionStats('session-plan-check')
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(plans).toHaveLength(3)
+    const [providerPlan, latestTtftPlan, localPlan] = plans
+
+    // Both provider queries must drive from agent_session_message (session_id=?) before probing ai_usage_record.
+    for (const plan of [providerPlan, latestTtftPlan]) {
+      expect(plan[0]).toMatch(/^SEARCH m USING COVERING INDEX .* \(session_id=\?\)/)
+      expect(plan[1]).toMatch(
+        /^SEARCH r USING INDEX ai_usage_record_message_created_idx \(message_kind=\? AND message_id=\?\)/
+      )
+      expect(plan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+    }
+
+    // Local turn usage query must use the partial index scoped to session_id + localTurnUsage object.
+    expect(localPlan[0]).toBe('SEARCH m USING INDEX agent_session_message_session_local_turn_usage_idx (session_id=?)')
+    expect(
+      localPlan.some((detail) =>
+        detail.includes('ai_usage_record_message_created_idx (message_kind=? AND message_id=?)')
+      )
+    ).toBe(true)
+    expect(localPlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+  })
 })

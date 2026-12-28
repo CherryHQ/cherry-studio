@@ -2676,18 +2676,22 @@ export class AiUsageRecordService {
         ), 0) AS generation_duration_ms,
         COALESCE(SUM(CASE WHEN r.time_first_token_ms IS NOT NULL THEN r.time_first_token_ms ELSE 0 END), 0) AS total_ttft_ms,
         COUNT(r.time_first_token_ms) AS ttft_invocation_count
-      FROM ai_usage_record r
-      JOIN agent_session_message m ON m.id = r.message_id
-      WHERE r.message_kind = 'agent-session'
-        AND m.session_id = ${sessionId}
+      FROM agent_session_message m
+      CROSS JOIN ai_usage_record r
+      WHERE m.session_id = ${sessionId}
+        AND r.message_kind = 'agent-session'
+        AND r.message_id = m.id
     `)
 
+    // CROSS JOIN locks agent_session_message as the outer loop so SQLite scans only this session
+    // instead of every agent-session row in ai_usage_record when ANALYZE stats are absent.
     const latestTtftRow = db.get<{ latest_ttft_ms: number | null }>(sql`
       SELECT r.time_first_token_ms AS latest_ttft_ms
-      FROM ai_usage_record r
-      JOIN agent_session_message m ON m.id = r.message_id
-      WHERE r.message_kind = 'agent-session'
-        AND m.session_id = ${sessionId}
+      FROM agent_session_message m
+      CROSS JOIN ai_usage_record r
+      WHERE m.session_id = ${sessionId}
+        AND r.message_kind = 'agent-session'
+        AND r.message_id = m.id
         AND r.time_first_token_ms IS NOT NULL
       ORDER BY r.created_at DESC, r.id DESC
       LIMIT 1

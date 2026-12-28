@@ -483,6 +483,13 @@
       "when": 1798447537808,
       "tag": "0068_add_agent_session_context_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798451323256,
+      "tag": "0069_add_agent_session_local_turn_usage_index",
+      "breakpoints": true
     }
   ],
   "version": "7"
