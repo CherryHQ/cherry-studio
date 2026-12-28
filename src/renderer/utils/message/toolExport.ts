@@ -30,23 +30,52 @@ function contentBlockText(item: unknown): string | undefined {
   return undefined
 }
 
-function isRecognizableContentBlock(item: unknown): boolean {
+/**
+ * ACP tool-call content entries (`ToolCallContent`): text/media content
+ * wrappers, diffs, terminal references, and subagent session links. A list
+ * made entirely of these (plus MCP blocks) is rendered per-entry below, so
+ * mixed lists (e.g. an image wrapper beside a diff) never fall through to a
+ * whole-value JSON dump that would inline media bytes.
+ */
+function isAcpContentEntry(item: unknown): boolean {
   if (!isRecord(item)) return false
-  if (isMcpContentBlock(item)) return true
+  if (item.type === 'terminal' && typeof item.terminalId === 'string') return true
+  if (item.type === 'diff' && typeof item.path === 'string' && typeof item.newText === 'string') return true
+  if (item.type === 'session' && typeof item.sessionId === 'string') return true
   const inner = unwrapAcpContent(item)
   return inner !== undefined && typeof inner.type === 'string' && inner.type.trim() !== ''
 }
 
-function omittedBlockLabels(content: readonly unknown[]): string[] {
+function isContentListEntry(item: unknown): boolean {
+  return isMcpContentBlock(item) || isAcpContentEntry(item)
+}
+
+function omittedBlockLabels(
+  content: readonly unknown[],
+  resolvedTerminalIds: ReadonlySet<string> = new Set()
+): string[] {
   const counts = new Map<string, number>()
+  const addLabel = (label: string) => counts.set(label, (counts.get(label) ?? 0) + 1)
   for (const item of content) {
     if (!isRecord(item)) continue
+    // Diff/session entries are rendered structurally (as JSON) by the caller.
+    if (item.type === 'diff' || item.type === 'session') continue
     const block = unwrapAcpContent(item) ?? item
+    if (block.type === 'diff' || block.type === 'session') continue
     const type = typeof block.type === 'string' && block.type.trim() ? block.type.trim() : 'unknown'
     if (type === 'text' && typeof block.text === 'string') continue
     const resource = isRecord(block.resource) ? block.resource : undefined
     // Embedded resources carrying plain text are included as text by the caller.
     if (type === 'resource' && typeof resource?.text === 'string') continue
+    if (type === 'terminal') {
+      const terminalId =
+        typeof block.terminalId === 'string' && block.terminalId.trim() ? block.terminalId.trim() : undefined
+      // A terminal whose captured output was resolved from canonical metadata
+      // (or carried inline) is rendered as text, not omitted.
+      if (terminalId && resolvedTerminalIds.has(terminalId)) continue
+      addLabel(terminalId ? `terminal (${terminalId})` : 'terminal')
+      continue
+    }
     const mimeType =
       typeof block.mimeType === 'string' && block.mimeType.trim()
         ? block.mimeType.trim()
@@ -55,9 +84,213 @@ function omittedBlockLabels(content: readonly unknown[]): string[] {
           : undefined
     const name = typeof block.name === 'string' && block.name.trim() ? block.name.trim() : undefined
     const detail = mimeType ?? name
-    const label = detail ? `${type} (${detail})` : type
-    counts.set(label, (counts.get(label) ?? 0) + 1)
+    addLabel(detail ? `${type} (${detail})` : type)
   }
+  return [...counts.entries()].map(([label, count]) => (count > 1 ? `${label} ×${count}` : label))
+}
+
+/** Captured terminal state carried in canonical tool metadata, not in `part.output`. */
+interface CanonicalTerminal {
+  id?: string
+  output?: string
+  truncated?: boolean
+  exitCode?: number
+  signal?: string
+}
+
+interface ExtractedOutput {
+  text: string
+  omittedBlocks: string[]
+  notes: string[]
+}
+
+function readCanonicalToolRecord(part: CherryMessagePart): Record<string, unknown> | undefined {
+  // Mirrors the raw identity scan in `describeToolPart`: canonical metadata can
+  // arrive under call/result/provider metadata depending on the transport,
+  // and historical shapes may not pass the current zod schema — read raw.
+  const sources = [
+    (part as { callProviderMetadata?: unknown }).callProviderMetadata,
+    (part as { providerMetadata?: unknown }).providerMetadata,
+    (part as { toolMetadata?: unknown }).toolMetadata,
+    (part as { resultProviderMetadata?: unknown }).resultProviderMetadata
+  ]
+  for (const source of sources) {
+    if (!isRecord(source)) continue
+    const cherry = isRecord(source.cherry) ? source.cherry : undefined
+    if (isRecord(cherry?.canonicalTool)) return cherry.canonicalTool
+  }
+  return undefined
+}
+
+function toCanonicalTerminal(value: Record<string, unknown>, idKeys: readonly string[]): CanonicalTerminal | undefined {
+  let id: string | undefined
+  for (const key of idKeys) {
+    const candidate = value[key]
+    if (typeof candidate === 'string' && candidate.trim()) {
+      id = candidate.trim()
+      break
+    }
+  }
+  const terminal: CanonicalTerminal = {
+    ...(id && { id }),
+    ...(typeof value.output === 'string' && { output: value.output }),
+    ...(value.truncated === true && { truncated: true }),
+    ...(typeof value.exitCode === 'number' && { exitCode: value.exitCode }),
+    ...(typeof value.signal === 'string' && value.signal.trim() && { signal: value.signal.trim() })
+  }
+  return terminal.id !== undefined ||
+    terminal.output !== undefined ||
+    terminal.truncated !== undefined ||
+    terminal.exitCode !== undefined ||
+    terminal.signal !== undefined
+    ? terminal
+    : undefined
+}
+
+/**
+ * ACP `execute` calls complete with `content: [{ type: 'terminal', terminalId }]`
+ * as `part.output` — a reference only. The captured stdout (plus truncation /
+ * exit state) lives in canonical metadata: `shell` tools carry it as
+ * `terminal: { id, output, truncated, exitCode, signal }`, generic tools as
+ * `blocks[]` terminal entries (also under a custom tool's generic fallback).
+ */
+function collectCanonicalTerminals(part: CherryMessagePart): CanonicalTerminal[] {
+  const canonical = readCanonicalToolRecord(part)
+  if (!canonical) return []
+  const terminals: CanonicalTerminal[] = []
+  const push = (value: unknown, idKeys: readonly string[]) => {
+    if (!isRecord(value)) return
+    const terminal = toCanonicalTerminal(value, idKeys)
+    if (!terminal) return
+    if (terminal.id && terminals.some((existing) => existing.id === terminal.id)) return
+    terminals.push(terminal)
+  }
+  const collectFrom = (tool: Record<string, unknown>) => {
+    push(tool.terminal, ['id', 'terminalId'])
+    if (Array.isArray(tool.blocks)) {
+      for (const block of tool.blocks) {
+        if (isRecord(block) && block.type === 'terminal') push(block, ['terminalId', 'id'])
+      }
+    }
+  }
+  collectFrom(canonical)
+  if (isRecord(canonical.fallback)) collectFrom(canonical.fallback)
+  return terminals
+}
+
+function resolveCanonicalTerminal(
+  terminals: readonly CanonicalTerminal[],
+  terminalId?: string
+): CanonicalTerminal | undefined {
+  if (terminalId) {
+    const byId = terminals.find((terminal) => terminal.id === terminalId)
+    if (byId) return byId
+  }
+  return terminals.length === 1 ? terminals[0] : undefined
+}
+
+function isTerminalReferenceItem(value: unknown): boolean {
+  return isRecord(value) && value.type === 'terminal' && typeof value.terminalId === 'string'
+}
+
+function isTerminalReferenceOnlyOutput(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === 'completed' || value === 'failed') return true
+  if (isTerminalReferenceItem(value)) return true
+  if (Array.isArray(value) && value.length > 0 && value.every(isTerminalReferenceItem)) return true
+  if (
+    isRecord(value) &&
+    Array.isArray(value.content) &&
+    value.content.length > 0 &&
+    value.content.every(isTerminalReferenceItem)
+  ) {
+    // An envelope carrying siblings alongside the references is not reference-only.
+    return Object.keys(value).every((key) => key === 'content')
+  }
+  return false
+}
+
+function isTerminalReferenceOnlyText(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed === 'completed' || trimmed === 'failed') return true
+  try {
+    return isTerminalReferenceOnlyOutput(JSON.parse(trimmed) as unknown)
+  } catch {
+    return false
+  }
+}
+
+function terminalNotesFor(terminal: CanonicalTerminal): string[] {
+  const notes: string[] = []
+  if (terminal.truncated === true)
+    notes.push(`_Terminal output truncated by the tool — the captured output is incomplete._`)
+  if (terminal.signal) notes.push(`_Terminal terminated by signal ${inlineText(terminal.signal)}._`)
+  if (terminal.exitCode !== undefined && terminal.exitCode !== 0)
+    notes.push(`_Terminal exited with code ${terminal.exitCode}._`)
+  return notes
+}
+
+const MEDIA_BLOCK_TYPES = new Set(['image', 'audio', 'video', 'blob', 'file'])
+const MEDIA_BINARY_KEYS = ['data', 'base64', 'b64_json', 'bytes', 'blob'] as const
+
+function isMediaLikeRecord(record: Record<string, unknown>): boolean {
+  const type = typeof record.type === 'string' ? record.type : undefined
+  if (type && MEDIA_BLOCK_TYPES.has(type)) return true
+  if (type === 'resource') {
+    const resource = isRecord(record.resource) ? record.resource : undefined
+    if (typeof resource?.blob === 'string') return true
+    if (typeof record.blob === 'string') return true
+  }
+  // A mime-typed record carrying a data payload is a media block even when
+  // the transport does not type it as one.
+  return (
+    typeof record.mimeType === 'string' &&
+    MEDIA_BINARY_KEYS.some((key) => typeof record[key] === 'string') &&
+    type !== 'text'
+  )
+}
+
+function mediaLabelForRecord(record: Record<string, unknown>): string {
+  const type = typeof record.type === 'string' && record.type.trim() ? record.type.trim() : 'unknown'
+  const resource = isRecord(record.resource) ? record.resource : undefined
+  const mimeType =
+    typeof record.mimeType === 'string' && record.mimeType.trim()
+      ? record.mimeType.trim()
+      : typeof resource?.mimeType === 'string' && resource.mimeType.trim()
+        ? resource.mimeType.trim()
+        : undefined
+  return mimeType ? `${type} (${mimeType})` : type
+}
+
+/**
+ * Deep-clone a value with inline media payloads (base64 etc.) replaced by an
+ * explicit placeholder, collecting omission labels. Used before any JSON
+ * rendering so mixed results can never dump binary data into the export.
+ */
+function sanitizeMediaForJson(value: unknown, omittedCounts: Map<string, number>, depth = 0): unknown {
+  if (depth > 8) return value
+  if (Array.isArray(value)) return value.map((item) => sanitizeMediaForJson(item, omittedCounts, depth + 1))
+  if (!isRecord(value)) return value
+  const inner = unwrapAcpContent(value)
+  if (inner && isMediaLikeRecord(inner)) {
+    return { ...value, content: sanitizeMediaForJson(inner, omittedCounts, depth + 1) }
+  }
+  if (isMediaLikeRecord(value)) {
+    const label = mediaLabelForRecord(value)
+    omittedCounts.set(label, (omittedCounts.get(label) ?? 0) + 1)
+    const sanitized: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      if ((MEDIA_BINARY_KEYS as readonly string[]).includes(key) && typeof entry === 'string') continue
+      sanitized[key] = sanitizeMediaForJson(entry, omittedCounts, depth + 1)
+    }
+    sanitized.data = '[media data omitted]'
+    return sanitized
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, sanitizeMediaForJson(entry, omittedCounts, depth + 1)])
+  )
+}
+
+function omittedLabelsFromCounts(counts: ReadonlyMap<string, number>): string[] {
   return [...counts.entries()].map(([label, count]) => (count > 1 ? `${label} ×${count}` : label))
 }
 
@@ -116,36 +349,73 @@ function getSelfTruncatedNote(value: unknown, depth = 0): string | undefined {
   return undefined
 }
 
-function extractOutputText(output: unknown): { text: string; omittedBlocks: string[] } {
-  if (output === undefined || output === null || output === '') return { text: '', omittedBlocks: [] }
-  if (typeof output === 'string') return { text: output, omittedBlocks: [] }
+function extractOutputText(output: unknown, canonicalTerminals: readonly CanonicalTerminal[] = []): ExtractedOutput {
+  if (output === undefined || output === null || output === '') return { text: '', omittedBlocks: [], notes: [] }
+  if (typeof output === 'string') return { text: output, omittedBlocks: [], notes: [] }
 
   // `{ content: [...] }` envelopes (MCP results, ACP tool content) carry their
   // payload as content blocks. Non-text blocks (image/audio/resource) are
   // never dumped — their payloads can be large base64 — instead they surface
   // as omission markers.
-  const content =
+  let content: unknown =
     isRecord(output) && 'content' in output
       ? (output as { content?: unknown }).content
       : Array.isArray(output)
         ? output
         : undefined
+  // A lone content/terminal entry as the whole output, or as a single
+  // `content` value, gets the same per-entry rendering as a one-item list.
+  if (content === undefined && isContentListEntry(output)) content = [output]
+  if (!Array.isArray(content) && isContentListEntry(content)) content = [content]
 
-  // Only arrays made entirely of recognizable content blocks (MCP blocks, or
-  // ACP `{ type: 'content', content: <block> }` wrappers) get block extraction.
-  // Ordinary result arrays — e.g. `web_search`/`web_fetch` entities with
-  // id/title/url/content — and mixed ACP lists (diff/terminal entries) fall
-  // through to the JSON rendering below so nothing is silently dropped.
-  if (Array.isArray(content) && content.length > 0 && content.every(isRecognizableContentBlock)) {
+  // Only arrays made entirely of recognizable content entries (MCP blocks,
+  // ACP content wrappers, diffs, terminal references, session links) get
+  // per-entry extraction. Ordinary result arrays — e.g. `web_search`/
+  // `web_fetch` entities with id/title/url/content — fall through to the
+  // JSON rendering below so nothing is silently dropped.
+  if (Array.isArray(content) && content.length > 0 && content.every(isContentListEntry)) {
     const texts: string[] = []
+    const notes: string[] = []
+    const resolvedTerminalIds = new Set<string>()
+    const extraOmittedCounts = new Map<string, number>()
     for (const item of content) {
+      if (isRecord(item) && item.type === 'terminal' && typeof item.terminalId === 'string') {
+        // Terminal references carry no stdout themselves; the captured
+        // output lives in canonical metadata (or inline on mapped blocks).
+        const inlineOutput = typeof item.output === 'string' && item.output ? item.output : undefined
+        const canonical =
+          inlineOutput === undefined ? resolveCanonicalTerminal(canonicalTerminals, item.terminalId) : undefined
+        const terminal: CanonicalTerminal =
+          inlineOutput !== undefined
+            ? {
+                id: item.terminalId,
+                output: inlineOutput,
+                ...(item.truncated === true && { truncated: true }),
+                ...(typeof item.exitCode === 'number' && { exitCode: item.exitCode }),
+                ...(typeof item.signal === 'string' && item.signal.trim() && { signal: item.signal.trim() })
+              }
+            : (canonical ?? { id: item.terminalId })
+        if (inlineOutput !== undefined || canonical) resolvedTerminalIds.add(item.terminalId)
+        if (typeof terminal.output === 'string' && terminal.output) texts.push(terminal.output)
+        notes.push(...terminalNotesFor(terminal))
+        continue
+      }
+      if (isRecord(item) && (item.type === 'diff' || item.type === 'session')) {
+        try {
+          const json = JSON.stringify(sanitizeMediaForJson(item, extraOmittedCounts), null, 2)
+          if (json) texts.push(json)
+        } catch {
+          // Keep the other entries; this payload is not renderable.
+        }
+        continue
+      }
       const text = contentBlockText(item)
       if (text !== undefined) texts.push(text)
     }
     let text = texts.join('\n\n')
     const appendJson = (value: unknown) => {
       try {
-        const json = JSON.stringify(value, null, 2)
+        const json = JSON.stringify(sanitizeMediaForJson(value, extraOmittedCounts), null, 2)
         if (json) text = text ? `${text}\n\n${json}` : json
       } catch {
         // Keep the text blocks; this payload is not renderable.
@@ -163,13 +433,28 @@ function extractOutputText(output: unknown): { text: string; omittedBlocks: stri
       )
       if (Object.keys(siblings).length > 0) appendJson(siblings)
     }
-    return { text, omittedBlocks: omittedBlockLabels(content) }
+    return {
+      text,
+      omittedBlocks: [
+        ...omittedBlockLabels(content, resolvedTerminalIds),
+        ...omittedLabelsFromCounts(extraOmittedCounts)
+      ],
+      notes: [...new Set(notes)]
+    }
   }
 
+  // JSON fallback for everything else — sanitized first so a mixed result
+  // that is not a pure content list can never inline media bytes.
+  const omittedCounts = new Map<string, number>()
+  const sanitized = sanitizeMediaForJson(output, omittedCounts)
   try {
-    return { text: JSON.stringify(output, null, 2) ?? '', omittedBlocks: [] }
+    return {
+      text: JSON.stringify(sanitized, null, 2) ?? '',
+      omittedBlocks: omittedLabelsFromCounts(omittedCounts),
+      notes: []
+    }
   } catch {
-    return { text: String(output), omittedBlocks: [] }
+    return { text: String(sanitized), omittedBlocks: omittedLabelsFromCounts(omittedCounts), notes: [] }
   }
 }
 
@@ -385,7 +670,59 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
       ? deferredMeta
       : undefined
   const missingErrorText = getErrorText(part)
-  if (rawOutput === undefined && !deferredOutput) {
+  // ACP terminal references carry no stdout in `part.output` — the captured
+  // output lives in canonical metadata. Surface it whenever the inline
+  // output is missing (or only a `completed`/`failed` ref placeholder).
+  const canonicalTerminals = collectCanonicalTerminals(part)
+  const usableCanonicalTerminals = canonicalTerminals.filter(
+    (terminal) =>
+      (typeof terminal.output === 'string' && terminal.output.trim()) ||
+      terminal.truncated === true ||
+      terminal.signal ||
+      (terminal.exitCode !== undefined && terminal.exitCode !== 0)
+  )
+  const pushCanonicalTerminalOutput = (): boolean => {
+    if (usableCanonicalTerminals.length === 0) return false
+    const terminalText = usableCanonicalTerminals
+      .map((terminal) => terminal.output)
+      .filter((value): value is string => typeof value === 'string' && !!value.trim())
+      .join('\n\n')
+    if (terminalText.trim()) {
+      const { text, truncated, originalLength } = truncateText(terminalText)
+      lines.push(`**Output:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
+    } else {
+      lines.push(`**Output:**`)
+    }
+    for (const note of [...new Set(usableCanonicalTerminals.flatMap(terminalNotesFor))]) {
+      lines.push(note)
+    }
+    // Failed ACP calls put `JSON.stringify(content)` (the terminal
+    // reference) in `errorText` — that adds nothing once the captured
+    // output above is rendered, so only surface a distinct diagnostic.
+    if (
+      status === 'error' &&
+      missingErrorText &&
+      missingErrorText.trim() !== terminalText.trim() &&
+      !isTerminalReferenceOnlyText(missingErrorText)
+    ) {
+      const { text, truncated, originalLength } = truncateText(missingErrorText)
+      lines.push(`**Error:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Error truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
+    }
+    return true
+  }
+  const isMissingOutput =
+    rawOutput === undefined ||
+    ((rawOutput === 'completed' || rawOutput === 'failed') && usableCanonicalTerminals.length > 0)
+  if (isMissingOutput && !deferredOutput) {
+    if (pushCanonicalTerminalOutput()) return lines.join('\n')
     if (missingErrorText && (status === 'error' || status === 'denied' || status === 'cancelled')) {
       const { text, truncated, originalLength } = truncateText(missingErrorText)
       lines.push(`**Error:**`)
@@ -422,7 +759,9 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
     // under an explicit excerpt marker instead of discarding it.
     const skeleton = deferredOutput.skeleton
     const { text: skeletonText, omittedBlocks: skeletonOmitted } =
-      skeleton !== undefined ? extractOutputText(skeleton) : { text: '', omittedBlocks: [] as string[] }
+      skeleton !== undefined
+        ? extractOutputText(skeleton, canonicalTerminals)
+        : { text: '', omittedBlocks: [] as string[] }
     const excerpt = deferredOutput.excerpt
     if (skeletonText.trim() || skeletonOmitted.length > 0) {
       if (skeletonText.trim()) {
@@ -458,7 +797,7 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   if (isPersistedToolOutput(rawOutput)) {
     const ref = rawOutput.$persistedToolOutput
     if (ref.shape === 'entities' && ref.skeleton !== undefined) {
-      const { text, omittedBlocks } = extractOutputText(ref.skeleton)
+      const { text, omittedBlocks } = extractOutputText(ref.skeleton, canonicalTerminals)
       if (text.trim() || omittedBlocks.length > 0) {
         if (text.trim()) {
           const { text: clipped, truncated, originalLength } = truncateText(text)
@@ -506,16 +845,25 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   // `extractOutputText` already understands MCP `{ content, … }` envelopes
   // (including `structuredContent`); anything else renders as JSON of the
   // whole value, preserving every field.
-  const { text: outputText, omittedBlocks } = extractOutputText(rawOutput)
+  const { text: outputText, omittedBlocks, notes: extractedNotes } = extractOutputText(rawOutput, canonicalTerminals)
   const selfTruncatedNote = getSelfTruncatedNote(rawOutput)
+  // A resolved terminal already discloses its own truncation; don't repeat
+  // the generic self-truncation note that an inline `truncated: true` on
+  // the same terminal entry would also produce.
+  const effectiveSelfTruncatedNote =
+    extractedNotes.some((note) => note.includes('Terminal output truncated')) &&
+    selfTruncatedNote?.startsWith('_Output truncated by the tool')
+      ? undefined
+      : selfTruncatedNote
   const errorText = getErrorText(part)
   const omittedNote = omittedBlocks.length > 0 ? `_Non-text content omitted: ${omittedBlocks.join(', ')}._` : undefined
 
   if (!outputText.trim()) {
-    if (omittedNote || selfTruncatedNote) {
+    if (omittedNote || effectiveSelfTruncatedNote || extractedNotes.length > 0) {
       lines.push(`**Output:**`)
       if (omittedNote) lines.push(omittedNote)
-      if (selfTruncatedNote) lines.push(selfTruncatedNote)
+      if (effectiveSelfTruncatedNote) lines.push(effectiveSelfTruncatedNote)
+      for (const note of extractedNotes) lines.push(note)
     }
     if (errorText) {
       const { text, truncated, originalLength } = truncateText(errorText)
@@ -534,8 +882,11 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   if (truncated) {
     lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
   }
-  if (selfTruncatedNote) {
-    lines.push(selfTruncatedNote)
+  if (effectiveSelfTruncatedNote) {
+    lines.push(effectiveSelfTruncatedNote)
+  }
+  for (const note of extractedNotes) {
+    lines.push(note)
   }
   if (omittedNote) {
     lines.push(omittedNote)

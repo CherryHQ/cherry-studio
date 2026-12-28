@@ -234,6 +234,214 @@ describe('toolExport', () => {
     expect(markdown).not.toContain('Non-text content omitted')
   })
 
+  it('resolves ACP terminal references from canonical shell metadata', () => {
+    // Completed ACP `execute` calls carry only `[{ type: 'terminal', terminalId }]`
+    // as `part.output`; the captured stdout lives in
+    // `callProviderMetadata.cherry.canonicalTool.terminal`.
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'execute',
+          toolCallId: 'tc-acp-term',
+          state: 'output-available',
+          input: { command: 'pnpm test' },
+          output: [{ type: 'terminal', terminalId: 't1' }],
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'shell',
+                command: 'pnpm test',
+                terminal: { id: 't1', output: 'all passed\n', truncated: false, exitCode: 0 }
+              }
+            }
+          }
+        } as never
+      ]
+    })
+    expect(markdown).toContain('all passed')
+    expect(markdown).not.toContain('"terminalId"')
+    expect(markdown).not.toContain('Non-text content omitted')
+  })
+
+  it('surfaces canonical terminal truncation, signal, and exit code', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'execute',
+          toolCallId: 'tc-acp-term-fail',
+          state: 'output-available',
+          input: { command: 'pnpm test' },
+          output: [{ type: 'terminal', terminalId: 't1' }],
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'shell',
+                command: 'pnpm test',
+                terminal: { id: 't1', output: 'partial out', truncated: true, exitCode: 1, signal: 'SIGTERM' }
+              }
+            }
+          }
+        } as never
+      ]
+    })
+    expect(markdown).toContain('partial out')
+    expect(markdown).toContain('Terminal output truncated by the tool')
+    expect(markdown).toContain('SIGTERM')
+    expect(markdown).toContain('exited with code 1')
+  })
+
+  it('renders inline terminal block output with its truncation flag', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          output: [{ type: 'terminal', terminalId: 't9', output: 'inline out', truncated: true }]
+        })
+      ]
+    })
+    expect(markdown).toContain('inline out')
+    expect(markdown).toContain('Terminal output truncated by the tool')
+    expect(markdown).not.toContain('"terminalId"')
+  })
+
+  it('resolves generic canonical terminal blocks from provider metadata', () => {
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'run_tests',
+          toolCallId: 'tc-generic-term',
+          state: 'output-available',
+          input: {},
+          output: [{ type: 'terminal', terminalId: 't2' }],
+          providerMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'generic',
+                title: 'Run tests',
+                blocks: [{ type: 'terminal', terminalId: 't2', output: 'generic out', truncated: true }]
+              }
+            }
+          }
+        } as never
+      ]
+    })
+    expect(markdown).toContain('generic out')
+    expect(markdown).toContain('Terminal output truncated by the tool')
+    expect(markdown).not.toContain('"terminalId"')
+  })
+
+  it('exports canonical terminal output when the inline output is missing', () => {
+    // Failed ACP calls carry no `output`; their `errorText` is the JSON of
+    // the terminal reference list. The captured stdout is in canonical
+    // metadata and must be exported instead of that reference JSON.
+    const failed = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'execute',
+          toolCallId: 'tc-acp-failed',
+          state: 'output-error',
+          input: { command: 'pnpm test' },
+          output: undefined,
+          errorText: JSON.stringify([{ type: 'terminal', terminalId: 't1' }]),
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'shell',
+                command: 'pnpm test',
+                terminal: { id: 't1', output: 'segfault happened', truncated: true, exitCode: 139 }
+              }
+            }
+          }
+        } as never
+      ]
+    })
+    expect(failed).toContain('**Status:** error')
+    expect(failed).toContain('segfault happened')
+    expect(failed).toContain('Terminal output truncated by the tool')
+    expect(failed).not.toContain('"terminalId"')
+
+    // Legacy normalized parts can be `output-available` with no inline
+    // output at all — only the canonical terminal carries the result.
+    const legacy = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'Run tests',
+          toolCallId: 'tc-legacy-term',
+          state: 'output-available',
+          input: { command: 'pnpm test' },
+          output: undefined,
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'shell',
+                command: 'pnpm test',
+                terminal: { id: 't1', output: 'legacy passed', exitCode: 0 }
+              }
+            }
+          }
+        } as never
+      ]
+    })
+    expect(legacy).toContain('legacy passed')
+  })
+
+  it('omits inline media bytes from mixed ACP lists while keeping diffs and terminals', () => {
+    const base64 = 'QUJD'.repeat(100)
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'edit',
+          toolCallId: 'tc-acp-mixed',
+          state: 'output-available',
+          input: { path: 'a.txt' },
+          output: [
+            { type: 'content', content: { type: 'image', data: base64, mimeType: 'image/png' } },
+            { type: 'diff', path: '/repo/a.txt', oldText: 'one', newText: 'ONE' },
+            { type: 'terminal', terminalId: 't1' }
+          ],
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'shell',
+                terminal: { id: 't1', output: 'term out' }
+              }
+            }
+          }
+        } as never
+      ]
+    })
+    expect(markdown).toContain('ONE')
+    expect(markdown).toContain('term out')
+    expect(markdown).toContain('Non-text content omitted: image (image/png)')
+    expect(markdown).not.toContain(base64)
+  })
+
+  it('sanitizes inline media bytes from non-content-list JSON outputs', () => {
+    const base64 = 'QUJD'.repeat(100)
+    const markdown = getToolTranscriptMarkdown({
+      parts: [
+        toolPart({
+          output: {
+            note: 'keep-me',
+            items: [
+              { type: 'content', content: { type: 'image', data: base64, mimeType: 'image/png' } },
+              { plain: 'x' }
+            ]
+          }
+        })
+      ]
+    })
+    expect(markdown).toContain('keep-me')
+    expect(markdown).toContain('Non-text content omitted: image (image/png)')
+    expect(markdown).toContain('[media data omitted]')
+    expect(markdown).not.toContain(base64)
+  })
+
   it('marks kb_read-style self-truncated output instead of presenting it as complete', () => {
     const markdown = getToolTranscriptMarkdown({
       parts: [
