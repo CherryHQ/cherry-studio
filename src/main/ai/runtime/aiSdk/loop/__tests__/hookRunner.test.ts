@@ -2,7 +2,8 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import type { ToolSet } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { wrapToolsWithExecutionHooks } from '../hookRunner'
+import { wrapForwardedHook, wrapToolsWithExecutionHooks } from '../hookRunner'
+import { createTaskTokenBudgetReachedError } from '../toolLoopTermination'
 import type { AgentLoopHooks, ToolExecutionEndEvent, ToolExecutionStartEvent } from '../types'
 
 /** Minimal tool-execute options the wrapper reads (`toolCallId`, `messages`). */
@@ -59,6 +60,22 @@ describe('wrapToolsWithExecutionHooks', () => {
       error
     )
     expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+  })
+
+  it('rethrows a task-budget refusal from a forwarded hook instead of swallowing it', async () => {
+    // `prepareStep` raises this when an in-loop fold exhausts the cap;
+    // swallowing it would let the SDK bill the next model call before
+    // `stopWhen` evaluates. Ordinary hook failures stay isolated.
+    const budgetError = createTaskTokenBudgetReachedError()
+    const refusing = wrapForwardedHook('prepareStep', async (_options: { steps: unknown[] }) => {
+      throw budgetError
+    })!
+    await expect(refusing({ steps: [] })).rejects.toBe(budgetError)
+
+    const isolated = wrapForwardedHook('prepareStep', async (_options: { steps: unknown[] }) => {
+      throw new Error('hook bug')
+    })!
+    await expect(isolated({ steps: [] })).resolves.toBeUndefined()
   })
 
   it('returns undefined unchanged', () => {

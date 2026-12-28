@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
 import type { MessageListItem } from '../../types'
+import { toMessageListItem } from '../../utils/messageListItem'
 import MessageTokenDetailsCard from '../MessageTokenDetailsCard'
 
 vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
@@ -22,6 +23,7 @@ vi.mock('@data/hooks/usePreference', () => ({
 }))
 
 const translations: Record<string, string> = {
+  'chat.message.token_details.assigned_by': 'Assigned by {{model}}',
   'chat.message.token_details.call_breakdown_value': '{{input}} in · {{output}} out · {{total}} total',
   'chat.message.token_details.cost': 'Cost',
   'chat.message.token_details.cost_billed': 'Billed by provider',
@@ -276,5 +278,52 @@ describe('call breakdown visibility', () => {
     render(<MessageTokenDetailsCard message={createMessage(usage)} records={zeros} />)
 
     expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('0 in · 0 out · 0 total')
+  })
+})
+
+describe('Cherry Cloud Auto replies', () => {
+  const routed = (
+    model: NonNullable<MessageListItem['model']>,
+    answeredModel?: NonNullable<MessageListItem['model']>
+  ) =>
+    toMessageListItem(
+      {
+        id: 'assistant-message-1',
+        role: 'assistant',
+        parts: [],
+        metadata: {
+          modelId: 'cherryai-subscription::auto',
+          messageSnapshot: { id: 'agent', name: 'Cherry Assistant', model, answeredModel },
+          status: 'success',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          stats: usage
+        }
+      },
+      { topicId: 'topic-1' }
+    )
+
+  it('names the model that answered and the Auto name it was assigned by', () => {
+    render(
+      <MessageTokenDetailsCard
+        message={routed(
+          { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+          { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+        )}
+      />
+    )
+
+    expect(screen.getByTitle('GLM 4.6')).toHaveTextContent('GLM 4.6')
+    expect(screen.getByTestId('model-avatar')).toHaveAttribute('data-model-id', 'glm-4.6')
+    // The provider and the Auto assignment share one line.
+    expect(screen.getByText(/^.+ · Assigned by Default$/)).toBeInTheDocument()
+  })
+
+  it('keeps the Auto name alone when no model answered', () => {
+    render(
+      <MessageTokenDetailsCard message={routed({ id: 'auto', name: 'Default', provider: 'cherryai-subscription' })} />
+    )
+
+    expect(screen.getByTitle('Default')).toHaveTextContent('Default')
+    expect(screen.queryByText(/Assigned by/)).not.toBeInTheDocument()
   })
 })

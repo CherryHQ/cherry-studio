@@ -126,6 +126,37 @@ export function createToolCallLimitStopCondition(toolCallLimit: number): StopCon
   return trackStopCondition('tool-call-limit', stepCountIs(toolCallLimit))
 }
 
+/**
+ * Total billed tokens across completed SDK steps, in flat or V3-nested usage
+ * shape. Mirrors the live step total into `TaskBudgetLiveState` at every
+ * `prepareStep` boundary (see `buildAgentParams`), including requests whose
+ * compression feature is disabled and therefore contribute no hook of their own.
+ */
+export function sumStepUsageTokens(steps: ReadonlyArray<{ usage?: unknown }> | undefined): number {
+  let total = 0
+  for (const step of steps ?? []) {
+    const usage = step.usage as { totalTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown } | undefined
+    if (!usage || typeof usage !== 'object') continue
+    const nestedTotal = readNestedTokenTotal(usage.totalTokens)
+    total += nestedTotal > 0 ? nestedTotal : readStepTotalTokens(step as StepResult<ToolSet>)
+    // `readStepTotalTokens` only reads flat numbers; add nested input/output
+    // totals when the flat total came out empty.
+    if (nestedTotal === 0 && typeof usage.totalTokens === 'object') {
+      total += readNestedTokenTotal(usage.inputTokens) + readNestedTokenTotal(usage.outputTokens)
+    }
+  }
+  return Math.max(0, Math.floor(total))
+}
+
+/** One usage field in V3 nested (`{ total }`) shape; flat numbers pass through `readStepTotalTokens`. */
+function readNestedTokenTotal(value: unknown): number {
+  if (value && typeof value === 'object' && 'total' in value) {
+    const total = (value as { total?: unknown }).total
+    return typeof total === 'number' && Number.isFinite(total) ? Math.max(0, total) : 0
+  }
+  return 0
+}
+
 function readStepTotalTokens(step: StepResult<ToolSet>): number {
   const usage = (
     step as unknown as { usage?: { totalTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown } }
@@ -230,6 +261,11 @@ export class ToolLoopTerminalError extends Error {
 /** The terminal error for an exhausted per-task token budget (`task_token_budget_reached`). */
 export function createTaskTokenBudgetReachedError(): ToolLoopTerminalError {
   return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
+}
+
+/** Whether `error` is the canonical per-task token-budget refusal. */
+export function isTaskTokenBudgetReachedError(error: unknown): boolean {
+  return error instanceof ToolLoopTerminalError && error.i18nKey === 'task_token_budget_reached'
 }
 
 /** Convert a trusted terminal tool stop or an actually-triggered cap into an application error. */

@@ -54,12 +54,9 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     application.get('PluginManagerService').patchBuiltinAccess(pluginId, change),
   'plugin.set_enabled': async ({ pluginId, enabled }) =>
     application.get('PluginManagerService').setEnabled(pluginId, enabled),
-  'plugin.clear_cache': async ({ pluginId }) => {
-    application.get('PluginManagerService').clearCache(pluginId)
-  },
-  'plugin.clear_data': async ({ pluginId, includeSecrets }) => {
-    await application.get('PluginManagerService').clearData(pluginId, { includeSecrets })
-  },
+  'plugin.clear_cache': async ({ pluginId }) => application.get('PluginManagerService').clearCache(pluginId),
+  'plugin.clear_data': async ({ pluginId, includeSecrets }) =>
+    application.get('PluginManagerService').clearData(pluginId, { includeSecrets }),
   'plugin.install.preview': async (input, ctx) =>
     application.get('PluginManagerService').previewInstall(input, ctx.senderId),
   'plugin.install.preview_archive': async ({ buffer, fileName }, ctx) =>
@@ -73,6 +70,7 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   },
   'plugin.uninstall': async ({ pluginId, cleanupOnly }) => {
     await application.get('PluginManagerService').uninstall(pluginId, { cleanupOnly })
+    return application.get('PluginRegistryService').getClearToken(pluginId)
   },
   'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
   'plugin.settings.set': async ({ pluginId, key, value, generation }) => {

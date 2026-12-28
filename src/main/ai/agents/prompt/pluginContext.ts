@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { loggerService } from '@logger'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('AgentPluginContext')
 
@@ -27,9 +28,10 @@ export async function collectAgentPluginContext(workspacePath: string): Promise<
   const sections = items
     .filter((item) => item.content.trim())
     .toSorted((a, b) => a.id.localeCompare(b.id))
-    .map(
-      (item) => `<plugin_context id="${item.id}">\n${item.content.trim().slice(0, MAX_ITEM_CHARS)}\n</plugin_context>`
-    )
+    .map((item) => {
+      const content = item.content.trim()
+      return `<plugin_context id="${item.id}">\n${content.slice(0, clampSurrogateBoundary(content, MAX_ITEM_CHARS))}\n</plugin_context>`
+    })
   if (sections.length === 0) return undefined
   return ['## Workspace Context from Plugins', ...sections].join('\n\n')
 }

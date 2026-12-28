@@ -8,7 +8,7 @@ import { cliInstallers, presetInstallRecipe } from './installPolicy'
 
 const packageDistribution = z.object({ package: z.string().min(1) })
 const binaryDistribution = z.object({
-  archive: z.url().refine((value) => value.startsWith('https://')),
+  archive: z.url().refine((value) => /^https:\/\//i.test(value)),
   cmd: z.string().min(1),
   sha256: z
     .string()

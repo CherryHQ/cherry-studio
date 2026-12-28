@@ -160,6 +160,13 @@ export interface AiStreamRequest extends AiChatRequest {
    * consumers fall back to scanning `messages`.
    */
   retainedContext?: RetainedContext
+  /**
+   * Main-internal: set by the persistent chat provider when the turn-start
+   * compaction fold already exhausted this task's token budget, so params
+   * building refuses pre-flight on every model of a multi-model turn instead
+   * of seeding only from the first placeholder's persisted projection.
+   */
+  taskTokenBudgetExhausted?: boolean
   runtime?: { kind: 'agent-session'; sessionId: string; turnId: string }
   /**
    * Attribution for callers with no assistant to derive it from. Neutral on purpose:

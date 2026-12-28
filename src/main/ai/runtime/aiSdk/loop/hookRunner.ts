@@ -4,6 +4,7 @@ import { loggerService } from '@logger'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import { redactToShape } from '@main/ai/utils/redactToShape'
 
+import { isTaskTokenBudgetReachedError } from './toolLoopTermination'
 import type { AgentLoopHooks, ToolExecutionStartEvent } from './types'
 
 export const logger = loggerService.withContext('agentLoop')
@@ -18,6 +19,11 @@ export async function safeCall<F extends (...args: never[]) => unknown>(
   try {
     return (await cb(...args)) as Awaited<ReturnType<F>>
   } catch (err) {
+    // A task-budget refusal raised inside a hook (e.g. an in-loop compaction
+    // fold that exhausted the cap during `prepareStep`) is terminal, not a
+    // hook malfunction to isolate: swallowing it would let the SDK bill the
+    // next model call before `stopWhen` ever runs.
+    if (isTaskTokenBudgetReachedError(err)) throw err
     logger.warn(`hook ${name} threw`, err as Error)
     return undefined
   }

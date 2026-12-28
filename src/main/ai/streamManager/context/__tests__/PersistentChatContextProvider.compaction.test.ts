@@ -754,16 +754,22 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
 
   // A task-budget refusal raised mid-fold (one billed chunk exhausted the
   // cap, so the guard refused the next) is terminal, not a compaction failure
-  // to degrade from: serving the un-compacted history would open a billed
-  // main call past the cap. The fold must settle its anchor as failed and
-  // propagate the canonical budget error out of the dispatch preparation.
-  it('2h. a task-budget refusal from the turn-start fold propagates instead of serving un-compacted history', async () => {
+  // to degrade from: the fold settles its anchor as failed and flags the
+  // dispatch so every model's params build refuses pre-flight before any
+  // billed main call. Throwing out of dispatch preparation instead would
+  // strand the committed placeholder in `pending` — no execution attaches.
+  it('2h. a task-budget refusal from the turn-start fold flags the dispatch instead of stranding the placeholder', async () => {
     fiveBigTurns()
     compressionOn()
     mockSummarizeModelMessages.mockRejectedValueOnce(createTaskTokenBudgetReachedError())
 
-    await expect(makeHistory('u3')).rejects.toMatchObject({ i18nKey: 'task_token_budget_reached' })
+    const { messages, prepared } = await makeHistory('u3', [DEFAULT_MODEL_ID, DEFAULT_MODEL_ID])
 
+    // Un-compacted history is served, flagged exhausted on EVERY model so a
+    // multi-model turn cannot bill a sibling past the cap.
+    expect(messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3'])
+    expect(prepared.models).toHaveLength(2)
+    expect(prepared.models.every((m) => m.request.taskTokenBudgetExhausted === true)).toBe(true)
     expect(mockSetCompactionSummary).not.toHaveBeenCalled()
     const anchors = capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')
     expect(anchors.map((chunk) => chunk.data.status)).toEqual(['compacting', 'failed'])

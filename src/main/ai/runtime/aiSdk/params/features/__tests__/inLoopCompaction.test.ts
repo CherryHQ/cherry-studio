@@ -342,6 +342,96 @@ describe('inLoopCompactionFeature', () => {
     expect(recorded.usage.totalTokens).toBe(12)
   })
 
+  it('refuses the overflow-recovery replay when the summary exhausts the task budget', async () => {
+    const prompts: unknown[] = []
+    const usage = {
+      inputTokens: { total: 900, noCache: 900, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 200, text: 200, reasoning: undefined }
+    }
+    const compressor: LanguageModelV3 = {
+      specificationVersion: 'v3',
+      provider: 'test',
+      modelId: 'compressor',
+      supportedUrls: {},
+      async doGenerate() {
+        return {
+          content: [{ type: 'text', text: '<summary>prior context</summary>' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage,
+          warnings: []
+        }
+      },
+      async doStream() {
+        throw new Error('not used')
+      }
+    }
+    const providerModel: LanguageModelV3 = {
+      specificationVersion: 'v3',
+      provider: 'test',
+      modelId: 'chat',
+      supportedUrls: {},
+      async doGenerate() {
+        throw new Error('not used')
+      },
+      async doStream({ prompt }) {
+        prompts.push(prompt)
+        throw new APICallError({
+          message: 'context_length_exceeded',
+          statusCode: 400,
+          url: 'test',
+          requestBodyValues: {}
+        })
+      }
+    }
+    const featureScope = scope({
+      chatId: 'topic-1',
+      contextWindow: CONTEXT_WINDOW,
+      compressionModel: {
+        languageModel: compressor,
+        contextWindow: CONTEXT_WINDOW,
+        usageContext: {
+          providerId: 'test',
+          providerName: 'test',
+          modelId: 'compressor',
+          modelName: 'compressor',
+          pricingSnapshot: null,
+          trustProviderReportedCost: false,
+          reportedCostCurrency: null,
+          credentialReceipt: { attribution: 'unknown' },
+          source: null,
+          messageRef: null
+        }
+      }
+    })
+    // 1,000-token cap (the enforced minimum): the 1,100-token summary
+    // exhausts it, so the compacted prompt must NOT be resent as a billed
+    // main call, and the surfaced error must be the budget refusal, not the
+    // original overflow.
+    ;(featureScope as { assistant?: unknown }).assistant = {
+      settings: { enableTaskTokenBudget: true, taskTokenBudget: 1000 }
+    }
+    featureScope.taskAuxiliaryTokenUsage = { totalTokens: 0 }
+    featureScope.request.messageId = 'reply-1'
+    const context: any = { middlewares: [] }
+    const plugin = inLoopCompactionFeature.contributeModelAdapters!(featureScope)[0]
+    await plugin.configureContext!(context)
+    const model = wrapLanguageModel({
+      model: providerModel,
+      middleware: [...context.middlewares, providerErrorBoundaryMiddleware]
+    })
+    await expect(
+      model.doStream({
+        prompt: [
+          { role: 'system', content: 'system' },
+          { role: 'user', content: [{ type: 'text', text: 'old '.repeat(1000) }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'old response' }] },
+          { role: 'user', content: [{ type: 'text', text: 'current question' }] }
+        ]
+      })
+    ).rejects.toMatchObject({ i18nKey: 'task_token_budget_reached' })
+    expect(prompts).toHaveLength(1)
+  })
+
   // --- contributeHooks: prepareStep ---
 
   const getPrepareStep = (customScope?: ReturnType<typeof scope>) => {
@@ -504,6 +594,28 @@ describe('inLoopCompactionFeature', () => {
   // `compactModelMessages` propagates provider errors. Letting one escape
   // `prepareStep` kills the whole chat turn — a misconfigured or rate-limited
   // compressor would take the conversation down with it.
+  it('refuses the next main step when the fold itself exhausts the task budget', async () => {
+    compactModelMessages.mockClear()
+    const customScope = scope({ chatId: 'topic-1', contextWindow: CONTEXT_WINDOW })
+    ;(customScope as { assistant?: unknown }).assistant = {
+      settings: { enableTaskTokenBudget: true, taskTokenBudget: 1000 }
+    }
+    const auxiliary = { totalTokens: 0 }
+    customScope.taskAuxiliaryTokenUsage = auxiliary
+    customScope.request.messageId = 'reply-1'
+    // The fold bills 1,000 tokens through the shared auxiliary counter,
+    // exactly reaching the cap. Returning the compacted prompt would bill
+    // the next main step past it before `stopWhen` runs.
+    compactModelMessages.mockImplementation(async () => {
+      auxiliary.totalTokens += 1000
+      return [userMessage(10)]
+    })
+    const prepareStep = getPrepareStep(customScope)
+    await expect(prepareStep({ messages: [userMessage(90_000)] } as any)).rejects.toMatchObject({
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
   it('survives a failing compressor instead of failing the turn', async () => {
     compactModelMessages.mockClear()
     compactModelMessages.mockRejectedValue(Object.assign(new Error('401 invalid api key'), { name: 'APICallError' }))

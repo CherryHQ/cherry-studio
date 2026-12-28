@@ -493,7 +493,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         messages: history,
         retainedContext,
         clearContextMarkerId,
-        compactionAnchors
+        compactionAnchors,
+        taskTokenBudgetExhausted
       } = await this.resolveCompactedHistory(
         userMessage.id,
         req.topicId,
@@ -521,7 +522,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           turnOptions.serviceTier,
           turnOptions.fastMode === true,
           retainedContext,
-          clearContextMarkerId
+          clearContextMarkerId,
+          taskTokenBudgetExhausted
         ),
         rootSpan
       }))
@@ -605,7 +607,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         messages: history,
         retainedContext,
         clearContextMarkerId,
-        compactionAnchors
+        compactionAnchors,
+        taskTokenBudgetExhausted
       } = await this.resolveCompactedHistory(
         parent.id,
         req.topicId,
@@ -627,7 +630,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         turnOptions.serviceTier,
         turnOptions.fastMode === true,
         retainedContext,
-        clearContextMarkerId
+        clearContextMarkerId,
+        taskTokenBudgetExhausted
       )
       applyTurnInputAttributes(rootSpan, {
         modelId: model.id,
@@ -759,7 +763,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         messages: history,
         retainedContext,
         clearContextMarkerId,
-        compactionAnchors
+        compactionAnchors,
+        taskTokenBudgetExhausted
       } = await this.resolveCompactedHistory(
         anchor.id,
         req.topicId,
@@ -787,7 +792,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               anchor.data.turnOptions?.serviceTier,
               anchor.data.turnOptions?.fastMode === true,
               retainedContext,
-              clearContextMarkerId
+              clearContextMarkerId,
+              taskTokenBudgetExhausted
             ),
             rootSpan
           }
@@ -868,7 +874,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         messages: compactedHistory,
         retainedContext,
         clearContextMarkerId,
-        compactionAnchors
+        compactionAnchors,
+        taskTokenBudgetExhausted
       } = await this.resolveCompactedHistory(
         req.userMessageId,
         req.topicId,
@@ -896,7 +903,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               req.serviceTier,
               req.fastMode,
               retainedContext,
-              clearContextMarkerId
+              clearContextMarkerId,
+              taskTokenBudgetExhausted
             ),
             rootSpan
           }
@@ -993,6 +1001,15 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     retainedContext: RetainedContext
     clearContextMarkerId?: string
     compactionAnchors?: CompactionAnchor[]
+    /**
+     * True when the turn-start fold's budget guard refused a chunk: the fold
+     * is settled as failed and un-compacted history is served, but every
+     * model's stream must refuse pre-flight (see `buildStreamRequest`) instead
+     * of opening a billed main call. Propagating the refusal out of dispatch
+     * preparation instead would strand the already-committed placeholder in
+     * `pending` — no execution ever attaches to settle it.
+     */
+    taskTokenBudgetExhausted: boolean
   }> {
     let compactionAnchors: CompactionAnchor[] | undefined
     const compactionSink: CompactionSink = (id, data) => {
@@ -1047,7 +1064,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       messages: rows_.map((r) => this.toServed(r)),
       retainedContext,
       clearContextMarkerId,
-      compactionAnchors
+      compactionAnchors,
+      taskTokenBudgetExhausted: false
     })
     // NOT gated on `contextSettings.enabled`: that switch owns the overflow
     // policy, while this decides how much history is sent at all.
@@ -1058,7 +1076,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       return {
         clearContextMarkerId,
         messages: windowed.map((r) => this.toServed(r)),
-        retainedContext: retainedForWindow(windowed)
+        retainedContext: retainedForWindow(windowed),
+        taskTokenBudgetExhausted: false
       }
     }
     if (!on) return serve(effective)
@@ -1206,10 +1225,12 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     } catch (error) {
       const reason = compactionFailureReason(error)
       // A task-budget refusal is terminal, not a compaction failure to degrade
-      // from: serving the un-compacted history would let the stream open a
-      // billed main call past the cap (the stream-start guard is only a
-      // backstop when the refusal happened after billed chunks). Settle the
-      // anchor as failed, then propagate the canonical budget error.
+      // from: settle the anchor as failed and flag the served dispatch so
+      // every model's params build refuses pre-flight before any billed main
+      // call. Throwing here instead would strand the already-committed
+      // placeholder (submit/steer) or approval anchor (continue) in `pending`
+      // — dispatch preparation throws before `manager.send` attaches the
+      // persistence listener that settles it.
       if (error instanceof ToolLoopTerminalError && error.i18nKey === 'task_token_budget_reached') {
         compactionSink(anchorId, {
           status: 'failed',
@@ -1218,7 +1239,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           startedAt,
           completedAt: new Date().toISOString()
         })
-        throw error
+        return { ...serve(effective), taskTokenBudgetExhausted: true }
       }
       logger.warn('durable compaction failed; serving marker-applied history', { topicId, reason })
       compactionSink(anchorId, {
@@ -1243,7 +1264,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     serviceTier: AiStreamRequest['serviceTier'],
     fastMode: boolean,
     retainedContext?: RetainedContext,
-    clearContextMarkerId?: string
+    clearContextMarkerId?: string,
+    taskTokenBudgetExhausted?: boolean
   ): AiStreamRequest {
     return {
       conversation: {
@@ -1260,7 +1282,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       reasoningEffort,
       serviceTier,
       fastMode,
-      ...(retainedContext ? { retainedContext } : {})
+      ...(retainedContext ? { retainedContext } : {}),
+      ...(taskTokenBudgetExhausted ? { taskTokenBudgetExhausted: true } : {})
     }
   }
 }

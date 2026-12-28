@@ -30,7 +30,7 @@ export type { AppProviderKey, SdkConfig, ToolApplyScope }
 
 export interface RequestScope extends ToolApplyScope {
   readonly traceContext?: AgentRuntimeTraceContext
-  readonly request: AiChatRequest & Pick<AiStreamRequest, 'messages' | 'messageId'>
+  readonly request: AiChatRequest & Pick<AiStreamRequest, 'messages' | 'messageId' | 'taskTokenBudgetExhausted'>
   readonly signal: AbortSignal | undefined
   readonly registry: ToolRegistry
   readonly model: Model

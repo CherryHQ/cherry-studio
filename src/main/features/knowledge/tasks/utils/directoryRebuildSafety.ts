@@ -45,7 +45,11 @@ export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: Kno
     }
     // A directory scan recreates each entry directly under the folder matching its on-disk parent.
     const parentSource = item.groupId ? directorySources.get(item.groupId) : undefined
-    return !parentSource || !isDirectChildPath(parentSource, resolvedSource)
+    if (!parentSource || !isDirectChildPath(parentSource, resolvedSource)) return true
+
+    // Scans store files under raw/<folder>/, while individual additions reserve a name directly in raw/.
+    // Older migrations used the item ID as a virtual path for scanned children.
+    return item.type === 'file' && item.data.relativePath !== item.id && !item.data.relativePath.includes('/')
   })
   if (independent) {
     throw new DirectoryRebuildBlockedError(

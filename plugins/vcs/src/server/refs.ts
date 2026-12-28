@@ -28,8 +28,8 @@ export async function pickerBranchName(git: Git, cwd: string, signal?: AbortSign
 
 /**
  * Lists local and remote branches for `parentPath` (excluding symbolic remote
- * HEAD pointers), sorted by priority (current, default, worktree, local,
- * remote) and `-committerdate` within each tier.
+ * HEAD pointers). Pickers sort current, default, local, then remote. Provider
+ * lists also prioritize worktree branches. Each tier follows `-committerdate`.
  */
 export async function listGitRefs(
   git: Git,
@@ -47,6 +47,98 @@ export async function listGitRefs(
   return rows.catch(async () => ({ items: [], totalCount: 0, currentBranch: await head }))
 }
 
+export interface RemoteFetchRefspec {
+  readonly remote: string
+  readonly src: string
+  readonly dst: string
+}
+
+function parseRemoteFetchRefspecs(stdout: string): RemoteFetchRefspec[] {
+  const specs: RemoteFetchRefspec[] = []
+  for (const line of stdout.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const spaceIdx = trimmed.indexOf(' ')
+    if (spaceIdx <= 0) continue
+    const key = trimmed.slice(0, spaceIdx)
+    const rawValue = trimmed.slice(spaceIdx + 1).trim()
+    if (!key.startsWith('remote.') || !key.endsWith('.fetch') || !rawValue || rawValue.startsWith('^')) continue
+    const remote = key.slice('remote.'.length, -'.fetch'.length)
+    const spec = rawValue.startsWith('+') ? rawValue.slice(1) : rawValue
+    const colonIdx = spec.indexOf(':')
+    if (!remote || colonIdx <= 0 || colonIdx === spec.length - 1) continue
+    const src = spec.slice(0, colonIdx)
+    const dst = spec.slice(colonIdx + 1)
+    if (src && dst) specs.push({ remote, src, dst })
+  }
+  return specs
+}
+
+function matchRefspecPattern(pattern: string, ref: string): string | null {
+  const starIdx = pattern.indexOf('*')
+  if (starIdx === -1) return pattern === ref ? '' : null
+  const prefix = pattern.slice(0, starIdx)
+  const suffix = pattern.slice(starIdx + 1)
+  if (!ref.startsWith(prefix) || !ref.endsWith(suffix) || ref.length < prefix.length + suffix.length) return null
+  return ref.slice(prefix.length, suffix.length > 0 ? -suffix.length : undefined)
+}
+
+function substituteRefspecPattern(pattern: string, capture: string): string | null {
+  const starIdx = pattern.indexOf('*')
+  if (starIdx === -1) return capture === '' ? pattern : null
+  return `${pattern.slice(0, starIdx)}${capture}${pattern.slice(starIdx + 1)}`
+}
+
+export async function readRemoteFetchRefspecs(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal
+): Promise<RemoteFetchRefspec[]> {
+  const stdout = await git.run(['config', '--get-regexp', '^remote\\..+\\.fetch$'], { cwd, signal }).catch(() => '')
+  return parseRemoteFetchRefspecs(stdout)
+}
+
+/** Resolves the upstream `{ remote, ref }` fetch source for a remote-tracking ref using configured fetch refspecs. */
+export function resolveFetchSourceForTrackingRef(
+  trackingRef: string,
+  refspecs: readonly RemoteFetchRefspec[]
+): { remote: string; ref: string } | undefined {
+  for (const spec of refspecs) {
+    const capture = matchRefspecPattern(spec.dst, trackingRef)
+    if (capture === null) continue
+    const sourceRef = substituteRefspecPattern(spec.src, capture)
+    if (sourceRef?.startsWith('refs/heads/')) {
+      return { remote: spec.remote, ref: sourceRef }
+    }
+  }
+  // Fallback for repos without an explicit fetch refspec for this remote (e.g. manually created tracking refs).
+  if (!trackingRef.startsWith('refs/remotes/')) return undefined
+  const short = trackingRef.slice('refs/remotes/'.length)
+  const slash = short.indexOf('/')
+  if (slash <= 0 || slash === short.length - 1) return undefined
+  const remote = short.slice(0, slash)
+  if (refspecs.some((spec) => spec.remote === remote)) return undefined
+  return { remote, ref: `refs/heads/${short.slice(slash + 1)}` }
+}
+
+/** Resolves the local remote-tracking ref for `(remote, fetchRef)` using configured fetch refspecs. */
+export function resolveTrackingRefForFetchSource(
+  remote: string,
+  fetchRef: string,
+  refspecs: readonly RemoteFetchRefspec[]
+): string | null {
+  for (const spec of refspecs) {
+    if (spec.remote !== remote) continue
+    const capture = matchRefspecPattern(spec.src, fetchRef)
+    if (capture === null) continue
+    const dstRef = substituteRefspecPattern(spec.dst, capture)
+    if (dstRef?.startsWith('refs/remotes/')) return dstRef
+  }
+  if (!fetchRef.startsWith('refs/heads/')) return null
+  const branch = fetchRef.slice('refs/heads/'.length)
+  return branch ? `refs/remotes/${remote}/${branch}` : null
+}
+
 /** Use the same HEAD observation for both the branch label and the row markers. */
 export async function listCheckoutRefs(
   git: Git,
@@ -55,7 +147,7 @@ export async function listCheckoutRefs(
   head: Promise<string | null>,
   signal?: AbortSignal
 ): Promise<RefListResult> {
-  const [refsStdout, worktrees, originHeadRaw, branch] = await Promise.all([
+  const [refsStdout, worktrees, originHeadRaw, branch, fetchRefspecs] = await Promise.all([
     git.run(
       [
         'for-each-ref',
@@ -68,7 +160,8 @@ export async function listCheckoutRefs(
     ),
     listWorktrees(git, cwd, signal).catch(() => []),
     git.run(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
-    head
+    head,
+    readRemoteFetchRefspecs(git, cwd, signal)
   ])
 
   const worktreeBranches = new Set(worktrees.flatMap(({ head }) => (head.kind === 'branch' ? [head.name] : [])))
@@ -85,11 +178,16 @@ export async function listCheckoutRefs(
     if (!refname || !shortName) continue
     if (symref?.trim()) continue
     const kind = refname.startsWith('refs/remotes/') ? 'remote' : 'local'
+    const upstream =
+      kind === 'local'
+        ? remote && remote !== '.' && ref?.startsWith('refs/heads/')
+          ? { remote, ref }
+          : undefined
+        : resolveFetchSourceForTrackingRef(refname, fetchRefspecs)
     rawItems.push({
       refname,
       shortName,
-      upstream:
-        kind === 'local' && remote && remote !== '.' && ref?.startsWith('refs/heads/') ? { remote, ref } : undefined,
+      upstream,
       isCurrent: kind === 'local' && shortName === branch,
       kind
     })
@@ -108,9 +206,8 @@ export async function listCheckoutRefs(
     isWorktree: item.kind === 'local' && !item.isCurrent && worktreeBranches.has(item.shortName)
   }))
 
-  // Keep recency across sources in the picker. The provider API still lists local refs first.
-  const tier = opts.forPicker ? (item: GitRefItem) => Math.min(refTier(item), 3) : refTier
-  items.sort((a, b) => tier(a) - tier(b))
+  // Preserve Git's commit-date order within each priority tier.
+  items.sort((a, b) => refTier(a, opts.forPicker) - refTier(b, opts.forPicker))
 
   const normalizedQuery = opts.query?.trim().toLowerCase() ?? ''
   const filtered = normalizedQuery ? items.filter((item) => item.name.toLowerCase().includes(normalizedQuery)) : items
@@ -402,10 +499,10 @@ export async function switchBranch(
   }
 }
 
-function refTier(item: GitRefItem): number {
+function refTier(item: GitRefItem, forPicker?: boolean): number {
   if (item.isCurrent) return 0
   if (item.isDefault) return 1
-  if (item.isWorktree) return 2
+  if (!forPicker && item.isWorktree) return 2
   if (item.kind === 'local') return 3
   return 4
 }
