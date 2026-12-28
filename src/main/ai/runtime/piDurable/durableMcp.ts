@@ -13,7 +13,7 @@ import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
 import { consumePiDispatch } from '@main/ai/toolApproval/piToolGate'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
-import { CHERRY_MCP_SERVER, isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, type CherryMcpServerId, isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { AgentMcpServer } from '../agentMcpServers'
@@ -57,11 +57,12 @@ interface MountedServerEntry {
   toolRegistrations: ToolRegistration[]
 }
 
-const TASK_CAPABLE_SERVERS = new Set<string>([
+const TASK_CAPABLE_SERVER_IDS: readonly CherryMcpServerId[] = [
   CHERRY_MCP_SERVER.WORKSPACE,
   CHERRY_MCP_SERVER.FILES,
   CHERRY_MCP_SERVER.IMAGE_GENERATION
-])
+]
+const TASK_CAPABLE_SERVERS = new Set<string>(TASK_CAPABLE_SERVER_IDS)
 
 async function listAllTools(client: Client): Promise<ListedMcpTool[]> {
   const catalog: ListedMcpTool[] = []

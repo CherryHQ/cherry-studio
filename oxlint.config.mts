@@ -14,6 +14,7 @@ import { overrides as importBoundaryOverrides } from './scripts/lint/import-boun
 import { overrides as importLayoutOverrides, ruleSettings as importLayoutRules } from './scripts/lint/import-layout.mjs'
 import { overrides as incrementalProjectionOverrides } from './scripts/lint/incremental-projection.mjs'
 import { overrides as lifecycleOverrides } from './scripts/lint/lifecycle.mjs'
+import { overrides as mcpContractBoundaryOverrides } from './scripts/lint/mcp-contract-boundary.mjs'
 import { overrides as mcpWarmBoundaryOverrides } from './scripts/lint/mcp-warm-boundary.mjs'
 import { overrides as namingOverrides } from './scripts/lint/naming.mjs'
 import {
@@ -52,6 +53,7 @@ export default defineConfig({
     './scripts/lint/import-layout.mjs',
     './scripts/lint/incremental-projection.mjs',
     './scripts/lint/lifecycle.mjs',
+    './scripts/lint/mcp-contract-boundary.mjs',
     './scripts/lint/mcp-warm-boundary.mjs',
     './scripts/lint/naming.mjs',
     './scripts/lint/native-platform.mjs',
@@ -114,6 +116,7 @@ export default defineConfig({
     ...importLayoutOverrides,
     ...incrementalProjectionOverrides,
     ...lifecycleOverrides,
+    ...mcpContractBoundaryOverrides,
     ...mcpWarmBoundaryOverrides,
     ...namingOverrides,
     ...nativePlatformOverrides,

@@ -3,7 +3,9 @@ import { expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 function warmErrors(files: Record<string, string>) {
-  return lintSources(files, { denyWarnings: true }).diagnostics.filter((d) => d.code.startsWith('mcp-warm('))
+  return lintSources(files, { denyWarnings: true })
+    .diagnostics.filter((d) => d.code.startsWith('mcp-warm('))
+    .sort((left, right) => left.filename.localeCompare(right.filename) || left.line - right.line)
 }
 
 it('rejects direct warmToolsCache calls in src/main/ai outside audited bounded warmers', () => {

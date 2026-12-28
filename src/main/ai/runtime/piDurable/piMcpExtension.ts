@@ -20,17 +20,26 @@ export function resolvePiDisabledTools(
   return disabled
 }
 
+declare const PI_MCP_NAMESPACE_BRAND: unique symbol
+declare const PI_MCP_TOOL_NAME_BRAND: unique symbol
+
+/** Sanitized Pi MCP namespace identifier (`mcp__<server>`), distinct from raw server IDs and tool names. */
+export type PiMcpNamespace = string & { readonly [PI_MCP_NAMESPACE_BRAND]: true }
+
+/** Sanitized Pi MCP runtime tool name (`mcp__<server>__<tool>`), distinct from raw MCP tool names. */
+export type PiMcpToolName = string & { readonly [PI_MCP_TOOL_NAME_BRAND]: true }
+
 /** Namespace identifier matching Pi's `mcp__<server>__<tool>` tool prefix. */
-export function buildPiMcpNamespace(serverId: string): string {
-  return `mcp__${serverId}`.replace(/[^A-Za-z0-9_]/g, '_')
+export function buildPiMcpNamespace(serverId: string): PiMcpNamespace {
+  return `mcp__${serverId}`.replace(/[^A-Za-z0-9_]/g, '_') as PiMcpNamespace
 }
 
 /** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
-export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): string {
+export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): PiMcpToolName {
   const name = `mcp__${serverName}__${toolName}`.replace(/[^A-Za-z0-9_]/g, '_')
-  if (name.length <= 64 && !collides) return name
+  if (name.length <= 64 && !collides) return name as PiMcpToolName
   const hash = createHash('sha256').update(`${serverName}\0${toolName}`).digest('hex').slice(0, 8)
-  return `${name.slice(0, 55)}_${hash}`
+  return `${name.slice(0, 55)}_${hash}` as PiMcpToolName
 }
 
 export function isPiToolDisabled(

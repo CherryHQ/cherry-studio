@@ -229,3 +229,14 @@ Run `pnpm test:scripts scripts/lint/__tests__/session-readiness-boundary.test.ts
 - `mcp-warm/no-direct-warm-tools-cache` rejects `.warmToolsCache(...)` calls across production `src/main/ai/**` modules outside `McpCatalogService.ts` and the audited bounded warmers (`agentMcpServers.ts`, `claudeCode/mcpCatalog.ts`, `resolveAssistantMcpTools.ts`). Use `warmAgentMcpToolCatalogs(mcpIds, { timeoutMs })` and handle pending servers lazily.
 
 Run `pnpm test:scripts scripts/lint/__tests__/mcp-warm-boundary.test.ts` to verify the rule fixtures.
+
+## MCP runtime and catalog contract boundaries
+
+`mcp-contract-boundary.mjs` enforces four MCP safety invariants across Main and Pi runtime adapters:
+
+- `mcp-contract/no-connecting-mcp-in-hot-path` rejects connecting MCP queries (`getServerCapabilities`, `getServerVersion`, and `application.get('McpRuntimeService').listTools`) in `src/main/ai/runtime/**`, `src/main/ai/toolApproval/**`, and `src/main/ai/tools/**`; use cache-only `McpCatalogService.listTools` or `getConnectedServerCapabilities` instead.
+- `mcp-contract/no-raw-mcp-tools-cache` rejects direct `CacheService` access to `mcp.tools.*` keys outside `McpCatalogService.ts` so `audience` and `includeDisabled` filtering cannot be bypassed.
+- `mcp-contract/require-call-tool-timeout` requires MCP SDK `client.callTool(...)` forwarding calls in `src/main/ai/**` and `packages/agent-runtime-pi/src/**` to pass an explicit `timeout` option (e.g. `MCP_FORWARDING_TIMEOUT_MS`) instead of relying on the SDK's silent 60 s default.
+- `mcp-contract/no-discarded-mcp-subscription` rejects discarded return values from `onToolsCacheUpdated`, `onCatalogChanged`, and `onResourceUpdated` across production Main modules so listener `Disposable` handles are stored or registered for teardown.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-contract-boundary.test.ts` to verify the rule fixtures.

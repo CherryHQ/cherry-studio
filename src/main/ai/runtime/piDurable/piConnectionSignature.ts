@@ -144,7 +144,9 @@ export async function capturePiConnectionSnapshot(
       .filter(Boolean)
       .join('\n\n') || undefined
   const mcpTools = mcpServers.flatMap((server) =>
-    'id' in server ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false }) }] : []
+    'id' in server
+      ? [{ serverId: server.id, tools: catalog.listTools(server.id, { audience: 'model', includeDisabled: false }) }]
+      : []
   )
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }

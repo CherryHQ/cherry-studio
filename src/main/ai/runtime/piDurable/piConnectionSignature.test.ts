@@ -545,6 +545,13 @@ describe('capturePiConnectionSnapshot', () => {
     expect(after.signature).toBe(before.signature)
   })
 
+  // Catches app-only MCP tools leaking into the Pi model connection signature.
+  it('lists external MCP tools for the model audience with disabled tools excluded', async () => {
+    mocks.listTools.mockClear()
+    await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(mocks.listTools).toHaveBeenCalledWith('mcp-1', { audience: 'model', includeDisabled: false })
+  })
+
   it('bounds catalog warming and reports still-connecting servers as pending', async () => {
     const hung = Promise.withResolvers<void>()
     mocks.warmToolsCache.mockImplementationOnce(() => hung.promise)

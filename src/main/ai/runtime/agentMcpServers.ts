@@ -22,7 +22,7 @@ import { createWebSearchServer } from '@main/ai/mcp/servers/webSearchServer'
 import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, type CherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -192,174 +192,84 @@ export function buildAgentMcpServers(
     (serverId === CHERRY_MCP_SERVER.WORKSPACE && !resolvedGuidanceByServer ? resolvedGuidance : undefined)
   const allowedToolsFor = (serverId: string) => builtin?.serverScopeByServer.get(serverId)
 
-  if (mountedServers.has(CHERRY_MCP_SERVER.AUTOMATION)) {
-    servers[CHERRY_MCP_SERVER.AUTOMATION] = {
-      name: CHERRY_MCP_SERVER.AUTOMATION,
-      connect: serveAgentMcpServer(
-        () => createAutomationReplServer(session.id, agent.id),
-        CHERRY_MCP_SERVER.AUTOMATION,
-        authorizeCall
-      )
-    }
+  // Exhaustive across `CherryMcpServerId` so adding a new built-in domain server fails compilation until wired here.
+  const builtinFactories: Readonly<Record<CherryMcpServerId, () => McpServer | Server>> = {
+    [CHERRY_MCP_SERVER.AUTOMATION]: () => createAutomationReplServer(session.id, agent.id),
+    [CHERRY_MCP_SERVER.WORKSPACE]: () =>
+      createWorkspaceServer({
+        ...autonomyContext,
+        defaultModel: modelId,
+        hostWorkspaceTools: exposure.hostWorkspaceTools,
+        memoryInstructions: agent.configuration?.prompt_overrides?.memories,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.WORKSPACE),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.WORKSPACE)
+      }),
+    [CHERRY_MCP_SERVER.KNOWLEDGE]: () =>
+      createKnowledgeServer({
+        getKnowledgeAccess: () => {
+          const liveAgent = agentService.getAgent(agent.id)
+          return {
+            allKnowledgeBases: resolveAgentCapabilities(liveAgent).allKnowledgeBases,
+            baseIds: liveAgent ? resolveKnowledgeBaseScope(liveAgent.knowledgeBaseIds, selectedKnowledgeBaseIds) : []
+          }
+        },
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.KNOWLEDGE),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.KNOWLEDGE)
+      }),
+    [CHERRY_MCP_SERVER.SCHEDULES]: () =>
+      createSchedulesServer({
+        ...autonomyContext,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.SCHEDULES),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.SCHEDULES)
+      }),
+    [CHERRY_MCP_SERVER.EXTENSIONS]: () =>
+      createExtensionsServer({
+        ...autonomyContext,
+        openEnvironment: exposure.openEnvironment,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.EXTENSIONS),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.EXTENSIONS)
+      }),
+    [CHERRY_MCP_SERVER.FILES]: () =>
+      createFilesServer({
+        agentId: agent.id,
+        agentDataPath,
+        sessionId: session.id,
+        workspacePath: workingDirectory,
+        workspaceType: session.workspace.type,
+        hostFiles: exposure.hostFiles,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.FILES),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.FILES)
+      }),
+    [CHERRY_MCP_SERVER.APP]: () =>
+      createAppServer({
+        sessionId: session.id,
+        hostAppTools: exposure.hostAppTools,
+        doctor: exposure.doctor,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.APP),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.APP)
+      }),
+    [CHERRY_MCP_SERVER.WEB_SEARCH]: () =>
+      createWebSearchServer({
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.WEB_SEARCH),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.WEB_SEARCH)
+      }),
+    [CHERRY_MCP_SERVER.IMAGE_GENERATION]: () =>
+      createImageGenerationServer({
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.IMAGE_GENERATION),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.IMAGE_GENERATION)
+      }),
+    [CHERRY_MCP_SERVER.GEN_UI]: () =>
+      createGenUiServer({
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.GEN_UI),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.GEN_UI)
+      })
   }
 
-  if (mountedServers.has(CHERRY_MCP_SERVER.WORKSPACE)) {
-    servers[CHERRY_MCP_SERVER.WORKSPACE] = {
-      name: CHERRY_MCP_SERVER.WORKSPACE,
-      connect: serveAgentMcpServer(
-        () =>
-          createWorkspaceServer({
-            ...autonomyContext,
-            defaultModel: modelId,
-            hostWorkspaceTools: exposure.hostWorkspaceTools,
-            memoryInstructions: agent.configuration?.prompt_overrides?.memories,
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.WORKSPACE),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.WORKSPACE)
-          }),
-        CHERRY_MCP_SERVER.WORKSPACE,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.KNOWLEDGE)) {
-    servers[CHERRY_MCP_SERVER.KNOWLEDGE] = {
-      name: CHERRY_MCP_SERVER.KNOWLEDGE,
-      connect: serveAgentMcpServer(
-        () =>
-          createKnowledgeServer({
-            getKnowledgeAccess: () => {
-              const liveAgent = agentService.getAgent(agent.id)
-              return {
-                allKnowledgeBases: resolveAgentCapabilities(liveAgent).allKnowledgeBases,
-                baseIds: liveAgent
-                  ? resolveKnowledgeBaseScope(liveAgent.knowledgeBaseIds, selectedKnowledgeBaseIds)
-                  : []
-              }
-            },
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.KNOWLEDGE),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.KNOWLEDGE)
-          }),
-        CHERRY_MCP_SERVER.KNOWLEDGE,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.SCHEDULES)) {
-    servers[CHERRY_MCP_SERVER.SCHEDULES] = {
-      name: CHERRY_MCP_SERVER.SCHEDULES,
-      connect: serveAgentMcpServer(
-        () =>
-          createSchedulesServer({
-            ...autonomyContext,
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.SCHEDULES),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.SCHEDULES)
-          }),
-        CHERRY_MCP_SERVER.SCHEDULES,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.EXTENSIONS)) {
-    servers[CHERRY_MCP_SERVER.EXTENSIONS] = {
-      name: CHERRY_MCP_SERVER.EXTENSIONS,
-      connect: serveAgentMcpServer(
-        () =>
-          createExtensionsServer({
-            ...autonomyContext,
-            openEnvironment: exposure.openEnvironment,
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.EXTENSIONS),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.EXTENSIONS)
-          }),
-        CHERRY_MCP_SERVER.EXTENSIONS,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.FILES)) {
-    servers[CHERRY_MCP_SERVER.FILES] = {
-      name: CHERRY_MCP_SERVER.FILES,
-      connect: serveAgentMcpServer(
-        () =>
-          createFilesServer({
-            agentId: agent.id,
-            agentDataPath,
-            sessionId: session.id,
-            workspacePath: workingDirectory,
-            workspaceType: session.workspace.type,
-            hostFiles: exposure.hostFiles,
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.FILES),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.FILES)
-          }),
-        CHERRY_MCP_SERVER.FILES,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.APP)) {
-    servers[CHERRY_MCP_SERVER.APP] = {
-      name: CHERRY_MCP_SERVER.APP,
-      connect: serveAgentMcpServer(
-        () =>
-          createAppServer({
-            sessionId: session.id,
-            hostAppTools: exposure.hostAppTools,
-            doctor: exposure.doctor,
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.APP),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.APP)
-          }),
-        CHERRY_MCP_SERVER.APP,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.WEB_SEARCH)) {
-    servers[CHERRY_MCP_SERVER.WEB_SEARCH] = {
-      name: CHERRY_MCP_SERVER.WEB_SEARCH,
-      connect: serveAgentMcpServer(
-        () =>
-          createWebSearchServer({
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.WEB_SEARCH),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.WEB_SEARCH)
-          }),
-        CHERRY_MCP_SERVER.WEB_SEARCH,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.IMAGE_GENERATION)) {
-    servers[CHERRY_MCP_SERVER.IMAGE_GENERATION] = {
-      name: CHERRY_MCP_SERVER.IMAGE_GENERATION,
-      connect: serveAgentMcpServer(
-        () =>
-          createImageGenerationServer({
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.IMAGE_GENERATION),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.IMAGE_GENERATION)
-          }),
-        CHERRY_MCP_SERVER.IMAGE_GENERATION,
-        authorizeCall
-      )
-    }
-  }
-
-  if (mountedServers.has(CHERRY_MCP_SERVER.GEN_UI)) {
-    servers[CHERRY_MCP_SERVER.GEN_UI] = {
-      name: CHERRY_MCP_SERVER.GEN_UI,
-      connect: serveAgentMcpServer(
-        () =>
-          createGenUiServer({
-            allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.GEN_UI),
-            resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.GEN_UI)
-          }),
-        CHERRY_MCP_SERVER.GEN_UI,
-        authorizeCall
-      )
+  for (const serverId of Object.values(CHERRY_MCP_SERVER)) {
+    if (!mountedServers.has(serverId)) continue
+    servers[serverId] = {
+      name: serverId,
+      connect: serveAgentMcpServer(builtinFactories[serverId], serverId, authorizeCall)
     }
   }
 

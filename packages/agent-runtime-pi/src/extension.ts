@@ -64,7 +64,7 @@ export default function registerHttpTools(api: unknown) {
               async execute(_, args, signal) {
                 const result = await client.callTool(
                   { name: tool.name, arguments: args as Record<string, unknown> },
-                  { signal }
+                  { signal, timeout: 2 ** 31 - 1 }
                 )
                 const content = result.content.map((item) =>
                   item.type === 'text' || item.type === 'image'
