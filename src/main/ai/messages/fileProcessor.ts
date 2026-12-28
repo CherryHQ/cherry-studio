@@ -184,10 +184,11 @@ function sanitizeFilePartMediaType(part: FileUIPart): FileUIPart {
 async function fileEntryIdToDataUrl(fileEntryId: string, signal?: AbortSignal) {
   try {
     const manager = application.get('FileManager')
-    const entry = await manager.getById(fileEntryId)
-    if (isHeifExt('.' + (entry.ext ?? '').replace(/^\./, '')))
+    const entry = typeof manager.getById === 'function' ? await manager.getById(fileEntryId) : undefined
+    if (entry?.ext && isHeifExt('.' + entry.ext.replace(/^\./, '')))
       return heifToDataUrl({ kind: 'entry', entryId: fileEntryId }, signal)
-    const { content, mime } = await application.get('FileManager').read(fileEntryId, { encoding: 'base64' })
+    const { content, mime } = await manager.read(fileEntryId, { encoding: 'base64' })
+    if (isHeifMime(mime)) return heifToDataUrl({ kind: 'bytes', content: Buffer.from(content, 'base64') }, signal)
     return { url: `data:${mime};base64,${content}`, mediaType: mime }
   } catch (error) {
     if (error instanceof HeifAttachmentError || signal?.aborted) throw error
