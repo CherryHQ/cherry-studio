@@ -247,8 +247,10 @@ Content pages are read under the current Agent grant and checked against the com
 
 ## In-flight follow-up queue and steering
 
-`connection.hello.agentFollowupsVersion: 1` advertises the in-flight follow-up queue and steering
-contract under the existing Agent grant (`packages/remote-protocol/src/agent/followups.ts`).
+The Agent export defines the in-flight follow-up queue and steering contract under the existing
+Agent grant (`packages/remote-protocol/src/agent/followups.ts`). No new `connection.hello`
+capability flag is added; clients rely on additive follow-up fields and events
+(`sessionSchema.followups` and `session.updated`) and JSON-RPC `METHOD_NOT_FOUND` on older hosts.
 Session snapshots carry an optional bounded `sessionSchema.followups` summary
 (`revision`, `count`, `paused`, `persistence: 'durable' | 'memory'`, `canPause`, `canSteer`)
 without leaking queued message bodies, attachments, or internal host identifiers.
@@ -275,6 +277,7 @@ Queued attachment metadata (`followupAttachmentSchema`) exposes only opaque `att
 internal URLs. Staging or mutating follow-ups emits `session.updated` with the updated `followups`
 summary without advancing `historyRevision` until a follow-up is promoted into conversation history.
 
-All added schemas use `.looseObject()` and optional fields (`connection.hello.agentFollowupsVersion`,
-`sessionSchema.followups`), preserving v1 backward compatibility: older clients ignore the summary
-and continue using existing `agent.messages.send` flows.
+All added schemas use `.looseObject()` and optional fields (`sessionSchema.followups`), preserving
+v1 backward compatibility: older clients ignore the summary and continue using existing
+`agent.messages.send` flows, while newer clients rely on additive follow-up fields/events and
+JSON-RPC `METHOD_NOT_FOUND` on older hosts rather than a new `connection.hello` capability flag.

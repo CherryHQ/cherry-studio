@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  agentAuthorizationSchema,
   agentMethods,
   encodeAgentCommand,
   followupAttachmentSchema,
@@ -9,22 +8,11 @@ import {
   followupSummarySchema,
   sessionSchema
 } from '../src/agent'
-import { connectionMethods } from '../src/index'
 
 const digest = 'a'.repeat(64)
 const time = '2026-12-28T11:41:06.000Z'
 
 describe('Follow-up public contract', () => {
-  it('advertises optional, positive integer agentFollowupsVersion in connection.hello', () => {
-    const hello = connectionMethods(agentAuthorizationSchema)['connection.hello'].result
-    const legacy = { protocolVersion: 1, limits: {}, heartbeatMs: 20_000 }
-    expect(hello.parse(legacy)).not.toHaveProperty('agentFollowupsVersion')
-    expect(hello.parse({ ...legacy, agentFollowupsVersion: 1 }).agentFollowupsVersion).toBe(1)
-    for (const agentFollowupsVersion of [0, -1, 1.5, '1']) {
-      expect(hello.safeParse({ ...legacy, agentFollowupsVersion }).success).toBe(false)
-    }
-  })
-
   it('carries an optional bounded followups summary on sessionSchema', () => {
     const base = {
       sessionId: 's1',

@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-在 `connection.hello` 中声明可选能力 `agentFollowupsVersion: 1`，并在 `packages/remote-protocol/src/agent/followups.ts` 中新增以 `sessionId` 为主键的统一后续消息协议：`agent.followups.list`、六个基于持久化 `commandId` 的变更方法（`enqueue`、`steer`、`edit`、`reorder`、`withdraw`、`setPaused`），以及可选的有界 `sessionSchema.followups` 摘要（`revision`、`count`、`paused`、`persistence`、`canPause`、`canSteer`）。所有协议 schema 均采用 `.looseObject()`，附件元数据仅暴露不透明字段（`followupAttachmentSchema`：`attachmentId`、`filename`、`mediaType`，以及可选的 `byteLength` 和 `sha256`），绝不在协议层泄露宿主机文件路径或内部 `topicId` / `contextId` 标识，并保持对旧版 v1 客户端的向后兼容。
+在现有 Agent 授权下，不在 `connection.hello` 中新增能力标志，而是在 `packages/remote-protocol/src/agent/followups.ts` 中新增以 `sessionId` 为主键的统一后续消息协议：`agent.followups.list`、六个基于持久化 `commandId` 的变更方法（`enqueue`、`steer`、`edit`、`reorder`、`withdraw`、`setPaused`），以及可选的有界 `sessionSchema.followups` 摘要（`revision`、`count`、`paused`、`persistence`、`canPause`、`canSteer`）。所有协议 schema 均采用 `.looseObject()`，附件元数据仅暴露不透明字段（`followupAttachmentSchema`：`attachmentId`、`filename`、`mediaType`，以及可选的 `byteLength` 和 `sha256`），绝不在协议层泄露宿主机文件路径或内部 `topicId` / `contextId` 标识；旧版 v1 客户端保持向后兼容，新版客户端则通过增量字段/事件存在性与旧宿主机上的 JSON-RPC `METHOD_NOT_FOUND` 平滑降级。
 
 在主进程中通过 `AgentFollowupService`（`src/main/ai/agentSession/AgentFollowupService.ts`）封装两种后端，并在 `src/main/services/remoteAccess/agentFollowupHandlers.ts` 与 `src/main/services/remoteAccess/sessionSyncBridge.ts` 中接入薄层 RPC 处理与状态同步：
 
@@ -21,17 +21,20 @@ Status: implemented
 
 ## Alternatives considered
 
-为 `pi-durable` 与内存输入框队列分别暴露两套 RPC 的方案被否决，因为远程客户端应面向统一队列契约和显式能力标志（`persistence`、`canPause`、`canSteer`）编程，而不是感知宿主机运行时类型。允许 `agent.sessions.archive` 静默丢弃排队中的内存后续消息同样被否决，因为未发送的用户输入会在无确认的情况下丢失，返回 `CONFLICT` 才能保护明确的用户意图。每次后续消息队列变更都递增 `historyRevision` 的方案也被否决，因为那会在已提交历史未变化时迫使远程客户端重复拉取消息历史。
+- 在 `connection.hello` 中新增扁平的后续消息能力标志的方案被否决，以避免 hello 能力标志膨胀（沿用 [Remote Task API](2026-11-12-remote-task-api.md) 的做法），因为增量 RPC 方法与队列元数据本身可通过字段存在性（`sessionSchema.followups`）和 JSON-RPC `METHOD_NOT_FOUND` 平滑降级。
+- 为 `pi-durable` 与内存输入框队列分别暴露两套 RPC 的方案被否决，因为远程客户端应面向统一队列契约和显式能力标志（`persistence`、`canPause`、`canSteer`）编程，而不是感知宿主机运行时类型。
+- 允许 `agent.sessions.archive` 静默丢弃排队中的内存后续消息同样被否决，因为未发送的用户输入会在无确认的情况下丢失，返回 `CONFLICT` 才能保护明确的用户意图。
+- 每次后续消息队列变更都递增 `historyRevision` 的方案也被否决，因为那会在已提交历史未变化时迫使远程客户端重复拉取消息历史。
 
 ## 验证
 
-- AC1 — `packages/remote-protocol/src/agent/followups.ts`、`packages/remote-protocol/src/agent/resources.ts`、`packages/remote-protocol/src/connection.ts` 与 `packages/remote-protocol/tests/followups.test.ts` 定义并验证了 `agentFollowupsVersion: 1`、`sessionSchema.followups`、不透明 `followupAttachmentSchema`、全部 7 个后续消息 RPC schema、规范命令编码及 v1 向后兼容性。
+- AC1 — `packages/remote-protocol/src/agent/followups.ts`、`packages/remote-protocol/src/agent/resources.ts` 与 `packages/remote-protocol/tests/followups.test.ts` 在不改动 `connection.hello` 的前提下定义并验证了 `sessionSchema.followups`、不透明 `followupAttachmentSchema`、全部 7 个后续消息 RPC schema、规范命令编码及 v1 向后兼容性。
 - AC2 — `src/main/ai/ComposerFollowupQueueService.ts`、`src/main/ai/agentSession/AgentSessionRuntimeService.ts`、`src/main/ai/__tests__/ComposerFollowupQueueService.test.ts` 与 `src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts` 实现并验证了单调 `queueRevision`、带 CAS `updateItem` 的单条 `revision`、`FileManager.retainTemporaryEntry` 保留与释放，以及 `queued_followups` 归档忙碌保护。
 - AC3 — `src/main/data/services/AgentSessionMessageService.ts`、`src/main/ai/agentSession/AgentSessionRuntimeService.ts`、`src/main/data/services/__tests__/AgentSessionSubmission.test.ts` 与 `src/main/services/remoteAccess/__tests__/agentFollowups.test.ts` 验证了 `stageFollowup` 在提升前保持 `session.updatedAt` 不变、无头 `editFollowupAtomic` 遵守活跃编辑锁、冷重启后 `stagedFollowups` 回退读取正常，以及 `pi-durable` 对 `paused: true` 返回 `CONFLICT`（`PAUSE_UNSUPPORTED`）。
 - AC4 — `src/main/ai/agentSession/AgentFollowupService.ts`、`src/main/services/remoteAccess/agentFollowupHandlers.ts`、`src/main/services/remoteAccess/agentHandlers.ts` 与 `src/main/services/remoteAccess/__tests__/agentFollowups.test.ts` 验证了双后端下全部 7 个 RPC、持久化 `commandId` 重放与 `IDEMPOTENCY_CONFLICT`、乐观 revision/order/execution `CONFLICT` 校验，以及上传附件保留与编辑。
-- AC5 — `src/main/services/remoteAccess/sessionSyncBridge.ts`、`src/main/services/remoteAccess/agentQueries.ts`、`src/main/services/remoteAccess/RemoteConnection.ts` 与 `src/main/services/remoteAccess/__tests__/agentFollowups.test.ts` 验证了 `session.updated` 在不递增 `historyRevision` 的前提下同步后续消息摘要变更，并保持旧版客户端兼容。
+- AC5 — `src/main/services/remoteAccess/sessionSyncBridge.ts`、`src/main/services/remoteAccess/agentQueries.ts` 与 `src/main/services/remoteAccess/__tests__/agentFollowups.test.ts` 验证了 `session.updated` 在不递增 `historyRevision` 的前提下同步后续消息摘要变更，并保持旧版客户端兼容。
 - AC6 — `packages/remote-protocol/README.md`、`.changeset/remote-protocol-followup-steering.md` 与本双语 Agent Note 通过了 `pnpm docs:check`、`pnpm docs:check-pairing` 与 `pnpm exec changeset status --since=origin/main`。
 
 ## 后果
 
-基于内存的输入框后续消息队列仍与桌面端进程生命周期绑定，重启后不会保留，客户端可通过 `persistence: 'memory'` 向用户呈现该语义。归档存在排队内存后续消息的会话时，必须先消费或撤回队列，而不再隐式丢弃未发送项。消费 `@cherrystudio/remote-protocol` 的移动端及其他远程客户端可通过检测 `connection.hello.agentFollowupsVersion` 渐进接入后续消息队列与引导界面。
+基于内存的输入框后续消息队列仍与桌面端进程生命周期绑定，重启后不会保留，客户端可通过 `persistence: 'memory'` 向用户呈现该语义。归档存在排队内存后续消息的会话时，必须先消费或撤回队列，而不再隐式丢弃未发送项。消费 `@cherrystudio/remote-protocol` 的移动端及其他远程客户端可通过检测增量 `sessionSchema.followups` 字段存在性并在旧宿主机上处理 JSON-RPC `METHOD_NOT_FOUND` 渐进接入后续消息队列与引导界面，无需新增 `connection.hello` 标志。
