@@ -22,7 +22,6 @@ export const RedactionListQuerySchema = z.object({
   layer: RedactionLayerSchema.optional(),
   sourceType: RedactionRequestSourceTypeSchema.optional(),
   providerId: z.string().min(1).optional(),
-  search: z.string().max(120).optional(),
   limit: z.coerce.number().int().positive().max(200).optional(),
   offset: z.coerce.number().int().nonnegative().optional()
 })
