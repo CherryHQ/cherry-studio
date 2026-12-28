@@ -136,6 +136,23 @@ describe('projectAppErrorContext', () => {
     }
   })
 
+  it('masks a spaced account name before a spaced or extensionless directory, on export and upload', () => {
+    const context = createAppErrorContext({
+      source: 'file.preview',
+      operation: 'file.preview.load_error',
+      message:
+        'cannot open C:/Users/Jane Doe/My Documents/file.txt; C:/Users/Jane Doe/Documents is missing; ' +
+        'open C:/Users/bob for read/write.'
+    })
+
+    for (const view of ['export', 'upload'] as const) {
+      const projected = projectAppErrorContext(context, view)
+      expect(projected.message).toBe(
+        'cannot open ~/My Documents/file.txt; ~/Documents is missing; open ~ for read/write.'
+      )
+    }
+  })
+
   it('leaves URL paths that merely contain a home-like segment intact', () => {
     const context = createAppErrorContext({
       source: 'mcp',
