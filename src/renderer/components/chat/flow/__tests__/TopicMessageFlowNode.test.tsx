@@ -19,14 +19,6 @@ vi.mock('@data/hooks/useDataApi', () => ({
   useDataChange: vi.fn()
 }))
 
-vi.mock('@xyflow/react', () => ({
-  Handle: () => <span data-testid="flow-handle" />,
-  Position: {
-    Bottom: 'bottom',
-    Top: 'top'
-  }
-}))
-
 vi.mock('@cherrystudio/ui', async () => {
   const ReactModule = await import('react')
   const PopoverContext = ReactModule.createContext(false)

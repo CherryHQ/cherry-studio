@@ -1,25 +1,29 @@
-import '@renderer/assets/styles/vendor/xyflow.css'
-import {
-  Controls,
-  MiniMap,
-  PanOnScrollMode,
-  type NodeMouseHandler,
-  type NodeTypes,
-  ReactFlow,
-  type ReactFlowInstance,
-  type ReactFlowProps,
-  type Viewport
-} from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  GraphCanvas,
+  type GraphCanvasHandle,
+  type GraphEdge,
+  type GraphNode,
+  type GraphNodePaintContext,
+  type GraphScene,
+  type GraphThemePalette,
+  type GraphViewport
+} from '@renderer/components/graphCanvas'
 import { cn } from '@renderer/utils/style'
 
 import { TOPIC_MESSAGE_FLOW_INACTIVE_EDGE_COLOR, TOPIC_MESSAGE_FLOW_NODE_SIZE } from './topicMessageFlowLayout'
 import TopicMessageFlowLegend from './TopicMessageFlowLegend'
-import TopicMessageFlowNode from './TopicMessageFlowNode'
-import type { TopicMessageFlowEdgeModel, TopicMessageFlowLayout, TopicMessageFlowNodeModel } from './types'
-import { TOPIC_MESSAGE_FLOW_NODE_TYPE } from './types'
+import { TopicMessageFlowHoverPopover } from './TopicMessageFlowNode'
+import { formatNodeTime, getRoleLabel, getStatusLabel, paintTopicMessageFlowNode } from './topicMessageFlowPresentation'
+import type {
+  TopicMessageFlowEdgeData,
+  TopicMessageFlowEdgeModel,
+  TopicMessageFlowLayout,
+  TopicMessageFlowNodeData,
+  TopicMessageFlowNodeModel
+} from './types'
 
 interface TopicMessageFlowCanvasProps {
   graph: TopicMessageFlowLayout
@@ -31,46 +35,29 @@ interface TopicMessageFlowCanvasProps {
   layoutReady?: boolean
 }
 
-const nodeTypes = {
-  [TOPIC_MESSAGE_FLOW_NODE_TYPE]: TopicMessageFlowNode
-} satisfies NodeTypes
-
-const rootFocusViewport: Viewport = { x: 0, y: 0, zoom: 0.85 }
+const rootFocusViewport: GraphViewport = { x: 0, y: 0, zoom: 0.85 }
 const ROOT_TOP_OFFSET = 64
+const rootFocusOptions = { duration: 0 } as const
 
-const rootFocusOptions = {
-  duration: 0
-} satisfies Parameters<ReactFlowInstance<TopicMessageFlowNodeModel, TopicMessageFlowEdgeModel>['setViewport']>[1]
-
-const proOptions: ReactFlowProps<TopicMessageFlowNodeModel, TopicMessageFlowEdgeModel>['proOptions'] = {
-  hideAttribution: true
-}
-
-function getMiniMapNodeColor(node: TopicMessageFlowNodeModel) {
+function getMiniMapNodeColor(node: GraphNode<TopicMessageFlowNodeData>, theme: GraphThemePalette): string {
   const data = node.data
-
-  if (data.isContextBoundary) return 'var(--muted)'
-  if (data.role === 'user') return 'var(--success)'
-  if (data.role === 'assistant') return 'var(--info)'
-  return 'var(--muted)'
+  if (data.isContextBoundary) return theme.muted
+  if (data.role === 'user') return theme.success
+  if (data.role === 'assistant') return theme.info
+  return theme.muted
 }
 
-function getEdgeStyle(edge: TopicMessageFlowEdgeModel): TopicMessageFlowEdgeModel['style'] {
-  const data = edge.data
-
-  return {
-    stroke: data?.isActivePath
-      ? 'var(--success)'
-      : data?.isInactiveBranch
-        ? TOPIC_MESSAGE_FLOW_INACTIVE_EDGE_COLOR
-        : 'var(--border)',
-    strokeWidth: data?.isActivePath ? 2.25 : 1.5,
-    strokeDasharray: data?.isActivePath || data?.isSiblingBranch || data?.isInactiveBranch ? '4 4' : undefined,
-    ...edge.style
-  }
+function parseDashArray(raw?: string): readonly number[] | undefined {
+  if (!raw) return undefined
+  const values = raw
+    .trim()
+    .split(/[\s,]+/u)
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value > 0)
+  return values.length > 0 ? values : undefined
 }
 
-function getRootFocusNode(nodes: TopicMessageFlowNodeModel[]) {
+function getRootFocusNode(nodes: readonly TopicMessageFlowNodeModel[]): TopicMessageFlowNodeModel | null {
   return nodes.reduce<TopicMessageFlowNodeModel | null>((rootNode, node) => {
     if (!rootNode) return node
     if (node.position.y !== rootNode.position.y) return node.position.y < rootNode.position.y ? node : rootNode
@@ -89,12 +76,51 @@ function getNodeCenter(node: TopicMessageFlowNodeModel) {
   }
 }
 
-function getRootFocusViewport(containerWidth: number, centerX: number, positionY: number): Viewport {
+function getRootFocusViewport(containerWidth: number, centerX: number, positionY: number): GraphViewport {
   const zoom = rootFocusViewport.zoom
   return {
     x: containerWidth / 2 - centerX * zoom,
     y: ROOT_TOP_OFFSET - positionY * zoom,
     zoom
+  }
+}
+
+function toGraphEdge(edge: TopicMessageFlowEdgeModel): GraphEdge<TopicMessageFlowEdgeData> {
+  const data = edge.data ?? {
+    isActivePath: false,
+    isSiblingBranch: false,
+    isInactiveBranch: false
+  }
+  const stroke =
+    edge.style?.stroke ??
+    (data.isActivePath
+      ? 'var(--success)'
+      : data.isInactiveBranch
+        ? TOPIC_MESSAGE_FLOW_INACTIVE_EDGE_COLOR
+        : 'var(--border)')
+  const strokeWidth = edge.style?.strokeWidth ?? (data.isActivePath ? 2.25 : 1.5)
+  const dashArray =
+    parseDashArray(edge.style?.strokeDasharray) ??
+    (data.isActivePath || data.isSiblingBranch || data.isInactiveBranch ? [4, 4] : undefined)
+
+  return {
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    kind: edge.type ?? 'smoothstep',
+    animated: edge.animated ?? false,
+    selectable: false,
+    interactionWidth: edge.interactionWidth,
+    markerEnd: edge.markerEnd
+      ? { color: edge.markerEnd.color, size: edge.markerEnd.width }
+      : { color: stroke, size: 16 },
+    style: {
+      stroke,
+      strokeWidth,
+      dashArray,
+      opacity: edge.style?.opacity ?? 1
+    },
+    data
   }
 }
 
@@ -110,16 +136,12 @@ const TopicMessageFlowCanvas = ({
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const hasNodes = graph.nodes.length > 0
-  const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance<
-    TopicMessageFlowNodeModel,
-    TopicMessageFlowEdgeModel
-  > | null>(null)
+  const [canvasHandle, setCanvasHandle] = useState<GraphCanvasHandle | null>(null)
 
-  const nodes = useMemo(
+  const normalizedNodes = useMemo(
     (): TopicMessageFlowNodeModel[] =>
       graph.nodes.map((node) => ({
         ...node,
-        type: TOPIC_MESSAGE_FLOW_NODE_TYPE,
         data: {
           ...node.data,
           isActive: node.data.isActive || node.data.messageId === graph.activeNodeId
@@ -128,34 +150,63 @@ const TopicMessageFlowCanvas = ({
     [graph.activeNodeId, graph.nodes]
   )
 
-  const edges = useMemo(
-    () =>
-      graph.edges.map((edge) => ({
-        ...edge,
-        type: edge.type ?? 'smoothstep',
-        animated: edge.animated ?? edge.data?.isActivePath ?? false,
-        style: getEdgeStyle(edge)
-      })),
-    [graph.edges]
+  const scene = useMemo<GraphScene<TopicMessageFlowNodeData, TopicMessageFlowEdgeData>>(() => {
+    const nodes: GraphNode<TopicMessageFlowNodeData>[] = normalizedNodes.map((node) => {
+      const width = node.width ?? node.measured?.width ?? TOPIC_MESSAGE_FLOW_NODE_SIZE.width
+      const height = node.height ?? node.measured?.height ?? TOPIC_MESSAGE_FLOW_NODE_SIZE.height
+      const roleLabel = getRoleLabel(t, node.data.role, node.data.isContextBoundary)
+      const statusLabel = getStatusLabel(t, node.data.status, node.data.isAwaitingInput)
+      const timeLabel = formatNodeTime(node.data.createdAt)
+      const preview = node.data.isContextBoundary ? t('chat.message.new.context') : node.data.preview || '-'
+
+      return {
+        id: node.id,
+        x: node.position.x,
+        y: node.position.y,
+        width,
+        height,
+        selected: node.selected,
+        ariaLabel: `${roleLabel}: ${preview} (${statusLabel}, ${timeLabel})`,
+        dataAttributes: {
+          'data-id': node.id,
+          'data-message-id': node.data.messageId,
+          'data-active': node.data.isActive ? 'true' : 'false',
+          'data-on-active-path': node.data.isOnActivePath ? 'true' : 'false'
+        },
+        data: node.data
+      }
+    })
+
+    return {
+      nodes,
+      edges: graph.edges.map(toGraphEdge)
+    }
+  }, [graph.edges, normalizedNodes, t])
+
+  const drawNode = useCallback(
+    (node: GraphNode<TopicMessageFlowNodeData>, context: GraphNodePaintContext) => {
+      paintTopicMessageFlowNode(node, context, t)
+    },
+    [t]
   )
 
-  const handleNodeClick = useCallback<NodeMouseHandler<TopicMessageFlowNodeModel>>(
-    (_event, node) => {
+  const handleNodeClick = useCallback(
+    (node: GraphNode<TopicMessageFlowNodeData>) => {
       onNodeSelect(node.data.messageId)
     },
     [onNodeSelect]
   )
 
-  const handleNodeContextMenu = useCallback<NodeMouseHandler<TopicMessageFlowNodeModel>>(
-    (_event, node) => {
+  const handleNodeContextMenu = useCallback(
+    (node: GraphNode<TopicMessageFlowNodeData>) => {
       onNodeContextMenu?.(node.data.messageId)
     },
     [onNodeContextMenu]
   )
 
   const rootFocusTarget = useMemo(() => {
-    const activeNode = graph.activeNodeId ? nodes.find((node) => node.id === graph.activeNodeId) : undefined
-    const rootNode = activeNode ?? getRootFocusNode(nodes)
+    const activeNode = graph.activeNodeId ? normalizedNodes.find((node) => node.id === graph.activeNodeId) : undefined
+    const rootNode = activeNode ?? getRootFocusNode(normalizedNodes)
     if (!rootNode) return null
 
     const center = getNodeCenter(rootNode)
@@ -163,10 +214,11 @@ const TopicMessageFlowCanvas = ({
       key: `${rootNode.id}:${rootNode.position.x}:${rootNode.position.y}`,
       centerX: center.x,
       centerY: center.y,
-      isActive: !!activeNode,
+      isActive: Boolean(activeNode),
       positionY: rootNode.position.y
     }
-  }, [graph.activeNodeId, nodes])
+  }, [graph.activeNodeId, normalizedNodes])
+
   const rootFocusKey = rootFocusTarget?.key
   const rootFocusCenterX = rootFocusTarget?.centerX
   const rootFocusPositionY = rootFocusTarget?.positionY
@@ -174,7 +226,7 @@ const TopicMessageFlowCanvas = ({
   const focusActive = rootFocusTarget?.isActive
   const focusSignature =
     focusReady === true && rootFocusKey ? `${focusKey ?? 'initial'}:${graph.activeNodeId ?? 'root'}` : null
-  const [readyViewport, setReadyViewport] = useState<Viewport | null>(null)
+  const [readyViewport, setReadyViewport] = useState<GraphViewport | null>(null)
   const initialViewportSignatureRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -185,8 +237,9 @@ const TopicMessageFlowCanvas = ({
       rootFocusCenterX === undefined ||
       rootFocusCenterY === undefined ||
       rootFocusPositionY === undefined
-    )
+    ) {
       return
+    }
     if (initialViewportSignatureRef.current === focusSignature) return
 
     let frame = 0
@@ -222,10 +275,38 @@ const TopicMessageFlowCanvas = ({
   }, [focusSignature, focusReady, layoutReady, rootFocusCenterX, rootFocusCenterY, rootFocusPositionY, focusActive])
 
   useEffect(() => {
-    if (!reactFlowInstance || !readyViewport) return
+    if (!canvasHandle || !readyViewport) return
 
-    void reactFlowInstance.setViewport(readyViewport, rootFocusOptions)
-  }, [reactFlowInstance, readyViewport])
+    canvasHandle.setViewport(readyViewport, rootFocusOptions)
+  }, [canvasHandle, readyViewport])
+
+  const minimapConfig = useMemo(
+    () => ({
+      visible: true,
+      getNodeColor: getMiniMapNodeColor,
+      pannable: true,
+      zoomable: true
+    }),
+    []
+  )
+
+  const controlsConfig = useMemo(() => ({ visible: true }), [])
+
+  const renderNodeOverlay = useCallback(
+    ({
+      hoveredNode,
+      getNodeScreenRect
+    }: {
+      readonly hoveredNode: GraphNode<TopicMessageFlowNodeData> | null
+      readonly getNodeScreenRect: (nodeId: string) => DOMRect | null
+    }) => (
+      <TopicMessageFlowHoverPopover
+        anchorRect={hoveredNode ? getNodeScreenRect(hoveredNode.id) : null}
+        hoveredNode={hoveredNode?.data ?? null}
+      />
+    ),
+    []
+  )
 
   if (!hasNodes) {
     return (
@@ -248,45 +329,27 @@ const TopicMessageFlowCanvas = ({
         className
       )}>
       {layoutReady && readyViewport && (
-        <ReactFlow<TopicMessageFlowNodeModel, TopicMessageFlowEdgeModel>
-          colorMode="system"
-          defaultViewport={readyViewport}
-          deleteKeyCode={null}
-          edges={edges}
-          edgesFocusable={false}
-          elementsSelectable
+        <GraphCanvas<TopicMessageFlowNodeData, TopicMessageFlowEdgeData>
+          ariaLabel={t('chat.message.flow.title')}
+          controls={controlsConfig}
+          drawNode={drawNode}
+          initialViewport={readyViewport}
           maxZoom={1.4}
           minZoom={0.08}
-          multiSelectionKeyCode={null}
-          nodes={nodes}
-          nodesConnectable={false}
-          nodesDraggable={false}
-          nodesFocusable
-          nodeTypes={nodeTypes}
-          onInit={setReactFlowInstance}
+          minimap={minimapConfig}
+          onInit={setCanvasHandle}
           onNodeClick={handleNodeClick}
           onNodeContextMenu={handleNodeContextMenu}
-          onlyRenderVisibleElements
           panOnDrag
-          panOnScroll={true}
-          panOnScrollMode={PanOnScrollMode.Free}
-          proOptions={proOptions}
-          selectionKeyCode={null}
+          panOnScroll
+          renderNodeOverlay={renderNodeOverlay}
+          scene={scene}
+          testId="topic-message-flow-canvas"
           zoomOnDoubleClick={false}
-          zoomOnScroll={false}
-          zoomOnPinch={true}>
+          zoomOnPinch
+          zoomOnScroll={false}>
           <TopicMessageFlowLegend />
-          <MiniMap
-            bgColor="var(--card)"
-            className="overflow-hidden rounded-md border border-border shadow-sm"
-            maskColor="color-mix(in srgb, var(--background) 72%, transparent)"
-            nodeColor={getMiniMapNodeColor}
-            pannable
-            position="bottom-right"
-            zoomable
-          />
-          <Controls position="bottom-left" showInteractive={false} />
-        </ReactFlow>
+        </GraphCanvas>
       )}
     </div>
   )

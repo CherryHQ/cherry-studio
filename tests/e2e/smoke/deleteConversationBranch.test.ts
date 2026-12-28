@@ -102,9 +102,12 @@ async function openTopic(page: Page, seeded: { assistantId: string; topicId: str
 }
 
 async function prepareFlowCanvas(page: Page) {
-  await page.locator('.react-flow').getByRole('button', { name: 'Fit View', exact: true }).click()
+  await page
+    .locator('[data-testid="topic-message-flow-canvas"]')
+    .getByRole('button', { name: 'Fit View', exact: true })
+    .click()
   // The floating minimap panel covers nodes and is not part of the behaviour under test.
-  await page.addStyleTag({ content: '.react-flow .react-flow__minimap { display: none !important; }' })
+  await page.addStyleTag({ content: '[data-testid="graph-minimap"] { display: none !important; }' })
 }
 
 async function screenshot(page: Page, testInfo: TestInfo, name: string) {
@@ -206,7 +209,7 @@ test('deletes only a branch suffix after confirmation and keeps survivors across
   await openTopic(page, seeded)
   await page.getByRole('button', { name: 'Branch Management', exact: true }).click()
   await prepareFlowCanvas(page)
-  const leaf = page.locator(`.react-flow [data-message-id="${seeded.leafId}"]`)
+  const leaf = page.locator(`[data-testid="topic-message-flow-canvas"] [data-message-id="${seeded.leafId}"]`)
   await expect(leaf).toBeVisible()
   await leaf.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete branch', exact: true }).click()
@@ -286,9 +289,13 @@ test('deletes only a branch suffix after confirmation and keeps survivors across
     const shortcut = restartedPage.getByRole('button', { name: 'Branch Management', exact: true })
     if ((await shortcut.getAttribute('aria-pressed')) !== 'true') await shortcut.click()
     await prepareFlowCanvas(restartedPage)
-    await expect(restartedPage.locator(`.react-flow [data-message-id="${seeded.retained[4].id}"]`)).toBeVisible()
+    await expect(
+      restartedPage.locator(`[data-testid="topic-message-flow-canvas"] [data-message-id="${seeded.retained[4].id}"]`)
+    ).toBeVisible()
     for (const row of seeded.removed) {
-      await expect(restartedPage.locator(`.react-flow [data-message-id="${row.id}"]`)).toHaveCount(0)
+      await expect(
+        restartedPage.locator(`[data-testid="topic-message-flow-canvas"] [data-message-id="${row.id}"]`)
+      ).toHaveCount(0)
     }
     await screenshot(restartedPage, testInfo, 'branch-delete-after-restart.png')
   } finally {

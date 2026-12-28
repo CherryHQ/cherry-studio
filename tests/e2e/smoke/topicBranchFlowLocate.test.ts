@@ -29,16 +29,17 @@ const CHAIN_LENGTH = 60
 const SIDE_BRANCH_LENGTH = 8
 
 async function readViewport(flow: Locator) {
-  return flow.locator('.react-flow__viewport').evaluate((element) => {
-    const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform)
-    return { zoom: matrix.a, x: matrix.e, y: matrix.f }
-  })
+  return flow.evaluate((element) => ({
+    zoom: Number(element.getAttribute('data-viewport-zoom')),
+    x: Number(element.getAttribute('data-viewport-x')),
+    y: Number(element.getAttribute('data-viewport-y'))
+  }))
 }
 
 async function expectActiveCentered(page: Page, flow: Locator, activeId: string) {
   await page.mouse.move(2, 2)
-  await expect(flow.locator(`[data-active="true"][data-message-id="${activeId}"]`)).toBeVisible()
-  const activeNode = flow.locator(`.react-flow__node[data-id="${activeId}"]`)
+  const activeNode = flow.locator(`[data-active="true"][data-message-id="${activeId}"]`)
+  await expect(activeNode).toBeVisible()
   await expect
     .poll(async () => {
       const canvas = await flow.boundingBox()
@@ -66,7 +67,7 @@ async function moveToBlankPane(page: Page, flow: Locator) {
     const box = element.getBoundingClientRect()
     const overlays = [
       ...element.querySelectorAll(
-        '.react-flow__minimap, .react-flow__controls, [data-testid="topic-message-flow-legend"]'
+        '[data-testid="graph-minimap"], [data-testid="graph-controls"], [data-testid="topic-message-flow-legend"]'
       )
     ].map((overlay) => overlay.getBoundingClientRect())
     for (const yFraction of [0.25, 0.5, 0.75]) {
@@ -75,18 +76,15 @@ async function moveToBlankPane(page: Page, flow: Locator) {
         const y = box.top + box.height * yFraction
         if (overlays.some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) continue
         const hit = document.elementFromPoint(x, y)
-        if (hit?.classList.contains('react-flow__pane') && element.contains(hit)) return { x, y }
+        if (hit?.getAttribute('data-graph-pane') === 'true' && element.contains(hit)) return { x, y }
       }
     }
-    throw new Error('No unobstructed React Flow pane point found')
+    throw new Error('No unobstructed graph canvas pane point found')
   })
   await page.mouse.move(point.x, point.y)
   await expect
     .poll(() =>
-      page.evaluate(
-        ({ x, y }) => document.elementFromPoint(x, y)?.classList.contains('react-flow__pane') ?? false,
-        point
-      )
+      page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('data-graph-pane') === 'true', point)
     )
     .toBe(true)
 }
@@ -178,7 +176,7 @@ test('branch flow locates the current node and supports scroll panning with pinc
 
   const branchButton = page.getByRole('button', { name: 'Branch Management', exact: true }).first()
   await branchButton.click()
-  const flow = page.locator('.react-flow:visible').first()
+  const flow = page.locator('[data-testid="topic-message-flow-canvas"]:visible').first()
   await expect(flow).toBeVisible()
 
   const screenshot = async (name: string) => {
@@ -256,7 +254,7 @@ test('branch flow centers the shorter branch selected while the pane is hidden',
 
   const branchButton = page.getByRole('button', { name: 'Branch Management', exact: true }).first()
   await branchButton.click()
-  const flow = page.locator('.react-flow:visible').first()
+  const flow = page.locator('[data-testid="topic-message-flow-canvas"]:visible').first()
   await expectActiveCentered(page, flow, seeded.activeId)
 
   await page.getByRole('button', { name: 'Call Chain', exact: true }).first().click()

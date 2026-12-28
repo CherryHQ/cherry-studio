@@ -184,7 +184,7 @@ export async function messageBranches(app: RegressionApp, page: Page, testInfo: 
     await expect(messages.getByText(first.answer, { exact: true })).toBeHidden()
 
     await page.getByRole('button', { name: 'Branch Management', exact: true }).click()
-    const branchNode = page.locator(`.react-flow__node [data-message-id="${secondIds[1]}"]`)
+    const branchNode = page.locator(`[data-testid="topic-message-flow-canvas"] [data-message-id="${secondIds[1]}"]`)
     await expect(branchNode).toBeVisible()
     await attachScreenshot('MP-29 two independent branches in management')
     await branchNode.click({ button: 'right' })
