@@ -2633,7 +2633,8 @@ export default function ComposerSurfaceRuntime({
       onPointerDownCapture={onVoiceTargetInteraction}
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
-        'transition-all duration-200 ease-in-out',
+        // Let route visibility take effect before tab activation tries to focus the editor.
+        'transition-[background-color,border-color,border-radius,border-width,box-shadow,margin,padding] duration-200 ease-in-out',
         minimalHome && isCompact && !embedded && 'rounded-full',
         minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
         minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',

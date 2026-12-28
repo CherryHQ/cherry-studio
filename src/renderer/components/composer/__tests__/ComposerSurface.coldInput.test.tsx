@@ -1,23 +1,10 @@
-import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import ComposerSurface, { type ComposerSurfaceProps } from '../ComposerSurface'
-
-const runtime = vi.hoisted(() => {
-  let resolve!: () => void
-  const ready = new Promise<void>((done) => {
-    resolve = done
-  })
-  return { ready, resolve }
-})
-
-vi.mock('../ComposerSurfaceRuntime', async (importOriginal) => {
-  await runtime.ready
-  return importOriginal()
-})
+import type ComposerSurfaceComponent from '../ComposerSurface'
+import type { ComposerSurfaceProps } from '../ComposerSurface'
 
 vi.mock('@renderer/components/QuickPanel', () => {
   const panel = {
@@ -49,9 +36,21 @@ const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRe
 const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
 let frames: Map<number, FrameRequestCallback>
 let idleCallbacks: (() => void)[]
+let ComposerSurface: typeof ComposerSurfaceComponent
+let releaseRuntime: () => void
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  releaseRuntime = resolve
+  vi.doMock('../ComposerSurfaceRuntime', async (importOriginal) => {
+    await promise
+    return importOriginal()
+  })
+  const { MockUsePreference, MockUsePreferenceUtils } = await import('@test-mocks/renderer/usePreference')
+  vi.doMock('@data/hooks/usePreference', () => MockUsePreference)
   MockUsePreferenceUtils.resetMocks()
+  ComposerSurface = (await import('../ComposerSurface')).default
   frames = new Map()
   idleCallbacks = []
   let frameId = 0
@@ -73,8 +72,11 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  releaseRuntime()
+  await vi.dynamicImportSettled()
+  vi.doUnmock('../ComposerSurfaceRuntime')
   vi.restoreAllMocks()
   for (const [target, key, descriptor] of [
     [window, 'requestIdleCallback', idleDescriptor],
@@ -142,7 +144,8 @@ async function flushFrame() {
   })
 }
 
-it('offers only Tab to accept the suggestion and leaves global controls in settings', () => {
+it('offers only Tab to accept the suggestion and leaves global controls in settings', async () => {
+  const { MockUsePreferenceUtils } = await import('@test-mocks/renderer/usePreference')
   MockUsePreferenceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
   render(<Harness suggestion="Run the tests." />)
   expect(screen.queryByRole('switch')).not.toBeInTheDocument()
@@ -184,7 +187,7 @@ it('focuses the real editor before the next frame and retains its first typed ch
   await user.click(fallback)
   expect(fallback).toHaveFocus()
 
-  runtime.resolve()
+  releaseRuntime()
   await act(() => vi.dynamicImportSettled())
   await waitFor(() => expect(fallback).not.toBeInTheDocument())
   const editor = container.querySelector('[data-ui~="part:composer-input"] [contenteditable="true"]')
@@ -204,7 +207,7 @@ it('retains the same first typed character in an already focused real editor', a
   const { container } = render(<Harness />)
   const fallback = screen.getByRole('textbox', { name: 'Painting prompt' })
   await user.click(fallback)
-  runtime.resolve()
+  releaseRuntime()
   await act(() => vi.dynamicImportSettled())
   await waitFor(() => expect(fallback).not.toBeInTheDocument())
   await flushFrame()
@@ -228,7 +231,7 @@ it('preserves another input focus when an untouched fallback loads the real edit
   await user.click(otherInput)
   await act(async () => {
     idleCallbacks.forEach((callback) => callback())
-    runtime.resolve()
+    releaseRuntime()
     await vi.dynamicImportSettled()
   })
   await waitFor(() => expect(fallback).not.toBeInTheDocument())
@@ -242,7 +245,7 @@ it('preserves another input focus when an untouched fallback loads the real edit
 
 it('applies a Markdown preview toggle to an editor that is already mounted', async () => {
   const view = render(<Harness initialText="**bold**" />)
-  runtime.resolve()
+  releaseRuntime()
   await act(() => vi.dynamicImportSettled())
   const editor = () => view.container.querySelector('[data-ui~="part:composer-input"] [contenteditable="true"]')
   await waitFor(() => expect(editor()?.textContent).toBe('**bold**'))
@@ -263,7 +266,7 @@ it.each(['keyboard', 'click'])('accepts a rich-editor suggestion literally by %s
   const suggestion = 'Explain <button> and **bold**.'
   const view = render(<Harness suggestion={suggestion} onSend={send} />)
   await user.click(screen.getByRole('textbox', { name: 'Painting prompt' }))
-  runtime.resolve()
+  releaseRuntime()
   await act(() => vi.dynamicImportSettled())
   await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Painting prompt' })).not.toBeInTheDocument())
   const editor = view.container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')!
@@ -287,7 +290,7 @@ it('dismisses on Escape and does not accept while an IME is composing', async ()
   const user = userEvent.setup()
   const view = render(<Harness suggestion="Run the tests." />)
   await user.click(screen.getByRole('textbox', { name: 'Painting prompt' }))
-  runtime.resolve()
+  releaseRuntime()
   await act(() => vi.dynamicImportSettled())
   await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Painting prompt' })).not.toBeInTheDocument())
   const editor = view.container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')!
