@@ -51,7 +51,7 @@ execution without that check requires a fresh call.
 
 Every later turn replays tool images, so their size is bounded across layers. The gateway binding registers each model with
 `inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1 MiB raw bytes / ~1.33 MiB base64, 2000 px edges), which `read` fits file images to
-before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the
+via `createNodePiImages()` (`@earendil-works/pi-durable/images/pi-images/node`) before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the
 captured pixels, so the native `fit-images` extension is deliberately not installed. Instead, `cherry.media` and `cherry.image_offload` (`durableMediaExtension.ts`) use `outboundMediaBudget.ts` to project switched-model non-vision downgrades, apply two-zone compression, and commit immutable `ContextEdit` replacements for oldest historical images over budget while preserving original transcript entries and UI views; `apiGateway/utils/imageHistoryBudget.ts` remains as a stateless body-limit fallback for external CLIs.
 
 Approvals, questions, model selection, summaries and large output storage use existing

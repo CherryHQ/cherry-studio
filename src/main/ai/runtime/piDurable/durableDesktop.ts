@@ -97,7 +97,7 @@ export async function prepareDurableDesktop(
     import('@earendil-works/pi-durable/codemode'),
     import('@earendil-works/pi-durable/tool-search'),
     import('@earendil-works/pi-codemode'),
-    import('@earendil-works/pi-durable/images/node'),
+    import('@earendil-works/pi-durable/images/pi-images/node'),
     loadPiSdk(),
     getShellEnv()
   ])
@@ -165,7 +165,7 @@ export async function prepareDurableDesktop(
     })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
-    const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
+    const coding = tools.createCodingTools({ images: await images.createNodePiImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
