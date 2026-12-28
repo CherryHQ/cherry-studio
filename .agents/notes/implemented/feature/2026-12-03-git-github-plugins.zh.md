@@ -6,6 +6,8 @@ Status: implemented
 
 [宿主扩展决策](../architecture/2026-12-28-plugin-host-extensions.md)替换最初的内置 GitHub 注册方式。Git 仍为内置插件，继续负责仓库操作和工作树。
 
+[Git 官方包提案](../../proposed/architecture/2026-12-28-git-official-package.md)将取代 Git 的内置分发方式。仓库操作、工作树安全规则与现有宿主插槽契约继续适用。
+
 ## Problem
 
 Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Codex 与 ACP 运行时执行编码任务，但缺少集成的版本控制、Git worktree 工作流、按回合变更审阅与 GitHub Pull Request 操作能力。用户必须切到终端和浏览器去按回合/暂存/提交查看 diff、追踪已审文件、排查失败 CI 日志、解决冲突、评审或合并 PR，以及管理面向目标分支的特性 worktree。
