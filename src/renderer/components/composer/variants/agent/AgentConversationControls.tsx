@@ -150,7 +150,9 @@ function AgentControl({
     const editTriggerNode =
       agentTriggerMode === 'edit' ? (
         agentDisabled && agentDisabledTooltip ? (
-          <Tooltip content={agentDisabledTooltip}>{agentTrigger}</Tooltip>
+          <Tooltip content={agentDisabledTooltip} placement="right">
+            {agentTrigger}
+          </Tooltip>
         ) : (
           agentTrigger
         )
@@ -191,7 +193,9 @@ function AgentControl({
   return (
     <>
       {agentDisabled && agentDisabledTooltip ? (
-        <Tooltip content={agentDisabledTooltip}>{selectorNode}</Tooltip>
+        <Tooltip content={agentDisabledTooltip} placement="right">
+          {selectorNode}
+        </Tooltip>
       ) : (
         selectorNode
       )}
