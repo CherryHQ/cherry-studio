@@ -41,7 +41,7 @@ import {
   type UniqueModelId
 } from '@shared/data/types/model'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
-import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
+import { aiStreamAdmissionDetail, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { type ReservedMessageSeedOptions, useChatWriteActions } from './hooks/useChatWriteActions'
@@ -375,7 +375,11 @@ export function useChatRuntimeState({
           ? input.options.mentionedModels[0]
           : (composerModelId ?? assistant?.modelId ?? undefined)
       if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
-        const selected = targetModelId && isUniqueModelId(targetModelId) ? parseUniqueModelId(targetModelId) : undefined
+        const detail = aiStreamAdmissionDetail(error)
+        const rejectedModelId = detail?.modelId ?? targetModelId
+        const selected =
+          rejectedModelId && isUniqueModelId(rejectedModelId) ? parseUniqueModelId(rejectedModelId) : undefined
+        const disabledProviderId = detail?.providerId ?? selected?.providerId
         toast.warning({
           title: t('error.provider_disabled'),
           description: selected?.modelId,
@@ -383,7 +387,9 @@ export function useChatRuntimeState({
             label: t('toast.error.configure'),
             onClick: () =>
               openSettingsTab(
-                selected ? `/settings/provider?id=${encodeURIComponent(selected.providerId)}` : '/settings/provider'
+                disabledProviderId
+                  ? `/settings/provider?id=${encodeURIComponent(disabledProviderId)}`
+                  : '/settings/provider'
               )
           }
         })

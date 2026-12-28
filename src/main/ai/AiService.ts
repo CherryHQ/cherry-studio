@@ -47,6 +47,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { topicService } from '@main/data/services/TopicService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import {
@@ -82,6 +83,7 @@ import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model
 import {
   ENDPOINT_TYPE,
   type EndpointType,
+  isUniqueModelId,
   type Model,
   type UniqueModelId,
   parseUniqueModelId
@@ -153,7 +155,12 @@ import {
   type RetryPolicy
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
-import { AiStreamAdmissionError, type AiStreamSource, type MessageRuntimeTimingSink } from './streamManager'
+import {
+  AiStreamAdmissionError,
+  type AiStreamSource,
+  type MessageRuntimeTimingSink,
+  resolveAssistantModelId
+} from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
 import type { RequestContext } from './tools/adapters/aiSdk/context'
@@ -906,6 +913,48 @@ export class AiService extends BaseService {
         }
       )
       return { ok: false, reason: 'rejected' }
+    }
+
+    // Check target provider admission BEFORE committing the approval decision to SQLite.
+    // Otherwise a disabled provider leaves the decision persisted as approved while the
+    // subsequent continue-conversation dispatch rejects it.
+    let anchorForAdmission: ReturnType<typeof messageService.getById> | undefined
+    try {
+      anchorForAdmission = messageService.getById(payload.anchorId)
+    } catch {
+      // Missing/deleted anchor or partial test mock — fall through to applyToolApprovalDecisions.
+      anchorForAdmission = undefined
+    }
+    if (anchorForAdmission?.role === 'assistant') {
+      let targetModelId: UniqueModelId | undefined =
+        anchorForAdmission.modelId && isUniqueModelId(anchorForAdmission.modelId)
+          ? anchorForAdmission.modelId
+          : undefined
+      if (!targetModelId) {
+        try {
+          const topic = topicService.getById(payload.topicId)
+          targetModelId = resolveAssistantModelId(topic.assistantId).defaultModelId
+        } catch {
+          targetModelId = undefined
+        }
+      }
+      if (targetModelId && isUniqueModelId(targetModelId)) {
+        const { providerId } = parseUniqueModelId(targetModelId)
+        let providerDisabled = false
+        try {
+          providerDisabled = providerService.getByProviderId(providerId).isEnabled === false
+        } catch {
+          providerDisabled = false
+        }
+        if (providerDisabled) {
+          logger.warn('Tool-approval response refused: target provider is disabled', {
+            approvalId: payload.approvalId,
+            topicId: payload.topicId,
+            providerId
+          })
+          return { ok: false, reason: 'rejected' }
+        }
+      }
     }
 
     // Main is the single authority for the approval mutation: the

@@ -82,6 +82,15 @@ export function aiStreamAdmissionReason(e: unknown): AiStreamAdmissionReason | u
   return isAiStreamAdmissionReason(e.data.reason) ? e.data.reason : undefined
 }
 
+export function aiStreamAdmissionDetail(e: unknown): { providerId?: string; modelId?: string } | undefined {
+  if (!(e instanceof IpcError) || e.code !== aiErrorCodes.AI_STREAM_ADMISSION_REJECTED) return undefined
+  if (!e.data || typeof e.data !== 'object') return undefined
+  const data = e.data as { providerId?: unknown; modelId?: unknown }
+  const providerId = typeof data.providerId === 'string' && data.providerId.length > 0 ? data.providerId : undefined
+  const modelId = typeof data.modelId === 'string' && data.modelId.length > 0 ? data.modelId : undefined
+  return providerId || modelId ? { providerId, modelId } : undefined
+}
+
 export function isAgentSessionNotFoundError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND
 }

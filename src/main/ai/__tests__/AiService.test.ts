@@ -4126,6 +4126,40 @@ describe('AiService tool approval', () => {
     expect(dispatch).not.toHaveBeenCalled()
   })
 
+  it('refuses tool approval before mutating SQLite when the anchor provider is disabled', async () => {
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
+    const dispatch = vi.fn().mockResolvedValue(undefined)
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
+      return undefined
+    })
+
+    vi.spyOn(messageService, 'getById').mockReturnValue({
+      id: 'anchor-1',
+      topicId: 'topic-1',
+      role: 'assistant',
+      modelId: 'cherryin::deepseek/deepseek-v4-flash',
+      data: { parts: [pendingToolPart('mcp-approval-1')] }
+    } as never)
+    mockProviderGetByProviderId.mockReturnValueOnce(
+      makeProvider({ id: 'cherryin', name: 'CherryIN', isEnabled: false })
+    )
+    const apply = vi.spyOn(messageService, 'applyToolApprovalDecisions')
+
+    const handler = getApprovalHandler()
+    const result = await handler(fakeEvent(), {
+      approvalId: 'mcp-approval-1',
+      approved: true,
+      topicId: 'topic-1',
+      anchorId: 'anchor-1'
+    })
+
+    expect(result).toEqual({ ok: false, reason: 'rejected' })
+    expect(apply).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
   // Payload validation (empty `approvalId`, missing `approved`) now lives in the IpcApi router's
   // zod parse of `ai.tool.respond_approval`, not in `respondToolApproval` — so the invalid-payload
   // case is no longer unit-tested here (a thin schema contract; see ipc-usage.md "Testing").

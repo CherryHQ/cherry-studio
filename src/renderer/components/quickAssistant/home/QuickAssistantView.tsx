@@ -22,9 +22,11 @@ import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { type CherryReasoningMeta, readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
+import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 
 import ClipboardPreview from './components/ClipboardPreview'
 import type { FeatureMenusRef } from './components/FeatureMenus'
@@ -145,7 +147,11 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     stop: stopChat
   } = useProjectedStream(temporaryTopicId ?? '', (err) => {
     setIsPreparing(false)
-    setFlowError(err.message)
+    setFlowError(
+      aiStreamAdmissionReason(err) === aiStreamAdmissionReasons.PROVIDER_DISABLED
+        ? t('error.provider_disabled')
+        : err.message
+    )
   })
 
   // Local inputs and projected assistant messages share the existing message list.
@@ -411,17 +417,26 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         messages: previous?.topicId === temporaryTopicId ? [...previous.messages, input] : [input]
       }))
       const options = !isAssistantMode && currentModel ? { body: { mentionedModels: [currentModel.id] } } : undefined
-      if (!(await sendMessage({ text }, options))) {
+      const rollbackOptimisticInput = () => {
+        setIsPreparing(false)
         // Rejected turns never get a reply. Keeping one would shift every later answer by one question.
-        setInputs((previous) =>
-          previous?.topicId === temporaryTopicId
-            ? { ...previous, messages: previous.messages.filter((message) => message.id !== input.id) }
-            : previous
-        )
-        return false
+        setInputs((previous) => {
+          if (previous?.topicId !== temporaryTopicId) return previous
+          const remaining = previous.messages.filter((message) => message.id !== input.id)
+          return remaining.length ? { topicId: temporaryTopicId, messages: remaining } : undefined
+        })
       }
-      setRequestClipboard('')
-      return true
+      try {
+        if (!(await sendMessage({ text }, options))) {
+          rollbackOptimisticInput()
+          return false
+        }
+        setRequestClipboard('')
+        return true
+      } catch (error) {
+        rollbackOptimisticInput()
+        throw error
+      }
     },
     [currentModel, isAssistantMode, isTopicReady, sendMessage, temporaryTopicId]
   )
@@ -444,11 +459,15 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       } catch (streamError) {
         const resolvedError = streamError instanceof Error ? streamError : new Error('An error occurred')
         setIsPreparing(false)
-        setFlowError(resolvedError.message)
+        setFlowError(
+          aiStreamAdmissionReason(resolvedError) === aiStreamAdmissionReasons.PROVIDER_DISABLED
+            ? t('error.provider_disabled')
+            : resolvedError.message
+        )
         logger.error('Error fetching result:', resolvedError)
       }
     },
-    [clipboardText, isTopicReady, requestText, submitText, temporaryTopicId, userInputText]
+    [clipboardText, isTopicReady, requestText, submitText, t, temporaryTopicId, userInputText]
   )
 
   const handlePause = useCallback(() => {

@@ -31,6 +31,11 @@ vi.mock('@main/data/services/ModelService', () => ({
   modelService: { getByKey: getByKeyMock }
 }))
 
+const getByProviderIdMock = vi.fn()
+vi.mock('@main/data/services/ProviderService', () => ({
+  providerService: { getByProviderId: getByProviderIdMock }
+}))
+
 const { TemporaryChatContextProvider } = await import('../TemporaryChatContextProvider')
 const { PersistenceListener } = await import('../../listeners/PersistenceListener')
 
@@ -68,6 +73,7 @@ describe('TemporaryChatContextProvider', () => {
     retainAvatarMock.mockReset()
     getAssistantByIdMock.mockReset()
     getByKeyMock.mockReset()
+    getByProviderIdMock.mockReset()
     MockMainPreferenceServiceUtils.resetMocks()
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', 'openai::gpt-4o')
 
@@ -81,6 +87,7 @@ describe('TemporaryChatContextProvider', () => {
       apiModelId: 'gpt-4o',
       name: 'GPT-4o'
     })
+    getByProviderIdMock.mockReturnValue({ id: 'openai', isEnabled: true })
     appendMessageMock.mockImplementation((_topicId, input) => ({
       id: 'service-generated-id',
       ...input
@@ -244,6 +251,21 @@ describe('TemporaryChatContextProvider', () => {
     await expect(provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })).rejects.toThrow(
       'history failed'
     )
+    expect(retainAvatarMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects disabled provider with PROVIDER_DISABLED before appending any temporary message', async () => {
+    getByProviderIdMock.mockReturnValue({ id: 'openai', isEnabled: false })
+
+    await expect(provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })).rejects.toMatchObject(
+      {
+        name: 'AiStreamAdmissionError',
+        reason: 'PROVIDER_DISABLED',
+        detail: { providerId: 'openai', modelId: 'openai::gpt-4o' }
+      }
+    )
+
+    expect(appendMessageMock).not.toHaveBeenCalled()
     expect(retainAvatarMock).not.toHaveBeenCalled()
   })
 })

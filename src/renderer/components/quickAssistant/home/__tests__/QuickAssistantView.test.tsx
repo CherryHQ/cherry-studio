@@ -982,4 +982,17 @@ describe('QuickAssistantView', () => {
     expect(state.autoReadConsume).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Read result aloud' })).not.toBeInTheDocument()
   })
+
+  it('restores the draft and rolls back the optimistic message when sendMessage is rejected', async () => {
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView draggable={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+
+    const input = screen.getByTestId<HTMLInputElement>('quick-input')
+    fireEvent.change(input, { target: { value: 'keep my draft' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(input.value).toBe('keep my draft'))
+    expect(screen.queryByText('keep my draft')).not.toBeInTheDocument()
+  })
 })

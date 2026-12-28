@@ -598,4 +598,28 @@ describe('useChatRuntimeState', () => {
     mocks.toastWarning.mock.lastCall![0].action.onClick()
     expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=cherryin')
   })
+
+  it('links directly to the rejected disabled provider in multi-model submissions', () => {
+    render(<RuntimeHost topicId="topic-1" />)
+    const error = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, 'PROVIDER_DISABLED', {
+      reason: 'PROVIDER_DISABLED',
+      providerId: 'anthropic',
+      modelId: 'anthropic::claude-sonnet-4'
+    })
+
+    mocks.turnControllerConfig.onError(error, {
+      text: 'multi-model draft',
+      options: { mentionedModels: ['openai::gpt-4o', 'anthropic::claude-sonnet-4'] }
+    })
+
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'error.provider_disabled',
+        description: 'claude-sonnet-4',
+        action: expect.objectContaining({ label: 'toast.error.configure' })
+      })
+    )
+    mocks.toastWarning.mock.lastCall![0].action.onClick()
+    expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=anthropic')
+  })
 })

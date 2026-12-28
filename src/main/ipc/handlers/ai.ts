@@ -70,7 +70,11 @@ async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, error.reason, { reason: error.reason })
     }
     if (error instanceof AiStreamAdmissionError) {
-      throw new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, error.reason, { reason: error.reason })
+      throw new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, error.reason, {
+        reason: error.reason,
+        ...(error.detail?.providerId ? { providerId: error.detail.providerId } : {}),
+        ...(error.detail?.modelId ? { modelId: error.detail.modelId } : {})
+      })
     }
     throw error
   }

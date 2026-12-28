@@ -15,7 +15,7 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
   const owner = useMemo(() => ({ topicId }), [topicId])
   const currentOwner = useLatest(owner)
   const dispatch = useCallback(
-    async (request: AiStreamOpenRequest) => {
+    async (request: AiStreamOpenRequest): Promise<boolean> => {
       const result = await streamDispatchService.dispatch(topicId, request)
       if (currentOwner.current !== owner) return false
       if (!result.ok) {
@@ -31,7 +31,7 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
     [owner, topicId, errorHandler, currentOwner]
   )
   const sendMessage = useCallback(
-    async (message?: { text: string; files?: FileUIPart[] }, options?: ChatRequestOptions) => {
+    async (message?: { text: string; files?: FileUIPart[] }, options?: ChatRequestOptions): Promise<boolean> => {
       const body = (options?.body ?? {}) as Partial<AiChatRequestBody>
       const parts = body.userMessageParts ?? [
         ...(message?.files ?? []),

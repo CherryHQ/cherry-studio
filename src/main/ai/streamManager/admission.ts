@@ -1,5 +1,11 @@
 import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { AiStreamAdmissionReason } from '@shared/ai/transport'
+import type { UniqueModelId } from '@shared/data/types/model'
+
+export interface AiStreamAdmissionErrorDetail {
+  providerId?: string
+  modelId?: UniqueModelId
+}
 
 export type LiveExecutionChangeAdmission =
   | { mode: 'replace-live' }
@@ -25,7 +31,10 @@ export type LiveExecutionChangeIntent =
   | { mode: 'start'; modelCount: number }
 
 export class AiStreamAdmissionError extends Error {
-  constructor(readonly reason: AiStreamAdmissionReason) {
+  constructor(
+    readonly reason: AiStreamAdmissionReason,
+    readonly detail?: AiStreamAdmissionErrorDetail
+  ) {
     super(reason)
     this.name = 'AiStreamAdmissionError'
   }

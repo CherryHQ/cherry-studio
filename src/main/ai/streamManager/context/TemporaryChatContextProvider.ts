@@ -10,13 +10,16 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
 import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
+import { providerService } from '@main/data/services/ProviderService'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 
 import type { AiStreamRequest } from '../../types'
+import { AiStreamAdmissionError } from '../admission'
 import { PersistenceListener } from '../listeners/PersistenceListener'
 import { TemporaryChatBackend } from '../persistence/backends/TemporaryChatBackend'
 import type { CherryUIMessage, StreamListener } from '../types'
@@ -82,6 +85,12 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
     const models = resolveModels(resolveWith, defaultModelId)
     const model = models[0]
     const { modelId: rawModelId, providerId } = parseUniqueModelId(model.id)
+    if (providerService.getByProviderId(providerId).isEnabled === false) {
+      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+        providerId,
+        modelId: model.id
+      })
+    }
     const modelSnap = { id: model.apiModelId ?? rawModelId, name: model.name, provider: providerId }
     // The assistant owns the model — snapshot it (model nested) onto the assistant reply.
     const assistant = assistantId ? assistantDataService.getById(assistantId) : undefined
