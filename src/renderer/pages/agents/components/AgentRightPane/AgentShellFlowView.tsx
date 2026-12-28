@@ -183,7 +183,7 @@ export function AgentShellFlowView({
           </div>
           {model.command && (
             <ScrollArea className="max-h-36">
-              <ShellCommand command={model.command} />
+              <ShellCommand command={model.command} maxLines={Infinity} />
             </ScrollArea>
           )}
           {model.cwd && (
