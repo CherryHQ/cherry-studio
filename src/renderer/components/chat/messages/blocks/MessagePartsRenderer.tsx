@@ -2089,13 +2089,17 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
         for (const leafKey of standaloneReasoningLeafKeys) foldLeaf(leafKey)
         for (const group of processReasoningGroups) {
           const outerKey = resolveKey(group.outerLeafKey)
-          // Only fold a group the user opened themselves. An inner expand that
-          // keeps a consolidated group open (no explicit outer choice) is the
-          // settled-group lifecycle upstream owns, so leave it intact. Mixed
-          // tool groups keep their outer (and nested tool) disclosure at turn
-          // end; only their inner reasoning folds.
-          if (!outerKey || disclosures[outerKey] !== true) continue
-          if (group.reasoningOnly) disclosures[outerKey] = false
+          // No explicit outer choice: an inner expand keeps a consolidated
+          // group open, which is the settled-group lifecycle upstream owns, so
+          // leave both intact. With an explicit outer choice (the user opened
+          // or closed the group), the inner reasoning choices are manual
+          // expands to fold at turn end: closing the group unmounts
+          // ThinkingBlock, so its streaming-end fold cannot run and the inner
+          // choice would otherwise resurrect when the group is reopened.
+          // Mixed tool groups keep their outer (and nested tool) disclosure at
+          // turn end; only their inner reasoning folds.
+          if (!outerKey) continue
+          if (group.reasoningOnly && disclosures[outerKey] === true) disclosures[outerKey] = false
           for (const leafKey of group.reasoningLeafKeys) foldLeaf(leafKey)
         }
         delete disclosures[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]

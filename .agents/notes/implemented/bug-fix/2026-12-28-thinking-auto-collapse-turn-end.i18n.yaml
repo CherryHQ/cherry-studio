@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-28-thinking-auto-collapse-turn-end.md
-2026-12-28-thinking-auto-collapse-turn-end.md: 131640fc45aa9f30db343700baf1fd966125c956
-2026-12-28-thinking-auto-collapse-turn-end.zh.md: 8b5e01ad7a27156b587a5a4af89d90b3872541e8
+2026-12-28-thinking-auto-collapse-turn-end.md: af740c75fa3af892fd0a98762dc7d078e754fdba
+2026-12-28-thinking-auto-collapse-turn-end.zh.md: 98b40925f0863c30195da95ba2c0bb2cd257ad2c

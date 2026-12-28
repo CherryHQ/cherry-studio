@@ -12,7 +12,7 @@ Status: implemented
 
 `ThinkingBlock` 仅在以下条件同时满足时，于流式结束转入已完成态时收起：自动折叠开启、该块未渲染于紧凑实时预览（`CompactLivePreviewContext`，该上下文已跳过偏好追踪），且用户确实手动展开过（`isExpanded`）。未触碰的块不写入任何展开选择，因此不会留下在后续偏好变更后仍生效的幽灵 `false`。
 
-`MessagePartsRendererContent` 在回合活跃期间于消息 UI 存储中设置回合周期标记（`thought-auto-collapse-armed`），完成时消费该标记，因此行组件卸载期间（切换话题、虚拟列表）完成的回合在下次挂载时仍会收起。简化呈现隐藏流程详情时保留该标记；关闭自动折叠时丢弃它。消费时，重置仅收起当前为 `true` 的展开项——独立的 `reasoning:*` 选择，以及用户打开的分组内层推理——并按与 `useMessageDisclosureState` 相同的叶子后缀方式解析作用域路径键。外层 `completed-process:*` 仅对纯推理分组收起，与 `ProcessHistory`、`AddressedProcessSection` 中既有的 `reasoningOnly` 谓词保持一致（`buildToolRenderItems(entries, messageId, true).length === 0`）；混合工具分组在回合结束时保留外层及嵌套工具展开，仅收起其内层推理。没有显式外层选择的分组保持上游既有的已结算分组生命周期。回合结束后的手动切换从未被标记，重新挂载后依然保留。
+`MessagePartsRendererContent` 在回合活跃期间于消息 UI 存储中设置回合周期标记（`thought-auto-collapse-armed`），完成时消费该标记，因此行组件卸载期间（切换话题、虚拟列表）完成的回合在下次挂载时仍会收起。简化呈现隐藏流程详情时保留该标记；关闭自动折叠时丢弃它。消费时，重置仅收起当前为 `true` 的展开项——独立的 `reasoning:*` 选择，以及具有显式外层选择（用户打开或关闭）的分组内层推理——并按与 `useMessageDisclosureState` 相同的叶子后缀方式解析作用域路径键。在回合结束前关闭分组会卸载其中的 `ThinkingBlock`，其流式结束收起无法运行；因此回合结束重置也收起显式关闭分组的内层推理，而没有显式外层选择的分组仍保持下文所述的已结算分组生命周期。外层 `completed-process:*` 仅对纯推理分组收起，与 `ProcessHistory`、`AddressedProcessSection` 中既有的 `reasoningOnly` 谓词保持一致（`buildToolRenderItems(entries, messageId, true).length === 0`）；混合工具分组在回合结束时保留外层及嵌套工具展开，仅收起其内层推理。没有显式外层选择的分组保持上游既有的已结算分组生命周期。回合结束后的手动切换从未被标记，重新挂载后依然保留。
 
 ## 考虑过的替代方案
 
@@ -27,5 +27,5 @@ Status: implemented
 ## 验证
 
 - 回归测试 — `ThinkingBlock.test.tsx`：开启自动折叠时，手动展开的块在流式结束时自动收起；未触碰的紧凑实时预览不写入 `reasoning:*` 选择，且在关闭自动折叠后展开。
-- 回归测试 — `MessagePartsRenderer.test.tsx`：纯推理分组在回合结束时外层与内层一同收起（重新打开父级后内层思考保持收起）；混合及带意图的工具分组保持打开且工具结果可见，仅内层推理收起；卸载期间与简化呈现期间结束的回合仍会消费标记；从未打开的键不获得显式选择。
+- 回归测试 — `MessagePartsRenderer.test.tsx`：纯推理分组在回合结束时外层与内层一同收起（重新打开父级后内层思考保持收起）；在回合结束前关闭的分组仅收起内层推理（纯推理分组重新打开时保持收起，混合分组重新打开时工具结果可见）；混合及带意图的工具分组保持打开且工具结果可见，仅内层推理收起；卸载期间与简化呈现期间结束的回合仍会消费标记；从未打开的键不获得显式选择。
 - 回归测试 — `pnpm vitest run src/renderer/components/chat/messages/blocks/__tests__/ThinkingBlock.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx`：两套测试均通过，且渲染器测试的思考 mock 使用了真实的展开状态 hook。
