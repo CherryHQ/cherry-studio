@@ -131,6 +131,12 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → Anthropic:** `https://pass.wafer.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `GLM-5.3`, `Kimi-K3.1-Pro`, or `DeepSeek-V4.1-Flash`. See the live model list at [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models) and the [Wafer model documentation](https://docs.wafer.ai/serverless/models).
 
+## Using PZERO as a Custom AI Service Provider
+
+1.  Get an API key starting with `pzero_` from [PZERO](https://pzero.studio/agents).
+2.  In **Settings → Model Provider**, add a custom provider named `PZERO` and paste the full key. Set **Endpoint settings → OpenAI** to `https://api.pzero.studio/v1`. Cherry Studio appends `/chat/completions` automatically.
+3.  Save and enable the provider, then click **Sync models**. Select an available text model from the [PZERO model list](https://api.pzero.studio/v1/models), such as `deepseek-v4-flash`, or add its ID manually.
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
