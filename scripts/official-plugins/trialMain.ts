@@ -22,10 +22,11 @@ const files = new Map([
   [catalogUrl, 'catalog.json'],
   [assetUrl(target), 'package.tgz']
 ])
+const approval = { pluginId: target.pluginId, digest: readFileSync(join(folder, 'approved-digest'), 'utf8') }
 const key = createPublicKey(readFileSync(join(folder, 'catalog.pub')))
 const client = new OfficialPluginClient(
   key,
-  { platform: 'darwin-arm64', channel: 'stable', cherry: app.getVersion(), sdk: '1.0.0' },
+  { platform: 'darwin-arm64', channel: 'stable', cherry: app.getVersion(), sdk: '1.1.0' },
   async (url) => {
     const filename = files.get(String(url))
     if (!filename) throw new Error('Unexpected URL in trial')
@@ -34,12 +35,28 @@ const client = new OfficialPluginClient(
 )
 
 application.getLifecycleManager().on(LifecycleEvents.SERVICE_INITIALIZING, ({ name }: LifecycleEventPayload) => {
-  if (name === 'PluginManagerService') application.get(name).configureOfficialPlugins(client, prepareOfficialServer)
+  if (name === 'PluginManagerService')
+    application
+      .get(name)
+      .configureOfficialPlugins(client, (pkg, signal, generation) =>
+        prepareOfficialServer(pkg, signal, generation, approval)
+      )
 })
 
 function observeCommands(generation: number) {
   const publication = application.get('PluginRegistryService').getSurfaces(target.pluginId, generation)
   if (!publication) throw new Error('Missing trial surfaces')
+  const calls = join(folder, 'surfaces.log')
+  const read = publication.read.bind(publication)
+  publication.read = (...args) => {
+    appendFileSync(calls, 'read ' + args[1].sessionId + '\n')
+    return read(...args)
+  }
+  const select = publication.select.bind(publication)
+  publication.select = (...args) => {
+    appendFileSync(calls, 'select\n')
+    return select(...args)
+  }
   const log = join(folder, 'commands.log')
   const open = publication.openPage.bind(publication)
   publication.openPage = async (...args) => {

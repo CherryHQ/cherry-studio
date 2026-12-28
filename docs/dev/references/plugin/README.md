@@ -4,13 +4,18 @@ sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
   - plugins/github/vite.config.ts
+  - plugins/github/buildLive.mjs
   - plugins/github/src/server/official.ts
+  - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/plugin-sdk/src/ui/query.ts
   - packages/plugin-sdk/src/server/cache.ts
+  - packages/plugin-sdk/src/worker/index.ts
   - packages/ui/src/components/primitives/portal-container.tsx
   - src/main/services/plugins/registerBuiltinPlugins.ts
   - src/main/services/plugins/pluginPersistCache.ts
+  - src/main/services/plugins/SurfacePublication.ts
+  - src/renderer/services/SurfaceWorker.ts
   - src/renderer/services/plugins/registerBuiltinUiPlugins.ts
   - src/renderer/services/plugins/pluginUiQuery.ts
   - src/main/features/plugins/PluginManagerService.ts
@@ -42,7 +47,7 @@ When adding an import to [VCS](../../../../plugins/vcs/package.json) or [GitHub]
 | `dependencies` | The plugin uses the library internally and can choose its own compatible version. | `lucide-react`, `swr`, `@tanstack/react-virtual`, `zod` |
 | `devDependencies` | The plugin needs the package for local development, type checking or tests. | TypeScript, Vitest, React for local tests |
 
-Keep all three host peers required. Both plugins render components in the host React tree. A separate SDK copy creates its own [plugin scope](../../../../packages/plugin-sdk/src/ui/scope.ts), so hooks such as `usePluginRpcClient` cannot read the host's provider. A separate UI copy similarly loses the host's [portal contexts](../../../../packages/ui/src/components/primitives/portal-container.tsx). A server entry that runs without UI does not make those peers optional for the UI entry.
+Keep all three host peers required for the built-in plugins. Both render components in the host React tree. A separate SDK copy creates its own [plugin scope](../../../../packages/plugin-sdk/src/ui/scope.ts), so hooks such as `usePluginRpcClient` cannot read the host's provider. A separate UI copy similarly loses the host's [portal contexts](../../../../packages/ui/src/components/primitives/portal-container.tsx). A server entry that runs without UI does not make those peers optional for the UI entry.
 
 Declare direct imports for plugin-local UI or domain libraries in the plugin's own manifest even when the app already uses the library (for example, a virtualized list or icon set). By contrast, cross-slot query caching, semantic event synchronization, and lifecycle-fenced storage (`usePluginQuery`, `usePluginEvent`, `useSharedCache`, `usePersistCache`, `ctx.cache`) are platform consistency primitives owned by the host and exposed through the [Plugin SDK](../../../../packages/plugin-sdk/README.md) so the host enforces `(generation, cacheEpoch)` barriers, Clear Cache invalidation, and bounded per-plugin eviction centrally while plugin authors focus on business logic.
 
@@ -58,6 +63,16 @@ Plugins compose the Overview header and summary in server TSX from the same snap
 
 Detailed views use local HTML under `com.cherryai.studio/apps/` in isolated WebViews. The package includes no React entry or stylesheet for the host renderer. Keep the built-in registration in production until the isolated trial verifies feature parity.
 
+### Interactive plugin slots
+
+For local filtering, return the server document and matching `viewProps.summary` or `viewProps.header` together. Write React TSX in a separate [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) entry. The [GitHub build](../../../../plugins/github/buildLive.mjs) bundles React, its matching `react-reconciler` and the adapter. Cherry renders controls. Local `onClick` affects one mount. Business buttons must match the slot document’s ID, label and `actionRef`. Cherry renders their content from that document.
+
+Official extension 1.1 requires a server, an SDK range within `^1.1.0`, `hostAccess` including `ui.worker` and `workers.protocol` set to `1`. Declare each slot’s contribution ID and standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`. Running `pnpm plugin:schemas --worker <directory>` generates local schemas without changing published 1.0 schemas or community packages.
+
+Beyond installation consent, trusted startup must approve the plugin ID and exact archive digest. Only the isolated trial does so today. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
+
+Limits are 512 KiB per entry, 65,536 UTF-16 code units per slot’s serialized props and 262,144 units plus 1,024 projected elements per frame. Each [renderer](../../../../src/renderer/services/SurfaceWorker.ts) allows eight concurrent mounts at 60 frames/second each. Badges and fixed shortcuts skip Workers. Missing approval, crashes, invalid frames or three-second timeouts preserve the server document. Failed reads disable actions. Collapsing a section stops its Worker.
+
 ### Run the packaged GitHub trial
 
 On macOS arm64, run these commands from the repository root. The trial checks that Electron can open an in-memory SQLite database. If Electron is missing or the check fails, the script runs `pnpm rebuild:electron` and checks again before copying the app.
@@ -69,6 +84,8 @@ bash scripts/official-plugins/trial.sh --verify
 ```
 
 The [trial build](../../../../scripts/official-plugins/trial.config.ts) excludes the built-in GitHub plugin on both sides. A disposable profile installs a locally signed package. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) uses a local Git repository, a fixture `gh` and a loopback model. The create action writes only a fixture record. The replay checks the saved Agent reply for a successful turn and verifies that the approved command starts exactly once and completes, even across crash recovery and restart.
+
+The default `build:live` replay toggles failed checks by mouse and keyboard, verifying focus without reads or selections. Compare the standard 1.0 package manually with `bash scripts/official-plugins/trial.sh --static`.
 
 The replay checks that a long Git diagnostic still lets progress through. Cancelling one workspace preparation during authentication leaves the other running until the login changes. Allow one normal refresh interval with no plugin page open. The replay checks settings, both launchpad pages, the badge and summary, quoting, the Agent turn, PR creation, crash recovery, restart and disable. It prints the run directory under `.context/official-plugins/`. Inspect `captures/` there. Omit `--verify` to launch manually with the printed `start` command. Delete that run directory after closing the trial to reclaim the copied app and profile.
 
@@ -86,7 +103,7 @@ The replay checks that a long Git diagnostic still lets progress through. Cancel
 
 ## Deprecated & Anti-patterns
 
-- **Bundling separate copies of host peers**: Never drop `react`, `@cherrystudio/plugin-sdk`, or `@cherrystudio/ui` from required `peerDependencies` (or mark them optional because a server entry runs without UI); separate instances break `usePluginRpcClient` scope and host portal contexts.
+- **Bundling host peers into a window entry**: Keep `react`, `@cherrystudio/plugin-sdk` and `@cherrystudio/ui` as required peers for the built-in UI. Separate instances break `usePluginRpcClient` scope and host portal contexts.
 - **Relying on undeclared host imports or host path aliases**: Declare every direct import in the plugin's own `package.json`, and never use Cherry host path aliases, DOM globals in server entries, or Node globals in UI entries.
 - **Expecting `PluginManagerService` to resolve arbitrary npm imports for UI plugins**: External UI plugins are declared through `plugin.json`; independently distributed plugins must bundle private dependencies and resolve shared host modules explicitly.
 - **Bypassing preview consent binding or overwriting conflicting archives**: Official plugin installs must honor sender, digest, and commit preview locks and refuse to clobber mismatched bytes on disk.

@@ -89,7 +89,7 @@ A widget per use case grows the tool schema and repeats behavior. Free HTML sacr
 
 The common contract is the document and its allowed transitions. Cherry retains its protocol and desktop renderer. OpenUI remains a reference for authoring and evaluation.
 
-The diagram below describes chat and server TSX as implemented. The [live view proposal](../../proposed/architecture/2026-12-27-gen-ui-live-views.md) adds a separate producer for approved plugins. React state and local callbacks would live in a Web Worker. The portable document, chat history and host controls keep their current roles.
+The diagram below covers chat and server TSX. [Live views](2026-12-27-gen-ui-live-views.md) let an approved plugin keep React state and local callbacks in a Web Worker. The portable document, chat history and host controls keep their current roles.
 
 ### Input syntax, execution and deployment
 

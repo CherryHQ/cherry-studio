@@ -16,6 +16,7 @@ import {
   reviewSettings,
   sessionOverviewPrKey
 } from '../review'
+import type { ReviewSummaryProps } from '../reviewSummary'
 import type { GitHubAdapter } from './githubAdapter'
 import { quoteReview, reviewFiles, reviewRowLimit } from './reviewDraft'
 import { ExpectedGitHubRepoSchema, type GhAuthStatus, type PullRequestSummary } from './rpcContract'
@@ -60,14 +61,22 @@ function rowLabel(row: Row, checks: string, labels: Language) {
   return [`#${row.number} ${row.title}`, state, checks].filter(Boolean).join(' · ')
 }
 
-function snapshot(rows: Row[], labels: Language, account: string, hasRepository: boolean): SurfaceSnapshot {
+function snapshot(
+  rows: Row[],
+  labels: Language,
+  account: string,
+  hasRepository: boolean,
+  live: boolean
+): SurfaceSnapshot {
   const entries = rows.map((row) => {
     const { host, owner, repo, number, checksFailed, checksPending, checksPassed } = row
     const target = { host, owner, repo, number, account }
     const ref = host + '/' + owner + '/' + repo + '#' + number
     const tone = checksFailed ? 'error' : checksPending ? 'warning' : checksPassed ? 'success' : 'neutral'
     const key = checksFailed ? 'failure' : checksPending ? 'pending' : checksPassed ? 'success' : 'neutral'
-    return { row, ref, target, tone, label: labels['pr.checks.state.' + key] } as const
+    const label = labels['pr.checks.state.' + key]
+    const id = live ? 'review-' + ref.toLowerCase() : ref
+    return { row, id, ref, target, tone, label, name: rowLabel(row, label, labels) } as const
   })
   const actions: SurfaceAction[] = entries.map(({ target, ref }) => ({ ref, target, route: 'detail' }))
   const current = entries.find(({ row }) => row.current && row.state === 'OPEN')
@@ -109,24 +118,33 @@ function snapshot(rows: Row[], labels: Language, account: string, hasRepository:
       label: count ? labels['details.pr.checks_failed'].replace('{{count}}', String(count)) : worst.label
     },
     summaryCount: entries.length,
+    ...(live && {
+      viewProps: {
+        summary: {
+          items: entries.map(({ id, ref, row, name }) => ({
+            id,
+            openRef: ref,
+            failed: row.checksFailed > 0,
+            label: name
+          })),
+          showAll: labels['details.pr.show_all'],
+          showFailed: labels['details.pr.failed_only'],
+          resetFilter: labels['inbox.filter.menu.reset'],
+          empty: labels['details.pr.no_failed'],
+          showLess: labels['details.pr.show_less']
+        } satisfies ReviewSummaryProps
+      }
+    }),
     summary: genUi(
       <ui.List
         id="pulls"
         plain
         preview={{ count: 4, more: labels['details.pr.show_all'], less: labels['details.pr.show_less'] }}>
-        {entries.map(({ ref, row, label }) => (
-          <ui.Button
-            key={ref}
-            id={ref}
-            variant="ghost"
-            width="fill"
-            align="start"
-            size="sm"
-            label={rowLabel(row, label, labels)}
-            actionRef={ref}>
-            <ui.Icon id={ref + '-state'} name="code" symbol="pull-request" size="sm" tone={reviewTone(row)} />
-            <ui.Text id={ref + '-number'} variant="label" text={'#' + row.number} />
-            <ui.Text id={ref + '-title'} variant="label" truncate text={row.title} />
+        {entries.map(({ id, ref, row, name }) => (
+          <ui.Button key={id} id={id} variant="ghost" width="fill" align="start" size="sm" label={name} actionRef={ref}>
+            <ui.Icon id={id + '-state'} name="code" symbol="pull-request" size="sm" tone={reviewTone(row)} />
+            <ui.Text id={id + '-number'} variant="label" text={'#' + row.number} />
+            <ui.Text id={id + '-title'} variant="label" truncate text={row.title} />
           </ui.Button>
         ))}
       </ui.List>
@@ -137,7 +155,8 @@ function snapshot(rows: Row[], labels: Language, account: string, hasRepository:
 export function createReviewSurfaces(
   adapter: GitHubAdapter,
   bindings: Bindings,
-  i18n: Readonly<Record<string, Language>>
+  i18n: Readonly<Record<string, Language>>,
+  live = false
 ): SurfaceProvider {
   const declaration: SurfaceDeclaration = {
     workspace: {
@@ -276,7 +295,7 @@ export function createReviewSurfaces(
         }
       }
       if (!rows.length && unavailable) throw unavailable
-      return snapshot(rows, language(scope.locale), account, hasRepository)
+      return snapshot(rows, language(scope.locale), account, hasRepository, live)
     },
     async readPage({ route, scope, target, locale, query }, signal) {
       const configured = await adapter.getAuthStatus(signal, true)

@@ -1,6 +1,6 @@
 # Agent Note: Web Workers for interactive plugin slots
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-27-plugin-slot-web-worker.zh.md)
 
@@ -10,7 +10,7 @@ In the session overview, a user shows only failed checks. A refresh replaces PR 
 
 ## Current behavior and evidence
 
-The [slot and WebView decision](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md) already gives the [GitHub server](../../../../plugins/github/src/server/official.ts) a way to publish one reading. [SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) shares it between subscribers. The [host adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) registers a component in `agentSessionDetailsSlot`. [SurfaceContent](../../../../src/renderer/components/plugins/PluginSurface.tsx) draws the supplied document and binds clicks. None of these steps runs a plugin React component in the slot.
+The [slot and WebView decision](2026-12-27-plugin-ui-surfaces.md) already gives the [GitHub server](../../../../plugins/github/src/server/official.ts) a way to publish one reading. [SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) shares it between subscribers. The [host adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) registers a component in `agentSessionDetailsSlot`. [SurfaceContent](../../../../src/renderer/components/plugins/PluginSurface.tsx) draws the supplied document and binds clicks. The window never imports plugin React code. The [Worker channel](../../../../src/renderer/services/SurfaceWorker.ts) lets a separately approved component update the slot.
 
 Two local experiments at `e23832e` tested different parts of this path.
 
@@ -55,6 +55,7 @@ sequenceDiagram
   participant V as Overview slot
   S->>H: Reading 7 with fallback and bindings
   H->>V: Show approved fallback
+  H->>H: Check approved entry for this generation and slot
   H->>W: Mount with display props for 7
   W->>H: Frame 1 for 7
   H->>V: Validate and render
@@ -63,6 +64,7 @@ sequenceDiagram
   W->>H: Filtered frame 2 for 7
   H->>V: Render with existing bindings
   S->>H: Reading 8 replaces 42 with 17
+  H->>V: Retire old bindings and show fallback for 8
   H->>W: Update props on same root
   V->>H: Late click on 42 from 7
   H-->>V: Ignore expired gesture
@@ -84,37 +86,41 @@ With two views of one session, filtering either view must change neither the oth
 
 ## Alternatives considered
 
-QuickJS adds a second engine, explicit API injection and resource controls. Those controls matter for a different trust model. The prototype ran the filter directly in a browser Worker. Loading external React inside Cherry would revive the [retired dependency on renderer exports](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md). A WebView per summary would move focus, layout and styling into another document.
+QuickJS adds a second engine, explicit API injection and resource controls. Those controls matter for a different trust model. The prototype ran the filter directly in a browser Worker. Loading external React inside Cherry would revive the [retired dependency on renderer exports](2026-12-18-official-plugin-distribution-and-server.md). A WebView per summary would move focus, layout and styling into another document.
 
-## Proposal
+## Decision
 
 ### Admit the code separately
 
-Allow a trusted plugin to declare an optional, prebuilt, self-contained Worker entry for a summary or dynamic header. Bind the entry to its contribution, approved package digest, generation and supported protocol version. The host resolves verified bytes. Reject remote script URLs, runtime imports and undeclared entries. Keep [Electron worker Node integration](https://www.electronjs.org/docs/latest/tutorial/multithreading) off. Do not relax the window's content security policy or expose preload APIs.
+The [official 1.1 extension](../../../../src/main/features/plugins/package/official/contracts.ts) requires a server, an SDK range within `^1.1.0` and `ui.worker` consent. Its `workers` object declares protocol 1 and the ID and fixed module path for each summary or dynamic header. [Archive validation](../../../../src/main/features/plugins/package/official/archive.ts) rejects missing, oversized, undeclared or importing entries. A module may contain up to 512 KiB. The host keeps [Electron worker Node integration](https://www.electronjs.org/docs/latest/tutorial/multithreading) off and leaves CSP and preload unchanged.
 
-A browser Worker separates scheduling and DOM access. [Worker APIs](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope) include network and origin-scoped storage. A [Blob Worker inherits the creator's policy](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy), and the [main window policy](../../../../src/renderer/windows/main/index.html) permits broad connections. Admission must explicitly trust the code with that environment. If the required restrictions cannot be enforced, keep the declarative path. [Community review](../../implemented/architecture/2026-12-26-community-plugin-distribution.md) grants no such trust.
+The [loader](../../../../src/main/features/plugins/package/official/runtime.ts) passes verified code to the publication only if trusted startup approved this plugin ID and the exact SHA-512 archive digest. A server cannot grant permission through its own declaration. The publication checks contribution IDs, filters display props by slot and requires a matching fallback. A fixed `header.route` cannot claim a Worker.
+
+A browser Worker separates scheduling and DOM access. [Worker APIs](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope) include network and origin-scoped storage. A [Blob Worker inherits the creator's policy](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy), and the [main window policy](../../../../src/renderer/windows/main/index.html) permits broad connections. Admission must explicitly trust the code with that environment. If the required restrictions cannot be enforced, keep the declarative path. [Community review](2026-12-26-community-plugin-distribution.md) grants no such trust.
 
 ### Mount in the existing slot
 
-Keep the host components registered by `createSurfaceModule` in `agentSessionDetailsSlot` and `agentSessionHeaderSlot`. Inside `SurfaceContent`, start one dedicated Web Worker lazily for each mounted interactive contribution. Preserve the host's section title, count and collapse control. Keep badges, fixed shortcuts and ordinary documents on their existing paths.
+`createSurfaceModule` registers host components in `agentSessionDetailsSlot` and `agentSessionHeaderSlot`. `SurfaceContent` starts a dedicated Web Worker when the interactive contribution mounts. The host keeps the title, count and collapse control. Badges, fixed shortcuts and ordinary documents start no Worker.
 
 The server produces both fallback and display props from one set of facts. Only send bounded, serializable view data and the references available to that slot. Keep stable object IDs separate from expiring references. Use the existing `plugin.surface.read` and `plugin.surface.select` paths for business data and navigation. Do not add an arbitrary RPC method dispatcher, a local HTTP server or a background Worker for every session.
 
 ## Compatibility and migration
 
-The [current package loader](../../../../src/main/features/plugins/package/official/runtime.ts) rejects `native.ui`. Keep that rule. Introduce the Worker entry under a versioned package contract with explicit engine compatibility, review and consent for newly requested access. Update packing, manifest validation, archive checks and admission together before distributing it. Older hosts must stay on a compatible release. A host that accepts the package but disallows the optional Worker uses the validated fallback. Invalid packages fail admission.
+The loader continues to reject `native.ui`. Older hosts keep the 1.0 server package. A compatible host without separate Worker approval serves the validated fallback. Invalid packages fail admission. `pnpm plugin:schemas --worker <directory>` generates the local extension schema separately from the published 1.0 schemas.
 
-Existing server TSX and WebView pages need no changes. Start with the packaged GitHub summary in the isolated trial. Keep the built-in registration as the shipping default until the packaged path passes its own acceptance checks.
+The [isolated trial](../../../../scripts/official-plugins/trial.sh) approves its locally built GitHub archive. Production keeps the built-in registration. The 1.1 schema and package have not been released.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — Only a compatible, explicitly approved bundle starts. A changed digest, unapproved entry, community package or pasted document cannot start code in a Worker or the window. (verification: plugin CLI and main)
-- AC2 — The packaged GitHub summary appears in the real overview with Cherry theme and keyboard focus. Badges require no Worker or page. Two mounts filter independently while sharing a single provider read per refresh. (verification: packaged Electron)
-- AC3 — After a refresh replaces 42 with 17 the filter survives, the old click has no effect and a new click opens only 17 through the existing selection check. (verification: renderer and main)
-- AC4 — A crashed, timed-out or invalid Worker falls back to the current authorized summary. A failed data refresh leaves no live business actions. Recovery never repeats a command. (verification: packaged Electron)
-- AC5 — Switching session or account, disabling the plugin and closing a window retire affected Workers and ignore late messages. The remaining subscriber still works and accepted Agent turns continue. (verification: Electron and main)
-- AC6 — A package without a Worker still renders its server TSX and opens its isolated detail page. A host incompatible with the new contract never loads its executable entry. (verification: packaged artifact)
+Each mount consumes memory. The renderer limits simultaneous mounts to eight, waits up to three seconds per request and accepts at most 60 frames per second per mount. Capacity exhaustion leaves the server document available. Revisit origin, storage, network and resource isolation before admitting untrusted code.
 
-## Risks
+## Verification
 
-Workers consume memory even when idle. Bound concurrent mounts, message sizes and render time in the host and verify the limits on packaged builds. If untrusted code must run, review origin, storage, network and resource isolation separately before expanding admission.
+Packaged checks used macOS arm64, a temporary profile, a GitHub CLI fixture and a loopback model. Additional local runs mounted a second copy of the same section and injected failures. These runs made no remote changes.
+
+- AC1 — `officialArchive.test.ts`, `schemas.test.ts` and `PluginManagerService.test.ts` cover compatibility, community rejection, install consent, exact digest and activation. An unapproved trial started zero Workers. `MessageGenUi.test.tsx` replayed a pasted frame without starting one.
+- AC2 — `trialCheck.mjs` exercised the themed overview with mouse and keyboard. The badge alone started no Worker or page. Two mounted summaries filtered independently and shared one read per refresh.
+- AC3 — Replacing PR 42 with 17 preserved the filter. The old click did nothing and one new selection opened only 17. `PluginSurfaceWorker.test.tsx` and `SurfacePublication.test.ts` exercise both sides of this boundary.
+- AC4 — A stalled click, an exception and a malformed message restored usable fallback controls. A read failure disabled them. Recovery replayed no selection or command.
+- AC5 — Switching sessions, signing in again, closing a window and disabling the plugin retired the affected Workers. A sibling window stayed responsive. The trial confirmed that an accepted Agent turn finished after its page closed.
+- AC6 — Both the `--static` package and the live package with mismatched approval opened the PR 42 detail page without a Worker. The archive test rejects the 1.1 entry on SDK 1.0.
