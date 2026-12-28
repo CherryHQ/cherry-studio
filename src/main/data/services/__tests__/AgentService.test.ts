@@ -172,6 +172,7 @@ describe('AgentService', () => {
 
   // Subscription (external-CLI `claude-code` registry preset) and gateway providers for tier routing.
   const SUBSCRIPTION_MODEL_ID = 'claude-code::claude-sonnet-4-5'
+  const SUBSCRIPTION_MODEL_2_ID = 'claude-code::claude-opus-4-5'
   const SUBSCRIPTION_TIER_ID = 'claude-code::claude-haiku-4-5'
   const GATEWAY_MODEL_ID = 'openai::gpt-5'
 
@@ -201,6 +202,15 @@ describe('AgentService', () => {
           providerId: 'claude-code',
           modelId: 'claude-sonnet-4-5',
           name: 'Claude Sonnet 4.5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: SUBSCRIPTION_MODEL_2_ID,
+          providerId: 'claude-code',
+          modelId: 'claude-opus-4-5',
+          name: 'Claude Opus 4.5',
           capabilities: [],
           supportsStreaming: true,
           orderKey: generateOrderKeyBetween(null, null)
@@ -533,6 +543,70 @@ describe('AgentService', () => {
       expect(row.name).toBe('Renamed')
       expect(row.planModel).toBe(GATEWAY_MODEL_ID)
       expect(row.smallModel).toBe(TEST_MODEL_ID)
+    })
+
+    // The composer agent-default switch PATCHes only model/modelSessionId and
+    // can stay within one credential route (subscription → subscription). That
+    // must not erase gateway tiers still serving another conversation whose
+    // session override is a gateway model: its aliases resolve from the tiers.
+    it('preserves tiers another session still uses when the agent-default switch stays within the subscription provider', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      const gatewaySession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: TEST_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      const subscriptionSession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { model: SUBSCRIPTION_MODEL_2_ID, modelSessionId: subscriptionSession.id })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.model).toBe(SUBSCRIPTION_MODEL_2_ID)
+      expect(row.planModel).toBe(GATEWAY_MODEL_ID)
+      expect(row.smallModel).toBe(GATEWAY_MODEL_ID)
+      expect(agentSessionService.getById(gatewaySession.id).model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(subscriptionSession.id).model).toBe(SUBSCRIPTION_MODEL_2_ID)
+    })
+
+    it('still clears tiers no other session can route on a same-provider subscription switch', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      // The only other session override is the old subscription model itself:
+      // a gateway tier is pinned to that primary at runtime, never resolved
+      // from the stored tier, so the switch still clears it.
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      const originSession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Origin conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { model: SUBSCRIPTION_MODEL_2_ID, modelSessionId: originSession.id })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
     })
 
     it('re-checks only the explicitly edited tier, leaving the other historical tier alone', async () => {

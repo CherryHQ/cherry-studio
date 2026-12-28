@@ -1091,6 +1091,13 @@ export class AgentService {
           // working pins of a session carrying its own model override on another
           // route, and the runtime pins per effective primary. Skipping also keeps
           // provider-registry lookups off the unrelated-update path.
+          // A model-only PATCH (the composer agent-default switch mentions no tier)
+          // likewise must not erase a tier another session is still using: that
+          // session's effective model after this PATCH differs from the new agent
+          // primary, and the tier is routable against it, so the runtime resolves
+          // that session's aliases from the stored tier. Clearing it would silently
+          // repoint the other conversation at its own primary. An explicit tier in
+          // the PATCH is the caller's intentional tier edit and is not preserved.
           const modelChangedForTiers = updates.model !== undefined && updates.model !== current.model
           const tierScope = {
             planModel: modelChangedForTiers || updates.planModel !== undefined,
@@ -1104,14 +1111,42 @@ export class AgentService {
               updates.planModel !== undefined ? updates.planModel : current.planModel,
               updates.smallModel !== undefined ? updates.smallModel : current.smallModel
             )
+            let otherSessionModels: string[] | null = null
+            const preservedForOtherSession = (field: 'planModel' | 'smallModel'): boolean => {
+              if (!modelChangedForTiers || updates[field] !== undefined) return false
+              const tier = current[field]
+              if (!tier) return false
+              if (otherSessionModels === null) {
+                const newModel = updates.model ?? current.model
+                const sessions = tx
+                  .select({ id: agentSessionTable.id, model: agentSessionTable.model })
+                  .from(agentSessionTable)
+                  .where(and(eq(agentSessionTable.agentId, id), isNull(agentSessionTable.deletedAt)))
+                  .all()
+                otherSessionModels = [
+                  ...new Set(
+                    sessions
+                      .map((session) =>
+                        session.id === updates.modelSessionId ? updates.model : (session.model ?? newModel)
+                      )
+                      .filter((model): model is string => !!model && model !== newModel && isUniqueModelId(model))
+                  )
+                ]
+              }
+              return otherSessionModels.some(
+                (sessionModel) => routableTiersTx(tx, current.type, sessionModel, tier, tier).planModel !== null
+              )
+            }
             if (
               tierScope.planModel &&
-              routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel)
+              routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel) &&
+              !preservedForOtherSession('planModel')
             )
               updateData.planModel = routable.planModel
             if (
               tierScope.smallModel &&
-              routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel)
+              routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel) &&
+              !preservedForOtherSession('smallModel')
             )
               updateData.smallModel = routable.smallModel
           }
