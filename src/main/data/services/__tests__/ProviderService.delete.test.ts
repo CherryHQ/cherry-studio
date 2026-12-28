@@ -20,6 +20,7 @@ import { pinTable } from '@data/db/schemas/pin'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { PreferenceService } from '@data/PreferenceService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
@@ -29,6 +30,8 @@ import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/pre
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { Pin } from '@shared/data/types/pin'
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
+
+vi.unmock('@main/data/PreferenceService')
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -489,6 +492,9 @@ describe('ProviderService.delete — preset protection boundary', () => {
     const storedSettings = () => dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, key)).get()?.value
 
     beforeEach(() => {
+      vi.mocked(application.get('PreferenceService').clearDeletedProviderExemptionsTx).mockImplementation(
+        PreferenceService.prototype.clearDeletedProviderExemptionsTx
+      )
       dbh.db
         .insert(userProviderTable)
         .values([
@@ -500,7 +506,10 @@ describe('ProviderService.delete — preset protection boundary', () => {
       MockMainPreferenceServiceUtils.setPreferenceValue(key, settings)
     })
 
-    afterEach(() => MockMainPreferenceServiceUtils.resetMocks())
+    afterEach(() => {
+      vi.mocked(application.get('PreferenceService').clearDeletedProviderExemptionsTx).mockReset()
+      MockMainPreferenceServiceUtils.resetMocks()
+    })
 
     it('revokes only the deleted provider and its saved models even when no model rows remain', () => {
       const preferences = application.get('PreferenceService')

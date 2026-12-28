@@ -19,7 +19,6 @@ import type { DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
   clearDeletedCompressionModelPreferenceTx,
-  clearDeletedProviderExemptionsTx,
   clearSessionsUsingLocalModelsTx,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -965,6 +964,7 @@ class ProviderService {
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
     let clearedCompressModelPreference = false
+    const preferences = application.get('PreferenceService')
     const { deletedModelCount, redactionSettings } = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
@@ -1019,12 +1019,14 @@ class ProviderService {
         throw DataApiErrorFactory.notFound('Provider', providerId)
       }
 
-      return { deletedModelCount: models.length, redactionSettings: clearDeletedProviderExemptionsTx(tx, providerId) }
+      return {
+        deletedModelCount: models.length,
+        redactionSettings: preferences.clearDeletedProviderExemptionsTx(tx, providerId)
+      }
     })
 
     if (redactionSettings) {
-      void application
-        .get('PreferenceService')
+      void preferences
         .syncCommittedValue('feature.redaction.settings', redactionSettings)
         .catch(() => logger.warn('Failed to sync redaction exemptions after provider deletion'))
     }

@@ -25,10 +25,13 @@ import {
   isPublicBootConfigKey,
   toBootConfigKey
 } from '@shared/data/preference/preferenceUtils'
+import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import type { RedactionSettings } from '@shared/data/types/redaction'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { preferenceTable } from './db/schemas/preference'
 import { translateLanguageTable } from './db/schemas/translateLanguage'
+import type { DbType } from './db/types'
 import { getTranslateLanguagePreferenceRepairs } from './translateLanguagePreferences'
 
 const logger = loggerService.withContext('PreferenceService')
@@ -433,6 +436,36 @@ export class PreferenceService extends BaseService {
       logger.error(`Failed to set preference ${key}:`, error as Error)
       throw error
     }
+  }
+
+  /**
+   * A replacement provider can reuse the ID, even for models removed before this deletion.
+   * Revoke its exemptions within the deletion transaction. Sync the returned settings only after commit.
+   */
+  public clearDeletedProviderExemptionsTx(
+    tx: Pick<DbType, 'select' | 'update'>,
+    providerId: string
+  ): RedactionSettings | undefined {
+    const where = and(eq(preferenceTable.scope, DefaultScope), eq(preferenceTable.key, 'feature.redaction.settings'))
+    const row = tx.select({ value: preferenceTable.value }).from(preferenceTable).where(where).get()
+    const settings = row?.value as RedactionSettings | undefined
+    if (!settings || !Array.isArray(settings.exemptProviderIds) || !Array.isArray(settings.exemptModelIds)) return
+
+    const exemptProviderIds = settings.exemptProviderIds.filter((id) => id !== providerId)
+    const exemptModelIds = settings.exemptModelIds.filter((id) => {
+      const parsed = UniqueModelIdSchema.safeParse(id)
+      return !parsed.success || parseUniqueModelId(parsed.data).providerId !== providerId
+    })
+    if (
+      exemptProviderIds.length === settings.exemptProviderIds.length &&
+      exemptModelIds.length === settings.exemptModelIds.length
+    ) {
+      return
+    }
+
+    const updated = { ...settings, exemptProviderIds, exemptModelIds }
+    tx.update(preferenceTable).set({ value: updated }).where(where).run()
+    return updated
   }
 
   /**

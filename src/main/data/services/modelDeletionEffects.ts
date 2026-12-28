@@ -6,8 +6,6 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { preferenceTable } from '@data/db/schemas/preference'
 import type { DbType } from '@data/db/types'
 import { loggerService } from '@logger'
-import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
-import type { RedactionSettings } from '@shared/data/types/redaction'
 
 const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
@@ -88,36 +86,6 @@ export function clearDeletedCompressionModelPreferenceTx(
     .run()
 
   return true
-}
-
-/**
- * A replacement provider can reuse the ID, even for models removed before this deletion.
- * Revoke its saved exemptions by ownership, independent of the remaining model rows.
- */
-export function clearDeletedProviderExemptionsTx(
-  tx: Pick<DbType, 'select' | 'update'>,
-  providerId: string
-): RedactionSettings | undefined {
-  const where = and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, 'feature.redaction.settings'))
-  const row = tx.select({ value: preferenceTable.value }).from(preferenceTable).where(where).get()
-  const settings = row?.value as RedactionSettings | undefined
-  if (!settings || !Array.isArray(settings.exemptProviderIds) || !Array.isArray(settings.exemptModelIds)) return
-
-  const exemptProviderIds = settings.exemptProviderIds.filter((id) => id !== providerId)
-  const exemptModelIds = settings.exemptModelIds.filter((id) => {
-    const parsed = UniqueModelIdSchema.safeParse(id)
-    return !parsed.success || parseUniqueModelId(parsed.data).providerId !== providerId
-  })
-  if (
-    exemptProviderIds.length === settings.exemptProviderIds.length &&
-    exemptModelIds.length === settings.exemptModelIds.length
-  ) {
-    return
-  }
-
-  const updated = { ...settings, exemptProviderIds, exemptModelIds }
-  tx.update(preferenceTable).set({ value: updated }).where(where).run()
-  return updated
 }
 
 /** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
