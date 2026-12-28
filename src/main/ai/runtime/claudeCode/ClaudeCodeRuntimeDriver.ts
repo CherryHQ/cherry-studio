@@ -153,6 +153,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       : options
     this.sdkModelId = request.sdkModelId
     this.mcpToolMetadata = request.settings.mcpToolMetadata
+    this.refusalAttribution = request.refusalAttribution
     this.toolPolicySnapshot = request.settings.toolPolicySnapshot
     if (this.toolPolicySnapshot) this.toolPolicySnapshot.permissionModePending = 'startup'
     registerMcpSessionCatalogSync(

@@ -14,7 +14,7 @@ import {
 } from '@cherrystudio/plugin-sdk/server/agent'
 
 import { gitProviderId, vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
-import { VCS_CLONE_PROGRESS_EVENT, VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
+import { VCS_CLONE_PROGRESS_EVENT, VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../contract/events'
 import { createGitContextProvider } from './agentContext'
 import { cloneGitRepository, preflightGitClone } from './clone'
 import { createGit } from './git'

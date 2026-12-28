@@ -28,6 +28,22 @@ const location = {
   artwork: assetName.optional()
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
+const control = z.strictObject({ id, order })
+const labeledControl = control.extend({ labelKey: label })
+const versionControl = z
+  .strictObject({
+    version: z.literal(1),
+    branch: control.optional(),
+    header: labeledControl.optional(),
+    summary: labeledControl.optional(),
+    clone: labeledControl.extend({ descriptionKey: label.optional() }).optional(),
+    projectSettings: control.optional(),
+    options: control.extend({ provisionerId: id }).optional(),
+    badge: labeledControl.extend({ provisionerId: id, defaultVisible: z.boolean().optional() }).optional(),
+    diff: control.extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/) }).optional(),
+    statusTitleKey: label.optional()
+  })
+  .refine(({ version: _version, ...controls }) => Object.values(controls).some(Boolean), 'No version controls')
 const workspaceLabels = { search: label, empty: label, more: label }
 const shared = {
   i18n: pluginResources.optional(),
@@ -44,6 +60,7 @@ const shared = {
 const slots = z
   .strictObject({
     ...shared,
+    versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
     routes: z.array(z.strictObject({ id })).max(16).default([]),
     launchpad: z
@@ -65,6 +82,16 @@ const slots = z
       .optional(),
     header: contribution.extend({ route: id.optional() }).optional()
   })
+  .refine(
+    ({ versionControl: vcs, badge, header, summary, workspace, settings, setup }) =>
+      !vcs ||
+      (!(vcs.header && header) &&
+        !(vcs.summary && summary) &&
+        !(vcs.badge && badge) &&
+        !(vcs.clone && workspace) &&
+        (!vcs.statusTitleKey || (settings && !setup))),
+    'Conflicting controls or missing settings'
+  )
   .refine(({ routes, header, panel, summary, launchpad }) => {
     const ids = new Set(routes.map((route) => route.id))
     return (

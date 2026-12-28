@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
 import type { SurfaceDeclaration, SurfaceProvider, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
-import { surfaceReading } from '@shared/utils/pluginSurfaces'
+import { surfaceDeclaration, surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfacePublication } from '../SurfacePublication'
 
@@ -426,4 +426,19 @@ it('retires setup guidance with the account that requested it', async () => {
     }
   })
   await expect(publication.readStatus('en-us', signal)).rejects.toThrow()
+})
+
+it('admits a subset of owner-provided version controls and rejects ambiguous or unbound controls', () => {
+  const versionControl = { version: 1, branch: { id: 'current' }, diff: { id: 'example.changes', order: 3 } }
+  expect(surfaceDeclaration.parse({ versionControl }).versionControl).toEqual(versionControl)
+  const summary = { id: 'files', labelKey: 'changes' }
+  for (const invalid of [
+    { versionControl: { version: 1 } },
+    { versionControl: { ...versionControl, version: 2 } },
+    { versionControl: { ...versionControl, branch: { id: 'current', component: 'entry.js' } } },
+    { versionControl: { ...versionControl, options: { id: 'options' } } },
+    { versionControl: { ...versionControl, statusTitleKey: 'status' } },
+    { summary, versionControl: { ...versionControl, summary } }
+  ])
+    expect(surfaceDeclaration.safeParse(invalid).success).toBe(false)
 })

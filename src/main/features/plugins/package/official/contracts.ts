@@ -1,9 +1,11 @@
 import * as z from 'zod'
 
 import upstream from './agentPlugins.schema.json'
+import distribution from './distribution.json'
 
 export const namespace = 'com.cherryai.studio'
-export const schemaBase = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0'
+export const distributionRepo = distribution.repository
+export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/${distribution.schemaTag}`
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.
@@ -72,8 +74,7 @@ const extension = z
   })
 
 // The published 1.0 schema remains immutable. Only the official channel may opt in to the 1.1 contract.
-export const workerExtensionId =
-  'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.1.0/extension.schema.json'
+export const workerExtensionId = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/schema-v1.1.0/extension.schema.json`
 export const workerEntries = {
   summary: `./${namespace}/workers/summary.mjs`,
   header: `./${namespace}/workers/header.mjs`

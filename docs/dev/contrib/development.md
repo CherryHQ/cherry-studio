@@ -80,8 +80,7 @@ CS_DEV_PROFILE_ROOT=/absolute/path/to/cherry-profile
 
 This keeps Cherry home, BootConfig, legacy config discovery, Electron
 `userData`, and logs under that root. The root cannot be relative or the
-filesystem root, and packaged builds ignore it. When set, it takes precedence
-over `CS_DEV_USER_DATA_SUFFIX`.
+filesystem root, and packaged builds ignore it.
 
 | Data | Isolated location |
 |------|-------------------|
@@ -89,24 +88,13 @@ over `CS_DEV_USER_DATA_SUFFIX`.
 | Electron `userData` | `{profileRoot}/userData` |
 | Application logs | `{profileRoot}/logs` |
 
-For lightweight isolation of multiple development instances, give each
-instance a unique userData suffix. You can set it in `.env`:
+To run multiple isolated development instances, pass a different absolute root
+for each one:
 
 ```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-quito" pnpm dev
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-electron-dev/profile-paris" pnpm dev
 ```
-
-Or pass it inline when starting a dev instance:
-
-```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito pnpm dev
-CS_DEV_USER_DATA_SUFFIX=DevParis pnpm dev
-```
-
-The suffix must be a single path component (no path separator, drive colon,
-`* ? " < > |`, control character, or trailing dot). Blank values fall back to
-`Dev`; anything else that breaks those rules stops the dev run instead of
-falling back, so two instances never end up sharing one directory.
 
 ### Debug
 

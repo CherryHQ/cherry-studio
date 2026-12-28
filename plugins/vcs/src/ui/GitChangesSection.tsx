@@ -5,7 +5,7 @@ import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystud
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button, Checkbox, Textarea } from '@cherrystudio/ui'
 
-import type { VcsChangedFileDto, VcsRpcContract } from '../server/rpcContract'
+import type { VcsChangedFileDto, VcsRpcContract } from '../contract/controls'
 import { gitActionErrorMessage } from './gitActionErrorMessage'
 import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
 import { notifyVcsChangesUpdated, VCS_WORKING_SCOPE_ID } from './vcsDiffSource'

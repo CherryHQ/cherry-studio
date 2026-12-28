@@ -6,6 +6,8 @@ English | [中文](2026-12-03-git-github-plugins.zh.md)
 
 The [host extension decision](../architecture/2026-12-28-plugin-host-extensions.md) replaces the original built-in GitHub bootstrap. Git remains built in and retains repository operations and worktree ownership.
 
+The [official Git proposal](../../proposed/architecture/2026-12-28-git-official-package.md) would replace built-in Git distribution. Repository operations, worktree safety and the existing host slot contract remain in force.
+
 ## Problem
 
 Cherry Studio's Agent workspace executes coding tasks across Pi Durable, Claude Code, Codex, and ACP runtimes, but lacks integrated version control, Git worktree workflows, per-turn change review, and GitHub Pull Request operations. Users must leave Cherry for terminals and browsers to inspect diffs by turn/stage/commit, track reviewed files, diagnose failing CI logs, resolve merge conflicts, review or merge PRs, and isolate tasks in feature worktrees against a target branch.

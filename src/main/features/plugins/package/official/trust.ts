@@ -7,7 +7,7 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
-import { type Catalog, catalogSchema, type Release } from './contracts'
+import { type Catalog, catalogSchema, distributionRepo, type Release } from './contracts'
 import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
 
 // Changing this pin requires a reviewed host release.
@@ -20,7 +20,6 @@ export function pinnedCatalogKey() {
 }
 
 export const maxCatalogBytes = 2 * 1024 * 1024
-export const distributionRepo = 'CherryHQ/cherry-studio-plugins'
 export const catalogUrl = `https://raw.githubusercontent.com/${distributionRepo}/catalog/catalog.json`
 const validate = new Ajv2020({ ownProperties: true }).compile<Catalog>(catalogSchema)
 export const catalogHeader = { alg: 'Ed25519', typ: 'cherry-catalog-v1' } as const
@@ -134,16 +133,24 @@ export interface ReleaseRequest extends PluginTarget {
   platform: Exclude<Release['platform'], 'universal'>
 }
 
-/** Verify a candidate before preview. Only host configuration supplies the key and prior checkpoint. */
-export async function verifyOfficialRelease(input: {
-  key: KeyObject
-  catalog: Uint8Array
-  previous?: Uint8Array
-  request: ReleaseRequest
-  bytes: Uint8Array
-}) {
+export type ReleaseUse = 'admission' | 'resume'
+
+/** Only the committed, enabled installation may resume from its authenticated local checkpoint. */
+export async function verifyOfficialRelease(
+  input: {
+    key: KeyObject
+    catalog: Uint8Array
+    previous?: Uint8Array
+    request: ReleaseRequest
+    bytes: Uint8Array
+  },
+  use: ReleaseUse = 'admission'
+) {
   const { key, request, bytes } = input
-  const current = await verifyCatalog(input.catalog, key, input.previous)
+  const current =
+    use === 'resume' && !input.previous
+      ? await readCatalogCheckpoint(input.catalog, key)
+      : await verifyCatalog(input.catalog, key, input.previous)
   const release = selectRelease(current, request)
   if (bytes.byteLength !== release.tarballLength) throw new Error('Release length mismatch')
   const archive = readOfficialArchive(bytes, { integrity: release.integrity, target: request })

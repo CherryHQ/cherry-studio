@@ -625,6 +625,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     case 'content_filter':
     case 'safety':
     case 'recitation':
+    case 'refusal':
       return 'content'
   }
 

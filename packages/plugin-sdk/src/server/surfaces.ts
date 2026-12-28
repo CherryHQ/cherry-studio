@@ -4,6 +4,7 @@ import type {
   LaunchpadSlot,
   PanelSlot,
   SettingsLabels,
+  SlotContributionBase,
   WorkspaceSourceSlot
 } from '@cherrystudio/protocol/domain/plugin-slots'
 
@@ -26,8 +27,23 @@ interface Artwork {
 type Label = { readonly labelKey: string } | { /** @deprecated Use labelKey. */ readonly label: string }
 type Contribution = LabeledSlot & Artwork & Label
 
+/** Native controls call the publishing server's VcsRpcContract. A package opts into each placement separately. */
+interface VersionControlSlots {
+  readonly version: 1
+  readonly branch?: SlotContributionBase
+  readonly header?: SlotContributionBase & { readonly labelKey: string }
+  readonly summary?: SlotContributionBase & { readonly labelKey: string }
+  readonly clone?: WorkspaceSourceSlot
+  readonly projectSettings?: SlotContributionBase
+  readonly options?: SlotContributionBase & { readonly provisionerId: string }
+  readonly badge?: LabeledSlot & { readonly labelKey: string; readonly provisionerId: string }
+  readonly diff?: SlotContributionBase
+  readonly statusTitleKey?: string
+}
+
 /** A single activation publishes the entire set together. Page code belongs to an isolated guest. */
 export interface SurfaceDeclaration {
+  readonly versionControl?: VersionControlSlots
   readonly routes?: readonly {
     readonly id: string
     /** @deprecated Use launchpad entries. */ readonly label?: string

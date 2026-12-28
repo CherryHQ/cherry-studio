@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [official Git proposal](../../proposed/architecture/2026-12-28-git-official-package.md) would replace built-in Git distribution. Repository operations, worktree safety and the existing host slot contract remain in force.
+
 ## Problem
 
 The first packaged GitHub build showed a puzzle piece above Git in Create project. The sidebar showed a PR badge before the user opted in. The independent package must preserve the intended layout without requiring the desktop to ship a second GitHub implementation.
