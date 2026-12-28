@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { discoverLocalPlugins } from '@main/features/plugins'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
@@ -45,6 +46,24 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.rpc.cancel': async ({ callId }, { senderId }) => ({
     cancelled: senderId !== null && application.get('PluginRegistryService').cancelRpc(senderId, callId)
   }),
+  'plugin.surface.read': ({ pluginId, generation, instance, scope }, ctx) =>
+    withSendingWindow(ctx.senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const surfaces = registry.getSurfaces(pluginId, generation)
+      if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(
+        pluginId,
+        (ctx) => surfaces.read({ windowId, instance }, scope, ctx.signal),
+        signal
+      )
+    }),
+  'plugin.surface.release': async ({ pluginId, generation, instance }, { senderId }) => {
+    if (senderId)
+      application
+        .get('PluginRegistryService')
+        .getSurfaces(pluginId, generation)
+        ?.release({ windowId: senderId, instance })
+  },
   'plugin.ui_manifest': async ({ pluginId }) => application.get('PluginManagerService').readUiManifest(pluginId),
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),

@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
+import { surfaceOwner, surfaceReading, surfaceScope } from '@shared/utils/pluginSurfaces'
 
 import { defineRoute } from '../define'
 
@@ -196,6 +197,14 @@ export const pluginRequestSchemas = {
     input: z.object({ callId: z.string().min(1).max(128) }).strict(),
     output: z.object({ cancelled: z.boolean() })
   }),
+  'plugin.surface.read': defineRoute({
+    input: surfaceOwner.extend({ scope: surfaceScope }),
+    output: surfaceReading
+  }),
+  'plugin.surface.release': defineRoute({
+    input: surfaceOwner,
+    output: z.void()
+  }),
   'plugin.ui_manifest': defineRoute({
     input: z.strictObject({ pluginId: z.string().min(1).max(128) }),
     output: z.unknown()
@@ -310,6 +319,7 @@ export type PluginEventSchemas = {
     readonly scope?: Readonly<Record<string, string>>
   } & PluginEventMeta
   'plugin.access_changed': { readonly pluginId?: string }
+  'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

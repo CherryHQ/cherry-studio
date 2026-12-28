@@ -1,0 +1,62 @@
+import * as z from 'zod'
+
+import { GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+
+const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
+const label = z.string().trim().min(1).max(256)
+const actionRef = z.string().min(1).max(256)
+const contribution = z.strictObject({ id, label, icon: z.enum(GEN_UI_ICON_NAMES).optional() })
+export const surfaceDeclaration = z
+  .strictObject({
+    routes: z
+      .array(contribution.extend({ launchpad: z.boolean().optional() }))
+      .min(1)
+      .max(16),
+    badge: contribution.optional(),
+    summary: contribution.optional(),
+    header: contribution.extend({ route: id.optional() }).optional()
+  })
+  .refine(({ routes, header }) => {
+    const ids = new Set(routes.map((route) => route.id))
+    return ids.size === routes.length && (!header?.route || ids.has(header.route))
+  }, 'Ambiguous or missing route')
+
+export const surfaceScope = z.strictObject({
+  sessionId: z.string().min(1).max(256),
+  workspacePath: z.string().min(1).max(4096).nullable(),
+  locale: z.string().min(1).max(64)
+})
+
+export const surfaceOwner = z.strictObject({
+  pluginId: z.string().min(1).max(128),
+  generation: z.int().nonnegative(),
+  instance: z.uuid()
+})
+
+export const surfaceReading = z.strictObject({
+  revision: z.int().positive(),
+  badge: z.strictObject({ label, tone: z.enum(['success', 'warning', 'error', 'neutral']) }).optional(),
+  header: genUiInputSchema.optional(),
+  summary: genUiInputSchema.optional(),
+  summaryCount: z.int().nonnegative().optional(),
+  refs: z.array(actionRef).max(1024)
+})
+
+export const publishedSurfaces = z.strictObject({
+  kind: z.literal('surfaces'),
+  pluginId: z.string(),
+  generation: z.int().positive(),
+  declaration: surfaceDeclaration
+})
+
+export const surfaceSnapshot = surfaceReading.omit({ revision: true, refs: true }).extend({
+  actions: z
+    .array(
+      z.strictObject({
+        ref: actionRef,
+        route: id,
+        target: z.record(id, z.union([z.string().max(4096), z.number()]))
+      })
+    )
+    .max(1024)
+})
