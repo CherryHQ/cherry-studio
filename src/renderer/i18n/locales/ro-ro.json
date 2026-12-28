@@ -4568,6 +4568,7 @@
   "preview.zoom_in": "Mărește",
   "preview.zoom_out": "Micșorează",
   "privacy_policy.load_failed": "Nu se poate încărca politica de confidențialitate.",
+  "privacy_policy_update.acknowledge": "Am înțeles",
   "privacy_policy_update.acknowledge_failed": "Nu s-a putut salva confirmarea. Încearcă din nou.",
   "privacy_policy_update.description_before_link": "Am actualizat politica de confidențialitate. Consultă cea mai recentă ",
   "privacy_policy_update.policy": "Politica de confidențialitate",

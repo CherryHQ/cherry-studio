@@ -4563,6 +4563,7 @@
   "preview.zoom_in": "확대",
   "preview.zoom_out": "축소",
   "privacy_policy.load_failed": "개인정보 처리방침을 불러올 수 없습니다.",
+  "privacy_policy_update.acknowledge": "확인",
   "privacy_policy_update.acknowledge_failed": "확인 내용을 저장할 수 없습니다. 다시 시도하세요.",
   "privacy_policy_update.description_before_link": "개인정보 처리방침이 업데이트되었습니다. 최신 내용을 확인하세요: ",
   "privacy_policy_update.policy": "개인정보 처리방침",

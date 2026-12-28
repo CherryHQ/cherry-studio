@@ -4563,6 +4563,7 @@
   "preview.zoom_in": "Yakınlaştır",
   "preview.zoom_out": "Uzaklaştır",
   "privacy_policy.load_failed": "Gizlilik politikası yüklenemedi.",
+  "privacy_policy_update.acknowledge": "Anladım",
   "privacy_policy_update.acknowledge_failed": "Onayınız kaydedilemedi. Lütfen tekrar deneyin.",
   "privacy_policy_update.description_before_link": "Gizlilik politikasını güncelledik. Lütfen en güncel ",
   "privacy_policy_update.policy": "Gizlilik Politikası",

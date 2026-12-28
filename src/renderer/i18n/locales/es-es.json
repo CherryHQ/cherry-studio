@@ -4563,6 +4563,7 @@
   "preview.zoom_in": "ampliar",
   "preview.zoom_out": "reducir",
   "privacy_policy.load_failed": "No se puede cargar la política de privacidad.",
+  "privacy_policy_update.acknowledge": "Entendido",
   "privacy_policy_update.acknowledge_failed": "No se pudo guardar su confirmación. Por favor, inténtelo de nuevo.",
   "privacy_policy_update.description_before_link": "Hemos actualizado la política de privacidad. Por favor, revise la última versión.",
   "privacy_policy_update.policy": "Política de Privacidad",

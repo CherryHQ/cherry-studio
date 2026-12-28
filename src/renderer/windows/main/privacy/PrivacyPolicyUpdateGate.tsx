@@ -22,10 +22,6 @@ const PESSIMISTIC_PREFERENCE_OPTIONS = { optimistic: false } as const
 export function PrivacyPolicyUpdateGate() {
   const { t } = useTranslation()
   const [, setPolicyVersion] = usePreference('app.privacy.policy_version', PESSIMISTIC_PREFERENCE_OPTIONS)
-  const [, setDataCollectionEnabled] = usePreference(
-    'app.privacy.data_collection.enabled',
-    PESSIMISTIC_PREFERENCE_OPTIONS
-  )
   const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false)
   const open = useIsPrivacyUpdateRequired()
 
@@ -39,17 +35,6 @@ export function PrivacyPolicyUpdateGate() {
       setIsUpdatingPrivacy(false)
     }
   }, [setPolicyVersion, t])
-
-  const continueWithoutConsent = useCallback(async () => {
-    setIsUpdatingPrivacy(true)
-    try {
-      await setDataCollectionEnabled(false)
-    } catch {
-      toast.error(t('privacy_policy_update.acknowledge_failed'))
-    } finally {
-      setIsUpdatingPrivacy(false)
-    }
-  }, [setDataCollectionEnabled, t])
 
   return (
     <Dialog open={open}>
@@ -69,15 +54,8 @@ export function PrivacyPolicyUpdateGate() {
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={isUpdatingPrivacy}
-            onClick={() => void continueWithoutConsent()}>
-            {t('common.decline')}
-          </Button>
           <Button type="button" loading={isUpdatingPrivacy} onClick={() => void acknowledge()}>
-            {t('onboarding.privacy.accept_and_continue')}
+            {t('privacy_policy_update.acknowledge')}
           </Button>
         </DialogFooter>
       </DialogContent>

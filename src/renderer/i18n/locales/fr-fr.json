@@ -4563,6 +4563,7 @@
   "preview.zoom_in": "agrandir",
   "preview.zoom_out": "réduire",
   "privacy_policy.load_failed": "Impossible de charger la politique de confidentialité.",
+  "privacy_policy_update.acknowledge": "Compris",
   "privacy_policy_update.acknowledge_failed": "Impossible d'enregistrer votre accusé de réception. Veuillez réessayer.",
   "privacy_policy_update.description_before_link": "Nous avons mis à jour la politique de confidentialité. Veuillez consulter la dernière version.",
   "privacy_policy_update.policy": "Politique de confidentialité",

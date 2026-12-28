@@ -4563,6 +4563,7 @@
   "preview.zoom_in": "Vergrößern",
   "preview.zoom_out": "Verkleinern",
   "privacy_policy.load_failed": "Die Datenschutzrichtlinie konnte nicht geladen werden.",
+  "privacy_policy_update.acknowledge": "Verstanden",
   "privacy_policy_update.acknowledge_failed": "Ihre Bestätigung konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
   "privacy_policy_update.description_before_link": "Wir haben die Datenschutzrichtlinie aktualisiert. Bitte überprüfen Sie die neueste Version.",
   "privacy_policy_update.policy": "Datenschutzrichtlinie",
