@@ -4,13 +4,13 @@ Status: implemented
 
 English | [中文](2026-12-06-generative-ui.zh.md)
 
-Partly superseded by [One protocol core module and one offering rule for `render_ui`](../../proposed/architecture/2026-12-14-gen-ui-protocol-core-module.md): the protocol package now reads a UI through four entries into a document with every platform-neutral decision made, json-render maps that document onto components, and a Button waits only for the required fields its message references. The rest of this note still holds.
+Partly superseded by [One protocol core module and one offering rule for `render_ui`](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md): the protocol package now reads a UI through four entries into a document with every platform-neutral decision made, json-render maps that document onto components, and a Button waits only for the required fields its message references. The rest of this note still holds.
 
 ## Problem
 
 Models reply in Markdown. Markdown shows text, lists and tables well, but figures meant to be taken in at a glance, such as shares, trends and progress, and status overviews made of several parts read poorly in it. Asking the user to choose among options costs them a round of typing. Cherry Studio has a design system in `@cherrystudio/ui`, but a model cannot use it in a reply.
 
-Two adjacent features do not cover this. HTML code-block previews run markup the model wrote, outside the design system. [MCP Apps](../../proposed/feature/2026-11-24-desktop-mcp-apps.md) host UI that a third-party MCP server ships. Neither lets the model compose Cherry Studio's own components.
+Two adjacent features do not cover this. HTML code-block previews run markup the model wrote, outside the design system. [MCP Apps](../../implemented/feature/2026-11-24-desktop-mcp-apps.md) host UI that a third-party MCP server ships. Neither lets the model compose Cherry Studio's own components.
 
 The Cherry Studio mobile app displays Agent session tool calls, with their full input, through remote access. Whatever a reply stores must therefore render on mobile as well, including in app versions that are older or newer than the desktop that produced it.
 

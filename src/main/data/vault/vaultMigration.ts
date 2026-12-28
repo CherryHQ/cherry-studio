@@ -5,7 +5,7 @@ import type { mcpServerTable } from '@data/db/schemas/mcpServer'
 import type { DbOrTx } from '@data/db/types'
 import type { AuthConfig } from '@shared/data/types/provider'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-import { isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
+import { containsUrlCredential, isVaultRef, VAULT_REF_PREFIX } from '@shared/utils/vault'
 
 export const vaultMetaKey = 'vault:meta'
 export interface VaultMeta {
@@ -24,7 +24,6 @@ export const channelSecrets = new Set([
   'secret',
   'app_token'
 ])
-const sensitiveUrlQuery = new Set(['api_key', 'apikey', 'token', 'access_token', 'key', 'secret', 'auth', 'password'])
 const sensitiveArg = /^--(?:api[-_]key|access[-_]token|token|secret|password)(=|$)/i
 
 export function readVaultMeta(tx: DbOrTx): VaultMeta | undefined {
@@ -96,19 +95,6 @@ export function makeStoredAuthConfig(auth: AuthConfig, ref: string): AuthConfig 
   return marker as AuthConfig
 }
 
-function containsUrlCredential(value: string): boolean {
-  try {
-    const url = new URL(value)
-    return Boolean(
-      url.username ||
-      url.password ||
-      [...url.searchParams.keys()].some((key) => sensitiveUrlQuery.has(key.toLowerCase()))
-    )
-  } catch {
-    return false
-  }
-}
-
 export function mapRecord(
   fields: Record<string, string> | null | undefined,
   transform: (key: string, value: string) => string | undefined
@@ -136,15 +122,25 @@ export function mapMcpCredentials(
   if (env !== undefined) result.env = mapRecord(env, (key, value) => transform(['env', key], 'mcp.env', value))
   if (headers !== undefined)
     result.headers = mapRecord(headers, (key, value) => transform(['headers', key], 'mcp.header', value))
+  function mapArgs(args: string[] | null | undefined, namespace: string) {
+    return args?.map((arg, index) => {
+      const match = sensitiveArg.exec(arg)
+      const previous = args[index - 1]
+      const path = [namespace, String(index)]
+      const sensitive =
+        match?.[1] === '=' ||
+        (previous !== undefined && sensitiveArg.exec(previous)?.[1] === '' && !arg.startsWith('--'))
+      return sensitive || isVaultRef(arg) || isPreviousSecret(path) ? (transform(path, 'mcp.arg', arg) ?? '') : arg
+    })
+  }
   if (configSample !== undefined) {
-    result.configSample = configSample?.env
-      ? {
-          ...configSample,
-          env:
-            mapRecord(configSample.env, (key, value) => transform(['sample-env', key], 'mcp.sample-env', value)) ??
-            undefined
-        }
-      : configSample
+    result.configSample = configSample && {
+      ...configSample,
+      args: mapArgs(configSample.args, 'sample-args') ?? [],
+      env:
+        mapRecord(configSample.env, (key, value) => transform(['sample-env', key], 'mcp.sample-env', value)) ??
+        undefined
+    }
   }
   if (baseUrl !== undefined) {
     const path = ['base-url']
@@ -153,18 +149,7 @@ export function mapMcpCredentials(
         ? (transform(path, 'mcp.url', baseUrl) ?? null)
         : baseUrl
   }
-  if (args !== undefined) {
-    result.args =
-      args?.map((arg, index) => {
-        const match = sensitiveArg.exec(arg)
-        const previous = args[index - 1]
-        const path = ['args', String(index)]
-        const sensitive =
-          match?.[1] === '=' ||
-          (previous !== undefined && sensitiveArg.exec(previous)?.[1] === '' && !arg.startsWith('--'))
-        return sensitive || isVaultRef(arg) || isPreviousSecret(path) ? (transform(path, 'mcp.arg', arg) ?? '') : arg
-      }) ?? null
-  }
+  if (args !== undefined) result.args = mapArgs(args, 'args') ?? null
   return result
 }
 

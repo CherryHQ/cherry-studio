@@ -102,11 +102,6 @@ function syncApiKeyValueFromServer(value: ApiKeyValue, serverApiKey: string): Ap
     return createApiKeyValue(serverApiKey)
   }
 
-  const normalizedInputApiKey = toEnabledApiKeyString(value.inputApiKey)
-  if (normalizedInputApiKey === serverApiKey) {
-    return createApiKeyValue(serverApiKey)
-  }
-
   return {
     ...value,
     serverApiKey,
@@ -127,6 +122,7 @@ export function useProviderApiKey(providerId: string) {
   const [value, setValue] = useState<ApiKeyValue>(() => createApiKeyValue(serverApiKey))
   const previousProviderIdRef = useRef(providerId)
   const valueRef = useRef(value)
+  const revision = useRef(0)
   const saveApiKeyRef = useRef<(value: string) => Promise<void>>(async () => undefined)
 
   const saveApiKey = useCallback(
@@ -138,7 +134,9 @@ export function useProviderApiKey(providerId: string) {
         throw new Error('API key contains characters unsupported by HTTP headers')
       }
 
+      const submitted = revision.current
       await updateApiKeys(mergeProviderApiKeyEntries(value, apiKeysData?.keys.map(asMaskedEntry) ?? []))
+      if (submitted === revision.current) setValue((current) => createApiKeyValue(current.serverApiKey))
     },
     [apiKeysData, provider, updateApiKeys]
   )
@@ -165,6 +163,7 @@ export function useProviderApiKey(providerId: string) {
 
   useEffect(() => {
     const providerChanged = previousProviderIdRef.current !== providerId
+    if (providerChanged) revision.current++
     previousProviderIdRef.current = providerId
 
     const nextValue = providerChanged
@@ -182,6 +181,7 @@ export function useProviderApiKey(providerId: string) {
 
   const setInputApiKey = useCallback(
     (nextInputApiKey: string) => {
+      revision.current++
       const normalizedInputApiKey = toEnabledApiKeyString(nextInputApiKey)
       const hasPendingSync = !!normalizedInputApiKey && normalizedInputApiKey !== valueRef.current.serverApiKey
 
@@ -216,9 +216,6 @@ export function useProviderApiKey(providerId: string) {
 
     try {
       await saveApiKeyRef.current(normalizedInputApiKey)
-      setValue((current) =>
-        current.inputApiKey === currentValue.inputApiKey ? createApiKeyValue(current.serverApiKey) : current
-      )
     } catch (error) {
       logger.error('Failed to save API keys', error as Error)
       toast.error(i18n.t('settings.provider.api_key.save_failed'))

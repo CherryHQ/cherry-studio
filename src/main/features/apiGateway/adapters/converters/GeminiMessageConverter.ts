@@ -337,13 +337,23 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
 
       const parts: CherryUIMessage['parts'] = []
       for (const [partIndex, part] of content.parts.entries()) {
-        // Gemini 3 attaches an opaque `thoughtSignature` to the model's thought /
-        // text / functionCall parts and requires it echoed back verbatim on the next
-        // turn (missing it → HTTP 400). Carry it through AI SDK provider metadata so
-        // the Google provider re-sends it (mirrors AnthropicMessageConverter).
+        // Gemini 3 attaches an opaque `thoughtSignature` (and `thought: true` on
+        // interim preview media) to the model's thought / text / file / functionCall
+        // parts and requires it echoed back verbatim on the next turn (missing it →
+        // HTTP 400). Carry it through AI SDK provider metadata so the Google provider
+        // re-sends it (mirrors AnthropicMessageConverter).
         const signatureMetadata = part.thoughtSignature
           ? { google: { thoughtSignature: part.thoughtSignature } }
           : undefined
+        const fileMetadata =
+          part.thought === true || part.thoughtSignature
+            ? {
+                google: {
+                  ...(part.thought === true ? { thought: true } : {}),
+                  ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {})
+                }
+              }
+            : undefined
         if (typeof part.text === 'string' && part.text.length > 0) {
           if (part.thought) {
             const reasoning: ReasoningUIPart = { type: 'reasoning', text: part.text }
@@ -361,6 +371,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             mediaType,
             url: `data:${mediaType};base64,${part.inlineData.data}`
           }
+          if (fileMetadata) file.providerMetadata = fileMetadata
           parts.push(file)
         } else if (part.fileData?.fileUri) {
           const file: FileUIPart = {
@@ -368,6 +379,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             mediaType: part.fileData.mimeType || 'application/octet-stream',
             url: part.fileData.fileUri
           }
+          if (fileMetadata) file.providerMetadata = fileMetadata
           parts.push(file)
         } else if (part.functionCall) {
           const partKey = `${contentIndex}:${partIndex}`

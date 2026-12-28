@@ -34,7 +34,7 @@ import type {
 } from '@shared/data/api/schemas/mcpServers'
 import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import { mcpField } from '@shared/utils/vault'
+import { maskMcpUrl, mcpField } from '@shared/utils/vault'
 import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 import { encodeVaultSecretKey, isVaultRef } from '@shared/utils/vault'
 
@@ -43,12 +43,22 @@ import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:McpServerService')
 
+// Fail closed when any execution or policy JSON column holds unparseable text (including
+// values with embedded NUL bytes that SQLite json_valid() truncates at the C-string terminator
+// while JS JSON.parse() rejects) so a row cannot activate with silently dropped config.
+const hasValidJsonConfig = sql`(
+  (${mcpServerTable.args} is null or (typeof(${mcpServerTable.args}) = 'text' and instr(cast(${mcpServerTable.args} as blob), x'00') = 0 and json_valid(${mcpServerTable.args})))
+  and (${mcpServerTable.env} is null or (typeof(${mcpServerTable.env}) = 'text' and instr(cast(${mcpServerTable.env} as blob), x'00') = 0 and json_valid(${mcpServerTable.env})))
+  and (${mcpServerTable.headers} is null or (typeof(${mcpServerTable.headers}) = 'text' and instr(cast(${mcpServerTable.headers} as blob), x'00') = 0 and json_valid(${mcpServerTable.headers})))
+  and (${mcpServerTable.skillPermissions} is null or (typeof(${mcpServerTable.skillPermissions}) = 'text' and instr(cast(${mcpServerTable.skillPermissions} as blob), x'00') = 0 and json_valid(${mcpServerTable.skillPermissions})))
+)`
+
 // Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
 const ownerId = pluginComponentTable.pluginId
 const effectiveActive = sql`(coalesce(${pluginComponentTable.enabled},${mcpServerTable.isActive}) and (
   (${ownerId} is null and ${mcpServerTable.installSource} is not 'plugin')
   or ${pluginTable.enabled} is 1
-))`.mapWith(mcpServerTable.isActive)
+) and ${hasValidJsonConfig})`.mapWith(mcpServerTable.isActive)
 
 /**
  * Convert database row to McpServer entity
@@ -88,14 +98,14 @@ function serversFromRowsTx(
           ...mapMcpCredentials(server, (path, schema, value) =>
             runtime
               ? application.get('VaultService').getSecretTx(tx, mcpField(server.id, path, schema), value)
-              : value && (schema === 'mcp.url' || schema === 'mcp.arg')
-                ? schema === 'mcp.arg'
-                  ? MASKED_VAULT_SECRET + '[' + path[1] + ']'
-                  : MASKED_VAULT_SECRET
-                : maskSecret(
-                    value,
-                    application.get('VaultService').getMaskedHintTx(tx, mcpField(server.id, path, schema))
-                  )
+              : value && schema === 'mcp.arg'
+                ? MASKED_VAULT_SECRET + '[' + path[1] + ']'
+                : schema === 'mcp.url' && !isVaultRef(value)
+                  ? maskMcpUrl(value)
+                  : maskSecret(
+                      value,
+                      application.get('VaultService').getMaskedHintTx(tx, mcpField(server.id, path, schema))
+                    )
           )
         },
         component,
@@ -122,19 +132,27 @@ function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
       return value
     })
   }
-  fields.args?.forEach((arg, index) => {
-    const hasPrior = stored.has(encodeVaultSecretKey(['args', String(index)]))
-    if (!arg.includes(MASKED_VAULT_SECRET) && !(arg === '' && hasPrior)) return
-    const preceding = stored.has(encodeVaultSecretKey(['args', String(index - 1)]))
-      ? MASKED_VAULT_SECRET + '[' + (index - 1) + ']'
-      : previous?.args?.[index - 1]
-    if (
-      (arg !== '' && arg !== MASKED_VAULT_SECRET + '[' + index + ']') ||
-      !hasPrior ||
-      fields.args?.[index - 1] !== preceding
-    )
-      throw new Error('Re-enter the moved MCP credential')
-  })
+  function validateArgs(
+    args: string[] | null | undefined,
+    previousArgs: string[] | null | undefined,
+    namespace: string
+  ) {
+    args?.forEach((arg, index) => {
+      const hasPrior = stored.has(encodeVaultSecretKey([namespace, String(index)]))
+      if (!arg.includes(MASKED_VAULT_SECRET) && !(arg === '' && hasPrior)) return
+      const preceding = stored.has(encodeVaultSecretKey([namespace, String(index - 1)]))
+        ? MASKED_VAULT_SECRET + '[' + (index - 1) + ']'
+        : previousArgs?.[index - 1]
+      if (
+        (arg !== '' && arg !== MASKED_VAULT_SECRET + '[' + index + ']') ||
+        !hasPrior ||
+        args?.[index - 1] !== preceding
+      )
+        throw new Error('Re-enter the moved MCP credential')
+    })
+  }
+  validateArgs(fields.args, previous?.args, 'args')
+  validateArgs(fields.configSample?.args, previous?.configSample?.args, 'sample-args')
   const encrypted = mapMcpCredentials(
     fields,
     (path, schema, value) => {

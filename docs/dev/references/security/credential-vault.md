@@ -8,7 +8,7 @@ sources:
 
 # Credential vault
 
-The main process owns the vault. Migration 0067 adds the tables. After a successful unlock, the service migrates the supported provider, MCP, preference, channel and plugin fields in one transaction. Business rows contain references scoped to their owner and field. Write the secret and its reference in the same transaction.
+The main process owns the vault. Migration 0068 adds the tables. After a successful unlock, the service migrates the supported provider, MCP, preference, channel and plugin fields in one transaction. After the transaction commits, the service truncates the WAL, runs `VACUUM`, and truncates the WAL again. It records completion only after cleanup succeeds so startup can retry an interrupted migration. Business rows contain references scoped to their owner and field. Write the secret and its reference in the same transaction.
 
 ## Keys and storage
 

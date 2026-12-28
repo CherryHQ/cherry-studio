@@ -8,6 +8,18 @@ import { webSearchErrorCodes } from '@shared/ipc/errors/webSearch'
 import type { webSearchRequestSchemas } from '@shared/ipc/schemas/webSearch'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
+function rethrowCheckError(error: unknown, capability: 'searchKeywords' | 'fetchUrls'): never {
+  if (isWebSearchError(error) && error.providerId === 'querit' && error.capability === capability) {
+    if (error.kind === 'invalid_response' && error.code === 'schema_mismatch') {
+      throw new IpcError(webSearchErrorCodes.WEB_SEARCH_QUERIT_INVALID_RESPONSE, error.message)
+    }
+    if (capability === 'fetchUrls' && error.kind === 'provider' && error.code === 'page_fetch_failed') {
+      throw new IpcError(webSearchErrorCodes.WEB_SEARCH_PAGE_FETCH_FAILED, error.message)
+    }
+  }
+  throw error
+}
+
 /**
  * Thin adapters for the web-search request routes: each one forwards a parsed route
  * call to a `WebSearchService` method (business logic + API-key rotation state stay in
@@ -28,22 +40,13 @@ export const webSearchHandlers: IpcHandlersFor<typeof webSearchRequestSchemas> =
     await prefs.set(name, { ...overrides, deepseek: { ...overrides.deepseek, apiKeys } })
   },
   'web_search.search_keywords': async (request) => {
-    await webSearchService.searchKeywords(request, undefined, { fallback: false })
+    await webSearchService
+      .searchKeywords(request, undefined, { fallback: false })
+      .catch((error: unknown) => rethrowCheckError(error, 'searchKeywords'))
   },
   'web_search.fetch_urls': async (request) => {
-    try {
-      await webSearchService.fetchUrls(request, undefined, { fallback: false })
-    } catch (error) {
-      if (
-        isWebSearchError(error) &&
-        error.providerId === 'querit' &&
-        error.capability === 'fetchUrls' &&
-        error.kind === 'provider' &&
-        error.code === 'page_fetch_failed'
-      ) {
-        throw new IpcError(webSearchErrorCodes.WEB_SEARCH_PAGE_FETCH_FAILED, error.message)
-      }
-      throw error
-    }
+    await webSearchService
+      .fetchUrls(request, undefined, { fallback: false })
+      .catch((error: unknown) => rethrowCheckError(error, 'fetchUrls'))
   }
 }

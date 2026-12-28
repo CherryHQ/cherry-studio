@@ -93,19 +93,29 @@ describe('MCP export transfer', () => {
     })
   })
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('preserves manual HTTP servers named %s', (name) => {
-    const manual = server(name, { type: 'streamableHttp', baseUrl: 'https://example.org/mcp', installSource: 'manual' })
-    expect(isExportableMcpServer(manual)).toBe(true)
-    expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
-  })
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper'])(
+    'preserves manual HTTP servers named %s',
+    (name) => {
+      const manual = server(name, {
+        type: 'streamableHttp',
+        baseUrl: 'https://example.org/mcp',
+        installSource: 'manual'
+      })
+      expect(isExportableMcpServer(manual)).toBe(true)
+      expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
+    }
+  )
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('rejects %s as an in-memory implementation', (name) => {
-    const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
-    expect(result.success).toBe(false)
-    const message = result.error?.issues[0].message
-    expect(message).toContain('built-in MCP preset that only supports the HTTP')
-    expect(message).not.toContain('not a builtin MCP server')
-  })
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper'])(
+    'rejects %s as an in-memory implementation',
+    (name) => {
+      const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+      expect(result.success).toBe(false)
+      const message = result.error?.issues[0].message
+      expect(message).toContain('built-in MCP preset that only supports the HTTP')
+      expect(message).not.toContain('not a builtin MCP server')
+    }
+  )
 
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {
     const content = serializeMcpServersForExport([
@@ -303,12 +313,14 @@ it('exports empty credential slots without vault references or masked hints', ()
       type: 'stdio',
       command: 'run',
       args: ['--token', '••••••••1234'],
+      configSample: { command: 'run', args: ['--token', '••••••••[1]'] },
       env: { TOKEN: '__cherry_vault_v1__:mcp/x/env/TOKEN' },
       headers: { Authorization: '••••••••' }
     })
   ])
   expect(JSON.parse(output).mcpServers.sample).toMatchObject({
     args: ['--token', ''],
+    configSample: { args: ['--token', ''] },
     env: { TOKEN: '' },
     headers: { Authorization: '' }
   })

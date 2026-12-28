@@ -100,3 +100,15 @@ export function normalizeComposerTokenAttrs(attrs: Record<string, unknown>): Com
     ...(payload !== undefined && { payload })
   }
 }
+
+function getRestoredTextSuffix(payload: unknown): string {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return ''
+
+  const restoredTextSuffix = (payload as Record<string, unknown>).restoredTextSuffix
+  return typeof restoredTextSuffix === 'string' ? restoredTextSuffix : ''
+}
+
+/** The serialized text a composer token contributes: its prompt text plus any restored suffix. */
+export function getComposerTokenSerializedText(token: ComposerDraftToken): string {
+  return (token.promptText ?? '') + getRestoredTextSuffix(token.payload)
+}

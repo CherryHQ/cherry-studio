@@ -10,6 +10,7 @@ export { mergeUsage, ZERO_USAGE } from './observers/usage'
 export { buildAgentParams } from './params/buildAgentParams'
 export type { RequestFeature } from './params/feature'
 export type { NativeFileSupport } from './params/nativeFileSupport'
+export type { PromptProgressSink } from '../../utils/promptProgressFetch'
 export { buildApiKeyFallbackModels } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'
 export {

@@ -18,7 +18,9 @@ import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteError
 import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
+  clearDeletedCompressionModelPreferenceTx,
   clearSessionsUsingLocalModelsTx,
+  getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -199,6 +201,25 @@ function normalizeApiKeyEntry(entry: ApiKeyEntry): ApiKeyEntry {
   }
 }
 
+/**
+ * Read a row's stored API keys as an array.
+ *
+ * The column is a JSON text column typed as `ApiKeyEntry[]`, but nothing validates the parsed
+ * value at runtime. A row written by external tooling can hold an object or a scalar, which
+ * `?? []` lets through. Treat any non-array as "no keys" and log the provider id so one bad
+ * row cannot take down the whole provider list.
+ */
+function readStoredApiKeys(row: Pick<UserProviderRow, 'providerId' | 'apiKeys'>): ApiKeyEntry[] {
+  if (Array.isArray(row.apiKeys)) return row.apiKeys
+  if (row.apiKeys != null) {
+    logger.warn('Ignoring malformed stored apiKeys (expected an array)', {
+      providerId: row.providerId,
+      type: typeof row.apiKeys
+    })
+  }
+  return []
+}
+
 function normalizeApiKeyEntries(apiKeys: ApiKeyEntry[]): ApiKeyEntry[] {
   const seenKeys = new Set<string>()
   const seenIds = new Set<string>()
@@ -219,7 +240,7 @@ function normalizeApiKeyEntries(apiKeys: ApiKeyEntry[]): ApiKeyEntry[] {
 function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
   const vault = application.getExisting('VaultService')
   if (vault?.isLocked) vault.assertWritable()
-  return (row.apiKeys ?? []).map((entry) => ({
+  return readStoredApiKeys(row).map((entry) => ({
     ...entry,
     key: application.get('VaultService').getSecretTx(tx, providerApiKey(row.providerId, entry.id), entry.key)
   }))
@@ -451,7 +472,7 @@ function rowToRuntimeProvider(
 
   // Process API keys (strip actual key values for security)
   // oxlint-disable-next-line no-unused-vars
-  const apiKeys = (row.apiKeys ?? []).map(({ key: _key, ...rest }) => rest)
+  const apiKeys = readStoredApiKeys(row).map(({ key: _key, ...rest }) => rest)
 
   // Determine auth type
   let authType: AuthType = 'api-key'
@@ -525,11 +546,12 @@ class ProviderService {
   transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
     for (const row of tx.select().from(userProviderTable).all()) {
       const field = transform('providers', [row.providerId])
-      const apiKeys =
-        row.apiKeys?.map((entry) => ({
-          ...entry,
-          key: field(['api-keys', entry.id], 'provider.api-key', entry.key)
-        })) ?? row.apiKeys
+      const apiKeys = Array.isArray(row.apiKeys)
+        ? row.apiKeys.map((entry) => ({
+            ...entry,
+            key: field(['api-keys', entry.id], 'provider.api-key', entry.key)
+          }))
+        : row.apiKeys
       let authConfig = row.authConfig
       const savedRef = authReference(authConfig)
       const schema = authConfig && authSchema(authConfig)
@@ -986,7 +1008,7 @@ class ProviderService {
     const db = application.get('DbService').getDb()
     const row = db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
     assertProviderAvailable(row, providerId)
-    return (row.apiKeys ?? [])
+    return readStoredApiKeys(row)
       .filter((entry) => !enabled || entry.isEnabled)
       .map(({ id, key, label, isEnabled }) => ({
         id,
@@ -1025,7 +1047,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
 
       // Skip if key value already exists
       if (runtimeApiKeys(tx, row).some((entry) => entry.key === key.trim())) {
@@ -1077,7 +1099,7 @@ class ProviderService {
 
       assertProviderAvailable(current, providerId)
 
-      const normalizedApiKeys = storeProviderKeys(tx, providerId, apiKeys, current.apiKeys ?? [])
+      const normalizedApiKeys = storeProviderKeys(tx, providerId, apiKeys, readStoredApiKeys(current))
       const [row] = tx
         .update(userProviderTable)
         .set({ apiKeys: normalizedApiKeys })
@@ -1122,7 +1144,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
       const keyIndex = existingKeys.findIndex((entry) => entry.id === keyId)
 
       if (keyIndex === -1) {
@@ -1184,7 +1206,7 @@ class ProviderService {
 
       assertProviderAvailable(row, providerId)
 
-      const existingKeys = row.apiKeys ?? []
+      const existingKeys = readStoredApiKeys(row)
       const updatedKeys = existingKeys.filter((entry) => entry.id !== keyId)
 
       if (updatedKeys.length === existingKeys.length) {
@@ -1212,13 +1234,15 @@ class ProviderService {
 
   /**
    * Delete a provider. Canonical preset providers (where providerId === presetProviderId)
-   * cannot be deleted. User-created providers that inherit from a preset can be deleted.
+   * cannot be deleted. Switch any default models before deleting a user-created provider.
    */
   delete(providerId: string): void {
     assertManagedCherryProviderMutationAllowed(providerId, `delete provider ${providerId}`)
 
+    const defaultModelIds = getUserDefaultModelIds()
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
+    let clearedCompressModelPreference = false
     const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
@@ -1248,6 +1272,14 @@ class ProviderService {
         .all()
 
       providerModelIds.push(...models.map((model) => model.id))
+      const defaultModel = providerModelIds.find((id) => defaultModelIds.has(id))
+      if (defaultModel) {
+        throw DataApiErrorFactory.invalidOperation(
+          `delete provider ${providerId}`,
+          `Select a different default model before removing ${defaultModel}`
+        )
+      }
+
       pinService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       pluginStorageService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       // Read affected session overrides before the provider-row delete: the FK
@@ -1256,6 +1288,7 @@ class ProviderService {
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
         ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
       ]
+      clearedCompressModelPreference = clearDeletedCompressionModelPreferenceTx(tx, providerModelIds)
 
       // DB-only: drop the logo slot's ref (the file is preserved per the
       // file layer's policy). The FK cascade would also clear it on row delete;
@@ -1277,7 +1310,7 @@ class ProviderService {
     })
 
     if (deletedModelCount > 0) pinService.notifyPurged()
-    notifyModelsDeleted(providerModelIds, affectedSessionIds)
+    notifyModelsDeleted(providerModelIds, affectedSessionIds, { clearedCompressModelPreference })
 
     logger.info('Deleted provider', { providerId })
   }

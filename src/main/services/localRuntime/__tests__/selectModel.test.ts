@@ -7,6 +7,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import type * as Platform from '@main/core/platform'
 import { t } from '@main/i18n'
@@ -14,7 +15,7 @@ import { codeCliHandlers } from '@main/ipc/handlers/codeCli'
 import { CodeCliService } from '@main/services/cliHost/CodeCliService'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { CodeCli } from '@shared/types/codeCli'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 
 import { selectLocalAgentModel } from '../selectModel'
 
@@ -28,16 +29,19 @@ vi.mock('@main/core/platform', async (importOriginal) => ({
 vi.mock('@main/utils/shellEnv', () => ({ getRawShellEnv: vi.fn(async () => ({})) }))
 
 describe('local Agent model selection', () => {
-  setupTestDatabase()
+  const database = setupTestDatabase()
   let home: string
   const service = new CodeCliService()
+  const originalRead = application.get('CodeCliService').readConfigFiles
   const originalWrite = application.get('CodeCliService').writeConfigFiles
   beforeAll(async () => {
     home = await mkdtemp(path.join(tmpdir(), 'cherry-global-model-'))
     vi.mocked(application.getPath).mockImplementation((_key, filename) => path.join(home, filename ?? ''))
+    application.get('CodeCliService').readConfigFiles = service.readConfigFiles.bind(service)
     application.get('CodeCliService').writeConfigFiles = service.writeConfigFiles.bind(service)
   })
   afterAll(async () => {
+    application.get('CodeCliService').readConfigFiles = originalRead
     application.get('CodeCliService').writeConfigFiles = originalWrite
     await rm(home, { recursive: true, force: true })
   })
@@ -230,6 +234,34 @@ describe('local Agent model selection', () => {
     const runtime = agentService.getAgent(agent.id)?.localRuntime
     expect(runtime).toMatchObject({ sourceModelId, sourceModelViaGateway: true })
     expect(runtime?.nativeModel).toBeUndefined()
+  })
+
+  it.each([
+    ['local-token', '••••••••', 'custom'],
+    ['gateway-token', '••••••••', CLI_API_GATEWAY_PROVIDER_ID],
+    ['foreign-token', '••••••••[external]', CLI_API_GATEWAY_PROVIDER_ID],
+    ['foreign-token', '••••••••[external]', 'custom']
+  ])('matches a saved Claude credential in Main (%s)', async (token, preview, providerId) => {
+    await application.get('PreferenceService').set('feature.api_gateway.api_key', 'gateway-token')
+    database.db
+      .insert(userProviderTable)
+      .values({
+        providerId: 'custom',
+        name: 'Custom',
+        orderKey: 'a0',
+        apiKeys: [{ id: 'one', key: 'local-token', isEnabled: true }]
+      })
+      .run()
+    const content = JSON.stringify({
+      env: { ANTHROPIC_AUTH_TOKEN: token, ANTHROPIC_BASE_URL: 'https://example.test', ANTHROPIC_MODEL: 'test' }
+    })
+    await service.writeConfigFiles({ cliTool: CodeCli.CLAUDE_CODE, files: [{ target: 'claude-settings', content }] })
+    const { files } = await codeCliHandlers['code_cli.read_config'](
+      { targets: ['claude-settings'], preview: { cliTool: CodeCli.CLAUDE_CODE, providerId } },
+      { senderId: 'test' }
+    )
+    expect(JSON.parse(files[0].content!).env.ANTHROPIC_AUTH_TOKEN).toBe(preview)
+    expect(await readFile(path.join(home, '.claude/settings.json'), 'utf8')).toBe(content)
   })
 
   it('retains model source for parameter edits and rejects an editor draft after an external edit', async () => {

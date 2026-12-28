@@ -52,6 +52,7 @@ import type { McpSkillEntry } from '@shared/types/mcpSkills'
 import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 import {
@@ -81,6 +82,7 @@ import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
 import { deleteOAuthStorage, oauthServerUrlHash } from './oauth/storage'
 import { projectServerInstructions } from './serverInstructions'
 import { ServerLogBuffer } from './ServerLogBuffer'
+import { forgetStdioLegacyHint } from './stdioLegacyHint'
 
 type CallToolArgs = {
   serverId: string
@@ -217,9 +219,9 @@ export function redactSensitive(input: unknown): unknown {
     if (value == null) return value
     if (typeof value === 'string') {
       const text = redactSecretText(value)
-      return text.length > maxStringLength
-        ? `${text.slice(0, maxStringLength)}…<${text.length - maxStringLength} more>`
-        : text
+      if (text.length <= maxStringLength) return text
+      const end = clampSurrogateBoundary(text, maxStringLength)
+      return `${text.slice(0, end)}…<${text.length - end} more>`
     }
     if (typeof value !== 'object') return value
     if (seen.has(value)) return '[Circular]'
@@ -602,6 +604,14 @@ export class McpRuntimeService extends BaseService {
 
     return createExternalMcpConnection({
       server: resolveBuiltinExternalMcpServer(server),
+      stdioServerKey:
+        mcpTransportKind(server) === 'stdio' &&
+        !server.sourcePluginId &&
+        !server.dxtPath &&
+        !legacyCandidateGeneration &&
+        !this.connectionVersionModes.has(serverKey)
+          ? serverKey
+          : undefined,
       oauthCoordinator: this.oauthCoordinator,
       allowInteractiveAuthorization: canAuthorizeInteractively(requestContext),
       authorizationWindowId: requestContext?.windowId,
@@ -2028,6 +2038,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   private async closeConnectionsForServer(serverId: string): Promise<void> {
+    forgetStdioLegacyHint(serverId)
     this.serverCloseGenerations.set(serverId, Symbol(serverId))
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {

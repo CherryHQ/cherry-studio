@@ -465,4 +465,90 @@ describe('PluginStorageService', () => {
       expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'late')).toBeUndefined()
     })
   })
+
+  describe('corrupted JSON resilience', () => {
+    it('skips corrupted plugin_kv rows in getKv and listKv without failing healthy rows', () => {
+      pluginStorageService.setKv(PLUGIN_A, 'good-1', { ok: 1 })
+      pluginStorageService.setKv(PLUGIN_A, 'good-2', { ok: 2 })
+
+      const db = application.get('DbService').getDb()
+      const now = Date.now()
+      db.insert(pluginKvTable)
+        .values({
+          pluginId: PLUGIN_A,
+          key: 'corrupt',
+          valueJson: '{not-valid-json',
+          revision: 99,
+          createdAt: now,
+          updatedAt: now
+        })
+        .run()
+
+      expect(pluginStorageService.getKv(PLUGIN_A, 'corrupt')).toBeUndefined()
+      expect(pluginStorageService.getKv(PLUGIN_A, 'good-1')?.value).toEqual({ ok: 1 })
+
+      const listed = pluginStorageService.listKv(PLUGIN_A)
+      expect(listed.map((entry) => ({ key: entry.key, value: entry.record.value }))).toEqual([
+        { key: 'good-1', value: { ok: 1 } },
+        { key: 'good-2', value: { ok: 2 } }
+      ])
+    })
+
+    it('skips corrupted plugin_entity_state rows in getEntity, listByEntity, and listByEntities', () => {
+      seedSession('sess-good')
+      seedSession('sess-only-corrupt')
+
+      pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-good', 'ns', 'ok', { healthy: true })
+
+      const db = application.get('DbService').getDb()
+      const now = Date.now()
+      db.insert(pluginEntityStateTable)
+        .values([
+          {
+            pluginId: PLUGIN_A,
+            entityType: 'session',
+            entityId: 'sess-good',
+            namespace: 'ns',
+            key: 'broken',
+            valueJson: '{"unterminated":',
+            revision: 10,
+            createdAt: now,
+            updatedAt: now
+          },
+          {
+            pluginId: PLUGIN_A,
+            entityType: 'session',
+            entityId: 'sess-only-corrupt',
+            namespace: 'ns',
+            key: 'broken',
+            valueJson: 'not-json',
+            revision: 11,
+            createdAt: now,
+            updatedAt: now
+          }
+        ])
+        .run()
+
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-good', 'ns', 'broken')).toBeUndefined()
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-good', 'ns', 'ok')?.value).toEqual({
+        healthy: true
+      })
+
+      const byEntity = pluginStorageService.listByEntity(PLUGIN_A, 'session', 'sess-good', 'ns')
+      expect(byEntity.map((entry) => ({ key: entry.key, value: entry.record.value }))).toEqual([
+        { key: 'ok', value: { healthy: true } }
+      ])
+
+      const byEntities = pluginStorageService.listByEntities(
+        PLUGIN_A,
+        'session',
+        ['sess-good', 'sess-only-corrupt'],
+        'ns'
+      )
+      expect(Object.keys(byEntities)).toEqual(['sess-good'])
+      expect(byEntities['sess-good'].map((entry) => ({ key: entry.key, value: entry.record.value }))).toEqual([
+        { key: 'ok', value: { healthy: true } }
+      ])
+    })
+  })
 })

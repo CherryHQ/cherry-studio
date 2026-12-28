@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
+import { cliConfigConnectionMatchesProvider } from '@renderer/services/cliConfig/providerMatching'
 import type { CliConfigFileDraft } from '@shared/cliConfig'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -46,7 +47,7 @@ const gatewayWrittenFiles: CliConfigFileDraft[] = [
     content: JSON.stringify({
       env: {
         ANTHROPIC_BASE_URL: GATEWAY_BASE_URL,
-        ANTHROPIC_AUTH_TOKEN: 'cs-sk-gateway',
+        ANTHROPIC_AUTH_TOKEN: MASKED_VAULT_SECRET,
         ANTHROPIC_MODEL: 'deepseek:deepseek-chat'
       }
     })
@@ -90,30 +91,44 @@ describe('loadInitialConfigDraft (cherry gateway)', () => {
     })
   })
 
-  it('rebuilds the initial preview through the gateway without reading the real provider api-key', async () => {
-    const draft = await loadInitialConfigDraft({
-      cliTool: CodeCli.CLAUDE_CODE,
-      providerId: CLI_API_GATEWAY_PROVIDER_ID,
-      isCurrentProvider: true,
-      initialModelId: 'deepseek::deepseek-chat',
-      initialConfig: {},
-      initialClaudeModelMode: 'common',
-      initialDraftSeed,
-      connectionMatchesProvider: () => true,
-      gateway
-    })
+  it.each(['managed', 'foreign'] as const)(
+    'opens a %s gateway preview without reading the provider key',
+    async (mode) => {
+      if (mode === 'foreign')
+        mocks.readCliConfigFiles.mockResolvedValueOnce(
+          gatewayWrittenFiles.map((file) => ({
+            ...file,
+            content: file.content.replace(MASKED_VAULT_SECRET, MASKED_VAULT_SECRET + '[external]')
+          }))
+        )
+      const draft = await loadInitialConfigDraft({
+        cliTool: CodeCli.CLAUDE_CODE,
+        providerId: CLI_API_GATEWAY_PROVIDER_ID,
+        isCurrentProvider: true,
+        initialModelId: 'deepseek::deepseek-chat',
+        initialConfig: {},
+        initialClaudeModelMode: 'common',
+        initialDraftSeed,
+        connectionMatchesProvider: (connection) =>
+          cliConfigConnectionMatchesProvider(CodeCli.CLAUDE_CODE, connection, gatewayProvider, [
+            { id: 'gateway', key: MASKED_VAULT_SECRET, isEnabled: true }
+          ]),
+        gateway
+      })
 
-    expect(dataApiService.get).not.toHaveBeenCalledWith('/providers/deepseek')
-    expect(dataApiService.get).not.toHaveBeenCalledWith('/providers/deepseek/api-keys')
+      expect(dataApiService.get).not.toHaveBeenCalledWith('/providers/deepseek')
+      expect(dataApiService.get).not.toHaveBeenCalledWith('/providers/deepseek/api-keys')
 
-    expect(draft.mode).toBe('managed')
-    expect(draft.error).toBe('')
-    const settings = draft.files.find((file) => file.target === 'claude-settings')
-    const env = JSON.parse(settings!.content).env
-    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(MASKED_VAULT_SECRET)
-    expect(env.ANTHROPIC_MODEL).toBe('deepseek:deepseek-chat')
-    expect(settings!.content).not.toContain('sk-REAL')
-  })
+      expect(draft.mode).toBe(mode)
+      if (mode === 'foreign') return
+      expect(draft.error).toBe('')
+      const settings = draft.files.find((file) => file.target === 'claude-settings')
+      const env = JSON.parse(settings!.content).env
+      expect(env.ANTHROPIC_AUTH_TOKEN).toBe(MASKED_VAULT_SECRET)
+      expect(env.ANTHROPIC_MODEL).toBe('deepseek:deepseek-chat')
+      expect(settings!.content).not.toContain('sk-REAL')
+    }
+  )
 
   it('rebuilds detailed Claude role models through gateway addresses', async () => {
     const model = {
@@ -136,7 +151,10 @@ describe('loadInitialConfigDraft (cherry gateway)', () => {
       initialConfig: detailedConfig,
       initialClaudeModelMode: 'detailed',
       initialDraftSeed: { ...initialDraftSeed, modelId: undefined, config: detailedConfig },
-      connectionMatchesProvider: () => true,
+      connectionMatchesProvider: (connection) =>
+        cliConfigConnectionMatchesProvider(CodeCli.CLAUDE_CODE, connection, gatewayProvider, [
+          { id: 'gateway', key: MASKED_VAULT_SECRET, isEnabled: true }
+        ]),
       gateway,
       gatewayModels: new Map<UniqueModelId, Model>([[model.id, model]])
     })

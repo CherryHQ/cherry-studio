@@ -37,7 +37,11 @@ import { formatApiKeys, joinApiKeyString, splitApiKeyString, validateApiHost } f
 import { cn } from '@renderer/utils/style'
 import { vaultMask, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { FileProcessorFeature, FileProcessorId } from '@shared/data/preference/preferenceTypes'
-import { FILE_PROCESSOR_LOCAL_MODEL, type DocumentToMarkdownCapability } from '@shared/data/presets/fileProcessing'
+import {
+  FILE_PROCESSOR_LOCAL_MODEL,
+  MINICPM_DEFAULT_MODEL,
+  type DocumentToMarkdownCapability
+} from '@shared/data/presets/fileProcessing'
 
 import {
   type FileProcessingMenuEntry,
@@ -293,6 +297,10 @@ export function ProcessorPanel({
       </SettingRow>
       <SettingDivider className={settingsFlatDividerClassName} />
 
+      {processor.id === 'minicpm' ? (
+        <p className="py-2 text-sm text-muted-foreground">{t(getProcessorDescriptionKey(processor.id))}</p>
+      ) : null}
+
       {showApiSettings ? (
         <>
           <SettingRow>
@@ -350,6 +358,24 @@ export function ProcessorPanel({
               <SettingDivider className={settingsFlatDividerClassName} />
             </>
           ) : null}
+        </>
+      ) : null}
+
+      {processor.id === 'minicpm' ? (
+        <>
+          <SettingRow>
+            <SettingRowTitle>{t('models.detail.model_id')}</SettingRowTitle>
+            <Input
+              aria-label={t('models.detail.model_id')}
+              className={cn(settingsControlClasses.inlineText, 'ml-auto h-8 text-left')}
+              value={modelIdInput}
+              onChange={(event) => setModelIdInput(event.target.value)}
+              onBlur={() => void setModelIdInputAndPersist(modelIdInput.trim() || MINICPM_DEFAULT_MODEL)}
+              placeholder={MINICPM_DEFAULT_MODEL}
+              spellCheck={false}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
         </>
       ) : null}
 

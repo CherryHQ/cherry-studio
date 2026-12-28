@@ -2,9 +2,9 @@ import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { type MaskedApiKey, vaultMask, vaultAddress, revealCredential } from '@renderer/utils/vaultCredentials'
-import { getCliConfigTargets, isFileConfiguredCli } from '@shared/cliConfig'
+import { cliFallbackToken, getCliConfigTargets, isFileConfiguredCli } from '@shared/cliConfig'
 import { getAdapter, resolveCliConfigOptionChanges, sanitizeCliConfigBlob } from '@shared/cliConfig'
-import { makeDraftFile, readDraftFileText, validateCliConfigDraftForWrite } from '@shared/cliConfig'
+import { createCliConfigDraftFiles, validateCliConfigDraftForWrite } from '@shared/cliConfig'
 import type {
   CliConfigDraftBuildArgs,
   CliConfigFileDraft,
@@ -16,7 +16,6 @@ import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } f
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { isOllamaProvider, OLLAMA_PLACEHOLDER_AUTH_TOKEN } from '@shared/utils/provider'
 
 import { isModelConfiguredCli } from './modelSupport'
 import { readConfigFiles } from './reader'
@@ -33,19 +32,6 @@ const logger = loggerService.withContext('writeCliConfigDraft')
  * terminal-only. OpenClaw config is handled by the main-process
  * OpenClawService, which owns its schema-validated write.
  */
-
-/**
- * File-configured tools Ollama can actually be selected for — it only exposes
- * an anthropic-messages endpoint (see modelSupport / descriptor `modelSupport`), so Codex/Gemini
- * CLI/Qwen Code/Kimi CLI never offer it as a provider option.
- */
-const OLLAMA_FALLBACK_TOOLS: string[] = [
-  CodeCli.CLAUDE_CODE,
-  CodeCli.OPEN_CODE,
-  CodeCli.PI,
-  CodeCli.OMP,
-  CodeCli.MINIMAX_CODE
-]
 
 async function resolveContext(args: CliConfigWriteArgs, writing = false): Promise<ResolvedCliConfigContext | null> {
   if (!isModelConfiguredCli(args.cliTool)) return null
@@ -103,14 +89,7 @@ async function resolveContext(args: CliConfigWriteArgs, writing = false): Promis
   // but the CLI SDKs still require a non-empty auth token — same per-provider
   // stand-in OpenClaw injects. Ollama-endpoint custom providers keep the
   // agentSessionWarmup fallback.
-  const effectiveApiKey =
-    apiKey ||
-    (provider.authOptional === true
-      ? (provider.presetProviderId ?? provider.id)
-      : OLLAMA_FALLBACK_TOOLS.includes(args.cliTool) && isOllamaProvider(provider)
-        ? OLLAMA_PLACEHOLDER_AUTH_TOKEN
-        : '')
-
+  const effectiveApiKey = apiKey || cliFallbackToken(provider, args.cliTool)
   return {
     provider,
     apiKey: effectiveApiKey,
@@ -121,14 +100,12 @@ async function resolveContext(args: CliConfigWriteArgs, writing = false): Promis
   }
 }
 
-export async function readCliConfigFiles(
-  cliTool: string,
-  options: { includeEmpty?: boolean } = {}
-): Promise<CliConfigFileDraft[]> {
-  const targets = getCliConfigTargets(cliTool)
-  const read = await readConfigFiles(targets)
-  const files = targets.map((target) => makeDraftFile(target, readDraftFileText(target, undefined, read), read))
-  return options.includeEmpty || files.some((file) => file.content.trim()) ? files : []
+export async function readCliConfigFiles(cliTool: CodeCli, providerId: string): Promise<CliConfigFileDraft[]> {
+  const { files } = await ipcApi.request('code_cli.read_config', {
+    targets: [...getCliConfigTargets(cliTool)],
+    preview: { cliTool, providerId }
+  })
+  return createCliConfigDraftFiles(files)
 }
 
 export async function readCliConfigDraft(args: CliConfigDraftBuildArgs): Promise<CliConfigFileDraft[]> {

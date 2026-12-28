@@ -11,6 +11,8 @@ export const asrInferenceProcess = defineInferenceProcess<AsrInferenceContract>(
   artifacts: ['sherpa-onnx', 'mlx-node'],
   id: 'inference.asr',
   entry: 'inference-asr',
+  // The recognizer lives in the child and can take several seconds to reload between dictations.
+  idleTimeoutMs: 10 * 60_000,
   resolveRuntimeProfile: () => CPU_LOCAL_INFERENCE_PROFILE
 })
 

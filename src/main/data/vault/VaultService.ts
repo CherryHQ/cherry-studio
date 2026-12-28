@@ -14,7 +14,7 @@ import { BaseService, Injectable, Phase, Priority, ServicePhase } from '@main/co
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { VaultErrorCode } from '@shared/ipc/errors/vault'
 import type { VaultPartition } from '@shared/ipc/schemas/vault'
-import { type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
+import { maskMcpUrl, type VaultTarget, encodeVaultSecretKey, MASKED_VAULT_SECRET } from '@shared/utils/vault'
 import { isVaultRef, makeVaultRef } from '@shared/utils/vault'
 
 import { PreferenceService } from '../PreferenceService'
@@ -155,7 +155,7 @@ export class VaultService extends BaseService {
       try {
         this.assertRunning()
         if (!this.matchesVmk(key, meta)) return
-        if (meta.migrationV1CompletedAt === null) this.dbService.withWriteTx((tx) => this.migrateTx(tx, key, meta))
+        if (meta.migrationV1CompletedAt === null) this.migrateLive(key)
         await this.adoptKey(key)
       } finally {
         if (key !== this.vmk) key.fill(0)
@@ -172,10 +172,30 @@ export class VaultService extends BaseService {
     try {
       const slot = await this.createOsSlot(key)
       this.assertRunning()
-      this.dbService.withWriteTx((tx) => this.initializeTx(tx, key, slot))
+      this.migrateLive(key, slot)
       await this.adoptKey(key)
     } finally {
       if (key !== this.vmk) key.fill(0)
+    }
+  }
+
+  private migrateLive(key: Buffer, slot?: Slot) {
+    const db = this.dbService.getDb()
+    const sqlite = (db as DbType & { $client: Database.Database }).$client
+    const secureDelete = Number(sqlite.pragma('secure_delete', { simple: true }))
+    try {
+      sqlite.pragma('secure_delete = ON')
+      this.dbService.withWriteTx((tx) => {
+        if (slot) this.initializeTx(tx, key, slot)
+        else this.migrateTx(tx, key)
+      })
+      // Leave the marker unset until both the database and WAL are clean.
+      checkpointTruncateAssert(sqlite)
+      sqlite.exec('VACUUM')
+      checkpointTruncateAssert(sqlite)
+      this.completeMigration(db)
+    } finally {
+      sqlite.pragma(`secure_delete = ${secureDelete}`)
     }
   }
 
@@ -184,10 +204,10 @@ export class VaultService extends BaseService {
     const value: VaultMeta = { version: 1, vmkFingerprint: computeVmkFingerprint(key), migrationV1CompletedAt: null }
     tx.insert(appStateTable).values({ key: vaultMetaKey, value }).run()
     tx.insert(vaultKeySlotTable).values(slot).run()
-    this.migrateTx(tx, key, value)
+    this.migrateTx(tx, key)
   }
 
-  private migrateTx(tx: DbOrTx, key: Buffer, meta: VaultMeta) {
+  private migrateTx(tx: DbOrTx, key: Buffer) {
     transformBusinessCredentialsTx(tx, (target, value) => {
       if (isVaultRef(value)) {
         assertExpectedVaultRef(value, target.partition, target.secretKey)
@@ -196,6 +216,10 @@ export class VaultService extends BaseService {
       if (!value && target.partition !== 'plugins') return value
       return this.writeSecretTx(tx, key, { ...target, version: 1 }, value)
     })
+  }
+
+  private completeMigration(tx: DbOrTx) {
+    const meta = readVaultMeta(tx)!
     tx.update(appStateTable)
       .set({ value: { ...meta, migrationV1CompletedAt: Date.now() } })
       .where(eq(appStateTable.key, vaultMetaKey))
@@ -248,6 +272,7 @@ export class VaultService extends BaseService {
       this.assertRunning()
       db.transaction((tx) => {
         this.initializeTx(tx, key, slot)
+        this.completeMigration(tx)
         for (const row of tx.select().from(vaultSecretTable).all()) decryptSecretPayload(key, row, row).fill(0)
       })
     } finally {
@@ -310,11 +335,16 @@ export class VaultService extends BaseService {
         if (value !== previous) throw new Error('Vault reference is absent from the stored credential field')
         return value
       }
-      if (value.startsWith(MASKED_VAULT_SECRET)) {
+      if (
+        value.startsWith(MASKED_VAULT_SECRET) ||
+        (target.schemaType === 'mcp.url' && value.includes(MASKED_VAULT_SECRET))
+      ) {
         if (!previous) throw new Error('Invalid masked credential')
         if (isVaultRef(previous)) assertExpectedVaultRef(previous, partition, secretKey)
         const hint = partition === 'preferences' ? null : this.getMaskedHintTx(tx, target)
-        if (value !== maskSecret(previous, hint)) throw new Error('Invalid masked credential')
+        const expected =
+          target.schemaType === 'mcp.url' && !isVaultRef(previous) ? maskMcpUrl(previous) : maskSecret(previous, hint)
+        if (value !== expected) throw new Error('Invalid masked credential')
         return previous
       }
     }
@@ -339,6 +369,26 @@ export class VaultService extends BaseService {
   }
 
   revealSecret(partition: VaultPartition, secretKey: string): string {
+    if (this.usesLegacyStorage) {
+      let result: string | undefined
+      const visit: TransformVaultCredentials = (owner, id) => (path, schema, value) => {
+        if (
+          owner === partition &&
+          encodeVaultSecretKey([...id, ...path]) === secretKey &&
+          isSecretRevealable(owner, schema) &&
+          !isVaultRef(value)
+        )
+          result = value
+        return value
+      }
+      const db = this.dbService.getDb()
+      if (partition === 'providers') providerService.transformVaultCredentialsTx(db, visit)
+      if (partition === 'preferences') PreferenceService.transformVaultCredentialsTx(db, visit)
+      if (partition === 'mcp') mcpServerService.transformVaultCredentialsTx(db, visit)
+      if (partition === 'channels') agentChannelService.transformVaultCredentialsTx(db, visit)
+      if (result !== undefined) return result
+      throw new IpcError(VaultErrorCode.VAULT_REVEAL_FORBIDDEN, 'This credential cannot be revealed')
+    }
     this.requireKey()
     const row = this.dbService.getDb().select().from(vaultSecretTable).where(matchSecret(partition, secretKey)).get()
     if (!row || !isSecretRevealable(partition, row.schemaType)) {
@@ -352,13 +402,14 @@ export class VaultService extends BaseService {
     try {
       const envelope = encryptSecretPayload(key, identity, plaintext)
       const maskedHint =
-        isSecretRevealable(identity.partition, identity.schemaType) &&
-        identity.schemaType !== 'mcp.url' &&
-        identity.schemaType !== 'mcp.arg' &&
-        identity.schemaType !== 'provider.aws' &&
-        identity.schemaType !== 'provider.gcp'
-          ? formatMaskedHint(value)
-          : null
+        identity.schemaType === 'mcp.url'
+          ? maskMcpUrl(value)
+          : isSecretRevealable(identity.partition, identity.schemaType) &&
+              identity.schemaType !== 'mcp.arg' &&
+              identity.schemaType !== 'provider.aws' &&
+              identity.schemaType !== 'provider.gcp'
+            ? formatMaskedHint(value)
+            : null
       const updated = { ...identity, ...envelope, maskedHint }
       tx.insert(vaultSecretTable)
         .values(updated)

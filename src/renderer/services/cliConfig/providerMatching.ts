@@ -2,6 +2,7 @@ import { getAdapter } from '@shared/cliConfig'
 import type { CliConfigConnection } from '@shared/cliConfig'
 import { normalizeUrl } from '@shared/cliConfig'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 function providerBaseUrls(provider: Provider, cliTool: string): string[] {
   const adapter = getAdapter(cliTool)
@@ -37,6 +38,7 @@ export function cliConfigConnectionMatchesProvider(
     return true
   }
 
+  if (connection.apiKey === MASKED_VAULT_SECRET + '[external]') return false
   if (!apiKeys?.length) {
     return true
   }

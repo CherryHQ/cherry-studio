@@ -34,7 +34,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatMcpError } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
-import { isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
+import { vaultMask, isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
@@ -186,11 +186,15 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         setLoadingServer(server.id)
         const [localResources, localTemplates] = await Promise.all([
           ipcApi.request('mcp.server.list_resources', { serverId: server.id }),
-          ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id })
+          ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id }).catch((error) => {
+            logger.error('Failed to list MCP resource templates', error as Error)
+            return undefined
+          })
         ])
         if (resourcesRequestSeqRef.current === seq) {
           setResources(localResources)
-          setTemplates(localTemplates)
+          setTemplates(localTemplates ?? [])
+          if (!localTemplates) unmarkCapabilityLoaded('resources')
         }
       } catch (error) {
         logger.error('Failed to list MCP resources', error as Error)
@@ -426,19 +430,23 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           const [localPrompts, localResources, localTemplates, version] = await Promise.all([
             ipcApi.request('mcp.server.list_prompts', { serverId }),
             ipcApi.request('mcp.server.list_resources', { serverId }),
-            ipcApi.request('mcp.server.list_resource_templates', { serverId }),
+            ipcApi.request('mcp.server.list_resource_templates', { serverId }).catch((error) => {
+              logger.error('Failed to list MCP resource templates', error as Error)
+              return undefined
+            }),
             ipcApi.request('mcp.server.get_version', { serverId, connect: false })
           ])
           if (promptsRequestSeqRef.current === promptsSeq) setPrompts(localPrompts)
           if (resourcesRequestSeqRef.current === resourcesSeq) {
             setResources(localResources)
-            setTemplates(localTemplates)
+            setTemplates(localTemplates ?? [])
+            if (localTemplates) markCapabilityLoaded('resources')
+            else unmarkCapabilityLoaded('resources')
           }
           if (versionRequestSeqRef.current === versionSeq) setServerVersion(version)
 
           markCapabilityLoaded('tools')
           markCapabilityLoaded('prompts')
-          markCapabilityLoaded('resources')
         } catch (error: any) {
           // Closing the connection can reject startup before the removal IPC settles.
           if (removalSucceededRef.current && (await removalSucceededRef.current)) return
@@ -566,7 +574,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   { path: ['base-url'], value: server.baseUrl },
                   ...(server.args ?? []).map((value, index) => ({ path: ['args', String(index)], value }))
                 ].map(({ path, value }) =>
-                  value && isCredentialPlaceholder(value) ? (
+                  value && (isCredentialPlaceholder(value) || (path[0] === 'base-url' && value.includes(vaultMask))) ? (
                     <div key={path.join('/')} className="flex items-center justify-between gap-2">
                       <span>{path.join(' / ')}</span>
                       <VaultSecretActions address={vaultAddress('mcp', server.id, ...path)} />

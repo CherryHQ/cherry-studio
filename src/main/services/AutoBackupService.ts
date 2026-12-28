@@ -33,6 +33,7 @@ const logger = loggerService.withContext('AutoBackupService')
 
 const SCHEDULE_ID_PREFIX = 'auto-backup:'
 const LAST_ATTEMPT_TIMES_KEY = 'backup.auto_sync.last_attempt_times'
+const FIRST_INTERVAL_STARTS_KEY = 'backup.auto_sync.first_interval_starts'
 const MAX_ATTEMPTS = 4
 const INITIAL_DELAY_MS = 1_000
 const STARTUP_GRACE_PERIOD_MS = 60_000
@@ -289,6 +290,18 @@ export class AutoBackupService extends BaseService {
     })
   }
 
+  private firstIntervalStart(type: AutoBackupType, mode: ScheduleMode): number {
+    const cache = application.get('CacheService')
+    const starts = cache.getPersist(FIRST_INTERVAL_STARTS_KEY)
+    const start = starts[type]
+    const now = Date.now()
+    // Resume on launch, but give a newly configured schedule its full first interval.
+    if (mode === 'startup' && typeof start === 'number' && start <= now) return start
+
+    cache.setPersist(FIRST_INTERVAL_STARTS_KEY, { ...starts, [type]: now })
+    return now
+  }
+
   private restartSchedule(type: AutoBackupType, mode: ScheduleMode): void {
     const state = this.schedules[type]
     state.generation++
@@ -339,10 +352,8 @@ export class AutoBackupService extends BaseService {
     if (delayOverride === undefined && mode === 'fromNow') {
       delay = settings.intervalMs
     } else if (delayOverride === undefined && (mode === 'startup' || mode === 'fromLastSyncTime')) {
-      const lastSyncTime = this.schedules[type].lastSyncTime
-      delay = lastSyncTime
-        ? Math.max(INITIAL_DELAY_MS, lastSyncTime + settings.intervalMs - Date.now())
-        : settings.intervalMs
+      const start = this.schedules[type].lastSyncTime ?? this.firstIntervalStart(type, mode)
+      delay = Math.max(INITIAL_DELAY_MS, start + settings.intervalMs - Date.now())
       if (mode === 'startup') {
         delay = Math.max(STARTUP_GRACE_PERIOD_MS, delay)
       }

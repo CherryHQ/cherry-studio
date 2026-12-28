@@ -32,6 +32,7 @@ import { vaultMask, asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
+import { isSensitiveKey } from '@shared/utils/redaction'
 import { providerApiKey } from '@shared/utils/vault'
 
 import { ProviderAvatar } from '../components/ProviderAvatar'
@@ -46,7 +47,11 @@ import {
 import { ProviderHelpLink, providerListClasses } from '../primitives/ProviderSettingsPrimitives'
 import DoubaoSetupGuide from '../ProviderSpecific/DoubaoSetupGuide'
 import { checkApi, getModelHealthCheckSkipReason } from '../utils/healthCheck'
-import { getProviderSetupErrorDetails, persistProviderModels } from '../utils/providerModelSetup'
+import {
+  getProviderSetupErrorDetails,
+  MIN_MASKABLE_SECRET_LENGTH,
+  persistProviderModels
+} from '../utils/providerModelSetup'
 
 const VERIFICATION_STEP_FEEDBACK_DURATION_MS = 400
 
@@ -185,15 +190,47 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     (kind: SetupErrorKind, fallbackKey: string, cause: unknown): SetupError => {
       const fallback = t(fallbackKey)
       const storedKeys = apiKeysData?.keys
-      const canSafelyShowSummary = storedKeys?.length === 0 || (apiKey.trim().length > 0 && !storedKeys?.length)
-      const details = getProviderSetupErrorDetails(cause, [
-        ...parseProviderApiKeys(apiKey),
-        ...storedApiKeyEntries.map((entry) => entry.key)
-      ])
-      const summary = details.i18nKey ? t(details.i18nKey) : canSafelyShowSummary ? details.summary : ''
-      return { kind, message: summary ? `${fallback} ${summary}` : fallback }
+      const apiKeySecrets = [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)]
+      const hasUnmaskableApiKey = apiKeySecrets.some((key) => {
+        const length = key.trim().length
+        return length > 0 && length < MIN_MASKABLE_SECRET_LENGTH
+      })
+      const canSafelyShowSummary =
+        !hasUnmaskableApiKey && (storedKeys?.length === 0 || (apiKey.trim().length > 0 && !storedKeys?.length))
+      const headerSecrets = Object.entries(provider?.settings?.extraHeaders ?? {}).flatMap(
+        ([headerName, headerValue]) => {
+          let value: string
+          try {
+            value = String(headerValue ?? '').trim()
+          } catch {
+            return []
+          }
+          const segments = value.split(';')
+          const segmentValues = segments.flatMap((segment) => {
+            const separator = segment.indexOf('=')
+            return separator === -1 ? [] : [segment.slice(separator + 1).trim()]
+          })
+          const schemeRemainder =
+            isSensitiveKey(headerName) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
+              ? /^\S+\s+(.+)$/s.exec(value)?.[1]
+              : undefined
+          return [
+            value,
+            ...(segments.length > 1 ? segments : []),
+            ...segmentValues,
+            ...(schemeRemainder ? [schemeRemainder] : [])
+          ]
+        }
+      )
+      const details = getProviderSetupErrorDetails(cause, [...apiKeySecrets, ...headerSecrets])
+      const diagnosis = details.i18nKey ? t(details.i18nKey) : ''
+      let summary = details.statusCode === undefined ? '' : `HTTP ${details.statusCode}`
+      if (canSafelyShowSummary && (details.statusCode !== undefined || !details.i18nKey)) {
+        summary = details.summary
+      }
+      return { kind, message: [fallback, diagnosis, summary].filter(Boolean).join(' ') }
     },
-    [apiKey, apiKeysData?.keys, storedApiKeyEntries, t]
+    [apiKey, apiKeysData?.keys, provider, storedApiKeyEntries, t]
   )
 
   const keepProviderDisabled = useCallback(async () => {

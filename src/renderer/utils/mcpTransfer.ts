@@ -1,5 +1,5 @@
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
-import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
+import { vaultMask, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
 
@@ -41,7 +41,9 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             type: server.type ?? (server.baseUrl ? 'sse' : 'stdio'),
             description: server.description,
             url:
-              server.baseUrl && isCredentialPlaceholder(server.baseUrl) ? 'https://example.invalid/' : server.baseUrl,
+              server.baseUrl && (isCredentialPlaceholder(server.baseUrl) || server.baseUrl.includes(vaultMask))
+                ? 'https://example.invalid/'
+                : server.baseUrl,
             command: server.command,
             cwd: server.cwd,
             registryUrl: server.registryUrl,

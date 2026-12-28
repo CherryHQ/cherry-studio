@@ -4,13 +4,13 @@ Status: implemented
 
 [English](2026-12-06-generative-ui.md) | 中文
 
-部分被 [协议包收成一个核心模块，`render_ui` 的提供规则收到一处](../../proposed/architecture/2026-12-14-gen-ui-protocol-core-module.md) 取代：协议包现在通过四个入口把界面读成一份已经做好所有平台无关决定的文档，json-render 把这份文档映射成组件，Button 也只等它的消息引用到的必填字段。本 note 的其余内容仍然成立。
+部分被 [协议包收成一个核心模块，`render_ui` 的提供规则收到一处](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md) 取代：协议包现在通过四个入口把界面读成一份已经做好所有平台无关决定的文档，json-render 把这份文档映射成组件，Button 也只等它的消息引用到的必填字段。本 note 的其余内容仍然成立。
 
 ## Problem
 
 模型用 Markdown 回复。Markdown 能很好地展示文字、列表和表格，但需要一眼看清的数字（比如占比、趋势和进度）以及由几部分组成的状态总览，用它写出来都不好读。要用户在几个选项里挑一个，用户还得自己打字回一轮。Cherry Studio 在 `@cherrystudio/ui` 里有一套设计系统，但模型没法在回复里用它。
 
-相邻的两个功能都不覆盖这件事。HTML 代码块预览运行的是模型自己写的标记，不在设计系统之内。[MCP Apps](../../proposed/feature/2026-11-24-desktop-mcp-apps.md) 承载的是第三方 MCP 服务器自带的界面。两者都不能让模型拼装 Cherry Studio 自己的组件。
+相邻的两个功能都不覆盖这件事。HTML 代码块预览运行的是模型自己写的标记，不在设计系统之内。[MCP Apps](../../implemented/feature/2026-11-24-desktop-mcp-apps.md) 承载的是第三方 MCP 服务器自带的界面。两者都不能让模型拼装 Cherry Studio 自己的组件。
 
 Cherry Studio 移动端通过远程访问显示智能体会话的工具调用，并带有完整输入。所以回复里存下的内容在移动端也必须能渲染，包括比生成它的桌面端更旧或更新的 app 版本。
 
