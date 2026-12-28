@@ -169,3 +169,65 @@ it('restores a broken project binding inline without submitting or closing the d
   expect(onOpenChange).not.toHaveBeenCalled()
   expect(dataApiService.put).not.toHaveBeenCalled()
 })
+
+it('saves a per-project permission mode override only on save without premature form submission', async () => {
+  const { user, save, onOpenChange } = await openSettings([project])
+  const group = screen.getByRole('group', { name: en['personal_assistant.project.permission_mode'] })
+  const inheritBtn = within(group).getByRole('button', { name: en['personal_assistant.project.permission_inherit'] })
+  const acceptEditsBtn = within(group).getByRole('button', {
+    name: en['agent.settings.tooling.permissionMode.acceptEdits.title']
+  })
+  expect(inheritBtn).toHaveAttribute('aria-pressed', 'true')
+  expect(save).toBeDisabled()
+
+  await user.click(acceptEditsBtn)
+  expect(acceptEditsBtn).toHaveAttribute('aria-pressed', 'true')
+  expect(dataApiService.put).not.toHaveBeenCalled()
+  expect(onOpenChange).not.toHaveBeenCalled()
+  expect(save).toBeEnabled()
+
+  await user.click(save)
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  expect(dataApiService.put).toHaveBeenCalledWith(
+    '/pa/projects/ws-a',
+    expect.objectContaining({
+      body: { expectedRevision: 4, policyOverride: { permissionMode: 'acceptEdits' } }
+    })
+  )
+})
+
+it('sends null policyOverride when resetting to inherit without other overrides, and preserves mcps when present', async () => {
+  const first = await openSettings([{ ...project, policyOverride: { permissionMode: 'auto' } }])
+  const firstGroup = screen.getByRole('group', { name: en['personal_assistant.project.permission_mode'] })
+  expect(
+    within(firstGroup).getByRole('button', { name: en['agent.settings.tooling.permissionMode.auto.title'] })
+  ).toHaveAttribute('aria-pressed', 'true')
+
+  await first.user.click(
+    within(firstGroup).getByRole('button', { name: en['personal_assistant.project.permission_inherit'] })
+  )
+  await first.user.click(first.save)
+  await waitFor(() => expect(first.onOpenChange).toHaveBeenCalledWith(false))
+  expect(dataApiService.put).toHaveBeenCalledWith(
+    '/pa/projects/ws-a',
+    expect.objectContaining({
+      body: { expectedRevision: 4, policyOverride: null }
+    })
+  )
+
+  cleanup()
+
+  const second = await openSettings([{ ...project, policyOverride: { permissionMode: 'auto', mcps: ['mcp-1'] } }])
+  const secondGroup = screen.getByRole('group', { name: en['personal_assistant.project.permission_mode'] })
+  await second.user.click(
+    within(secondGroup).getByRole('button', { name: en['personal_assistant.project.permission_inherit'] })
+  )
+  await second.user.click(second.save)
+  await waitFor(() => expect(second.onOpenChange).toHaveBeenCalledWith(false))
+  expect(dataApiService.put).toHaveBeenCalledWith(
+    '/pa/projects/ws-a',
+    expect.objectContaining({
+      body: { expectedRevision: 4, policyOverride: { mcps: ['mcp-1'] } }
+    })
+  )
+})

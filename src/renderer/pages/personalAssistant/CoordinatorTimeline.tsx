@@ -303,7 +303,8 @@ export default function CoordinatorTimeline({
   artifactScope,
   onRefresh,
   onContinue,
-  onPreview
+  onPreview,
+  onLoadEarlier
 }: {
   listRef: Ref<MessageVirtualListHandle>
   agent: AgentEntity
@@ -314,6 +315,7 @@ export default function CoordinatorTimeline({
   previewRef?: string
   onContinue: (work: WorkCardData) => void
   onPreview: (workRef: string) => void
+  onLoadEarlier?: () => void
 } & Omit<MessageScope, 'acquireLease'>) {
   const { t } = useTranslation()
   const { renderConfig } = useMessageListRenderConfig()
@@ -393,7 +395,12 @@ export default function CoordinatorTimeline({
   const { copyText, notifyError, notifySuccess, exportTableAsExcel } = useMessagePlatformActions()
   const { exportToNotes, exportMessageAsMarkdown, exportToWord } = useMessageExportActions({ exportToObsidian })
 
-  type Row = (typeof items)[number]
+  const listItems = useMemo(
+    () => (conversation.hasMore && onLoadEarlier ? [{ loadEarlier: true as const }, ...items] : items),
+    [conversation.hasMore, items, onLoadEarlier]
+  )
+
+  type Row = (typeof listItems)[number]
   const keepMountedKeys = useMemo(
     () => [
       ...leasedMessageIds.map((id) => `message:${id}`),
@@ -402,6 +409,15 @@ export default function CoordinatorTimeline({
     [approvals.pending, leasedMessageIds]
   )
   const row = (item: Row) => {
+    if ('loadEarlier' in item) {
+      return (
+        <div className="flex justify-center">
+          <Button type="button" variant="ghost" size="sm" onClick={onLoadEarlier}>
+            {t('personal_assistant.load_earlier')}
+          </Button>
+        </div>
+      )
+    }
     if ('message' in item) {
       const workspaceId = item.entries[0].workspaceId
       return (
@@ -478,13 +494,15 @@ export default function CoordinatorTimeline({
         <MessageVirtualList
           handleRef={listRef}
           topicId={topicId}
-          items={items}
+          items={listItems}
           getItemKey={(item) =>
-            'message' in item
-              ? `message:${item.entries[0].id}`
-              : 'approvalId' in item
-                ? requestKey(item.approvalId)
-                : `work:${item.workRef}`
+            'loadEarlier' in item
+              ? 'load-earlier'
+              : 'message' in item
+                ? `message:${item.entries[0].id}`
+                : 'approvalId' in item
+                  ? requestKey(item.approvalId)
+                  : `work:${item.workRef}`
           }
           keepMountedKeys={keepMountedKeys}
           topPadding={58}
@@ -495,7 +513,15 @@ export default function CoordinatorTimeline({
             <NarrowLayout
               narrowMode={!forceWideLayout}
               withSidePadding
-              className={'approvalId' in item ? 'py-2.5' : !('message' in item) ? 'py-1.5' : undefined}>
+              className={
+                'loadEarlier' in item
+                  ? 'py-2'
+                  : 'approvalId' in item
+                    ? 'py-2.5'
+                    : !('message' in item)
+                      ? 'py-1.5'
+                      : undefined
+              }>
               {row(item)}
             </NarrowLayout>
           )}
