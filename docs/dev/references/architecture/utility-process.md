@@ -74,7 +74,7 @@ The public client exposes `request`, `openStream`, `stop`, and `withStopped`. It
 pids, ports, generation counters, or status events. The first request starts the process;
 concurrent cold-start callers share the readiness barrier.
 
-Consumers that own persistent resources use `createInstance()` instead of the cached client. Per-instance initialization and the optional single-generation policy keep resource identity with that owner; the [consumer guide](../utility-process/README.md#independently-owned-instances) defines the API. Core does not choose conversation keys, resource quotas, or replacement policy.
+Consumers that own persistent resources use `createInstance()` instead of the cached client. Per-instance initialization and the optional single-generation policy keep resource identity with that owner; the [consumer guide](../utility-process/consumer-guide.md#independently-owned-instances) defines the API. Core does not choose conversation keys, resource quotas, or replacement policy.
 
 The canonical [type declarations](../../../../src/main/core/utilityProcess/types.ts) constrain
 contracts with `UtilityProcessContract`, carry them through the definition's `__contract`
@@ -84,7 +84,7 @@ detects incompatible bundles.
 
 `initialize` wires paths and lightweight state. Model loading belongs in a cancellable handler
 or lazy handler-owned initializer: it must not consume the fixed readiness deadline.
-See the [entry example](../utility-process/README.md#writing-the-entry).
+See the [entry example](../utility-process/consumer-guide.md#writing-the-entry).
 
 ## Resource lifetime and maintenance
 
@@ -119,7 +119,7 @@ The exact deadlines and error codes live in the
 - **No request replay or eager restart.** Infrastructure failure ends the affected requests.
   A later request may spawn a new generation; the breaker prevents deterministic crash loops.
   Explicit reset follows remediation. Consumer-facing recovery is specified in the
-  [recovery contract](../utility-process/README.md#consumer-recovery-contract).
+  [recovery contract](../utility-process/consumer-guide.md#consumer-recovery-contract).
 - **Structured clone, envelope guards.** The protocol validates identity and frame shape, not
   business payload schemas. Transfer lists and zero-copy payloads are deferred.
 - **Network behavior is explicit.** Core does not depend on `ProxyService`. Networked children

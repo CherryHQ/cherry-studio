@@ -10,7 +10,7 @@ import { loggerService } from '@logger'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
+import { hashFileSha256, resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { getSharedArtifact, type SharedArtifactId } from '../acquisition/runtimeArtifacts'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import {
@@ -36,7 +36,7 @@ const manifestSchema = z.object({
   release: LocalModelReleaseSchema,
   runtimes: z.array(
     z.object({
-      id: z.enum(['llama-server', 'node-llama-cpp', 'mlx-node', 'ffmpeg']),
+      id: z.enum(['llama-server', 'mlx-node', 'ffmpeg']),
       version: z.string().trim().min(1)
     })
   ),
@@ -118,6 +118,38 @@ export class LocalModelStorageService {
 
   getInstallation(id: string): Installation | undefined {
     return this.installed.get(id)
+  }
+
+  // Copying a profile changes file identities. Only the committed release pins the bytes to recover.
+  async restoreVerifiedFiles(id: string, signal: AbortSignal): Promise<boolean> {
+    const record = this.installed.get(id)
+    if (!record) return false
+    const { bundle, manifest } = record
+    const verified = { ...manifest.verified }
+    let changed = false
+    for (const file of bundle.files) {
+      const target = this.bundleFilePath(bundle, file)
+      const stat = fs.statSync(target, { throwIfNoEntry: false })
+      if (!stat?.isFile() || stat.size !== file.sizeBytes) return false
+      const identity = fileIdentity(stat)
+      if (verified[file.relPath] === identity) continue
+      if ((await hashFileSha256(target, signal)) !== file.sha256) return false
+      verified[file.relPath] = identity
+      changed = true
+    }
+    if (!changed || this.installed.get(id) !== record) return false
+    signal.throwIfAborted()
+    for (const file of bundle.files) {
+      const stat = fs.statSync(this.bundleFilePath(bundle, file), { throwIfNoEntry: false })
+      if (!stat?.isFile() || fileIdentity(stat) !== verified[file.relPath]) return false
+    }
+    const updated = { ...manifest, verified }
+    await atomicWriteFile(
+      AbsoluteFilePathSchema.parse(path.join(this.bundleRootDir(bundle), 'manifest.json')),
+      JSON.stringify(updated)
+    )
+    record.manifest = updated
+    return true
   }
 
   getPendingInstallation(id: string): PendingInstallation | undefined {
@@ -242,6 +274,37 @@ export class LocalModelStorageService {
       sameChatRelease(record.bundle, bundle) &&
       record.manifest.runtimes.every(({ id, version }) => getSharedArtifact(id).version === version)
     )
+  }
+
+  /** Updates recorded shared-runtime versions in installed chat manifests after a shared runtime upgrade. */
+  async syncRuntimeVersion(id: SharedArtifactId, version: string): Promise<void> {
+    for (const record of this.installed.values()) {
+      if (!record.manifest.runtimes.some((runtime) => runtime.id === id && runtime.version !== version)) continue
+      const manifest: Manifest = {
+        ...record.manifest,
+        runtimes: record.manifest.runtimes.map((runtime) => (runtime.id === id ? { ...runtime, version } : runtime))
+      }
+      await atomicWriteFile(
+        AbsoluteFilePathSchema.parse(path.join(this.bundleRootDir(record.bundle), 'manifest.json')),
+        JSON.stringify(manifest)
+      )
+      record.manifest = manifest
+    }
+  }
+
+  /** Resolves the local folder or file to reveal in the OS file manager for an installed bundle. */
+  resolveOpenTarget(bundle: ModelBundle): { kind: 'dir' | 'file'; path: string } | null {
+    const dir = this.resolveInstalledDir(bundle)
+    if (!dir) return null
+    if (bundle.task === 'llm' && bundle.files.length === 1) {
+      const filePath = this.bundleFilePath(bundle, bundle.files[0], dir)
+      if (filePath !== path.join(dir, bundle.files[0].relPath) && fs.existsSync(filePath)) {
+        return { kind: 'file', path: filePath }
+      }
+    }
+    if (fs.existsSync(dir)) return { kind: 'dir', path: dir }
+    const root = this.bundleRootDir(bundle)
+    return fs.existsSync(root) ? { kind: 'dir', path: root } : null
   }
 
   /** The bundle's own root — what removal deletes. Wider than the model directory when

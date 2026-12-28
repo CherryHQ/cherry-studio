@@ -173,10 +173,19 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   async reclaimTranscript(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]> {
     if (hasPendingRestore() || !isSafeSinglePathSegment(nativeThreadId)) return []
     const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
-    if (
+    // Claim guards: native-id-seeded subtree (`isNativeThreadClaimed`) plus
+    // context-id-seeded subtree. The latter is load-bearing when stale
+    // invalidation already nulled the parent row's `nativeThreadId` (rows
+    // retired before the conditional-retention fix included): the seed by
+    // native id then finds nothing, while the seed by context id still
+    // finds pending/active subagent descendants whose archives live under
+    // `<nativeThreadId>/subagents/` and must not be recursively deleted.
+    const isClaimed = () =>
+      hasPendingRestore() ||
       contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-      runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
-    ) {
+      contexts.isContextSubtreeClaimed(contextId) ||
+      Boolean(runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId))
+    if (isClaimed()) {
       return []
     }
     const roots = new Set<string>([application.getPath('feature.agents.claude.projects')])
@@ -202,11 +211,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
           try {
             const stat = await fs.lstat(jsonlTarget)
             if (stat.isFile() && !stat.isSymbolicLink()) {
-              if (
-                hasPendingRestore() ||
-                contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
-              ) {
+              if (isClaimed()) {
                 return removed
               }
               const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', jsonlTarget)
@@ -223,11 +228,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
           try {
             const dirStat = await fs.lstat(subagentDir)
             if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
-              if (
-                hasPendingRestore() ||
-                contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
-              ) {
+              if (isClaimed()) {
                 return removed
               }
               const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', subagentDir)

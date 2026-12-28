@@ -13,7 +13,7 @@ ACP protocol details previously leaked out of `src/main/ai/runtime/acp/` across 
 3. **Wire tool leakage**: [AcpConnection](../../../../src/main/ai/runtime/acp/AcpConnection.ts) wrapped unknown ACP tools as `toolName: "ACP: ..."` with `input: { localAcpTool }`, forcing [messageProjection](../../../../src/shared/ai/messageProjection.ts), [interactionProjection](../../../../src/main/services/remoteAccess/interactionProjection.ts), [agentQueries](../../../../src/main/services/remoteAccess/agentQueries.ts), and Renderer tool/layout/artifact files to unwrap `localAcpTool` and strip `'ACP: '` prefixes.
 4. **Protocol-named persisted UI parts**: [uiParts](../../../../src/shared/data/types/uiParts.ts) exposed `data-acp-content` and `data-acp-session-message` directly in the persistent message union and Renderer part switch.
 
-Without a clear runtime boundary, every new local protocol or capability risked duplicating these ad hoc `acp` special cases across the stack. This complements [Desktop agent runtime capabilities](../../proposed/architecture/2026-11-26-desktop-agent-runtime-capabilities.md), [ACP v1.35 completeness](2026-12-05-acp-v1-completeness.md), and [ACP remote tool titles](../bug-fix/2026-12-04-acp-remote-tool-titles.md).
+Without a clear runtime boundary, every new local protocol or capability risked duplicating these ad hoc `acp` special cases across the stack. This complements [Desktop agent runtime capabilities](../../implemented/architecture/2026-11-26-desktop-agent-runtime-capabilities.md), [ACP v1.35 completeness](2026-12-05-acp-v1-completeness.md), and [ACP remote tool titles](../../archived/bug-fix/2026-12-04-acp-remote-tool-titles.md).
 
 ## Decision
 

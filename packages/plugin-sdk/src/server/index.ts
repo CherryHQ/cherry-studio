@@ -7,6 +7,7 @@ import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 import type { ServerPluginApi } from '../api'
 import {
   defineEvent,
+  defineEvents,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -14,13 +15,46 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
+  type PluginEventMeta,
+  type PluginEventSource,
   type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
+import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
 
-export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
+export {
+  createPluginCache,
+  call,
+  defineEvent,
+  defineEvents,
+  defineProvider,
+  eventIterator,
+  implement,
+  oc,
+  ORPCError,
+  os
+}
+export type {
+  AnyContractRouter,
+  AnyRouter,
+  PluginEventEmitOptions,
+  PluginEventMeta,
+  PluginEventSource,
+  PluginEventToken,
+  ProviderToken
+}
+export type {
+  PluginCacheFactory,
+  PluginCacheFlightContext,
+  PluginCacheHandle,
+  PluginCacheHandles,
+  PluginCacheNamespace,
+  PluginCacheNamespaceOptions,
+  PluginCacheReadOptions,
+  PluginCacheReadResult
+} from './cache'
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -76,13 +110,6 @@ export interface ServerPluginLogger {
   info(msg: string, meta?: Record<string, unknown>): void
   warn(msg: string, meta?: Record<string, unknown>): void
   error(msg: string, err?: unknown, meta?: Record<string, unknown>): void
-}
-
-export interface PluginCacheHandle {
-  get<T>(key: string): T | undefined
-  set<T>(key: string, value: T, opts?: { ttlMs?: number }): void
-  delete(key: string): void
-  clear(): void
 }
 
 /**
@@ -184,6 +211,7 @@ export interface ServerPluginContext {
   readonly logger: ServerPluginLogger
   readonly memoryCache: PluginCacheHandle
   readonly persistCache: PluginCacheHandle
+  readonly cache: PluginCacheFactory
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {
@@ -202,9 +230,16 @@ export interface ServerPluginContext {
   }
   readonly events: {
     emit<TPayload>(
-      event: string | PluginEventToken<TPayload>,
+      event: PluginEventToken<TPayload>,
+      payload: NoInfer<TPayload>,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
+    ): void
+    emit<TPayload = unknown>(
+      event: string,
       payload: TPayload,
-      scope?: Readonly<Record<string, string>>
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
     ): void
   }
   readonly hooks: {

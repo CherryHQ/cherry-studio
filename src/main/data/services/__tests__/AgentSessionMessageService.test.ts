@@ -5852,6 +5852,43 @@ describe('AgentSessionMessageService', () => {
       expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, PARENT_ID)).toBe('healthy-parent')
     })
 
+    it('rolls back stale binding retirement when the reset boundary write fails (#23519 review)', () => {
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d0b1'
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleCtx = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'stale-id',
+          status: 'active'
+        })
+      )
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+      })
+      // Malformed legacy JSON makes the boundary `json_set` write throw; the
+      // binding retirement in the same transaction must roll back with it
+      // (two separately committed writes would leave the row cleared).
+      dbh.sqlite.prepare('UPDATE agent_session_message SET data = ? WHERE id = ?').run('not-json{', STALE_CHILD_ID)
+      const seen: string[] = []
+      agentSessionContextService.setReclaimableObserver((rows) => {
+        seen.push(...rows.map((row) => row.id))
+      })
+      try {
+        expect(() =>
+          agentSessionMessageService.invalidateStaleResumeBindings(SESSION_ID, ['stale-id'], STALE_CHILD_ID)
+        ).toThrow()
+      } finally {
+        agentSessionContextService.setReclaimableObserver(undefined)
+      }
+      expect(seen).toEqual([])
+      expect(agentSessionContextService.context(staleCtx.id).status).toBe('active')
+      expect(agentSessionContextService.context(staleCtx.id).nativeThreadId).toBe('stale-id')
+    })
+
     it('confirmed-missing rebuild notifies GC with the dead native id (#23519 review)', () => {
       const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d0a0'
       const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d0a1'

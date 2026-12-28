@@ -3,6 +3,7 @@ import { visit } from 'jsonc-parser'
 import semver from 'semver'
 
 import {
+  communityFieldsSchema,
   extensionSchema,
   namespace,
   type OfficialExtension,
@@ -13,6 +14,7 @@ import {
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
 const validateRoot = ajv.compile(rootSchema)
+const validateCommunity = ajv.compile<OfficialFields>(communityFieldsSchema)
 const validateFields = ajv.compile<OfficialFields>(officialFieldsSchema)
 const validateExtension = ajv.compile<OfficialExtension>(extensionSchema)
 const extensionPath = `/extensions/${namespace}`
@@ -88,9 +90,17 @@ export interface PluginTarget {
 
 /** Parse untrusted data only. This cannot authorize a publisher or load a module. */
 export function parseOfficialManifest(text: string | Uint8Array, target?: PluginTarget) {
+  return parseManifest(text, validateFields, target)
+}
+
+export function parseCommunityManifest(text: string | Uint8Array, target?: PluginTarget) {
+  return parseManifest(text, validateCommunity, target)
+}
+
+function parseManifest(text: string | Uint8Array, validateIdentity: typeof validateFields, target?: PluginTarget) {
   const root = readOfficialJson(text, 256 * 1024)
   if (!validateRoot(root)) throw schemaError('root', validateRoot.errors![0])
-  if (!validateFields(root)) throw schemaError('root', validateFields.errors![0])
+  if (!validateIdentity(root)) throw schemaError('root', validateIdentity.errors![0])
   const { name, version, extensions } = root
   if (!isReleaseVersion(version))
     throw new ManifestError('root', '/version', 'Expected a canonical version with safe numeric identifiers')

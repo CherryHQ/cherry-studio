@@ -4,8 +4,6 @@ import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type ComposerContextValue, useActiveComposerOverride } from '@renderer/components/composer/ComposerContext'
-import type { Topic } from '@renderer/types/topic'
-import type { ComposerChatTarget } from '@shared/ai/transport'
 
 import ChatComposerSlot from '../ChatComposerSlot'
 
@@ -22,8 +20,6 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   ChatPlacementComposer: (props: {
     placement: 'home' | 'docked'
     scopeKey: string
-    contextUsage: { contextTokens: number; modelId: string } | null
-    chatTarget?: ComposerChatTarget
     sendDisabled?: boolean
     onConversationControlsChange?: (snapshot: unknown) => void
   }) => {
@@ -46,16 +42,10 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   }
 }))
 
-const topic = { id: 'topic-1' } as Topic
-const chatTarget = { parentAnchorId: 'active-node', mode: 'active-path' } as const
-
 const baseProps = {
   placement: 'docked' as const,
-  topic,
-  contextUsage: { contextTokens: 42, modelId: 'provider::model' as const },
-  providerQuotaExhausted: false,
-  onSend: vi.fn(),
-  chatTarget
+  topicId: 'topic-1',
+  onSend: vi.fn()
 }
 
 describe('ChatComposerSlot', () => {

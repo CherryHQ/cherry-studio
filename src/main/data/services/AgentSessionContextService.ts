@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { agentDurableStoreTable as durableStores, type AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
@@ -16,6 +17,7 @@ import {
 import { agentSessionContextCheckpointTable as contextCheckpoints } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
+import { MessageSnapshotSchema, type MessageSnapshot } from '@shared/data/types/message'
 
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionForkContract'
 import { getAgentSessionHead } from './agentSessionMessageTree'
@@ -64,12 +66,58 @@ export interface BranchContextResolution {
   readonly hasVisibleHistory: boolean
 }
 
+export interface BranchContextTarget {
+  readonly runtimeKind: AgentSessionContextRuntimeKind
+  readonly localProviderId?: string | null
+  readonly configDir?: string | null
+}
+
+export interface BranchContextsResolution {
+  readonly latestContext: BranchContextRow | undefined
+  readonly matchingActiveContext: BranchContextRow | undefined
+  readonly lastSeenMessageId: string | null
+  readonly deltaMessageCount: number
+  readonly hasDivergedOutsideBranch: boolean
+  readonly hasVisibleHistory: boolean
+  readonly lastCommittedAgent: MessageSnapshot | null
+}
+
 export interface ActivateContextResult {
   readonly activated: AgentSessionContextRow
   readonly superseded: readonly AgentSessionContextRow[]
 }
 
 export type ReclaimableObserver = (contexts: readonly AgentSessionContextRow[]) => void
+
+interface BranchPathRow {
+  id: string
+  role: string
+  status: string
+  contextId: string | null
+  inputContextId: string | null
+  locallyHandled: number
+  deliveryStatus: string | null
+  messageSnapshot: string | null
+  staleResumeReset: number | null
+  depth: number
+  stopHere: number
+}
+
+interface BranchPathChunkRow extends BranchPathRow {
+  parentId: string | null
+}
+
+const LooseMessageSnapshotSchema = z.object(MessageSnapshotSchema.shape)
+
+function parseMessageSnapshot(raw: string | null): MessageSnapshot | null {
+  if (!raw) return null
+  try {
+    const parsed = LooseMessageSnapshotSchema.safeParse(JSON.parse(raw))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
 
 class AgentSessionContextService {
   private reclaimableObserver?: ReclaimableObserver
@@ -232,6 +280,7 @@ class AgentSessionContextService {
         }
         nextStart = row.parentId
         if (canStopEarly()) {
+          startId = nextStart
           stopped = true
           break
         }
@@ -247,15 +296,7 @@ class AgentSessionContextService {
       // unattached root bindings: the failed branch must go fresh, while
       // siblings (no truncation) still resolve to the retained root.
       if (ordered.length === 0 && !resetFound) {
-        const unattached = sessionContexts
-          .filter(
-            (ctx) =>
-              ctx.parentContextId === null &&
-              ctx.status !== 'reclaimable' &&
-              ctx.handoffCutoffMessageId === null &&
-              (!hasVisibleHistory || this.latestMessageIdForContextTx(tx, sessionId, ctx.id) === undefined)
-          )
-          .sort(compareCandidates)
+        const unattached = this.findUnattachedRootContextsTx(tx, sessionId, sessionContexts).sort(compareCandidates)
         for (const ctx of unattached) pushCandidate(ctx)
       }
       contextRow = ordered[0]
@@ -265,15 +306,484 @@ class AgentSessionContextService {
       }
     }
 
-    if (!contextRow) return { branchContext: undefined, hasVisibleHistory }
-    const durableStore = contextRow.durableStoreId ? this.durableStoreTx(tx, contextRow.durableStoreId) : undefined
     return {
-      branchContext: {
-        row: contextRow,
-        ...(durableStore ? { durableStore } : {})
-      },
+      branchContext: this.toBranchContextRowTx(tx, contextRow),
       hasVisibleHistory
     }
+  }
+
+  resolveBranchContexts(
+    sessionId: string,
+    branchHeadId: string,
+    target: BranchContextTarget
+  ): BranchContextsResolution {
+    return this.resolveBranchContextsTx(application.get('DbService').getDb(), sessionId, branchHeadId, target)
+  }
+
+  /** Walk backward in bounded chunks to find the latest settled author snapshot on the branch. */
+  findLastCommittedAgentTx(tx: DbOrTx, sessionId: string, branchHeadId: string): MessageSnapshot | null {
+    let fallbackUserSnapshot: MessageSnapshot | null = null
+    let startId: string | null = branchHeadId
+    let chunkSize = 16
+    const visited = new Set<string>()
+    while (startId && !visited.has(startId)) {
+      const chunk = this.readBranchPathChunkTx(tx, sessionId, startId, chunkSize)
+      if (chunk.length === 0) break
+      let nextStart: string | null = null
+      let stopped = false
+      for (const row of chunk) {
+        if (visited.has(row.id)) {
+          stopped = true
+          break
+        }
+        visited.add(row.id)
+        if (this.isSettledVisibleRow(row)) {
+          const snapshot = parseMessageSnapshot(row.messageSnapshot)
+          if (snapshot) {
+            if (row.role === 'assistant') return snapshot
+            if (row.role === 'user' && fallbackUserSnapshot === null) {
+              fallbackUserSnapshot = snapshot
+            }
+          }
+        }
+        if (row.stopHere !== 0 || row.parentId === null) {
+          stopped = true
+          break
+        }
+        nextStart = row.parentId
+      }
+      if (stopped || !nextStart) break
+      startId = nextStart
+      chunkSize = Math.min(chunkSize * 8, 4096)
+    }
+    return fallbackUserSnapshot
+  }
+
+  /**
+   * Resolve both the branch's latest context and the target backend's retained active context,
+   * along with delta count, cross-branch divergence, and last committed author snapshot.
+   */
+  resolveBranchContextsTx(
+    tx: DbOrTx,
+    sessionId: string,
+    branchHeadId: string,
+    target: BranchContextTarget
+  ): BranchContextsResolution {
+    const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
+    const byId = new Map(sessionContexts.map((row) => [row.id, row]))
+    const compareRecency = (a: AgentSessionContextRow, b: AgentSessionContextRow) =>
+      b.createdAt - a.createdAt || b.id.localeCompare(a.id)
+
+    const handoffByMessageId = new Map<string, AgentSessionContextRow[]>()
+    let hasLiveContext = false
+    let hasMatchingActiveCandidate = false
+    for (const ctx of sessionContexts) {
+      if (ctx.status !== 'reclaimable') {
+        hasLiveContext = true
+        if (ctx.status === 'active' && this.matchesBackendTuple(ctx, target)) {
+          hasMatchingActiveCandidate = true
+        }
+      }
+      if (ctx.parentContextId !== null || ctx.status === 'reclaimable' || ctx.handoffCutoffMessageId === null) {
+        continue
+      }
+      const bucket = handoffByMessageId.get(ctx.handoffCutoffMessageId)
+      if (bucket) bucket.push(ctx)
+      else handoffByMessageId.set(ctx.handoffCutoffMessageId, [ctx])
+    }
+    for (const bucket of handoffByMessageId.values()) bucket.sort(compareRecency)
+
+    const pathRows: BranchPathRow[] = []
+    const visited = new Set<string>()
+    const ordered: AgentSessionContextRow[] = []
+    const seenIds = new Set<string>()
+    let matchingActiveRow: AgentSessionContextRow | undefined
+    let matchingActiveHasMessages: boolean | undefined
+    let lastSeenIdx = -1
+    let hasVisibleHistory = false
+    let lastAssistantSnapshot: MessageSnapshot | null = null
+    let fallbackUserSnapshot: MessageSnapshot | null = null
+    let reachedBranchBoundary = false
+    let resetFound = false
+
+    const pushCandidate = (candidate: AgentSessionContextRow | undefined) => {
+      if (!candidate || candidate.status === 'reclaimable' || seenIds.has(candidate.id)) return
+      seenIds.add(candidate.id)
+      ordered.push(candidate)
+      if (!matchingActiveRow && candidate.status === 'active' && this.matchesBackendTuple(candidate, target)) {
+        matchingActiveRow = candidate
+      }
+    }
+
+    const canStopEarly = () => {
+      if (!hasVisibleHistory || lastAssistantSnapshot === null) return false
+      if (hasLiveContext && ordered.length === 0) return false
+      if (!hasMatchingActiveCandidate) return true
+      if (!matchingActiveRow) return false
+      if (lastSeenIdx >= 0) return true
+      matchingActiveHasMessages ??= this.contextHasAnyMessageTx(tx, sessionId, matchingActiveRow.id)
+      return !matchingActiveHasMessages
+    }
+
+    let startId: string | null = branchHeadId
+    let chunkSize = 16
+    while (startId && !visited.has(startId)) {
+      const chunk = this.readBranchPathChunkTx(tx, sessionId, startId, chunkSize)
+      if (chunk.length === 0) {
+        reachedBranchBoundary = true
+        break
+      }
+      let nextStart: string | null = null
+      let stopped = false
+      for (const row of chunk) {
+        if (visited.has(row.id)) {
+          reachedBranchBoundary = true
+          stopped = true
+          break
+        }
+        visited.add(row.id)
+        const idx = pathRows.length
+        pathRows.push(row)
+        if (row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')) {
+          hasVisibleHistory = true
+        }
+        if (lastAssistantSnapshot === null && this.isSettledVisibleRow(row)) {
+          const snapshot = parseMessageSnapshot(row.messageSnapshot)
+          if (snapshot) {
+            if (row.role === 'assistant') lastAssistantSnapshot = snapshot
+            else if (row.role === 'user' && fallbackUserSnapshot === null) {
+              fallbackUserSnapshot = snapshot
+            }
+          }
+        }
+        for (const ctx of handoffByMessageId.get(row.id) ?? []) pushCandidate(ctx)
+        if (row.contextId) pushCandidate(byId.get(row.contextId))
+        if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
+        if (
+          lastSeenIdx < 0 &&
+          matchingActiveRow &&
+          row.stopHere === 0 &&
+          (row.contextId === matchingActiveRow.id || row.inputContextId === matchingActiveRow.id)
+        ) {
+          lastSeenIdx = idx
+          matchingActiveHasMessages = true
+        }
+        if (row.staleResumeReset) {
+          // Stale-resume reset boundary (#23421, #26587 multi-context resolver):
+          // truncate at the most recent reset so an ancestor context — including
+          // a healthy matching-backend context from before a backend switch
+          // (config A -> stale on B -> back to A) — is never resumed on this
+          // branch. This row's own candidates above still count, mirroring
+          // resolveBranchContextTx; sibling branches exclude the boundary row.
+          resetFound = true
+          reachedBranchBoundary = true
+          stopped = true
+          break
+        }
+        if (row.stopHere !== 0 || row.parentId === null) {
+          reachedBranchBoundary = true
+          stopped = true
+          break
+        }
+        nextStart = row.parentId
+        if (canStopEarly()) {
+          startId = nextStart
+          stopped = true
+          break
+        }
+      }
+      if (stopped || !nextStart) break
+      startId = nextStart
+      chunkSize = Math.min(chunkSize * 8, 4096)
+    }
+
+    if (pathRows.length === 0) {
+      return {
+        latestContext: undefined,
+        matchingActiveContext: undefined,
+        lastSeenMessageId: null,
+        deltaMessageCount: 0,
+        hasDivergedOutsideBranch: false,
+        hasVisibleHistory,
+        lastCommittedAgent: null
+      }
+    }
+
+    let candidates = ordered
+    // After a stale-reset boundary, do not fall back to unattached roots:
+    // they may belong to the pre-reset (pre-switch) configuration.
+    if (candidates.length === 0 && !resetFound) {
+      candidates = this.findUnattachedRootContextsTx(tx, sessionId, sessionContexts).sort(compareRecency)
+    }
+
+    const latestRow = candidates[0]
+    matchingActiveRow ??= candidates.find((ctx) => ctx.status === 'active' && this.matchesBackendTuple(ctx, target))
+    const lastSeenMessageId = lastSeenIdx >= 0 ? pathRows[lastSeenIdx].id : null
+
+    let deltaMessageCount = 0
+    if (lastSeenIdx > 0) {
+      let locallyHandled = false
+      for (let i = lastSeenIdx - 1; i >= 0; i -= 1) {
+        const row = pathRows[i]
+        if (row.stopHere !== 0) continue
+        if (row.role === 'user') locallyHandled = row.locallyHandled === 1
+        if (locallyHandled || !this.isSettledVisibleRow(row)) continue
+        deltaMessageCount += 1
+      }
+    }
+
+    let hasDivergedOutsideBranch = Boolean(matchingActiveRow?.projectionState?.nativePrefixDiverged)
+    if (matchingActiveRow && !hasDivergedOutsideBranch && matchingActiveHasMessages !== false) {
+      if (!reachedBranchBoundary && this.isLinearUnclearLeafBranchTx(tx, sessionId, branchHeadId)) {
+        hasDivergedOutsideBranch = false
+      } else {
+        let tailStart = startId
+        let tailChunkSize = Math.max(chunkSize, 128)
+        while (!reachedBranchBoundary && tailStart && !visited.has(tailStart)) {
+          const chunk = this.readBranchPathChunkTx(tx, sessionId, tailStart, tailChunkSize)
+          if (chunk.length === 0) {
+            reachedBranchBoundary = true
+            break
+          }
+          let nextStart: string | null = null
+          for (const row of chunk) {
+            if (visited.has(row.id)) {
+              reachedBranchBoundary = true
+              break
+            }
+            visited.add(row.id)
+            if (row.stopHere !== 0 || row.parentId === null) {
+              reachedBranchBoundary = true
+              break
+            }
+            nextStart = row.parentId
+          }
+          if (reachedBranchBoundary || !nextStart) break
+          tailStart = nextStart
+          tailChunkSize = Math.min(tailChunkSize * 8, 4096)
+        }
+        const contextMessages = tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.sessionId, sessionId),
+              sql`(${messages.contextId} = ${matchingActiveRow.id} OR ${messages.inputContextId} = ${matchingActiveRow.id})`
+            )
+          )
+          .all()
+        hasDivergedOutsideBranch = contextMessages.some((row) => !visited.has(row.id))
+      }
+    }
+
+    return {
+      latestContext: this.toBranchContextRowTx(tx, latestRow),
+      matchingActiveContext: this.toBranchContextRowTx(tx, matchingActiveRow),
+      lastSeenMessageId,
+      deltaMessageCount,
+      hasDivergedOutsideBranch,
+      hasVisibleHistory,
+      lastCommittedAgent: lastAssistantSnapshot ?? fallbackUserSnapshot
+    }
+  }
+
+  private contextHasAnyMessageTx(tx: DbOrTx, sessionId: string, contextId: string): boolean {
+    const hit = tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          sql`(${messages.contextId} = ${contextId} OR ${messages.inputContextId} = ${contextId})`
+        )
+      )
+      .limit(1)
+      .get()
+    return hit !== undefined
+  }
+
+  /**
+   * O(1)/index-only proof that `branchHeadId` is the unique leaf of a single linear session
+   * with no `/clear` boundary, so every message in the session belongs to its ancestry.
+   */
+  private isLinearUnclearLeafBranchTx(tx: DbOrTx, sessionId: string, branchHeadId: string): boolean {
+    const child = tx.all(
+      sql`SELECT 1 FROM agent_session_message WHERE session_id = ${sessionId} AND parent_id = ${branchHeadId} LIMIT 1`
+    )
+    if (child.length > 0) return false
+    const clearPart = tx.all(
+      sql`SELECT 1 FROM agent_session_message_part WHERE type = 'data-clear' AND session_id = ${sessionId} LIMIT 1`
+    )
+    if (clearPart.length > 0) return false
+    const branchPoint = tx.all(
+      sql`SELECT 1 FROM agent_session_message WHERE session_id = ${sessionId} AND parent_id IS NOT NULL GROUP BY parent_id HAVING COUNT(*) > 1 LIMIT 1`
+    )
+    return branchPoint.length === 0
+  }
+
+  private findUnattachedRootContextsTx(
+    tx: DbOrTx,
+    sessionId: string,
+    sessionContexts: readonly AgentSessionContextRow[]
+  ): AgentSessionContextRow[] {
+    const attachedRows = tx
+      .select({ contextId: messages.contextId, inputContextId: messages.inputContextId })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          sql`(CASE WHEN json_valid(${messages.data}) THEN json_extract(${messages.data}, '$.stagedFollowup') END) IS NULL`
+        )
+      )
+      .all()
+    const attachedIds = new Set<string>()
+    for (const row of attachedRows) {
+      if (row.contextId) attachedIds.add(row.contextId)
+      if (row.inputContextId) attachedIds.add(row.inputContextId)
+    }
+    return sessionContexts.filter(
+      (ctx) =>
+        ctx.parentContextId === null &&
+        ctx.status !== 'reclaimable' &&
+        ctx.handoffCutoffMessageId === null &&
+        !attachedIds.has(ctx.id)
+    )
+  }
+
+  /**
+   * Mark non-reclaimable contexts as diverged from product history when an edit truncates committed
+   * messages out from under a retained native thread.
+   */
+  markNativePrefixDivergedTx(tx: DbOrTx, sessionId: string, contextIds: readonly string[]): void {
+    const uniqueIds = [...new Set(contextIds.filter(Boolean))]
+    if (uniqueIds.length === 0) return
+    const rows = tx
+      .select()
+      .from(contexts)
+      .where(
+        and(eq(contexts.sessionId, sessionId), inArray(contexts.id, uniqueIds), ne(contexts.status, 'reclaimable'))
+      )
+      .all()
+    const now = Date.now()
+    for (const row of rows) {
+      if (row.projectionState?.nativePrefixDiverged) continue
+      tx.update(contexts)
+        .set({
+          projectionState: { ...row.projectionState, nativePrefixDiverged: true },
+          updatedAt: now
+        })
+        .where(eq(contexts.id, row.id))
+        .run()
+    }
+  }
+
+  private readBranchPathChunkTx(
+    tx: DbOrTx,
+    sessionId: string,
+    startId: string,
+    chunkSize: number
+  ): BranchPathChunkRow[] {
+    return tx.all<BranchPathChunkRow>(sql`
+      WITH RECURSIVE path(
+        id,
+        parent_id,
+        role,
+        status,
+        context_id,
+        input_context_id,
+        locally_handled,
+        delivery_status,
+        message_snapshot,
+        stale_resume_reset,
+        depth,
+        stop_here
+      ) AS (
+        SELECT
+          m.id,
+          m.parent_id,
+          m.role,
+          m.status,
+          m.context_id,
+          m.input_context_id,
+          coalesce(CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.locallyHandled') END, 0),
+          m.delivery_status,
+          m.message_snapshot,
+          CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.staleResumeReset') END,
+          0,
+          CASE WHEN m.role = 'root' OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
+          ) THEN 1 ELSE 0 END
+        FROM agent_session_message m
+        WHERE m.session_id = ${sessionId} AND m.id = ${startId}
+        UNION ALL
+        SELECT
+          parent.id,
+          parent.parent_id,
+          parent.role,
+          parent.status,
+          parent.context_id,
+          parent.input_context_id,
+          coalesce(CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.locallyHandled') END, 0),
+          parent.delivery_status,
+          parent.message_snapshot,
+          CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.staleResumeReset') END,
+          path.depth + 1,
+          CASE WHEN parent.role = 'root' OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
+          ) THEN 1 ELSE 0 END
+        FROM path
+        JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
+        WHERE path.stop_here = 0 AND path.parent_id IS NOT NULL AND path.depth < ${chunkSize - 1}
+      )
+      SELECT
+        id,
+        parent_id AS parentId,
+        role,
+        status,
+        context_id AS contextId,
+        input_context_id AS inputContextId,
+        locally_handled AS locallyHandled,
+        delivery_status AS deliveryStatus,
+        message_snapshot AS messageSnapshot,
+        stale_resume_reset AS staleResumeReset,
+        depth,
+        stop_here AS stopHere
+      FROM path
+      ORDER BY depth ASC
+    `)
+  }
+
+  private toBranchContextRowTx(
+    tx: DbOrTx,
+    contextRow: AgentSessionContextRow | undefined
+  ): BranchContextRow | undefined {
+    if (!contextRow) return undefined
+    const durableStore = contextRow.durableStoreId ? this.durableStoreTx(tx, contextRow.durableStoreId) : undefined
+    return {
+      row: contextRow,
+      ...(durableStore ? { durableStore } : {})
+    }
+  }
+
+  private matchesBackendTuple(row: AgentSessionContextRow, target: BranchContextTarget): boolean {
+    if (row.runtimeKind !== target.runtimeKind) return false
+    if (row.runtimeKind === 'local' && (row.localProviderId ?? null) !== (target.localProviderId ?? null)) {
+      return false
+    }
+    if (row.runtimeKind === 'claude-code' && (row.runtimeMeta?.configDir ?? null) !== (target.configDir ?? null)) {
+      return false
+    }
+    return true
+  }
+
+  private isSettledVisibleRow(row: Pick<BranchPathRow, 'stopHere' | 'role' | 'status' | 'deliveryStatus'>): boolean {
+    return (
+      row.stopHere === 0 &&
+      (row.role === 'user' || row.role === 'assistant') &&
+      row.status !== 'pending' &&
+      row.status !== 'streaming' &&
+      (!row.deliveryStatus || row.deliveryStatus === 'consumed')
+    )
   }
 
   saveCheckpointTx(tx: DbOrTx, contextId: string, messageId: string, checkpoint: RuntimeForkAnchor | unknown): void {
@@ -391,10 +901,38 @@ class AgentSessionContextService {
     const shouldSupersede = options.supersedeSession ?? row.parentContextId === null
     if (!shouldSupersede) return { activated, superseded: [] }
 
-    return { activated, superseded: this.supersedeIncompatibleRootsTx(tx, row, now) }
+    return { activated, superseded: this.supersedeUnreferencedSameBackendRootsTx(tx, row, now) }
   }
 
-  private supersedeIncompatibleRootsTx(tx: DbOrTx, row: AgentSessionContextRow, now: number): AgentSessionContextRow[] {
+  private isRootContextReferencedTx(tx: DbOrTx, sessionId: string, contextId: string): boolean {
+    const hasMessages = tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), eq(messages.contextId, contextId)))
+      .limit(1)
+      .get()
+    if (hasMessages) return true
+    const hasInputs = tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), eq(messages.inputContextId, contextId)))
+      .limit(1)
+      .get()
+    if (hasInputs) return true
+    const hasActiveChild = tx
+      .select({ id: contexts.id })
+      .from(contexts)
+      .where(and(eq(contexts.parentContextId, contextId), ne(contexts.status, 'reclaimable')))
+      .limit(1)
+      .get()
+    return hasActiveChild !== undefined
+  }
+
+  private supersedeUnreferencedSameBackendRootsTx(
+    tx: DbOrTx,
+    row: AgentSessionContextRow,
+    now: number
+  ): AgentSessionContextRow[] {
     const candidates = tx
       .select()
       .from(contexts)
@@ -407,14 +945,23 @@ class AgentSessionContextService {
         )
       )
       .all()
-    const incompatible = candidates.filter(
-      (candidate) =>
-        candidate.runtimeKind !== row.runtimeKind ||
-        (row.runtimeKind === 'local' && candidate.localProviderId !== row.localProviderId) ||
-        (row.runtimeKind === 'claude-code' &&
-          (candidate.runtimeMeta?.configDir ?? null) !== (row.runtimeMeta?.configDir ?? null))
-    )
-    if (incompatible.length === 0) return []
+    const target: BranchContextTarget = {
+      runtimeKind: row.runtimeKind,
+      localProviderId: row.localProviderId,
+      configDir: row.runtimeMeta?.configDir ?? null
+    }
+    const reclaimableIds = candidates
+      .filter(
+        (candidate) =>
+          this.matchesBackendTuple(candidate, target) &&
+          !(row.durableStoreId && candidate.durableStoreId === row.durableStoreId) &&
+          !(
+            candidate.handoffCutoffMessageId !== null && candidate.handoffCutoffMessageId !== row.handoffCutoffMessageId
+          ) &&
+          !this.isRootContextReferencedTx(tx, row.sessionId, candidate.id)
+      )
+      .map((candidate) => candidate.id)
+    if (reclaimableIds.length === 0) return []
 
     return tx
       .update(contexts)
@@ -424,12 +971,7 @@ class AgentSessionContextService {
         handoffCutoffMessageId: null,
         updatedAt: now
       })
-      .where(
-        inArray(
-          contexts.id,
-          incompatible.map((candidate) => candidate.id)
-        )
-      )
+      .where(inArray(contexts.id, reclaimableIds))
       .returning()
       .all()
   }
@@ -495,10 +1037,11 @@ class AgentSessionContextService {
       visited.add(sessionId)
       const leaves = tx.all<{ id: string }>(sql`
         SELECT m.id FROM agent_session_message m
-        WHERE m.session_id = ${sessionId} AND json_extract(m.data, '$.stagedFollowup') IS NULL
+        WHERE m.session_id = ${sessionId}
+        AND (CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.stagedFollowup') END) IS NULL
         AND NOT EXISTS (SELECT 1 FROM agent_session_message child
           WHERE child.parent_id = m.id AND child.session_id = m.session_id
-          AND json_extract(child.data, '$.stagedFollowup') IS NULL)
+          AND (CASE WHEN json_valid(child.data) THEN json_extract(child.data, '$.stagedFollowup') END) IS NULL)
       `)
       const heads = new Set(leaves.map((row) => row.id))
       if (activeNodeId) heads.add(activeNodeId)
@@ -506,6 +1049,14 @@ class AgentSessionContextService {
         for (const kind of [undefined, 'pi-durable'] as const) {
           const selected = this.resolveBranchContextTx(tx, sessionId, head, kind).branchContext
           if (selected) selectable.add(selected.row.id)
+        }
+        const retainedPi = this.resolveBranchContextsTx(tx, sessionId, head, { runtimeKind: 'pi-durable' })
+        if (
+          retainedPi.latestContext?.row.runtimeKind !== 'pi-durable' &&
+          retainedPi.matchingActiveContext &&
+          !retainedPi.hasDivergedOutsideBranch
+        ) {
+          selectable.add(retainedPi.matchingActiveContext.row.id)
         }
       }
     }
@@ -526,9 +1077,10 @@ class AgentSessionContextService {
             .select({
               messageId: messages.id,
               nativeInputId: messages.nativeInputId,
-              locallyHandled: sql<boolean>`coalesce(json_extract(${messages.data}, '$.locallyHandled'),0) != 0`.mapWith(
-                Boolean
-              )
+              locallyHandled:
+                sql<boolean>`coalesce(CASE WHEN json_valid(${messages.data}) THEN json_extract(${messages.data}, '$.locallyHandled') END, 0) != 0`.mapWith(
+                  Boolean
+                )
             })
             .from(messages)
             .where(and(eq(messages.inputContextId, id), eq(messages.role, 'user')))
@@ -697,6 +1249,63 @@ class AgentSessionContextService {
     return found !== undefined
   }
 
+  /**
+   * True when the subtree rooted at `contextId` (itself included) contains a
+   * pending/active context. Scoped GC must consult this in addition to
+   * `isNativeThreadClaimed`: stale invalidation nulls the parent row's
+   * `nativeThreadId`, so the native-id-seeded claim walk finds no seed row
+   * even while an active subagent child context still lives under
+   * `<nativeThreadId>/subagents/` — the context-id-seeded walk still finds it.
+   */
+  isContextSubtreeClaimed(contextId: string): boolean {
+    const found = application.get('DbService').getDb().get<{ id: string }>(sql`
+        WITH RECURSIVE subtree(id) AS (
+          SELECT id
+          FROM agent_session_context
+          WHERE id = ${contextId}
+          UNION
+          SELECT child.id
+          FROM subtree
+          JOIN agent_session_context child ON child.parent_context_id = subtree.id
+        )
+        SELECT s.id AS id
+        FROM subtree s
+        JOIN agent_session_context c ON c.id = s.id
+        WHERE c.status IN ('pending', 'active')
+        LIMIT 1
+      `)
+    return found !== undefined
+  }
+
+  /**
+   * Tx variant used before erasing a row's `nativeThreadId`: true when any
+   * descendant (subagent child, transitively) is pending/active. While such
+   * a descendant exists the parent's native id must stay on the reclaimable
+   * row so DB-seeded claim guards (`isNativeThreadClaimed`,
+   * `listActiveNativeThreadIds` walk-up for the periodic sweep) can still
+   * protect `<nativeThreadId>/subagents/`; `status = 'reclaimable'` already
+   * bars every resume reader.
+   */
+  hasPendingOrActiveDescendantTx(tx: DbOrTx, contextId: string): boolean {
+    const rows = tx.all<{ id: string }>(sql`
+      WITH RECURSIVE subtree(id) AS (
+        SELECT id
+        FROM agent_session_context
+        WHERE parent_context_id = ${contextId}
+        UNION
+        SELECT child.id
+        FROM subtree
+        JOIN agent_session_context child ON child.parent_context_id = subtree.id
+      )
+      SELECT s.id AS id
+      FROM subtree s
+      JOIN agent_session_context c ON c.id = s.id
+      WHERE c.status IN ('pending', 'active')
+      LIMIT 1
+    `)
+    return rows.length > 0
+  }
+
   latestMessageIdForContextTx(tx: DbOrTx, sessionId: string, contextId: string): string | undefined {
     return (
       tx
@@ -729,7 +1338,7 @@ class AgentSessionContextService {
         )
       )
       .orderBy(
-        sql`json_type(${contexts.projectionState}, '$.claudeCodeReplay') IS NULL`,
+        sql`(CASE WHEN json_valid(${contexts.projectionState}) THEN json_type(${contexts.projectionState}, '$.claudeCodeReplay') END) IS NULL`,
         contexts.createdAt,
         contexts.id
       )
@@ -765,12 +1374,22 @@ class AgentSessionContextService {
     const row = application
       .get('DbService')
       .getDb()
-      .select({ removed: sql<string | null>`json_extract(${contexts.projectionState}, '$.root.removed')` })
+      .select({
+        removed: sql<
+          string | null
+        >`CASE WHEN json_valid(${contexts.projectionState}) THEN json_extract(${contexts.projectionState}, '$.root.removed') END`
+      })
       .from(contexts)
       .where(eq(contexts.id, contextId))
       .get()
     if (!row) throw new Error('Native context does not exist')
-    return row.removed ? JSON.parse(row.removed) : []
+    if (!row.removed) return []
+    try {
+      const parsed = JSON.parse(row.removed)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
   }
 
   saveRootProjectionTx(tx: DbOrTx, sessionId: string, checkpoint: RootProjectionCheckpoint): void {
@@ -951,13 +1570,31 @@ class AgentSessionContextService {
 
   childPageMetadata(contextId: string, messageIds: readonly string[]) {
     type Composition = NonNullable<NonNullable<AgentSessionProjectionState['child']>['composition']>
-    const saved = application.get('DbService').getDb().get<{ gap: string | null; groups: string }>(sql`
-      SELECT json_extract(projection_state, '$.child.gap') AS gap,
-        (SELECT json_group_object(g.key, json(g.value)) FROM json_each(projection_state, '$.child.composition') AS g
-         WHERE g.key IN (SELECT value FROM json_each(${JSON.stringify(messageIds)}))) AS groups
+    const saved = application.get('DbService').getDb().get<{ gap: string | null; groups: string | null }>(sql`
+      SELECT
+        CASE WHEN json_valid(projection_state) THEN json_extract(projection_state, '$.child.gap') END AS gap,
+        CASE
+          WHEN json_valid(projection_state) AND json_type(projection_state, '$.child.composition') = 'object'
+          THEN (
+            SELECT json_group_object(g.key, json(g.value))
+            FROM json_each(projection_state, '$.child.composition') AS g
+            WHERE g.key IN (SELECT value FROM json_each(${JSON.stringify(messageIds)}))
+          )
+        END AS groups
       FROM agent_session_context WHERE id = ${contextId}
     `)
-    return { diagnostic: saved?.gap ?? undefined, composition: JSON.parse(saved?.groups ?? '{}') as Composition }
+    let composition: Composition = {}
+    if (saved?.groups) {
+      try {
+        const parsed = JSON.parse(saved.groups)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          composition = parsed as Composition
+        }
+      } catch {
+        composition = {}
+      }
+    }
+    return { diagnostic: saved?.gap ?? undefined, composition }
   }
 
   saveProjectionTx(
@@ -1056,10 +1693,16 @@ class AgentSessionContextService {
     // under non-default config directories, which the post-update row has
     // already erased (`UPDATE ... RETURNING` exposes post-update values).
     const before = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
+    // Erasing `nativeThreadId` while claimed (pending/active) subagent
+    // descendants exist would blind the DB-seeded claim guards that protect
+    // `<nativeThreadId>/subagents/` from scoped GC and the periodic sweep.
+    // Retain the id on the reclaimable row until descendants settle;
+    // `status = 'reclaimable'` already bars resume readers (#23519 review).
+    const retainNativeThreadId = before !== undefined && this.hasPendingOrActiveDescendantTx(tx, contextId)
     const detached = tx
       .update(contexts)
       .set({
-        nativeThreadId: null,
+        ...(retainNativeThreadId ? {} : { nativeThreadId: null }),
         status: 'reclaimable',
         handoffStatus: 'none',
         handoffCutoffMessageId: null,
@@ -1070,7 +1713,8 @@ class AgentSessionContextService {
       .get()
     if (!before) return detached
     // Restore the GC-relevant identity the update erased; the DB row itself
-    // stays detached (null nativeThreadId, reclaimable).
+    // stays detached (reclaimable; nativeThreadId nulled unless claimed
+    // descendants forced retention above).
     return {
       ...detached,
       nativeThreadId: before.nativeThreadId,
@@ -1201,16 +1845,36 @@ class AgentSessionContextService {
         .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, deadNativeId)))
         .all()
       cleared = clearedSnapshots.map((row) => ({ ...row, status: 'reclaimable' as const }))
-      tx.update(contexts)
-        .set({
-          nativeThreadId: null,
-          status: 'reclaimable',
-          handoffStatus: 'none',
-          handoffCutoffMessageId: null,
-          updatedAt: Date.now()
-        })
-        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, deadNativeId)))
-        .run()
+      // Retain `nativeThreadId` on rows with claimed subagent descendants so
+      // DB-seeded claim guards keep protecting `<nativeThreadId>/subagents/`
+      // (see hasPendingOrActiveDescendantTx); erase it only when unclaimed.
+      const retainIds = clearedSnapshots
+        .filter((row) => this.hasPendingOrActiveDescendantTx(tx, row.id))
+        .map((row) => row.id)
+      const clearIds = clearedSnapshots.filter((row) => !retainIds.includes(row.id)).map((row) => row.id)
+      if (clearIds.length > 0) {
+        tx.update(contexts)
+          .set({
+            nativeThreadId: null,
+            status: 'reclaimable',
+            handoffStatus: 'none',
+            handoffCutoffMessageId: null,
+            updatedAt: Date.now()
+          })
+          .where(inArray(contexts.id, clearIds))
+          .run()
+      }
+      if (retainIds.length > 0) {
+        tx.update(contexts)
+          .set({
+            status: 'reclaimable',
+            handoffStatus: 'none',
+            handoffCutoffMessageId: null,
+            updatedAt: Date.now()
+          })
+          .where(inArray(contexts.id, retainIds))
+          .run()
+      }
       const markBoundary = (messageId: string) => {
         tx.update(messages)
           .set({ data: sql`json_set(${messages.data}, '$.staleResumeReset', 1)` })
@@ -1361,6 +2025,20 @@ class AgentSessionContextService {
       return tx
         .update(contexts)
         .set({ nativeThreadId, updatedAt: Date.now() })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
+  /** Settle a pending reference-history handoff once the seed is written, already present, or declined. */
+  deliverHandoff(id: string): AgentSessionContextRow {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = this.contextTx(tx, id)
+      if (row.handoffStatus !== 'pending') return row
+      return tx
+        .update(contexts)
+        .set({ handoffStatus: 'delivered', updatedAt: Date.now() })
         .where(eq(contexts.id, id))
         .returning()
         .get()

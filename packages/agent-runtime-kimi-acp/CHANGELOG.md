@@ -1,5 +1,18 @@
 # @cherrystudio/agent-runtime-kimi-acp
 
+## 0.3.2
+
+### Patch Changes
+
+- [#30224](https://github.com/CherryHQ/cherry-studio/pull/30224) [`9824054`](https://github.com/CherryHQ/cherry-studio/commit/9824054520c5035e14436a39e7eef4789a320831) Thanks [@1lck](https://github.com/1lck)! - Keep Kimi subagent command and pattern tool titles from emitting half a surrogate pair when truncated.
+
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`e509dd3`](https://github.com/CherryHQ/cherry-studio/commit/e509dd3f588b328880005cf1401599b226c9ba4a)]:
+  - @cherrystudio/agent-runtime-acp@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes
