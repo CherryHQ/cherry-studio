@@ -576,7 +576,7 @@ export type {
   RedactionOverviewStats,
   RedactionRequestSourceType,
   RedactionRetentionDays,
-  RedactionSettings,
+  RedactionPreferences,
   RedactionSourceSummary,
   RedactionStorageMode,
   RedactionTimelineBucket,

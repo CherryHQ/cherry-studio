@@ -22,7 +22,10 @@ describe('shared redaction contracts', () => {
       localModel: false
     })
     expect(RedactionSettingsSchema.parse(DEFAULT_REDACTION_SETTINGS)).toEqual(DEFAULT_REDACTION_SETTINGS)
-    expect(DefaultPreferences.default['feature.redaction.settings']).toEqual(DEFAULT_REDACTION_SETTINGS)
+    const preference = DefaultPreferences.default['feature.redaction.settings']
+    expect(preference).not.toHaveProperty('customRules')
+    expect(preference).not.toHaveProperty('whitelist')
+    expect({ ...preference, customRules: [], whitelist: [] }).toEqual(DEFAULT_REDACTION_SETTINGS)
   })
 
   it('rejects unsupported retention windows, failure modes, and overly long rule patterns', () => {
