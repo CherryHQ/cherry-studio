@@ -7481,8 +7481,6 @@
   "settings.redaction.hero.source_summary_redacted": "Проверено {{checked}} · Замаскировано {{redacted}} · Только по правилам {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Динамика маскировки по дням",
   "settings.redaction.hero.stat_unrestored": "Не восстановлено",
-  "settings.redaction.hero.subtitle": "Данные в каждом запросе маскируются на устройстве до отправки и восстанавливаются в ответах.",
-  "settings.redaction.hero.title": "Данные скрыты от поставщиков",
   "settings.redaction.hero.today": "Сегодня",
   "settings.redaction.layers.local_model.desc": "Дополнительная локальная модель ONNX NER (~35 МБ) распознаёт имена, адреса и учётные данные по контексту.",
   "settings.redaction.layers.local_model.download_failed": "Ошибка загрузки",

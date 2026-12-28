@@ -7369,8 +7369,6 @@
   "settings.redaction.hero.source_summary_redacted": "Ελέγχθηκαν {{checked}} · Με απόκρυψη {{redacted}} · Μόνο βάσει κανόνων {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Ημερήσια τάση απόκρυψης",
   "settings.redaction.hero.stat_unrestored": "Δεν επαναφέρθηκαν",
-  "settings.redaction.hero.subtitle": "Τα δεδομένα κάθε αιτήματος αποκρύπτονται στη συσκευή πριν από την αποστολή και επανέρχονται στις απαντήσεις.",
-  "settings.redaction.hero.title": "Τα δεδομένα σας παραμένουν κρυφά από τους παρόχους",
   "settings.redaction.hero.today": "Σήμερα",
   "settings.redaction.layers.local_model.desc": "Προαιρετικό τοπικό μοντέλο ONNX NER (~35 MB) για αναγνώριση ονομάτων, διευθύνσεων και διαπιστευτηρίων με βάση τα συμφραζόμενα.",
   "settings.redaction.layers.local_model.download_failed": "Η λήψη απέτυχε",

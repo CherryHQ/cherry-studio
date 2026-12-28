@@ -7369,8 +7369,6 @@
   "settings.redaction.hero.source_summary_redacted": "{{checked}} istek denetlendi · {{redacted}} istek maskelendi · {{ruleOnly}} istek yalnızca kurallarla eşleşti",
   "settings.redaction.hero.sparkline_label": "Günlük maskeleme eğilimi",
   "settings.redaction.hero.stat_unrestored": "Geri yüklenmeyen",
-  "settings.redaction.hero.subtitle": "Her istekteki veriler gönderilmeden önce bu cihazda maskelenir ve yanıtlarda eski hâline getirilir.",
-  "settings.redaction.hero.title": "Sağlayıcılardan gizlenen veriler",
   "settings.redaction.hero.today": "Bugün",
   "settings.redaction.layers.local_model.desc": "İsteğe bağlı yerel ONNX NER modeli (~35 MB), adları, adresleri ve kimlik bilgilerini bağlama göre tanır.",
   "settings.redaction.layers.local_model.download_failed": "İndirme başarısız",

@@ -7369,8 +7369,6 @@
   "settings.redaction.hero.source_summary_redacted": "Đã kiểm tra {{checked}} yêu cầu · Đã ẩn dữ liệu trong {{redacted}} yêu cầu · {{ruleOnly}} yêu cầu chỉ khớp quy tắc",
   "settings.redaction.hero.sparkline_label": "Xu hướng ẩn dữ liệu hằng ngày",
   "settings.redaction.hero.stat_unrestored": "Chưa khôi phục",
-  "settings.redaction.hero.subtitle": "Dữ liệu trong mỗi yêu cầu được ẩn trên thiết bị này trước khi gửi và được khôi phục trong câu trả lời.",
-  "settings.redaction.hero.title": "Dữ liệu được ẩn khỏi nhà cung cấp",
   "settings.redaction.hero.today": "Hôm nay",
   "settings.redaction.layers.local_model.desc": "Mô hình ONNX NER cục bộ tùy chọn (~35 MB) nhận diện tên, địa chỉ và thông tin xác thực theo ngữ cảnh.",
   "settings.redaction.layers.local_model.download_failed": "Tải xuống thất bại",

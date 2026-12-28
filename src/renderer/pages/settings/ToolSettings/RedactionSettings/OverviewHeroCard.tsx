@@ -58,10 +58,10 @@ export function OverviewHeroCard({
       {/* Top heading + config link + toggle + day range switcher */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-            {t('settings.redaction.hero.title')}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t('settings.redaction.hero.subtitle')}</p>
+          <h2 className="text-[15px] font-semibold tracking-tight text-foreground">{t('settings.redaction.title')}</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {enabled ? t('settings.redaction.description') : t('settings.redaction.status.paused')}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

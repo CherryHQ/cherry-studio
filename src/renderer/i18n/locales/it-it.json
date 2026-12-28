@@ -7370,8 +7370,6 @@
   "settings.redaction.hero.source_summary_redacted": "Richieste controllate {{checked}} · Con mascheramento {{redacted}} · Solo regole {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Andamento giornaliero del mascheramento",
   "settings.redaction.hero.stat_unrestored": "Non ripristinati",
-  "settings.redaction.hero.subtitle": "I dati di ogni richiesta vengono mascherati sul dispositivo prima dell’invio e ripristinati nelle risposte.",
-  "settings.redaction.hero.title": "Dati nascosti ai fornitori",
   "settings.redaction.hero.today": "Oggi",
   "settings.redaction.layers.local_model.desc": "Modello locale ONNX NER facoltativo (~35 MB) per riconoscere nomi, indirizzi e credenziali in base al contesto.",
   "settings.redaction.layers.local_model.download_failed": "Download non riuscito",

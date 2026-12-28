@@ -7375,8 +7375,6 @@
   "settings.redaction.hero.source_summary_redacted": "Zkontrolováno {{checked}} · Maskováno {{redacted}} · Pouze podle pravidel {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Denní vývoj maskování",
   "settings.redaction.hero.stat_unrestored": "Neobnoveno",
-  "settings.redaction.hero.subtitle": "Každý požadavek se před odesláním maskuje v tomto zařízení. V odpovědích se původní údaje obnoví.",
-  "settings.redaction.hero.title": "Údaje skryté před poskytovateli",
   "settings.redaction.hero.today": "Dnes",
   "settings.redaction.layers.local_model.desc": "Volitelný místní model ONNX NER (~35 MB) rozpoznává podle kontextu jména, adresy a přihlašovací údaje.",
   "settings.redaction.layers.local_model.download_failed": "Stažení selhalo",
