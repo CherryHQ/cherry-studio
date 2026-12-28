@@ -248,6 +248,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     i18n: { resources: publication.declaration.i18n },
     actions: undefined,
     extensions,
+    usesWindowApi: Boolean(vcs?.branch || vcs?.header || vcs?.summary || vcs?.diff || vcs?.statusTitleKey),
     views
   }
 }
