@@ -588,9 +588,9 @@ describe('KnowledgeService integration', () => {
       expect(rows).toHaveLength(10)
       expect(new Set(rows.map((row) => row.id)).size).toBe(10)
       expect(rows.map((row) => (row.data as { url: string }).url).sort()).toEqual([...urls].sort())
-      expect(rows.map((row) => row.data).sort((a, b) => a.source.localeCompare(b.source))).toEqual(
-        urls.map((url) => ({ source: url, url })).sort((a, b) => a.source.localeCompare(b.source))
-      )
+      expect(
+        rows.map((row) => row.data as { source: string; url: string }).sort((a, b) => a.source.localeCompare(b.source))
+      ).toEqual(urls.map((url) => ({ source: url, url })).sort((a, b) => a.source.localeCompare(b.source)))
       for (const row of rows) {
         expect(row.type).toBe('url')
         expect(row.status).toBe('processing')

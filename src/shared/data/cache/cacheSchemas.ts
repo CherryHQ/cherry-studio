@@ -288,7 +288,8 @@ export const DefaultUseCache: UseCacheSchema = {
     text: '',
     tokens: [],
     files: [],
-    knowledgeBaseIds: []
+    knowledgeBaseIds: [],
+    originalFileTokens: []
   },
   'chat.scroll_anchor.${topicId}': null,
   'agent.resource_tabs.${sessionId}': {

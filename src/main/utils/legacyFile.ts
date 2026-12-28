@@ -8,7 +8,7 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { decodeTextWithAutoEncoding as decodeTextBuffer } from '@main/utils/textEncoding'
+import { decodeDeclaredHtml, decodeTextWithAutoEncoding as decodeTextBuffer } from '@main/utils/textEncoding'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { FileType } from '@shared/types/file'
 import { FILE_TYPE } from '@shared/types/file'
@@ -157,6 +157,8 @@ export async function readTextFileWithAutoEncoding(filePath: string): Promise<st
 
   const encodings = [encoding, 'UTF-8']
   const data = await readFile(filePath)
+  const html = decodeDeclaredHtml(data, getFileExt(filePath))
+  if (html !== null) return html
 
   for (const encoding of encodings) {
     try {

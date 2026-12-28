@@ -32,7 +32,7 @@ const REQUIRED_DURABLE_TABLES = [
   'document_revisions'
 ] as const
 const STORE_DEFECT_MESSAGE_RE =
-  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match/i
+  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match|Document .* (?:is missing a required base|crosses a stored version boundary without a base)|Fork source document .* (?:cannot be read|does not match the copied record)|unresolvable path:|unsafe path segment:/i
 const logger = loggerService.withContext('durableNativeContext')
 
 export async function durableContextIdentity() {
@@ -67,6 +67,10 @@ async function loadDurableStorage() {
 
 function durablePath(store: AgentDurableStoreRow): string {
   return application.getPath('feature.agents.durable.stores', store.fileName)
+}
+
+function isDocumentValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
 export type DurableStoreFileState = 'present' | 'missing' | 'non-file' | 'inaccessible'
@@ -108,6 +112,16 @@ function isStoreDefectError(error: unknown): boolean {
   if (matchesStoreDefect(error)) return true
   if (error && typeof error === 'object' && 'cause' in error) {
     return matchesStoreDefect((error as { cause?: unknown }).cause)
+  }
+  return false
+}
+
+/** Whether an error proves the durable SQLite file is unreadable as native history. */
+export function isDurableStoreDefect(error: unknown): boolean {
+  if (isStoreDefectError(error)) return true
+  for (let depth = 0; error instanceof Error && depth < 4; depth += 1) {
+    if ((error as Error & { i18nKey?: unknown }).i18nKey === DURABLE_DATABASE_ERROR_I18N_KEY) return true
+    error = error.cause
   }
   return false
 }
@@ -253,7 +267,8 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
       nativeContext
     )
     const doc = marker && (await storage.document(marker.id, 'current', nativeContext))
-    if (doc?.version !== 1 || doc.value.backendId !== store.id)
+    const value = doc?.value
+    if (doc?.version !== 1 || !isDocumentValue(value) || value.backendId !== store.id)
       throw new Error('Native backend identity does not match')
     return storage
   } catch (error) {
@@ -300,7 +315,8 @@ export async function matchesDurableContext(
     ctx
   )
   const doc = address && (await storage.document(address.id, 'current', ctx))
-  return doc?.version === 1 && doc.value.contextId === contextId
+  const value = doc?.value
+  return doc?.version === 1 && isDocumentValue(value) && value.contextId === contextId
 }
 
 /** Recover the native identity from the same commit that created the root conversation. */

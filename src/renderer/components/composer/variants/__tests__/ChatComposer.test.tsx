@@ -3809,6 +3809,41 @@ describe('ChatComposer', () => {
     }
   })
 
+  it('keeps separate drafts when switching away from an attachment', async () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    const composer = (id: string) => (
+      <QuickPanelProvider>
+        <ChatComposer topic={{ ...topic, id }} onSend={vi.fn()} />
+      </QuickPanelProvider>
+    )
+    const user = userEvent.setup()
+    const view = render(composer('topic-2'))
+    await user.click(screen.getByRole('textbox'))
+    const editor = await waitFor(() => {
+      const input = view.container.querySelector<HTMLElement>(
+        '[data-ui~="part:composer-input"] [contenteditable="true"]'
+      )
+      expect(input).toBeInTheDocument()
+      return input!
+    })
+    act(() => editor.focus())
+    await user.paste('Reply for B')
+    view.rerender(composer(topic.id))
+    await user.paste('Notes for A')
+    mocks.files = [{ fileTokenSourceId: 'a', name: 'notes.txt', path: '/tmp/notes.txt' }]
+    view.rerender(composer(topic.id))
+    await waitFor(() => expect(editor).toHaveTextContent('notes.txt'))
+    view.rerender(composer('topic-2'))
+    expect(editor).toHaveTextContent(/^Reply for B$/)
+    view.rerender(composer(topic.id))
+    expect(editor).toHaveTextContent('Notes for A')
+    expect(editor).toHaveTextContent('notes.txt')
+    expect(cache.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'Reply for B' })
+  })
+
   it('isolates drafts when switching between topics', async () => {
     const drafts = new Map<string, unknown>()
     vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
@@ -4343,6 +4378,36 @@ describe('ChatComposer', () => {
     }
   }
 
+  it('caches the latest correction when switching directly between edits in the same topic', () => {
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const message = { id: 'message-1', role: 'user', topicId: topic.id, status: 'success' }
+    const renderTopic = (currentTopic: typeof topic) => (
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'first' }]} />
+        <StartEditingButton message={{ ...message, id: 'message-2' }} parts={[{ type: 'text', text: 'second' }]} />
+        <ChatComposer topic={currentTopic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    const view = render(renderTopic(topic))
+    const [first, second] = screen.getAllByRole('button', { name: 'start editing' })
+    fireEvent.click(first)
+    act(() => mocks.surfaceProps?.onTextChange('initial correction'))
+    view.rerender(renderTopic({ ...topic, id: 'topic-2' }))
+    view.rerender(renderTopic(topic))
+    expect(mocks.surfaceProps?.text).toBe('initial correction')
+
+    act(() => mocks.surfaceProps?.onTextChange('latest correction'))
+    fireEvent.click(second)
+    expect(mocks.surfaceProps?.text).toBe('second')
+    fireEvent.click(first)
+    expect(mocks.surfaceProps?.text).toBe('latest correction')
+  })
+
   it('restores corrected reasoning with the edited answer after switching topics', () => {
     const { leave, back } = renderSwitchableEdit('assistant')
     act(() => mocks.surfaceProps?.editingState?.reasoning?.onChange('corrected reasoning'))
@@ -4595,7 +4660,7 @@ describe('ChatComposer', () => {
 
     view.rerender(renderComposer({ ...topic, id: 'topic-2' }))
     await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
-    // The mock tool provider shares state, unlike the real provider keyed by topic.
+    // Clear the mock tool selections before restoring the original topic.
     mocks.mentionedModels = []
     mocks.selectedKnowledgeBases = []
     view.rerender(renderComposer(topic))

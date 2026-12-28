@@ -728,3 +728,48 @@ it('preserves word boundaries on single and batch removal of managed file tokens
   expect(batchFilesOnly.getLatestText()).toBe('')
   batchFilesOnly.view.unmount()
 })
+
+it('constrains the composer editor grid tracks so long tokens wrap or truncate within the input width', async () => {
+  const { container } = render(
+    <QuickPanelProvider>
+      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+        <ComposerSurface
+          text=""
+          onTextChange={vi.fn()}
+          tokens={[]}
+          managedTokenKinds={[]}
+          onTokensChange={vi.fn()}
+          placeholder="Ask"
+          sendDisabled={false}
+          isLoading={false}
+          onSendDraft={vi.fn()}
+          onPause={vi.fn()}
+          supportedExts={[]}
+          setFiles={vi.fn()}
+          filesCount={0}
+          isExpanded={false}
+          onExpandedChange={vi.fn()}
+          quickPanelEnabled={false}
+          enableDragDrop={false}
+          enableSpellCheck={false}
+          fontSize={14}
+          narrowMode={false}
+        />
+      </ComposerToolRuntimeProvider>
+    </QuickPanelProvider>
+  )
+
+  const editor = await waitFor(() => {
+    const el = container.querySelector('.composer-tiptap')
+    expect(el).toBeInTheDocument()
+    return el as HTMLElement
+  })
+
+  // Regression: grid wrappers without `grid-cols-[minmax(0,1fr)]` and `min-w-0` let wide inline
+  // tokens expand `.composer-tiptap` past the ScrollArea viewport instead of wrapping/truncating.
+  const editorWrapper = editor.parentElement as HTMLElement
+  const scrollContent = editorWrapper.parentElement as HTMLElement
+  expect(editor).toHaveClass('min-w-0')
+  expect(editorWrapper).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
+  expect(scrollContent).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
+})

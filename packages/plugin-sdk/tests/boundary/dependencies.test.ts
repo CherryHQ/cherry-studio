@@ -103,13 +103,14 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
 
   it('allows only protocol, oRPC, and Standard Schema dependencies', () => {
     expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual([
+      '@cherrystudio/gen-ui-protocol',
       '@cherrystudio/protocol',
       '@orpc/client',
       '@orpc/contract',
       '@orpc/server',
       '@standard-schema/spec'
     ])
-    expect(Object.keys(manifest.peerDependencies ?? {})).toEqual(['react'])
+    expect(Object.keys(manifest.peerDependencies ?? {})).toEqual(['react', 'react-reconciler'])
     expect(manifest.optionalDependencies).toBeUndefined()
   })
 
@@ -122,6 +123,10 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '.',
       './api',
       './build',
+      './gen-ui',
+      './gen-ui/jsx-runtime',
+      './gen-ui/jsx-dev-runtime',
+      './gen-ui/worker',
       './host',
       './server',
       './server/agent',
@@ -147,6 +152,18 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(specifiers).toEqual([])
   })
 
+  it('limits the Worker adapter to React, its reconciler and the portable catalog', () => {
+    const allowed = ['react', 'react-reconciler', 'react-reconciler/constants', '@cherrystudio/gen-ui-protocol']
+    for (const file of readdirSync(new URL('../../src/worker/', import.meta.url))) {
+      const entry = '../../src/worker/' + file
+      for (const specifier of collectRuntimeImports(entry)) {
+        if (specifier.startsWith('.'))
+          expect(posix.join(posix.dirname(entry), specifier)).toMatch(/^\.\.\/\.\.\/src\/worker\//)
+        else expect(allowed).toContain(specifier)
+      }
+    }
+  })
+
   it('keeps src/ui free of Node, server, Zod, and protocol runtime imports after type erasure', () => {
     for (const entry of ['../../src/ui/index.ts', '../../src/ui/agent/index.ts']) {
       const specifiers = collectRuntimeImports(entry)
@@ -160,7 +177,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('keeps src/server free of React, UI, protocol runtime, and host alias imports after type erasure', () => {
-    for (const entry of ['../../src/server/index.ts', '../../src/server/agent/index.ts']) {
+    for (const entry of ['../../src/server/index.ts', '../../src/server/agent/index.ts', '../../src/server/genUi.ts']) {
       const specifiers = collectRuntimeImports(entry)
       for (const specifier of specifiers) {
         expect(specifier).not.toMatch(
@@ -192,8 +209,11 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     const coreFiles = [
       ...apiFiles,
       '../../src/shared/index.ts',
+      '../../src/server/genUi.ts',
       '../../src/server/index.ts',
       '../../src/server/agent/index.ts',
+      '../../src/worker/index.ts',
+      '../../src/worker/renderer.ts',
       '../../src/ui/index.ts',
       '../../src/ui/scope.ts',
       '../../src/ui/agent/index.ts',

@@ -613,11 +613,14 @@ describe('useInputHistory', () => {
         result.current.navigateHistory('up', originalDraft)
       })
 
+      expect(result.current.peekDraftBeforeHistory()).toEqual(originalDraft)
+      expect(result.current.isInputHistoryActive).toBe(true)
       let takenDraft: ComposerSerializedDraft | null = null
       act(() => {
         takenDraft = result.current.takeDraftBeforeHistory()
       })
       expect(takenDraft).toEqual(originalDraft)
+      expect(result.current.peekDraftBeforeHistory()).toBeNull()
 
       act(() => {
         expect(result.current.navigateHistory('down', draftWithText('history-0'))).toBe(false)

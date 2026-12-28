@@ -75,15 +75,15 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     navigationHistoryRef.current = null
   }, [])
 
+  const peekDraftBeforeHistory = useCallback(() => draftBeforeHistoryRef.current, [])
+
   const takeDraftBeforeHistory = useCallback(() => {
     // Consumers that replace the whole composer (for example message editing)
     // need the live draft captured before the currently visible history preview.
     const draft = draftBeforeHistoryRef.current
-    setHistoryIndex(-1)
-    draftBeforeHistoryRef.current = null
-    navigationHistoryRef.current = null
+    resetHistoryIndex()
     return draft
-  }, [])
+  }, [resetHistoryIndex])
 
   const saveHistory = useCallback(
     (content: string) => {
@@ -103,6 +103,7 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     isInputHistoryActive: historyIndex !== -1,
     navigateHistory,
     resetHistoryIndex,
+    peekDraftBeforeHistory,
     takeDraftBeforeHistory,
     saveHistory
   }

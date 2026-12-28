@@ -4,6 +4,18 @@ import type { PluginEventMeta, PluginEventSource } from '@cherrystudio/protocol/
 
 export type { PluginEventMeta, PluginEventSource, StandardJSONSchemaV1, StandardSchemaV1 }
 
+export interface SettingsFieldSchema {
+  readonly key: string
+  readonly type: 'boolean' | 'string' | 'number' | 'select'
+  readonly labelKey: string
+  readonly descriptionKey?: string
+  readonly placeholderKey?: string
+  readonly sectionKey?: string
+  readonly inputKind?: 'text' | 'code' | 'path' | 'directory'
+  readonly defaultValue: unknown
+  readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
+}
+
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
 export const MAX_PLUGIN_STORAGE_KEY_LENGTH = 512
 export const PLUGIN_SETTINGS_KEY_PREFIX = 'settings.'

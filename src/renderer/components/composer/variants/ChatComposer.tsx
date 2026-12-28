@@ -55,10 +55,7 @@ import { buildFilePartsForAttachments, withComposerFilePartMeta } from '@rendere
 import { getImageBlobFromSource } from '@renderer/utils/image'
 import { resolveSendShortcut } from '@renderer/utils/input'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import {
-  composerFileTokenIdFromSourceId,
-  createComposerFileTokenSourceId
-} from '@renderer/utils/message/composerFileTokenSource'
+import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { getUnavailableReasoningEfforts } from '@renderer/utils/reasoning'
@@ -75,7 +72,7 @@ import {
   type UniqueModelId
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { getKnowledgeBaseIdsFromParts, readCherryMeta, withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
@@ -640,7 +637,6 @@ const ChatComposerInner = ({
     quickPanel?.isVisible && quickPanel.symbol === ComposerPanelSymbol.KnowledgeBase
   )
   const knowledgeBasesDataEnabled =
-    initialDraft.knowledgeBaseIds.length > 0 ||
     selectedKnowledgeBases.length > 0 ||
     initialDraft.knowledgeBaseIds.length > 0 ||
     getComposerTokenIds(draftTokens ?? [], 'knowledge').size > 0 ||
@@ -694,10 +690,16 @@ const ChatComposerInner = ({
       setSelectedKnowledgeBases
     ]
   )
-  const { isInputHistoryActive, navigateHistory, resetHistoryIndex, takeDraftBeforeHistory, saveHistory } =
-    useInputHistory({
-      applyDraft: applyHistoryDraft
-    })
+  const {
+    isInputHistoryActive,
+    navigateHistory,
+    resetHistoryIndex,
+    peekDraftBeforeHistory,
+    takeDraftBeforeHistory,
+    saveHistory
+  } = useInputHistory({
+    applyDraft: applyHistoryDraft
+  })
   const handleInputHistoryNavigate = useCallback(
     (direction: InputHistoryDirection) => navigateHistory(direction, actionsRef.current.getDraft()),
     [actionsRef, navigateHistory]
@@ -712,7 +714,7 @@ const ChatComposerInner = ({
     [resetHistoryIndex]
   )
   const savedDraftBeforeEditingRef = useRef<SavedComposerDraft | null>(null)
-  const editingOriginalFileTokensRef = useRef<NonNullable<MessageEditDraftCache['originalFileTokens']>>([])
+  const editingOriginalFileTokensRef = useRef<MessageEditDraftCache['originalFileTokens']>([])
   const editingOriginalFilePartsByTokenIdRef = useRef(new Map<string, ComposerFilePart>())
   const restoredEditingSessionIdRef = useRef<number | null>(null)
   const pendingEditKnowledgeBaseIdsRef = useRef<string[] | null>(null)
@@ -1184,7 +1186,7 @@ const ChatComposerInner = ({
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
   // forkAndResend uses inherited models or the runtime default, regardless of the current selector.
-  const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
+  const { canAddImageFile, supportedExts, acceptsFile, openAIChatAudio } = useComposerFileCapabilities({
     models: isEditingUserMessage ? lockedMentionedModels : effectiveSubmittedModels,
     fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
@@ -1266,7 +1268,8 @@ const ChatComposerInner = ({
 
   const persistFinalDraft = useEffectEvent((targetScopeKey: string) => {
     const { activeEdit, editingReasoning: outgoingReasoning } = outgoingEditRef.current
-    const historyEditDraft = activeEdit && isInputHistoryActive ? takeDraftBeforeHistory() : null
+    // Hiding a tab runs effect cleanup, but the user can still navigate back from the preview.
+    const historyEditDraft = activeEdit && isInputHistoryActive ? peekDraftBeforeHistory() : null
     if (activeEdit) {
       const editDraft = historyEditDraft ?? surfaceGetDraftRef.current()
       writeMessageEditDraftCache(activeEdit.message.id, {
@@ -1366,8 +1369,17 @@ const ChatComposerInner = ({
     applyDraftScopeSwitch(draftCacheScopeKey)
   }, [draftCacheScopeKey])
 
-  // Save the outgoing edit before advancing to the incoming topic.
+  // Changing messages within a topic does not go through the draft scope switch.
   useLayoutEffect(() => {
+    const previous = outgoingEditRef.current.activeEdit
+    if (
+      previous &&
+      editingMessageForCurrentTopic &&
+      previous.message.topicId === editingMessageForCurrentTopic.message.topicId &&
+      previous.message.id !== editingMessageForCurrentTopic.message.id
+    ) {
+      persistFinalDraft(activeDraftScopeKeyRef.current)
+    }
     outgoingEditRef.current = { activeEdit: editingMessageForCurrentTopic, editingReasoning }
   })
 
@@ -1460,13 +1472,7 @@ const ChatComposerInner = ({
           originalFileTokens: cachedDraft.originalFileTokens
         }
       : createEditableMessageDraft(nextEditingMessage.parts, nextEditingMessage.message.id)
-    // Old cached drafts can recover explicit source IDs, never infer identity from URL or position.
-    const originalFileTokens =
-      editableDraft.originalFileTokens ??
-      nextEditingMessage.parts.flatMap((part, partIndex) => {
-        const sourceId = part.type === 'file' && part.url && readCherryMeta(part)?.fileTokenSourceId
-        return sourceId ? [{ tokenId: composerFileTokenIdFromSourceId(sourceId), partIndex }] : []
-      })
+    const { originalFileTokens } = editableDraft
     const originalFilePartsByTokenId = new Map<string, ComposerFilePart>()
     for (const { tokenId, partIndex } of originalFileTokens) {
       const file = cachedDraft?.files.find((item) => chatComposerTokenId.file(item) === tokenId)
@@ -1888,10 +1894,10 @@ const ChatComposerInner = ({
       const rejected = attachments?.find((file) => !acceptsFile(file))
       if (!rejected) return true
       const video = videoExts.includes(rejected.ext.toLowerCase())
-      toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
       return false
     },
-    [acceptsFile, t]
+    [acceptsFile, openAIChatAudio, t]
   )
 
   const buildQueuedPayload = useCallback(
