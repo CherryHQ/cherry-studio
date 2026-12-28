@@ -103,6 +103,22 @@ export const workerExtensionSchema = z.toJSONSchema(workerExtension, { io: 'inpu
 export const extensionSchema = z.toJSONSchema(extension, { io: 'input' })
 export const rootSchema = upstream
 
+export function manifestRootSchema(community = false) {
+  const filename = community ? 'community.schema.json' : 'plugin.schema.json'
+  const id = `${schemaBase}/${filename}`
+  return {
+    ...rootSchema,
+    $id: id,
+    properties: {
+      ...rootSchema.properties,
+      $schema: {
+        enum: [rootSchema.$id, id, `../${filename}`],
+        description: rootSchema.properties.$schema.description
+      }
+    }
+  }
+}
+
 const domainLabel = '[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
 
 // Check every namespace before projecting the native extension, including unknown siblings.

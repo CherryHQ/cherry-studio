@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 
 import { Ajv2020 } from 'ajv/dist/2020'
 import { expect, it, onTestFinished } from 'vitest'
@@ -14,8 +14,9 @@ import {
 import { packageDirectory } from './package'
 import { generateSchemas } from './schemas'
 
-function example(name: string) {
-  const base = JSON.parse(generateSchemas().get('examples/minimal.json')!)
+function example(name: string, channel: 'community' | 'official' = 'community') {
+  const files = generateSchemas(channel === 'community')
+  const base = JSON.parse(files.get(channel === 'community' ? 'examples/community.json' : 'examples/minimal.json')!)
   return JSON.stringify({ ...base, name })
 }
 
@@ -26,7 +27,7 @@ async function fixture(name: string, channel: 'community' | 'official') {
   const ui = join(build, 'com.cherryai.studio/ui')
   mkdirSync(ui, { recursive: true })
   writeFileSync(join(ui, 'index.mjs'), 'throw new Error("inspection executed a plugin"); export default {}')
-  writeFileSync(join(build, 'plugin.json'), example(name))
+  writeFileSync(join(build, 'plugin.json'), example(name, channel))
   const packed = await packageDirectory(build, join(root, 'out'), channel)
   return { bytes: readFileSync(packed.path), integrity: packed.integrity }
 }
@@ -72,4 +73,34 @@ it('generates a separate community editor schema without changing published offi
   expect(() => parseCommunityManifest(JSON.stringify(manifest))).toThrow('Invalid version range')
   expect(check(JSON.parse(example('cherry.notes')))).toBe(false)
   expect(generateSchemas().has('community.schema.json')).toBe(false)
+})
+
+it('resolves the community example declaration to its local schema and keeps channel identity checks', () => {
+  const files = generateSchemas(true)
+  const source = files.get('examples/community.json')!
+  const manifest = JSON.parse(source)
+  const schemaFile = posix.join('examples', manifest.$schema)
+  expect(files.has(schemaFile)).toBe(true)
+  const schema = JSON.parse(files.get(schemaFile)!)
+  const check = new Ajv2020({ strictRequired: false }).compile(schema)
+  for (const $schema of [manifest.$schema, schema.$id, 'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json']) {
+    const declared = { ...manifest, $schema }
+    expect(check(declared)).toBe(true)
+    expect(parseCommunityManifest(JSON.stringify(declared)).pluginId).toBe('alice.notes')
+    expect(() => parseOfficialManifest(JSON.stringify(declared))).toThrow()
+  }
+  for (const $schema of [
+    schema.$id.replace('community.schema.json', 'plugin.schema.json'),
+    '../plugin.schema.json',
+    'https://example.org/plugin.schema.json'
+  ]) {
+    const declared = { ...manifest, $schema }
+    expect(check(declared)).toBe(false)
+    expect(() => parseCommunityManifest(JSON.stringify(declared))).toThrow(
+      expect.objectContaining({ stage: 'root', pointer: '/$schema' })
+    )
+  }
+  manifest.extensions['com.cherryai.studio'].engines.sdk = 123
+  expect(check(manifest)).toBe(false)
+  expect(() => parseCommunityManifest(JSON.stringify(manifest))).toThrow()
 })
