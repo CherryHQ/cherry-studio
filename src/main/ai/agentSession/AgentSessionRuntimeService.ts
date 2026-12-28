@@ -165,6 +165,7 @@ import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionResto
 import {
   buildLocalIdleSessionView,
   closeLocalRuntimeWarmPools,
+  closeLocalRuntimeWarmSession,
   invalidateLocalPresetCapabilities,
   invalidateLocalWarmAgent,
   prewarmLocalRuntimeSession,
@@ -2508,6 +2509,9 @@ export class AgentSessionRuntimeService extends BaseService {
   async closeSessionForArchive(sessionId: string): Promise<void> {
     await this.closeSession(sessionId)
     await application.get('ClaudeCodeWarmQueryManager').close(sessionId)
+    const session = this.tryGetSession(sessionId)
+    const sessionCwd = session?.workspace?.path ? getSessionWorkingDirectory(session) : undefined
+    await closeLocalRuntimeWarmSession(sessionId, sessionCwd)
     for (const entry of this.secondaryRoots.values()) {
       if (entry.sessionId === sessionId) await this.closeSecondary(entry)
     }

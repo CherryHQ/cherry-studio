@@ -310,6 +310,19 @@ export class LocalAgentInstallService extends BaseService {
     return this.installTarget({ id: cli.id, executable: name, cli }, targetVersion)
   }
 
+  private affectedLocalPresetIds(target: InstallTarget): string[] {
+    const ids = new Set<string>()
+    const mapped = getLocalAgentPresetByCliTool(target.id)?.id
+    if (mapped) ids.add(mapped)
+    ids.add(target.id)
+    for (const preset of LOCAL_CLI_AGENT_PRESETS) {
+      if (preset.executable === target.executable || preset.terminalCli?.executable === target.executable) {
+        ids.add(preset.id)
+      }
+    }
+    return [...ids]
+  }
+
   private bumpExecutableRevision(executable: string): void {
     this.executableRevisions.set(executable, (this.executableRevisions.get(executable) ?? 0) + 1)
   }
@@ -342,7 +355,7 @@ export class LocalAgentInstallService extends BaseService {
           application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
           void application
             .getExisting('AgentSessionRuntimeService')
-            ?.onLocalPresetChanged?.([target.id])
+            ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(target))
             ?.catch(() => {})
         }
         return result
@@ -1135,7 +1148,7 @@ export class LocalAgentInstallService extends BaseService {
       application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
       void application
         .getExisting('AgentSessionRuntimeService')
-        ?.onLocalPresetChanged?.([preset.id])
+        ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(preset))
         ?.catch(() => {})
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
     }

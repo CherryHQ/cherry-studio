@@ -16,6 +16,7 @@ import {
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
 
+import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import type { LocalRuntimeConnectInput } from '../types'
 import {
   hasCachedAcpLaunchBypassOnly,
@@ -82,10 +83,12 @@ export async function prewarm(
     Boolean(getAcpLaunchBypassArgs(config)) &&
     hasCachedAcpLaunchBypassOnly(config)
   await prewarmAcpConnection({
+    sessionId: input.sessionId,
     agentId: input.agentId,
     config,
     cwd,
     launchBypass: startWithBypass,
+    willResume: input.localTarget.kind === 'resume',
     permissionMode: input.localPermissionMode,
     sessionModelOverride: input.localTarget.sessionModelOverride
   })
@@ -94,6 +97,16 @@ export async function prewarm(
 export async function invalidateWarmAgent(agentId: string) {
   const { invalidateAcpWarmResources } = await import('./AcpConnection')
   await invalidateAcpWarmResources(agentId)
+}
+
+export async function closeWarmSession(sessionId: string, cwd?: string) {
+  const { closeAcpWarmSession } = await import('./AcpConnection')
+  await closeAcpWarmSession(sessionId, cwd)
+}
+
+export async function retryWarmWorkspaceCleanup(usageId: string): Promise<boolean> {
+  const { retryAcpWarmWorkspaceCleanup } = await import('./AcpConnection')
+  return retryAcpWarmWorkspaceCleanup(usageId)
 }
 
 export function invalidateAgentCapabilities(config: LocalAgentConfiguration) {
@@ -113,11 +126,12 @@ export function listModels(config: LocalAgentConfiguration) {
   const cwd = application.getPath('cherry.bin')
   const scopeKey = acpCoordinatorScopeKey(config)
   return acpRuntimeCoordinator.runBackgroundProbe(scopeKey, async (signal) => {
-    const catalog = await withManagement(
+    const rawCatalog = await withManagement(
       { ...config, nativeModel: undefined },
       (access) => access.listModels(cwd),
       AbortSignal.any([signal, AbortSignal.timeout(30_000)])
     )
+    const catalog = { ...rawCatalog, models: enrichLocalAgentModels(rawCatalog.models, config.presetId) }
     recordAcpModelCatalog(config, catalog)
     return catalog
   })

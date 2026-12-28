@@ -22,12 +22,12 @@ export interface DesktopRuntimePoolHandle<T> {
     start: (retire: () => void) => Promise<{ resource: T; close(): Promise<void> }>
   ): Promise<{
     resource: T
-    release(): Promise<void>
+    release(options?: { closeIfSole?: boolean }): Promise<void>
   }>
   /** Immediately drains and closes lingering idle entries (e.g. on shutdown or settings change). */
   closeIdle(): Promise<void>
   /** Immediately retires lingering idle entries whose scope matches `predicate`. */
-  retireIdle(predicate: (scope: object) => boolean): Promise<void>
+  retireIdle(predicate: (scope: object) => boolean, options?: { throwOnError?: boolean }): Promise<void>
   /** Number of currently tracked pool entries (for diagnostics/tests). */
   size(): number
 }
@@ -40,6 +40,7 @@ type PoolEntry<T> = {
   idleSince?: number
   lingerTimer?: ReturnType<typeof setTimeout>
   lingerLease?: { release(): Promise<void> }
+  inFlightClose?: Promise<void>
 }
 
 /** Keep launch credentials only while a matching process is live. */
@@ -50,6 +51,8 @@ export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): 
   const idleGroupKey = options.idleGroupKey
   const entries = new Map<object, PoolEntry<T>>()
 
+  const closingEntries = new Set<PoolEntry<T>>()
+
   const clearLinger = (entry: PoolEntry<T>) => {
     if (entry.lingerTimer) {
       clearTimeout(entry.lingerTimer)
@@ -58,11 +61,23 @@ export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): 
     entry.idleSince = undefined
   }
 
-  const releaseLingerNow = async (entry: PoolEntry<T>) => {
+  const releaseLingerNow = (entry: PoolEntry<T>, throwOnError = false): Promise<void> => {
     clearLinger(entry)
     const lingerLease = entry.lingerLease
     entry.lingerLease = undefined
-    if (lingerLease) await lingerLease.release().catch(() => {})
+    if (lingerLease) {
+      closingEntries.add(entry)
+      const closing = lingerLease.release().finally(() => {
+        if (entry.inFlightClose === closing) entry.inFlightClose = undefined
+        closingEntries.delete(entry)
+      })
+      entry.inFlightClose = closing
+      return throwOnError ? closing : closing.catch(() => {})
+    }
+    if (entry.inFlightClose) {
+      return throwOnError ? entry.inFlightClose : entry.inFlightClose.catch(() => {})
+    }
+    return Promise.resolve()
   }
 
   const evictExcessIdle = (newest: PoolEntry<T>) => {
@@ -152,11 +167,11 @@ export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): 
     let released = false
     return {
       resource: lease.resource,
-      async release() {
+      async release(releaseOptions?: { closeIfSole?: boolean }) {
         if (released) return
         released = true
         currentEntry.activeCount = Math.max(0, currentEntry.activeCount - 1)
-        if (lingerMs > 0 && currentEntry.activeCount === 0 && !currentEntry.retired) {
+        if (lingerMs > 0 && !releaseOptions?.closeIfSole && currentEntry.activeCount === 0 && !currentEntry.retired) {
           // Retain the last lease during the linger grace window so the shared process stays warm.
           currentEntry.lingerLease = lease
           currentEntry.idleSince = Date.now()
@@ -176,11 +191,17 @@ export function desktopRuntimePool<T>(options: DesktopRuntimePoolOptions = {}): 
 
   const handle = acquire as DesktopRuntimePoolHandle<T>
   handle.closeIdle = async () => {
-    await Promise.all([...entries.values()].filter((entry) => entry.activeCount === 0).map(releaseLingerNow))
-  }
-  handle.retireIdle = async (predicate) => {
+    const candidates = new Set([...entries.values(), ...closingEntries])
     await Promise.all(
-      [...entries.values()].filter((entry) => entry.activeCount === 0 && predicate(entry.scope)).map(releaseLingerNow)
+      [...candidates].filter((entry) => entry.activeCount === 0).map((entry) => releaseLingerNow(entry))
+    )
+  }
+  handle.retireIdle = async (predicate, retireOptions) => {
+    const candidates = new Set([...entries.values(), ...closingEntries])
+    await Promise.all(
+      [...candidates]
+        .filter((entry) => entry.activeCount === 0 && predicate(entry.scope))
+        .map((entry) => releaseLingerNow(entry, retireOptions?.throwOnError === true))
     )
   }
   handle.size = () => entries.size

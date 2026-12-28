@@ -945,9 +945,11 @@ const AgentComposerInner = ({
         connecting: view.connecting,
         permissionUnavailable: view.permissionUnavailable,
         activeModelId: info?.activeModel?.id,
-        permissionCatalog: info
-          ? getLocalSessionPermission(info)
-          : (view.idleLaunchPermission ?? view.idleHostPermission ?? view.idleMode),
+        permissionCatalog:
+          (info ? getLocalSessionPermission(info) : undefined) ??
+          view.idleLaunchPermission ??
+          view.idleHostPermission ??
+          view.idleMode,
         extraOptions: info?.configOptions?.filter(
           (option) => option.category !== 'model_config' && option.category !== 'model' && option.id !== effortId
         )

@@ -317,26 +317,6 @@ export interface LocalAgentSessionInfo extends LocalAgentModelCatalog {
   resume: boolean
 }
 
-export interface CachedAcpCapabilities {
-  schemaVersion: 1
-  updatedAt: number
-  presetId?: string
-  agentVersion?: string
-  models: LocalAgentModelCatalog['models']
-  activeModel?: LocalAgentModelCatalog['activeModel']
-  modelSelection?: LocalAgentSessionInfo['modelSelection']
-  perModelThoughtLevels?: Record<string, RuntimeEffortControl>
-  mode?: LocalAgentSelection
-  hostPermission?: LocalAgentSelection
-  launchPermission?: LocalAgentSelection
-  thoughtLevel?: RuntimeEffortControl
-  configOptions?: LocalAgentConfigOption[]
-  images: boolean
-  audio?: boolean
-  resume: boolean
-  subscriptionUsage?: true
-}
-
 export type LocalAgentSessionView = {
   providerId?: string
   presetId?: LocalAgentConfiguration['presetId']

@@ -581,6 +581,97 @@ describe('local protocol processes', () => {
     expect(stages).not.toContain('handshaking')
   })
 
+  it('routes Grok native ask_user_question and exit_plan_mode requests after claiming a prewarmed process', async () => {
+    onTestFinished(async () => {
+      await closeAcpWarmPools()
+    })
+    const questionLaunch = localLaunch({ ...fixtureConfig('acp', 'grok-question'), presetId: 'grok-build' })
+    await prewarmAcp(
+      {
+        sessionId: 'grok-prewarm-q',
+        agentId: 'agent-grok-warm-q',
+        localTarget: questionLaunch.target
+      },
+      questionLaunch.config,
+      cwd
+    )
+    const warmQuestion = await connectAcp(
+      {
+        sessionId: 'grok-live-q',
+        agentId: 'agent-grok-warm-q',
+        modelId: 'runtime:agent-grok-warm-q',
+        localTarget: questionLaunch.target
+      },
+      questionLaunch.config,
+      cwd
+    )
+    connections.push(warmQuestion)
+    expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(1)
+
+    const qEvents: AgentRuntimeEvent[] = []
+    const qDrain = (async () => {
+      for await (const event of warmQuestion.events) qEvents.push(event)
+    })()
+    const sendingQ = warmQuestion.send(input)
+    const { request: qRequest } = await waitForApproval(qEvents)
+    expect(qRequest).toMatchObject({
+      toolName: 'AskUserQuestion',
+      toolCallId: 'grok-interaction',
+      input: { responseMode: 'native-request' }
+    })
+    toolApprovalRegistry.dispatch(qRequest.approvalId, {
+      approved: true,
+      updatedInput: {
+        selections: [{ selected: ['A, B', 'C'] }, { selected: [], notes: 'Because' }, { selected: ['Show'] }],
+        answers: { 'Which?': 'A, B, C', 'Why?': 'Because', 'Preview?': 'Show' }
+      }
+    })
+    await sendingQ
+    await warmQuestion.close()
+    await qDrain
+    expect((await readWire()).find((message) => message.id === 'callback-1')?.result).toEqual({
+      outcome: 'accepted',
+      answers: { 'Which?': ['A, B', 'C'], 'Why?': ['Other'], 'Preview?': ['Show'] },
+      annotations: { 'Why?': { notes: 'Because' }, 'Preview?': { preview: 'Diagram' } }
+    })
+
+    const planLaunch = localLaunch({ ...fixtureConfig('acp', 'grok-plan'), presetId: 'grok-build' })
+    await prewarmAcp(
+      {
+        sessionId: 'grok-prewarm-p',
+        agentId: 'agent-grok-warm-p',
+        localTarget: planLaunch.target
+      },
+      planLaunch.config,
+      cwd
+    )
+    const warmPlan = await connectAcp(
+      {
+        sessionId: 'grok-live-p',
+        agentId: 'agent-grok-warm-p',
+        modelId: 'runtime:agent-grok-warm-p',
+        localTarget: planLaunch.target
+      },
+      planLaunch.config,
+      cwd
+    )
+    connections.push(warmPlan)
+    const pEvents: AgentRuntimeEvent[] = []
+    const pDrain = (async () => {
+      for await (const event of warmPlan.events) pEvents.push(event)
+    })()
+    const sendingP = warmPlan.send(input)
+    const { request: pRequest } = await waitForApproval(pEvents)
+    expect(pRequest).toMatchObject({ toolName: 'ExitPlanMode', input: { plan: '# Release plan' } })
+    toolApprovalRegistry.dispatch(pRequest.approvalId, { approved: true })
+    await sendingP
+    await warmPlan.close()
+    await pDrain
+    expect((await readWire()).filter((message) => message.id === 'callback-1').at(-1)?.result).toEqual({
+      outcome: 'approved'
+    })
+  })
+
   it('releases the OpenClaw Gateway after closing its ACP bridge', async () => {
     const dispose = vi.fn().mockResolvedValue(undefined)
     gateway.acquireGateway.mockResolvedValue({

@@ -5,11 +5,11 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import {
   getLocalPermissionChoice,
-  type CachedAcpCapabilities,
   type LocalAgentConfiguration,
   type LocalAgentModelCatalog,
   type LocalAgentSessionInfo
 } from '@shared/ai/localAgent'
+import type { CachedAcpCapabilities } from '@shared/data/cache/cacheValueTypes'
 
 import { ACP_LAUNCH_BYPASS_VALUE } from './acpPermissionPolicy'
 

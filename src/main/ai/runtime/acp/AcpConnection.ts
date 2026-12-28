@@ -342,6 +342,63 @@ const acquireSharedAcp = desktopRuntimePool<{
   idleGroupKey: (scope) => (scope as { agentId?: string }).agentId
 })
 
+type PreparingPrewarm = {
+  sessionId: string
+  cwd: string
+  promise: Promise<void>
+}
+const preparingAcpPrewarms = new Set<PreparingPrewarm>()
+
+type FailedSharedClosure = {
+  usageId: string
+  cwd: string
+  sessionId: string
+  retry: () => Promise<void>
+}
+const failedSharedAcpClosures = new Map<string, FailedSharedClosure>()
+
+async function acquireAcpWorkspaceUsage(sessionId: string, cwd: string): Promise<string | undefined> {
+  const storage = application.getExisting?.('AgentWorkspaceStorageService')
+  if (typeof storage?.acquireUsage !== 'function' || !path.isAbsolute(cwd)) return undefined
+  return storage.acquireUsage({
+    sessionId,
+    cwd,
+    owner: { kind: 'runtime', contextId: 'acp-warm:' + randomUUID() }
+  })
+}
+
+function releaseAcpWorkspaceUsage(usageId: string | undefined): void {
+  if (!usageId) return
+  application.getExisting?.('AgentWorkspaceStorageService')?.releaseUsage?.(usageId)
+}
+
+function markAcpWorkspaceUsageUnconfirmed(usageId: string | undefined): void {
+  if (!usageId) return
+  application.getExisting?.('AgentWorkspaceStorageService')?.markUsageUnconfirmed?.(usageId)
+}
+
+function wrapSharedCloseWithUsage(
+  client: ReturnType<typeof connectAcpStdio>,
+  sessionId: string,
+  cwd: string,
+  usageId: string | undefined
+): () => Promise<void> {
+  const shutdown = async () => {
+    try {
+      await client.shutdown()
+      releaseAcpWorkspaceUsage(usageId)
+      if (usageId) failedSharedAcpClosures.delete(usageId)
+    } catch (error) {
+      markAcpWorkspaceUsageUnconfirmed(usageId)
+      if (usageId) {
+        failedSharedAcpClosures.set(usageId, { usageId, cwd, sessionId, retry: shutdown })
+      }
+      throw error
+    }
+  }
+  return shutdown
+}
+
 export async function invalidateAcpWarmResources(agentId: string): Promise<void> {
   await Promise.all([
     acpWarmProcessPool.invalidateAgent(agentId),
@@ -349,7 +406,37 @@ export async function invalidateAcpWarmResources(agentId: string): Promise<void>
   ])
 }
 
+export async function closeAcpWarmSession(sessionId: string, cwd?: string): Promise<void> {
+  const matches = (itemSessionId?: string, itemCwd?: string) =>
+    itemSessionId === sessionId || (cwd !== undefined && itemCwd === cwd)
+  while ([...preparingAcpPrewarms].some((item) => matches(item.sessionId, item.cwd))) {
+    await Promise.allSettled(
+      [...preparingAcpPrewarms].filter((item) => matches(item.sessionId, item.cwd)).map((item) => item.promise)
+    )
+  }
+  await Promise.all([
+    acpWarmProcessPool.closeByWorkspace(cwd, sessionId),
+    ...(cwd !== undefined
+      ? [acquireSharedAcp.retireIdle((scope) => (scope as { cwd?: string }).cwd === cwd, { throwOnError: true })]
+      : []),
+    ...[...failedSharedAcpClosures.values()]
+      .filter((record) => matches(record.sessionId, record.cwd))
+      .map((record) => record.retry())
+  ])
+}
+
+export async function retryAcpWarmWorkspaceCleanup(usageId: string): Promise<boolean> {
+  if (await acpWarmProcessPool.retryWorkspaceCleanup(usageId)) return true
+  const failedShared = failedSharedAcpClosures.get(usageId)
+  if (!failedShared) return false
+  await failedShared.retry()
+  return true
+}
+
 export async function closeAllAcpWarmResources(): Promise<void> {
+  while (preparingAcpPrewarms.size > 0) {
+    await Promise.allSettled([...preparingAcpPrewarms].map((item) => item.promise))
+  }
   await Promise.all([acpWarmProcessPool.closeAll(), acquireSharedAcp.closeIdle()])
 }
 
@@ -359,14 +446,36 @@ export async function closeAllAcpWarmResources(): Promise<void> {
  * and handshake overhead while creating zero orphan sessions.
  */
 export async function prewarmAcpConnection(input: {
+  sessionId: string
   agentId: string
   config: LocalAgentRuntime
   cwd: string
   launchBypass: boolean
+  willResume?: boolean
   permissionMode?: AgentPermissionMode
   sessionModelOverride?: boolean
 }): Promise<void> {
-  const { agentId, config, cwd, launchBypass } = input
+  const run = runPrewarmAcpConnection(input)
+  const tracker: PreparingPrewarm = { sessionId: input.sessionId, cwd: input.cwd, promise: run }
+  preparingAcpPrewarms.add(tracker)
+  try {
+    await run
+  } finally {
+    preparingAcpPrewarms.delete(tracker)
+  }
+}
+
+async function runPrewarmAcpConnection(input: {
+  sessionId: string
+  agentId: string
+  config: LocalAgentRuntime
+  cwd: string
+  launchBypass: boolean
+  willResume?: boolean
+  permissionMode?: AgentPermissionMode
+  sessionModelOverride?: boolean
+}): Promise<void> {
+  const { sessionId, agentId, config, cwd, launchBypass, willResume } = input
   const preset = acpPreset(config.presetId)
   const localPreset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
   if (
@@ -385,6 +494,7 @@ export async function prewarmAcpConnection(input: {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 20_000)
   timer.unref?.()
+  let prewarmUsageId: string | undefined
   try {
     const { modelBinding, ...launch } = await resolveAcpLaunch(
       bypassArgs ? { ...config, args: [...bypassArgs] } : config,
@@ -394,50 +504,72 @@ export async function prewarmAcpConnection(input: {
     )
     if (modelBinding) await modelBinding.dispose().catch(() => {})
     const sharing = localPreset?.processSharing
+    const resumeMode = localPreset?.capabilities?.resumeSemantics?.mcpServersMode
+    const resumeNeedsFreshProcess = Boolean(willResume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
     const bridge = application.getExisting('LocalAgentMcpBridgeService')
     const bridgeReady = Boolean(bridge && (!(bridge instanceof BaseService) || bridge.isReady))
     const willAttachBrowserLease = resolveLocalAgentBrowserControl(config) !== 'disabled' && bridgeReady
-    // Match AcpConnection.start(): without-mcp presets with a browser lease run isolated, not shared.
+    // Match AcpConnection.start(): isolated when resume requires fresh MCP or without-mcp attaches a browser lease.
     const canShare =
       sharing !== undefined &&
+      !resumeNeedsFreshProcess &&
       !config.executableOverride &&
       !launchBypass &&
       !(sharing === 'without-mcp' && willAttachBrowserLease)
     if (canShare && SHARED_ACP_LINGER_MS > 0) {
       const capabilities = localPreset?.capabilities
       const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
-        const proc = new AcpProcess()
-        const router = sharedCallbacks()
-        const decisionRouter = createHarnessDecisionRouter()
-        const harness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
-        const client = await proc.open(config, launch, cwd, new AbortController().signal, (stdin, stdout, clientInfo) =>
-          connectAcpStdio(stdin, stdout, {
-            clientInfo,
-            backendId: runtimeId<'backend'>(agentId),
-            capabilities,
-            closeAndJoin: () => proc.close(),
-            report: (error) => logger.warn('ACP runtime operation failed', { error }),
-            authCapabilities: { terminal: true },
-            callbacks: router.callbacks,
-            events: 'per-session',
-            harness
-          })
-        )
-        if (client.signal.aborted) retire()
-        else client.signal.addEventListener('abort', retire, { once: true })
-        return { resource: { client, router, decisionRouter }, close: () => client.shutdown() }
+        const usageId = await acquireAcpWorkspaceUsage(sessionId, cwd)
+        try {
+          const proc = new AcpProcess()
+          const router = sharedCallbacks()
+          const decisionRouter = createHarnessDecisionRouter()
+          const harness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
+          const client = await proc.open(
+            config,
+            launch,
+            cwd,
+            new AbortController().signal,
+            (stdin, stdout, clientInfo) =>
+              connectAcpStdio(stdin, stdout, {
+                clientInfo,
+                backendId: runtimeId<'backend'>(agentId),
+                capabilities,
+                closeAndJoin: () => proc.close(),
+                report: (error) => logger.warn('ACP runtime operation failed', { error }),
+                authCapabilities: { terminal: true },
+                callbacks: router.callbacks,
+                events: 'per-session',
+                harness
+              })
+          )
+          if (client.signal.aborted) retire()
+          else client.signal.addEventListener('abort', retire, { once: true })
+          return {
+            resource: { client, router, decisionRouter },
+            close: wrapSharedCloseWithUsage(client, sessionId, cwd, usageId)
+          }
+        } catch (error) {
+          releaseAcpWorkspaceUsage(usageId)
+          throw error
+        }
       })
+      let failed = false
       try {
-        await withStartupSignal(
-          controller.signal,
-          () => lease.resource.client.initialize(PREWARM_ACP_EVENTS),
-          () => lease.resource.client.shutdown()
-        )
+        const abortPromise = new Promise<never>((_resolve, reject) => {
+          if (controller.signal.aborted) {
+            reject(controller.signal.reason)
+            return
+          }
+          controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
+        })
+        await Promise.race([lease.resource.client.initialize(PREWARM_ACP_EVENTS), abortPromise])
       } catch (error) {
-        await lease.resource.client.shutdown().catch(() => {})
+        failed = true
         throw error
       } finally {
-        await lease.release()
+        // Close on prewarm timeout/error only if no foreground lease is sharing this client.
+        await lease.release({ closeIfSole: failed })
       }
       return
     }
@@ -450,37 +582,45 @@ export async function prewarmAcpConnection(input: {
       env: launch.env,
       launchBypass
     }
-    await acpWarmProcessPool.prewarm(warmScope, async (signal) => {
-      const proc = new AcpProcess()
-      const router = sharedCallbacks()
-      const decisionRouter = createHarnessDecisionRouter()
-      const harness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
-      const client = await proc.open(config, launch, cwd, signal, (stdin, stdout, clientInfo) =>
-        connectAcpStdio(stdin, stdout, {
-          clientInfo,
-          backendId: runtimeId<'backend'>(agentId),
-          capabilities: localPreset?.capabilities,
-          closeAndJoin: () => proc.close(),
-          report: (error) => logger.warn('ACP runtime operation failed', { error }),
-          authCapabilities: { terminal: true },
-          callbacks: router.callbacks,
-          events: 'per-session',
-          harness
-        })
-      )
-      try {
-        await withStartupSignal(
-          signal,
-          () => client.initialize(PREWARM_ACP_EVENTS),
-          () => client.shutdown()
+    prewarmUsageId = await acquireAcpWorkspaceUsage(sessionId, cwd)
+    const ownedUsageId = prewarmUsageId
+    prewarmUsageId = undefined
+    await acpWarmProcessPool.prewarm(
+      warmScope,
+      async (signal) => {
+        const proc = new AcpProcess()
+        const router = sharedCallbacks()
+        const decisionRouter = createHarnessDecisionRouter()
+        const harness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
+        const client = await proc.open(config, launch, cwd, signal, (stdin, stdout, clientInfo) =>
+          connectAcpStdio(stdin, stdout, {
+            clientInfo,
+            backendId: runtimeId<'backend'>(agentId),
+            capabilities: localPreset?.capabilities,
+            closeAndJoin: () => proc.close(),
+            report: (error) => logger.warn('ACP runtime operation failed', { error }),
+            authCapabilities: { terminal: true },
+            callbacks: router.callbacks,
+            events: 'per-session',
+            harness
+          })
         )
-      } catch (error) {
-        await client.shutdown().catch(() => {})
-        throw error
-      }
-      return { process: proc, client, router, decisionRouter }
-    })
+        try {
+          await withStartupSignal(
+            signal,
+            () => client.initialize(PREWARM_ACP_EVENTS),
+            () => client.shutdown()
+          )
+        } catch (error) {
+          await client.shutdown().catch(() => {})
+          throw error
+        }
+        return { process: proc, client, router, decisionRouter, sessionId, usageId: ownedUsageId }
+      },
+      { sessionId, usageId: ownedUsageId }
+    )
   } catch (error) {
+    releaseAcpWorkspaceUsage(prewarmUsageId)
     logger.debug('ACP prewarm skipped or failed', { agentId, presetId: config.presetId, error })
   } finally {
     clearTimeout(timer)
@@ -916,34 +1056,43 @@ export class AcpConnection extends LocalConnection {
     let tInitialized = 0
     try {
       if (shared) {
-        const { agentId, config } = this
+        const { agentId, config, sessionId } = this
         const capabilities = this.preset?.capabilities
         const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
-          const process = new AcpProcess()
-          const router = sharedCallbacks()
-          const decisionRouter = createHarnessDecisionRouter()
-          const sharedHarness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
-          const client = await process.open(
-            config,
-            launch,
-            cwd,
-            new AbortController().signal,
-            (stdin, stdout, clientInfo) =>
-              connectAcpStdio(stdin, stdout, {
-                clientInfo,
-                backendId: runtimeId<'backend'>(agentId),
-                capabilities,
-                closeAndJoin: () => process.close(),
-                report: (error) => logger.warn('ACP runtime operation failed', { error }),
-                authCapabilities: { terminal: true },
-                callbacks: router.callbacks,
-                events: 'per-session',
-                harness: sharedHarness
-              })
-          )
-          if (client.signal.aborted) retire()
-          else client.signal.addEventListener('abort', retire, { once: true })
-          return { resource: { client, router, decisionRouter }, close: () => client.shutdown() }
+          const usageId = await acquireAcpWorkspaceUsage(sessionId, cwd)
+          try {
+            const process = new AcpProcess()
+            const router = sharedCallbacks()
+            const decisionRouter = createHarnessDecisionRouter()
+            const sharedHarness = bindAcpHarness(config.presetId, decisionRouter.decide, launch)
+            const client = await process.open(
+              config,
+              launch,
+              cwd,
+              new AbortController().signal,
+              (stdin, stdout, clientInfo) =>
+                connectAcpStdio(stdin, stdout, {
+                  clientInfo,
+                  backendId: runtimeId<'backend'>(agentId),
+                  capabilities,
+                  closeAndJoin: () => process.close(),
+                  report: (error) => logger.warn('ACP runtime operation failed', { error }),
+                  authCapabilities: { terminal: true },
+                  callbacks: router.callbacks,
+                  events: 'per-session',
+                  harness: sharedHarness
+                })
+            )
+            if (client.signal.aborted) retire()
+            else client.signal.addEventListener('abort', retire, { once: true })
+            return {
+              resource: { client, router, decisionRouter },
+              close: wrapSharedCloseWithUsage(client, sessionId, cwd, usageId)
+            }
+          } catch (error) {
+            releaseAcpWorkspaceUsage(usageId)
+            throw error
+          }
         })
         client = lease.resource.client
         const unregisterCallbacks = lease.resource.router.register(this.hostCallbacks(cwd, launch.env), (id) =>

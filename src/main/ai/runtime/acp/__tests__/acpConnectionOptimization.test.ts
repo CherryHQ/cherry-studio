@@ -4,7 +4,8 @@ import { application } from '@application'
 import { isPartDone } from '@main/ai/agentSession/ReplyLedger'
 import { desktopRuntimePool } from '@main/ai/runtime/desktopRuntimePool'
 import { stripTransientStatusParts } from '@main/ai/streamManager/persistence/PersistenceBackend'
-import type { CachedAcpCapabilities, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { CachedAcpCapabilities } from '@shared/data/cache/cacheValueTypes'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
@@ -302,6 +303,109 @@ describe('ACP connection speed & capability cache optimizations', () => {
 
     await pool.closeIdle()
     expect(closed).toEqual(expect.arrayContaining(['a2:/w1', 'a3:/w1']))
+  })
+
+  it('isolates shared prewarm timeout release when a foreground lease shares the client', async () => {
+    let closes = 0
+    const pool = desktopRuntimePool<{ id: number }>({ lingerMs: 60_000 })
+    const scope = { agentId: 'a-shared', cwd: '/repo/shared' }
+    const start = async () => ({
+      resource: { id: 1 },
+      close: async () => {
+        closes += 1
+      }
+    })
+
+    const prewarmLease = await pool(scope, start)
+    const foregroundLease = await pool(scope, start)
+
+    // Prewarm timeout releasing with closeIfSole must NOT shut down the client held by foreground.
+    await prewarmLease.release({ closeIfSole: true })
+    expect(closes).toBe(0)
+
+    // When the sole remaining holder releases with closeIfSole, it closes immediately without lingering.
+    await foregroundLease.release({ closeIfSole: true })
+    expect(closes).toBe(1)
+  })
+
+  it('tracks workspace usage across warm ACP claim, archive drain, and failed shutdown retry', async () => {
+    const releaseUsage = vi.fn()
+    const markUsageUnconfirmed = vi.fn()
+    vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
+      if (name === 'AgentWorkspaceStorageService') return { releaseUsage, markUsageUnconfirmed }
+      if (name === 'CacheService') return { getPersist: getSpy, setPersist: setSpy }
+      return undefined
+    }) as typeof application.getExisting)
+
+    const pool = new AcpWarmProcessPool({ idleTtlMs: 60_000, maxGlobalEntries: 2 })
+    const controllerA = new AbortController()
+    let failFirstShutdown = true
+    const shutdownA = vi.fn(async () => {
+      if (failFirstShutdown) {
+        failFirstShutdown = false
+        throw new Error('process busy')
+      }
+      controllerA.abort()
+    })
+    const scopeA: WarmAcpProcessScope = {
+      agentId: 'a-ws',
+      presetId: 'cline',
+      cwd: '/workspaces/sys-1',
+      executable: '/bin/cline',
+      args: ['--acp'],
+      env: {},
+      launchBypass: false
+    }
+    await pool.prewarm(
+      scopeA,
+      async () => ({
+        process: { stderr: '' } as WarmAcpProcessResource['process'],
+        router: { callbacks: {}, register: () => () => {} },
+        decisionRouter: createHarnessDecisionRouter(),
+        client: {
+          signal: controllerA.signal,
+          close: () => controllerA.abort(),
+          initialize: vi.fn(),
+          shutdown: shutdownA
+        },
+        sessionId: 'session-sys-1',
+        usageId: 'usage-1'
+      }),
+      { sessionId: 'session-sys-1', usageId: 'usage-1' }
+    )
+
+    // Archive drain fails closed when shutdown fails and marks usage unconfirmed for retry.
+    await expect(pool.closeByWorkspace('/workspaces/sys-1', 'session-sys-1')).rejects.toThrow('process busy')
+    expect(markUsageUnconfirmed).toHaveBeenCalledWith('usage-1')
+    expect(releaseUsage).not.toHaveBeenCalled()
+
+    // Retrying workspace cleanup succeeds and releases the usage hold.
+    await expect(pool.retryWorkspaceCleanup('usage-1')).resolves.toBe(true)
+    expect(releaseUsage).toHaveBeenCalledWith('usage-1')
+    await expect(pool.retryWorkspaceCleanup('usage-1')).resolves.toBe(false)
+
+    // Claiming a warm process hands off workspace protection to the live connection by releasing warm usage.
+    const controllerB = new AbortController()
+    await pool.prewarm(
+      scopeA,
+      async () => ({
+        process: { stderr: '' } as WarmAcpProcessResource['process'],
+        router: { callbacks: {}, register: () => () => {} },
+        decisionRouter: createHarnessDecisionRouter(),
+        client: {
+          signal: controllerB.signal,
+          close: () => controllerB.abort(),
+          initialize: vi.fn(),
+          shutdown: vi.fn(async () => controllerB.abort())
+        },
+        sessionId: 'session-sys-2',
+        usageId: 'usage-2'
+      }),
+      { sessionId: 'session-sys-2', usageId: 'usage-2' }
+    )
+    const claimed = await pool.claim(scopeA)
+    expect(claimed).toBeDefined()
+    expect(releaseUsage).toHaveBeenCalledWith('usage-2')
   })
 
   it('routes interactive harness requests on prewarmed/shared clients to the live owning session', async () => {

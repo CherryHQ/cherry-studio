@@ -132,6 +132,11 @@ export async function prewarmLocalRuntimeSession(
   await adapter.prewarm?.(input, config, cwd)
 }
 
+export async function closeLocalRuntimeWarmSession(sessionId: string, cwd?: string): Promise<void> {
+  const { closeWarmSession } = await import('./acp/acpDriver')
+  await closeWarmSession(sessionId, cwd)
+}
+
 export async function closeLocalRuntimeWarmPools(): Promise<void> {
   const { closeWarmPools } = await import('./acp/acpDriver')
   await closeWarmPools()
@@ -162,6 +167,10 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   }
   readonly type = 'local'
   readonly capabilities = ['agent-session'] as const
+  async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    const { retryWarmWorkspaceCleanup } = await import('./acp/acpDriver')
+    return retryWarmWorkspaceCleanup(usageId)
+  }
   validateSession(session: AgentSessionEntity) {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     if (!agent?.localRuntime?.enabled) throw new Error('Local agent is disabled')
