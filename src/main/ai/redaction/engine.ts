@@ -80,7 +80,8 @@ export function maskValuePreview(value: string, category: RedactionCategory): st
   }
 
   if (category === 'connection_string') {
-    return trimmed.replace(/\/\/([^:@/]+):([^@/]+)@/, '//$1:****@')
+    const scheme = trimmed.match(/^[a-z][a-z0-9+.-]*:\/\//i)?.[0]
+    return (scheme ?? '') + '****'
   }
 
   if (trimmed.length <= 8) {

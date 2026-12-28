@@ -8,7 +8,7 @@ const INTL_PHONE_RE = /(?<![A-Za-z0-9_])(\+[1-9]\d{0,2}[-\s]\d{2,4}[-\s]\d{3,4}[
 const CN_ID_CARD_RE =
   /(?<![A-Za-z0-9_])([1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx])(?![A-Za-z0-9_])/g
 const BANK_CARD_RE = /(?<![A-Za-z0-9_])(\d{13,19})(?![A-Za-z0-9_])/g
-const IPV4_RE = /(?<![A-Za-z0-9_.])((?:\d{1,3}\.){3}\d{1,3})(?![A-Za-z0-9_.])/g
+const IPV4_RE = /(?<![A-Za-z0-9_.])((?:\d{1,3}\.){3}\d{1,3})(?!\w|\.\w)/g
 
 const CN_ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2] as const
 const CN_ID_CHECK_CHARS = ['1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'] as const
@@ -43,11 +43,7 @@ export function passesLuhnCheck(digits: string): boolean {
 }
 
 function isValidIpv4(value: string, fullText: string, start: number): boolean {
-  // Exclude version-prefixed strings such as v1.2.3.4 or "version 1.2.3.4".
-  if (start > 0 && /[vV]/.test(fullText[start - 1])) {
-    const beforePrefix = start >= 2 ? fullText[start - 2] : ''
-    if (!beforePrefix || /[^A-Za-z0-9_]/.test(beforePrefix)) return false
-  }
+  if (/\b(?:version|ver\.?|v)[ \t]*$/i.test(fullText.slice(Math.max(0, start - 16), start))) return false
   const parts = value.split('.')
   if (parts.length !== 4) return false
   for (const part of parts) {
@@ -60,24 +56,11 @@ function isValidIpv4(value: string, fullText: string, start: number): boolean {
   return true
 }
 
-function scanRegex(
-  text: string,
-  regex: RegExp,
-  onMatch: (value: string, start: number, fullMatch: RegExpExecArray) => void
-): void {
-  regex.lastIndex = 0
-  let match: RegExpExecArray | null
-  let safetyCounter = 0
-  while ((match = regex.exec(text)) !== null) {
-    if (++safetyCounter > 5000) break
-    const value = match[1] ?? match[0]
-    if (!value) {
-      if (match[0].length === 0) regex.lastIndex++
-      continue
-    }
-    const offset = match[1] ? match[0].indexOf(match[1]) : 0
-    onMatch(value, match.index + Math.max(0, offset), match)
-    if (match[0].length === 0) regex.lastIndex++
+function scanRegex(text: string, regex: RegExp, onMatch: (value: string, start: number) => void): void {
+  let count = 0
+  for (const match of text.matchAll(regex)) {
+    if (++count > 5000) break
+    if (match[0]) onMatch(match[0], match.index)
   }
 }
 
