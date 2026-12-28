@@ -7,7 +7,6 @@ import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 
 import type { VcsChangedFile, VcsDiffScope, VcsFileChangeKind, VcsFileDiff } from '../contract'
 import { type Git, GitCommandError } from './git'
-import { readPorcelainStatus } from './status'
 
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
@@ -76,39 +75,93 @@ interface NumstatEntry {
 
 function buildArgs(
   revision: DiffRevision,
-  mode: 'name-status' | 'raw' | 'numstat' | 'patch',
+  mode: 'name-status' | 'raw' | 'numstat' | 'raw-numstat' | 'patch',
   pathFilter?: string | readonly string[]
 ): string[] {
   const args = ['--literal-pathspecs', revision.subcommand, '--find-renames']
   if (mode === 'patch') args.push('--patch')
+  else if (mode === 'raw-numstat') args.push('--raw', '--numstat', '-z')
   else args.push(`--${mode}`, '-z')
   args.push(...revision.args)
   if (pathFilter !== undefined) args.push('--', ...(typeof pathFilter === 'string' ? [pathFilter] : pathFilter))
   return args
 }
 
+export interface DiffRevisionCache {
+  get(key: string): DiffRevision | undefined
+  set(key: string, value: DiffRevision): void
+  clear(): void
+}
+
+/** Short-TTL cache shared by `readDiffSummary` and burst `readFileDiff` calls to avoid repeating `merge-base` per file. */
+export function createDiffRevisionCache(ttlMs = 1500): DiffRevisionCache {
+  const entries = new Map<string, { value: DiffRevision; expiresAt: number }>()
+  return {
+    get(key) {
+      const hit = entries.get(key)
+      if (!hit) return undefined
+      if (Date.now() > hit.expiresAt) {
+        entries.delete(key)
+        return undefined
+      }
+      return hit.value
+    },
+    set(key, value) {
+      if (entries.size >= 64) entries.clear()
+      entries.set(key, { value, expiresAt: Date.now() + ttlMs })
+    },
+    clear() {
+      entries.clear()
+    }
+  }
+}
+
+function makeRevisionCacheKey(root: string, scope: VcsDiffScope): string | null {
+  switch (scope.kind) {
+    case 'working':
+    case 'staged':
+    case 'unstaged':
+      return `${root}\0${scope.kind}`
+    case 'target':
+      return `${root}\0target\0${scope.targetBranch}`
+    default:
+      return null
+  }
+}
+
 async function resolveRevision(
   git: Git,
   root: string,
   scope: VcsDiffScope,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  revisionCache?: DiffRevisionCache
 ): Promise<DiffRevision> {
+  const cacheKey = revisionCache ? makeRevisionCacheKey(root, scope) : null
+  if (cacheKey) {
+    const cached = revisionCache?.get(cacheKey)
+    if (cached) return cached
+  }
+  let resolved: DiffRevision
   switch (scope.kind) {
     case 'working':
-      return (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal }))
+      resolved = (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal }))
         ? { subcommand: 'diff', args: ['HEAD'], includesUntracked: true }
         : { subcommand: 'diff', args: [EMPTY_TREE_OID], includesUntracked: true }
+      break
     case 'staged':
-      return { subcommand: 'diff', args: ['--cached'], includesUntracked: false }
+      resolved = { subcommand: 'diff', args: ['--cached'], includesUntracked: false }
+      break
     case 'unstaged':
-      return { subcommand: 'diff', args: [], includesUntracked: true }
+      resolved = { subcommand: 'diff', args: [], includesUntracked: true }
+      break
     case 'target': {
       assertSafeTargetBranch(scope.targetBranch)
       const mergeBase = await git.run(['merge-base', scope.targetBranch, 'HEAD'], { cwd: root, signal }).then(
         (out) => out.trim(),
         () => scope.targetBranch
       )
-      return { subcommand: 'diff', args: [mergeBase], includesUntracked: true }
+      resolved = { subcommand: 'diff', args: [mergeBase], includesUntracked: true }
+      break
     }
     case 'commit':
       assertHexOid(scope.sha, 'commit sha')
@@ -126,6 +179,66 @@ async function resolveRevision(
         includesUntracked: false
       }
   }
+  if (cacheKey) revisionCache?.set(cacheKey, resolved)
+  return resolved
+}
+
+/** Parses combined `git diff --raw --numstat -z` output in a single pass. */
+function parseRawAndNumstat(stdout: string): {
+  readonly rawEntries: RawDiffEntry[]
+  readonly stats: Map<string, NumstatEntry>
+} {
+  const tokens = stdout.split('\0')
+  const rawEntries: RawDiffEntry[] = []
+  const stats = new Map<string, NumstatEntry>()
+
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]
+    if (!token) continue
+    const trimmed = token.replace(/^\r?\n+/, '')
+    if (trimmed.startsWith(':')) {
+      const parts = trimmed.slice(1).split(' ')
+      if (parts.length < 5) continue
+      const oldOid = parts[2] ?? ''
+      const newOid = parts[3] ?? ''
+      const status = parts[4] ?? ''
+      if (!status) continue
+      const letter = status[0]
+      if (letter === 'R' || letter === 'C') {
+        const from = tokens[index + 1]
+        const to = tokens[index + 2]
+        index += 2
+        if (to) rawEntries.push({ path: to, previousPath: from ?? null, status, oldOid, newOid })
+        continue
+      }
+      const filePath = tokens[index + 1]
+      index += 1
+      if (filePath) rawEntries.push({ path: filePath, previousPath: null, status, oldOid, newOid })
+      continue
+    }
+
+    const firstTab = token.indexOf('\t')
+    const secondTab = firstTab >= 0 ? token.indexOf('\t', firstTab + 1) : -1
+    if (firstTab < 0 || secondTab < 0) continue
+    const addRaw = token.slice(0, firstTab)
+    const delRaw = token.slice(firstTab + 1, secondTab)
+    const binary = addRaw === '-' || delRaw === '-'
+    const entry = {
+      additions: binary ? 0 : Number.parseInt(addRaw, 10) || 0,
+      deletions: binary ? 0 : Number.parseInt(delRaw, 10) || 0,
+      binary
+    }
+    const filePath = token.slice(secondTab + 1)
+    if (filePath) {
+      stats.set(filePath, { path: filePath, ...entry })
+      continue
+    }
+    const to = tokens[index + 2]
+    index += 2
+    if (to) stats.set(to, { path: to, ...entry })
+  }
+
+  return { rawEntries, stats }
 }
 
 function parseRawDiff(stdout: string): RawDiffEntry[] {
@@ -288,8 +401,12 @@ async function isPathUntracked(git: Git, root: string, filePath: string, signal?
 }
 
 async function readUntrackedPaths(git: Git, root: string, signal?: AbortSignal): Promise<readonly string[]> {
-  const entries = await readPorcelainStatus(git, root, signal)
-  return entries.filter((entry) => entry.untracked).map((entry) => entry.path)
+  // `ls-files --others` skips index-vs-HEAD and tracked-file statting, ~4x faster than full `git status`.
+  const stdout = await git.run(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z'], {
+    cwd: root,
+    signal
+  })
+  return stdout.split('\0').filter(Boolean)
 }
 
 /** `git diff --no-index` exits 1 whenever the two paths differ, which is the expected outcome here. */
@@ -407,12 +524,14 @@ async function withTempBaseIndex<T>(
 export interface ReadDiffSummaryOptions {
   readonly signal?: AbortSignal
   readonly tempDir?: string
+  readonly revisionCache?: DiffRevisionCache
 }
 
 export interface ReadFileDiffOptions {
   readonly signal?: AbortSignal
   readonly full?: boolean
   readonly tempDir?: string
+  readonly revisionCache?: DiffRevisionCache
   readonly hint?: {
     readonly kind?: VcsFileChangeKind
     readonly previousPath?: string | null
@@ -454,18 +573,14 @@ export async function readDiffSummary(
   options?: ReadDiffSummaryOptions
 ): Promise<readonly VcsChangedFile[]> {
   const signal = options?.signal
-  const revision = await resolveRevision(git, root, scope, signal)
-  const [rawOut, numstatOut, rawUntrackedPaths] = await Promise.all([
-    git.run(buildArgs(revision, 'raw'), { cwd: root, signal }),
-    git.run(buildArgs(revision, 'numstat'), { cwd: root, signal }),
+  const revision = await resolveRevision(git, root, scope, signal, options?.revisionCache)
+  const [combinedOut, rawUntrackedPaths] = await Promise.all([
+    git.run(buildArgs(revision, 'raw-numstat'), { cwd: root, signal }),
     revision.includesUntracked ? readUntrackedPaths(git, root, signal) : Promise.resolve([])
   ])
 
-  const rawEntries = parseRawDiff(rawOut)
-  const [stats, trackedDigests] = await Promise.all([
-    Promise.resolve(new Map(parseNumstat(numstatOut).map((entry) => [entry.path, entry]))),
-    resolveTrackedDigests(root, rawEntries)
-  ])
+  const { rawEntries, stats } = parseRawAndNumstat(combinedOut)
+  const trackedDigests = await resolveTrackedDigests(root, rawEntries)
   let tracked: VcsChangedFile[] = rawEntries.map((entry) => {
     const statEntry = stats.get(entry.path)
     const kind = kindFromStatus(entry.status)
@@ -607,7 +722,7 @@ export async function readFileDiff(
     }
   }
 
-  const revision = await resolveRevision(git, root, scope, signal)
+  const revision = await resolveRevision(git, root, scope, signal, options?.revisionCache)
 
   if (hint?.kind && hint.kind !== 'untracked') {
     const pathArgs = hint.previousPath ? [hint.previousPath, filePath] : filePath

@@ -211,7 +211,9 @@ describe('vcsDiffSource', () => {
         authoredAt: 1000
       }
     ])
-    const status = vi.fn().mockResolvedValue(makeStatus({ dirtyCount: 1, unstagedCount: 1 }))
+    const status = vi
+      .fn()
+      .mockResolvedValue(makeStatus({ head: { kind: 'branch', name: 'feat/x' }, dirtyCount: 1, unstagedCount: 1 }))
     const summary = vi.fn().mockResolvedValue([])
     const fileDiff = vi.fn().mockResolvedValue({
       path: 'src/a.ts',
@@ -243,7 +245,7 @@ describe('vcsDiffSource', () => {
       }
     ])
     expect(resolveTargetBranch).toHaveBeenCalledWith({ workspacePath: '/repo', sessionId: 'sess-1' }, expect.anything())
-    expect(getCurrentBranch).toHaveBeenCalledWith({ workspacePath: '/repo' }, expect.anything())
+    expect(getCurrentBranch).not.toHaveBeenCalled()
     expect(commits).not.toHaveBeenCalled()
 
     const historyScopes = await vcsDiffSource.listHistoryScopes!(ctx)

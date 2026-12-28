@@ -10,6 +10,7 @@ import {
   agentDiffSourcePoint,
   type AgentDiffSourceContribution,
   type AgentSessionScope,
+  type DiffFileSummary,
   type DiffScopeDescriptor
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
@@ -2030,5 +2031,86 @@ describe('DiffReviewPanel', () => {
     } finally {
       globalThis.IntersectionObserver = prevIO
     }
+  })
+
+  it('hydrates cached scopes, file list, and diff preview synchronously across unmount/remount while revalidating in background', async () => {
+    const registry = new UiPluginRegistry()
+    let pendingRevalidate = false
+    const revalidateScopes = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const loadFileDiff = vi.fn(async (_ctx: unknown, _scopeId: string, file: DiffFileSummary) => ({
+      format: 'patch' as const,
+      path: file.path,
+      previousPath: null,
+      kind: file.kind,
+      binary: false,
+      patch: '@@ -1 +1 @@\n-old\n+cached-instant',
+      truncated: false
+    }))
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.swr',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: () =>
+              pendingRevalidate
+                ? revalidateScopes.promise
+                : Promise.resolve([
+                    {
+                      id: 'vcs:target:main',
+                      kind: 'comparison',
+                      group: 'workspace',
+                      triggerLabel: 'Compare branch',
+                      label: 'Compare main'
+                    }
+                  ]),
+            listFiles: async () => [
+              {
+                path: 'src/fast.ts',
+                previousPath: null,
+                kind: 'modified',
+                additions: 1,
+                deletions: 1,
+                binary: false,
+                contentDigest: 'fast-digest-1'
+              }
+            ],
+            loadFileDiff
+          })
+        }
+      })
+    )
+
+    const builtIn = makeTurnBuiltInSource()
+    const first = render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={registry} />
+    )
+    expect(await screen.findByText(/cached-instant/)).toBeInTheDocument()
+    expect(loadFileDiff).toHaveBeenCalledTimes(1)
+
+    // Simulate navigating to another page and returning while VCS RPCs are still in flight.
+    first.unmount()
+    pendingRevalidate = true
+
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={registry} />)
+
+    // Synchronously hydrated on first render with zero skeleton wait and zero extra loadFileDiff RPC.
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch')
+    expect(screen.getByText(/cached-instant/)).toBeInTheDocument()
+    expect(loadFileDiff).toHaveBeenCalledTimes(1)
+
+    // Resolve background revalidation cleanly.
+    revalidateScopes.resolve([
+      {
+        id: 'vcs:target:main',
+        kind: 'comparison',
+        group: 'workspace',
+        triggerLabel: 'Compare branch',
+        label: 'Compare main'
+      }
+    ])
+    await waitFor(() => expect(screen.getByText(/cached-instant/)).toBeInTheDocument())
   })
 })

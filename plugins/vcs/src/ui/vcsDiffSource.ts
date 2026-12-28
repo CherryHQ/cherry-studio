@@ -91,9 +91,6 @@ export const vcsDiffSource: AgentDiffSourceContribution = {
     const targetPromise = rpc.changes
       .resolveTargetBranch({ workspacePath, sessionId: ctx.scope.sessionId }, { signal: ctx.signal })
       .catch(() => ({ branch: null }))
-    const currentPromise = rpc.worktree
-      .getCurrentBranch({ workspacePath }, { signal: ctx.signal })
-      .catch(() => ({ branch: null }))
 
     let status: VcsStatusDto
     try {
@@ -110,14 +107,14 @@ export const vcsDiffSource: AgentDiffSourceContribution = {
       throw error
     }
 
-    const [targetRes, currentRes] = await Promise.all([targetPromise, currentPromise])
+    const targetRes = await targetPromise
 
     const t = ctx.t ?? ((key: string) => key)
     const emptyMessage = t('changes.empty')
     const scopes: DiffScopeDescriptor[] = []
 
     const targetRef = targetRes.branch?.trim() || null
-    const currentBranch = currentRes.branch?.trim() || null
+    const currentBranch = status.head?.kind === 'branch' ? status.head.name.trim() || null : null
     const sameAsCurrent = Boolean(targetRef && currentBranch && refMatchesBranch(targetRef, currentBranch))
 
     if (targetRef && !sameAsCurrent) {

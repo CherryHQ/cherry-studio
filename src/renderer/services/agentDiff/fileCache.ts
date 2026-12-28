@@ -29,8 +29,8 @@ interface PendingEntry<T> {
 export class DiffFileCache<T extends Result> {
   private readonly ready: LRUCache<string, { version: DiffCacheVersion; value: T }>
   private readonly pending = new Map<string, PendingEntry<T>>()
-  constructor(maxSize = 4 * 1024 * 1024) {
-    this.ready = new LRUCache({ max: 32, maxSize, sizeCalculation: (entry) => cost(entry.value) })
+  constructor(maxSize = 4 * 1024 * 1024, max = 32) {
+    this.ready = new LRUCache({ max, maxSize, sizeCalculation: (entry) => cost(entry.value) })
   }
   get(key: string, version: DiffCacheVersion) {
     const hit = this.ready.get(key)
@@ -102,6 +102,16 @@ export class DiffFileCache<T extends Result> {
         }
       )
     })
+  }
+  clearPrefix(prefix: string) {
+    for (const [key, item] of this.pending.entries()) {
+      if (!key.startsWith(prefix)) continue
+      item.controller.abort()
+      this.pending.delete(key)
+    }
+    for (const key of this.ready.keys()) {
+      if (key.startsWith(prefix)) this.ready.delete(key)
+    }
   }
   clear() {
     for (const item of this.pending.values()) item.controller.abort()

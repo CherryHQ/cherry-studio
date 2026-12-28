@@ -116,6 +116,11 @@ export const DiffFileSection = memo(function DiffFileSection({
     if (measured && measured > 0) lastMeasuredHeightRef.current = measured
   }, [collapsed, isDehydrated, state.layoutVersion])
 
+  const requestKey = `${ownerKey}\0${file.path}`
+  const contentVersionKey = file.contentDigest ?? file.fingerprint
+  const { loadDiff, peekDiff, loadFullContents, readFullContents, toggleReviewed, refresh, comment, openFileInEditor } =
+    actions
+
   const [preview, setPreview] = useState<{ key: string; version: string | undefined; content: DiffFileContent } | null>(
     null
   )
@@ -126,27 +131,13 @@ export const DiffFileSection = memo(function DiffFileSection({
   const [expandUnchanged, setExpandUnchanged] = useState(false)
   const seqRef = useRef(0)
 
-  const requestKey = `${ownerKey}\0${file.path}`
-  const contentVersionKey = file.contentDigest ?? file.fingerprint
-  const diffContent = preview?.key === requestKey && preview.version === contentVersionKey ? preview.content : null
-  const { loadDiff, peekDiff, loadFullContents, readFullContents, toggleReviewed, refresh, comment, openFileInEditor } =
-    actions
+  // Synchronously derive cached diff content during render so warm page/session switches paint with zero skeleton flash.
+  const cachedDiff = !collapsed && isActivated && !isDehydrated ? peekDiff(file, contextVersion, fullDiff) : undefined
+  const diffContent =
+    cachedDiff ?? (preview?.key === requestKey && preview.version === contentVersionKey ? preview.content : null)
 
   useEffect(() => {
-    if (!state.panelActive || collapsed || !isActivated || isDehydrated) return
-    const cached = peekDiff(file, contextVersion, fullDiff)
-    if (cached) {
-      setPreview((current) =>
-        current?.key === requestKey && current.version === contentVersionKey && current.content === cached
-          ? current
-          : { key: requestKey, version: contentVersionKey, content: cached }
-      )
-      setDiffLoading(false)
-      setDiffError(null)
-      setResolvedFullContents(undefined)
-      setExpandUnchanged(false)
-      return
-    }
+    if (!state.panelActive || collapsed || !isActivated || isDehydrated || cachedDiff) return
     const seq = ++seqRef.current
     const controller = new AbortController()
 
@@ -181,13 +172,13 @@ export const DiffFileSection = memo(function DiffFileSection({
     collapsed,
     isActivated,
     isDehydrated,
+    cachedDiff,
     file,
     contextVersion,
     contentVersionKey,
     fullDiff,
     requestKey,
     pluginId,
-    peekDiff,
     loadDiff
   ])
 

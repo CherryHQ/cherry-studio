@@ -1,5 +1,5 @@
 import { Check, ChevronDown, FileDiff, List, ListFilter, RefreshCw } from 'lucide-react'
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -12,8 +12,6 @@ import type {
   AgentDiffSourceContext,
   AgentDiffSourceContribution,
   AgentSessionScope,
-  DiffFileContent,
-  DiffFileFullContents,
   DiffFileSummary,
   DiffReviewTarget,
   DiffScopeDescriptor,
@@ -44,7 +42,11 @@ import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { DiffFileCache } from '@renderer/services/agentDiff'
+import {
+  type CachedDiffSessionSnapshot,
+  getRegistryDiffCache,
+  saveCachedSessionFiles
+} from '@renderer/services/agentDiff'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
@@ -326,16 +328,15 @@ function SessionDiffReviewPanel({
     })
   }, [pluginSources, builtInSource])
 
-  const [previews] = useState(() => new DiffFileCache<DiffFileContent>())
-  const [contexts] = useState(() => new DiffFileCache<DiffFileFullContents | null>())
+  const [registryCache] = useState(() => getRegistryDiffCache(registry))
+  const { previews, contexts } = registryCache
+  const sessionCachePrefix = `${sessionStorageKey ?? scope.workspacePath ?? scope.sessionId ?? '__default__'}\0`
   const [fetchScheduler] = useState(() => new DiffFetchScheduler(MAX_CONCURRENT_FILE_DIFF_FETCHES))
   useEffect(
     () => () => {
       fetchScheduler.clear()
-      previews.clear()
-      contexts.clear()
     },
-    [fetchScheduler, previews, contexts]
+    [fetchScheduler]
   )
   const [refreshSeq, setRefreshSeq] = useState(0)
   const [scopeLoads] = useState(() => {
@@ -360,21 +361,66 @@ function SessionDiffReviewPanel({
     },
     [active, scopeLoads, historyLoads, createSourceContext, pluginI18nVersion]
   )
-  const [primaryScopes, setPrimaryScopes] = useState<LoadedScopeEntry[]>([])
+
+  // Synchronously hydrate cached scopes and file lists so switching pages back to an open diff panel paints immediately.
+  const [initialHydration] = useState(() => {
+    const cached = sessionStorageKey ? registryCache.sessions.get(sessionStorageKey) : undefined
+    if (!cached) {
+      return {
+        primaryScopes: [] as LoadedScopeEntry[],
+        selectedScope: null as LoadedScopeEntry | null,
+        loadedFiles: null as { scopeKey: string; owner: LoadedScopeEntry; files: readonly DiffFileSummary[] } | null,
+        selectedFilePath: null as string | null
+      }
+    }
+    const sourceByKey = new Map(orderedSources.map((s) => [makeScopeKey(s.pluginId ?? '', s.contribution.id), s]))
+    const primary: LoadedScopeEntry[] = []
+    for (const record of cached.primaryScopes) {
+      const liveSource = sourceByKey.get(makeScopeKey(record.pluginId ?? '', record.sourceId))
+      if (!liveSource) continue
+      primary.push({
+        key: record.key,
+        pluginId: liveSource.pluginId,
+        source: liveSource.contribution,
+        descriptor: record.descriptor
+      })
+    }
+    const initialScope =
+      !targetRequest?.target && cached.selectedScopeKey
+        ? (primary.find((entry) => entry.key === cached.selectedScopeKey) ?? null)
+        : null
+    const cachedFiles = initialScope ? cached.filesByScopeKey.get(initialScope.key) : undefined
+    const initialLoadedFiles =
+      initialScope && cachedFiles ? { scopeKey: initialScope.key, owner: initialScope, files: cachedFiles } : null
+    const initialSelectedFile =
+      initialScope && cachedFiles
+        ? (cached.selectedFileByScopeKey.get(initialScope.key) ?? cachedFiles[0]?.path ?? null)
+        : null
+    return {
+      primaryScopes: primary,
+      selectedScope: initialScope,
+      loadedFiles: initialLoadedFiles,
+      selectedFilePath: initialSelectedFile
+    }
+  })
+
+  const [primaryScopes, setPrimaryScopes] = useState<LoadedScopeEntry[]>(() => initialHydration.primaryScopes)
   const [historyScopes, setHistoryScopes] = useState<LoadedScopeEntry[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const loadedScopes = useMemo(() => mergeScopedLists(primaryScopes, historyScopes), [primaryScopes, historyScopes])
-  const [scopesLoaded, setScopesLoaded] = useState(false)
-  const [selectedScope, setSelectedScope] = useState<LoadedScopeEntry | null>(null)
+  const [scopesLoaded, setScopesLoaded] = useState(() => initialHydration.primaryScopes.length > 0)
+  const [selectedScope, setSelectedScope] = useState<LoadedScopeEntry | null>(() => initialHydration.selectedScope)
   const [loadedFiles, setLoadedFiles] = useState<{
     scopeKey: string
     owner: LoadedScopeEntry
     files: readonly DiffFileSummary[]
-  } | null>(null)
+  } | null>(() => initialHydration.loadedFiles)
+  const loadedFilesRef = useRef(loadedFiles)
+  loadedFilesRef.current = loadedFiles
   const files = loadedFiles && loadedFiles.scopeKey === selectedScope?.key ? loadedFiles.files : EMPTY_FILES
   const hasAnyFiles = files.length > 0
   const [filesLoading, setFilesLoading] = useState(false)
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(() => initialHydration.selectedFilePath)
   const [pinnedTarget, setPinnedTarget] = useState<{ scopeKey: string; path: string } | null>(null)
   const [searchQuery, setSearchQuery] = useState(() => sessionRecord?.searchQuery ?? '')
   const searchQueryRef = useRef(searchQuery)
@@ -448,6 +494,21 @@ function SessionDiffReviewPanel({
     else sectionRefs.current.delete(path)
   }, [])
 
+  const getOrCreateSessionSnapshot = useCallback((): CachedDiffSessionSnapshot | null => {
+    if (!sessionStorageKey) return null
+    let snapshot = registryCache.sessions.get(sessionStorageKey)
+    if (!snapshot) {
+      snapshot = {
+        primaryScopes: [],
+        selectedScopeKey: null,
+        filesByScopeKey: new Map(),
+        selectedFileByScopeKey: new Map()
+      }
+      registryCache.sessions.set(sessionStorageKey, snapshot)
+    }
+    return snapshot
+  }, [registryCache, sessionStorageKey])
+
   const handleRefresh = useCallback(() => {
     for (const load of scopeLoads.values()) load.controller.abort()
     scopeLoads.clear()
@@ -456,15 +517,23 @@ function SessionDiffReviewPanel({
     lastHistoryBySourceKeyRef.current.clear()
     setHistoryScopes([])
     fetchScheduler.clear()
-    previews.clear()
-    contexts.clear()
+    if (sessionStorageKey) registryCache.sessions.delete(sessionStorageKey)
+    previews.clearPrefix(sessionCachePrefix)
+    contexts.clearPrefix(sessionCachePrefix)
     setRefreshSeq((prev) => prev + 1)
-  }, [scopeLoads, historyLoads, fetchScheduler, previews, contexts])
+  }, [
+    scopeLoads,
+    historyLoads,
+    fetchScheduler,
+    registryCache,
+    sessionStorageKey,
+    previews,
+    contexts,
+    sessionCachePrefix
+  ])
 
-  const ownerRef = useRef<LoadedScopeEntry | null>(null)
-  useLayoutEffect(() => {
-    ownerRef.current = loadedFiles?.owner ?? null
-  }, [loadedFiles])
+  const ownerRef = useRef<LoadedScopeEntry | null>(loadedFiles?.owner ?? null)
+  ownerRef.current = loadedFiles?.owner ?? null
 
   const peekDiff = useCallback<DiffReviewActions['peekDiff']>(
     (file, contextVersion, full) => {
@@ -472,9 +541,9 @@ function SessionDiffReviewPanel({
       if (!owner || full) return undefined
       const version = file.contentDigest ?? contextVersion ?? (owner.pluginId ? undefined : file)
       if (!version) return undefined
-      return previews.get(`${owner.key}\0${file.path}`, version)
+      return previews.get(`${sessionCachePrefix}${owner.key}\0${file.path}`, version)
     },
-    [previews]
+    [previews, sessionCachePrefix]
   )
 
   const loadDiff = useCallback<DiffReviewActions['loadDiff']>(
@@ -488,9 +557,11 @@ function SessionDiffReviewPanel({
           })
         )
       const version = !full ? (file.contentDigest ?? contextVersion ?? (owner.pluginId ? undefined : file)) : undefined
-      return version ? previews.load(`${owner.key}\0${file.path}`, version, read, signal) : read(signal)
+      return version
+        ? previews.load(`${sessionCachePrefix}${owner.key}\0${file.path}`, version, read, signal)
+        : read(signal)
     },
-    [createSourceContext, fetchScheduler, previews]
+    [createSourceContext, fetchScheduler, previews, sessionCachePrefix]
   )
 
   const loadFullContents = useCallback<DiffReviewActions['loadFullContents']>(
@@ -501,9 +572,11 @@ function SessionDiffReviewPanel({
       const ctx = createSourceContext(owner.pluginId, signal)
       const read = (readSignal: AbortSignal) => load({ ...ctx, signal: readSignal }, owner.descriptor.id, file)
       const version = file.contentDigest ?? contextVersion
-      return version ? contexts.load(`${owner.key}\0${file.path}`, version, read, signal) : read(signal)
+      return version
+        ? contexts.load(`${sessionCachePrefix}${owner.key}\0${file.path}`, version, read, signal)
+        : read(signal)
     },
-    [createSourceContext, contexts]
+    [createSourceContext, contexts, sessionCachePrefix]
   )
 
   const readFullContents = useCallback<DiffReviewActions['readFullContents']>(
@@ -716,6 +789,17 @@ function SessionDiffReviewPanel({
       if (!complete && !graceElapsed && !matched) return
       setPrimaryScopes(flatPrimary)
       setScopesLoaded(complete || timedOut || flatPrimary.length > 0)
+      if (complete || flatPrimary.length > 0) {
+        const snapshot = getOrCreateSessionSnapshot()
+        if (snapshot) {
+          snapshot.primaryScopes = flatPrimary.map((entry) => ({
+            key: entry.key,
+            pluginId: entry.pluginId,
+            sourceId: entry.source.id,
+            descriptor: entry.descriptor
+          }))
+        }
+      }
       if (request && matched) {
         userInteractedRef.current = true
         lastConsumedTargetSeqRef.current = request.seq
@@ -842,7 +926,8 @@ function SessionDiffReviewPanel({
     refreshSeq,
     targetRequest,
     builtInSource,
-    loadDeferredHistoryScopes
+    loadDeferredHistoryScopes,
+    getOrCreateSessionSnapshot
   ])
 
   // Keep an open tree interactive, but suspend its preview from the first render of a new request.
@@ -866,8 +951,13 @@ function SessionDiffReviewPanel({
     const seq = ++filesSeqRef.current
     const controller = new AbortController()
     const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const snapshot = getOrCreateSessionSnapshot()
+    if (snapshot) snapshot.selectedScopeKey = selectedScope.key
 
-    setFilesLoading(true)
+    // Keep cached files visible during background SWR revalidation instead of flashing a skeleton.
+    if (loadedFilesRef.current?.scopeKey !== selectedScope.key) {
+      setFilesLoading(true)
+    }
     void (async () => {
       try {
         const nextFiles = await selectedScope.source.listFiles(ctx, selectedScope.descriptor.id)
@@ -892,6 +982,7 @@ function SessionDiffReviewPanel({
           }
         }
         setSelectedFilePath(resolved?.path ?? null)
+        if (snapshot) saveCachedSessionFiles(snapshot, selectedScope.key, nextFiles, resolved?.path ?? null)
       } catch (error) {
         if (controller.signal.aborted || seq !== filesSeqRef.current) return
         logger.warn(`Diff source "${selectedScope.source.id}" listFiles failed`, {
@@ -906,7 +997,7 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq])
+  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq, getOrCreateSessionSnapshot])
 
   // Classify workspace-ignored files for built-in session/turn scopes when `hideIgnored` is enabled.
   const isBuiltInScope = Boolean(selectedScope && !selectedScope.pluginId)
