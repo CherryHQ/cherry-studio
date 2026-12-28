@@ -47,7 +47,7 @@ import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtr
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
 import { materializeNativeFilePart } from './fileProcessor'
-import { type PdfPageImagePart, preparePdfPageImageParts } from './pdfPageImageParts'
+import { type PdfNotePart, type PdfPageImagePart, preparePdfPageImageParts } from './pdfPageImageParts'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -341,7 +341,7 @@ async function prepareChatMessage<T extends UIMessage>(
         defer(kept, pending, handle, text || noExtractableTextNote(handle))
         const start = kept.length
         const pages = pageImages.map((image) => ({ ...image, index: start + image.index }))
-        pdfs.push({ parts: kept, handle, pages, notes })
+        pdfs.push({ parts: kept, handle, pages, notes: notes.map((note) => ({ ...note, index: start + note.index })) })
         kept.push(...parts)
         continue
       }
@@ -377,8 +377,8 @@ export async function prepareChatMessages<T extends UIMessage = UIMessage>(
   const { omitted, tokens } = allocatePageImages(pdfs.reverse().flat(), ctx.budget)
   await applyInlineCaps(pending, ctx, tokens)
   // Last, because removing parts moves the indexes that the text caps use.
-  for (const { parts, index, note } of omitted.sort((a, b) => b.index - a.index)) {
-    parts.splice(index, 2, ...(note ? [{ type: 'text' as const, text: note }] : []))
+  for (const { parts, index, count, note } of omitted.sort((a, b) => b.index - a.index)) {
+    parts.splice(index, count, ...(note ? [{ type: 'text' as const, text: note }] : []))
   }
   return prepared
 }
@@ -388,19 +388,21 @@ interface PendingPdf {
   parts: UIMessage['parts']
   handle: string
   pages: PdfPageImagePart[]
-  /** Text that stays in the request whatever the allocation does. */
-  notes: string[]
+  /** Text that stays in the request unless even the notes do not fit. */
+  notes: PdfNotePart[]
 }
 
+/** Parts to remove: a page image (label and file) or a note, optionally replaced by `note`. */
 interface OmittedPageImage {
   parts: UIMessage['parts']
   index: number
-  /** Set on the first omitted page of each PDF, for all of them. */
+  count: number
   note?: string
 }
 
 const noRoomNote = (handle: string, pages: PdfPageImagePart[]) =>
   `Pages of PDF "${handle}" not sent as images, because the request has no room: ${pages.map((page) => page.pageNumber).join(', ')}.`
+const NO_ROOM_FOR_NOTES = 'Pages of the attached PDFs were not sent as images, because the request has no room.'
 
 /**
  * Reserve room for page images that fit, and return the tokens left for text.
@@ -419,7 +421,18 @@ function allocatePageImages(pdfs: PendingPdf[], budget: AttachmentBudget | undef
   }))
   let tokens = budget.tokens
   for (const { notes, reserve } of priced) {
-    tokens -= reserve + notes.reduce((sum, note) => sum + price(note), 0)
+    tokens -= reserve + notes.reduce((sum, note) => sum + price(note.text), 0)
+  }
+  // The per-PDF notes alone are too large: send no page images and one short note for all PDFs.
+  if (tokens < 0) {
+    const removals = priced.flatMap(({ parts, pages, notes }) => [
+      ...pages.map(({ index }) => ({ parts, index, count: 2 })),
+      ...notes.map(({ index }) => ({ parts, index, count: 1 }))
+    ])
+    // `pdfs` is newest first, so the note goes where the newest PDF's first removed part was.
+    const first = removals.filter(({ parts }) => parts === removals[0]?.parts).sort((a, b) => a.index - b.index)[0]
+    omitted.push(...removals.map((removal) => (removal === first ? { ...removal, note: NO_ROOM_FOR_NOTES } : removal)))
+    return { omitted, tokens: Math.max(0, budget.tokens - (first ? price(NO_ROOM_FOR_NOTES) : 0)) }
   }
 
   for (const { parts, handle, pages, reserve, costs } of priced) {
@@ -434,7 +447,9 @@ function allocatePageImages(pdfs: PendingPdf[], budget: AttachmentBudget | undef
       tokens -= costs[i]
       return false
     })
-    left.forEach(({ index }, i) => omitted.push({ parts, index, note: i ? undefined : noRoomNote(handle, left) }))
+    left.forEach(({ index }, i) =>
+      omitted.push({ parts, index, count: 2, note: i ? undefined : noRoomNote(handle, left) })
+    )
   }
   return { omitted, tokens: Math.max(0, tokens) }
 }

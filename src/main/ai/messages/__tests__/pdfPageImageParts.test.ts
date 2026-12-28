@@ -264,12 +264,10 @@ describe('scanned PDF attachments', () => {
     const parts = await prepare()
 
     expect(parts.filter((part) => part.type === 'file')).toHaveLength(1)
-    for (const page of [1, 3, 4, 5]) {
-      expect(parts).toContainEqual({
-        type: 'text',
-        text: `Page ${page} of PDF "bid.pdf" could not be sent as an image.`
-      })
-    }
+    expect(parts).toContainEqual({
+      type: 'text',
+      text: 'Pages of PDF "bid.pdf" that could not be sent as images: 1, 3, 4, 5.'
+    })
   })
 
   it('reports a damaged inline image or image mask, which pdf.js drops without a trace', async () => {
@@ -287,7 +285,7 @@ describe('scanned PDF attachments', () => {
     expect(parts.slice(1).map((part) => (part.type === 'text' ? part.text : part.type))).toEqual([
       '[PDF "bid.pdf" page 1]',
       'file',
-      ...[2, 3, 4].map((page) => `Page ${page} of PDF "bid.pdf" could not be sent as an image.`)
+      'Pages of PDF "bid.pdf" that could not be sent as images: 2, 3, 4.'
     ])
   })
 
@@ -303,9 +301,9 @@ describe('scanned PDF attachments', () => {
     const parts = await prepare()
 
     expect(parts.slice(1).map((part) => (part.type === 'text' ? part.text : part.type))).toEqual([
-      ...[1, 2, 3].map((page) => `Page ${page} of PDF "bid.pdf" could not be sent as an image.`),
       '[PDF "bid.pdf" page 4]',
-      'file'
+      'file',
+      'Pages of PDF "bid.pdf" that could not be sent as images: 1, 2, 3.'
     ])
   })
 
@@ -313,7 +311,10 @@ describe('scanned PDF attachments', () => {
     await uploadPdf(['scan', 'noise'])
 
     const first = await prepare()
-    expect(first).toContainEqual({ type: 'text', text: 'Page 2 of PDF "bid.pdf" could not be sent as an image.' })
+    expect(first).toContainEqual({
+      type: 'text',
+      text: 'Pages of PDF "bid.pdf" that could not be sent as images: 2.'
+    })
     expect(await prepare()).toEqual(first)
     expect(read).toHaveBeenCalledTimes(1)
 
@@ -352,6 +353,39 @@ describe('scanned PDF attachments', () => {
       expect(notes).toHaveLength(1)
     }
     expect(await footprint(parts)).toBeLessThan(contextWindow)
+  })
+
+  it('keeps one failure note per PDF inside a small context window', async () => {
+    await uploadPainted(Array.from({ length: 10 }, () => ({ kind: 'inline', data: JPEG2000, size: ['', ''] })))
+    const contextWindow = 4_096
+    const { budget, footprint } = await openAiVision(contextWindow)
+    const names = [0, 1, 2, 3].map((index) => 'a1'.repeat(60) + index)
+
+    const parts = await prepare(VISION, budget, [messageWith(...names)])
+
+    for (const name of names) {
+      const notes = parts.filter((part) => part.type === 'text' && part.text.startsWith(`Pages of PDF "${name}.pdf"`))
+      expect(notes).toEqual([
+        { type: 'text', text: expect.stringMatching(/could not be sent as images: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10\.$/) }
+      ])
+    }
+    expect(await footprint(parts)).toBeLessThan(contextWindow)
+  })
+
+  it('replaces the notes of several PDFs with one short note when even the notes do not fit', async () => {
+    await uploadPdf(['scan', 'jpeg2000'], { scanData: JPEG2000.subarray(0, 100) })
+    const { budget } = await openAiVision(4_096)
+    const names = [0, 1, 2, 3].map((index) => 'a1'.repeat(60) + index)
+    const small = { ...budget, tokens: 300 }
+
+    const parts = await prepare(VISION, small, [messageWith(...names)])
+
+    expect(parts.filter((part) => part.type === 'file')).toEqual([])
+    const notes = parts.filter((part) => part.type === 'text' && part.text.includes('sent as image'))
+    expect(notes).toEqual([
+      { type: 'text', text: 'Pages of the attached PDFs were not sent as images, because the request has no room.' }
+    ])
+    expect(budget.price(notes[0].type === 'text' ? notes[0].text : '')).toBeLessThan(small.tokens)
   })
 
   it('tells the model when an unreadable PDF cannot be sent as page images', async () => {

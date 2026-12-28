@@ -31,6 +31,12 @@ async function loadPdfPageImages(entryId: FileEntryId, signal?: AbortSignal): Pr
   return result
 }
 
+/** A note in `parts` at `index`. */
+export interface PdfNotePart {
+  index: number
+  text: string
+}
+
 /** A page image in `parts`: its label is at `index` and its file part follows. */
 export interface PdfPageImagePart {
   index: number
@@ -45,7 +51,7 @@ export async function preparePdfPageImageParts(
   entryId: FileEntryId,
   handle: string,
   signal?: AbortSignal
-): Promise<{ text: string; parts: UIMessage['parts']; pageImages: PdfPageImagePart[]; notes: string[] }> {
+): Promise<{ text: string; parts: UIMessage['parts']; pageImages: PdfPageImagePart[]; notes: PdfNotePart[] }> {
   let result: PdfPageImages
   try {
     result = await loadPdfPageImages(entryId, signal)
@@ -61,16 +67,18 @@ export async function preparePdfPageImageParts(
       logger.warn('Could not extract PDF text', { entryId, error: textError })
     }
     const note = `Page images from PDF "${handle}" could not be read.`
-    return { text, parts: [{ type: 'text', text: note }], pageImages: [], notes: [note] }
+    return { text, parts: [{ type: 'text', text: note }], pageImages: [], notes: [{ index: 0, text: note }] }
   }
 
   const parts: UIMessage['parts'] = []
   const pageImages: PdfPageImagePart[] = []
-  const notes: string[] = []
+  const notes: PdfNotePart[] = []
   const addNote = (text: string) => {
-    notes.push(text)
+    notes.push({ index: parts.length, text })
     parts.push({ type: 'text', text })
   }
+  // One note per PDF, so a long file name is not repeated for every failed page.
+  const failedPages: number[] = []
   for (const { pageNumber, image } of result.pages) {
     if (image) {
       const { data, width, height } = image
@@ -81,8 +89,11 @@ export async function preparePdfPageImageParts(
         { type: 'file', mediaType: 'image/jpeg', url: `data:image/jpeg;base64,${Buffer.from(data).toString('base64')}` }
       )
     } else {
-      addNote(`Page ${pageNumber} of PDF "${handle}" could not be sent as an image.`)
+      failedPages.push(pageNumber)
     }
+  }
+  if (failedPages.length) {
+    addNote(`Pages of PDF "${handle}" that could not be sent as images: ${failedPages.join(', ')}.`)
   }
   if (result.omittedPageCount) {
     addNote(
