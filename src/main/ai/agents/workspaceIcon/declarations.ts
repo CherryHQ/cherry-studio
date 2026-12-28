@@ -155,7 +155,7 @@ export async function readAppDeclarations(reader: DeclarationReader, root: strin
   // A tool dependency alone does not establish ownership of a generic build directory.
   let hasDesktopConfig = !!dependency('electron-builder') && hasInlineBuilderConfig(inlineBuild)
   let hasBuildResources = false
-  const electron = (config: Data) => {
+  const electron = async (config: Data) => {
     const dir = object(config.directories).buildResources
     // Strip just the separator we append below. Keep absolute paths and doubled separators invalid.
     const folder = typeof dir === 'string' ? dir.replace(/\/$/, '') : 'build'
@@ -165,19 +165,21 @@ export async function readAppDeclarations(reader: DeclarationReader, root: strin
       for (const file of BUILD_ICON_FILES) addImage(resources, root, folder + '/' + file)
     }
     for (const icon of [config.icon, ...BUILDER_PLATFORMS.map((platform) => object(config[platform]).icon)]) {
-      addDesktop(root, icon)
-      // Builder also resolves literal paths against its resources folder.
-      if (typeof icon !== 'string' || !localPath('', icon)) continue
-      addDesktop(root, folder + '/' + icon)
+      // Builder resolves a literal in buildResources first. Only independent variants compete on quality.
+      const relative = imagePath('', icon)
+      if (!relative) continue
+      const resource = localPath(root, folder + '/' + relative)
+      if (resource && (await reader.fingerprint(resource))) desktopImages.add(resource)
+      else desktopImages.add(posix.join(root, relative))
     }
   }
   add(pkg.icon)
-  electron(inlineBuild)
+  await electron(inlineBuild)
   for (const path of BUILDER_FILES) {
     const config = await load(path)
     // A dedicated builder configuration identifies the desktop app even with the default app ID.
     if (Object.keys(config).length) hasDesktopConfig = true
-    electron(config)
+    await electron(config)
   }
   const expoConfig = Object.keys(expoFile).length ? expoFile : appFile
   const vite = dependency('vite')

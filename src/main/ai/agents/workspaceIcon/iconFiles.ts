@@ -160,8 +160,10 @@ export function iconFiles(root: IconRoot, signal: AbortSignal): IconFileSource {
       entries = await read(target, location.stat, limit, signal)
     } catch (error) {
       if (error instanceof DirectoryScanLimit) {
-        totalEntries += limit
+        // All directory readers stop at the first extra entry. Discard the listing, not its cost.
+        totalEntries += limit + 1
         await verify(relative, true, version)
+        if (totalEntries >= ICON_LIMITS.entries) throw new DirectoryScanLimit('scan')
       }
       throw error
     }

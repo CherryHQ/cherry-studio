@@ -222,8 +222,18 @@ describe('application declaration boundaries', () => {
       throw new DirectoryScanLimit()
     })
     const app = await readAppDeclarations(reader, '', new Set(['package.json', 'src-tauri']))
-    expect(app.desktopImages).toEqual(new Set(['root.png', 'res/root.png']))
+    expect(app.desktopImages).toEqual(new Set(['root.png']))
     expect(app.resources).toContain('res/icon.png')
+  })
+
+  it('expands a Builder Icon Composer bundle once under the resource directory', async () => {
+    const reader = fixture({
+      'app/electron-builder.yml': 'mac:\n  icon: Studio.icon',
+      'app/build/Studio.icon/icon.json': '{}',
+      'app/Studio.icon/icon.json': '{}'
+    })
+    const app = await readAppDeclarations(reader, 'app')
+    expect(app.desktopImages).toEqual(new Set(['app/build/Studio.icon/icon.json']))
   })
 
   it('applies byte and nesting limits to valid JSON already read from a bundle', () => {
