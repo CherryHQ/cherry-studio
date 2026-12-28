@@ -92,7 +92,12 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
         incomplete('Privacy redaction rule match limit exceeded')
         break
       }
-      if (match[0]) onMatch(match[0], match.index, match)
+      if (match[0]) {
+        onMatch(match[0], match.index, match)
+      } else if (match[1] && match.indices?.[1]) {
+        // Saved lookaround rules may capture the sensitive text outside the empty match.
+        onMatch(match[1], match.indices[1][0], match)
+      }
     }
   }
 
@@ -164,7 +169,7 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
     if (!rule.enabled || (timedOut && rule.isRegex)) continue
     if (validateCustomRulePattern(rule.pattern, rule.isRegex) !== null) continue
     const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
-    const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
+    const regex = new RegExp(source, rule.isRegex ? 'dgu' : 'giu')
     const scan = () =>
       scanRegex(regex, (value, start) => {
         spans.push({

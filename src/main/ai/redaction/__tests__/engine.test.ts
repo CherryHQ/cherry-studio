@@ -34,6 +34,16 @@ describe('redaction engine and false-positive filter', () => {
     ])
   })
 
+  it('masks the captured text at its real offset for saved zero-width rules', () => {
+    const text = 'ref: customer-blue and ref: customer-green'
+    const pattern = '(?=ref: (customer-[a-z]+))'
+    const spans = detectSensitiveSpans(text, {
+      ...DEFAULT_REDACTION_SETTINGS,
+      customRules: [{ id: '1', name: 'Customer', pattern, isRegex: true, category: 'custom', enabled: true }]
+    })
+    expect(spans.map((span) => text.slice(span.start, span.end))).toEqual(['customer-blue', 'customer-green'])
+  })
+
   it('shares a slow custom regex timeout across messages while preserving built-in and literal protection', async () => {
     const settings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,
