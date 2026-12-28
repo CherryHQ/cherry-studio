@@ -3809,6 +3809,41 @@ describe('ChatComposer', () => {
     }
   })
 
+  it('keeps separate drafts when switching away from an attachment', async () => {
+    const cache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(cache.get)
+    vi.mocked(cacheService.set).mockImplementation(cache.set)
+    mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    const composer = (id: string) => (
+      <QuickPanelProvider>
+        <ChatComposer topic={{ ...topic, id }} onSend={vi.fn()} />
+      </QuickPanelProvider>
+    )
+    const user = userEvent.setup()
+    const view = render(composer('topic-2'))
+    await user.click(screen.getByRole('textbox'))
+    const editor = await waitFor(() => {
+      const input = view.container.querySelector<HTMLElement>(
+        '[data-ui~="part:composer-input"] [contenteditable="true"]'
+      )
+      expect(input).toBeInTheDocument()
+      return input!
+    })
+    act(() => editor.focus())
+    await user.paste('Reply for B')
+    view.rerender(composer(topic.id))
+    await user.paste('Notes for A')
+    mocks.files = [{ fileTokenSourceId: 'a', name: 'notes.txt', path: '/tmp/notes.txt' }]
+    view.rerender(composer(topic.id))
+    await waitFor(() => expect(editor).toHaveTextContent('notes.txt'))
+    view.rerender(composer('topic-2'))
+    expect(editor).toHaveTextContent(/^Reply for B$/)
+    view.rerender(composer(topic.id))
+    expect(editor).toHaveTextContent('Notes for A')
+    expect(editor).toHaveTextContent('notes.txt')
+    expect(cache.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'Reply for B' })
+  })
+
   it('isolates drafts when switching between topics', async () => {
     const drafts = new Map<string, unknown>()
     vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
