@@ -9,6 +9,7 @@
   "agent.askUserQuestion.next": "下一個",
   "agent.askUserQuestion.previous": "上一個",
   "agent.askUserQuestion.progress": "第{{current}}項，共{{total}}項",
+  "agent.askUserQuestion.recommended": "推薦",
   "agent.askUserQuestion.skip": "跳過",
   "agent.askUserQuestion.skipInterview": "略過提問，直接擬定計畫",
   "agent.askUserQuestion.submit": "提交",
