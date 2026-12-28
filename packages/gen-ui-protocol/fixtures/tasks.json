@@ -1,0 +1,67 @@
+{
+  "elements": [
+    { "id": "card", "type": "Card", "props": { "title": "Checks" }, "children": ["filter", "tasks", "notes"] },
+    {
+      "id": "filter",
+      "type": "RadioGroup",
+      "props": {
+        "name": "status",
+        "label": "Show",
+        "direction": "horizontal",
+        "options": ["All", "Failed", "Passed"],
+        "defaultValue": "All"
+      }
+    },
+    {
+      "id": "tasks",
+      "type": "Table",
+      "props": {
+        "columns": [
+          { "key": "title", "label": "Task", "width": "fill", "overflow": "truncate", "sort": "text" },
+          { "key": "state", "label": "Status", "width": "content", "overflow": "wrap" },
+          { "key": "time", "label": "Seconds", "align": "end", "sort": "number" },
+          { "key": "action", "label": "Details", "width": "content" }
+        ],
+        "filter": { "field": "status", "key": "state", "all": "All" }
+      },
+      "children": ["build", "test"]
+    },
+    {
+      "id": "build",
+      "type": "TableRow",
+      "props": { "data": { "title": "Build", "state": "Failed", "time": 12 } },
+      "children": ["buildTitle", "buildState", "buildTime", "buildAction"]
+    },
+    { "id": "buildTitle", "type": "Text", "props": { "text": "Build" } },
+    { "id": "buildState", "type": "Badge", "props": { "label": "Failed", "tone": "error" } },
+    { "id": "buildTime", "type": "Text", "props": { "text": "12" } },
+    {
+      "id": "buildAction",
+      "type": "Button",
+      "props": { "label": "Open build", "actionRef": "open-build", "variant": "outline" }
+    },
+    {
+      "id": "test",
+      "type": "TableRow",
+      "props": { "data": { "title": "Test", "state": "Passed", "time": 2 } },
+      "children": ["testTitle", "testState", "testTime", "testAction"]
+    },
+    { "id": "testTitle", "type": "Text", "props": { "text": "Test" } },
+    { "id": "testState", "type": "Badge", "props": { "label": "Passed", "tone": "success" } },
+    { "id": "testTime", "type": "Text", "props": { "text": "2" } },
+    {
+      "id": "testAction",
+      "type": "Button",
+      "props": { "label": "Open test", "actionRef": "open-test", "variant": "outline" }
+    },
+    { "id": "notes", "type": "List", "props": {}, "children": ["note"] },
+    {
+      "id": "note",
+      "type": "Grid",
+      "props": { "columns": 2, "widths": ["content", "fill"] },
+      "children": ["noteIcon", "noteText"]
+    },
+    { "id": "noteIcon", "type": "Icon", "props": { "name": "info" } },
+    { "id": "noteText", "type": "Text", "props": { "text": "Timings exclude queue time." } }
+  ]
+}

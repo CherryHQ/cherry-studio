@@ -117,6 +117,7 @@ export const WorkspaceGitHubStatusSchema = z.object({
   targetBranch: z.string().nullable().optional(),
   isDefaultBranch: z.boolean(),
   hasUpstream: z.boolean(),
+  publishedBranch: z.boolean().optional(),
   ahead: z.number().int().nonnegative(),
   behind: z.number().int().nonnegative(),
   dirtyCount: z.number().int().nonnegative(),

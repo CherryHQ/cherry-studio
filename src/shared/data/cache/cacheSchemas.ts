@@ -743,6 +743,8 @@ export type MainPersistCacheSchema = {
   // Last completed automatic-backup attempt (or manual backup) per backend.
   // AutoBackupService owns this restart-safe scheduling baseline.
   'backup.auto_sync.last_attempt_times': Record<AutoBackupType, number | null>
+  // Plain interval schedules need a starting point even before the first attempt.
+  'backup.auto_sync.first_interval_starts': Partial<Record<AutoBackupType, number>>
   // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
   'cherry_cloud.notification_cursors': Record<string, string>
   'cherryin.models.last_attempt_at': number | null
@@ -769,6 +771,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'skill.marketplace.members': {},
   'browser.favicons': {},
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
+  'backup.auto_sync.first_interval_starts': {},
   'cherry_cloud.notification_cursors': {},
   'cherryin.models.last_attempt_at': null,
   'codex.client_version': { version: null, checkedAt: null },

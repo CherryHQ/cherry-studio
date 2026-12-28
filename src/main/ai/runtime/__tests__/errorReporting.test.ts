@@ -1,5 +1,16 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@main/i18n', async () => {
+  const { default: english } = await import('@main/i18n/locales/en-us.json')
+  return {
+    t: (key: string, params?: Record<string, string | number>) => {
+      const template = (english as Record<string, string>)[key] ?? key
+      if (!params) return template
+      return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, name) => (name in params ? String(params[name]) : match))
+    }
+  }
+})
 
 import { logAiFailure } from '@main/ai/errorReporting'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -64,5 +75,31 @@ describe('runtime reporting decisions', () => {
     expect(
       getSentryLogContext({ level: 'error', stack: received.stack, reportingHandled: received.reportingHandled })
     ).toBeUndefined()
+  })
+
+  it('classifies Claude refusal results as expected content failures', () => {
+    const failure = classifyClaudeFailure(
+      new ClaudeCodeResultError(
+        {
+          message:
+            "API Error: cherryin:google/gemini-3.6-flash[1m] can't help with this. Start a new session to continue.",
+          subtype: 'success',
+          errors: [],
+          stopReason: 'refusal'
+        },
+        {
+          refusalAttribution: {
+            primary: {
+              isFirstPartyAnthropic: false,
+              providerId: 'cherryin',
+              providerName: 'CherryIN',
+              modelId: 'google/gemini-3.6-flash'
+            }
+          }
+        }
+      )
+    )
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'content', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
   })
 })

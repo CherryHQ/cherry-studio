@@ -1,8 +1,8 @@
 import * as z from 'zod'
 
-import { remoteFailureSchema } from '../errors'
 import { executionFailureSchema } from '../failure'
 import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText } from '../values'
+import { method } from './primitives'
 import { contentRefSchema, workspaceSelectionSchema } from './resources'
 
 export const taskStatusSchema = z.enum(['active', 'paused', 'completed', 'missed'])
@@ -74,39 +74,29 @@ export const taskRunSchema = z.discriminatedUnion('status', [
 ])
 
 export const taskMethods = {
-  'agent.tasks.list': {
-    params: z.strictObject({
+  'agent.tasks.list': method(
+    z.strictObject({
       ...pageParams,
       agentId: opaqueId.optional(),
       statuses: z.array(taskStatusSchema).min(1).max(4).optional()
     }),
-    result: pageOf(taskSummarySchema),
-    errors: remoteFailureSchema
-  },
-  'agent.tasks.get': {
-    params: z.strictObject({ taskId: opaqueId }),
-    result: z.looseObject({ task: taskDetailSchema }),
-    errors: remoteFailureSchema
-  },
-  'agent.tasks.runs.list': {
-    params: z.strictObject({ taskId: opaqueId, ...pageParams }),
-    result: pageOf(taskRunSchema),
-    errors: remoteFailureSchema
-  },
-  'agent.tasks.runs.get': {
-    params: z.strictObject({ taskId: opaqueId, runId: opaqueId }),
-    result: z.looseObject({ run: taskRunSchema }),
-    errors: remoteFailureSchema
-  },
-  'agent.tasks.content.read': {
-    params: z.strictObject({
+    pageOf(taskSummarySchema)
+  ),
+  'agent.tasks.get': method(z.strictObject({ taskId: opaqueId }), z.looseObject({ task: taskDetailSchema })),
+  'agent.tasks.runs.list': method(z.strictObject({ taskId: opaqueId, ...pageParams }), pageOf(taskRunSchema)),
+  'agent.tasks.runs.get': method(
+    z.strictObject({ taskId: opaqueId, runId: opaqueId }),
+    z.looseObject({ run: taskRunSchema })
+  ),
+  'agent.tasks.content.read': method(
+    z.strictObject({
       taskId: opaqueId,
       contentId: opaqueId,
       revision: decimal,
       offset: decimal,
       maxBytes: z.number().int().min(1).max(24_576)
     }),
-    result: z.looseObject({
+    z.looseObject({
       contentId: opaqueId,
       revision: decimal,
       offset: decimal,
@@ -114,9 +104,8 @@ export const taskMethods = {
       nextOffset: decimal,
       eof: z.boolean(),
       sha256: digest
-    }),
-    errors: remoteFailureSchema
-  }
+    })
+  )
 }
 
 export type TaskMethod = keyof typeof taskMethods

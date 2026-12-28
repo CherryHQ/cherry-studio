@@ -6,7 +6,7 @@ import path from 'node:path'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 
 import { type CloneProgressUpdate, createCloneProgressStream, sanitizeCloneLogLine } from '../contract/cloneProgress'
-import { isValidGitBranchName, type ParsedGitRemoteUrl, parseGitRemoteUrl } from '../remoteUrl'
+import { isValidGitBranchName, type ParsedGitRemoteUrl, parseGitRemoteUrl } from '../contract/remoteUrl'
 import { type Git, GitCommandError, GitUnavailableError } from './git'
 import { currentHeadRef, readRepo } from './repo'
 import { isSafeManagedRoot } from './worktreeProvisioner'
