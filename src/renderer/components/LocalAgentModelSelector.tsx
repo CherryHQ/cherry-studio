@@ -93,9 +93,14 @@ export function LocalAgentModelSelector({
     () => Object.fromEntries(MODEL_SELECTOR_TAGS.map((tag) => [tag, false])) as Record<ModelSelectorTag, boolean>
   )
   const listboxId = useId()
+  // Tags come from visible rows only, matching the conversation selector: a capability
+  // carried solely by a hidden CherryAI model must not stay selectable and empty the list.
   const availableTags = useMemo(
-    () => MODEL_SELECTOR_TAGS.filter((tag) => models.some((model) => model.tags?.includes(tag))),
-    [models]
+    () =>
+      MODEL_SELECTOR_TAGS.filter((tag) =>
+        models.some((model) => modelVisibilityFilter(model) && model.tags?.includes(tag))
+      ),
+    [models, modelVisibilityFilter]
   )
   const selectedTags = useMemo(() => availableTags.filter((tag) => tagSelection[tag]), [availableTags, tagSelection])
   const resetFocus = () => {

@@ -12,7 +12,7 @@ import type { AgentEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
-import { useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
+import { isManagedCherryLocalAgentModel, useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
 
 const gatewayState = vi.hoisted(() => ({ start: vi.fn<() => Promise<boolean>>() }))
 vi.mock('@renderer/hooks/useApiGateway', () => ({
@@ -94,6 +94,29 @@ beforeEach(() => {
     }
     throw new Error(`Unexpected route ${route}`)
   })
+})
+
+it.each([
+  [{ id: 'anything', providerId: 'cherryai' }, true],
+  [{ id: 'gateway-model:cherryai-subscription::deepseek-chat', providerId: 'cherryai-subscription' }, true],
+  [{ id: 'gateway-model:cherryai::qwen' }, true],
+  [{ id: 'cherryai::qwen' }, true],
+  [{ id: 'cherryai-subscription:deepseek-chat' }, true],
+  // Pi ACP session receipt: gateway provider segment precedes the gateway address.
+  [{ id: 'cherry-gateway/cherryai-subscription:deepseek-chat' }, true],
+  [{ id: 'cherry-gateway/cherryai:qwen' }, true],
+  // DeepSeek Harness JSON `[route, address]` session id.
+  [{ id: '["cherry-studio-codemate-gateway","cherryai-subscription:saved"]' }, true],
+  // Qwen gateway alias suffix and Antigravity gateway path.
+  [{ id: 'cherryai-subscription:deepseek-chat(openai)' }, true],
+  [{ id: 'gemini-api://cherryai-subscription/models/deepseek-chat' }, true],
+  [{ id: 'cherry-gateway/openai:gpt-5' }, false],
+  [{ id: 'gateway-model:openai::gpt-5', providerId: 'openai' }, false],
+  [{ id: 'openai:gpt-5' }, false],
+  [{ id: 'anthropic/claude-sonnet' }, false],
+  [{ id: 'cherry-studio-codemate-gateway' }, false]
+] as const)('classifies local-agent model %j as managed Cherry: %s', (model, expected) => {
+  expect(isManagedCherryLocalAgentModel(model)).toBe(expected)
 })
 
 it('offers only native models and Cherry models through the gateway', () => {

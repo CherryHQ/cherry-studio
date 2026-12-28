@@ -483,6 +483,64 @@ describe('local agent model search', () => {
     expect(onSelect).toHaveBeenCalledWith('openai:gpt-5')
   })
 
+  it('hides Pi ACP session CherryAI rows when hidden while keeping other gateway models', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn(async () => true)
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[
+          {
+            id: 'cherry-gateway/cherryai-subscription:deepseek-chat',
+            name: 'Pi Subscription DeepSeek',
+            source: 'native'
+          },
+          { id: 'cherry-gateway/openai:gpt-5', name: 'Pi GPT 5', source: 'native' },
+          { id: 'anthropic/claude-sonnet', name: 'Claude Sonnet', source: 'native' }
+        ]}
+        value="cherry-gateway/cherryai-subscription:deepseek-chat"
+        loaded
+        onLoad={async () => {}}
+        onSelect={onSelect}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.queryByRole('option', { name: 'Pi Subscription DeepSeek' })).not.toBeInTheDocument()
+    expect(screen.queryByText('cherry-gateway/cherryai-subscription:deepseek-chat')).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Pi GPT 5' })).toBeVisible()
+    await user.click(screen.getByRole('option', { name: 'Pi GPT 5' }))
+    expect(onSelect).toHaveBeenCalledWith('cherry-gateway/openai:gpt-5')
+  })
+
+  it('does not offer capability tags carried only by hidden CherryAI models', async () => {
+    const user = userEvent.setup()
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[
+          {
+            id: 'gateway-model:cherryai-subscription::deepseek-chat',
+            name: 'Subscription DeepSeek',
+            providerId: 'cherryai-subscription',
+            source: 'gateway',
+            group: 'Cherry Cloud',
+            tags: ['image-recognition', 'free']
+          },
+          { id: 'native', name: 'Native model', source: 'native' }
+        ]}
+        loaded
+        onLoad={async () => {}}
+        onSelect={async () => true}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.queryByRole('option', { name: 'Subscription DeepSeek' })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Native model' })).toBeVisible()
+    expect(screen.queryByTestId('model-selector-filter-toggle')).not.toBeInTheDocument()
+  })
+
   it('hides built-in CherryAI rows from the settings model list when hidden', () => {
     MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
     render(

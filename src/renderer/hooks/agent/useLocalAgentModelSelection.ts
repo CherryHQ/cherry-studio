@@ -39,19 +39,22 @@ export type LocalAgentModelSourceRestrictions = Partial<Record<'native' | 'gatew
 
 /**
  * Whether a local-agent picker option belongs to a built-in CherryAI provider.
- * Gateway options carry `providerId` directly; session receipts advertise the
- * gateway address `providerId:apiModelId`, and persisted gateway selections use
- * the `gateway-model:`-prefixed unique id — all three shapes hide together with
- * the conversation/agent DB-model pickers.
+ * Gateway options carry `providerId` directly; persisted gateway selections use the
+ * `gateway-model:`-prefixed unique id. Session receipts instead advertise the gateway
+ * address `providerId:apiModelId` embedded in preset-specific ids — Pi as
+ * `provider/model` (a bound Cherry model arrives as
+ * `cherry-gateway/cherryai-subscription:<model>`), DeepSeek Harness as a JSON
+ * `[route, address]` pair, Qwen with an `(openai)` suffix, Antigravity as
+ * `gemini-api://<provider>/models/<model>` — so the bare-address prefix check misses
+ * them. Matching a whole managed-provider segment split on every separator those
+ * shapes use covers them all while a non-Cherry gateway model
+ * (`cherry-gateway/openai:<model>`) stays visible.
  */
 export function isManagedCherryLocalAgentModel(model: Pick<LocalAgentModelOption, 'id' | 'providerId'>): boolean {
   if (model.providerId && isManagedCherryProviderId(model.providerId)) return true
   const rawId = model.id.startsWith(GATEWAY_MODEL_PREFIX) ? model.id.slice(GATEWAY_MODEL_PREFIX.length) : model.id
   if (isUniqueModelId(rawId)) return isManagedCherryProviderId(parseUniqueModelId(rawId).providerId)
-  const separatorIndex = rawId.indexOf(':')
-  return (
-    separatorIndex > 0 && rawId[separatorIndex + 1] !== ':' && isManagedCherryProviderId(rawId.slice(0, separatorIndex))
-  )
+  return rawId.split(/[^A-Za-z0-9-]+/).some((segment) => isManagedCherryProviderId(segment))
 }
 
 export function useLocalAgentModelSelection(

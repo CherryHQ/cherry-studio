@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-10-cherryai-selector-visibility.md
-2026-12-10-cherryai-selector-visibility.md: 33b18657c5be0bef743d3a8bae56c06fe08f2a10
-2026-12-10-cherryai-selector-visibility.zh.md: 8785c1977f161fb864a14e9dbe579906487d6c39
+2026-12-10-cherryai-selector-visibility.md: 66a394308b6d4b0ae8105e11f688412fa4497fca
+2026-12-10-cherryai-selector-visibility.zh.md: 4e6c27ab7fa91e4160948ab0f18e74e1553b62e7
