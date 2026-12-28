@@ -27,6 +27,7 @@ import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
@@ -324,7 +325,47 @@ export function sliceContent(
   }
 }
 
-export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?: string): AgentSession | undefined {
+export function countPendingInteractionsBySessionIds(sessionIds: readonly string[]): Map<string, number> {
+  const uniqueIds = [...new Set(sessionIds)]
+  const counts = new Map<string, number>()
+  if (uniqueIds.length === 0) return counts
+
+  const idsBySession = agentSessionMessageService.listPendingApprovalIdsBySessionIds(uniqueIds)
+  const targetSet = new Set(uniqueIds)
+  const liveCandidates = toolApprovalRegistry
+    .listPending({ excludePresentations: ['application'] })
+    .filter((entry) => targetSet.has(entry.sessionId))
+
+  if (liveCandidates.length > 0) {
+    const eligible = agentSessionService.listEligibleSessionMetadataByIds(
+      liveCandidates.map((entry) => entry.sessionId)
+    )
+    for (const entry of liveCandidates) {
+      if (!eligible.has(entry.sessionId)) continue
+      let ids = idsBySession.get(entry.sessionId)
+      if (!ids) {
+        ids = new Set<string>()
+        idsBySession.set(entry.sessionId, ids)
+      }
+      ids.add(entry.approvalId)
+    }
+  }
+
+  for (const [sessionId, ids] of idsBySession) {
+    if (ids.size > 0) counts.set(sessionId, ids.size)
+  }
+  return counts
+}
+
+export function countPendingInteractionsForSession(sessionId: string): number {
+  return countPendingInteractionsBySessionIds([sessionId]).get(sessionId) ?? 0
+}
+
+export function toSessionSummary(
+  session: AgentSessionEntity,
+  activeExecutionId?: string,
+  pendingInteractionCount?: number
+): AgentSession | undefined {
   if (!session.agentId) return undefined
   const historyRevision = revisionOf(session.updatedAt)
   return {
@@ -335,7 +376,8 @@ export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?
     title: session.name,
     updatedAt: new Date(session.updatedAt).toISOString(),
     historyRevision,
-    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision })
+    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision }),
+    ...(pendingInteractionCount !== undefined ? { pendingInteractionCount } : {})
   }
 }
 
@@ -344,7 +386,11 @@ export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
 ): AgentSession[] {
-  return sessions.flatMap((session) => toSessionSummary(session, resolveActiveExecutionId(session.id)) ?? [])
+  const pendingCounts = countPendingInteractionsBySessionIds(sessions.map((session) => session.id))
+  return sessions.flatMap(
+    (session) =>
+      toSessionSummary(session, resolveActiveExecutionId(session.id), pendingCounts.get(session.id) ?? 0) ?? []
+  )
 }
 
 export function getSession(sessionId: string): AgentSessionEntity {
@@ -775,7 +821,7 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
   return projected ? utf8(projected.text) : undefined
 }
 
-function describePersistedInteraction(
+export function describePersistedInteraction(
   messageId: string,
   revision: string,
   part: Extract<CherryMessagePart, { toolCallId: string }>,

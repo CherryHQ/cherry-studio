@@ -26,7 +26,8 @@ export const sessionSchema = z.looseObject({
   updatedAt: timestamp,
   historyRevision: decimal,
   activeExecutionId: opaqueId.optional(),
-  idleRevision: decimal.optional()
+  idleRevision: decimal.optional(),
+  pendingInteractionCount: z.number().int().nonnegative().optional()
 })
 export const executionSchema = z
   .looseObject({

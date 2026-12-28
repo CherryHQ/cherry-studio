@@ -12,6 +12,7 @@ import {
   type AgentEvent,
   type AgentExecution,
   type AgentInteraction,
+  type AgentInteractionSummary,
   type AgentPart,
   type AgentProjection,
   createAgentJournalWriter,
@@ -38,6 +39,7 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import {
   contentOf,
+  countPendingInteractionsForSession,
   decodeInlineDataUrl,
   formatRemoteExternalToolInput,
   formatRemoteExternalToolName,
@@ -209,6 +211,15 @@ export class SessionJournal {
   }
   get activeExecutionId(): string | undefined {
     return this.execution?.executionId
+  }
+  get activeExecutionStatus(): 'running' | 'awaiting-approval' | 'finalizing' | undefined {
+    const status = this.execution?.status
+    return status === 'running' || status === 'awaiting-approval' || status === 'finalizing' ? status : undefined
+  }
+  pendingInteractionSummary(interactionId: string): AgentInteractionSummary | undefined {
+    if (this.execution?.approvals.get(interactionId)?.status !== 'pending') return undefined
+    const summary = this.interactionDetails.get(interactionId)?.description.summary
+    return summary?.status === 'pending' ? summary : undefined
   }
   observe(observer: () => void): () => void {
     this.observers.add(observer)
@@ -989,7 +1000,11 @@ export class SessionJournal {
   }
 
   private emptyProjection(): AgentProjection {
-    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
+    const session = toSessionSummary(
+      getSession(this.sessionId),
+      this.execution?.executionId,
+      countPendingInteractionsForSession(this.sessionId)
+    )
     if (!session) throw new RemoteRpcError('NOT_FOUND', 'Session has no agent')
     return {
       cursor: { sessionId: this.sessionId, streamEpoch: this.epoch, seq: '0' },
@@ -1022,7 +1037,11 @@ export class SessionJournal {
     if (messagesChanged && !this.execution && !this.starting && !manager.hasLiveStream(this.topicId) && !unsettled) {
       this.commitHistory()
     }
-    const session = toSessionSummary(entity, this.execution?.executionId)
+    const session = toSessionSummary(
+      entity,
+      this.execution?.executionId,
+      countPendingInteractionsForSession(this.sessionId)
+    )
     if (!session) return
     const next = { ...session, historyRevision: this.projection.session.historyRevision }
     if (isDeepStrictEqual(next, this.projection.session)) return
@@ -1388,6 +1407,10 @@ export class RemoteAgentHub {
     if (!journal) return
     journal.dispose()
     this.journals.delete(sessionId)
+  }
+
+  peekJournal(sessionId: string): SessionJournal | undefined {
+    return this.journals.get(sessionId)
   }
 
   journal(sessionId: string): SessionJournal {

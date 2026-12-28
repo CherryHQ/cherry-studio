@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText } from '../values'
 import { attachmentSelectionSchema, attachmentDraftSubmissionSchema } from './attachmentDrafts'
+import { attentionMethods } from './attention'
 import { agentCheckpointDescriptorSchema, agentCheckpointPageSchema } from './checkpoints'
 import { commandMethod, method, sessionCommand, sessionTarget, subscriptionTarget } from './primitives'
 import {
@@ -36,6 +37,7 @@ export type AgentAvatar = z.infer<typeof agentAvatarSchema>
 
 export const agentMethods = {
   ...taskMethods,
+  ...attentionMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
     pageOf(

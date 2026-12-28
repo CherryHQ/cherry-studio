@@ -521,6 +521,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           toolName: name,
           originalInput: input,
           contextId,
+          ...(providerMetadata !== undefined && { providerMetadata }),
           signal: AbortSignal.any([this.abort.signal, turn, ...(signal ? [signal] : [])]),
           resolve: (decision) => {
             if (signal?.aborted && !turn.aborted && !this.abort.signal.aborted)

@@ -5962,4 +5962,46 @@ describe('AiStreamManager', () => {
       )
     })
   })
+
+  describe('listActiveAgentSessionIds and onTopicActivityChanged', () => {
+    it('tracks active foreground agent sessions and emits activity transitions once per edge', async () => {
+      const events: Array<{ topicId: string; active: boolean }> = []
+      const sub = mgr.onTopicActivityChanged((event) => events.push(event))
+
+      try {
+        startSingle(mgr, {
+          topicId: 'agent-session:s1',
+          modelId: 'provider-a::model-a',
+          request: req('agent-session:s1'),
+          listeners: [new FakeListener('l1')]
+        })
+        startSingle(mgr, {
+          topicId: 'agent-session:s1/context/ctx-bg',
+          modelId: 'provider-a::model-a',
+          request: req('agent-session:s1/context/ctx-bg'),
+          listeners: [new FakeListener('l2')]
+        })
+        startSingle(mgr, {
+          topicId: 'chat-topic-1',
+          modelId: 'provider-a::model-a',
+          request: req('chat-topic-1'),
+          listeners: [new FakeListener('l3')]
+        })
+
+        // Only foreground agent sessions appear in listActiveAgentSessionIds().
+        expect(mgr.listActiveAgentSessionIds()).toEqual(['s1'])
+        expect(events).toEqual([
+          { topicId: 'agent-session:s1', active: true },
+          { topicId: 'agent-session:s1/context/ctx-bg', active: true },
+          { topicId: 'chat-topic-1', active: true }
+        ])
+
+        await mgr.onExecutionDone('agent-session:s1', 'provider-a::model-a')
+        expect(mgr.listActiveAgentSessionIds()).toEqual([])
+        expect(events.at(-1)).toEqual({ topicId: 'agent-session:s1', active: false })
+      } finally {
+        sub.dispose()
+      }
+    })
+  })
 })

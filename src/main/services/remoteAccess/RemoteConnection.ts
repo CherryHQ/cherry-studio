@@ -22,6 +22,7 @@ import { getProviderExportPayload } from '@main/features/apiGateway/providerExpo
 import { registerAgentMethods } from './agentHandlers'
 import type { RemoteAgentHub } from './agentJournal'
 import { AgentSubscriptions } from './agentSubscriptions'
+import { RemoteCatalogTracker } from './RemoteCatalogTracker'
 import type { RemotePairing } from './RemotePairing'
 import { type RemoteTokens, sameAuthorization } from './RemoteTokens'
 
@@ -45,7 +46,8 @@ export class RemoteConnection {
     onClaim: () => void,
     private readonly hub: RemoteAgentHub,
     getEndpoints: () => Promise<{ desktopIdentity: string; endpoints: DirectEndpoint[]; relay?: RelayEndpoint | null }>,
-    canUpgrade = false
+    canUpgrade = false,
+    catalogTracker = new RemoteCatalogTracker()
   ) {
     this.subscriptions = new AgentSubscriptions(
       hub,
@@ -60,7 +62,8 @@ export class RemoteConnection {
         afterReply: (fn) => setImmediate(fn)
       },
       hub,
-      this.subscriptions
+      this.subscriptions,
+      catalogTracker
     )
     this.rpc.addMethod('connection.hello', connectionSchemas['connection.hello'], (offer) => {
       if (
@@ -76,6 +79,7 @@ export class RemoteConnection {
         agentMessageSummariesVersion: 1,
         agentAvatarsVersion: 1,
         agentInteractionFormsVersion: 1,
+        agentAttentionVersion: 1,
         agentUploadsVersion: 1,
         agentUploadChecksum: 'sha256' as const,
         agentSessionModelSelection: true,
