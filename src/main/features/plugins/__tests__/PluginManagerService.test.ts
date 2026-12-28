@@ -244,6 +244,68 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, preview, confirm }
   }
 
+  it('requires both install consent and host approval of these exact Worker bytes on each activation', async () => {
+    const worker = 'throw new Error("Main must never run the Worker")'
+    const { client, id } = await officialFixture({
+      worker,
+      server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
+          ctx.registerSurfaces({
+            declaration: { summary: {id:'list',label:'List'}, routes:[{id:'detail',label:'Detail'}] },
+            identity: async () => 'account',
+            read: async () => ({summary:{elements:[{type:'Text',id:'title',props:{text:'Fallback'}}]},
+                                viewProps:{summary:{items:[42]}}, actions:[]})
+          })
+        } })
+      `
+    })
+    let approval: { pluginId: string; digest: string } | undefined
+    manager.configureOfficialPlugins(client(), (pkg, signal, generation) =>
+      prepareOfficialServer(pkg, signal, generation, approval)
+    )
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    expect(preview.hostAccess).toContain('ui.worker')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    expect(await manager.readUiManifest(id)).toBeNull()
+    const grant = { pluginId: id, digest: preview.digest }
+    for (approval of [
+      undefined,
+      { ...grant, digest: 'b'.repeat(128) },
+      { ...grant, pluginId: 'cherry.other' },
+      grant
+    ]) {
+      const { generation } = await manager.setEnabled(id, true)
+      const manifest = await manager.readUiManifest(id)
+      expect(manifest).toMatchObject({ kind: 'surfaces', generation, declaration: { summary: { id: 'list' } } })
+      const publication = registry.getSurfaces(id, generation)!
+      const reading = await publication.read(
+        { windowId: 'first', instance: 'view' },
+        {
+          sessionId: 's',
+          workspaceId: null,
+          workspacePath: null,
+          environmentId: null,
+          locale: 'en-us'
+        },
+        new AbortController().signal
+      )
+      expect(reading.summary?.elements[0].props).toMatchObject({ text: 'Fallback' })
+      if (approval === grant) {
+        expect(manifest).toMatchObject({
+          workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
+        })
+        expect(reading.viewProps?.summary).toEqual({ items: [42] })
+      } else {
+        expect(manifest).not.toHaveProperty('workers.summary')
+        expect(reading.viewProps).toBeUndefined()
+      }
+      await manager.setEnabled(id, false)
+      expect(await manager.readUiManifest(id)).toBeNull()
+    }
+  })
+
   it('loads the signed server only after enable and publishes the same generation on every retry', async () => {
     const fixture = await officialFixture({
       server: `
