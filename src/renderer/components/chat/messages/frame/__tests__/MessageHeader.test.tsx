@@ -395,6 +395,36 @@ describe('MessageHeader', () => {
     expect(getByText('|', { selector: 'span[aria-hidden="true"]' })).toBeTruthy()
   })
 
+  it('names the answering provider when a fallback replied instead of the selected model', () => {
+    const { getByText, queryByText } = render(
+      <MessageHeader
+        showModelIdentity
+        message={createMessage('assistant', {
+          model: { id: 'llama-3', name: 'Llama 3', provider: 'groq', providerName: 'Groq' },
+          metadata: {
+            messageSnapshot: {
+              id: 'a1',
+              name: 'My Assistant',
+              model: { id: 'gpt-4', name: 'GPT-4', provider: 'openai', providerName: 'OpenAI Relay' },
+              answeredModel: { id: 'llama-3', name: 'Llama 3', provider: 'groq', providerName: 'Groq' }
+            }
+          },
+          messageSnapshot: {
+            id: 'a1',
+            name: 'My Assistant',
+            emoji: '🤖',
+            model: { id: 'gpt-4', name: 'GPT-4', provider: 'openai', providerName: 'OpenAI Relay' },
+            answeredModel: { id: 'llama-3', name: 'Llama 3', provider: 'groq', providerName: 'Groq' }
+          }
+        })}
+      />
+    )
+
+    expect(getByText('Llama 3')).toBeTruthy()
+    expect(getByText('Groq')).toBeTruthy()
+    expect(queryByText('OpenAI Relay')).toBeNull()
+  })
+
   it('keeps model-only identity when provider metadata is missing', () => {
     const { getByText, queryByText } = render(
       <MessageHeader

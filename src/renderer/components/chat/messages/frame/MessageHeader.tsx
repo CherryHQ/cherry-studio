@@ -185,7 +185,9 @@ const MessageHeader: FC<Props> = memo(
 
     // Names remain historical; adapters may supply current avatars for authors that still exist.
     const authorSnapshot = message.messageSnapshot
-    const displayProviderName = authorSnapshot?.model?.providerName
+    // A fallback reply names the model that answered it, so its provider must come from that same model.
+    const producingModel = authorSnapshot?.answeredModel ?? authorSnapshot?.model
+    const displayProviderName = producingModel?.providerName
     const modelIdentityLabel =
       displayModelName && displayProviderName ? `${displayModelName} | ${displayProviderName}` : displayModelName
     const authorName = authorSnapshot ? authorSnapshot.name : assistantProfile?.name
