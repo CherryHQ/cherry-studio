@@ -290,10 +290,10 @@ export function maskSecretTokens(text: string): string {
   return redactSecretTokens(text, maskRecognizedToken).replace(URL_BASIC_AUTH_PATTERN, `$1${REDACTED}@`)
 }
 
-// The look-behind skips URL paths such as example.com/home/x; only the Windows branch ignores case. Separators may be
-// JSON-escaped; later username words must precede one that does not open prose: a number run (`5/6/2026`) or `read/write `.
+// Skips URL paths like example.com/home/x; only the Windows branch ignores case, and separators may be JSON-escaped.
+// Later username words stay masked unless prose follows: `5/6/2026`, a lowercase `read/write.`, or `read/write ` after `\`.
 const HOME_DIRECTORY_PATTERN =
-  /(?<![\w.-])(?:\/(?:Users|home)\/[^/\\\s'"`]+|[A-Za-z]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+[^\\/:;|=,+*?<>"'`[\]\s]+(?:(?: [^\\/:;|=,+*?<>"'`[\]\s]+)+(?=[\\/])(?!(?<= \d+)(?:[\\/]\d+)+(?![\w\\/]|\.\w))(?!\/[^\\/:;|=,+*?<>"'`[\]\s.]+[.,;:?]*\s))?)/g
+  /(?<![\w.-])(?:\/(?:Users|home)\/[^/\\\s'"`]+|[A-Za-z]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+[^\\/:;|=,+*?<>"'`[\]\s]+(?:(?: [^\\/:;|=,+*?<>"'`[\]\s]+)+(?=[\\/])(?!(?<= \d+)(?:[\\/]\d+)+(?![\w\\/]|\.\w))(?!\/[a-z]+[.,;:?!]+(?![\w\\/]))(?!(?<=[Ss]\\[^\\/]*)\/[a-z]+[.,;:?!]*\s))?)/g
 
 /** Local home directories (`/Users/x`, `/home/x`, `C:\Users\x`) replaced by `~`. */
 export function redactHomeDirectories(text: string): string {
