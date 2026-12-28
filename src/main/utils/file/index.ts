@@ -78,6 +78,7 @@ export {
   prepareAtomicCopy,
   prepareAtomicDownload,
   prepareAtomicWrite,
+  prepareAtomicWriteStream,
   type PreparedAtomicWrite,
   type PreparedAtomicWriteState,
   probeReadable,

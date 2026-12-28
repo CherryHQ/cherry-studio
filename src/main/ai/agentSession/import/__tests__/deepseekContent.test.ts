@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,11 +7,18 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { fileEntryService } from '@data/services/FileEntryService'
 import { BaseService } from '@main/core/lifecycle'
 import { FileManager } from '@main/services/file/FileManager'
 
 import { deepseekContent } from '../deepseekContent'
 import { message } from './fixtures'
+
+async function* chunksOf(bytes: Buffer, chunkSize = 1024): AsyncGenerator<Buffer, void, void> {
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    yield bytes.subarray(offset, offset + chunkSize)
+  }
+}
 
 setupTestDatabase()
 let root: string
@@ -48,7 +55,7 @@ it('keeps search and opened pages as inert records without inventing answer cita
   )
   const result = await deepseekContent(
     source,
-    async () => Buffer.alloc(0),
+    () => chunksOf(Buffer.alloc(0)),
     {},
     () => {}
   )
@@ -92,7 +99,7 @@ it('retains zero-result searches as visible inert history', async () => {
   source.fragments.push({ type: 'TOOL_SEARCH', queries: ['unanswered question'], results: [], status: 'FINISHED' })
   const result = await deepseekContent(
     source,
-    async () => Buffer.alloc(0),
+    () => chunksOf(Buffer.alloc(0)),
     {},
     () => {}
   )
@@ -124,7 +131,7 @@ it('stores an independent image and keeps reasoning, missing files, and searches
   const receipts: Record<string, string> = {}
   const result = await deepseekContent(
     source,
-    async () => image,
+    () => chunksOf(image, 16),
     receipts,
     (id, entry) => {
       receipts[id] = entry
@@ -150,7 +157,7 @@ it('stores an independent image and keeps reasoning, missing files, and searches
   )
   const answer = await deepseekContent(
     assistant,
-    async () => {
+    () => {
       throw new Error('Unexpected attachment read')
     },
     {},
@@ -158,5 +165,136 @@ it('stores an independent image and keeps reasoning, missing files, and searches
   )
   expect(answer.parts).toEqual(
     expect.arrayContaining([expect.objectContaining({ type: 'reasoning', text: 'Historical thought' })])
+  )
+})
+
+it('streams multi-chunk attachments to FileManager and reuses saved receipts without reopening the ZIP', async () => {
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(16 * 1024, 0x41)])
+  const source = message(1, null, 'USER', 'Large document')
+  source.fragments.push({
+    type: 'FILE',
+    files: [
+      { id: 'doc-1', file_name: 'report.pdf', file_size: pdf.length, export_path: 'files/report.pdf', is_image: false }
+    ]
+  })
+  const receipts: Record<string, string> = {}
+  const openStream = vi.fn(() => chunksOf(pdf, 2048))
+  const first = await deepseekContent(source, openStream, receipts, (id, entryId) => {
+    receipts[id] = entryId
+  })
+  expect(openStream).toHaveBeenCalledTimes(1)
+  expect(await readFile(manager.getPhysicalPath(receipts['doc-1']))).toEqual(pdf)
+  expect(first.parts).toContainEqual(
+    expect.objectContaining({
+      type: 'file',
+      filename: 'report.pdf',
+      mediaType: 'application/pdf',
+      url: manager.getUrl(receipts['doc-1'])
+    })
+  )
+
+  const second = await deepseekContent(
+    source,
+    () => {
+      throw new Error('Saved attachment receipt must not re-stream from archive')
+    },
+    receipts,
+    () => {
+      throw new Error('Saved attachment receipt must not re-save')
+    }
+  )
+  expect(second.parts).toEqual(first.parts)
+})
+
+it('rejects unsupported images on the header chunk without creating a managed file or reading trailing chunks', async () => {
+  const source = message(1, null, 'USER', 'Bad image')
+  source.fragments.push({
+    type: 'FILE',
+    files: [{ id: 'bad', file_name: 'fake.png', file_size: 16 * 1024, export_path: 'files/fake.png', is_image: true }]
+  })
+  let yieldedChunks = 0
+  let closed = false
+  async function* fakeStream() {
+    try {
+      for (let i = 0; i < 4; i++) {
+        yieldedChunks++
+        yield Buffer.alloc(4100, 0x58)
+      }
+    } finally {
+      closed = true
+    }
+  }
+  await expect(
+    deepseekContent(
+      source,
+      () => fakeStream(),
+      {},
+      () => {
+        throw new Error('Rejected image must not save a receipt')
+      }
+    )
+  ).rejects.toThrow('Unsupported DeepSeek image')
+  expect(yieldedChunks).toBe(1)
+  expect(closed).toBe(true)
+  expect(fileEntryService.listAllIds().size).toBe(0)
+  expect(await readdir(join(root, 'feature.files.data'))).toEqual([])
+})
+
+it('stops streaming and cleans up when aborted mid-attachment', async () => {
+  const source = message(1, null, 'USER', 'Aborted file')
+  source.fragments.push({
+    type: 'FILE',
+    files: [{ id: 'doc', file_name: 'big.bin', file_size: 32 * 1024, export_path: 'files/big.bin', is_image: false }]
+  })
+  const controller = new AbortController()
+  let closed = false
+  async function* slowStream() {
+    try {
+      yield Buffer.alloc(4100, 0x61)
+      controller.abort()
+      yield Buffer.alloc(4100, 0x62)
+    } finally {
+      closed = true
+    }
+  }
+  await expect(
+    deepseekContent(
+      source,
+      () => slowStream(),
+      {},
+      () => {
+        throw new Error('Aborted attachment must not save a receipt')
+      },
+      controller.signal
+    )
+  ).rejects.toThrow()
+  expect(closed).toBe(true)
+  expect(fileEntryService.listAllIds().size).toBe(0)
+  expect(await readdir(join(root, 'feature.files.data'))).toEqual([])
+})
+
+it('streams empty non-image attachments cleanly', async () => {
+  const source = message(1, null, 'USER', 'Empty file')
+  source.fragments.push({
+    type: 'FILE',
+    files: [{ id: 'empty', file_name: 'empty.txt', file_size: 0, export_path: 'files/empty.txt', is_image: false }]
+  })
+  const receipts: Record<string, string> = {}
+  const result = await deepseekContent(
+    source,
+    () => chunksOf(Buffer.alloc(0)),
+    receipts,
+    (id, entryId) => {
+      receipts[id] = entryId
+    }
+  )
+  expect(await readFile(manager.getPhysicalPath(receipts.empty))).toEqual(Buffer.alloc(0))
+  expect(result.parts).toContainEqual(
+    expect.objectContaining({
+      type: 'file',
+      filename: 'empty.txt',
+      mediaType: 'application/octet-stream',
+      url: manager.getUrl(receipts.empty)
+    })
   )
 })
