@@ -318,9 +318,20 @@ function createRestoration(ctx: PrivacyRedactionContext, state: CallState, jsonO
 
 type DeltaType = 'text-delta' | 'reasoning-delta' | 'tool-input-delta'
 
+// Stop cuts off Chat forwarding before an abort flush can arrive. Stream known unsigned
+// adapters immediately, retaining the late-signature safeguard for unknown routes.
+const unsignedReasoningProviders = new Set([
+  'deepseek.chat',
+  'openai.responses',
+  'azure.responses',
+  'xai.responses',
+  'xai.chat'
+])
+
 function restoreStream(
   stream: ReadableStream<LanguageModelV3StreamPart>,
   call: ReturnType<typeof createRestoration>,
+  waitForSignature: boolean,
   signal?: AbortSignal
 ) {
   const reader = stream.getReader()
@@ -397,7 +408,7 @@ function restoreStream(
             case 'reasoning-delta':
             case 'tool-input-delta': {
               const restorer = getRestorer(chunk.type, chunk.id)
-              const delta = restorer.push(chunk.delta, chunk.type === 'reasoning-delta')
+              const delta = restorer.push(chunk.delta, waitForSignature && chunk.type === 'reasoning-delta')
               if (!delta && !chunk.providerMetadata) continue
               controller.enqueue({ ...chunk, delta })
               return
@@ -473,14 +484,15 @@ export function createPrivacyRedactionMiddleware(
       }
     },
 
-    wrapStream: async ({ doStream, params }) => {
+    wrapStream: async ({ doStream, params, model }) => {
       const state = calls.get(params)
       if (!state) return doStream()
       calls.delete(params)
       const call = createRestoration(ctx, state, params.responseFormat?.type === 'json')
       try {
         const result = await doStream()
-        return { ...result, stream: restoreStream(result.stream, call, params.abortSignal) }
+        const waitForSignature = !unsignedReasoningProviders.has(model.provider)
+        return { ...result, stream: restoreStream(result.stream, call, waitForSignature, params.abortSignal) }
       } catch (error) {
         call.finish()
         throw error
