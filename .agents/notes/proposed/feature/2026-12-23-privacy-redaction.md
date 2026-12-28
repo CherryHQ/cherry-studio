@@ -21,6 +21,7 @@ Introduce a local, opt-in privacy redaction subsystem anchored on high availabil
    - Protocol-safe placeholders (`[CS_<TYPE>_<N>]`): JSON-safe tokens replace only readable text and tool string values, leaving provider encrypted/signed blocks (`providerOptions`, `thoughtSignature`, `redacted_thinking`, `reasoning_details`) untouched.
    - Session-scoped mapping: placeholder reuse stays isolated per session (`topicId` or `conversation.id` or `requestId`) inside a bounded LRU registry to prevent cross-session false-positive contamination while preserving multi-turn consistency and prompt cache stability.
    - One-click pause: a persistent master switch in the page header disables interception immediately without deleting rules or whitelists.
+   - Preference holds switches, policies and exemption IDs. Custom rules and whitelist entries live in separate SQLite tables. Settings reads them through DataApi. After a validated write, main invalidates its snapshot and notifies windows to refetch so preference updates never broadcast originals. Migration preserves order and rolls back on failure.
 
 2. **Three detection layers.**
    - L1 `secret`: vendor API keys, PEM private key blocks, JWT/Bearer tokens, credentialed connection strings, and value-only env/config secret assignments.
@@ -71,7 +72,7 @@ Introduce a local, opt-in privacy redaction subsystem anchored on high availabil
 - AC8 — If a detector fails or times out, `fail-open` records `degraded` and applies completed matches, forwarding the original text only where detection produced no match. This includes retaining L1/L2 matches when L3 times out. In `fail-closed` mode, any such failure blocks transmission. (verification: main integration tests)
 - AC9 — Audit rows persist asynchronously via SQLite migrations, enforce `safeStorage` encryption with graceful `masked_only` fallback, never leak plaintext in logs or default list responses, and support 7/30-day cleanup and manual clear. (verification: DB migration and service tests)
 - AC10 — Local providers/models are exempt by default, and explicit provider/model exemptions bypass interception while enabled. (verification: main integration tests)
-- AC11 — **Settings › Tools › Redaction** exposes the master switch, overview and configuration views, layer toggles, custom rule validation, whitelist management, exemptions, failure mode, retention, and log clearing. (verification: renderer tests and Electron)
+- AC11 — **Settings › Tools › Redaction** exposes the master switch, overview and configuration views, layer toggles, custom rule validation, whitelist management, exemptions, failure mode, retention, and log clearing. Existing rules and whitelist entries retain their IDs and order after migration. Edits take effect on the next scan without rewriting preferences. (verification: renderer, database and IPC tests, and Electron)
 - AC12 — Wave 2 overview/flow/live views and Wave 3 local ONNX NER inference (`QuantumNous/astrlink-guard` with 150 ms timeout governed by AC8) complete the full product experience. (verification: renderer, utility-process, and Electron tests in Waves 2–3)
 
 ## Risks
