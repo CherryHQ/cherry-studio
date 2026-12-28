@@ -315,6 +315,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => undefined),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -972,7 +973,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
       expect(settings.mcpServers?.automation).toBeDefined()
       expect(settings.mcpServers?.['legacy-browser']).toBeUndefined()
-      expect(settings.mcpServers?.['remote-browser']).toBeDefined()
+      expect(settings.mcpServers?.['cherry-browser']).toBeDefined()
       expect(settings.allowedTools).toEqual(expect.arrayContaining(['mcp__automation__js', 'mcp__automation__reset']))
       expect(settings.allowedTools).not.toContain('mcp__browser__*')
     } finally {
@@ -1185,6 +1186,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: () => ({ approval: 'auto' }),
         isDisabled: () => false,
         getPermissionMode: () => 'bypassPermissions',
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
@@ -1462,6 +1464,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(),
       isDisabled: vi.fn((tool: string) => tool === 'Bash'),
       getPermissionMode: vi.fn(() => undefined),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -1693,6 +1696,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => permissionMode),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -1868,6 +1872,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => 'bypassPermissions'),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -1947,6 +1952,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => permissionMode),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -2017,6 +2023,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: () => ({ approval: 'auto' }),
         isDisabled: () => false,
         getPermissionMode: () => mode,
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
@@ -2064,6 +2071,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: vi.fn(() => ({ approval: 'auto' })),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => permissionMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
@@ -2184,6 +2192,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         })),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => currentMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn((next: string) => {
           currentMode = next
@@ -2275,6 +2284,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         })),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => currentMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn((next: string) => {
           currentMode = next
@@ -2358,6 +2368,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: vi.fn(() => undefined),
         isDisabled: vi.fn((name: string) => disabled.has(name)),
         getPermissionMode: vi.fn(() => currentMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn((next: string) => {
           currentMode = next
@@ -2414,6 +2425,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: vi.fn(() => undefined),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => currentMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn((next: string) => {
           currentMode = next
@@ -2517,6 +2529,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         })),
         isDisabled: vi.fn((name: string) => disabled.has(name)),
         getPermissionMode: vi.fn(() => currentMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn((next: string) => {
           currentMode = next
@@ -2771,6 +2784,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: vi.fn(() => ({ approval: 'auto' })),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => permissionMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
@@ -3216,6 +3230,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         mcpIdentity: () => ({ serverId: 'docs', name: 'lookup' }),
         isDisabled: () => false,
         getPermissionMode: () => mode,
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
@@ -3271,6 +3286,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => 'default'),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -3323,6 +3339,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => 'bypassPermissions'),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -3621,6 +3638,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: vi.fn(),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => permissionMode),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
@@ -3669,6 +3687,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => permissionMode),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -3720,6 +3739,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       resolve: vi.fn(() => ({ approval: 'auto' })),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => 'bypassPermissions'),
+      disallowedToolNames: vi.fn(() => []),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
@@ -4105,6 +4125,7 @@ describe('buildClaudeCodeSessionSettings', () => {
           resolve: vi.fn(),
           isDisabled: (tool: string) => disabled.has(tool),
           getPermissionMode: vi.fn(() => undefined),
+          disallowedToolNames: vi.fn(() => []),
           update: vi.fn(async () => {
             disabled.add('Bash')
           }),
@@ -4397,6 +4418,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: vi.fn(() => ({ approval: 'auto' })),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => undefined),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
@@ -4693,6 +4715,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       const snapshot = {
         resolve: vi.fn(),
         isDisabled: vi.fn(() => false),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       }
@@ -4728,6 +4751,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       const snapshot = {
         resolve: vi.fn(),
         isDisabled: vi.fn(() => false),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       }
@@ -4871,6 +4895,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         resolve: vi.fn(() => ({ approval: 'auto' })),
         isDisabled: vi.fn(() => false),
         getPermissionMode: vi.fn(() => 'acceptEdits'),
+        disallowedToolNames: vi.fn(() => []),
         update: vi.fn(),
         setPermissionMode: vi.fn()
       })
