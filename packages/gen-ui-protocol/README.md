@@ -26,8 +26,8 @@ enter through the package exports.
   Button's state: the message a click sends, or none while a required field the message references is empty
   or the filled message is blank. A message that references a field the form lacks can never send.
 - `genUiToMarkdown(document)` writes the UI as Markdown for wherever it cannot be drawn. It escapes rich cell text once
-  at the table boundary. `genUiToPlainText(document)` provides display text for the clipboard. Both omit fields,
-  Buttons, Icons and Dividers.
+  at the table boundary. Pass `{ includeImages: false }` to keep image descriptions without embedding remote images.
+  `genUiToPlainText(document)` provides display text for the clipboard. Both omit fields, Buttons, Icons and Dividers.
 - `collectGenUiIssues(input, { localImages, actionRefs })` takes an input the strict schema has accepted and returns, as
   ordered `GenUiIssue` records, what the schema cannot express: duplicate element IDs or field names, missing
   children, an element listed as a child twice or nested inside itself, misplaced Tabs and Tab elements, Button

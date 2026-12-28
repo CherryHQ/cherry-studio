@@ -7,7 +7,7 @@
  */
 import { getToolName, isToolUIPart } from 'ai'
 
-import { genUiToMarkdown, isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
+import { type GenUiMarkdownOptions, genUiToMarkdown, isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import type { Citation } from '@renderer/types/message'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { convertReferencesToCitations } from '@renderer/utils/partsToBlocks'
@@ -45,7 +45,7 @@ function formatErrorPart(data: Partial<ErrorPartData> | undefined): string {
  * Canonical Markdown serialization for text-like parts and completed GenUI. Every export path
  * must go through this so a code part keeps its fences and language tag.
  */
-export function getRenderableTextContent(part: CherryMessagePart): string {
+export function getRenderableTextContent(part: CherryMessagePart, genUi?: GenUiMarkdownOptions): string {
   switch (part.type) {
     case 'text':
       return part.text ?? ''
@@ -58,7 +58,7 @@ export function getRenderableTextContent(part: CherryMessagePart): string {
     default:
       if (isToolUIPart(part) && part.state === 'output-available' && isGenUiToolName(getToolName(part))) {
         const document = readGenUi(part.input)
-        if (document) return genUiToMarkdown(document)
+        if (document) return genUiToMarkdown(document, genUi)
       }
       return ''
   }
@@ -69,16 +69,17 @@ export function getRenderableTextContent(part: CherryMessagePart): string {
 // pollute the generated title.
 const NAMING_EXCLUDED_PART_TYPES = new Set<CherryMessagePart['type']>(['data-error', 'data-translation'])
 
-function collectText(parts: CherryMessagePart[]): string {
+function collectText(parts: CherryMessagePart[], genUi?: GenUiMarkdownOptions): string {
   return parts
-    .map(getRenderableTextContent)
+    .map((part) => getRenderableTextContent(part, genUi))
     .filter((t) => t.trim().length > 0)
     .join('\n\n')
 }
 
 // ── Public API ───────────────────────────────────────────────────────
 
-export const getMainTextContent = (message: ExportableMessage): string => collectText(getParts(message))
+export const getMainTextContent = (message: ExportableMessage, genUi?: GenUiMarkdownOptions): string =>
+  collectText(getParts(message), genUi)
 
 /**
  * Clean plain text for paths that want the answer only — topic-naming / summary

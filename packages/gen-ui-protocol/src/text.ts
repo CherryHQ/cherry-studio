@@ -94,7 +94,7 @@ export function genUiToPlainText(document: GenUiDocument): string {
   return plainText(document, document.root)
 }
 
-function own(node: GenUiNode): string[] {
+function own(node: GenUiNode, includeImages: boolean): string[] {
   switch (node.type) {
     case 'Card':
       return [node.props.title && bold(node.props.title), node.props.description].filter(present)
@@ -106,6 +106,7 @@ function own(node: GenUiNode): string[] {
       ]
     case 'Image': {
       const { source, alt } = node.props
+      if (!includeImages) return [altText(alt)]
       return [source?.kind === 'url' ? `![${altText(alt)}](${linkTarget(source.url)})` : alt]
     }
     case 'Alert':
@@ -122,8 +123,13 @@ function own(node: GenUiNode): string[] {
   }
 }
 
+export interface GenUiMarkdownOptions {
+  /** Set to false to keep only the alternative text of each image. */
+  includeImages?: boolean
+}
+
 /** The UI as Markdown, for wherever it cannot be drawn, such as copying and exporting. */
-export function genUiToMarkdown(document: GenUiDocument): string {
+export function genUiToMarkdown(document: GenUiDocument, { includeImages = true }: GenUiMarkdownOptions = {}): string {
   const visit = (id: string): string => {
     const node = Object.hasOwn(document.nodes, id) ? document.nodes[id] : undefined
     if (!node) return ''
@@ -149,7 +155,7 @@ export function genUiToMarkdown(document: GenUiDocument): string {
         })
         .join('\n')
     }
-    return [...own(node), ...node.children.map(visit)].filter(present).join('\n\n')
+    return [...own(node, includeImages), ...node.children.map(visit)].filter(present).join('\n\n')
   }
   return visit(document.root)
 }
