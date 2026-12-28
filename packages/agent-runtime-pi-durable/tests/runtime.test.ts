@@ -18,11 +18,12 @@ import {
   defineTool,
   MemoryStorage,
   StorageRequestError,
+  type Harness,
   type ConversationId
 } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj, str } from '@earendil-works/pi-schema'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   isLivePartInput,
@@ -150,6 +151,28 @@ describe('Pi Durable runtime contract', () => {
         message: `Pi Durable initialize: native-error${detail}`
       }
     })
+  })
+
+  // Missing entry IDs are an open failure, not a missing thread. Preserve the binding for retry.
+  it('distinguishes a missing entry ID from an opaque storage error on reopen', async () => {
+    const { runtime } = await setup()
+    const first = confirmed(await runtime.create(sessionOptions))
+    await first.release()
+    const read = vi.spyOn(runtime.durable as Harness, 'conversation')
+    read.mockRejectedValueOnce(new StorageRequestError('Storage.entry() requires an entry ID'))
+    expect(await runtime.open(first.thread)).toMatchObject({
+      status: 'unknown',
+      error: { operation: 'open', code: 'missing-entry-id' }
+    })
+    read.mockRejectedValueOnce(new StorageRequestError('unrelated private detail'))
+    expect(await runtime.open(first.thread)).toMatchObject({
+      status: 'unknown',
+      error: { code: 'native-error', message: 'Pi Durable open: native-error' }
+    })
+    read.mockRestore()
+    const retry = confirmed(await runtime.open(first.thread))
+    expect(retry.thread).toEqual(first.thread)
+    await retry.release()
   })
 
   it('initializes hidden reference context once across SQLite reopen without starting a model run', async () => {

@@ -2704,6 +2704,33 @@ describe('desktop Pi Durable connection', () => {
       .filter((message) => message.role === 'assistant')
       .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])))
       .join('')
+  // A storage request without an entry ID must not silently replace an existing conversation.
+  it('returns local recovery guidance when a persisted Pi thread is missing an entry ID', async () => {
+    const first = await connect()
+    const contextId = first.connection.contextId
+    await first.connection.close()
+    const runtimeRequire = createRequire(
+      createRequire(import.meta.url).resolve('@cherrystudio/agent-runtime-pi-durable')
+    )
+    const { Harness, StorageRequestError } = await import(runtimeRequire.resolve('@earendil-works/pi-durable'))
+    const open = Harness.open
+    const read = vi.spyOn(Harness, 'open').mockImplementationOnce(async (...args: Parameters<typeof open>) => {
+      const native = await open(...args)
+      vi.spyOn(native, 'conversation').mockRejectedValueOnce(
+        new StorageRequestError('Storage.entry() requires an entry ID')
+      )
+      return native
+    })
+    try {
+      const failure = await driver.connect(input).catch((cause: unknown) => cause)
+      expect(failure).toBeInstanceOf(Error)
+      expect(serializeError(failure)).toMatchObject({ errorSource: 'local', i18nKey: 'durable_missing_entry_id' })
+    } finally {
+      read.mockRestore()
+    }
+    expect((await connect()).connection.contextId).toBe(contextId)
+  })
+
   it('preserves a bracketed native initialization cause through desktop serialization', async () => {
     const runtimeRequire = createRequire(
       createRequire(import.meta.url).resolve('@cherrystudio/agent-runtime-pi-durable')

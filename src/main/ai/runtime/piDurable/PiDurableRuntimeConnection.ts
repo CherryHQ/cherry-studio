@@ -26,7 +26,7 @@ import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
-import { durableContextIdentity } from '@main/ai/agentSession/durableNativeContext'
+import { durableContextIdentity, durableThreadOpenError } from '@main/ai/agentSession/durableNativeContext'
 import {
   prepareNativeSubmission,
   lookupNativeInput,
@@ -215,7 +215,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     })
     if (opened.status === 'rejected' && opened.error.code === 'not-found')
       return unavailableNativeContext(root.context, opened.error.message)
-    if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+    if (opened.status !== 'confirmed') throw durableThreadOpenError(opened.error)
     this.handle = opened.value
     this.context = contexts.bindContext(this.context.id, this.handle.thread.id)
     const restored = this.handle.durable.followups()
