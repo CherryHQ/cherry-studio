@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-03-git-github-plugins.md) | 中文
 
-[宿主扩展提案](../../proposed/architecture/2026-12-28-plugin-host-extensions.md)替换最初的内置 GitHub 注册方式。Git 仍为内置插件，继续负责仓库操作和工作树。
+[宿主扩展决策](../architecture/2026-12-28-plugin-host-extensions.md)替换最初的内置 GitHub 注册方式。Git 仍为内置插件，继续负责仓库操作和工作树。
 
 ## Problem
 
