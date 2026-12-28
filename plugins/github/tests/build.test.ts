@@ -119,10 +119,9 @@ it('restores a validated review only for the account that selected it in the ses
   const registerSurfaces = vi.fn()
   const target = { host: 'tenant.ghe.com', owner: 'CherryHQ', repo: 'studio', number: 42 }
   const account = 'tenant.ghe.com::alice'
-  let viewer = 'alice'
+  const cache = createPluginCache({ memoryCache: new Map() })
   const set = vi.fn()
   const get = vi.fn(async () => ({ value: set.mock.calls[0][4] }))
-  const detail = vi.fn(() => ({ ...target, viewerLogin: viewer, title: 'Saved review', checks: [] }))
   await server.setup({
     system: {},
     paths: {},
@@ -130,19 +129,25 @@ it('restores a validated review only for the account that selected it in the ses
       kv: { list: async () => [{ key: 'settings.github.host', record: { value: target.host } }] },
       entity: { get, set }
     },
-    memoryCache: {
-      get(key: string) {
-        if (key.startsWith('auth\0'))
-          return { value: { host: target.host, installed: true, authenticated: true, username: viewer } }
-        if (key.startsWith('prDetail\0')) return { value: detail() }
-      },
-      set: vi.fn()
-    },
+    cache,
     registerRpcRouter: vi.fn(),
     registerSurfaces,
     hooks: { tap: vi.fn() }
   })
   const { rememberSelection, read } = registerSurfaces.mock.calls[0][0]
+  const signIn = (username: string) =>
+    cache
+      .namespace('auth')
+      .set(target.host + '\0', { host: target.host, installed: true, authenticated: true, username })
+  signIn('alice')
+  const details = cache.namespace('prDetail')
+  details.set(`${target.host}:${target.owner}/${target.repo}#${target.number}`, {
+    ...target,
+    viewerLogin: 'alice',
+    title: 'Saved review',
+    checks: []
+  })
+  const readDetail = vi.spyOn(details, 'read')
   const action = { route: 'detail', target: { ...target, account } }
   const signal = new AbortController().signal
   await rememberSelection('s', action, signal)
@@ -153,9 +158,9 @@ it('restores a validated review only for the account that selected it in the ses
   const scope = { sessionId: 's', workspaceId: 'w', workspacePath: null, environmentId: null, locale: 'en-us' }
   expect((await read(scope, signal)).actions).toMatchObject([action])
   expect(get).toHaveBeenCalledWith('session', 's', 'review', 'last')
-  viewer = 'bob'
+  signIn('bob')
   expect((await read(scope, signal)).actions).toEqual([])
-  expect(detail).toHaveBeenCalledOnce()
+  expect(readDetail).toHaveBeenCalledOnce()
   await expect(
     rememberSelection('s', { route: 'detail', target: { ...target, account, number: -1 } }, signal)
   ).rejects.toThrow()
