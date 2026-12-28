@@ -35,7 +35,17 @@ export interface SurfaceAction {
   readonly target: Readonly<Record<string, string | number>>
 }
 
+type DisplayValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly DisplayValue[]
+  | { readonly [key: string]: DisplayValue }
+
 export interface SurfaceSnapshot {
+  /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
+  readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, DisplayValue>>>>
   readonly badge?: { readonly label: string; readonly tone: 'success' | 'warning' | 'error' | 'neutral' }
   readonly header?: GenUiInput
   readonly summary?: GenUiInput
