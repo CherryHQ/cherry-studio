@@ -52,6 +52,7 @@ import { HookRegistry } from './HookRegistry'
 import { createHostApiDispatcher } from './host/hostApi'
 import type { HostApiIpcCaller, HostApiIpcRequest, ResolvedPluginCaller } from './host/ipcTransport'
 import type { HostApiCallResponse } from './host/runtime'
+import { pluginPaths } from './pluginPaths'
 import {
   PLUGIN_MEMORY_CACHE_MAX_ENTRIES,
   PLUGIN_PERSIST_CACHE_FILE,
@@ -813,11 +814,7 @@ export class PluginRegistryService extends BaseService {
       cache,
       storage: this.createStorageHandle(pluginId, unavailable),
       secrets: this.createSecretsHandle(pluginId, unavailable),
-      paths: {
-        cache: application.getPath('feature.plugins.cache', pluginId),
-        data: application.getPath('feature.plugins.data', pluginId),
-        userAssets: application.getPath('feature.plugins.user_assets', pluginId)
-      },
+      paths: pluginPaths(pluginId),
       system: {
         shellEnv: async (signal) => {
           if (unavailable()) {

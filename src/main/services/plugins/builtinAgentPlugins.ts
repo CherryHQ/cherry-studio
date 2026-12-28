@@ -157,9 +157,7 @@ function toBuiltinPreset(id: string): BuiltinPluginPreset {
         : []
   return {
     id,
-    enabled: preference
-      ? application.get('PreferenceService').get(preference) === true
-      : id !== 'builtin.github' && id !== 'builtin.vcs',
+    enabled: preference ? application.get('PreferenceService').get(preference) === true : id !== 'builtin.vcs',
     syncEnabled: Boolean(preference),
     skills,
     servers: plugin?.mcpServers.map(({ key, name }) => ({ key, name })) ?? []

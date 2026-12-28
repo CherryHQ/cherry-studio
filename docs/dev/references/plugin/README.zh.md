@@ -6,6 +6,10 @@ sources:
   - plugins/github/vite.config.ts
   - plugins/github/buildLive.mjs
   - plugins/github/src/server/official.ts
+  - plugins/github/src/slots.ts
+  - packages/plugin-sdk/src/server/surfaces.ts
+  - src/shared/utils/pluginSurfaces.ts
+  - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/plugin-sdk/src/ui/query.ts
@@ -35,7 +39,7 @@ sources:
 ## 所有权与防腐层（Ownership & ACL）
 
 - **插件 SDK 契约（`packages/plugin-sdk`）**：拥有封闭的宿主子路径导出与 React 插件作用域（`packages/plugin-sdk/src/ui/scope.ts`），确保 `src/shared`、`src/ui` 与 `src/server` 与禁止的运行时或宿主导入保持隔离。
-- **内置插件注册（`src/main/services/plugins/registerBuiltinPlugins.ts`、`src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）**：通过静态导入将内置工作区插件（`plugins/vcs`、`plugins/github`）接入主进程与渲染进程，并由 `electron.vite.config.ts` 在构建期解析工作区模块。
+- **内置插件注册（`src/main/services/plugins/registerBuiltinPlugins.ts`、`src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）**：注册来自 `plugins/vcs` 的 Git 插件。GitHub 单独分发。
 - **外部插件包与技能管理器（`src/main/features/plugins/PluginManagerService.ts`）**：负责 `plugin.json` 发现、预览与授权绑定（发起者、访问摘要、提交哈希与 TTL）、包路径越界校验、官方插件激活以及 MCP/技能投影（`src/main/features/plugins/projection/`）。
 - **宿主共享 UI 上下文（`packages/ui/src/components/primitives/portal-container.tsx`）**：通过必需的 `peerDependencies` 提供共享 React Portal 与 UI 上下文，而非由各插件各自打包副本。
 
@@ -47,21 +51,23 @@ sources:
 | `dependencies` | 插件在内部使用该库，可以自行选择兼容版本。 | `lucide-react`、`swr`、`@tanstack/react-virtual`、`zod` |
 | `devDependencies` | 插件在本地开发、类型检查或测试时需要该包。 | TypeScript、Vitest、本地测试用的 React |
 
-内置插件应将宿主提供的这三个 peer 都设为必需。两个插件的组件都挂载在宿主的 React 树中。如果插件另带一份 SDK，就会创建独立的[插件作用域](../../../../packages/plugin-sdk/src/ui/scope.ts)，导致 `usePluginRpcClient` 等 Hook 无法读取宿主提供的上下文。同理，另带一份 UI 库也会让组件无法读取宿主的 [Portal 上下文](../../../../packages/ui/src/components/primitives/portal-container.tsx)。即使服务端入口可以脱离 UI 运行，UI 入口仍然需要这些依赖。
+内置 Git 界面需要以上三个 peer。额外引入一份 SDK 会创建独立的[插件作用域](../../../../packages/plugin-sdk/src/ui/scope.ts)，导致 Hook 读不到宿主提供的上下文。另带一份 UI 库也会丢失 [Portal 上下文](../../../../packages/ui/src/components/primitives/portal-container.tsx)。
 
-插件局部的 UI 或领域库（例如虚拟列表或图标库）即使应用已经使用，也应在插件自身清单中直接声明。相对地，跨插槽查询缓存、语义事件同步以及受生命周期屏障保护的存储（`usePluginQuery`、`usePluginEvent`、`useSharedCache`、`usePersistCache`、`ctx.cache`）属于宿主拥有的平台一致性原语，通过 [Plugin SDK](../../../../packages/plugin-sdk/README.md) 统一暴露，以便宿主集中强制执行 `(generation, cacheEpoch)` 屏障、清理缓存失效以及按插件分区的有界淘汰，让插件开发者只需关注业务逻辑。
+插件自行在清单中声明业务依赖。跨插槽共享查询、事件和存储时，使用[插件 SDK](../../../../packages/plugin-sdk/README.md)。宿主统一校验激活代次与缓存代次，负责失效和淘汰。
 
 ## 宿主如何加载插件
 
-应用目前通过静态导入注册 VCS 和 GitHub 的[服务端入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI 入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)，由[应用构建配置](../../../../electron.vite.config.ts)解析工作区模块。声明 peer 本身不会将模块排除在构建产物之外，也不会提供运行时加载机制。
+[应用构建](../../../../electron.vite.config.ts)包含 Git 的[服务端](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)。即使官方目录不可用，Git 仍可使用。要在目录中提供 GitHub，需先发布兼容的 `cherry.github` 签名版本。
 
-[外部插件包加载器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取 UI 扩展声明，不会为已安装的 UI 插件解析任意 npm 导入。若要独立分发，插件需要自行打包内部依赖，并通过兼容的宿主解析共享模块及其子路径。
+打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
 
-[GitHub 独立构建](../../../../plugins/github/vite.config.ts)把私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
+[GitHub 构建](../../../../plugins/github/vite.config.ts)将私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
 
-插件用服务端 TSX 在同一份快照中编排概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。在声明中指定 `header.route` 可显示固定入口。省略它时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
+停用时仍可从清单和已校验的包资源获取名称、说明和图标。插件包声明[插槽默认值](../../../../plugins/github/src/slots.ts)。用户需重新选择快捷入口和徽标。已有仓库仍保留在原处。[插槽 API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) 要求 SDK `^1.2.0`。
 
-详情页使用 `com.cherryai.studio/apps/` 下的本地 HTML，由独立的 WebView 显示。包内没有供宿主渲染进程加载的 React 入口或样式表。隔离试跑验证功能一致前，生产环境保留内置注册。
+插件用服务端 TSX 在同一份快照中编排侧栏徽标、概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。在声明中指定 `header.route` 可显示固定入口。省略它时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
+
+详情页在隔离的 WebView 中显示 `com.cherryai.studio/apps/` 下的本地 HTML。宿主渲染进程不加载插件的 React 入口或样式表。
 
 ### 可交互的插件插槽
 
@@ -83,16 +89,16 @@ pnpm build:utility-process
 bash scripts/official-plugins/trial.sh --verify
 ```
 
-[试跑构建](../../../../scripts/official-plugins/trial.config.ts)同时排除内置 GitHub 插件的服务端和渲染端，并在临时配置目录中安装本地签名的包。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)使用本地 Git 仓库、模拟的 `gh` 和本地模型服务。创建 PR 只会写入一条测试记录。回放会确认智能体回复已成功保存，并检查从确认创建到崩溃恢复、重启的整个过程，确保创建命令只启动一次并成功完成。
+[试跑构建](../../../../scripts/official-plugins/trial.config.ts)检查主进程和渲染进程的宿主产物，发现打入 GitHub 代码即失败。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)使用本地签名目录验证手动安装流程，包括取消和单独启用。它使用本地仓库、模拟的 `gh` 和本地模型服务。获批的创建命令在崩溃恢复和重启前后总共只写入一条测试记录。
 
-默认的 `build:live` 回放用鼠标和键盘切换失败筛选，确认焦点保留且不触发读取或选择。运行 `bash scripts/official-plugins/trial.sh --static` 可手动对照普通 1.0 包。
+`build:live` 回放开启 PR 状态后，用鼠标和键盘切换筛选，确认焦点保留，读取和选择次数不变。运行 `bash scripts/official-plugins/trial.sh --static` 可对照 1.0 包。
 
 回放会检查超长 Git 日志是否影响进度上报。并行准备两个工作区时，在身份验证期间取消其中一个，另一个应继续运行，直到登录状态变化。脚本会在未打开插件页面的情况下等待一次正常刷新，并检查设置、两个启动台页面、徽标和摘要、引用代码、智能体回合、创建 PR、崩溃恢复、重启和禁用。脚本会打印 `.context/official-plugins/` 下的试跑目录，截图保存在其中的 `captures/`。省略 `--verify` 时可用输出的 `start` 命令手动启动。关闭试跑应用后，删除本次试跑目录即可清除应用副本和临时配置。
 
 ## 不变量
 
 - `INV-PLUGIN-01` — `@cherrystudio/plugin-sdk` 仅暴露封闭的宿主自有子路径导出，保持 `src/shared`、`src/ui` 与 `src/server` 与禁止的运行时或宿主导入隔离，并使其直接依赖与 `pnpm-lock.yaml` 保持一致。（执行保障：`packages/plugin-sdk/tests/boundary/dependencies.test.ts`）
-- `INV-PLUGIN-02` — 内置插件（`plugins/vcs`、`plugins/github`）强制执行独立的服务端与 UI TypeScript 边界：不允许使用宿主路径别名，服务端入口禁用 DOM 全局对象，UI 入口禁用 Node 全局对象。（执行保障：`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`）
+- `INV-PLUGIN-02` — 工作区插件包（`plugins/vcs`、`plugins/github`）强制执行独立的服务端与 UI TypeScript 边界：不允许使用宿主路径别名，服务端入口禁用 DOM 全局对象，UI 入口禁用 Node 全局对象。（执行保障：`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`）
 - `INV-PLUGIN-03` — `PluginManagerService` 将官方插件安装授权绑定到单个发起者、访问摘要与提交哈希，拒绝过期或已撤销的预览，并拒绝覆盖磁盘上冲突的归档字节。（执行保障：`src/main/features/plugins/__tests__/PluginManagerService.test.ts`）
 - `INV-PLUGIN-04` — 插件托管的 MCP 服务器从所属插件投影只读 `sourcePluginEnabled` 字段，在父插件禁用时禁用 UI 启用开关，并在出站 DTO 与服务写入前剥离该只读字段。（执行保障：`src/main/data/services/__tests__/McpServerService.test.ts`）
 - `INV-PLUGIN-05` — 社区与官方插件打包渠道保持严格隔离：`--community` 拒绝保留的 `cherry.*`、`builtin.*` 与 `@cherrystudio/*` 命名空间，官方校验拒绝社区压缩包，且两者均不执行包内代码。（执行保障：`scripts/official-plugins/community.test.ts`）
