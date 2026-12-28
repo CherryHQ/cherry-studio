@@ -128,8 +128,7 @@ function applyAutoConfigDraft(
     knowledgeBaseIds: draft.knowledgeBaseIds,
     mcpServerIds: draft.mcpServerIds,
     skillIds: draft.skillIds,
-    enableWebSearch: draft.enableWebSearch,
-    ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {})
+    enableWebSearch: draft.enableWebSearch
   }
 }
 

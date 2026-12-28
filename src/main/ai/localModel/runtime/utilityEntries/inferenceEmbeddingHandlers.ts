@@ -46,6 +46,14 @@ function getLocalPipeline(modelDir: EmbeddingModelDir, dtype: string, logger: { 
   })
 }
 
+/** Tokenizer only: counting tokens must not create the ONNX session the pipeline would. */
+function getLocalTokenizer(modelDir: EmbeddingModelDir) {
+  return cacheResource(`${modelDir}|tokenizer`, async () => {
+    const { AutoTokenizer } = getTransformers()
+    return AutoTokenizer.from_pretrained(modelDir)
+  })
+}
+
 export const embeddingHandlers: UtilityProcessHandlers<EmbeddingInferenceContract> = {
   embed: ({ modelDir, dtype, texts }, { logger }) =>
     withHardwareFallback(
@@ -81,11 +89,11 @@ export const embeddingHandlers: UtilityProcessHandlers<EmbeddingInferenceContrac
       { logger, describeRequest: () => `request=embedding.embed modelDir=${JSON.stringify(modelDir)}` }
     ),
 
-  countTokens: ({ modelDir, dtype, texts }, { logger }) =>
+  countTokens: ({ modelDir, texts }, { logger }) =>
     withHardwareFallback(
       async () => {
-        const extractor = await getLocalPipeline(modelDir, dtype, logger)
-        return texts.map((text) => extractor.tokenizer.encode(text, { add_special_tokens: true }).length)
+        const tokenizer = await getLocalTokenizer(modelDir)
+        return texts.map((text) => tokenizer.encode(text, { add_special_tokens: true }).length)
       },
       { logger, describeRequest: () => `request=embedding.countTokens modelDir=${JSON.stringify(modelDir)}` }
     )

@@ -26,7 +26,7 @@ import {
   usePluginTranslation,
   useWindow
 } from '@cherrystudio/plugin-sdk/ui'
-import { AgentConversation } from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentConversation, formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import { gitReviewWorktree, gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs/contract'
 import {
   Badge,
@@ -762,7 +762,9 @@ export function GitHubPrAgentDrawer({
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium">{session.name}</div>
                     {session.environmentName && (
-                      <div className="truncate text-[10px] text-muted-foreground">{session.environmentName}</div>
+                      <div className="truncate text-[10px] text-muted-foreground">
+                        {formatWorkspaceEnvironmentName(session.environmentName)}
+                      </div>
                     )}
                   </div>
                   {session.id === activeSession.id && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
@@ -798,7 +800,7 @@ export function GitHubPrAgentDrawer({
                 variant="outline"
                 className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 text-[10px] sm:inline-flex">
                 <GitBranch className="size-2.5 shrink-0" />
-                <span className="truncate">{activeSession.environmentName}</span>
+                <span className="truncate">{formatWorkspaceEnvironmentName(activeSession.environmentName)}</span>
               </Badge>
             </Tooltip>
           )}

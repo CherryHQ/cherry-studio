@@ -128,13 +128,17 @@ describe('inference entry offline embedding', () => {
     expect(failure).not.toContain(NETWORK_TRIPWIRE)
   })
 
-  it('reloads from disk after the process is recycled', async () => {
+  it('reloads the tokenizer from disk after the process is recycled, without touching the model weights', async () => {
     const modelDir = await seedModelScopeCache()
-    await embedding.embed({ modelDir, dtype: 'q8', texts: ['hello'] }).catch(() => {})
+    await embedding.countTokens({ modelDir, dtype: 'q8', texts: ['hello'] })
 
     await startProcess()
 
-    const failure = await failureOf(embedding.countTokens({ modelDir, dtype: 'q8', texts: ['hello'] }))
+    // Tokenizer-only counting succeeds from the on-disk tokenizer files alone;
+    // the bogus ONNX weights are only touched by embed.
+    await expect(embedding.countTokens({ modelDir, dtype: 'q8', texts: ['hello'] })).resolves.toEqual([1])
+
+    const failure = await failureOf(embedding.embed({ modelDir, dtype: 'q8', texts: ['hello'] }))
 
     expect(failure.replaceAll('\\', '/')).toContain(
       path.join(modelDir, 'onnx', 'model_quantized.onnx').replaceAll('\\', '/')

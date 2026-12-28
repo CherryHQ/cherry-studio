@@ -51,6 +51,7 @@ import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
 import { usePins } from '@renderer/hooks/usePins'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import {
   cancelTopicRenaming,
@@ -154,6 +155,7 @@ const TOPIC_ASSISTANT_UNGROUPED_SECTION_ID = `${TOPIC_ASSISTANT_GROUP_SECTION_PR
 const EMPTY_TOPIC_CUSTOM_GROUP_TARGETS: readonly { id: string; name: string }[] = []
 
 interface Props {
+  className?: string
   activeTopic?: Topic
   assistantTopicsSource: AssistantTopicsSource
   assistantIdFilter?: string | null
@@ -200,6 +202,7 @@ function getAssistantGroupIdFromTopicSectionId(sectionId: string) {
 }
 
 export function Topics({
+  className,
   activeTopic,
   assistantTopicsSource,
   assistantIdFilter,
@@ -361,6 +364,7 @@ export function Topics({
     isCreating: isCreatingTopicGroup
   } = useGroupMutations('topic', { refreshOnDelete: ['/topics'] })
   const { reorderGroup: reorderGroupOrder } = useGroupReorder()
+  const sidebarAvailable = useSidebarAvailable()
   const closeConversationTabs = useCloseConversationTabs()
   const { deleteAssistant, restoreAssistant } = useAssistantMutations()
   const listRef = useRef<HTMLDivElement>(null)
@@ -368,6 +372,7 @@ export function Topics({
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
   const deletingAssistantGroupIdRef = useRef<string | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
+  const editDialogTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
   const [pendingGroupTopicId, setPendingGroupTopicId] = useState<string | null>(null)
   const [renamingTopicGroup, setRenamingTopicGroup] = useState<CustomGroupMenuTarget | null>(null)
@@ -1044,7 +1049,8 @@ export function Topics({
         : 'idle'
   const dragReady = isFullyLoaded && !isLoadingAll && !isRefreshing
   const hasActiveCenterSurface = manageAssistantsActive || historyRecordsActive
-  const openAssistantEditor = useCallback((assistantId: string) => {
+  const openAssistantEditor = useCallback((assistantId: string, trigger: HTMLButtonElement | null = null) => {
+    editDialogTriggerRef.current = trigger
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
   }, [])
   const openTopicInNewTab = useCallback(
@@ -1450,7 +1456,7 @@ export function Topics({
         onSetAssistantIconType: setAssistantIconType,
         onToggleGrouping: () => setAssistantSortType(isGroupGrouping ? 'list' : 'tags'),
         onTogglePin: handleToggleAssistantPin,
-        onToggleSidebar: handleToggleAssistantSidebar,
+        onToggleSidebar: sidebarAvailable ? handleToggleAssistantSidebar : undefined,
         pinned: assistantPinnedIdSet.has(assistantId),
         sidebarPinned: sidebarAssistantFavoriteIdSet.has(assistantId),
         t
@@ -1477,6 +1483,7 @@ export function Topics({
       openAssistantEditor,
       setAssistantIconType,
       setAssistantSortType,
+      sidebarAvailable,
       sidebarAssistantFavoriteIdSet,
       t,
       topicGroupById
@@ -1958,7 +1965,9 @@ export function Topics({
   return (
     <>
       <TopicResourceList<Topic>
+        className={className}
         active={dataEnabled}
+
         key={isRightPanel ? `topic-resource-panel:${assistantIdFilter ?? 'blank'}` : 'topic-resource-left-panel'}
         permanentDelete={{
           isItemEligible: (item) => !item.pinned && !isTopicPermanentDeleteBusy(item.id),
@@ -2120,7 +2129,11 @@ export function Topics({
           <ResourceEditDialogHost
             target={editDialogTarget}
             onOpenChange={(open) => {
-              if (!open) setEditDialogTarget(null)
+              if (open) return
+              setEditDialogTarget(null)
+              const trigger = editDialogTriggerRef.current
+              editDialogTriggerRef.current = null
+              if (trigger?.isConnected) trigger.focus()
             }}
           />
         </Suspense>

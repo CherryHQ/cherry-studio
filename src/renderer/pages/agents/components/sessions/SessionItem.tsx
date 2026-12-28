@@ -18,7 +18,6 @@ import {
   sessionCommandIds
 } from '@renderer/components/chat/actions/sessionItemActions'
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
-import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
   ConversationRowStatus,
   renderAgentEntityIcon,
@@ -32,6 +31,7 @@ import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
+import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
@@ -42,13 +42,14 @@ import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/ut
 import { cn } from '@renderer/utils/style'
 import { formatRelativeTime } from '@renderer/utils/time'
 import { getAgentBackgroundActivity } from '@shared/ai/agentSessionBackgroundTasks'
+import { isPendingApprovalReadiness } from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
-import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AssistantIconType, TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
 import { useForkTargets } from '../../contributions/forkTargets'
+import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
 import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
 const SESSION_AGENT_ICON_SIZE = 16
@@ -156,8 +157,6 @@ const SessionItem = ({
   taskConversations
 }: SessionItemProps) => {
   const { i18n, t } = useTranslation()
-  const rightPanelState = useOptionalRightPanelState()
-  const rightPanelActions = useOptionalRightPanelActions()
   const actions = useResourceListActions()
   const rowState = useResourceListRowState(session.id)
   const topicId = useMemo(() => buildAgentSessionTopicId(session.id), [session.id])
@@ -169,6 +168,7 @@ const SessionItem = ({
     isPending: isStreamPending,
     markSeen
   } = useTopicStreamStatus(useAgentSessionStreamTopic(session.id))
+  const readiness = useAgentSessionReadiness(session.id)
   const channelIcon = getChannelTypeIcon(channelType)
   const isActive = rowState.selected
   const canOpenInNewTab = Boolean(onOpenInNewTab && !active)
@@ -203,7 +203,10 @@ const SessionItem = ({
   // with the terminal 'awaiting-approval' status — the badge must cover both.
   // Unlike the completion dot, awaiting-approval is an ongoing state, so it
   // stays on the selected row too (it only yields to hover actions).
-  const showAwaitingApprovalBadge = awaitingApprovalAnchors.length > 0 || classifyTurn(status).isAwaitingApproval
+  const showAwaitingApprovalBadge =
+    isPendingApprovalReadiness(readiness) ||
+    awaitingApprovalAnchors.length > 0 ||
+    classifyTurn(status).isAwaitingApproval
   const backgroundTasks = useAgentSessionBackgroundTasks(session.id)
   const background = getAgentBackgroundActivity(backgroundTasks)
   const showAttention = showAwaitingApprovalBadge || background === 'attention'
@@ -238,7 +241,6 @@ const SessionItem = ({
     agentIconType !== 'none' &&
     supportsAgentAvatarState(agentIconType, agent, defaultModelId)
   const showAvatarStatus = canAnimateAvatar && showStatusCluster
-  const showInlineStatusFallback = !showAvatarStatus && showStatusCluster
   const avatarCherryState = showAvatarStatus
     ? conversationRowStatus === 'approval' || conversationRowStatus === 'attention'
       ? 'paused'
@@ -278,6 +280,15 @@ const SessionItem = ({
           animated: Boolean(avatarCherryState)
         })
       : undefined
+  const showSlotStreamStatus =
+    !agentIcon &&
+    !showBackgroundClock &&
+    showStreamIndicator &&
+    conversationRowStatus !== null &&
+    conversationRowStatus !== 'error'
+  const showSlotBackgroundClock = !agentIcon && showBackgroundClock && !showInlineStatus
+  const showInlineStatusFallback =
+    !showAvatarStatus && showStatusCluster && !showSlotStreamStatus && !showSlotBackgroundClock
   const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon
   const isSystemSession = isSystemWorkspaceSession(session)
   const showProjectChip = showProject && !isSystemSession && Boolean(session.workspace?.path)
@@ -286,39 +297,19 @@ const SessionItem = ({
   const hasBuiltinMeta = showProjectChip || showTimeChip || showModelChip
   const hasPluginBadges = sidebarBadgeEntries.length > 0
   const shouldRenderMetaRow = !rowState.renaming && (hasBuiltinMeta || hasPluginBadges)
-  const sessionWorkingDir = useMemo(
-    () => (isSystemSession ? null : getSessionWorkingDirectory(session)),
-    [isSystemSession, session]
-  )
   const pluginSessionScope = useMemo<AgentSessionScope | null>(() => {
     if (!hasPluginBadges) return null
-    const isSystem = session.workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM
-    const activeEnvironment =
-      !isSystem && session.environment && !session.environment.releasedAt ? session.environment : null
     return {
       sessionId: session.id,
-      workspaceId: isSystem ? null : (session.workspaceId ?? null),
-      workspacePath: isSystem ? null : sessionWorkingDir,
-      environment: activeEnvironment
-        ? {
-            id: activeEnvironment.id,
-            name: activeEnvironment.name,
-            path: activeEnvironment.path,
-            pluginId: activeEnvironment.pluginId,
-            provisionerId: activeEnvironment.provisionerId
-          }
-        : null,
+      ...resolvePluginWorkspaceScope({
+        workspaceType: session.workspace?.type,
+        workspaceId: session.workspaceId,
+        workspacePath: isSystemSession ? undefined : getSessionWorkingDirectory(session),
+        environment: session.environment
+      }),
       isStreaming: isStreamPending
     }
-  }, [
-    hasPluginBadges,
-    isStreamPending,
-    session.environment,
-    session.id,
-    session.workspace?.type,
-    session.workspaceId,
-    sessionWorkingDir
-  ])
+  }, [hasPluginBadges, isStreamPending, isSystemSession, session])
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
   const handleTogglePin = useCallback(() => {
     void onTogglePin?.(session.id)
@@ -406,10 +397,9 @@ const SessionItem = ({
         handleOpenInNewTab()
         return
       }
-      if (rightPanelState?.maximized) rightPanelActions?.minimize()
       onPress(session.id)
     },
-    [active, handleOpenInNewTab, onOpenInNewTab, onPress, rightPanelActions, rightPanelState?.maximized, session.id]
+    [active, handleOpenInNewTab, onOpenInNewTab, onPress, session.id]
   )
 
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
@@ -476,6 +466,16 @@ const SessionItem = ({
       className="pointer-events-none inline-flex size-4 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!">
       {agentIcon}
     </span>
+  ) : showSlotBackgroundClock ? (
+    <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
+      <Clock3
+        role="img"
+        aria-label={t('agent.composer.background_running', { count: backgroundTasks.length })}
+        className="size-3.5 shrink-0 text-foreground-tertiary"
+      />
+    </Tooltip>
+  ) : showSlotStreamStatus ? (
+    <ConversationRowStatus inline status={conversationRowStatus} testId="agent-session-stream-indicator" />
   ) : null
 
   const row = (
@@ -572,7 +572,7 @@ const SessionItem = ({
 
           {!rowState.renaming && (
             <ResourceList.ItemTrailingSlot
-              baseHoverPriority
+              baseHoverPriority={Boolean(agentIcon || showSlotBackgroundClock)}
               hint={
                 shortcutHint ? (
                   <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>

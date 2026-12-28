@@ -266,6 +266,11 @@ export class NotificationService extends BaseService {
     this.showNotification(electronNotification)
   }
 
+  /**
+   * @quirk electron-notification-gc-retention: Retain every Electron.Notification instance in activeNotifications until click, close, fail, or shutdown
+   * @why V8 can garbage-collect unreferenced Electron.Notification JS wrappers while macOS still displays them, dropping click callbacks
+   * @revisit Remove only if Electron strongly retains active Notification wrappers internally until OS dismissal
+   */
   private showNotification(notification: ElectronNotification): void {
     this.activeNotifications.add(notification)
     const release = () => this.activeNotifications.delete(notification)

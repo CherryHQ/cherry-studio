@@ -66,9 +66,10 @@ type MessageListProviderValue = {
 - `actions`: executable capabilities, such as loading older messages, selecting an active branch, deleting a message group, or regenerating a message.
 - `meta`: environment and non-command display metadata, such as assistant profile or export filename.
 
-Agent display segments carry a canonical source identity separately from their row IDs. Each visible
-content segment renders the Run header, unless `renderConfig.showMessageHeader` is off in bubble style.
-Side-by-side replies and selection then keep a header without the avatar and name. The final content
+Agent display segments carry a canonical source identity separately from their row IDs. In standard mode,
+each visible content segment renders the Run header, unless `renderConfig.showMessageHeader` is off in bubble style.
+Side-by-side replies and selection then keep a header without the avatar and name. Simplified replies show
+the time and model in the message context menu. The final content
 segment owns its actions and statistics. The adapter indicates whether a segment precedes its Run's
 latest placed input. The shared renderer uses that fact and the group's own part states to select its
 disclosure while the Run continues. Timeline markers bypass the assistant frame and are not selectable

@@ -61,6 +61,17 @@ export type BundleFile = BundleFileBase &
 interface ModelAsset {
   id: string
   task: Exclude<ModelTask, 'llm'>
+  display: {
+    name?: string
+    nameKey?: string
+    sampleRate?: number
+    format: string
+    quant?: string
+    repository?: string
+    revision?: string
+    modelScope?: { repo: string; revision: string }
+    logo?: string
+  }
   provenance?: ModelProvenance
   files: BundleFile[]
 }
@@ -70,6 +81,7 @@ const mlxModelMirrorUrl = `https://www.modelscope.cn/models/${qwen3TtsRelease.mo
 export const bundledModelAssets = {
   'kokoro-multi-lang-v1.1': {
     id: 'kokoro-multi-lang-v1.1',
+    display: { nameKey: 'settings.voice.model.kokoro_tts', format: 'onnx' },
     task: 'tts',
     provenance: {
       license: {
@@ -110,6 +122,15 @@ export const bundledModelAssets = {
   },
   'qwen3-asr-1.7b-8bit': {
     id: 'qwen3-asr-1.7b-8bit',
+    display: {
+      nameKey: 'settings.voice.model.qwen3_asr',
+      sampleRate: 16_000,
+      format: 'safetensors',
+      quant: '8-bit',
+      repository: qwen3AsrRelease.upstream,
+      revision: qwen3AsrRelease.modelRevision,
+      modelScope: qwen3AsrRelease.modelscope
+    },
     task: 'asr',
     provenance: {
       license: { spdx: 'Apache-2.0', url: 'https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf' },
@@ -135,6 +156,14 @@ export const bundledModelAssets = {
   },
   'qwen3-tts-0.6b-customvoice-8bit': {
     id: 'qwen3-tts-0.6b-customvoice-8bit',
+    display: {
+      nameKey: 'settings.voice.model.qwen3_tts',
+      format: 'safetensors',
+      quant: '8-bit',
+      repository: 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice',
+      revision: qwen3TtsRelease.modelRevision,
+      modelScope: qwen3TtsRelease.model.modelscope
+    },
     task: 'tts',
     provenance: {
       license: { spdx: 'Apache-2.0', url: 'https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice' },
@@ -165,6 +194,7 @@ export const bundledModelAssets = {
    * needs to load the q8 weights offline; the repo's other quantizations are not fetched. */
   'harrier-oss-v1-270m': {
     id: 'harrier-oss-v1-270m',
+    display: { nameKey: 'settings.dependencies.localModels.harrier.name', format: 'onnx', quant: 'Q8' },
     task: 'embedding',
     provenance: {
       license: {
@@ -191,6 +221,7 @@ export const bundledModelAssets = {
         repo: 'onnx-community/harrier-oss-v1-270m-ONNX',
         remoteFile: 'config.json',
         sha256: '5366f9919a82aaeceb6707bf218c5769f414d60f5dbaf781fa07e5465487fd7c',
+        sizeBytes: 1_608,
         minBytes: 500,
         weight: 1
       },
@@ -200,6 +231,7 @@ export const bundledModelAssets = {
         repo: 'onnx-community/harrier-oss-v1-270m-ONNX',
         remoteFile: 'tokenizer_config.json',
         sha256: '135405f3479eaebc473e2e78593f2195c7598948a215ee748758def426b30f59',
+        sizeBytes: 702,
         minBytes: 500,
         weight: 1
       },
@@ -209,6 +241,7 @@ export const bundledModelAssets = {
         repo: 'onnx-community/harrier-oss-v1-270m-ONNX',
         remoteFile: 'tokenizer.json',
         sha256: 'ec95be298bea26f90370854faa650744c9fb0a04ca5e5ff95dd3913393ac5e45',
+        sizeBytes: 20_323_311,
         minBytes: 10_000_000,
         weight: 20
       },
@@ -220,6 +253,7 @@ export const bundledModelAssets = {
         repo: 'onnx-community/harrier-oss-v1-270m-ONNX',
         remoteFile: 'onnx/model_quantized.onnx',
         sha256: '44fe93efec64ac3446703403634fd8410c7dabf3814bf00dc0825f1e2dde75c0',
+        sizeBytes: 243_493,
         minBytes: 100_000,
         weight: 1
       },
@@ -231,6 +265,7 @@ export const bundledModelAssets = {
         repo: 'onnx-community/harrier-oss-v1-270m-ONNX',
         remoteFile: 'onnx/model_quantized.onnx_data',
         sha256: 'a81e3db98eaedd77deafe07d7c3c03b254b7e012790a7a1774295aff03d4fbdf',
+        sizeBytes: 343_702_016,
         minBytes: 200_000_000,
         weight: 343
       }
@@ -238,6 +273,7 @@ export const bundledModelAssets = {
   },
   'qwen3-embedding-0.6b': {
     id: 'qwen3-embedding-0.6b',
+    display: { name: 'Qwen3 Embedding 0.6B', format: 'onnx', quant: 'Q8' },
     task: 'embedding',
     files: [
       {
@@ -288,6 +324,7 @@ export const bundledModelAssets = {
    * dictionary parsed out of the recognition model's config. */
   'pp-ocrv6-medium': {
     id: 'pp-ocrv6-medium',
+    display: { name: 'PP-OCRv6 medium', format: 'onnx', logo: 'paddleocr' },
     task: 'ocr',
     files: [
       {
@@ -328,6 +365,13 @@ export const bundledModelAssets = {
   },
   'funasr-nano-int8': {
     id: 'funasr-nano-int8',
+    display: {
+      nameKey: 'settings.voice.model.funasr',
+      sampleRate: 16_000,
+      format: 'onnx',
+      quant: 'INT8',
+      logo: 'modelscope'
+    },
     task: 'asr',
     provenance: {
       license: {

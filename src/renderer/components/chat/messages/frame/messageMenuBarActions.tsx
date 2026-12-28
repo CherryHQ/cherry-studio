@@ -37,7 +37,7 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import {
   type AssistantMessageEditUnavailableReason,
   getAssistantMessageEditUnavailableReason,
@@ -282,7 +282,7 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
 
 const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
   'message.copy': async ({ actions, messageParts, setCopied, t }) => {
-    const copyParts = messageParts.map(projectGenUiPartForCopy)
+    const copyParts = getAnswerPartsForCopy(messageParts.map(projectGenUiPartForCopy))
     const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(copyParts) : null
     if (richContent) {
       // Match the plain copy path's text/plain normalization; the private fragment
@@ -439,6 +439,13 @@ const items: ActionDescriptor<MessageMenuState>[] = [
     label: ({ t, editLabel }) => editLabel ?? t('common.edit'),
     icon: <EditIcon size={15} />,
     availability: toolbarAvailability('user-edit', (context) => context.isUserMessage && context.canEdit)
+  }),
+  toolbarItem({
+    id: 'user-fork-session',
+    commandId: 'message.forkSession',
+    label: ({ forkLabel }) => forkLabel ?? '',
+    icon: <Split size={15} />,
+    availability: ({ forkAvailability, isUserMessage }) => (isUserMessage ? forkAvailability : false)
   }),
   toolbarItem({
     id: 'copy',

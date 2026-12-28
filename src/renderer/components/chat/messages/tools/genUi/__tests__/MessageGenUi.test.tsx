@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import tasks from '@cherrystudio/gen-ui-protocol/fixtures/tasks.json'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -78,6 +79,31 @@ beforeEach(async () => {
 })
 
 describe('render_ui in a message', () => {
+  it('sorts and filters corrected chat rows locally and sends only the clicked message', async () => {
+    const user = userEvent.setup()
+    const input = {
+      elements: tasks.elements.map((node) =>
+        node.type === 'Button' ? { ...node, props: { label: node.props.label, message: node.props.label } } : node
+      )
+    }
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'good',
+      state: 'output-available',
+      input,
+      output: { rendered: true }
+    } as const
+    render(inMessage(projectToolCall(part)!))
+    await user.click(screen.getByRole('button', { name: 'Seconds' }))
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Test')
+    await user.click(screen.getByRole('radio', { name: 'Failed' }))
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Build')
+    expect(list.sendMessage).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Open build' }))
+    expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Open build')
+  })
+
   it('sends the filled Button message as the next user message', async () => {
     const user = userEvent.setup()
     render(<ToolPartRenderer view={genUiCall()} />)

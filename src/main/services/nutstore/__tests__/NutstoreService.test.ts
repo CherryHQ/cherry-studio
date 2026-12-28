@@ -142,4 +142,133 @@ describe('getDirectoryContents', () => {
       expect.objectContaining({ filename: '/backups/only-folder', basename: 'only-folder', type: 'directory' })
     ])
   })
+
+  it('throws an explicit HTTP error on non-OK PROPFIND responses instead of crashing in XML parsing', async () => {
+    vi.mocked(net.fetch).mockResolvedValueOnce(new Response('<html>Unauthorized</html>', { status: 401 }))
+
+    await expect(getDirectoryContents('token-123', '/backups')).rejects.toThrow(/401/)
+  })
+
+  it('rejects a login page even with HTTP 200', async () => {
+    vi.mocked(net.fetch).mockResolvedValueOnce(new Response('<html>Sign in</html>'))
+    await expect(getDirectoryContents('token', '/')).rejects.toThrow(/multistatus/)
+  })
+
+  it('rejects the entire listing when a later page lacks the WebDAV root', async () => {
+    const first = buildPropfindXml('/dav/', [{ href: '/dav/photos/', name: 'photos', isDir: true }])
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce(new Response(first, { status: 207, headers: { Link: '<?page=2>; rel="next"' } }))
+      .mockResolvedValueOnce(new Response('<error/>', { status: 207 }))
+
+    await expect(getDirectoryContents('token', '/')).rejects.toThrow(/multistatus/)
+  })
+
+  it('refuses cross-origin Link rel="next" URLs without forwarding Basic credentials', async () => {
+    const page1Xml = buildPropfindXml('/dav/backups/', [
+      { href: '/dav/backups/folder-a/', name: 'folder-a', isDir: true }
+    ])
+
+    vi.mocked(net.fetch).mockResolvedValueOnce(
+      new Response(page1Xml, {
+        status: 207,
+        headers: { Link: '<https://attacker.example/steal?page=2>; rel="next"' }
+      })
+    )
+
+    await expect(getDirectoryContents('secret-token', '/backups')).rejects.toThrow(/cross-origin|origin|pagination/i)
+    expect(net.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('resolves relative percent-encoded Link rel="next" URLs and stops on cyclic pagination links', async () => {
+    const page1Xml = buildPropfindXml('/dav/my%20backups/', [
+      { href: '/dav/my%20backups/folder-a/', name: 'folder-a', isDir: true }
+    ])
+    const page2Xml = buildPropfindXml('/dav/my%20backups/', [
+      { href: '/dav/my%20backups/folder-b/', name: 'folder-b', isDir: true }
+    ])
+
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce(
+        new Response(page1Xml, {
+          status: 207,
+          headers: { Link: '</dav/my%20backups?marker=a%26b>; rel="next"' }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(page2Xml, {
+          status: 207,
+          // Cyclic link pointing back to page 2 must terminate instead of looping forever.
+          headers: { Link: '</dav/my%20backups?marker=a%26b>; rel="next"' }
+        })
+      )
+
+    const entries = await getDirectoryContents('token-123', '/my%20backups')
+
+    expect(net.fetch).toHaveBeenCalledTimes(2)
+    expect(net.fetch).toHaveBeenNthCalledWith(
+      2,
+      'https://dav.jianguoyun.com/dav/my%20backups?marker=a%26b',
+      expect.objectContaining({ method: 'PROPFIND' })
+    )
+    expect(entries).toEqual([
+      expect.objectContaining({ filename: '/my backups/folder-a', basename: 'folder-a', type: 'directory' }),
+      expect.objectContaining({ filename: '/my backups/folder-b', basename: 'folder-b', type: 'directory' })
+    ])
+  })
+
+  it('merges successful propstats, ignores failed properties and accepts empty multistatus', async () => {
+    const multiPropstatXml = `<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/backups/</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop><D:getcontentlength/><D:getcontenttype/></D:prop>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/backups/sub-dir/</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:displayname>sub-dir</D:displayname>
+        <D:getlastmodified>Thu, 24 Dec 2026 00:00:00 GMT</D:getlastmodified>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop>
+        <D:resourcetype><D:collection/></D:resourcetype>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop><D:getcontentlength/><D:getcontenttype/></D:prop>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>`
+
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce(new Response(multiPropstatXml, { status: 207 }))
+      .mockResolvedValueOnce(
+        new Response('<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"/>', { status: 207 })
+      )
+
+    const entries = await getDirectoryContents('token-123', '/backups')
+    expect(entries).toEqual([
+      expect.objectContaining({
+        filename: '/backups/sub-dir',
+        basename: 'sub-dir',
+        type: 'directory',
+        lastmod: 'Thu, 24 Dec 2026 00:00:00 GMT'
+      })
+    ])
+
+    const emptyEntries = await getDirectoryContents('token-123', '/empty')
+    expect(emptyEntries).toEqual([])
+  })
 })

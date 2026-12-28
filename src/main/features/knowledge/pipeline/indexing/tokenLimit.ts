@@ -6,6 +6,8 @@ export interface TokenLimitRefineOptions {
   maxTokens: number
   overlapTokens: number
   countTokens: (text: string) => Promise<number>
+  /** Optional batch counter for the initial per-chunk check; splitting still probes one candidate at a time. */
+  countTokensBatch?: (texts: string[]) => Promise<number[]>
 }
 
 interface TextRange {
@@ -34,8 +36,14 @@ export async function refineChunksByTokenLimit(
     })
   }
 
-  for (const chunk of chunked.chunks) {
-    if ((await options.countTokens(chunk.text)) <= maxTokens) {
+  const preCounts =
+    options.countTokensBatch && chunked.chunks.length > 0
+      ? await options.countTokensBatch(chunked.chunks.map((chunk) => chunk.text))
+      : undefined
+
+  for (const [index, chunk] of chunked.chunks.entries()) {
+    const count = preCounts?.[index] ?? (await options.countTokens(chunk.text))
+    if (count <= maxTokens) {
       pushChunk({ start: chunk.charStart, end: chunk.charEnd, text: chunk.text })
       continue
     }

@@ -1,17 +1,28 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { assert, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
+import { LocalModelListSchema, LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
-import { materializeChatModel, type ModelBundle } from '../modelBundles'
-import { chatCandidates, chatVersions } from '../modelResolution'
-import { chatRuntimeDir, chatDownloadSize } from '../modelResources'
+import * as downloadEngine from '../../acquisition/downloadEngine'
+import * as runtimeArtifacts from '../../acquisition/runtimeArtifacts'
+import { materializeChatModel, runtimeUpgrade, type ModelBundle } from '../modelBundles'
+import { chatCandidates, chatVersions, resolveRuntimeUpdate } from '../modelResolution'
+import { chatRuntimeDir, chatDownloadSize, resolveChatDependencies } from '../modelResources'
 import { runtimeArtifactManager } from '../RuntimeArtifactManager'
 
 let installDir: string
@@ -61,7 +72,9 @@ afterEach(() => {
 })
 
 describe('GGUF installation identity', () => {
-  const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const source = LocalModelReleaseSchema.parse({
+    ...bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  })
   const storage = localModelStorageService
   function release(contents: string) {
     return {
@@ -83,6 +96,67 @@ describe('GGUF installation identity', () => {
   }
 
   beforeEach(() => storage.restoreInstallations())
+
+  async function copiedInstallation(contents: string) {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const file = storage.bundleFilePath(bundle, bundle.files[0])
+    function replace(bytes: string) {
+      writeFileSync(file + '.copy', bytes)
+      renameSync(file + '.copy', file)
+    }
+    replace(contents)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBeNull()
+    return { bundle, replace }
+  }
+
+  it('revalidates copied weights against the committed release once and leaves a pending replacement alone', async () => {
+    const { bundle } = await copiedInstallation('one')
+    const next = await stage('two')
+    storage.restoreInstallations()
+    const hash = vi.spyOn(downloadEngine, 'hashFileSha256')
+    const signal = new AbortController().signal
+    await expect(storage.restoreVerifiedFiles(bundle.id, signal)).resolves.toBe(true)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBe(storage.bundleInstallDir(bundle))
+    expect(storage.getPendingInstallation(bundle.id)?.bundle.releaseId).toBe(next.releaseId)
+    await expect(storage.restoreVerifiedFiles(bundle.id, signal)).resolves.toBe(false)
+    expect(hash).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers single-file GGUF weights from the shared content directory', async () => {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const local = storage.bundleFilePath(bundle, bundle.files[0])
+    renameSync(local, local + '.original')
+    const shared = storage.bundleFilePath(bundle, bundle.files[0])
+    expect(shared).not.toBe(local)
+    mkdirSync(path.dirname(shared), { recursive: true })
+    writeFileSync(shared, 'one')
+    storage.restoreInstallations()
+    await expect(storage.restoreVerifiedFiles(bundle.id, new AbortController().signal)).resolves.toBe(true)
+    expect(storage.pendingBundleFiles(bundle)).toEqual([])
+  })
+
+  it.each(['corrupt', 'short', 'changed'])('keeps copied weights unavailable when %s', async (failure) => {
+    const { bundle, replace } = await copiedInstallation({ corrupt: 'bad', short: 'x', changed: 'one' }[failure]!)
+    const manifest = path.join(storage.bundleRootDir(bundle), 'manifest.json')
+    const originalManifest = readFileSync(manifest, 'utf8')
+    const original = downloadEngine.hashFileSha256
+    const hash = vi.spyOn(downloadEngine, 'hashFileSha256')
+    if (failure === 'changed')
+      hash.mockImplementationOnce(async (...args) => {
+        const digest = await original(...args)
+        replace('bad')
+        return digest
+      })
+    await expect(storage.restoreVerifiedFiles(bundle.id, new AbortController().signal)).resolves.toBe(false)
+    expect(hash).toHaveBeenCalledTimes(failure === 'short' ? 0 : 1)
+    expect(readFileSync(manifest, 'utf8')).toBe(originalManifest)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBeNull()
+  })
 
   it('ignores preparation without any reusable bytes after cancellation or restart', async () => {
     const { bundle } = materializeChatModel(release('one'))
@@ -120,21 +194,6 @@ describe('GGUF installation identity', () => {
     await storage.commitRelease(withdrawn.pending.bundle)
     storage.restoreInstallations()
     expect(chatVersions(old.id).installed?.bundle.installSubdir).toBe(next.installSubdir)
-  })
-
-  it('tracks both runtime references across restart and releases the old one after commit', async () => {
-    const old = await stage('one')
-    await storage.commitRelease(old)
-    const next = materializeChatModel(LocalModelReleaseSchema.parse({ ...old.release, engine: 'llama-server' })).bundle
-    await storage.beginRelease(next)
-    storage.restoreInstallations()
-    expect(storage.referencesRuntime('node-llama-cpp')).toBe(true)
-    expect(storage.referencesRuntime('llama-server')).toBe(true)
-    const pending = storage.getPendingInstallation(old.id)
-    assert(pending)
-    await storage.commitRelease(pending.bundle)
-    expect(storage.referencesRuntime('node-llama-cpp')).toBe(false)
-    expect(storage.referencesRuntime('llama-server')).toBe(true)
   })
 
   it('keeps verified weights usable offline during an interrupted replacement, then switches on commit', async () => {
@@ -177,11 +236,6 @@ describe('GGUF installation identity', () => {
     }).bundle
     expect(storage.isCommitted(updated)).toBe(true)
     expect(storage.isCommitted(materializeChatModel(release('two')).bundle)).toBe(false)
-    expect(
-      storage.isCommitted(
-        materializeChatModel(LocalModelReleaseSchema.parse({ ...updated.release, engine: 'llama-server' })).bundle
-      )
-    ).toBe(false)
   })
 
   it('reuses identical weights without activating changed sampling before commit', async () => {
@@ -293,6 +347,9 @@ describe('scanBundleFiles', () => {
     vi.spyOn(runtimeArtifactManager, 'isReady').mockImplementation((id) => id === 'llama-server')
     expect(chatRuntimeDir(bundle, false)).toBe(dir)
     expect(chatRuntimeDir(bundle, true)).toBeNull()
+    expect(resolveChatDependencies(bundle, true)).toEqual({ status: 'missing_runtime', missing: ['ffmpeg'] })
+    vi.mocked(runtimeArtifactManager.isSupported).mockReturnValue(false)
+    expect(resolveChatDependencies(bundle, false).status).toBe('incompatible')
   })
 
   it('reports not_installed when nothing is on disk', () => {
@@ -432,6 +489,7 @@ describe('chatDownloadSize', () => {
 
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
+      downloadPlan: { weights: total, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -444,6 +502,7 @@ describe('chatDownloadSize', () => {
     )
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total - chunkBytes,
+      downloadPlan: { weights: total - chunkBytes, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -454,6 +513,7 @@ describe('chatDownloadSize', () => {
     )
     expect(chatDownloadSize(chatBundle, [])).toEqual({
       weights: total,
+      downloadPlan: { weights: total, projector: 0, decoder: 0, runtime: 0, accelerator: 0 },
       archives: 0,
       extracted: 0
     })
@@ -472,3 +532,130 @@ describe('chatDownloadSize', () => {
     expect(path.dirname(dirA)).toBe(path.dirname(dirB))
   })
 })
+
+it.each(['linux-x64', 'win32-x64'] as const)(
+  'pins the GitHub release for %s and restores verified files offline',
+  async (target) => {
+    const platform = vi.spyOn(runtimeArtifacts, 'currentPlatformKey').mockReturnValue(target)
+    const contents = ['model', 'npu', 'runtime']
+    const release = LocalModelReleaseSchema.parse({
+      id: 'ryzen-test',
+      thinkingToggle: true,
+      modelId: 'qwen3-5-4b',
+      name: 'test',
+      group: 'test',
+      format: 'gguf',
+      engine: 'ryzen-hybrid-bridge',
+      template: 'qwen3.5',
+      functionCall: true,
+      xclbin: 'Qwen3.5-4B-NPU2',
+      contextWindow: 32768,
+      inputModalities: ['text'],
+      runtime: {
+        version: '1.0.0',
+        target,
+        url: `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v1.0.0/ryzen-hybrid-bridge-${target}.tgz`,
+        sha256: createHash('sha256').update('runtime').digest('hex'),
+        sizeBytes: 7
+      },
+      files: contents.slice(0, 2).map((body, i) => ({
+        relPath: ['model.gguf', 'npu/model.bin'][i],
+        sizeBytes: body.length,
+        sha256: createHash('sha256').update(body).digest('hex'),
+        sources: [{ source: 'huggingface', repo: 'test/model', revision: 'test' }]
+      }))
+    })
+    assert(release.engine === 'ryzen-hybrid-bridge')
+    const catalog = { models: [], officialProfiles: [], version: 'test', engineModels: [release] }
+    const record = chatCandidates(LocalModelListSchema.parse(catalog)).get(release.id)
+    assert(record)
+    const { bundle } = record
+    const storage = localModelStorageService
+    expect(chatDownloadSize(bundle, [])?.downloadPlan).toEqual({
+      weights: 8,
+      runtime: 7,
+      projector: 0,
+      accelerator: 0,
+      decoder: 0
+    })
+    await storage.beginRelease(bundle)
+    const dir = storage.bundleInstallDir(bundle)
+    mkdirSync(dir, { recursive: true })
+    for (const [i, file] of bundle.files.entries()) {
+      mkdirSync(path.dirname(path.join(dir, file.relPath)), { recursive: true })
+      writeFileSync(path.join(dir, file.relPath), contents[i])
+      await storage.recordVerifiedFile(bundle, file)
+    }
+    await storage.commitRelease(bundle)
+    storage.restoreInstallations()
+    const restored = storage.getInstallation(release.id)
+    assert(restored)
+    expect(restored.llmModel.functionCall).toBe(true)
+    expect(chatRuntimeDir(restored.bundle, false)).toBe(dir)
+    expect(restored.bundle.files.at(-1)?.urls).toEqual([
+      `https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v1.0.0/ryzen-hybrid-bridge-${target}.tgz`
+    ])
+    const updated = {
+      ...release,
+      runtime: { ...release.runtime, version: '1.0.1', sha256: createHash('sha256').update('updated').digest('hex') }
+    }
+    const runtimeFeed = vi.spyOn(providerRegistryService, 'getLocalRuntimes')
+    const candidate = {
+      ...updated.runtime,
+      engine: release.engine,
+      url: updated.runtime.url.replace('v1.0.0/', 'v1.0.1/')
+    }
+    runtimeFeed.mockReturnValue({ version: 'runtime-only', engineRuntimes: [candidate] })
+    const upgrade = resolveRuntimeUpdate(restored.bundle)
+    expect(upgrade?.release.files).toEqual(restored.bundle.release.files)
+    runtimeFeed.mockReturnValue({ version: 'incompatible', engineRuntimes: [{ ...candidate, version: '1.1.0' }] })
+    expect(resolveRuntimeUpdate(restored.bundle)).toBeUndefined()
+    assert(upgrade)
+    expect(storage.bundleInstallDir(upgrade)).toBe(dir)
+    expect(storage.pendingBundleFiles(upgrade).map((file) => file.key)).toEqual(['runtime'])
+    await storage.beginRelease(upgrade)
+    const archive = upgrade.files.at(-1)!
+    const download = vi.fn(async (destination: string) => {
+      mkdirSync(path.dirname(destination), { recursive: true })
+      writeFileSync(destination, 'updated')
+    })
+    const ensure = () => runtimeArtifactManager.ensureArchive(archive.sha256, new AbortController().signal, download)
+    await Promise.all([ensure(), ensure()])
+    expect(download).toHaveBeenCalledOnce()
+    expect(storage.bundleFilePath(upgrade, archive)).toBe(runtimeArtifactManager.archivePath(archive.sha256))
+    await storage.recordVerifiedFile(upgrade, archive)
+    storage.restoreInstallations()
+    expect(storage.getInstallation(release.id)?.bundle.releaseId).toBe(bundle.releaseId)
+    const staged = storage.getPendingInstallation(release.id)!.bundle
+    await storage.commitRelease(staged)
+    storage.restoreInstallations()
+    const active = storage.getInstallation(release.id)!.bundle
+    expect(active.releaseId).toBe(upgrade.releaseId)
+    expect(chatRuntimeDir(active, false)).toBe(dir)
+    expect(runtimeUpgrade(active, restored.bundle)).toBeUndefined()
+    await runtimeArtifactManager.sweepArchives(storage.referencedArchives())
+    expect(existsSync(storage.bundleFilePath(active, archive))).toBe(true)
+    await storage.restoreRelease(restored)
+    storage.restoreInstallations()
+    const recovered = storage.getInstallation(release.id)!.bundle
+    expect(recovered.releaseId).toBe(bundle.releaseId)
+    expect(chatRuntimeDir(recovered, false)).toBe(dir)
+    rmSync(path.join(dir, 'npu/model.bin'))
+    expect(resolveChatDependencies(recovered, false)).toEqual({ status: 'missing_files', missing: ['npu/model.bin'] })
+    const gpu = { ...release, xclbin: undefined, files: release.files.slice(0, 1) }
+    expect(LocalModelReleaseSchema.safeParse(gpu).success).toBe(true)
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, runtime: { ...gpu.runtime, version: '0.1.0' } }).success).toBe(
+      false
+    )
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, xclbin: release.xclbin }).success).toBe(false)
+    expect(LocalModelReleaseSchema.safeParse({ ...gpu, files: release.files }).success).toBe(false)
+    expect(
+      LocalModelReleaseSchema.safeParse({ ...gpu, runtime: { ...gpu.runtime, url: 'https://example.org/runtime.tgz' } })
+        .success
+    ).toBe(false)
+    const changed = { ...release, runtime: { ...release.runtime, version: '../other' } }
+    expect(LocalModelReleaseSchema.safeParse(changed).success).toBe(false)
+    platform.mockReturnValue('darwin-arm64')
+    expect(chatRuntimeDir(restored.bundle, false)).toBeNull()
+  }
+)

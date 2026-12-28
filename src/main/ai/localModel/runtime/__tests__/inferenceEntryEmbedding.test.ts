@@ -38,7 +38,13 @@ async function pipeline(_task, model, options = {}) {
   extractor.dispose = async () => {}
   return extractor
 }
-module.exports = { env, pipeline }
+const AutoTokenizer = {
+  from_pretrained: async () => {
+    globalThis.__cherryEmbeddingTokenizerLoads = (globalThis.__cherryEmbeddingTokenizerLoads ?? 0) + 1
+    return { encode: (text) => Array.from(String(text)) }
+  }
+}
+module.exports = { env, pipeline, AutoTokenizer }
 `
 
 const HARRIER_FAKE = String.raw`
@@ -63,7 +69,13 @@ async function pipeline(_task, model, options = {}) {
   extractor.dispose = async () => {}
   return extractor
 }
-module.exports = { env, pipeline }
+const AutoTokenizer = {
+  from_pretrained: async () => {
+    globalThis.__cherryEmbeddingTokenizerLoads = (globalThis.__cherryEmbeddingTokenizerLoads ?? 0) + 1
+    return { encode: (text) => Array.from(String(text)) }
+  }
+}
+module.exports = { env, pipeline, AutoTokenizer }
 `
 
 const POOLER_OUTPUT_FAKE = String.raw`
@@ -121,6 +133,7 @@ async function startWithFake(source: string): Promise<void> {
   await seedTransformersFake(appPath, source)
   ;(globalThis as Record<string, unknown>).__cherryEmbeddingPipelineCalls = 0
   ;(globalThis as Record<string, unknown>).__cherryEmbeddingModelCalls = 0
+  ;(globalThis as Record<string, unknown>).__cherryEmbeddingTokenizerLoads = 0
   const initData: InferenceInitData = {
     appPath,
     artifactPaths: {},
@@ -136,6 +149,10 @@ function forwardCounts(): { pipelineCalls: number; modelCalls: number } {
     pipelineCalls: (globals.__cherryEmbeddingPipelineCalls as number) ?? 0,
     modelCalls: (globals.__cherryEmbeddingModelCalls as number) ?? 0
   }
+}
+
+function tokenizerLoads(): number {
+  return ((globalThis as Record<string, unknown>).__cherryEmbeddingTokenizerLoads as number) ?? 0
 }
 
 afterEach(async () => {
@@ -175,6 +192,17 @@ describe('inference entry embedding pooling', () => {
       [0.6, 0.8]
     ])
     expect(forwardCounts()).toEqual({ pipelineCalls: 0, modelCalls: 1 })
+  })
+
+  it('counts tokens with the tokenizer alone, without loading the pipeline or model', async () => {
+    await startWithFake(HARRIER_FAKE)
+    await expect(
+      embedding.countTokens({ modelDir: '/harrier', dtype: 'q8', texts: ['hello', 'world'] })
+    ).resolves.toEqual([5, 5])
+    await expect(embedding.countTokens({ modelDir: '/harrier', dtype: 'q8', texts: ['hi'] })).resolves.toEqual([2])
+    expect(forwardCounts()).toEqual({ pipelineCalls: 0, modelCalls: 0 })
+    // Cached across calls for the same model directory.
+    expect(tokenizerLoads()).toBe(1)
   })
 
   it('rejects models with neither token nor pooled outputs', async () => {

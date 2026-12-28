@@ -87,9 +87,14 @@ describe('AgentJobsService', () => {
   let jobManager: JobManager
   let service: AgentJobsService
   let lifecycle: AgentLifecycleService
+  const isSessionBusyForArchive = vi.fn<(sessionId: string) => boolean>(() => false)
   const runtime = {
+    getSessionBusyState: (sessionId: string, options?: { scope?: string }) =>
+      (options?.scope === 'archive' ? isSessionBusyForArchive(sessionId) : false)
+        ? { busy: true as const, reason: 'foreground_busy' as const }
+        : { busy: false as const },
     isSessionBusy: () => false,
-    isSessionBusyForArchive: vi.fn<(sessionId: string) => boolean>(() => false),
+    isSessionBusyForArchive,
     closeSession: async () => {},
     closeSessionForArchive: vi.fn(async () => {}),
     cancelSessionForks: async () => {},

@@ -59,6 +59,30 @@ describe('refineLocalEmbeddingChunks', () => {
     }
   })
 
+  it('counts all chunks in a single worker call', async () => {
+    mocks.countTokensMock.mockImplementation((_bundleId: string, texts: string[]) =>
+      Promise.resolve(texts.map((text) => text.length))
+    )
+    mocks.appGetMock.mockImplementation((name: string) => {
+      if (name === 'EmbeddingInferenceService') {
+        return { countTokens: mocks.countTokensMock }
+      }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+
+    const refined = await refineLocalEmbeddingChunks(createBase({ chunkSize: 100, chunkOverlap: 0 }), {
+      contentText: 'alpha\n\nbeta',
+      chunks: [
+        { unitIndex: 0, charStart: 0, charEnd: 5, text: 'alpha' },
+        { unitIndex: 1, charStart: 7, charEnd: 11, text: 'beta' }
+      ]
+    })
+
+    expect(refined.chunks).toHaveLength(2)
+    expect(mocks.countTokensMock).toHaveBeenCalledTimes(1)
+    expect(mocks.countTokensMock).toHaveBeenCalledWith('qwen3-embedding-0.6b', ['alpha', 'beta'], undefined)
+  })
+
   it('threads the caller-provided AbortSignal through to the worker call', async () => {
     mocks.countTokensMock.mockImplementation((_bundleId: string, texts: string[]) =>
       Promise.resolve(texts.map((text) => text.length))

@@ -1,7 +1,7 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { Activity, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
@@ -312,11 +312,12 @@ vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   )
 }))
 
-vi.mock('@renderer/hooks/tab', () => {
+vi.mock('@renderer/hooks/tab', async (importOriginal) => {
   const updateTab = (_id: string, updates: { metadata: Record<string, unknown> }) => {
     agentPageMocks.tabMetadata = updates.metadata
   }
   return {
+    ...(await importOriginal<typeof TabHooks>()),
     useCloseConversationTabs: () => agentPageMocks.closeConversationTabs,
     useCurrentTab: () => ({
       id: 'agent-tab',
@@ -530,6 +531,7 @@ vi.mock('../AgentSidePanel', () => ({
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
+    onCreateSessionForAgent,
     onShowMissingAgentSelection,
     revealRequest,
     setActiveSessionId
@@ -542,6 +544,9 @@ vi.mock('../AgentSidePanel', () => ({
         data-history-active={String(Boolean(historyRecordsActive))}
         data-reveal-request={JSON.stringify(revealRequest ?? null)}
         data-testid="agent-side-panel">
+        <button type="button" onClick={() => void onCreateSessionForAgent('agent-b')}>
+          Start with agent B
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -723,7 +728,9 @@ vi.mock('@renderer/components/history/HistoryRecordsView', () => ({
   }
 }))
 
-import { useTabSelfVisuals } from '@renderer/hooks/tab'
+import type * as TabHooks from '@renderer/hooks/tab'
+import { TabIdContext, useTabSelfVisuals } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 
@@ -823,6 +830,47 @@ describe('AgentPage', () => {
     ipcMocks.request.mockReset()
     ipcMocks.request.mockResolvedValue(undefined)
   })
+
+  it('preserves the manually collapsed minimal sidebar when its home becomes visible again', () => {
+    const home = (visible: boolean) => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <TabIdContext value="agent-tab">
+            <AgentPage />
+          </TabIdContext>
+        </Activity>
+      </MinimalModeContext>
+    )
+    const { rerender } = render(home(true))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse pane' }))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('false')
+    rerender(home(false))
+    rerender(home(true))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('false')
+  })
+
+  it.each([
+    { agentId: 'agent-a', expected: { type: AGENT_WORKSPACE_TYPE.SYSTEM } },
+    { agentId: 'agent-b', expected: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: 'workspace-a' } }
+  ])(
+    'only inherits the visible workspace for the same agent in minimal mode (from $agentId to agent-b)',
+    async ({ agentId, expected }) => {
+      activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-initial', agentId }
+      activeSessionMocks.sessionSource = 'query'
+      agentPageMocks.sessionDisplayMode = 'agent'
+      render(
+        <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+          <TabIdContext value="agent-tab">
+            <AgentPage />
+          </TabIdContext>
+        </MinimalModeContext>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Start with agent B' }))
+      await waitFor(() => expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledWith('agent-b', expected))
+      expect(screen.getByTestId('session-pane-open')).toHaveTextContent('undefined')
+    }
+  )
 
   it('uses a prepared feedback session as a transient launch and skips the normal resume path', async () => {
     // Opening must not depend on Cherry Support already being present in the renderer's stale Agent list.

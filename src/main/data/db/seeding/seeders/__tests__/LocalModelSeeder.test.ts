@@ -2,9 +2,11 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
+import { appStateTable } from '@data/db/schemas/appState'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
+import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import {
   HARRIER_EMBEDDING_MODEL_ID,
   HARRIER_EMBEDDING_MODEL_NAME,
@@ -89,13 +91,18 @@ describe('LocalModelSeeder', () => {
     expect(models).toHaveLength(2)
   })
 
-  it('backfills the Harrier model into installs seeded before it existed', async () => {
+  it('backfills the Harrier model through SeedRunner when the journal predates it', async () => {
     const seeder = new LocalModelSeeder()
-    seeder.run(dbh.db)
-    // Simulate a pre-Harrier install: only the Qwen row survives an upgrade.
+    new SeedRunner(dbh.db).runAll([seeder])
+    // Simulate a pre-Harrier install: only the Qwen row exists and the journal
+    // still carries the version from before the Harrier row was added.
     await dbh.db.delete(userModelTable).where(eq(userModelTable.id, HARRIER_EMBEDDING_UNIQUE_MODEL_ID))
+    await dbh.db
+      .update(appStateTable)
+      .set({ value: { version: 'pre-harrier' } })
+      .where(eq(appStateTable.key, `seed:${seeder.name}`))
 
-    seeder.run(dbh.db)
+    new SeedRunner(dbh.db).runAll([seeder])
 
     const harrier = await readModel(HARRIER_EMBEDDING_UNIQUE_MODEL_ID)
     expect(harrier).toMatchObject({
@@ -104,6 +111,21 @@ describe('LocalModelSeeder', () => {
       isEnabled: true,
       isHidden: false
     })
+    expect(
+      dbh.db
+        .select()
+        .from(appStateTable)
+        .where(eq(appStateTable.key, `seed:${seeder.name}`))
+        .get()?.value
+    ).toEqual({ version: seeder.version })
+
+    // With the journal current, a second pass does not duplicate the rows.
+    new SeedRunner(dbh.db).runAll([seeder])
+    const models = await dbh.db
+      .select()
+      .from(userModelTable)
+      .where(eq(userModelTable.providerId, LOCAL_EMBEDDING_PROVIDER_ID))
+    expect(models).toHaveLength(2)
   })
 
   it('seeds the chat provider without creating uninstalled model rows', () => {

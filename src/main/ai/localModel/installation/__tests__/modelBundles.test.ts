@@ -111,7 +111,7 @@ describe('model bundles', () => {
       )
     }
 
-    for (const bundleId of ['qwen3-embedding-0.6b', 'pp-ocrv6-medium'] as const) {
+    for (const bundleId of ['qwen3-embedding-0.6b', 'harrier-oss-v1-270m', 'pp-ocrv6-medium'] as const) {
       for (const file of LOCAL_MODEL_BUNDLES[bundleId].files) {
         expect('sizeBytes' in file ? file.sizeBytes : undefined).toBeGreaterThan(0)
       }
@@ -151,8 +151,12 @@ describe('model bundles', () => {
       }
       const multimodal = bundle.files.some((file) => file.key === 'projector')
       expect(requiredArtifacts(bundle.runtime)).toEqual(
-        multimodal ? ['llama-server', 'ffmpeg'] : [bundle.release.engine]
+        // Engine models ship their runtime archive as a bundle file instead of a shared artifact.
+        'runtime' in bundle.release ? [] : multimodal ? ['llama-server', 'ffmpeg'] : [bundle.release.engine]
       )
+      if ('runtime' in bundle.release) {
+        expect(bundleFile(bundle, 'runtime').sha256).toBe(bundle.release.runtime.sha256)
+      }
       const defaultContextSize = bundle.runtime.config.maxContextSize
       expect(defaultContextSize).toBeGreaterThan(0)
       const model = chatCandidates().get(bundle.id)?.llmModel

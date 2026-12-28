@@ -1,6 +1,8 @@
 import type { LocalModelRelease, ModelTask } from '@cherrystudio/provider-registry'
 
 import type { SharedArtifactId } from '../acquisition/runtimeArtifacts'
+import { engineDefinitions } from '../engines/registry'
+import type { ChatArtifact } from '../engines/types'
 
 /** How a local chat model runs: the context it may grow to and its publisher's recommended
  * sampling. Request parameters override the sampling; without them small models loop. */
@@ -9,17 +11,9 @@ export interface ChatModelRuntime {
   maxContextSize: number
   sampling: LocalModelRelease['sampling']
   /** Memory the weights plus context need with {@link maxContextSize} and with an 8k context, as
-   * node-llama-cpp's GgufInsights estimates for the pinned weights on Metal. Re-measure when they change. */
-  memoryBytes?: { maxContext: number; minContext: number }
-  /** Verified tool-loop evidence for this model revision, backend and full context. */
-  agentTrial?: {
-    cpu: string
-    memoryBytes: number
-    engineVersion: string
-    backend: 'metal'
-    medianFirstTokenMs?: number
-    medianTokensPerSecond?: number
-  }
+   * GgufInsights estimates for the pinned weights on Metal. Re-measure when they change. */
+  memoryBytes?: LocalModelRelease['memoryBytes']
+  agentTrial?: LocalModelRelease['agentTrial']
 }
 
 type Binding<Task extends ModelTask, Runtime> = { task: Task; runtime: Runtime }
@@ -45,20 +39,20 @@ type ModelRuntime = NativeBinding['runtime'] | ChatRuntime
 export function chatRuntime(release: LocalModelRelease): ChatRuntime {
   return {
     engine: release.engine,
-    config: { maxContextSize: release.contextSize, sampling: release.sampling },
+    config: {
+      maxContextSize: release.contextSize,
+      sampling: release.sampling,
+      memoryBytes: release.memoryBytes,
+      agentTrial: release.agentTrial
+    },
     projector: release.files.find((file) => file.key === 'projector')?.relPath
   }
 }
 
-export function videoDecoder(runtime: ChatRuntime) {
-  return runtime.engine === 'llama-server' && runtime.projector ? 'ffmpeg' : undefined
-}
-
-type ChatArtifacts = readonly [Exclude<ChatRuntime['engine'], 'mlx'> | 'mlx-node'] | readonly ['llama-server', 'ffmpeg']
-
-export function requiredArtifacts(runtime: ChatRuntime, needsVideo?: boolean): ChatArtifacts
-export function requiredArtifacts(runtime: ModelRuntime): readonly SharedArtifactId[]
+export function requiredArtifacts(runtime: ChatRuntime, needsVideo?: boolean): readonly ChatArtifact[]
+export function requiredArtifacts(runtime: ModelRuntime, needsVideo?: boolean): readonly SharedArtifactId[]
 export function requiredArtifacts(runtime: ModelRuntime, needsVideo = true): readonly SharedArtifactId[] {
+  if ('config' in runtime) return engineDefinitions[runtime.engine].artifacts(runtime.projector, needsVideo)
   switch (runtime.engine) {
     case 'transformers':
     case 'paddle-ocr':
@@ -66,11 +60,6 @@ export function requiredArtifacts(runtime: ModelRuntime, needsVideo = true): rea
     case 'mlx':
       return ['mlx-node']
     case 'sherpa-onnx':
-    case 'node-llama-cpp':
-      return [runtime.engine]
-    case 'llama-server': {
-      const decoder = needsVideo && videoDecoder(runtime)
-      return decoder ? [runtime.engine, decoder] : [runtime.engine]
-    }
+      return ['sherpa-onnx']
   }
 }
