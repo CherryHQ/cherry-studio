@@ -142,6 +142,22 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → OpenAI:** `https://api.router.dog/v1`
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `gpt-6.2-sol`, `claude-sonnet-5.6`, or `deepseek-v4.1-flash`. See the full model list and prices at [https://router.dog/pricing](https://router.dog/pricing).
 
+## Using OpenLux as a Custom AI Service Provider
+
+[OpenLux](https://www.openlux.ai/?channel=c_gndgdcij&utm_source=cherry-studio) is a model API gateway: one API key reaches Claude, GPT, Gemini, DeepSeek, Qwen, GLM, Kimi and other models through OpenAI-compatible and Anthropic-compatible endpoints, billed per use.
+
+1.  **Get an API Key:** Sign in to the OpenLux console and create an API key on the [token page](https://www.openlux.ai/console/token).
+2.  **Add OpenLux in Cherry Studio:**
+    *   **Provider Name:** `OpenLux`
+    *   **API Key:** Paste your OpenLux API key.
+    *   **Endpoint settings → OpenAI:** `https://api.openlux.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.openlux.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `claude-sonnet-5-5`, `gpt-5.5`, `deepseek-v4.1-flash`, `glm-5.3`, or `kimi-k3.1-pro`. See the [OpenLux pricing page](https://www.openlux.ai/pricing) for prices.
+
+{% hint style="info" %}
+The Anthropic endpoint only serves models that support the Anthropic format (for example Claude, DeepSeek and GLM). Use the OpenAI endpoint for the others.
+{% endhint %}
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
