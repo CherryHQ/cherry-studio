@@ -22,7 +22,11 @@ import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting
 import type { Model } from '@shared/data/types/model'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import { resolveWebToolRoutes, type WebToolUnavailableReason } from '@shared/utils/provider'
-import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
+import {
+  getWebSearchFallbackProviderIds,
+  isWebSearchProviderReady,
+  resolveReadyWebSearchProvider
+} from '@shared/utils/webSearch'
 
 interface Props {
   assistantId: string
@@ -84,12 +88,17 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
     'searchKeywords'
   )
   const effectiveFetchProvider = resolveReadyWebSearchProvider(providers, defaultFetchUrlsProvider, 'fetchUrls')
-  const fallbackSearchProvider = defaultSearchKeywordsProvider
-    ? providers.find(
-        (provider) =>
-          provider.id === getWebSearchFallbackProviderIds(defaultSearchKeywordsProvider.id, 'searchKeywords')[0]
-      )
-    : undefined
+  // Main tries every ready fallback in order, so the tooltip names the whole chain.
+  const fallbackSearchProviderNames = effectiveSearchProvider
+    ? getWebSearchFallbackProviderIds(effectiveSearchProvider.id, 'searchKeywords').flatMap((providerId) => {
+        const provider = providers.find((candidate) => candidate.id === providerId)
+        return provider && isWebSearchProviderReady(provider, 'searchKeywords') ? [provider.name] : []
+      })
+    : []
+  const formatProviderChain = (names: string[]) =>
+    names.reduce((chain, name) =>
+      t('chat.input.web_search.route.fallback_then', { provider: chain, nextProvider: name })
+    )
   const clientSearchAvailable = Boolean(effectiveSearchProvider)
   const clientFetchAvailable = Boolean(effectiveFetchProvider)
   // Same resolver as the main process; MCP mode stands in for the request's
@@ -174,12 +183,12 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
       : webSearchRoute === 'client' && effectiveSearchProvider
         ? defaultSearchKeywordsProvider && effectiveSearchProvider.id !== defaultSearchKeywordsProvider.id
           ? t('chat.input.web_search.route.client_fallback_active', {
-              fallbackProvider: effectiveSearchProvider.name,
+              fallbackProvider: formatProviderChain([effectiveSearchProvider.name, ...fallbackSearchProviderNames]),
               provider: defaultSearchKeywordsProvider.name
             })
-          : fallbackSearchProvider
+          : fallbackSearchProviderNames.length > 0
             ? t('chat.input.web_search.route.client_with_fallback', {
-                fallbackProvider: fallbackSearchProvider.name,
+                fallbackProvider: formatProviderChain(fallbackSearchProviderNames),
                 provider: effectiveSearchProvider.name
               })
             : t('chat.input.web_search.route.client', { provider: effectiveSearchProvider.name })

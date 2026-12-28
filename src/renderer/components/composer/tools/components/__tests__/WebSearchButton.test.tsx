@@ -33,7 +33,10 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, values?: { fallbackProvider?: string; provider?: string }) => {
+      t: (key: string, values?: { fallbackProvider?: string; nextProvider?: string; provider?: string }) => {
+        if (key === 'chat.input.web_search.route.fallback_then') {
+          return `${values?.provider}, then ${values?.nextProvider}`
+        }
         if (key === 'chat.input.web_search.route.client_fallback_active') {
           return `${values?.provider} is unavailable, so the query is sent to ${values?.fallbackProvider}.`
         }
@@ -383,23 +386,40 @@ describe('WebSearchButton', () => {
     expect(button.querySelector('[data-slot="provider-avatar"]')).toBeInTheDocument()
     expect(screen.getByTestId('tooltip')).toHaveAttribute(
       'data-content',
-      'Zhipu is unavailable, so the query is sent to ExaMCP.'
+      'Zhipu is unavailable, so the query is sent to ExaMCP, then DuckDuckGo.'
     )
   })
 
-  it('discloses the automatic ExaMCP fallback while the selected provider is ready', () => {
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'tavily')
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.provider_overrides', {
-      tavily: { apiKeys: ['tavily-key'] }
-    })
+  it.each([
+    {
+      name: 'every ready fallback in order',
+      primary: 'tavily',
+      overrides: { tavily: { apiKeys: ['tavily-key'] } },
+      tooltip: 'Searches with Tavily. If unavailable, the query is automatically sent to ExaMCP, then DuckDuckGo.'
+    },
+    {
+      name: 'only ready fallbacks',
+      primary: 'tavily',
+      overrides: {
+        tavily: { apiKeys: ['tavily-key'] },
+        'exa-mcp': { capabilities: { searchKeywords: { apiHost: 'ftp://mcp.exa.ai' } } }
+      },
+      tooltip: 'Searches with Tavily. If unavailable, the query is automatically sent to DuckDuckGo.'
+    },
+    {
+      name: 'DuckDuckGo as the only fallback for ExaMCP',
+      primary: 'exa-mcp',
+      overrides: {},
+      tooltip: 'Searches with ExaMCP. If unavailable, the query is automatically sent to DuckDuckGo.'
+    }
+  ])('discloses $name while the selected provider is ready', ({ primary, overrides, tooltip }) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', primary as any)
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.provider_overrides', overrides as any)
     mocks.model = { ...mocks.model!, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }
 
     render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
 
-    expect(screen.getByTestId('tooltip')).toHaveAttribute(
-      'data-content',
-      'Searches with Tavily. If unavailable, the query is automatically sent to ExaMCP.'
-    )
+    expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', tooltip)
   })
 
   it('disables Zhipu web search while model provider API keys are loading', async () => {
