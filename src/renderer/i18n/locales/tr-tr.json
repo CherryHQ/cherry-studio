@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} dosya desteklenmiyor",
   "chat.input.followup_queue.edit": "Düzenle",
   "chat.input.followup_queue.editing": "Düzenleniyor",
+  "chat.input.followup_queue.input_not_empty": "Kuyruktaki bir mesajı düzenlemeden önce mevcut mesajınızı gönderin veya temizleyin.",
   "chat.input.followup_queue.pause": "Otomatik göndermeyi duraklat",
   "chat.input.followup_queue.remove": "Kaldır",
   "chat.input.followup_queue.resume": "Otomatik göndermeyi sürdür",

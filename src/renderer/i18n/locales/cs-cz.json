@@ -1164,6 +1164,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} souborů není podporováno",
   "chat.input.followup_queue.edit": "Upravit",
   "chat.input.followup_queue.editing": "Úprava",
+  "chat.input.followup_queue.input_not_empty": "Než upravíte zprávu ve frontě, odešlete nebo vymažte aktuální zprávu.",
   "chat.input.followup_queue.pause": "Pozastavit automatické odesílání",
   "chat.input.followup_queue.remove": "Odebrat",
   "chat.input.followup_queue.resume": "Obnovit automatické odesílání",

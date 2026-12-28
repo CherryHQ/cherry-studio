@@ -287,8 +287,6 @@ describe('ai.agent.skill_session.create IPC schema', () => {
 
 describe('composer follow-up queue IPC schemas', () => {
   const enqueue = aiRequestSchemas['ai.followups.enqueue'].input
-  const beginEdit = aiRequestSchemas['ai.followups.begin_edit'].input
-  const id = '11111111-1111-4111-8111-111111111111'
   const validDraft = {
     text: 'draft',
     tokens: [{ id: 'token-1', kind: 'file', label: 'file.txt', index: 0, textOffset: 0 }]
@@ -353,9 +351,11 @@ describe('composer follow-up queue IPC schemas', () => {
     ).toBe(false)
   })
 
-  it('rejects a malformed outgoing edit before main can change the queue', () => {
-    const outgoing = { id, draft: validDraft, payload: { ...validPayload, userMessageParts: null } }
-    expect(beginEdit.safeParse({ topicId: 'topic-1', id, outgoing }).success).toBe(false)
+  it('accepts the edit marker on removal so Edit can take a follow-up out', () => {
+    const remove = aiRequestSchemas['ai.followups.remove'].input
+    const id = '11111111-1111-4111-8111-111111111111'
+    expect(remove.safeParse({ topicId: 'topic-1', id, forEdit: true }).success).toBe(true)
+    expect(remove.safeParse({ topicId: 'topic-1', id, forEdit: 'yes' }).success).toBe(false)
   })
 
   it('accepts prePublishedPart on queued attachments and rejects malformed file parts', () => {

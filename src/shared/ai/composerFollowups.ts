@@ -23,7 +23,6 @@ export interface ComposerFollowupQueueItem {
   draft: ComposerFollowupDraft
   payload: ComposerQueuedMessagePayload
   sending?: true
-  editing?: true
 }
 
 export interface ComposerFollowupQueueSnapshot {

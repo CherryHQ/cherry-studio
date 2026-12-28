@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} ไฟล์ไม่รองรับ",
   "chat.input.followup_queue.edit": "แก้ไข",
   "chat.input.followup_queue.editing": "กำลังแก้ไข",
+  "chat.input.followup_queue.input_not_empty": "ส่งหรือล้างข้อความที่กำลังพิมพ์ก่อนแก้ไขข้อความในคิว",
   "chat.input.followup_queue.pause": "หยุดส่งอัตโนมัติ",
   "chat.input.followup_queue.remove": "ลบ",
   "chat.input.followup_queue.resume": "ส่งอัตโนมัติต่อ",

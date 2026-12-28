@@ -398,7 +398,6 @@ export interface ComposerSurfaceProps {
   isInputHistoryActive?: boolean
   onInputHistoryNavigate?: (direction: InputHistoryDirection) => boolean
   editingState?: ComposerSurfaceEditingState
-  editingFollowup?: boolean
   getToolLaunchers?: () => ComposerToolLauncher[]
   toolLaunchersVersion?: number
   resolveSkillMarker?: (marker: string) => ComposerDraftToken | null | undefined
@@ -743,7 +742,6 @@ export default function ComposerSurfaceRuntime({
   isInputHistoryActive = false,
   onInputHistoryNavigate,
   editingState,
-  editingFollowup,
   getToolLaunchers,
   toolLaunchersVersion,
   resolveSkillMarker,
@@ -2770,7 +2768,7 @@ export default function ComposerSurfaceRuntime({
           editable={editable}
           inputRef={frameRef}
           editorEmpty={editorEmpty ?? undefined}
-          draft={{ text, tokens, draftTokens, filesCount, editingState, editingFollowup }}
+          draft={{ text, tokens, draftTokens, filesCount, editingState }}
         />
         {/* Keep the trailing actions container mounted at one child index across compact transitions so
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}

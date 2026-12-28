@@ -1193,6 +1193,7 @@
   "chat.input.file_not_supported_count_other": "Liczba nieobsługiwanych plików: {{count}}",
   "chat.input.followup_queue.edit": "Edytuj",
   "chat.input.followup_queue.editing": "W trakcie edycji",
+  "chat.input.followup_queue.input_not_empty": "Przed edycją wiadomości w kolejce wyślij lub wyczyść bieżącą wiadomość.",
   "chat.input.followup_queue.pause": "Wstrzymaj automatyczne wysyłanie",
   "chat.input.followup_queue.remove": "Usuń",
   "chat.input.followup_queue.resume": "Wznów automatyczne wysyłanie",

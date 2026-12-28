@@ -528,18 +528,6 @@ describe('Remote Access follow-up queue and steering RPCs (#30657)', () => {
     expect(editReceipt).toMatchObject({ status: 'applied', result: { followupId: f1Id, revision: '1' } })
     expect(fake.retainedEntries.get(retainedId1)?.disposed).toBe(1)
 
-    // Desktop edit lock causes CONFLICT on remote edit.
-    expect(composerQueue.beginEdit(topicId, f2Id, 'desktop-win')).not.toBeNull()
-    const lockedEdit = await call('agent.followups.edit', {
-      commandId: randomUUID(),
-      sessionId: composerSessionId,
-      followupId: f2Id,
-      expectedRevision: '0',
-      text: 'Blocked by desktop'
-    })
-    expect(lockedEdit).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
-    expect(composerQueue.releaseEdit(topicId, f2Id, 'desktop-win')).toBe(true)
-
     // Reorder: stale order -> CONFLICT, matching order -> applied.
     const staleReorder = await call('agent.followups.reorder', {
       commandId: randomUUID(),
@@ -909,23 +897,23 @@ describe('Remote Access follow-up queue and steering RPCs (#30657)', () => {
       filename: 'spec.txt'
     })
 
-    // Simulate Desktop Edit -> modify text keeping the file token -> requeue consuming the held edit.
-    const taken = composerQueue.beginEdit(topicId, followupId, 'desktop-win')
-    expect(taken).not.toBeNull()
+    // Simulate Desktop Edit -> take the item out -> modify text keeping the file token -> queue it again.
+    expect(composerQueue.remove(topicId, followupId, { detachFor: 'desktop-win' })).toBe(true)
+    expect((await call('agent.followups.list', { sessionId: composerSessionId })).items).toEqual([])
     const editedDraft = {
       text: 'Check spec (edited on Desktop)',
-      tokens: taken!.draft.tokens.map((token) => ({ ...token, textOffset: 'Check spec (edited on Desktop)'.length }))
+      tokens: beforeEdit.draft.tokens.map((token) => ({
+        ...token,
+        textOffset: 'Check spec (edited on Desktop)'.length
+      }))
     }
     const editedPayload = {
-      ...taken!.payload,
+      ...beforeEdit.payload,
       text: editedDraft.text,
       userMessageParts: [{ type: 'text' as const, text: editedDraft.text }],
-      attachments: taken!.payload.attachments
+      attachments: beforeEdit.payload.attachments
     }
-    const requeued = composerQueue.enqueue(
-      { topicId, draft: editedDraft, payload: editedPayload, consumeEditId: followupId },
-      'desktop-win'
-    )
+    const requeued = composerQueue.enqueue({ topicId, draft: editedDraft, payload: editedPayload }, 'desktop-win')
 
     // Attachment remains visible to remote list with exact digest and retention is still active.
     const listed = await call('agent.followups.list', { sessionId: composerSessionId })

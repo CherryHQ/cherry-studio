@@ -18,11 +18,10 @@ type ComposerPrefillOptions = {
   topicId: string
   enabled: boolean
   revision?: object
-  hiddenDraft?: CacheComposerDraftBase
   replaceDraft: (text: string) => void
 }
 
-// An empty queue editor can still cover a draft that the replacement would overwrite.
+// A stored draft the editor is not showing would still be overwritten by the replacement.
 export function hasDraftToReplace(visible: ComposerSerializedDraft, stored?: CacheComposerDraftBase) {
   return Boolean(
     visible.text.trim() ||
@@ -53,7 +52,7 @@ const pendingPrefills = new Map<string, string>()
  */
 export function useComposerPrefill(
   actionsRef: RefObject<PrefillActions>,
-  { topicId, enabled, revision, hiddenDraft, replaceDraft }: ComposerPrefillOptions
+  { topicId, enabled, revision, replaceDraft }: ComposerPrefillOptions
 ): void {
   const { t } = useTranslation()
   const layerActive = useComposerLayerActive()
@@ -64,7 +63,7 @@ export function useComposerPrefill(
     () => () => {
       generation.current++
     },
-    [enabled, hiddenDraft, layerActive, revision, topicId]
+    [enabled, layerActive, revision, topicId]
   )
 
   const prefill = useEffectEvent(async (text: string) => {
@@ -73,7 +72,7 @@ export function useComposerPrefill(
     const focusComposer = () => {
       if (generation.current === target) actionsRef.current.focus('end')
     }
-    if (hasDraftToReplace(draft, hiddenDraft) && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
+    if (hasDraftToReplace(draft) && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
       let hideNextTime = false
       const confirmed = await popup.confirm({
         title: t('chat.input.prefill.replace_title'),

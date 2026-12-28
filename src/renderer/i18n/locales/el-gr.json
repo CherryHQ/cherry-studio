@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} αρχεία δεν υποστηρίζονται",
   "chat.input.followup_queue.edit": "Επεξεργασία",
   "chat.input.followup_queue.editing": "Σε επεξεργασία",
+  "chat.input.followup_queue.input_not_empty": "Στείλτε ή διαγράψτε το τρέχον μήνυμα πριν επεξεργαστείτε ένα μήνυμα στην ουρά.",
   "chat.input.followup_queue.pause": "Παύση αυτόματης αποστολής",
   "chat.input.followup_queue.remove": "Αφαίρεση",
   "chat.input.followup_queue.resume": "Συνέχιση αυτόματης αποστολής",

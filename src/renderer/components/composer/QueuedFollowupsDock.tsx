@@ -8,6 +8,7 @@ import { type ChatInputTokenKind, type ChatTokenView } from '@renderer/component
 import { ComposerToken } from '@renderer/components/composer/tokenView'
 import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 import { cn } from '@renderer/utils/style'
+import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 
 import { excludeComposerDraftTokens } from './composerDraft'
 import type { QueuedSessionDeliveryItem } from './queuedSessionDeliveries'
@@ -16,8 +17,11 @@ import type { FollowupQueueItem } from './useFollowupQueue'
 const QUEUE_EASE = [0.23, 1, 0.32, 1] as const
 const QUEUE_CSS_EASE = `cubic-bezier(${QUEUE_EASE.join(',')})`
 
+// Only the native Agent queue keeps an item visible during an edit.
+type DockItem = FollowupQueueItem & Pick<AgentSessionFollowup, 'editing'>
+
 interface QueuedFollowupsDockProps {
-  items: FollowupQueueItem[]
+  items: DockItem[]
   deliveries?: readonly QueuedSessionDeliveryItem[]
   onOpenDelivery?: (delivery: QueuedSessionDeliveryItem) => void
   paused?: boolean
@@ -65,7 +69,7 @@ function QueuedFollowupRow({
   isSteerDisabled,
   steerDisabledReason
 }: {
-  item: FollowupQueueItem
+  item: DockItem
   dragging: boolean
   onSteer?: (id: string) => void
   onEdit?: (id: string) => void
