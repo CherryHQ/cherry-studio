@@ -7379,7 +7379,6 @@
   "settings.redaction.hero.sparkline_label": "每日脫敏趨勢",
   "settings.redaction.hero.stat_unrestored": "未還原",
   "settings.redaction.hero.today": "今天",
-  "settings.redaction.layers.local_model.badge": "第三波上線",
   "settings.redaction.layers.local_model.desc": "可選本機 ONNX NER 模型（約 35 MB），用於辨識上下文中的人名、地址與非標準憑證。",
   "settings.redaction.layers.local_model.download_failed": "下載失敗",
   "settings.redaction.layers.local_model.download_model": "下載模型",
