@@ -53,6 +53,11 @@ import type { MiniApp as MiniAppType } from '@shared/data/types/miniApp'
 import { useLaunchpadCatalog } from './hooks/useLaunchpadCatalog'
 
 const LAUNCHPAD_ITEM_CLASS = 'mx-auto w-[92px]'
+const LAUNCHPAD_SECTION_GRID_CLASS =
+  'grid grid-cols-[repeat(auto-fill,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2 [&_[aria-roledescription=draggable]]:rounded-2xl'
+const LAUNCHPAD_SECTION_HEADING_CLASS = 'm-0 px-9 py-0 text-sm font-medium text-muted-foreground'
+const LAUNCHPAD_SECTION_LINK_CLASS =
+  'inline min-h-0 rounded-sm p-0 align-baseline text-inherit [font:inherit] hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground'
 const LAUNCHPAD_ROW_HEIGHT = 120
 const LAUNCHPAD_PAGINATION_HEIGHT = 44
 const POINTER_GESTURE_THRESHOLD = 48
@@ -429,11 +434,10 @@ export function LaunchpadContent({
   )
   const filteredPlugins = pluginPageItems.filter((item) => matchesSearchText(item.text, search))
   // In the compact grid plugin pages belong with apps, and mini apps start on a fresh row.
-  const appCount = filteredApps.length + (compact ? filteredPlugins.length : 0)
-  const miniAppStart = compact ? Math.ceil(appCount / layout.columns) * layout.columns : appCount
-  const pluginStart = compact ? filteredApps.length : miniAppStart + filteredMiniApps.length
-  const slotCount = compact ? miniAppStart + filteredMiniApps.length : pluginStart + filteredPlugins.length
-  const needsPagination = slotCount > layout.columns * layout.rows
+  const appCount = filteredApps.length + filteredPlugins.length
+  const miniAppStart = Math.ceil(appCount / layout.columns) * layout.columns
+  const slotCount = miniAppStart + filteredMiniApps.length
+  const needsPagination = compact && slotCount > layout.columns * layout.rows
   const pageSize = layout.columns * (needsPagination ? layout.pagedRows : layout.rows)
   const pageCount = Math.max(1, Math.ceil(slotCount / pageSize))
   const currentPage = Math.min(page, pageCount - 1)
@@ -503,10 +507,10 @@ export function LaunchpadContent({
   const start = currentPage * pageSize
   const pageItems = <T,>(items: T[], offset: number) =>
     items.slice(Math.max(0, start - offset), Math.max(0, start + pageSize - offset))
-  const visibleApps = pageItems(filteredApps, 0)
-  const visibleMiniApps = pageItems(filteredMiniApps, miniAppStart)
-  const visiblePlugins = pageItems(filteredPlugins, pluginStart)
-  const showDivider = compact && start < miniAppStart && visibleMiniApps.length > 0
+  const visibleApps = compact ? pageItems(filteredApps, 0) : filteredApps
+  const visibleMiniApps = compact ? pageItems(filteredMiniApps, miniAppStart) : filteredMiniApps
+  const visiblePlugins = pageItems(filteredPlugins, filteredApps.length)
+  const showDivider = start < miniAppStart && visibleMiniApps.length > 0
   const rowsBeforeDivider = (miniAppStart - start) / layout.columns
 
   const handleAppsSortEnd = useCallback(
@@ -601,38 +605,110 @@ export function LaunchpadContent({
     />
   )
 
+  const searchInput = (
+    <SearchInput
+      ref={searchRef}
+      aria-label={t('common.search')}
+      placeholder={t('common.search')}
+      value={query}
+      onChange={(event) => updateQuery(event.target.value)}
+      onClear={() => {
+        updateQuery('')
+        searchRef.current?.focus()
+      }}
+      clearLabel={t('globalSearch.clear')}
+      className="text-center focus-visible:text-left"
+      containerClassName="rounded-full border-border/50 bg-background/35 backdrop-blur-sm"
+    />
+  )
+  const appTiles = search ? (
+    visibleApps.map((item) => renderAppMenuItem(item))
+  ) : (
+    <Sortable
+      items={visibleApps}
+      dragHandle="button"
+      itemKey="id"
+      layout="grid"
+      listStyle={SORTABLE_CONTENTS_STYLE}
+      onDragStart={handleSortableDragStart}
+      onDragEnd={handleSortableDragSettled}
+      onDragCancel={handleSortableDragSettled}
+      onSortEnd={handleAppsSortEnd}
+      renderItem={renderAppMenuItem}
+    />
+  )
+  const miniAppTiles = search ? (
+    visibleMiniApps.map(renderMiniAppItem)
+  ) : (
+    <Sortable
+      items={visibleMiniApps}
+      itemKey="appId"
+      layout="grid"
+      listStyle={SORTABLE_CONTENTS_STYLE}
+      onDragStart={handleSortableDragStart}
+      onDragEnd={handleSortableDragSettled}
+      onDragCancel={handleSortableDragSettled}
+      onSortEnd={handleMiniAppsSortEnd}
+      renderItem={(item) => renderMiniAppItem(item)}
+    />
+  )
+
+  if (!compact) {
+    return (
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-180 flex-col gap-6 py-6 lg:py-9">
+          <div className="mx-auto w-full max-w-72">{searchInput}</div>
+          {filteredApps.length > 0 && (
+            <section aria-label={t('launchpad.apps')} className="flex flex-col gap-2">
+              <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>{t('launchpad.apps')}</h2>
+              <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{appTiles}</div>
+            </section>
+          )}
+          {filteredPlugins.length > 0 && (
+            <section aria-label={t('settings.plugins.title')} className="flex flex-col gap-2">
+              <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className={LAUNCHPAD_SECTION_LINK_CLASS}
+                  onClick={() => onOpen('/app/marketplace/plugins')}>
+                  {t('settings.plugins.title')}
+                </Button>
+              </h2>
+              <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{filteredPlugins.map(renderPluginPageItem)}</div>
+            </section>
+          )}
+          {filteredMiniApps.length > 0 && (
+            <section aria-label={t('launchpad.miniApps')} className="flex flex-col gap-2">
+              <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className={LAUNCHPAD_SECTION_LINK_CLASS}
+                  onClick={() => onOpen('/app/mini-app')}>
+                  {t('launchpad.miniApps')}
+                </Button>
+              </h2>
+              <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{miniAppTiles}</div>
+            </section>
+          )}
+          {filteredApps.length + filteredPlugins.length + filteredMiniApps.length === 0 && (
+            <p role="status" className="self-center text-muted-foreground">
+              {t('common.no_results')}
+            </p>
+          )}
+        </div>
+      </ScrollArea>
+    )
+  }
+
   return (
     <div
       className="flex h-full min-h-0 flex-col items-center px-6 pt-12 pb-6 text-foreground sm:px-12"
       onClick={(event) => {
         if (event.target === event.currentTarget || event.target === gridAreaRef.current) onDismiss?.()
       }}>
-      <div className="relative mb-8 w-full max-w-72 shrink-0">
-        <SearchInput
-          ref={searchRef}
-          aria-label={t('common.search')}
-          placeholder={t('common.search')}
-          value={query}
-          onChange={(event) => updateQuery(event.target.value)}
-          onClear={() => {
-            updateQuery('')
-            searchRef.current?.focus()
-          }}
-          clearLabel={t('globalSearch.clear')}
-          className="text-center focus-visible:text-left"
-          containerClassName="rounded-full border-border/50 bg-background/35 backdrop-blur-sm"
-        />
-        {!isOverlay && pluginPageItems.length > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="absolute top-full right-0 mt-1 text-xs text-muted-foreground"
-            onClick={() => onOpen('/app/marketplace/plugins')}>
-            {t('settings.plugins.title')}
-          </Button>
-        )}
-      </div>
+      <div className="relative mb-8 w-full max-w-72 shrink-0">{searchInput}</div>
       <div ref={gridAreaRef} className="flex min-h-0 w-full flex-1 flex-col items-center">
         <ScrollArea
           className="w-full max-w-[900px] flex-1"
@@ -662,45 +738,15 @@ export function LaunchpadContent({
                 {t('common.no_results')}
               </p>
             ) : null}
-            {search ? (
-              visibleApps.map((item) => renderAppMenuItem(item))
-            ) : (
-              <Sortable
-                items={visibleApps}
-                dragHandle="button"
-                itemKey="id"
-                layout="grid"
-                listStyle={SORTABLE_CONTENTS_STYLE}
-                onDragStart={handleSortableDragStart}
-                onDragEnd={handleSortableDragSettled}
-                onDragCancel={handleSortableDragSettled}
-                onSortEnd={handleAppsSortEnd}
-                renderItem={renderAppMenuItem}
-              />
-            )}
-            {compact && visiblePlugins.map(renderPluginPageItem)}
+            {appTiles}
+            {visiblePlugins.map(renderPluginPageItem)}
             {showDivider && (
               <Separator
                 decorative={false}
                 className="pointer-events-none col-span-full max-w-[calc(100%-4.5rem)] -translate-y-3"
               />
             )}
-            {search ? (
-              visibleMiniApps.map(renderMiniAppItem)
-            ) : (
-              <Sortable
-                items={visibleMiniApps}
-                itemKey="appId"
-                layout="grid"
-                listStyle={SORTABLE_CONTENTS_STYLE}
-                onDragStart={handleSortableDragStart}
-                onDragEnd={handleSortableDragSettled}
-                onDragCancel={handleSortableDragSettled}
-                onSortEnd={handleMiniAppsSortEnd}
-                renderItem={(item) => renderMiniAppItem(item)}
-              />
-            )}
-            {!compact && visiblePlugins.map(renderPluginPageItem)}
+            {miniAppTiles}
           </div>
         </ScrollArea>
         {needsPagination && (
