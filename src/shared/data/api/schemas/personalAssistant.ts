@@ -87,6 +87,15 @@ export type CoordinatorBindingStatus =
 
 export type WorkSelection = { workRef: string; expectedRevision: number }
 export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string; position?: number }
+export type WorkWorktreeData = {
+  environmentId: string
+  sessionId: string
+  path: string
+  repoRoot?: string
+  branch?: string
+  baseRef?: string
+  releasedAt: number | null
+}
 export type WorkCardData = {
   workRef: string
   workspaceId?: string
@@ -97,7 +106,16 @@ export type WorkCardData = {
   blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval' | 'awaiting_approval' | 'awaiting_answer'
   stalled?: true
   artifacts: WorkArtifact[]
+  worktree?: WorkWorktreeData
   continuation?: CoordinatorQuery
+  createdAt: number
+}
+
+export type QuietHoursBriefItem = {
+  id: string
+  title?: string
+  text: string
+  workspaceId?: string
   createdAt: number
 }
 
@@ -119,6 +137,7 @@ export interface AssistantEntry {
   navigation?: { path: string; query?: Record<string, string> }
   state?: 'processing' | 'retry'
   activity?: string
+  briefItems?: QuietHoursBriefItem[]
 }
 
 export const MAX_COORDINATOR_ACTIVITY_LENGTH = 80

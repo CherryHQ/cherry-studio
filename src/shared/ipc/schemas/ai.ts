@@ -90,6 +90,7 @@ import {
 } from '@shared/types/managedTool'
 
 import { defineRoute } from '../define'
+import { WorkspaceEnvironmentReleaseOptionSchema, WorkspaceEnvironmentReleaseRiskSchema } from './agent'
 import { uint8ArraySchema } from './common'
 import { ImageBytesSchema } from './entityImage'
 
@@ -610,6 +611,65 @@ export const aiRequestSchemas = {
       ...CoordinatorQuerySchema.shape
     }),
     output: z.custom<AiToolApprovalRespondResponse>()
+  }),
+  'ai.personal_assistant.worktree.summary': defineRoute({
+    input: z.strictObject({
+      workRef: z.string().min(1).max(256),
+      ...CoordinatorQuerySchema.shape
+    }),
+    output: z.strictObject({
+      branch: z.string().nullable(),
+      baseRef: z.string().nullable(),
+      files: z.array(
+        z.strictObject({
+          path: z.string(),
+          previousPath: z.string().nullable().optional(),
+          kind: z.enum(['added', 'untracked', 'deleted', 'modified', 'renamed', 'copied', 'type-changed']),
+          additions: z.number().int().nonnegative(),
+          deletions: z.number().int().nonnegative(),
+          binary: z.boolean()
+        })
+      ),
+      aheadCommits: z.number().int().nonnegative(),
+      hasUncommitted: z.boolean()
+    })
+  }),
+  'ai.personal_assistant.worktree.merge': defineRoute({
+    input: z.strictObject({
+      workRef: z.string().min(1).max(256),
+      ...CoordinatorQuerySchema.shape
+    }),
+    output: z.discriminatedUnion('status', [
+      z.strictObject({ status: z.literal('merged'), sha: z.string() }),
+      z.strictObject({ status: z.literal('up_to_date') }),
+      z.strictObject({ status: z.literal('dirty_worktree') }),
+      z.strictObject({ status: z.literal('dirty_target') }),
+      z.strictObject({ status: z.literal('conflict'), conflictFiles: z.array(z.string()) })
+    ])
+  }),
+  'ai.personal_assistant.worktree.inspect_release': defineRoute({
+    input: z.strictObject({
+      workRef: z.string().min(1).max(256),
+      ...CoordinatorQuerySchema.shape
+    }),
+    output: z.object({
+      available: z.boolean(),
+      inUse: z.boolean(),
+      pluginId: z.string(),
+      risks: z.array(WorkspaceEnvironmentReleaseRiskSchema),
+      options: z.array(WorkspaceEnvironmentReleaseOptionSchema)
+    })
+  }),
+  'ai.personal_assistant.worktree.release': defineRoute({
+    input: z.strictObject({
+      workRef: z.string().min(1).max(256),
+      keepFiles: z.boolean(),
+      force: z.boolean(),
+      options: z.record(z.string(), z.boolean()),
+      confirmedRisks: z.array(WorkspaceEnvironmentReleaseRiskSchema).optional(),
+      ...CoordinatorQuerySchema.shape
+    }),
+    output: z.void()
   }),
   'ai.stream.open': defineRoute({
     // Variant union mirrors AiStreamOpenRequest. `userMessageParts` is opaque pass-through
