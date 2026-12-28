@@ -1191,29 +1191,6 @@ export default function ComposerSurfaceRuntime({
     [getQuickPanel, markdownLivePreview, resetManualHeight]
   )
 
-  useEffect(() => {
-    onActionsChange?.({
-      focus: focusEditor,
-      onTextChange: handleTextChangeFromTool,
-      replaceDraft,
-      appendText,
-      toggleExpanded: toggleEditorExpanded,
-      removeToken,
-      insertToken,
-      getDraft
-    })
-  }, [
-    focusEditor,
-    getDraft,
-    handleTextChangeFromTool,
-    insertToken,
-    onActionsChange,
-    removeToken,
-    replaceDraft,
-    appendText,
-    toggleEditorExpanded
-  ])
-
   const rootPanelOpenRefreshRequestedRef = useRef(false)
   const unifiedPanelListRefreshKeyRef = useRef<
     | {
@@ -2185,6 +2162,32 @@ export default function ComposerSurfaceRuntime({
   useEffect(() => {
     editorRef.current = editor
   }, [editor])
+
+  // One-shot consumers may invoke an action as soon as it is published.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return
+    onActionsChange?.({
+      focus: focusEditor,
+      onTextChange: handleTextChangeFromTool,
+      replaceDraft,
+      appendText,
+      toggleExpanded: toggleEditorExpanded,
+      removeToken,
+      insertToken,
+      getDraft
+    })
+  }, [
+    editor,
+    focusEditor,
+    getDraft,
+    handleTextChangeFromTool,
+    insertToken,
+    onActionsChange,
+    removeToken,
+    replaceDraft,
+    appendText,
+    toggleEditorExpanded
+  ])
 
   // The fallback textarea is removed in the same commit that attaches this view, so focus has to
   // land on it before paint — a deferred restore would leave a keystroke with nowhere to go.

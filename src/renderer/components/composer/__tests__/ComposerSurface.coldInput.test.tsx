@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type ComposerSurfaceComponent from '../ComposerSurface'
-import type { ComposerSurfaceProps } from '../ComposerSurface'
+import type { ComposerSurfaceActions, ComposerSurfaceProps } from '../ComposerSurface'
 
 vi.mock('@renderer/components/QuickPanel', () => {
   const panel = {
@@ -93,15 +93,23 @@ function Harness({
   initialText = '',
   markdownLivePreview,
   suggestion = '',
-  onSend = () => undefined
+  onSend = () => undefined,
+  focusOnActions = false
 }: {
   initialText?: string
   markdownLivePreview?: boolean
   suggestion?: string
   onSend?: () => void
+  focusOnActions?: boolean
 }) {
   const [text, setText] = useState(initialText)
   const [dismissed, setDismissed] = useState(false)
+  const focused = useRef(false)
+  const focusOnce = useCallback((actions: ComposerSurfaceActions) => {
+    if (focused.current) return
+    focused.current = true
+    actions.focus('end')
+  }, [])
   return (
     <>
       <input aria-label="Other input" />
@@ -116,6 +124,7 @@ function Harness({
         placeholder="Painting prompt"
         promptSuggestion={!text && !dismissed ? suggestion : ''}
         onDismissPromptSuggestion={() => setDismissed(true)}
+        onActionsChange={focusOnActions ? focusOnce : undefined}
         sendMessageShortcut={['Enter']}
         sendDisabled={!text}
         isLoading={false}
@@ -221,6 +230,22 @@ it('retains the same first typed character in an already focused real editor', a
     expect(editor?.textContent).toBe('K')
     expect(screen.getByLabelText('Stored draft').textContent).toBe('K')
   })
+})
+
+it('lets a one-shot consumer focus a warm editor and keep the first keystroke', async () => {
+  const user = userEvent.setup()
+  const warm = render(<Harness initialText="Warm the editor" />)
+  releaseRuntime()
+  await act(() => vi.dynamicImportSettled())
+  await screen.findByText('Warm the editor', { selector: '.composer-tiptap p' })
+  warm.unmount()
+
+  const { container } = render(<Harness focusOnActions />)
+  await flushFrame()
+  const editor = container.querySelector('[data-ui~="part:composer-input"] [contenteditable="true"]')
+  expect(editor).toHaveFocus()
+  await user.keyboard('K')
+  expect(screen.getByLabelText('Stored draft')).toHaveTextContent('K')
 })
 
 it('preserves another input focus when an untouched fallback loads the real editor while idle', async () => {
