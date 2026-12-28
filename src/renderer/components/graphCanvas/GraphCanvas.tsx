@@ -409,6 +409,7 @@ export default function GraphCanvas<TNode = unknown, TEdge = unknown>({
 
   const handleCanvasContextMenu = useCallback(
     (event: ReactMouseEvent<HTMLCanvasElement>) => {
+      engine.setHoveredNodeId(null)
       const local = getLocalPoint(event.clientX, event.clientY)
       const node = engine.hitTestNode(local.x, local.y)
       if (node) {
@@ -594,6 +595,7 @@ export default function GraphCanvas<TNode = unknown, TEdge = unknown>({
               onNodeDoubleClick?.(node)
             }}
             onContextMenu={(event) => {
+              engine.setHoveredNodeId(null)
               onNodeContextMenu?.(node, event)
             }}
           />
