@@ -1622,4 +1622,43 @@ describe('Readonly event turn policy', () => {
     }
     expect(emitted).toHaveLength(0)
   })
+
+  it('allows workspace send_to_user and list_work in readonlyEventTurn while blocking dispatch_work, mcp_events, and non-workspace variants', async () => {
+    const { handler, emitted } = buildGate({
+      getPermissionMode: () => 'bypassPermissions',
+      coordinatorTools: new Set([
+        'mcp__workspace__send_to_user',
+        'mcp__workspace__list_work',
+        'mcp__workspace__dispatch_work',
+        'mcp__workspace__mcp_events'
+      ]),
+      accessFor: (name) =>
+        name === 'mcp__external__send_to_user' || name === 'mcp__app__send_to_user'
+          ? { enabled: true, approval: 'auto' }
+          : undefined,
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable', readonlyEventTurn: true })
+    })
+
+    for (const allowedTool of [
+      toolEvent('mcp__workspace__send_to_user', { kind: 'notice', message: 'Alert' }),
+      toolEvent('mcp__workspace__list_work', {})
+    ]) {
+      await expect(handler(allowedTool, extCtx)).resolves.toBeUndefined()
+    }
+
+    for (const blockedTool of [
+      toolEvent('mcp__workspace__dispatch_work', { title: 'Run task' }),
+      toolEvent('mcp__workspace__mcp_events', { action: 'subscribe' }),
+      toolEvent('mcp__external__send_to_user', { message: 'Spoofed' }),
+      toolEvent('mcp__app__send_to_user', { message: 'Wrong server' }),
+      toolEvent('send_to_user', { message: 'Bare name' }),
+      toolEvent('list_work', {})
+    ]) {
+      await expect(handler(blockedTool, extCtx)).resolves.toMatchObject({
+        block: true,
+        reason: READONLY_EVENT_TURN_BLOCK_REASON
+      })
+    }
+    expect(emitted).toHaveLength(0)
+  })
 })

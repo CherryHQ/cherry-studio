@@ -31,7 +31,7 @@ import { sanitizeChannelOutputSilently } from './security/OutputSanitizer'
 const logger = loggerService.withContext('PaChannelBridge')
 
 export const PA_CHANNEL_OWNER_LOCKED_MESSAGE =
-  'This Personal Assistant channel is locked to its paired owner chat. Send /whoami and add your chat ID to allowed_chat_ids in Personal Assistant › Channels.'
+  'Personal Assistant requires an explicit allowlist before accepting messages. Send /whoami to get this chat ID, then add it to allowed_chat_ids (or allowed_channel_ids for Discord/Slack) in Personal Assistant › Channels.'
 
 const paChannelStreamListener: StreamListener = {
   id: 'personal-assistant-channel',
@@ -62,6 +62,12 @@ function readChannelAllowlist(channel: AgentChannelEntity | null): string[] {
   return normalizeIdList(config.allowed_channel_ids)
 }
 
+function readChannelAllowedUsers(channel: AgentChannelEntity | null): string[] {
+  if (!channel?.config || typeof channel.config !== 'object') return []
+  const config = channel.config as Record<string, unknown>
+  return normalizeIdList(config.allowed_user_ids)
+}
+
 function responseOptionsFor(
   event: Pick<ChannelMessageEvent | ChannelCommandEvent, 'messageId' | 'replyInThread'>
 ): SendMessageOptions | undefined {
@@ -89,13 +95,9 @@ function splitFirstToken(text: string): { first: string; rest: string } {
   return { first: match[1], rest: (match[2] ?? '').trim() }
 }
 
-function targetChatIds(adapter: ChannelAdapter, channel: AgentChannelEntity | null): string[] {
-  if (channel && !channel.isActive) return []
-  const allowlist = readChannelAllowlist(channel)
-  if (allowlist.length > 0) return [...new Set(allowlist)]
-  // Without an explicit allowlist, stay locked to the single paired owner chat.
-  const paired = channel?.activeChatIds?.[0] ?? adapter.notifyChatIds[0]
-  return paired ? [paired] : []
+function targetChatIds(channel: AgentChannelEntity | null): string[] {
+  if (!channel || !channel.isActive) return []
+  return [...new Set(readChannelAllowlist(channel))]
 }
 
 function formatApprovalEntry(index: number, pending: CoordinatorApprovalSnapshot): string {
@@ -152,7 +154,10 @@ export class PaChannelBridge {
   private cursorInitialized = false
   private readonly seenEntryIds = new Set<string>()
   private readonly notifiedApprovalIds = new Set<string>()
-  private readonly approvalSnapshots = new Map<string, string[]>()
+  private readonly approvalSeqByChat = new Map<
+    string,
+    { nextSeq: number; bySeq: Map<number, string>; seqById: Map<string, number> }
+  >()
   private readonly lastReplyByTarget = new Map<string, SendMessageOptions>()
   private outputSendQueue: Promise<void> = Promise.resolve()
   private approvalSendQueue: Promise<void> = Promise.resolve()
@@ -175,7 +180,7 @@ export class PaChannelBridge {
     this.cursorInitialized = false
     this.seenEntryIds.clear()
     this.notifiedApprovalIds.clear()
-    this.approvalSnapshots.clear()
+    this.approvalSeqByChat.clear()
     this.lastReplyByTarget.clear()
     this.outputSendQueue = Promise.resolve()
     this.approvalSendQueue = Promise.resolve()
@@ -239,12 +244,29 @@ export class PaChannelBridge {
     return this.getGlobalBindingSafe()?.agentId === agentId
   }
 
-  isAuthorizedChat(channel: AgentChannelEntity | null, chatId: string): boolean {
-    if (!channel) return false
+  isAuthorizedChat(channel: AgentChannelEntity | null, chatId: string, userId?: string): boolean {
+    if (!channel || channel.isActive === false) return false
     const allowlist = readChannelAllowlist(channel)
-    if (allowlist.length > 0) return allowlist.includes(chatId)
-    const active = channel.activeChatIds ?? []
-    return active.length === 0 || active[0] === chatId
+    if (allowlist.length === 0 || !allowlist.includes(chatId)) return false
+    const allowedUserIds = readChannelAllowedUsers(channel)
+    const trimmedUserId = userId?.trim()
+    if (allowedUserIds.length > 0 && trimmedUserId && !allowedUserIds.includes(trimmedUserId)) return false
+    return true
+  }
+
+  private formatWhoamiMessage(channel: AgentChannelEntity | null, chatId: string, userId?: string): string {
+    const authorized = this.isAuthorizedChat(channel, chatId, userId)
+    const lines = [`Current chat ID: \`${chatId}\``]
+    if (userId?.trim()) {
+      lines.push(`Current user ID: \`${userId.trim()}\``)
+    }
+    lines.push(
+      '',
+      authorized
+        ? 'Status: Authorized for Personal Assistant.'
+        : 'Status: Not authorized yet. Add this chat ID to `allowed_chat_ids` (or `allowed_channel_ids` for Discord/Slack) in Personal Assistant › Channels.'
+    )
+    return lines.join('\n')
   }
 
   async handleIncoming(adapter: ChannelAdapter, message: ChannelMessageEvent, onAdmitted?: () => void): Promise<void> {
@@ -253,11 +275,19 @@ export class PaChannelBridge {
 
     try {
       const channel = channelService.getChannel(adapter.channelId)
-      if (!this.isAuthorizedChat(channel, message.chatId)) {
+      if (/^\/whoami(?:@\S+)?$/i.test(message.text.trim())) {
+        onAdmitted?.()
+        await adapter.sendMessage(
+          message.chatId,
+          this.formatWhoamiMessage(channel, message.chatId, message.userId),
+          replyOpts
+        )
+        return
+      }
+      if (!this.isAuthorizedChat(channel, message.chatId, message.userId)) {
         await adapter.sendMessage(message.chatId, PA_CHANNEL_OWNER_LOCKED_MESSAGE, replyOpts)
         return
       }
-      this.recordPairedOwnerIfNeeded(channel, message.chatId)
 
       const binding = this.getGlobalBindingSafe()
       if (!binding) {
@@ -348,15 +378,12 @@ export class PaChannelBridge {
     const replyOpts = responseOptionsFor(command)
 
     try {
+      const channel = channelService.getChannel(adapter.channelId)
       if (command.command === 'whoami') {
         onAdmitted?.()
         await adapter.sendMessage(
           command.chatId,
-          [
-            `Current chat ID: \`${command.chatId}\``,
-            '',
-            'Add this value to `allowed_chat_ids` (or `allowed_channel_ids` for Discord/Slack) in Personal Assistant › Channels.'
-          ].join('\n'),
+          this.formatWhoamiMessage(channel, command.chatId, command.userId),
           replyOpts
         )
         return
@@ -383,12 +410,10 @@ export class PaChannelBridge {
         return
       }
 
-      const channel = channelService.getChannel(adapter.channelId)
-      if (!this.isAuthorizedChat(channel, command.chatId)) {
+      if (!this.isAuthorizedChat(channel, command.chatId, command.userId)) {
         await adapter.sendMessage(command.chatId, PA_CHANNEL_OWNER_LOCKED_MESSAGE, replyOpts)
         return
       }
-      this.recordPairedOwnerIfNeeded(channel, command.chatId)
 
       const binding = this.getGlobalBindingSafe()
       if (!binding) {
@@ -473,7 +498,7 @@ export class PaChannelBridge {
 
       for (const adapter of adapters) {
         const channel = channelService.getChannel(adapter.channelId)
-        const chatIds = targetChatIds(adapter, channel)
+        const chatIds = targetChatIds(channel)
         for (const chatId of chatIds) {
           const replyOpts =
             entry.kind !== 'notice' ? this.lastReplyByTarget.get(`${adapter.channelId}:${chatId}`) : undefined
@@ -536,6 +561,28 @@ export class PaChannelBridge {
     return delivery
   }
 
+  private assignApprovalSeq(chatId: string, approvalId: string): number {
+    let state = this.approvalSeqByChat.get(chatId)
+    if (!state) {
+      state = { nextSeq: 1, bySeq: new Map(), seqById: new Map() }
+      this.approvalSeqByChat.set(chatId, state)
+    }
+    const existing = state.seqById.get(approvalId)
+    if (existing !== undefined) return existing
+    const seq = state.nextSeq++
+    state.bySeq.set(seq, approvalId)
+    state.seqById.set(approvalId, seq)
+    if (state.bySeq.size > 1000) {
+      for (const [oldSeq, oldId] of state.bySeq) {
+        if (state.bySeq.size <= 1000) break
+        if (oldId === approvalId || toolApprovalRegistry.peekCoordinatorApproval(oldId)) continue
+        state.bySeq.delete(oldSeq)
+        state.seqById.delete(oldId)
+      }
+    }
+    return seq
+  }
+
   private async deliverApprovals(
     newlyArrived: string[],
     mainSessionId: string,
@@ -543,16 +590,13 @@ export class PaChannelBridge {
   ): Promise<void> {
     for (const adapter of adapters) {
       const channel = channelService.getChannel(adapter.channelId)
-      const chatIds = targetChatIds(adapter, channel)
+      const chatIds = targetChatIds(channel)
       for (const chatId of chatIds) {
-        const snapshot = this.approvalSnapshots.get(chatId) ?? []
         for (const approvalId of newlyArrived) {
           const pending = this.currentGlobalApproval(approvalId, mainSessionId)
           if (!pending) continue
-          if (!snapshot.includes(approvalId)) snapshot.push(approvalId)
-          this.approvalSnapshots.set(chatId, snapshot)
-          const index = snapshot.indexOf(approvalId) + 1
-          const text = sanitizeChannelOutputSilently(formatApprovalEntry(index, pending)).text
+          const seq = this.assignApprovalSeq(chatId, approvalId)
+          const text = sanitizeChannelOutputSilently(formatApprovalEntry(seq, pending)).text
           try {
             await adapter.sendMessage(chatId, text)
           } catch (error) {
@@ -576,17 +620,20 @@ export class PaChannelBridge {
     replyOpts?: SendMessageOptions
   ): Promise<void> {
     if (command.name === 'approvals' || command.name === 'pending') {
-      const activeIds = toolApprovalRegistry
+      const activeEntries = toolApprovalRegistry
         .listCoordinatorApprovalIds(mainSessionId)
-        .filter((id) => Boolean(this.currentGlobalApproval(id, mainSessionId)))
-      this.approvalSnapshots.set(message.chatId, activeIds)
-      if (activeIds.length === 0) {
+        .map((id) => {
+          const pending = this.currentGlobalApproval(id, mainSessionId)
+          return pending ? { id, pending } : undefined
+        })
+        .filter((entry): entry is { id: string; pending: CoordinatorApprovalSnapshot } => Boolean(entry))
+        .map(({ id, pending }) => ({ seq: this.assignApprovalSeq(message.chatId, id), pending }))
+        .sort((a, b) => a.seq - b.seq)
+      if (activeEntries.length === 0) {
         await adapter.sendMessage(message.chatId, 'No pending approvals or questions.', replyOpts)
         return
       }
-      const text = activeIds
-        .map((id, i) => formatApprovalEntry(i + 1, this.currentGlobalApproval(id, mainSessionId)!))
-        .join('\n\n')
+      const text = activeEntries.map(({ seq, pending }) => formatApprovalEntry(seq, pending)).join('\n\n')
       await adapter.sendMessage(message.chatId, sanitizeChannelOutputSilently(text).text, replyOpts)
       return
     }
@@ -794,8 +841,8 @@ export class PaChannelBridge {
 
   private isExplicitApprovalRef(chatId: string, mainSessionId: string, token: string): boolean {
     if (/^\d+$/.test(token)) return true
-    const snapshot = this.approvalSnapshots.get(chatId)
-    if (snapshot?.includes(token)) return true
+    const state = this.approvalSeqByChat.get(chatId)
+    if (state?.seqById.has(token)) return true
     return this.currentGlobalApproval(token, mainSessionId) !== undefined
   }
 
@@ -804,22 +851,21 @@ export class PaChannelBridge {
     mainSessionId: string,
     ref?: string
   ): { kind: 'resolved'; approvalId: string } | { kind: 'missing' } | { kind: 'ambiguous' } {
-    const snapshot = this.approvalSnapshots.get(chatId)
+    const state = this.approvalSeqByChat.get(chatId)
     if (ref !== undefined) {
       if (/^\d+$/.test(ref)) {
-        const index = Number.parseInt(ref, 10) - 1
-        if (!snapshot || index < 0 || index >= snapshot.length) return { kind: 'missing' }
-        return { kind: 'resolved', approvalId: snapshot[index] }
+        const approvalId = state?.bySeq.get(Number.parseInt(ref, 10))
+        if (!approvalId) return { kind: 'missing' }
+        return { kind: 'resolved', approvalId }
       }
       return { kind: 'resolved', approvalId: ref }
     }
 
-    if (snapshot && snapshot.length > 0) {
-      return snapshot.length === 1 ? { kind: 'resolved', approvalId: snapshot[0] } : { kind: 'ambiguous' }
-    }
-    const current = toolApprovalRegistry.listCoordinatorApprovalIds(mainSessionId)
-    if (current.length === 1) return { kind: 'resolved', approvalId: current[0] }
-    return current.length === 0 ? { kind: 'missing' } : { kind: 'ambiguous' }
+    const active = toolApprovalRegistry
+      .listCoordinatorApprovalIds(mainSessionId)
+      .filter((id) => Boolean(this.currentGlobalApproval(id, mainSessionId)))
+    if (active.length === 1) return { kind: 'resolved', approvalId: active[0] }
+    return active.length === 0 ? { kind: 'missing' } : { kind: 'ambiguous' }
   }
 
   private currentGlobalApproval(approvalId: string, mainSessionId: string): CoordinatorApprovalSnapshot | undefined {
@@ -909,15 +955,6 @@ export class PaChannelBridge {
       }
     }
     return loaded
-  }
-
-  private recordPairedOwnerIfNeeded(channel: AgentChannelEntity | null, chatId: string): void {
-    if (!channel || readChannelAllowlist(channel).length > 0 || (channel.activeChatIds?.length ?? 0) > 0) return
-    try {
-      channelService.addActiveChatId(channel.id, chatId)
-    } catch {
-      // Best-effort pairing persistence; tests with mocked channelService may omit addActiveChatId.
-    }
   }
 
   private getConnectedGlobalAdapters(agentId: string): ChannelAdapter[] {

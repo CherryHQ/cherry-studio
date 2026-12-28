@@ -171,53 +171,141 @@ describe('PaChannelBridge', () => {
     })
   }
 
-  describe('1:1 owner chat security guard', () => {
-    it('allows first paired chat, locks out unsolicited second chat, and enforces explicit allowed_chat_ids', async () => {
+  describe('fail-closed allowlist security guard', () => {
+    it('rejects unconfigured channels (even with activeChatIds and notifyChatIds), pushes zero outbound messages/approvals, and still answers /whoami', async () => {
       const channel = createPaChannel({ bot_token: 'tg-token' })
-      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id })
+      agentChannelService.addActiveChatId(channel.id, 'group-1')
+      const adapter = createMockAdapter({
+        agentId: globalAgentId,
+        channelId: channel.id,
+        connected: true,
+        notifyChatIds: ['group-1']
+      })
+      connectedAdapters.push(adapter)
 
-      // 1. First chat pairs automatically and submits to Global PA
+      // 1. Incoming message from group-1 is rejected fail-closed and never dispatched
       await bridge.handleIncoming(adapter, {
-        chatId: 'owner-chat',
-        userId: 'owner-1',
-        userName: 'Owner',
+        chatId: 'group-1',
+        userId: 'u-1',
+        userName: 'Member',
         text: 'Hello PA'
       })
-      expect(mockDispatch).toHaveBeenCalledTimes(1)
-      expect(agentChannelService.getChannel(channel.id)?.activeChatIds).toEqual(['owner-chat'])
+      expect(mockDispatch).not.toHaveBeenCalled()
+      expect(adapter.sendMessage).toHaveBeenCalledWith('group-1', PA_CHANNEL_OWNER_LOCKED_MESSAGE, undefined)
+      expect(PA_CHANNEL_OWNER_LOCKED_MESSAGE).toContain('/whoami')
+      expect(PA_CHANNEL_OWNER_LOCKED_MESSAGE).toContain('allowed_chat_ids')
+      expect(PA_CHANNEL_OWNER_LOCKED_MESSAGE).toContain('allowed_channel_ids')
 
-      // 2. Second unsolicited chat is rejected with /whoami hint and never dispatched
+      // 2. /whoami still replies with chatId and setup instructions via both handleCommand and handleIncoming
+      adapter.sendMessage.mockClear()
+      await bridge.handleCommand(adapter, {
+        chatId: 'group-1',
+        userId: 'u-1',
+        userName: 'Member',
+        command: 'whoami'
+      })
+      expect(adapter.sendMessage).toHaveBeenCalledWith(
+        'group-1',
+        expect.stringMatching(/group-1[\s\S]*allowed_chat_ids[\s\S]*allowed_channel_ids/),
+        undefined
+      )
+
+      adapter.sendMessage.mockClear()
       await bridge.handleIncoming(adapter, {
-        chatId: 'stranger-chat',
-        userId: 'stranger-1',
+        chatId: 'group-1',
+        userId: 'u-1',
+        userName: 'Member',
+        text: '/whoami'
+      })
+      expect(mockDispatch).not.toHaveBeenCalled()
+      expect(adapter.sendMessage).toHaveBeenCalledWith(
+        'group-1',
+        expect.stringMatching(/group-1[\s\S]*Not authorized/),
+        undefined
+      )
+
+      // 3. Outbound publication and approval sync push ZERO messages to unconfigured channel
+      adapter.sendMessage.mockClear()
+      const entries: AssistantEntry[] = []
+      vi.spyOn(assistantPublicationService, 'conversation').mockImplementation(() => ({
+        entries: [...entries],
+        work: []
+      }))
+      bridge.start()
+      entries.push({
+        id: 'secret-answer-1',
+        kind: 'answer',
+        text: 'Confidential briefing',
+        createdAt: 1000,
+        attachments: []
+      })
+      publishPaOutput(mainSessionId)
+
+      toolApprovalRegistry.register({
+        approvalId: 'unconfigured-approval-1',
+        sessionId: mainSessionId,
+        toolCallId: 'call-unconf',
+        toolName: 'bash',
+        originalInput: { command: 'ls' },
+        resolve: () => {},
+        coordinator: {
+          contextId: 'ctx-unconf',
+          turnRef: 'turn-unconf',
+          preview: { kind: 'shell', shell: 'bash', command: 'ls', cwd: '/tmp', scope: 'sandbox', risks: [] },
+          canApprove: () => true
+        }
+      })
+      invalidateCoordinatorApprovals()
+      await flushMicrotasks()
+
+      expect(adapter.sendMessage).not.toHaveBeenCalled()
+    })
+
+    it('enforces allowed_chat_ids together with optional allowed_user_ids', async () => {
+      const channel = agentChannelService.createChannel({
+        type: 'wecom',
+        name: 'PA WeCom',
+        agentId: globalAgentId,
+        workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM },
+        config: {
+          bot_id: 'wecom-bot',
+          secret: 'wecom-secret',
+          allowed_chat_ids: ['group:1'],
+          allowed_user_ids: ['owner-u1']
+        },
+        isActive: true
+      })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id })
+
+      // Allowed chat + allowed user -> admitted
+      await bridge.handleIncoming(adapter, {
+        chatId: 'group:1',
+        userId: 'owner-u1',
+        userName: 'Owner',
+        text: 'Run status check'
+      })
+      expect(mockDispatch).toHaveBeenCalledTimes(1)
+
+      // Allowed chat + unauthorized user -> rejected
+      await bridge.handleIncoming(adapter, {
+        chatId: 'group:1',
+        userId: 'stranger-u2',
         userName: 'Stranger',
         text: 'Steal secrets'
       })
       expect(mockDispatch).toHaveBeenCalledTimes(1)
-      expect(adapter.sendMessage).toHaveBeenCalledWith('stranger-chat', PA_CHANNEL_OWNER_LOCKED_MESSAGE, undefined)
-      expect(PA_CHANNEL_OWNER_LOCKED_MESSAGE).toContain('/whoami')
-      expect(PA_CHANNEL_OWNER_LOCKED_MESSAGE).toContain('allowed_chat_ids')
+      expect(adapter.sendMessage).toHaveBeenCalledWith('group:1', PA_CHANNEL_OWNER_LOCKED_MESSAGE, undefined)
 
-      // 3. Explicit allowed_chat_ids overrides activeChatIds pairing
-      agentChannelService.updateChannel(channel.id, {
-        config: { bot_token: 'tg-token', allowed_chat_ids: ['owner-chat', 'second-allowed'] }
-      })
+      // Unauthorized chat + allowed user -> rejected
+      adapter.sendMessage.mockClear()
       await bridge.handleIncoming(adapter, {
-        chatId: 'second-allowed',
-        userId: 'u2',
-        userName: 'Co-owner',
-        text: 'Allowed now'
+        chatId: 'group:other',
+        userId: 'owner-u1',
+        userName: 'Owner',
+        text: 'Wrong chat'
       })
-      expect(mockDispatch).toHaveBeenCalledTimes(2)
-
-      await bridge.handleIncoming(adapter, {
-        chatId: 'still-stranger',
-        userId: 'u3',
-        userName: 'Stranger',
-        text: 'Blocked'
-      })
-      expect(mockDispatch).toHaveBeenCalledTimes(2)
-      expect(adapter.sendMessage).toHaveBeenLastCalledWith('still-stranger', PA_CHANNEL_OWNER_LOCKED_MESSAGE, undefined)
+      expect(mockDispatch).toHaveBeenCalledTimes(1)
+      expect(adapter.sendMessage).toHaveBeenCalledWith('group:other', PA_CHANNEL_OWNER_LOCKED_MESSAGE, undefined)
     })
   })
 
@@ -583,8 +671,8 @@ describe('PaChannelBridge', () => {
         })
       ])
 
-      // 6. Stale-index protection:
-      // Register A_old as #1 via /approvals, settle it on Desktop, register A_new, then send late /ok 1
+      // 6. Stale-index protection (monotonic numbering):
+      // Register A_old as #3 via /approvals, settle it on Desktop, register A_new as #4, then send late /ok 3
       toolApprovalRegistry.register({
         approvalId: 'approval-old',
         sessionId: mainSessionId,
@@ -641,13 +729,13 @@ describe('PaChannelBridge', () => {
       invalidateCoordinatorApprovals()
       await flushMicrotasks()
 
-      // Late /ok 1 from mobile MUST NOT approve approval-new!
+      // Late /ok 3 from mobile MUST NOT approve approval-new!
       adapter.sendMessage.mockClear()
       await bridge.handleIncoming(adapter, {
         chatId: 'owner-chat',
         userId: 'owner-1',
         userName: 'Owner',
-        text: '/ok 1'
+        text: '/ok 3'
       })
       expect(decisions.has('approval-new')).toBe(false)
       expect(toolApprovalRegistry.peekCoordinatorApproval('approval-new')).toBeDefined()
@@ -657,16 +745,105 @@ describe('PaChannelBridge', () => {
         undefined
       )
 
-      // Approving #2 (the newly pushed index) succeeds cleanly
+      // Approving #4 (the newly pushed monotonic index) succeeds cleanly
+      await bridge.handleIncoming(adapter, {
+        chatId: 'owner-chat',
+        userId: 'owner-1',
+        userName: 'Owner',
+        text: '/ok 4'
+      })
+      expect(decisions.get('approval-new')).toEqual({ approved: true })
+
+      await rm(projectDir, { recursive: true, force: true })
+    })
+
+    it('keeps approval sequence numbers monotonic across /approvals refreshes and blocks delayed /ok 1', async () => {
+      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['owner-chat'] })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+      connectedAdapters.push(adapter)
+      bridge.start()
+
+      const decisions = new Map<string, DispatchDecision>()
+      toolApprovalRegistry.register({
+        approvalId: 'mono-1',
+        sessionId: mainSessionId,
+        toolCallId: 'call-mono-1',
+        toolName: 'bash',
+        originalInput: { command: 'echo first' },
+        resolve: (d) => decisions.set('mono-1', d),
+        coordinator: {
+          contextId: 'ctx-mono',
+          turnRef: 'turn-mono-1',
+          preview: { kind: 'shell', shell: 'bash', command: 'echo first', cwd: '/tmp', scope: 'sandbox', risks: [] },
+          canApprove: () => true
+        }
+      })
+      toolApprovalRegistry.register({
+        approvalId: 'mono-2',
+        sessionId: mainSessionId,
+        toolCallId: 'call-mono-2',
+        toolName: 'bash',
+        originalInput: { command: 'rm -rf dangerous' },
+        resolve: (d) => decisions.set('mono-2', d),
+        coordinator: {
+          contextId: 'ctx-mono',
+          turnRef: 'turn-mono-2',
+          preview: {
+            kind: 'shell',
+            shell: 'bash',
+            command: 'rm -rf dangerous',
+            cwd: '/tmp',
+            scope: 'host',
+            risks: ['destructive']
+          },
+          canApprove: () => true
+        }
+      })
+      invalidateCoordinatorApprovals()
+      await flushMicrotasks()
+
+      expect(adapter.sendMessage).toHaveBeenCalledWith('owner-chat', expect.stringContaining('[Approval #1]'))
+      expect(adapter.sendMessage).toHaveBeenCalledWith('owner-chat', expect.stringContaining('[Approval #2]'))
+
+      // Resolve #1 on Desktop
+      toolApprovalRegistry.dispatch('mono-1', { approved: true })
+
+      // /approvals must keep showing [Approval #2] and NOT renumber to [Approval #1]
+      adapter.sendMessage.mockClear()
+      await bridge.handleIncoming(adapter, {
+        chatId: 'owner-chat',
+        userId: 'owner-1',
+        userName: 'Owner',
+        text: '/approvals'
+      })
+      const listReply = adapter.sendMessage.mock.calls[0]?.[1] ?? ''
+      expect(listReply).toContain('[Approval #2]')
+      expect(listReply).not.toContain('[Approval #1]')
+
+      // Delayed /ok 1 replies expired/resolved and does NOT approve #2
+      adapter.sendMessage.mockClear()
+      await bridge.handleIncoming(adapter, {
+        chatId: 'owner-chat',
+        userId: 'owner-1',
+        userName: 'Owner',
+        text: '/ok 1'
+      })
+      expect(decisions.has('mono-2')).toBe(false)
+      expect(toolApprovalRegistry.peekCoordinatorApproval('mono-2')).toBeDefined()
+      expect(adapter.sendMessage).toHaveBeenCalledWith(
+        'owner-chat',
+        expect.stringContaining('already resolved or expired'),
+        undefined
+      )
+
+      // /ok 2 approves #2
       await bridge.handleIncoming(adapter, {
         chatId: 'owner-chat',
         userId: 'owner-1',
         userName: 'Owner',
         text: '/ok 2'
       })
-      expect(decisions.get('approval-new')).toEqual({ approved: true })
-
-      await rm(projectDir, { recursive: true, force: true })
+      expect(decisions.get('mono-2')).toEqual({ approved: true })
     })
   })
 })

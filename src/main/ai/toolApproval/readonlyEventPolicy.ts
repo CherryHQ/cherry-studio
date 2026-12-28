@@ -108,6 +108,9 @@ export function isAllowedInReadonlyEventTurn(toolName: string, category?: 'read'
     if (mcpParts.tool === READ_FILE_TOOL_NAME) {
       return server === CHERRY_MCP_SERVER.FILES || server === LEGACY_CHERRY_MCP_SERVER.ASSISTANT_FILES
     }
+    if (mcpParts.tool === 'send_to_user' || mcpParts.tool === 'list_work') {
+      return server === CHERRY_MCP_SERVER.WORKSPACE
+    }
     return READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS.has(mcpParts.tool)
   }
   if (category === 'read' || CLAUDE_READONLY_NATIVE_TOOLS.has(toolName)) {
