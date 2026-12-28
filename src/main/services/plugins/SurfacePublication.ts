@@ -67,6 +67,8 @@ export class SurfacePublication {
       (previous.owner.windowId !== windowId ||
         previous.scope.sessionId !== scope.sessionId ||
         previous.scope.workspacePath !== scope.workspacePath ||
+        previous.scope.workspaceId !== scope.workspaceId ||
+        previous.scope.environmentId !== scope.environmentId ||
         previous.scope.locale !== scope.locale)
     )
       throw new Error('Wrong surface owner')

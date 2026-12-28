@@ -2,6 +2,8 @@ import type { GenUiIconName, GenUiInput } from '@cherrystudio/gen-ui-protocol'
 
 export interface SurfaceScope {
   readonly sessionId: string
+  readonly workspaceId: string | null
+  readonly environmentId: string | null
   readonly workspacePath: string | null
   readonly locale: string
 }

@@ -5,7 +5,7 @@ import { surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfacePublication } from '../SurfacePublication'
 
-const scope = { sessionId: 's', workspacePath: '/repo', locale: 'en-us' }
+const scope = { sessionId: 's', workspaceId: 'work', environmentId: null, workspacePath: '/repo', locale: 'en-us' }
 const windowA = { windowId: 'a', instance: 'one' }
 const windowB = { windowId: 'b', instance: 'two' }
 const signal = new AbortController().signal

@@ -23,6 +23,8 @@ export const surfaceDeclaration = z
 
 export const surfaceScope = z.strictObject({
   sessionId: z.string().min(1).max(256),
+  workspaceId: z.string().min(1).max(256).nullable(),
+  environmentId: z.string().min(1).max(256).nullable(),
   workspacePath: z.string().min(1).max(4096).nullable(),
   locale: z.string().min(1).max(64)
 })

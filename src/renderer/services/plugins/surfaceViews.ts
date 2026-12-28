@@ -1,0 +1,122 @@
+import { ipcApi } from '@renderer/ipc'
+import type { InputFor, OutputFor } from '@shared/ipc/types'
+
+type Owner = InputFor<'plugin.surface.release'>
+type Scope = InputFor<'plugin.surface.read'>['scope']
+type Reading = OutputFor<'plugin.surface.read'> & { owner: Owner }
+export type SurfaceGesture = Owner & { revision: number; ref: string }
+
+interface Source {
+  owner: Owner
+  scope: Scope
+  reading?: Reading
+  listeners: Set<() => void>
+  loading?: Promise<void>
+}
+
+/** A window owns one live source per scope, regardless of which slots happen to be mounted. */
+export class SurfaceViews {
+  private readonly sources = new Map<string, Source>()
+  private readonly off: () => void
+  private timer?: ReturnType<typeof setInterval>
+  private retired = false
+
+  constructor(
+    readonly pluginId: string,
+    readonly generation: number
+  ) {
+    this.off = ipcApi.on('plugin.surface.reset', (event) => {
+      if (event.pluginId === pluginId && event.generation === generation) this.reset()
+    })
+  }
+
+  current(scope: Scope) {
+    return this.sources.get(JSON.stringify(scope))?.reading
+  }
+
+  subscribe(scope: Scope, listener: () => void) {
+    if (this.retired) return () => {}
+    const key = JSON.stringify(scope)
+    let source = this.sources.get(key)
+    if (!source) {
+      const owner = { pluginId: this.pluginId, generation: this.generation, instance: crypto.randomUUID() }
+      source = { owner, scope, listeners: new Set() }
+      this.sources.set(key, source)
+      void this.load(source)
+      this.timer ??= setInterval(this.refresh, 60_000)
+    }
+    source.listeners.add(listener)
+    return () => {
+      source.listeners.delete(listener)
+      if (!source.listeners.size && this.sources.delete(key)) {
+        void this.release(source.owner)
+        if (!this.sources.size) this.stop()
+      }
+    }
+  }
+
+  private stop() {
+    clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  private async release(owner: Owner) {
+    try {
+      await ipcApi.request('plugin.surface.release', owner)
+    } catch {
+      /* Main also releases on window teardown. */
+    }
+  }
+
+  private load(source: Source) {
+    const { owner, scope } = source
+    source.loading ??= ipcApi
+      .request('plugin.surface.read', { ...owner, scope })
+      .then((reading) => {
+        if (source.owner === owner && (!source.reading || reading.revision > source.reading.revision))
+          source.reading = { ...reading, owner }
+      })
+      .catch(() => {
+        if (source.owner === owner && source.reading) source.reading = { ...source.reading, refs: [] }
+      })
+      .finally(() => {
+        if (source.owner !== owner) return
+        source.loading = undefined
+        for (const notify of source.listeners) notify()
+      })
+    return source.loading
+  }
+
+  retry(scope: Scope, reading: Reading) {
+    const source = this.sources.get(JSON.stringify(scope))
+    if (source?.reading === reading) void this.load(source)
+  }
+
+  readonly refresh = async () => {
+    await Promise.all([...this.sources.values()].map((source) => this.load(source)))
+  }
+
+  reset() {
+    for (const source of this.sources.values()) {
+      void this.release(source.owner)
+      source.owner = { ...source.owner, instance: crypto.randomUUID() }
+      source.reading = undefined
+      source.loading = undefined
+      for (const notify of source.listeners) notify()
+      void this.load(source)
+    }
+  }
+
+  dispose() {
+    this.retired = true
+    this.off()
+    this.stop()
+    const sources = [...this.sources.values()]
+    this.sources.clear()
+    for (const source of sources) {
+      void this.release(source.owner)
+      for (const notify of source.listeners) notify()
+      source.listeners.clear()
+    }
+  }
+}
