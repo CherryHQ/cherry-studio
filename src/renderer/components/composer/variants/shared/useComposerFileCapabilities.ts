@@ -10,8 +10,8 @@ import {
   usesOpenAIResponsesAudio
 } from '@shared/ai/nativeAudio'
 import type { Model } from '@shared/data/types/model'
-import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
-import { isAudioModel, isVideoModel } from '@shared/utils/model'
+import { archiveExts, audioExts, documentExts, heifImageExts, imageExts, textExts, videoExts } from '@shared/utils/file'
+import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 export interface ComposerFileCapabilities {
   openAIChatAudio?: boolean
@@ -31,9 +31,9 @@ interface ComposerFileCapabilitiesArgs {
 const EMPTY_MODELS: Model[] = []
 
 const ALL_FILE_EXTS = [...imageExts, ...audioExts, ...videoExts, ...documentExts, ...textExts, ...archiveExts]
+const NON_HEIF_IMAGE_EXTS = imageExts.filter((ext) => !heifImageExts.includes(ext))
 
-// audio/video are the only modalities the chat surface still gates on (images always work
-// via the OCR fallback, documents/text always extract).
+// audio/video have no text fallback; HEIF has no OCR fallback yet, so non-vision chat models exclude it.
 const MEDIA_INPUT_PREDICATES = {
   audio: isAudioModel,
   video: isVideoModel
@@ -53,10 +53,11 @@ function isMultiModelArgs(
  * - **Agent**: attachments are forwarded to the agent runtime as absolute file paths and read
  *   by the agent's own tools, so the model's modality is irrelevant — every file type is
  *   attachable on any active model.
- * - **Chat**: the model consumes files directly. Images always work (sent natively to a vision
- *   model, OCR text otherwise) and documents/text always extract, regardless of the model.
- *   Audio/video have no text fallback, so they gate on the model's audio/video input
- *   capability — every mentioned model must qualify, or (with none mentioned) the fallback.
+ * - **Chat**: the model consumes files directly. Non-HEIF images always work (sent natively
+ *   to a vision model, OCR text otherwise) and documents/text always extract, regardless of
+ *   the model. HEIF/HEIC images have no OCR fallback yet, and audio/video have no text
+ *   fallback, so they gate on the active model(s) — every mentioned model must qualify, or
+ *   (with none mentioned) the fallback.
  */
 export function useComposerFileCapabilities(model: Model | undefined): ComposerFileCapabilities
 export function useComposerFileCapabilities(args: ComposerFileCapabilitiesArgs): ComposerFileCapabilities
@@ -97,6 +98,7 @@ export function useComposerFileCapabilities(
 
     const supports = (predicate: (model: Model) => boolean) =>
       models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false
+    const vision = supports(isVisionModel)
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
     const audioExtensions: readonly string[] = openAIChatAudio
       ? OPENAI_CHAT_AUDIO_EXTENSIONS
@@ -109,6 +111,7 @@ export function useComposerFileCapabilities(
       acceptsFile: (file) => {
         if (!file.ext) return true
         const ext = file.ext.toLowerCase()
+        if (!vision && heifImageExts.includes(ext)) return false
         if (restrictedVideo && videoExts.includes(ext)) return false
         if (!audioExts.includes(ext)) return true
         return audioExtensions.includes(ext) && (!restrictedAudio || acceptsOpenAIResponsesAudioFile(ext, file.size))
@@ -116,7 +119,7 @@ export function useComposerFileCapabilities(
       canAddImageFile: true,
       canAddTextFile: true,
       supportedExts: [
-        ...imageExts,
+        ...(vision ? imageExts : NON_HEIF_IMAGE_EXTS),
         ...(audio ? audioExtensions : []),
         ...(video ? videoExts : []),
         ...documentExts,
