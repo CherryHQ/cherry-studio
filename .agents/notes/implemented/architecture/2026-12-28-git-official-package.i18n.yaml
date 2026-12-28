@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-28-git-official-package.md
-2026-12-28-git-official-package.md: e8d67cd3d7dc8746b50370987716cf39445b0fd8
-2026-12-28-git-official-package.zh.md: 1a9b8ac8366df3bfbc41aff2e06dc81bb93f73e0
+2026-12-28-git-official-package.md: 05bb7e6979094b40923e46c97ba9a2ec63c75416
+2026-12-28-git-official-package.zh.md: b1d083b0fc415739b9f283bfb684df6acf98dfa6

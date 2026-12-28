@@ -38,11 +38,11 @@ done
 
 ## Release order
 
-Before shipping the desktop without built-in Git, verify that an SDK 1.3 host can install both reviewed versions from the public catalog. Run steps 2 and 3 separately for each plugin. Users can install either package on its own.
+Before shipping the desktop without built-in Git, verify that the desktop release candidate with host SDK `1.0.0` can install both reviewed versions from the public catalog. Run steps 2 and 3 separately for each plugin. Users can install either package on its own.
 
 1. Run [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml) with `verify` for a local check on the runner. When `main` and `catalog` already exist, use `publish` to add the immutable tag. Only an empty repository needs `bootstrap` to create both branches and the tag together. Check the anonymous readback of all three schemas and both examples. Changed contracts require a new tag and updated manifest references.
 2. Run [Publish official plugin](../../../../.github/workflows/plugin-release.yml) with `operation=append` and the exact manifest name, such as `plugin_id=cherry.github`. Enable this workflow’s separate `bootstrap` flag for the first signed catalog only. The build checks the public contracts and catalog history, runs the plugin’s `build` twice in fresh output directories and compares the tarballs.
-3. Approve npm publication of the tested archive (`@cherrystudio/official-git@1.0.0` or `@cherrystudio/official-github@1.1.0`). Approve the catalog job separately. It reads the current checkpoint again and compares the public npm archive byte for byte before signing. Verify the public `catalog.json` and check that a compatible host offers the plugin for manual installation. Retry an interrupted publication at the same commit. Changed archive bytes require a new version.
+3. Approve npm publication of the tested archive (`@cherrystudio/official-git@1.0.0` or `@cherrystudio/official-github@1.0.0`). Approve the catalog job separately. It reads the current checkpoint again and compares the public npm archive byte for byte before signing. Verify the public `catalog.json` and check that a compatible host offers the plugin for manual installation. Retry an interrupted publication at the same commit. Changed archive bytes require a new version.
 
 ## Renewals and revocations
 

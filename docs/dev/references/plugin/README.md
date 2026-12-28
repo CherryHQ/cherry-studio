@@ -60,7 +60,7 @@ Declare plugin-specific libraries in the plugin manifest. Use the [Plugin SDK](.
 
 ## What the host loads
 
-Git and GitHub install independently from the [signed catalog](publishing.md). Both packages require SDK `^1.3.0`. GitHub can read remote pull requests without Git. Enable Git for local branches, changes, worktrees and review diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns existing built-in worktree records to `cherry.git` when ownership is unambiguous. It preserves paths and sessions. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) applies the same ownership checks to pending rollbacks and retries when Git activates. Users choose whether to install and enable Git, then configure it again.
+Git and GitHub install independently from the [signed catalog](publishing.md). Both packages require a desktop with the official installer and host SDK `^1.0.0`. GitHub can read remote pull requests without Git. Enable Git for local branches, changes, worktrees and review diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns existing built-in worktree records to `cherry.git` when ownership is unambiguous. It preserves paths and sessions. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) applies the same ownership checks to pending rollbacks and retries when Git activates. Users choose whether to install and enable Git, then configure it again.
 
 Open **Plugins → Install Plugin → Official**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the catalog and lists compatible releases. Select **Download** to fetch and verify a package. Review permissions, then select **Install**. Cancelling discards the preview. The server first runs when you turn on the plugin in **Plugins**.
 
@@ -68,17 +68,17 @@ If the catalog is unavailable at startup, the host can resume an already enabled
 
 The [GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into one server entry. The host supplies the SDK and GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries.
 
-The manifest and verified package assets supply the name, description and icons even while disabled. [Slot defaults](../../../../plugins/github/src/slots.ts) belong to the package. Users choose shortcuts and badges again. Existing repositories stay in place. The [slot API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) requires SDK `^1.2.0`.
+The manifest and verified package assets supply the name, description and icons even while disabled. [Slot defaults](../../../../plugins/github/src/slots.ts) belong to the package. Users choose shortcuts and badges again. Existing repositories stay in place. Use the [slot API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) to declare each placement.
 
 Plugins compose the sidebar badge, Overview header and summary in server TSX from the same snapshot. The host renders the components with the current theme and validates each `actionRef`. Declare `header.route` for a fixed shortcut. Omit it to return `SurfaceSnapshot.header` instead. Set `summaryCount` to display the number of items next to the summary title.
 
-Detail pages load local HTML from `com.cherryai.studio/apps/` in isolated WebViews. The host renderer loads no plugin React entry or stylesheet.
+Detail pages load local HTML from `com.cherryai.studio/apps/` in isolated WebViews. Keep custom CSS inside the page. Official packages reject `native.ui`, separate renderer stylesheets and hosted MCP declarations.
 
 ### Interactive plugin slots
 
 For local filtering, return the server document and matching `viewProps.summary` or `viewProps.header` together. Write React TSX in a separate [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) entry. The [GitHub build](../../../../plugins/github/buildLive.mjs) bundles React, its matching `react-reconciler` and the adapter. Cherry renders controls. Local `onClick` affects one mount. Business buttons must match the slot document’s ID, label and `actionRef`. Cherry renders their content from that document.
 
-Official extension 1.1 requires a server, an SDK range within `^1.1.0`, `hostAccess` including `ui.worker` and `workers.protocol` set to `1`. Declare each slot’s contribution ID and standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`. Running `pnpm plugin:schemas --worker <directory>` generates local schemas without changing published 1.0 schemas or community packages.
+Run `pnpm plugin:schemas <directory>` for one official schema covering static and interactive slots. Every official plugin declares `native.server`. To add a Worker, request `ui.worker` in `hostAccess` and set `workers.protocol` to `1`. Declare each slot’s contribution ID and standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
 Beyond installation consent, trusted startup must approve the plugin ID and exact archive digest. Only the isolated trial does so today. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
 
