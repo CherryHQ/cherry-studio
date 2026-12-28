@@ -522,6 +522,62 @@ describe('ExtensionsAddMenu', () => {
 })
 
 describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
+    const user = userEvent.setup()
+    const onInstalled = vi.fn()
+    const onOpenChange = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onInstalled={onInstalled} />)
+    const target = { pluginId: 'cherry.github', version: '1.2.3' }
+    const consent = { previewId: 'review', capabilityDigest: 'd'.repeat(64) }
+    const calls = () => mocks.ipcRequest.mock.calls.filter(([route]) => route.startsWith('plugin.official.'))
+    expect(calls()).toHaveLength(0)
+    mocks.ipcRequest.mockRejectedValueOnce(new Error('offline'))
+    await user.click(screen.getByRole('tab', { name: 'Official' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the official catalog')
+    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 2048 }])
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('cherry.github')).toBeVisible()
+    expect(screen.getByText(/1\.2\.3/)).toHaveTextContent(/2.*KB/)
+    expect(calls().map(([name]) => name)).toEqual(['plugin.official.list', 'plugin.official.list'])
+    const preview = { ...target, ...consent, hostAccess: ['agent.context.provide'] }
+    mocks.ipcRequest.mockResolvedValueOnce(preview)
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(await screen.findByText('agent.context.provide')).toBeVisible()
+    expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
+    expect(screen.getByText(/stays disabled/)).toBeVisible()
+    expect(onInstalled).not.toHaveBeenCalled()
+    mocks.ipcRequest.mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
+    await user.click(screen.getByRole('button', { name: 'Install' }))
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledOnce())
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(calls().at(-1)).toEqual(['plugin.official.confirm', consent])
+    expect(mocks.ipcRequest.mock.calls.some(([route]) => route === 'plugin.set_enabled')).toBe(false)
+  })
+
+  it.each([true, false])(
+    'releases official consent when the user leaves the source, including a late result (late=%s)',
+    async (late) => {
+      const user = userEvent.setup()
+      const target = { pluginId: 'cherry.github', version: '1.0.0' }
+      const pending = Promise.withResolvers<unknown>()
+      const preview = { ...target, previewId: 'dropped', capabilityDigest: 'a'.repeat(64), hostAccess: [] }
+      mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 128 }]).mockReturnValueOnce(pending.promise)
+      render(<InstallExtensionDialog open onOpenChange={vi.fn()} />)
+      await user.click(screen.getByRole('tab', { name: 'Official' }))
+      await user.click(await screen.findByRole('button', { name: 'Download' }))
+      if (!late) {
+        pending.resolve(preview)
+        await screen.findByRole('button', { name: 'Install' })
+      }
+      await user.click(screen.getByRole('tab', { name: 'Local Folder' }))
+      if (late) pending.resolve(preview)
+      await waitFor(() =>
+        expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.cancel', { previewId: preview.previewId })
+      )
+      expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
+    }
+  )
+
   it('detects a clawhub.ai skill link in InstallExtensionDialog and installs via useSkillInstall', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
