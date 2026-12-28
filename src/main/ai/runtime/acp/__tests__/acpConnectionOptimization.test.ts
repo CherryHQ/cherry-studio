@@ -14,7 +14,10 @@ import {
   getCachedAcpCapabilities,
   hasCachedAcpLaunchBypassOnly,
   invalidateAcpCapabilities,
-  recordAcpCapabilities
+  invalidateAcpCapabilitiesByPreset,
+  invalidateAcpCapabilitiesIfVersionChanged,
+  recordAcpCapabilities,
+  recordAcpModelCatalog
 } from '../AcpCapabilityCache'
 import { ACP_LAUNCH_BYPASS_VALUE, ACP_LAUNCH_PERMISSION_ID, buildAcpIdleSessionView } from '../acpPermissionPolicy'
 import { AcpRuntimeCoordinator } from '../AcpRuntimeCoordinator'
@@ -139,6 +142,67 @@ describe('ACP connection speed & capability cache optimizations', () => {
     invalidateAcpCapabilities(config)
     expect(getCachedAcpCapabilities(config)).toBeUndefined()
     clearAcpCapabilitiesCache()
+  })
+
+  it('refreshes cached models from management-page listModels and invalidates on version or preset changes', () => {
+    const opencodeConfig = { presetId: 'opencode' as const, args: ['acp'], env: {} }
+    const copilotConfig = { presetId: 'copilot' as const, args: ['--acp'], env: {} }
+
+    // Management-page catalog seeds cache before any chat connects.
+    recordAcpModelCatalog(opencodeConfig, {
+      models: [{ id: 'model-1', name: 'Model 1' }],
+      activeModel: { id: 'model-1', name: 'Model 1' },
+      subscriptionUsage: true
+    })
+    const seeded = getCachedAcpCapabilities(opencodeConfig)
+    expect(seeded?.models.map((m) => m.id)).toEqual(['model-1'])
+    expect(seeded?.modelSelection).toBe('selectable')
+    expect(seeded?.presetId).toBe('opencode')
+
+    // Recording a live session adds permission/version metadata; a subsequent listModels refresh preserves them.
+    recordAcpCapabilities(opencodeConfig, {
+      models: [{ id: 'model-1', name: 'Model 1' }],
+      activeModel: { id: 'model-1', name: 'Model 1' },
+      modelSelection: 'selectable',
+      launchPermission: {
+        id: ACP_LAUNCH_PERMISSION_ID,
+        currentValue: ACP_LAUNCH_BYPASS_VALUE,
+        options: [{ value: ACP_LAUNCH_BYPASS_VALUE, name: 'Bypass', permissionMode: 'bypassPermissions' }]
+      },
+      protocolInfo: {
+        protocolVersion: 1,
+        capabilities: {},
+        verified: ['session'],
+        agent: { name: 'opencode', version: '1.0.0' }
+      },
+      images: true,
+      resume: true
+    })
+    recordAcpModelCatalog(opencodeConfig, {
+      models: [
+        { id: 'model-1', name: 'Model 1' },
+        { id: 'model-2', name: 'Model 2' }
+      ],
+      activeModel: { id: 'model-2', name: 'Model 2' }
+    })
+    const refreshed = getCachedAcpCapabilities(opencodeConfig)
+    expect(refreshed?.models.map((m) => m.id)).toEqual(['model-1', 'model-2'])
+    expect(refreshed?.images).toBe(true)
+    expect(refreshed?.resume).toBe(true)
+    expect(hasCachedAcpLaunchBypassOnly(opencodeConfig)).toBe(true)
+
+    // Unchanged agent version keeps the entry; upgraded version invalidates it.
+    invalidateAcpCapabilitiesIfVersionChanged(opencodeConfig, '1.0.0')
+    expect(getCachedAcpCapabilities(opencodeConfig)).toBeDefined()
+    invalidateAcpCapabilitiesIfVersionChanged(opencodeConfig, '1.1.0')
+    expect(getCachedAcpCapabilities(opencodeConfig)).toBeUndefined()
+
+    // Preset-level invalidation removes only matching presets.
+    recordAcpModelCatalog(opencodeConfig, { models: [{ id: 'm-oc', name: 'OC' }] })
+    recordAcpModelCatalog(copilotConfig, { models: [{ id: 'm-cp', name: 'CP' }] })
+    invalidateAcpCapabilitiesByPreset('opencode')
+    expect(getCachedAcpCapabilities(opencodeConfig)).toBeUndefined()
+    expect(getCachedAcpCapabilities(copilotConfig)?.models[0].id).toBe('m-cp')
   })
 
   it('preempts active background probes when a foreground startup begins and prioritizes foreground slots', async () => {

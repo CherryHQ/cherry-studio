@@ -7,6 +7,7 @@ import {
   getLocalPermissionChoice,
   type CachedAcpCapabilities,
   type LocalAgentConfiguration,
+  type LocalAgentModelCatalog,
   type LocalAgentSessionInfo
 } from '@shared/ai/localAgent'
 
@@ -134,6 +135,7 @@ export function recordAcpCapabilities(config: CacheIdentity, info: LocalAgentSes
   const next: CachedAcpCapabilities = {
     schemaVersion: 1,
     updatedAt: Date.now(),
+    ...(config.presetId ? { presetId: config.presetId } : {}),
     ...(info.protocolInfo?.agent?.version ? { agentVersion: info.protocolInfo.agent.version } : {}),
     models: info.models,
     ...(info.activeModel ? { activeModel: info.activeModel } : {}),
@@ -160,6 +162,68 @@ export function recordAcpCapabilities(config: CacheIdentity, info: LocalAgentSes
   writeStore(trimmed)
 }
 
+/**
+ * Refreshes cached ACP models from a management-page `listModels` probe while
+ * preserving verified live permission/config metadata (or seeds an initial entry
+ * when models are reported before any chat has connected).
+ */
+export function recordAcpModelCatalog(config: CacheIdentity, catalog: LocalAgentModelCatalog): void {
+  const store = readStore()
+  if (!store) return
+  const key = acpCapabilityCacheKey(config)
+  const previous = store[key]
+  if (!previous && catalog.models.length === 0) return
+
+  const validModelIds = new Set(catalog.models.map((model) => model.id))
+  const perModelThoughtLevels: NonNullable<CachedAcpCapabilities['perModelThoughtLevels']> = {}
+  if (previous?.perModelThoughtLevels) {
+    for (const [modelId, effort] of Object.entries(previous.perModelThoughtLevels)) {
+      if (validModelIds.size === 0 || validModelIds.has(modelId)) perModelThoughtLevels[modelId] = effort
+    }
+  }
+  const activeModel =
+    previous?.activeModel && validModelIds.has(previous.activeModel.id)
+      ? (catalog.models.find((model) => model.id === previous.activeModel!.id) ?? previous.activeModel)
+      : (catalog.activeModel ?? previous?.activeModel)
+  const activeThoughtLevel =
+    (activeModel?.id ? perModelThoughtLevels[activeModel.id] : undefined) ?? previous?.thoughtLevel
+
+  const next: CachedAcpCapabilities = {
+    schemaVersion: 1,
+    updatedAt: Date.now(),
+    ...(config.presetId ? { presetId: config.presetId } : {}),
+    ...(previous?.agentVersion ? { agentVersion: previous.agentVersion } : {}),
+    models: catalog.models,
+    ...(activeModel
+      ? { activeModel: { id: activeModel.id, ...(activeModel.name ? { name: activeModel.name } : {}) } }
+      : {}),
+    ...(catalog.models.length > 0
+      ? { modelSelection: previous?.modelSelection === 'current-only' ? 'current-only' : 'selectable' }
+      : previous?.modelSelection
+        ? { modelSelection: previous.modelSelection }
+        : {}),
+    ...(Object.keys(perModelThoughtLevels).length ? { perModelThoughtLevels } : {}),
+    ...(previous?.mode ? { mode: previous.mode } : {}),
+    ...(previous?.hostPermission ? { hostPermission: previous.hostPermission } : {}),
+    ...(previous?.launchPermission ? { launchPermission: previous.launchPermission } : {}),
+    ...(activeThoughtLevel ? { thoughtLevel: activeThoughtLevel } : {}),
+    ...(previous?.configOptions ? { configOptions: previous.configOptions } : {}),
+    ...((catalog.subscriptionUsage ?? previous?.subscriptionUsage) ? { subscriptionUsage: true } : {}),
+    images: previous?.images ?? false,
+    ...(previous?.audio !== undefined ? { audio: previous.audio } : {}),
+    resume: previous?.resume ?? false
+  }
+
+  if (previous && isDeepStrictEqual(comparableSnapshot(previous), comparableSnapshot(next))) return
+
+  const trimmed = Object.fromEntries(
+    Object.entries({ ...store, [key]: next })
+      .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_CACHED_ENTRIES)
+  )
+  writeStore(trimmed)
+}
+
 export function invalidateAcpCapabilities(config: CacheIdentity): void {
   const store = readStore()
   if (!store) return
@@ -168,6 +232,32 @@ export function invalidateAcpCapabilities(config: CacheIdentity): void {
   const next = { ...store }
   delete next[key]
   writeStore(next)
+}
+
+export function invalidateAcpCapabilitiesIfVersionChanged(
+  config: CacheIdentity,
+  agentVersion: string | undefined
+): void {
+  if (!agentVersion) return
+  const existing = getCachedAcpCapabilities(config)
+  if (existing?.agentVersion && existing.agentVersion !== agentVersion) {
+    invalidateAcpCapabilities(config)
+  }
+}
+
+export function invalidateAcpCapabilitiesByPreset(presetId: string): void {
+  const store = readStore()
+  if (!store) return
+  let changed = false
+  const next: Record<string, CachedAcpCapabilities> = {}
+  for (const [key, entry] of Object.entries(store)) {
+    if (entry.presetId === presetId) {
+      changed = true
+      continue
+    }
+    next[key] = entry
+  }
+  if (changed) writeStore(next)
 }
 
 export function clearAcpCapabilitiesCache(): void {

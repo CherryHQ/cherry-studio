@@ -25,7 +25,12 @@ import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
-import { buildCachedAcpSessionInfo, getCachedAcpCapabilities } from './acp/AcpCapabilityCache'
+import {
+  buildCachedAcpSessionInfo,
+  getCachedAcpCapabilities,
+  invalidateAcpCapabilities,
+  invalidateAcpCapabilitiesByPreset
+} from './acp/AcpCapabilityCache'
 import { buildAcpIdleSessionView } from './acp/acpPermissionPolicy'
 import { prepareAgentSessionWorkspaceDirectory } from './agentSessionWorkspace'
 import type { CliLaunchPolicy } from './cli/cliProgram'
@@ -94,6 +99,23 @@ export function buildLocalIdleSessionView(
   context: LocalAgentIdleSessionContext
 ): LocalAgentIdleSessionView {
   return idleSessionViewBuilders[getLocalAgentProtocol(config.presetId)](config, context)
+}
+
+export function invalidateLocalAgentCapabilities(config: LocalAgentConfiguration): void {
+  if (getLocalAgentProtocol(config.presetId) === 'acp') {
+    invalidateAcpCapabilities(config)
+  }
+}
+
+export function invalidateLocalPresetCapabilities(presetId: string): void {
+  if (getLocalAgentProtocol(presetId) === 'acp') {
+    invalidateAcpCapabilitiesByPreset(presetId)
+  }
+}
+
+export async function invalidateLocalWarmAgent(agentId: string): Promise<void> {
+  const { invalidateWarmAgent } = await import('./acp/acpDriver')
+  await invalidateWarmAgent(agentId)
 }
 
 const localRuntimeAdapters: Record<LocalAgentProtocol, () => Promise<LocalRuntimeAdapter>> = {

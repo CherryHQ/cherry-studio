@@ -336,11 +336,22 @@ export class LocalAgentInstallService extends BaseService {
           this.bumpExecutableRevision(target.executable)
           return this.performInstall(target, targetVersion, systemOnly)
         })()
-    const operation = run.finally(() => {
-      this.operations.delete(target.executable)
-      this.bumpExecutableRevision(target.executable)
-      this.publishInstallingState()
-    })
+    const operation = run
+      .then((result) => {
+        if (result.ok) {
+          application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+          void application
+            .getExisting('AgentSessionRuntimeService')
+            ?.onLocalPresetChanged?.([target.id])
+            ?.catch(() => {})
+        }
+        return result
+      })
+      .finally(() => {
+        this.operations.delete(target.executable)
+        this.bumpExecutableRevision(target.executable)
+        this.publishInstallingState()
+      })
     this.operations.set(target.executable, {
       presetId: target.id,
       version: targetVersion,
@@ -1121,6 +1132,11 @@ export class LocalAgentInstallService extends BaseService {
       }
     } finally {
       await refreshShellEnv()
+      application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+      void application
+        .getExisting('AgentSessionRuntimeService')
+        ?.onLocalPresetChanged?.([preset.id])
+        ?.catch(() => {})
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
     }
   }

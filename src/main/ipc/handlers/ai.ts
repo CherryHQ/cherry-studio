@@ -19,9 +19,13 @@ import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSuppor
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
-import { invalidateWarmAgent } from '@main/ai/runtime/acp/acpDriver'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
-import { checkLocalAgent, listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
+import {
+  checkLocalAgent,
+  invalidateLocalAgentCapabilities,
+  invalidateLocalWarmAgent,
+  listLocalAgentModels
+} from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -345,34 +349,59 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.check': async ({ agentId, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    return checkLocalAgent(resolveLocalAgentRequest(config, agentId))
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    const result = await checkLocalAgent(resolved)
+    if (!result.ok) invalidateLocalAgentCapabilities(resolved)
+    if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    return result
   },
   'ai.local_agents.models': async ({ agentId, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    return listLocalAgentModels(resolveLocalAgentRequest(config, agentId))
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    const catalog = await listLocalAgentModels(resolved)
+    if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    return catalog
   },
   'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>
     application.get('LocalAgentAuthService').readAccount(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
-    application
+  'ai.local_agents.authenticate': async ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) => {
+    const result = await application
       .get('LocalAgentAuthService')
-      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId),
+      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId)
+    invalidateLocalAgentCapabilities(resolveLocalAgentRequest(config, agentId))
+    if (agentId) {
+      void invalidateLocalWarmAgent(agentId).catch(() => {})
+      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    }
+    return result
+  },
   'ai.local_agents.cancel_auth': ({ requestId }, { senderId }) =>
     application.get('LocalAgentAuthService').cancel(requestId, senderId),
   'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
     application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
-  'ai.local_agents.logout': ({ agentId, ...config }) =>
-    application.get('LocalAgentAuthService').logout(resolveLocalAgentRequest(config, agentId), agentId),
+  'ai.local_agents.logout': async ({ agentId, ...config }) => {
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    await application.get('LocalAgentAuthService').logout(resolved, agentId)
+    invalidateLocalAgentCapabilities(resolved)
+    if (agentId) {
+      void invalidateLocalWarmAgent(agentId).catch(() => {})
+      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    }
+  },
   'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
     selectLocalAgentModel(agentId, nativeModel, selection),
   'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
-    const wasEnabled = agentService.getAgent(agentId)?.localRuntime?.enabled === true
+    const previousAgent = agentService.getAgent(agentId)
+    const wasEnabled = previousAgent?.localRuntime?.enabled === true
     const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
     const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
     if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
-    void invalidateWarmAgent(agentId).catch(() => {})
+    if (previousAgent?.localRuntime && agent.localRuntime?.enabled === false) {
+      invalidateLocalAgentCapabilities(previousAgent.localRuntime)
+    }
+    void invalidateLocalWarmAgent(agentId).catch(() => {})
     const authService = application.get('LocalAgentAuthService')
     if (agent.localRuntime?.enabled === false) {
       authService.onLocalAgentDisabled(agentId)
@@ -382,6 +411,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     } else {
       authService.invalidateAgentSubscriptionUsage(agentId)
     }
+    application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
     return agent
   },
   'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>

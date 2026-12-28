@@ -320,6 +320,7 @@ export interface LocalAgentSessionInfo extends LocalAgentModelCatalog {
 export interface CachedAcpCapabilities {
   schemaVersion: 1
   updatedAt: number
+  presetId?: string
   agentVersion?: string
   models: LocalAgentModelCatalog['models']
   activeModel?: LocalAgentModelCatalog['activeModel']

@@ -17,7 +17,13 @@ import {
 } from '@shared/ai/localAgent'
 
 import type { LocalRuntimeConnectInput } from '../types'
-import { hasCachedAcpLaunchBypassOnly } from './AcpCapabilityCache'
+import {
+  hasCachedAcpLaunchBypassOnly,
+  invalidateAcpCapabilities,
+  invalidateAcpCapabilitiesByPreset,
+  invalidateAcpCapabilitiesIfVersionChanged,
+  recordAcpModelCatalog
+} from './AcpCapabilityCache'
 import { resolveAcpLaunch } from './acpLaunch'
 import { AcpManagement, authenticateLocalAcp } from './AcpManagement'
 import { ACP_LAUNCH_BYPASS_VALUE, getAcpLaunchBypassArgs } from './acpPermissionPolicy'
@@ -90,6 +96,14 @@ export async function invalidateWarmAgent(agentId: string) {
   await invalidateAcpWarmResources(agentId)
 }
 
+export function invalidateAgentCapabilities(config: LocalAgentConfiguration) {
+  invalidateAcpCapabilities(config)
+}
+
+export function invalidatePresetCapabilities(presetId: string) {
+  invalidateAcpCapabilitiesByPreset(presetId)
+}
+
 export async function closeWarmPools() {
   const { closeAllAcpWarmResources } = await import('./AcpConnection')
   await closeAllAcpWarmResources()
@@ -98,14 +112,22 @@ export async function closeWarmPools() {
 export function listModels(config: LocalAgentConfiguration) {
   const cwd = application.getPath('cherry.bin')
   const scopeKey = acpCoordinatorScopeKey(config)
-  return acpRuntimeCoordinator.runBackgroundProbe(scopeKey, (signal) =>
-    withManagement({ ...config, nativeModel: undefined }, (access) => access.listModels(cwd), signal)
-  )
+  return acpRuntimeCoordinator.runBackgroundProbe(scopeKey, async (signal) => {
+    const catalog = await withManagement(
+      { ...config, nativeModel: undefined },
+      (access) => access.listModels(cwd),
+      signal
+    )
+    recordAcpModelCatalog(config, catalog)
+    return catalog
+  })
 }
 
-export function check(config: LocalAgentConfiguration) {
+export async function check(config: LocalAgentConfiguration) {
   const cwd = application.getPath('cherry.bin')
-  return withManagement(config, (access) => access.check(cwd))
+  const info = await withManagement(config, (access) => access.check(cwd))
+  invalidateAcpCapabilitiesIfVersionChanged(config, info.agent?.version)
+  return info
 }
 
 export function resolveAcpTerminalAuth(config: LocalAgentConfiguration, methodId: string) {
@@ -116,7 +138,10 @@ export function resolveAcpTerminalAuth(config: LocalAgentConfiguration, methodId
 export async function logoutLocalAcp(config: LocalAgentConfiguration, signal = AbortSignal.timeout(30_000)) {
   const cwd = application.getPath('cherry.bin')
   const result = await withManagement(config, (access) => access.logout(cwd), signal)
-  if (result.status === 'confirmed') return
+  if (result.status === 'confirmed') {
+    invalidateAcpCapabilities(config)
+    return
+  }
   if (result.status === 'unsupported') throw new Error('Sign-out is not supported by this agent')
   throw new Error(result.error.message)
 }

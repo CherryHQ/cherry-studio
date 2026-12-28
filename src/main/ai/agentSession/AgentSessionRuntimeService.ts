@@ -164,7 +164,11 @@ import {
 import { closeWarmPools as closeAcpWarmPools, prewarm as prewarmAcp } from '../runtime/acp/acpDriver'
 import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
-import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
+import {
+  buildLocalIdleSessionView,
+  invalidateLocalPresetCapabilities,
+  invalidateLocalWarmAgent
+} from '../runtime/LocalRuntimeDriver'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
@@ -6306,6 +6310,38 @@ export class AgentSessionRuntimeService extends BaseService {
     const updatedView = this.localIdleView(sessionId, session?.agentId)
     application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
     return (updatedView.info === null ? updatedView.cachedInfo : updatedView.info) ?? cached
+  }
+
+  refreshIdleLocalSessionsForAgent(agentId: string): void {
+    const ipc = application.getExisting('IpcApiService')
+    if (!ipc) return
+    const visited = new Set<string>()
+    for (const sessionId of this.interactiveLocalSessions.values()) {
+      if (visited.has(sessionId)) continue
+      visited.add(sessionId)
+      if (this.localOptionConnection(sessionId)) continue
+      const session = agentSessionService.getById(sessionId)
+      if (session?.agentId !== agentId) continue
+      const view = this.localIdleView(sessionId, agentId)
+      ipc.broadcast('ai.local_agents.session_updated', { sessionId, ...view })
+    }
+  }
+
+  async onLocalPresetChanged(presetIds: readonly string[]): Promise<void> {
+    const uniquePresets = [...new Set(presetIds)]
+    for (const presetId of uniquePresets) {
+      invalidateLocalPresetCapabilities(presetId)
+    }
+    const matchingAgents = agentService
+      .listAgents()
+      .agents.filter(
+        (agent) =>
+          agent.type === 'local' && agent.localRuntime?.presetId && uniquePresets.includes(agent.localRuntime.presetId)
+      )
+    await Promise.allSettled(matchingAgents.map((agent) => invalidateLocalWarmAgent(agent.id)))
+    for (const agent of matchingAgents) {
+      this.refreshIdleLocalSessionsForAgent(agent.id)
+    }
   }
 
   private localIdleView(sessionId: string, agentId?: string | null): LocalAgentSessionView {

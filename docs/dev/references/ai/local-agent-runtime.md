@@ -278,8 +278,13 @@ The conversation picker renders cached native choices from
 `local_agent.acp_capabilities` (keyed by a non-secret SHA-256 launch fingerprint,
 stripping `liveOnly` options and capped at 64 LRU entries) alongside configured
 gateway models while disconnected, and persists offline selections to reconcile when
-the live session opens. Adapters that expose their native catalog separately can load
-it when the session only reports its current model.
+the live session opens. Management-page model refreshes (`ai.local_agents.models`)
+seed or update cached models while preserving verified permission/config metadata;
+sign-in, sign-out, failed checks, version changes, CLI install/upgrade/uninstall, and
+disabling an Agent invalidate stale cached capabilities and broadcast fresh idle
+views to open conversations. Manual Re-detect (`ai.local_agents.detect`) bypasses
+`BinaryManager`'s 30 s `mise ls --json` cache. Adapters that expose their native
+catalog separately can load it when the session only reports its current model.
 
 A Cherry model default belongs to the Agent's provider binding. Selecting,
 switching or clearing it writes no CLI file and neither starts nor enables the user-facing API

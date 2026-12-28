@@ -576,6 +576,12 @@ export class BinaryManager extends BaseService {
     promise: Promise<Record<string, MiseInstallEntry[]>>
   } | null = null
 
+  /** Clears the short-lived `mise ls --json` cache so manual re-detect reads fresh state. */
+  public invalidateMiseInstallsCache(): void {
+    this.miseInstallsCache = null
+    this.miseInstallsInflight = null
+  }
+
   private async listMiseInstalls(signal?: AbortSignal): Promise<Record<string, MiseInstallEntry[]>> {
     signal?.throwIfAborted()
     const miseBin = this.miseBin ?? ''
