@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -372,6 +373,30 @@ it('leaves Skill input to the ordinary message path without opening a command co
     service.runSlashCommand('session', '/skill:review changes', undefined, undefined, 'skill:review')
   ).resolves.toEqual({ accepted: false, unrecognized: true })
   expect(connections).toHaveLength(0)
+})
+
+// A known command must stay in the composer if the live catalog drops it.
+it('explains a missing /compact without sending the instructions as a prompt', async () => {
+  setup('acp', false, 'initial-updates')
+  agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Existing conversation' }] } }
+  })
+  await service.refreshSessionCommands('session')
+  mockMainLoggerService.info.mockClear()
+
+  await expect(
+    service.runSlashCommand('session', '/compact private instructions', undefined, undefined, 'compact')
+  ).resolves.toEqual({
+    accepted: false,
+    notice: { severity: 'warning', title: 'This agent cannot compact the conversation.' }
+  })
+  expect((await readAcpRequests()).some(({ method }) => method === 'session/prompt')).toBe(false)
+  expect(mockMainLoggerService.info).toHaveBeenCalledWith('Manual compaction rejected', {
+    sessionId: 'session',
+    reason: 'unavailable'
+  })
+  expect(JSON.stringify(mockMainLoggerService.info.mock.calls)).not.toContain('private instructions')
 })
 
 it('explains a stale /compact after the runtime generation changes', async () => {

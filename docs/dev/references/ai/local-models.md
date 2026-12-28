@@ -449,7 +449,9 @@ runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle relea
   instance with no other coordination. A streamed execution retains its slot until `closed`,
   including cancellation cleanup; returning its handle does not release the queue.
 - **Terminate cancellation** for inference, so aborting a native call cannot leave it running.
-- **Idle release** after 60s and process teardown during application shutdown.
+- **Idle release** after 10 minutes for ASR so successive dictations can reuse the recognizer.
+  Embedding, OCR and TTS processes exit after 60 seconds of inactivity. All four processes
+  stop during application shutdown.
 
 ### Protocol
 

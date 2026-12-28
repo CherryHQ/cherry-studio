@@ -10,7 +10,7 @@
  * - `./fs` — raw file IO (`read`, `write`, `atomicWriteFile`, `stat`, `copy`,
  *   `move`, `remove`, `hash`, `download`, …).
  * - `./metadata` — content-derived classification (`getFileType(path)`,
- *   `isTextByContent`, `mimeToExt`).
+ *   `isTextByContent`, `getTextFileEncoding`, `mimeToExt`).
  * - `./path` — path predicates (`isPathInside`, `isSameOrInside`, `canWrite`, …).
  * - `./pathStatus` — `getPathStatus` + its result types.
  *
@@ -92,7 +92,7 @@ export {
   stat,
   write
 } from './fs'
-export { decodeTextBufferIfText, getFileType, isTextByContent, mimeToExt } from './metadata'
+export { decodeTextBufferIfText, getFileType, getTextFileEncoding, isTextByContent, mimeToExt } from './metadata'
 export {
   canonicalizePathForContainment,
   canWrite,

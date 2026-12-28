@@ -45,7 +45,7 @@ export function safeObservationLogText(text: string): string {
   // to the pre-redacted text would persist that echo to rotating logs, so
   // an empty safe result logs as empty and identity/status fields carry
   // the diagnosis instead.
-  return redactSecretTokens(safe).slice(0, 500)
+  return Array.from(redactSecretTokens(safe)).slice(0, 500).join('')
 }
 
 /**

@@ -59,6 +59,7 @@ import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
 import type * as ForkResourcesModule from '../fork/resources'
+import { nativeOutcomeTerminal } from '../nativeSubmission'
 import { RootMessageProjection } from '../RootMessageProjection'
 
 vi.mock('../recoverSessionDeliveries', () => ({
@@ -624,7 +625,7 @@ describe('AgentSessionForkOperations recovery', () => {
     expect(journals.has(journal.operationId)).toBe(false)
   })
 
-  it('rejects a missing checkpoint before creating fork artifacts or rebuilding history', async () => {
+  it('rejects a pending assistant message before creating fork artifacts', async () => {
     const messageId = randomUUID()
     mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
     runtimeDriverRegistry.register({
@@ -635,17 +636,17 @@ describe('AgentSessionForkOperations recovery', () => {
         throw new Error('History validation must not connect')
       },
       async fork() {
-        throw new Error('Missing checkpoints must not reach native preparation')
+        throw new Error('Pending messages must not reach native preparation')
       }
     })
     forkRecoveryMocks.read.mockReturnValue({
       agent: { id: 'fork-agent' },
-      messages: [{ id: messageId, role: 'assistant', status: 'success', data: {} }]
+      messages: [{ id: messageId, role: 'assistant', status: 'pending', data: {} }]
     })
 
     await expect(new AgentSessionForkOperations().fork(randomUUID(), messageId)).rejects.toMatchObject({
       name: 'AgentSessionForkError',
-      reason: 'legacy_history'
+      reason: 'not_turn_boundary'
     })
     await expect(lstat(forkRoot)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(lstat(workspaceRoot)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -1457,32 +1458,22 @@ describe('AgentSessionRuntimeService', () => {
 
   it('blocks edits only on the source session until its fork settles', async () => {
     const service = new AgentSessionRuntimeService()
-    mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
-    runtimeDriverRegistry.register({
-      type: 'pi-durable',
-      validateSession() {},
-      isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
-      async connect() {
-        throw new Error('History validation must not connect')
-      },
-      async fork() {
-        throw new Error('Missing checkpoints must not reach native preparation')
-      }
-    })
-    forkRecoveryMocks.read.mockReturnValueOnce({
-      agent: { id: 'fork-agent' },
-      messages: [{ id: 'assistant-1', role: 'assistant', status: 'success', data: {} }]
-    })
-    const fork = service.forkSession('session-1', 'assistant-1')
-    const settled = expect(fork).rejects.toMatchObject({ reason: 'legacy_history' })
-    expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'fork_pending' })
-    expect(service.getSessionBusyState('session-2')).toEqual({ busy: false })
-    expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
-    expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
-    expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
-    expect(() => service.assertSessionEditable('session-2')).not.toThrow()
-    await settled
-    expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    const gate = Promise.withResolvers<string>()
+    const run = vi.spyOn(service['forks'] as any, 'run').mockReturnValue(gate.promise)
+    try {
+      const fork = service.forkSession('session-1', 'assistant-1')
+      expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'fork_pending' })
+      expect(service.getSessionBusyState('session-2')).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
+      expect(() => service.assertSessionEditable('session-2')).not.toThrow()
+      gate.resolve('forked-session')
+      await fork
+      expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    } finally {
+      run.mockRestore()
+    }
   })
 
   describe('idle-required slash commands', () => {
@@ -6051,6 +6042,35 @@ describe('AgentSessionRuntimeService', () => {
     )
     const logged = JSON.stringify(mockMainLoggerService.error.mock.calls)
     expect(logged).not.toContain('MARKER_PRIVATE_PROMPT')
+  })
+
+  it('logs a terminal 503 native outcome with session identity and retryable metadata', () => {
+    const service = new AgentSessionRuntimeService()
+    const logNativeOutcomeFailure = (
+      service as unknown as {
+        logNativeOutcomeFailure: (sessionId: string, contextId: string | undefined, cause: unknown) => void
+      }
+    ).logNativeOutcomeFailure.bind(service)
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model-error', message: '503: {"message":"Temporary maintenance"}' }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    logNativeOutcomeFailure('session-1', undefined, terminal.error)
+
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'Pi durable native outcome failed',
+      expect.objectContaining({
+        runtime: 'pi-durable',
+        kind: 'outcome',
+        sessionId: 'session-1',
+        statusCode: 503,
+        providerErrorCategory: 'server',
+        isRetryable: true,
+        reason: 'model-error'
+      })
+    )
   })
 
   it('releases local workspace protection when a disconnected directory prevents launch', async () => {

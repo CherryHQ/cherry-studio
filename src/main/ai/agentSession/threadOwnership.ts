@@ -445,6 +445,26 @@ export function planSessionTransitionTx(
       preTurnBranchHead
     }
   }
+  if (
+    view.kind === 'reserved_pending' &&
+    view.branchContext.context.status === 'pending' &&
+    !view.branchContext.row.projectionState?.nativePrefixDiverged &&
+    matchesTargetRuntime(view.branchContext.context, target)
+  ) {
+    return {
+      plan: {
+        [executionPlanProof]: true,
+        kind: 'create_fresh',
+        target,
+        handoffCutoffMessageId: view.hasVisibleHistory ? preTurnBranchHead : null,
+        supersedesPriorSessionContexts: false
+      },
+      latestContext: view.branchContext,
+      hasVisibleHistory: view.hasVisibleHistory,
+      lastCommittedAgent: agentSessionContextService.findLastCommittedAgentTx(tx, sessionId, preTurnBranchHead),
+      preTurnBranchHead
+    }
+  }
   const resolution = agentSessionContextService.resolveBranchContextsTx(tx, sessionId, preTurnBranchHead, {
     runtimeKind: target.kind,
     localProviderId: target.localProviderId ?? null,

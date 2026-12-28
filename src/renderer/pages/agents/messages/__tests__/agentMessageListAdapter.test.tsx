@@ -486,7 +486,11 @@ describe('useAgentMessageListProviderValue', () => {
             messages: []
           } as unknown as Topic,
           messages: [],
-          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target' } },
+          historyActions: {
+            'selected-message': { fork: null, edit: 'invalid_target' },
+            'pending-message': { fork: 'not_turn_boundary', edit: 'invalid_target' },
+            'refused-message': { fork: 'not_turn_boundary', edit: 'invalid_target' }
+          },
           partsByMessageId: {},
           isLoading: false,
           messageNavigation: 'anchor'
@@ -514,12 +518,24 @@ describe('useAgentMessageListProviderValue', () => {
         visible: true,
         enabled: true
       })
-      expect(capability.availability({ ...selectedMessage, status: 'pending' })).toEqual({
+      expect(capability.availability({ ...selectedMessage, status: 'pending' })).toMatchObject({
+        visible: true,
+        enabled: true
+      })
+      expect(capability.availability({ ...selectedMessage, id: 'pending-message', status: 'pending' })).toEqual({
         visible: true,
         enabled: false,
         reason: 'agent_session_fork.not_turn_boundary'
       })
-      expect(capability.availability({ ...selectedMessage, role: 'user' })).toBe(false)
+      expect(capability.availability({ ...selectedMessage, id: 'refused-message', status: 'success' })).toEqual({
+        visible: true,
+        enabled: false,
+        reason: 'agent_session_fork.not_turn_boundary'
+      })
+      expect(capability.availability({ ...selectedMessage, role: 'user' })).toMatchObject({
+        visible: true,
+        enabled: true
+      })
       expect(ipcApiRequest).not.toHaveBeenCalled()
       const action = value!.actions.forkSession!.run('selected-message')
       if (scenario === 'unexpected') {
@@ -1048,6 +1064,108 @@ describe('useAgentMessageListProviderValue', () => {
     } finally {
       renderConfiguration.renderConfig = previous
     }
+  })
+
+  it('hides legacy approved parked approval cards while preserving denied, answered-question, pending, dynamic, and completed rows', () => {
+    const topic = {
+      id: 'agent-session:legacy-approval',
+      assistantId: 'agent-1',
+      name: 'Agent session',
+      lastActivityAt: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      messages: []
+    } as Topic
+    const legacyPart = {
+      type: 'tool-Bash',
+      toolCallId: 'call-legacy',
+      state: 'approval-responded',
+      input: { command: 'echo legacy' },
+      approval: { id: 'approval-legacy', approved: true }
+    }
+    const messages = [
+      {
+        id: 'legacy-card',
+        role: 'assistant',
+        parts: [legacyPart],
+        metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'success' }
+      },
+      {
+        id: 'pending-card',
+        role: 'assistant',
+        parts: [{ ...legacyPart, state: 'approval-requested', approval: { id: 'approval-pending' } }],
+        metadata: { createdAt: '2026-01-01T00:00:01.000Z', status: 'success' }
+      },
+      {
+        id: 'denied-card',
+        role: 'assistant',
+        parts: [
+          {
+            ...legacyPart,
+            toolCallId: 'call-denied',
+            approval: { id: 'approval-denied', approved: false, reason: 'not allowed' }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:01.500Z', status: 'success' }
+      },
+      {
+        id: 'answered-question-card',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-AskUserQuestion',
+            toolCallId: 'call-question',
+            state: 'approval-responded',
+            input: {
+              questions: [
+                { question: 'Continue?', header: 'Confirm', options: [{ label: 'Yes' }], multiSelect: false }
+              ],
+              answers: { Confirm: 'Yes' }
+            },
+            approval: { id: 'approval-question', approved: true }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:01.750Z', status: 'success' }
+      },
+      {
+        id: 'dynamic-tool-card',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'Bash',
+            toolCallId: 'call-dynamic',
+            state: 'approval-responded',
+            input: { command: 'echo dynamic' },
+            approval: { id: 'approval-dynamic', approved: true }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:02.000Z', status: 'success' }
+      },
+      {
+        id: 'completed-card',
+        role: 'assistant',
+        parts: [{ ...legacyPart, toolCallId: 'call-done', state: 'output-available', output: { content: 'ok' } }],
+        metadata: { createdAt: '2026-01-01T00:00:03.000Z', status: 'success' }
+      }
+    ] as CherryUIMessage[]
+    const partsByMessageId = Object.fromEntries(messages.map((message) => [message.id, message.parts ?? []]))
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic,
+        messages,
+        partsByMessageId,
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+    )
+    expect(result.current.state.messages.map((message) => message.id)).toEqual([
+      'pending-card',
+      'denied-card',
+      'answered-question-card',
+      'dynamic-tool-card',
+      'completed-card'
+    ])
   })
 
   it('renders terminal fallbacks in both current and sealed history layers', () => {

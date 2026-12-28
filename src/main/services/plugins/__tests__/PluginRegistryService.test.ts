@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import {
+  defineEvents,
+  MAX_PLUGIN_SETTING_KEY_LENGTH,
+  PluginError,
+  PluginErrorCode,
+  type StandardSchemaV1
+} from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
   defineCollectorHook,
@@ -16,7 +22,8 @@ import {
   defineServerPlugin,
   implement,
   oc,
-  type ServerPluginContext
+  type ServerPluginContext,
+  type SurfaceProvider
 } from '@cherrystudio/plugin-sdk/server'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -25,6 +32,7 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { PluginManagerService } from '@main/features/plugins'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import { pluginUiSharedCacheEntryKey } from '@shared/data/cache/pluginCacheKey'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginRegistryService } from '../PluginRegistryService'
@@ -95,6 +103,97 @@ describe('PluginRegistryService', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
+    const id = 'cherry.demo'
+    const destroyed = new Emitter<{ id: string }>()
+    const reset = new Emitter<{ id: string }>()
+    const pooled = new Emitter<{ id: string }>()
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.spyOn(application, 'get').mockImplementation((name) => {
+      if (name === 'WindowManager')
+        return {
+          getWindow: () => ({ isDestroyed: () => false }),
+          onWindowDestroyed: destroyed.event,
+          onWindowRendererReset: reset.event,
+          onWindowReleasedToPool: pooled.event
+        } as never
+      return baseGet(name)
+    })
+    const document = {
+      summary: { elements: [{ type: 'Button' as const, id: 'first', props: { label: 'Open', actionRef: 'open' } }] },
+      actions: [{ ref: 'open', route: 'detail', target: { number: 42 } }]
+    }
+    const read = vi.fn<SurfaceProvider['read']>(async () => document)
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: { summary: { id: 'list', label: 'Rows' }, routes: [{ id: 'detail', label: 'Detail' }] },
+          identity: async () => 'alice',
+          read
+        })
+      }
+    })
+    const signal = new AbortController().signal
+    const stage = await service.preparePlugin(mod, 4, signal, new Map([['detail', 'test']]))
+    const input = {
+      pluginId: id,
+      generation: 4,
+      instance: crypto.randomUUID(),
+      scope: { sessionId: 's', workspaceId: 'work', environmentId: null, workspacePath: null, locale: 'en-us' }
+    }
+    const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
+    await expect(load('primary')).rejects.toThrow()
+    expect(read).not.toHaveBeenCalled()
+    stage.publish()
+    await expect(load(null)).rejects.toThrow()
+    const view = await load('primary')
+    expect(view.refs).toEqual(['open'])
+    await expect(load('other')).rejects.toThrow()
+    const click = { pluginId: id, generation: 4, instance: input.instance, revision: view.revision, ref: 'open' }
+    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'other' })).rejects.toThrow()
+    const token = await pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })
+    const route = { kind: 'selection' as const, token, scope: input.scope }
+    const open = () => service.getSurfaces(id, 4)!.openPage('primary', route, signal)
+    await expect(open()).resolves.toMatchObject({ request: { target: { number: 42 } } })
+    const owner = { windowId: 'primary', instance: input.instance }
+    const resolve = () => service.getSurfaces(id, 4)!.resolve(owner, view.revision, 'open', signal)
+    await expect(resolve()).resolves.toMatchObject({ target: { number: 42 } })
+    const gate = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<AbortSignal>()
+    read.mockImplementationOnce(async (_scope, signal) => {
+      entered.resolve(signal)
+      await gate.promise
+      return document
+    })
+    const pending = load('primary')
+    const inFlight = await entered.promise
+    reset.fire({ id: 'other' })
+    expect(inFlight.aborted).toBe(false)
+    reset.fire({ id: 'primary' })
+    gate.resolve()
+    await expect(pending).rejects.toThrow()
+    expect(inFlight.aborted).toBe(true)
+    await expect(open()).rejects.toThrow()
+    await expect(resolve()).rejects.toThrow()
+    const reloaded = await load('primary')
+    pooled.fire({ id: 'primary' })
+    await expect(service.getSurfaces(id, 4)!.resolve(owner, reloaded.revision, 'open', signal)).rejects.toThrow()
+    await load('primary')
+    await stage.dispose()
+    await expect(load('primary')).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
+    const replacement = await service.preparePlugin(mod, 6, signal, new Map([['detail', 'test']]))
+    replacement.publish()
+    await expect(load('primary')).rejects.toThrow()
+    await expect(
+      pluginHandlers['plugin.surface.read']({ ...input, generation: 6 }, { senderId: 'primary' })
+    ).resolves.toMatchObject({ refs: ['open'] })
+    await replacement.dispose()
   })
 
   it('keeps trial hooks, providers and writes private and fences a retired registration', async () => {
@@ -408,6 +507,7 @@ describe('PluginRegistryService', () => {
 
     capturedCtx.persistCache.set('entry:1', { value: 'saved' })
     expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
+    expect(fs.existsSync(path.join(capturedCtx.paths.cache, 'persist-cache.json'))).toBe(true)
 
     const inFlight = service.invokeRpc({
       pluginId: 'fixture.alpha',
@@ -441,15 +541,83 @@ describe('PluginRegistryService', () => {
     capturedCtx.persistCache.set('zombie', true)
     capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
     expect(broadcastSpy).not.toHaveBeenCalled()
-    expect(persistStore['fixture.alpha']?.['zombie']).toBeUndefined()
-    expect(persistStore['fixture.alpha']?.['entry:1']?.value).toEqual({ value: 'saved' })
+    expect(capturedCtx.persistCache.get('zombie')).toBeUndefined()
+    expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
 
+    const epochBeforeClear = service.getPluginCacheEpoch('fixture.alpha')
     service.clearPluginCache('fixture.alpha')
-    expect(persistStore['fixture.alpha']).toBeUndefined()
-    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
-      pluginId: 'fixture.alpha',
-      scope: 'cache'
+    expect(capturedCtx.persistCache.get('entry:1')).toBeUndefined()
+    expect(fs.existsSync(capturedCtx.paths.cache)).toBe(false)
+    expect(service.getPluginCacheEpoch('fixture.alpha')).toBe(epochBeforeClear + 1)
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      'plugin.storage_cleared',
+      expect.objectContaining({
+        pluginId: 'fixture.alpha',
+        scope: 'cache',
+        cacheEpoch: epochBeforeClear + 1,
+        bootId: expect.any(String)
+      })
+    )
+  })
+
+  it('validates schema-backed events once on emit, respects options.scope fallback, and wires ctx.cache', async () => {
+    let schemaCalls = 0
+    const schema: StandardSchemaV1<{ number: number; state: string }, { number: number; state: string }> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate(value: unknown) {
+          schemaCalls += 1
+          if (typeof value !== 'object' || value === null) return { issues: [{ message: 'expected object' }] }
+          const rec = value as Record<string, unknown>
+          if (typeof rec.number !== 'number' || typeof rec.state !== 'string') {
+            return { issues: [{ message: 'invalid payload' }] }
+          }
+          return { value: { number: rec.number, state: rec.state } }
+        }
+      }
+    }
+    const events = defineEvents('fixture.schema-events', {
+      'item.updated': { visibility: 'public', schema }
+    } as const)
+    let ctx!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.schema-events',
+        setup(serverCtx) {
+          ctx = serverCtx
+        }
+      })
+    )
+
+    // Direct emit with options.scope fallback validates exactly once.
+    ctx.events.emit(events.tokens['item.updated'], { number: 7, state: 'OPEN' }, undefined, {
+      scope: { sessionId: 's-direct' },
+      source: 'webhook',
+      version: 3
     })
+    expect(schemaCalls).toBe(1)
+    expect(broadcastSpy.mock.calls.at(-1)?.[1]).toMatchObject({
+      pluginId: 'fixture.schema-events',
+      event: 'item.updated',
+      visibility: 'public',
+      payload: { number: 7, state: 'OPEN' },
+      scope: { sessionId: 's-direct' },
+      source: 'webhook',
+      version: 3
+    })
+
+    // Helper events.emit also validates exactly once (no double validation).
+    schemaCalls = 0
+    events.emit(ctx.events, 'item.updated', { number: 8, state: 'CLOSED' }, { scope: { sessionId: 's-helper' } })
+    expect(schemaCalls).toBe(1)
+
+    // Unified ctx.cache namespace is wired to host out-of-band cacheEpoch.
+    const ns = ctx.cache.namespace<string>('demo')
+    expect(await ns.read('k', async () => 'v1', { persistTtlMs: 60_000 })).toEqual({ value: 'v1', source: 'loader' })
+    expect(await ns.read('k', async () => 'v2')).toEqual({ value: 'v1', source: 'memory' })
+    service.clearPluginCache('fixture.schema-events')
+    expect(ns.get('k')).toBeUndefined()
   })
 
   it('enforces defineEvent token ownership on events.emit', async () => {
@@ -513,6 +681,7 @@ describe('PluginRegistryService', () => {
           return {
             getWindow: () => ({ isDestroyed: () => false }),
             onWindowDestroyed: destroyed.event,
+            onWindowRendererReset: new Emitter<{ id: string }>().event,
             onWindowReleasedToPool: pooled.event
           } as never
         return baseGet(name)
@@ -618,6 +787,25 @@ describe('PluginRegistryService', () => {
     })
   })
 
+  it('keeps existing worktrees and repositories separate from ordinary plugin assets', async () => {
+    const paths = new Map<string, string>()
+    const capture = (id: string) =>
+      defineServerPlugin({
+        id,
+        setup(ctx) {
+          paths.set(id, ctx.paths.userAssets)
+        }
+      })
+    await service.registerPlugin(capture('builtin.vcs'))
+    for (const id of ['cherry.github', 'cherry.other']) {
+      const prepared = await service.preparePlugin(capture(id), 1, new AbortController().signal)
+      await prepared.dispose()
+    }
+    expect(paths.get('builtin.vcs')).toBe(application.getPath('feature.plugins.user_assets.worktrees'))
+    expect(paths.get('cherry.github')).toBe(application.getPath('feature.plugins.user_assets.repos'))
+    expect(paths.get('cherry.other')).toBe(application.getPath('feature.plugins.user_assets', 'cherry.other'))
+  })
+
   it('separates cache, private data, and userAssets directories during clearPluginCache and clearPluginData', async () => {
     let ctxA!: ServerPluginContext
     let ctxB!: ServerPluginContext
@@ -660,11 +848,16 @@ describe('PluginRegistryService', () => {
     expect(fs.existsSync(ctxA.paths.data)).toBe(false)
     expect(fs.existsSync(path.join(ctxA.paths.userAssets, 'marker.txt'))).toBe(true)
     expect(fs.existsSync(path.join(ctxB.paths.data, 'marker.txt'))).toBe(true)
-    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
-      pluginId: 'fixture.paths.a',
-      scope: 'data',
-      generation: 1
-    })
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      'plugin.storage_cleared',
+      expect.objectContaining({
+        pluginId: 'fixture.paths.a',
+        scope: 'data',
+        generation: 1,
+        cacheEpoch: expect.any(Number),
+        bootId: expect.any(String)
+      })
+    )
   })
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
@@ -706,11 +899,17 @@ describe('PluginRegistryService', () => {
       runtimeState: 'active'
     })
 
+    const epochBeforeClear = service.getPluginCacheEpoch('fixture.ui-only')
     service.clearPluginCache('fixture.ui-only')
-    expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
-      pluginId: 'fixture.ui-only',
-      scope: 'cache'
-    })
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      'plugin.storage_cleared',
+      expect.objectContaining({
+        pluginId: 'fixture.ui-only',
+        scope: 'cache',
+        cacheEpoch: epochBeforeClear + 1,
+        bootId: expect.any(String)
+      })
+    )
   })
 
   it('isolates deferred setup completion after disable and re-enable without touching replacement generation resources', async () => {
@@ -1125,11 +1324,16 @@ describe('PluginRegistryService', () => {
       }
 
       expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
-      expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
-        pluginId,
-        scope: 'data',
-        generation: 1
-      })
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.storage_cleared',
+        expect.objectContaining({
+          pluginId,
+          scope: 'data',
+          generation: 1,
+          cacheEpoch: expect.any(Number),
+          bootId: expect.any(String)
+        })
+      )
       const summary = service.getRuntime(pluginId)
       expect(summary?.runtimeState).toBe('active')
       expect(broadcastSpy).toHaveBeenCalledWith(
@@ -1435,7 +1639,8 @@ describe('PluginRegistryService', () => {
 
   it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
     const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
-    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs', 'builtin.github']))
+    expect(builtins.map((mod) => mod.id)).toContain('builtin.vcs')
+    expect(builtins.some((mod) => mod.id === 'builtin.github' || mod.id === 'cherry.github')).toBe(false)
 
     for (const mod of builtins) {
       const summary = await service.registerPlugin(mod)
@@ -1446,6 +1651,69 @@ describe('PluginRegistryService', () => {
     for (const mod of builtins) {
       await service.deactivatePlugin(mod.id)
       expect(service.getRuntime(mod.id).runtimeState).toBe('disposed')
+    }
+  })
+
+  it('broadcasts committed cacheEpoch even when purgePluginCacheDirectory throws', async () => {
+    const pluginId = 'fixture.clear-broadcast-on-fs-error'
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: pluginId,
+        setup() {}
+      })
+    )
+    const ipc = application.get('IpcApiService')
+    vi.mocked(ipc.broadcast).mockClear()
+    const purgeSpy = vi.spyOn(service, 'purgePluginCacheDirectory').mockImplementation(() => {
+      throw new Error('Simulated EBUSY')
+    })
+
+    expect(() => service.clearPluginCache(pluginId)).toThrowError('Simulated EBUSY')
+    expect(ipc.broadcast).toHaveBeenCalledWith(
+      'plugin.storage_cleared',
+      expect.objectContaining({
+        pluginId,
+        scope: 'cache',
+        cacheEpoch: 1,
+        bootId: expect.any(String)
+      })
+    )
+    purgeSpy.mockRestore()
+  })
+
+  it('registers a Main CacheService write validator that rejects stale or unversioned plugin shared-cache commits', async () => {
+    const pluginId = 'fixture.shared-fence'
+    let registeredValidator: ((key: string, value: unknown) => boolean) | undefined
+    const priorImpl = vi.mocked(application.get).getMockImplementation()
+    vi.mocked(application.get).mockImplementation((name: any) => {
+      if (name === 'CacheService') {
+        return {
+          setSharedWriteValidator: (fn?: (key: string, value: unknown) => boolean) => {
+            registeredValidator = fn
+          }
+        } as any
+      }
+      return priorImpl?.(name)
+    })
+    try {
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup() {}
+        })
+      )
+      service.clearPluginCache(pluginId)
+      expect(registeredValidator).toBeTypeOf('function')
+      const key = pluginUiSharedCacheEntryKey(pluginId, 'tab')
+      // Unversioned write, stale cacheEpoch (0 < 1), and drifted future cacheEpoch (2 > 1) MUST be dropped at Main.
+      expect(registeredValidator!(key, { value: 'stale' })).toBe(false)
+      expect(registeredValidator!(key, { value: 'stale', cacheEpoch: 0 })).toBe(false)
+      expect(registeredValidator!(key, { value: 'drifted-future', cacheEpoch: 2 })).toBe(false)
+      // Exact current epoch (1 === 1) and non-plugin keys MUST be accepted.
+      expect(registeredValidator!(key, { value: 'fresh', cacheEpoch: 1 })).toBe(true)
+      expect(registeredValidator!('ui.other_key', 'any')).toBe(true)
+    } finally {
+      if (priorImpl) vi.mocked(application.get).mockImplementation(priorImpl)
     }
   })
 })

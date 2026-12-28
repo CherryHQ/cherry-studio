@@ -1438,7 +1438,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       // workspace skill discovery could block sibling sessions.
       if (!desktop || !handle) return 'rebuild'
       try {
-        const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
+        const nextInput = {
+          ...this.input,
+          ...input,
+          headless: input.headless === true,
+          permissionModeOverride: input.permissionModeOverride
+        }
         const retiring = Boolean(this.failure || this.closing)
         let permissionChanged: boolean
         let signature: string | undefined
@@ -1495,6 +1500,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'
+        // Recovery treats an absent headless flag as unattended, so persist an explicit false too.
         if (
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless

@@ -556,7 +556,7 @@ export default function FileEditor({
       if (expanded) {
         while (root && !/(auto|scroll|overlay)/.test(getComputedStyle(root).overflowY)) root = root.parentElement
       }
-      virtualizer.setup(expanded ? (root ?? document) : node, node)
+      virtualizer.setup(expanded ? (root ?? document) : node, expanded ? node : undefined)
     },
     [expanded, virtualizer]
   )
@@ -649,7 +649,7 @@ export default function FileEditor({
           !expanded &&
           'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
       )}>
-      {createEditor ? <EditProvider createEditor={createEditor}>{file}</EditProvider> : file}
+      <div>{createEditor ? <EditProvider createEditor={createEditor}>{file}</EditProvider> : file}</div>
       {scrollPastEnd && !expanded ? <div aria-hidden style={{ height: `calc(100% - ${lineHeight}px)` }} /> : null}
     </div>
   )

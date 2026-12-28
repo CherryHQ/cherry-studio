@@ -1295,6 +1295,56 @@ describe('utils/image', () => {
         expect(previewSvg.hasAttribute('height')).toBe(false)
       }
     )
+
+    it('bakes the host surface background into a transparent SVG preview across Shadow DOM without mutating the live node', async () => {
+      const host = document.createElement('div')
+      host.style.backgroundColor = 'rgb(24, 24, 24)'
+      const shadowRoot = host.attachShadow({ mode: 'open' })
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '-50 -10 450 281')
+      svg.setAttribute('width', '100%')
+      svg.style.backgroundColor = 'transparent'
+      shadowRoot.appendChild(svg)
+      document.body.appendChild(host)
+
+      try {
+        await imageInputToPreviewUrl(svg, { format: 'svg' })
+
+        expect(svg.style.backgroundColor).toBe('transparent')
+        const previewSvg = new DOMParser().parseFromString(await readBlob(previewBlob!), 'image/svg+xml')
+          .documentElement as unknown as SVGElement
+        expect(previewSvg.style.backgroundColor).toBe('rgb(24, 24, 24)')
+      } finally {
+        host.remove()
+      }
+    })
+
+    it('applies an explicit backgroundColor to fixed-size and semi-transparent SVG previews', async () => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '0 0 320 180')
+      svg.setAttribute('width', '320px')
+      svg.setAttribute('height', '180px')
+      svg.style.backgroundColor = 'rgba(0, 0, 0, 0.2)'
+
+      await imageInputToPreviewUrl(svg, { format: 'svg', backgroundColor: '#181818' })
+
+      const previewSvg = new DOMParser().parseFromString(await readBlob(previewBlob!), 'image/svg+xml')
+        .documentElement as unknown as SVGElement
+      expect(previewSvg.style.backgroundColor).toBe('rgb(24, 24, 24)')
+    })
+
+    it('preserves an opaque background already set on the SVG', async () => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '0 0 200 100')
+      svg.setAttribute('width', '100%')
+      svg.style.background = '#000000'
+
+      await imageInputToPreviewUrl(svg, { format: 'svg', backgroundColor: '#ffffff' })
+
+      const previewSvg = new DOMParser().parseFromString(await readBlob(previewBlob!), 'image/svg+xml')
+        .documentElement as unknown as SVGElement
+      expect(previewSvg.style.backgroundColor).toBe('rgb(0, 0, 0)')
+    })
   })
 
   it('finishes copying a file-backed image after focus is lost during the read', async () => {
@@ -1516,9 +1566,9 @@ describe('utils/image', () => {
       }
     }
 
-    const makeSvg = () => {
+    const makeSvg = (viewBox = '0 0 20 10') => {
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-      svg.setAttribute('viewBox', '0 0 20 10')
+      svg.setAttribute('viewBox', viewBox)
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
       text.textContent = '中文 🌸 # & %'
       svg.append(text)
@@ -1539,8 +1589,9 @@ describe('utils/image', () => {
       vi.restoreAllMocks()
     })
 
-    it('preserves Unicode labels and SVG dimensions when rasterizing', async () => {
-      const pending = svgToCanvas(makeSvg(), 2)
+    const viewBoxes = ['0 0 20 10', '0,0,20,10', '-2.5, 4, 20, 10', '0  0  20  10']
+    it.each(viewBoxes)('preserves Unicode labels and raster size for viewBox %s', async (viewBox) => {
+      const pending = svgToCanvas(makeSvg(viewBox), 2)
       await vi.waitFor(() => expect(FakeImage.latest?.src).toBeTruthy())
       const response = dataUrlToBlob(FakeImage.latest!.src)
       const xml = new TextDecoder().decode(await readBlobBytes(response))

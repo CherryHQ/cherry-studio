@@ -1705,12 +1705,11 @@ describe('Renderer plugin host bridges', () => {
     try {
       await waitFor(() => {
         expect(registry.isEnabled('builtin.vcs')).toBe(true)
-        expect(registry.isEnabled('builtin.github')).toBe(true)
+        expect(registry.isRegistered('builtin.github')).toBe(false)
       })
       expect(registry.getSettingsPage('builtin.vcs')?.contribution.titleKey).toBe('plugin.title')
-      expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
+      expect(registry.isRegistered('cherry.github')).toBe(false)
       expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
-      expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
       // Git contributes diff scopes into the host Changes panel instead of registering a duplicate right panel.
       expect(registry.getExtensions(agentRightPanelSlot).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(false)
       expect(registry.getExtensions(agentDiffSourcePoint).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(true)
@@ -1718,10 +1717,6 @@ describe('Renderer plugin host bridges', () => {
         expect.objectContaining({
           pluginId: 'builtin.vcs',
           contribution: expect.objectContaining({ id: 'git-clone', order: 10 })
-        }),
-        expect.objectContaining({
-          pluginId: 'builtin.github',
-          contribution: expect.objectContaining({ id: 'github-repo', order: 20 })
         })
       ])
 

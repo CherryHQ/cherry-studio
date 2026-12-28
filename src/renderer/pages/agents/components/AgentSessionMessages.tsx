@@ -179,13 +179,24 @@ const AgentSessionMessages = ({
     lastMessage && getContextHandoffPart(messagePartsAt(partsByMessageId, lastMessage.id) ?? lastMessage.parts)
   )
   const previewRevisionKey = `${lastMessageId ?? ''}:${lastMessageStatus ?? ''}:${lastMessageHasHandoff ? 1 : 0}`
-  const { preview: transitionPreview } = useSessionTransitionPreview({
+  const { preview } = useSessionTransitionPreview({
     sessionId,
     agentId: sessionAssistantId,
     branchHeadId: lastMessageId,
     revisionKey: previewRevisionKey,
     enabled: Boolean(sessionId && sessionAssistantId && !session?.deletedAt && (messages.length > 0 || hasOlder))
   })
+  // The preview follows settled history. The triggering user row can already
+  // carry the committed handoff while the assistant reply is still pending.
+  const input =
+    preview && preview.kind !== 'none' && lastMessageStatus === 'pending'
+      ? messages.findLast((message) => message.role === 'user')
+      : undefined
+  const handoff = input && getContextHandoffPart(messagePartsAt(partsByMessageId, input.id) ?? input.parts)?.data
+  const transitionPreview =
+    handoff && handoff.toAgent.id === preview?.toAgent?.id && handoff.fromAgent.id === preview.fromAgent?.id
+      ? null
+      : preview
   const pendingHandoffToAgent = useMemo<ContextHandoffAgent | undefined>(
     () =>
       transitionPreview && transitionPreview.kind !== 'none'

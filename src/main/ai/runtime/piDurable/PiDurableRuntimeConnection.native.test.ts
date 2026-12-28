@@ -7180,6 +7180,39 @@ Instructions.
     }
   }, 20_000)
 
+  // A genuinely admitted turn interrupted by observation loss must settle
+  // with the retryable PiObservationError instead of hanging, reconcile must
+  // report rebuild, and the next send on a reconnected connection succeeds.
+  it('settles an admitted turn on mid-turn observation loss and rebuilds for the next send', async () => {
+    const held = gate()
+    script = respondingModel(() => held.wait(assistantReply('unfinished interrupted answer')))
+    const { connection, events } = await connect()
+    try {
+      await connection.send({ message: message('interrupted input') })
+      await held.reached
+      await (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+        aliases: {},
+        live: [],
+        backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+        events: [{ type: 'gap', reason: 'disconnected' }]
+      })
+      await done(events)
+      const failure = events.find((event) => event.type === 'error')
+      if (failure?.type !== 'error') throw new Error('Missing error event')
+      expect(isPiObservationError(failure.error)).toBe(true)
+      expect((failure.error as { isRetryable?: unknown }).isRetryable).toBe(true)
+      expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+
+      script = respondingModel(() => assistantReply('after reconnect'))
+      const reopened = await connect()
+      await reopened.connection.send({ message: message('after reconnect') })
+      await done(reopened.events)
+      expect(reopened.events.some((event) => event.type === 'turn-complete')).toBe(true)
+    } finally {
+      held.open()
+    }
+  }, 20_000)
+
   // Catches a finished child kept loaded because its run end arrives as an activity change, not a snapshot.
   it('releases a background child after its run ends and keeps its final answer', async () => {
     let root = ''
@@ -7302,7 +7335,7 @@ Instructions.
     }
   })
 
-  describe('/clear slash command', () => {
+  describe('session slash commands', () => {
     function setupServiceTurnHarness() {
       BaseService.resetInstances()
       const service = new AgentSessionRuntimeService()
@@ -7356,6 +7389,66 @@ Instructions.
       }
       return { service, sendTurn, persist, replies }
     }
+
+    it('compacts after a headless turn without requiring an interactive turn first', async () => {
+      const { service, sendTurn } = setupServiceTurnHarness()
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+        input.headless = true
+        mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+        setScript([assistantReply('Headless answer'), assistantReply('Compacted history')])
+        await sendTurn('Headless task')
+
+        await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+          accepted: true,
+          notice: { severity: 'info' }
+        })
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('recovers an interactive responder after reusing the idle /compact connection', async () => {
+      let harness = setupServiceTurnHarness()
+      const interrupted = gate()
+      const resumed = gate()
+      try {
+        await harness.service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+        message('Short saved conversation')
+        await expect(harness.service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+          accepted: true
+        })
+
+        script = respondingModel(() => interrupted.wait(assistantReply('Unfinished')))
+        const sending = harness.sendTurn('Continue interactively')
+        await interrupted.reached
+        await harness.service._doDestroy()
+        await sending
+
+        harness = setupServiceTurnHarness()
+        MockApplicationUtils.setService('AgentSessionRuntimeService', harness.service)
+        script = respondingModel(() => resumed.wait(assistantReply('Recovered')))
+        await harness.service._doInit()
+        await harness.service._doAllReady()
+        await resumed.reached
+        await expect
+          .poll(() => harness.service.getInteractionState(input.sessionId))
+          .toMatchObject({
+            currentTurn: 'interactive',
+            userResponse: 'stream'
+          })
+      } finally {
+        interrupted.open()
+        resumed.open()
+        if (harness.service.isReady) await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
 
     it('creates a data-clear boundary, clears caches, starts the next turn in a fresh context, and preserves pre-clear history', async () => {
       setScript([assistantReply('Remembered alpha'), assistantReply('Clean beta')])

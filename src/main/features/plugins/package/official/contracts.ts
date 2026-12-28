@@ -1,9 +1,11 @@
 import * as z from 'zod'
 
 import upstream from './agentPlugins.schema.json'
+import distribution from './distribution.json'
 
 export const namespace = 'com.cherryai.studio'
-export const schemaBase = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0'
+export const distributionRepo = distribution.repository
+export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/${distribution.schemaTag}`
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.
@@ -71,7 +73,33 @@ const extension = z
     }
   })
 
-export type OfficialExtension = z.infer<typeof extension>
+// The published 1.0 schema remains immutable. Only the official channel may opt in to the 1.1 contract.
+export const workerExtensionId = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/schema-v1.1.0/extension.schema.json`
+export const workerEntries = {
+  summary: `./${namespace}/workers/summary.mjs`,
+  header: `./${namespace}/workers/header.mjs`
+} as const
+export const maxWorkerBytes = 512 * 1024
+const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
+const workerExtension = extension
+  .extend({
+    $schema: z.literal(workerExtensionId),
+    native: z.strictObject({ server: z.literal(nativeEntries.server), ui: z.never().optional() }),
+    hostAccess: z
+      .array(z.enum([...hostCapability.options, 'ui.worker']))
+      .meta({ uniqueItems: true, contains: { const: 'ui.worker' } }),
+    workers: z
+      .strictObject({
+        protocol: z.literal(1),
+        summary: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.summary) }).optional(),
+        header: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.header) }).optional()
+      })
+      .meta({ minProperties: 2 })
+  })
+  .meta({ $id: workerExtensionId })
+
+export type OfficialExtension = (z.infer<typeof extension> & { workers?: never }) | z.infer<typeof workerExtension>
+export const workerExtensionSchema = z.toJSONSchema(workerExtension, { io: 'input' })
 
 export const extensionSchema = z.toJSONSchema(extension, { io: 'input' })
 export const rootSchema = upstream
