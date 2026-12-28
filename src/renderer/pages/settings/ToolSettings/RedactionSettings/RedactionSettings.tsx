@@ -1,11 +1,13 @@
+import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Switch } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
 import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
+import type { AppRouter } from '@renderer/types/router'
 import type { RedactionRetentionDays } from '@shared/data/types/redaction'
 
 import { AuditConsoleSection } from './AuditConsoleSection'
@@ -13,12 +15,25 @@ import { OverviewHeroCard } from './OverviewHeroCard'
 import { RedactionFlowDiagram } from './RedactionFlowDiagram'
 import { RulesConfigTab } from './RulesConfigTab'
 
-type RedactionView = 'overview' | 'config'
+const redactionRoute = getRouteApi('/settings/redaction')
 
 export function RedactionSettings() {
+  const navigate = useNavigate()
+  const { panel } = redactionRoute.useSearch<AppRouter>()
+  const configOpen = panel === 'config'
+  const focusDestination = useRef<boolean | null>(null)
+  const focusNavigationButton = (button: HTMLButtonElement | null) => {
+    if (button && focusDestination.current === configOpen) {
+      focusDestination.current = null
+      button.focus()
+    }
+  }
+  const onConfigChange = (open: boolean) => {
+    focusDestination.current = open
+    void navigate({ to: '/settings/redaction', search: open ? { panel: 'config' } : {}, replace: true })
+  }
   const { t } = useTranslation()
-  const [activeView, setActiveView] = useState<RedactionView>('overview')
-  const controller = useRedactionSettings(activeView === 'config')
+  const controller = useRedactionSettings(configOpen)
   const { settings } = controller
   const [overviewDays, setOverviewDays] = useState<RedactionRetentionDays>(settings.retentionDays)
 
@@ -26,7 +41,7 @@ export function RedactionSettings() {
     query: { days: overviewDays }
   })
 
-  if (activeView === 'config') {
+  if (configOpen) {
     return (
       <SettingsContentColumn width="form">
         <div className="flex flex-col gap-3">
@@ -36,7 +51,8 @@ export function RedactionSettings() {
               variant="ghost"
               size="sm"
               className="-ml-2 gap-1.5 text-muted-foreground hover:text-foreground"
-              onClick={() => setActiveView('overview')}>
+              ref={focusNavigationButton}
+              onClick={() => onConfigChange(false)}>
               <ArrowLeft className="size-4" />
               {t('common.back')}
             </Button>
@@ -72,7 +88,8 @@ export function RedactionSettings() {
         onDaysChange={setOverviewDays}
         enabled={settings.enabled}
         onToggleEnabled={(checked) => void controller.setEnabled(checked)}
-        onOpenConfig={() => setActiveView('config')}
+        configButtonRef={focusNavigationButton}
+        onOpenConfig={() => onConfigChange(true)}
         flowSlot={<RedactionFlowDiagram edges={overview?.flowEdges ?? []} />}
       />
       <AuditConsoleSection days={overviewDays} overview={overview} />

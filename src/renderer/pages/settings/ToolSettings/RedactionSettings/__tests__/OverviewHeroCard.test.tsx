@@ -79,7 +79,7 @@ describe('OverviewHeroCard', () => {
     expect(screen.getByText(/source_summary_redacted/)).toBeInTheDocument()
     expect(screen.getByText(/source_summary_clean/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.open_config' }))
+    await user.click(screen.getByRole('button', { name: 'settings.redaction.tabs.config' }))
     expect(onOpenConfig).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('button', { name: 'settings.redaction.hero.pause_action' }))

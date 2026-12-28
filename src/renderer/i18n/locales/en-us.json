@@ -7436,7 +7436,6 @@
   "settings.redaction.flow.center_caption": "Redacted locally on this device",
   "settings.redaction.flow.cloud_providers": "Cloud providers",
   "settings.redaction.flow.more_items": "+{{count}} more",
-  "settings.redaction.hero.open_config": "Rules & Config",
   "settings.redaction.hero.pause_action": "Pause redaction",
   "settings.redaction.hero.range_label": "Time range",
   "settings.redaction.hero.source_summary_clean": "Checked {{checked}} · nothing to redact",
