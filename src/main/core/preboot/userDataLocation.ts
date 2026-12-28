@@ -9,6 +9,7 @@ import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
 import { resolveSystemLanguage, t } from '@main/i18n'
 
+import { resolveBootConfigLoadError } from './bootConfigError'
 import type { MsixHandoff } from './windowsMsixHandoff'
 import {
   findMsixHandoff,
@@ -115,6 +116,10 @@ export function resolveUserDataLocation(): MsixHandoff | undefined {
 /** Recover in a separate launch so Electron can apply the chosen path before it is ready. */
 export async function recoverMsixProfile(issue: MsixProfileRecoveryRequired): Promise<'relaunch' | 'quit'> {
   await app.whenReady()
+  if (bootConfigService.hasLoadError()) {
+    const outcome = await resolveBootConfigLoadError({ allowContinue: false })
+    return outcome === 'relaunch' ? 'relaunch' : 'quit'
+  }
   const language = resolveSystemLanguage(app.getLocale())
   const title = t('startup.msix_profile.title', undefined, language)
   const selectFolder = t('dialog.select_folder', undefined, language)

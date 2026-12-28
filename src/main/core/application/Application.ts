@@ -16,6 +16,7 @@ import {
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
+import { resolveBootConfigLoadError } from '@main/core/preboot/bootConfigError'
 import { bootConfigService } from '@main/data/bootConfig'
 
 import type { ServiceRegistry } from './serviceRegistry'
@@ -352,69 +353,14 @@ export class Application {
    * For read errors: offer restart (file may be temporarily inaccessible).
    */
   private async handleBootConfigError(): Promise<void> {
-    const loadError = bootConfigService.getLoadError()!
-    logger.warn(`Boot config load error: ${loadError.type} - ${loadError.message}`)
-
-    await app.whenReady()
-
-    const isReadError = loadError.type === 'read_error'
-    const isValidationError = loadError.type === 'validation_error'
-    const isParseError = loadError.type === 'parse_error'
-
-    const message = isReadError
-      ? 'The configuration file (boot-config.json) could not be read.'
-      : isValidationError
-        ? 'The configuration file (boot-config.json) contains invalid values.'
-        : 'The configuration file (boot-config.json) contains invalid data.'
-    const continueHint = isValidationError
-      ? 'The application can continue — valid settings are kept and the invalid entries fall back to defaults — or you can repair the file and restart.'
-      : isParseError
-        ? 'The application can continue with default settings, or you can reset the file and restart.'
-        : 'The application can continue with default settings, or you can restart to try again.'
-    const fileHint = isValidationError
-      ? `"Repair and Restart" rewrites the file, keeping the valid entries and resetting the invalid ones. Other options preserve it for manual inspection at:\n${loadError.filePath}`
-      : isParseError
-        ? `"Reset and Restart" will delete the corrupted file. Other options preserve it for manual inspection at:\n${loadError.filePath}`
-        : `The file will be preserved for manual inspection at:\n${loadError.filePath}`
-
-    const result = await dialog.showMessageBox({
-      type: 'warning',
-      title: isReadError
-        ? 'Configuration File Read Error'
-        : isValidationError
-          ? 'Configuration File Invalid'
-          : 'Configuration File Corrupted',
-      message,
-      detail: `Error: ${loadError.message}\n\n${continueHint}\n\n${fileHint}`,
-      buttons: [
-        isValidationError ? 'Continue' : 'Continue with Defaults',
-        isValidationError ? 'Repair and Restart' : isParseError ? 'Reset and Restart' : 'Restart',
-        'Exit'
-      ],
-      defaultId: 0,
-      cancelId: 2
-    })
-
-    if (result.response === 1) {
-      if (isValidationError) {
-        bootConfigService.repair()
-      } else if (isParseError) {
-        bootConfigService.reset()
-      }
-      const action = isValidationError ? 'repair and restart' : isParseError ? 'reset and restart' : 'restart'
-      logger.info(`User chose to ${action} after boot config error`)
+    const outcome = await resolveBootConfigLoadError({ allowContinue: true })
+    if (outcome === 'relaunch') {
       this.relaunch()
       return
     }
-
-    if (result.response === 2) {
-      logger.info('User chose to exit after boot config error')
+    if (outcome === 'exit') {
       this.forceExit(1)
-      return
     }
-
-    logger.info('User chose to continue with defaults after boot config error')
-    bootConfigService.clearLoadError()
   }
 
   /**

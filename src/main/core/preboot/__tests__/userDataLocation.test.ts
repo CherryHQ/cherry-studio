@@ -115,7 +115,9 @@ function stubBootConfig(store: BootConfigStore = {}) {
     bootConfigService: {
       get: bootConfigGetMock,
       set: bootConfigSetMock,
-      persist: bootConfigPersistMock
+      persist: bootConfigPersistMock,
+      hasLoadError: () => false,
+      getLoadError: () => null
     }
   }))
   return internal
@@ -323,7 +325,7 @@ describe('MSIX data directory identity', () => {
     const firstProfile = resolvePath('/old/first-profile')
     const selectedProfile = resolvePath('/old/selected-profile')
     const emptyFolder = resolvePath('/old/zero-byte-db')
-    const firstDatabase = join(firstProfile, 'Data', 'cherrystudio.sqlite')
+    const firstConfig = join(firstProfile, 'config.json')
     const emptyDatabase = join(emptyFolder, 'Data', 'cherrystudio.sqlite')
     const legacyConfig = join(selectedProfile, 'config.json')
     const previousPaths = {
@@ -335,13 +337,19 @@ describe('MSIX data directory identity', () => {
     stubElectron({ exePath: executable })
     stubBootConfig({ 'app.user_data_path': previousPaths })
     stubFs({
-      statSyncImpl: (file) => ({
-        isDirectory: () => [firstProfile, selectedProfile, emptyFolder].includes(file),
-        isFile: () => file.endsWith('.exe') || file === firstDatabase || file === emptyDatabase,
-        size: file === firstDatabase ? 128 : 0
-      }),
-      existsSyncImpl: (file) => file === legacyConfig,
-      readFileSyncImpl: (file) => (file === legacyConfig ? '{"language":"en-US"}' : '')
+      statSyncImpl: (file) => {
+        if ([firstProfile, selectedProfile, emptyFolder].includes(file)) {
+          return { isDirectory: () => true, isFile: () => false, size: 0 }
+        }
+        if (file.endsWith('.exe')) return { isDirectory: () => false, isFile: () => true, size: 128 }
+        if (file === emptyDatabase) return { isDirectory: () => false, isFile: () => true, size: 0 }
+        if (file === firstConfig || file === legacyConfig) {
+          return { isDirectory: () => false, isFile: () => true, size: 20 }
+        }
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      },
+      existsSyncImpl: (file) => file === firstConfig || file === legacyConfig,
+      readFileSyncImpl: (file) => (file === firstConfig || file === legacyConfig ? '{"language":"en-US"}' : '')
     })
     showRecoveryMock.mockResolvedValue({ response: 0 })
     chooseFolderMock

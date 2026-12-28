@@ -1,12 +1,12 @@
 import fs from 'node:fs'
-import { win32 as path } from 'node:path'
+import { posix as posixPath, win32 as path } from 'node:path'
 
 import { app, shell } from 'electron'
 
 import { loggerService } from '@logger'
-import { getLegacyProfilePaths } from '@main/core/paths/legacyProfilePaths'
+import { V1_HOME_CONFIG_PATH } from '@main/core/paths/constants'
 import { bootConfigService } from '@main/data/bootConfig'
-import { updatePackageShortcut } from '@main/services/externalApp'
+import { inspectLegacyProfile, legacyConfigSchema } from '@main/data/migration/profileClassification'
 
 const logger = loggerService.withContext('WindowsMsixHandoff')
 
@@ -42,7 +42,11 @@ function comparable(value: string): string {
   return path.normalize(value).toLowerCase()
 }
 
-function readShortcut(file: string): Electron.ShortcutDetails | undefined {
+export function compareWindowsPaths(a: string, b: string): boolean {
+  return comparable(a) === comparable(b)
+}
+
+export function readWindowsShortcut(file: string): Electron.ShortcutDetails | undefined {
   try {
     if (!fs.lstatSync(file).isFile()) return undefined
     return shell.readShortcutLink(file)
@@ -52,13 +56,29 @@ function readShortcut(file: string): Electron.ShortcutDetails | undefined {
   }
 }
 
+function isWinPath(value: string): boolean {
+  return value.includes('\\') || /^[a-z]:/i.test(value)
+}
+
+function joinPath(base: string, ...parts: string[]): string {
+  return isWinPath(base) ? path.join(base, ...parts) : posixPath.join(base, ...parts)
+}
+
+function dirnamePath(value: string): string {
+  return isWinPath(value) ? path.dirname(value) : posixPath.dirname(value)
+}
+
 function isNsisExecutable(file: string, executableName: string): boolean {
   if (!path.isAbsolute(file) || path.basename(file).toLowerCase() !== executableName.toLowerCase()) return false
-  const uninstaller = path.join(path.dirname(file), 'Uninstall ' + path.basename(file))
+  const uninstaller = joinPath(dirnamePath(file), 'Uninstall ' + path.basename(file))
   return (
     fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true &&
     fs.statSync(uninstaller, { throwIfNoEntry: false })?.isFile() === true
   )
+}
+
+function isPortableExecutable(file: string): boolean {
+  return file.replaceAll('\\', '/').split('/').at(-1)?.toLowerCase() === 'cherry-studio-portable.exe'
 }
 
 function readShellFolder(name: 'desktop' | 'appData'): string | undefined {
@@ -74,29 +94,45 @@ function getDefaultShortcutPaths(executableName: string, appData: string | undef
   const shortcut = path.basename(executableName, '.exe') + '.lnk'
   const paths: string[] = []
   const desktop = readShellFolder('desktop')
-  if (desktop) paths.push(path.join(desktop, shortcut))
-  if (appData) paths.push(path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', shortcut))
+  if (desktop) paths.push(joinPath(desktop, shortcut))
+  if (appData) paths.push(joinPath(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', shortcut))
   return paths
 }
 
 export function hasMsixProfileData(profile: string): boolean {
   if (!path.isAbsolute(profile)) return false
-  const { database, version, indexedDb, localStorage, config } = getLegacyProfilePaths(profile)
   try {
-    const sqlite = fs.statSync(database, { throwIfNoEntry: false })
-    if (sqlite?.isFile() && sqlite.size > 0) return true
-    if (fs.existsSync(version) || (fs.existsSync(indexedDb) && fs.existsSync(localStorage))) return true
-    if (!fs.existsSync(config)) return false
-
-    const settings: unknown = JSON.parse(fs.readFileSync(config, 'utf8'))
-    return !!settings && typeof settings === 'object' && !Array.isArray(settings) && Object.keys(settings).length > 0
+    return inspectLegacyProfile(profile) !== 'fresh'
   } catch {
     return false
   }
 }
 
 function getDefaultNsisProfiles(appData: string | undefined): string[] {
-  return appData ? [path.join(appData, 'CherryStudio'), path.join(appData, 'Cherry Studio')] : [app.getPath('userData')]
+  return appData ? [joinPath(appData, 'CherryStudio'), joinPath(appData, 'Cherry Studio')] : [app.getPath('userData')]
+}
+
+interface LegacyCustomMappings {
+  single?: string
+  entries: Array<{ executablePath: string; dataPath: string }>
+}
+
+function readLegacyCustomMappings(configFile: string): LegacyCustomMappings {
+  try {
+    if (!fs.statSync(configFile, { throwIfNoEntry: false })?.isFile()) return { entries: [] }
+    const parsed = legacyConfigSchema.safeParse(JSON.parse(fs.readFileSync(configFile, 'utf8')))
+    if (!parsed.success || !parsed.data.appDataPath) return { entries: [] }
+    const { appDataPath } = parsed.data
+    return typeof appDataPath === 'string' ? { single: appDataPath, entries: [] } : { entries: appDataPath }
+  } catch (error) {
+    logger.warn('Could not read legacy config.json during MSIX discovery', { configFile, error })
+    return { entries: [] }
+  }
+}
+
+interface ProfileCandidate {
+  profile: string
+  explicit: boolean
 }
 
 /** Resolve the profile before Electron opens Chromium state or SQLite. */
@@ -104,49 +140,99 @@ export function findMsixHandoff(
   executable: string,
   family: string,
   locationKey: string,
-  locations: Record<string, string>
+  locations: Record<string, string>,
+  legacyConfigPath: string = V1_HOME_CONFIG_PATH
 ): MsixHandoff | undefined {
   const executableName = path.basename(executable)
   const appData = readShellFolder('appData')
   const shortcutPaths = getDefaultShortcutPaths(executableName, appData)
-  const candidates = new Map<string, { executable: string; profiles: string[] }>()
+  const candidates = new Map<string, { executable: string; profiles: ProfileCandidate[] }>()
   for (const [legacyExecutable, profile] of Object.entries(locations)) {
     if (isNsisExecutable(legacyExecutable, executableName)) {
-      candidates.set(comparable(legacyExecutable), { executable: legacyExecutable, profiles: [profile] })
+      candidates.set(comparable(legacyExecutable), {
+        executable: legacyExecutable,
+        profiles: [{ profile, explicit: true }]
+      })
+    }
+  }
+
+  const legacyMappings = readLegacyCustomMappings(legacyConfigPath)
+  for (const entry of legacyMappings.entries) {
+    const key = comparable(entry.executablePath)
+    if (!candidates.has(key) && isNsisExecutable(entry.executablePath, executableName)) {
+      candidates.set(key, {
+        executable: entry.executablePath,
+        profiles: [{ profile: entry.dataPath, explicit: true }]
+      })
     }
   }
 
   for (const shortcut of shortcutPaths) {
-    const link = readShortcut(shortcut)
+    const link = readWindowsShortcut(shortcut)
     if (!link?.target || !isNsisExecutable(link.target, executableName)) continue
     const key = comparable(link.target)
-    if (!candidates.has(key))
-      candidates.set(key, { executable: link.target, profiles: getDefaultNsisProfiles(appData) })
+    if (candidates.has(key)) continue
+
+    const profiles: ProfileCandidate[] = getDefaultNsisProfiles(appData).map((profile) => ({
+      profile,
+      explicit: false
+    }))
+    if (legacyMappings.single) {
+      profiles.push({ profile: legacyMappings.single, explicit: true })
+    }
+    for (const entry of legacyMappings.entries) {
+      if (!isPortableExecutable(entry.executablePath) && !candidates.has(comparable(entry.executablePath))) {
+        profiles.push({ profile: entry.dataPath, explicit: true })
+      }
+    }
+    candidates.set(key, { executable: link.target, profiles })
   }
 
   const configured = locations[locationKey]
   const recorded = [...candidates.values()].flatMap(({ executable, profiles }) =>
-    profiles.map((profile) => ({ executable, profile }))
+    profiles.map(({ profile, explicit }) => ({ executable, profile, explicit }))
   )
-  const matching = recorded.filter(({ profile }) =>
-    configured ? comparable(configured) === comparable(profile) : hasMsixProfileData(profile)
-  )
-  const profiles = new Map(matching.map(({ profile }) => [comparable(profile), profile]))
-  if (!configured && profiles.size > 1) {
-    throw new MsixProfileRecoveryRequired(locationKey, [...profiles.values()], 'conflict')
-  }
-  if (!configured && !profiles.size && recorded.length > 0) {
-    throw new MsixProfileRecoveryRequired(locationKey, [...new Set(recorded.map(({ profile }) => profile))])
+
+  if (configured) {
+    const matching = recorded.filter(({ profile }) => comparable(configured) === comparable(profile))
+    const matchedExecutables = new Map(matching.map(({ executable }) => [comparable(executable), executable]))
+    const legacyExecutable = matchedExecutables.size === 1 ? [...matchedExecutables.values()][0] : undefined
+    return { profile: configured, legacyExecutable, shortcutPaths, family, locationKey }
   }
 
-  const profile = configured ?? matching[0]?.profile
+  const populated = recorded.filter(({ profile }) => hasMsixProfileData(profile))
+  const populatedProfiles = new Map(populated.map(({ profile }) => [comparable(profile), profile]))
+  const activeProfiles = new Map<string, string>()
+  for (const { profile, explicit } of recorded) {
+    if (explicit) activeProfiles.set(comparable(profile), profile)
+  }
+  for (const [key, profile] of populatedProfiles) {
+    activeProfiles.set(key, profile)
+  }
+
+  if (activeProfiles.size > 1) {
+    throw new MsixProfileRecoveryRequired(locationKey, [...activeProfiles.values()], 'conflict')
+  }
+  if (!populatedProfiles.size && recorded.length > 0) {
+    const unavailable = activeProfiles.size
+      ? [...activeProfiles.values()]
+      : [...new Map(recorded.map(({ profile }) => [comparable(profile), profile])).values()]
+    throw new MsixProfileRecoveryRequired(locationKey, unavailable, 'unavailable')
+  }
+
+  const profile = [...populatedProfiles.values()][0]
   if (!profile) return undefined
 
-  const legacyExecutable = matching.length === 1 ? matching[0].executable : undefined
+  const matchedExecutables = new Map(populated.map(({ executable }) => [comparable(executable), executable]))
+  const legacyExecutable = matchedExecutables.size === 1 ? [...matchedExecutables.values()][0] : undefined
   return { profile, legacyExecutable, shortcutPaths, family, locationKey }
 }
 
+/** Preboot-only persistence used during MSIX recovery before lifecycle services start. */
 export function saveMsixProfile(locationKey: string, profile: string): void {
+  if (bootConfigService.hasLoadError()) {
+    throw new Error('Cannot save MSIX profile while boot config has an unresolved load error')
+  }
   const locations = bootConfigService.get('app.user_data_path') ?? {}
   if (locations[locationKey] === profile) return
 
@@ -156,36 +242,5 @@ export function saveMsixProfile(locationKey: string, profile: string): void {
   } catch (error) {
     bootConfigService.set('app.user_data_path', locations)
     throw error
-  }
-}
-
-/** Persist the confirmed profile, then move matching links to the Windows package app ID. */
-export async function completeMsixHandoff(handoff: MsixHandoff): Promise<void> {
-  const { profile, legacyExecutable, shortcutPaths, family, locationKey } = handoff
-  try {
-    saveMsixProfile(locationKey, profile)
-  } catch (error) {
-    logger.error('Could not save MSIX profile selection', { error })
-    return
-  }
-
-  if (!legacyExecutable) return
-
-  const systemRoot = process.env.SystemRoot
-  const explorer = systemRoot && path.isAbsolute(systemRoot) ? path.join(systemRoot, 'explorer.exe') : undefined
-  const appUserModelId = family + '!CherryStudio'
-  const pilotArguments = 'shell:AppsFolder\\' + appUserModelId
-  for (const shortcut of shortcutPaths) {
-    const link = readShortcut(shortcut)
-    if (!link?.target) continue
-    const args = link.args ?? ''
-    const targetsNsis = !args && comparable(link.target) === comparable(legacyExecutable)
-    const targetsPilot = explorer && args === pilotArguments && comparable(link.target) === comparable(explorer)
-    if (!targetsNsis && !targetsPilot) continue
-    try {
-      await updatePackageShortcut(shortcut, comparable(link.target), args, appUserModelId)
-    } catch (error) {
-      logger.warn('Could not update the old shortcut', { shortcut, error })
-    }
   }
 }

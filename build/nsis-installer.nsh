@@ -242,14 +242,11 @@
         !insertmacro createMenuDirectory
         ClearErrors
         CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
-        ; Fall back to $appExe on creation or relocation-refresh failure so doStartApp never targets a missing or stale link.
         ${IfNot} ${Errors}
         ${AndIf} ${FileExists} "$newStartMenuLink"
           WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
-          StrCpy $launchLink "$newStartMenuLink"
         ${Else}
           ClearErrors
-          StrCpy $launchLink "$appExe"
         ${EndIf}
       ${EndIf}
     !endif
@@ -265,6 +262,9 @@
         ${EndIf}
       ${EndIf}
     !endif
+
+    ; Launch the installed NSIS executable directly so a Start menu link migrated to MSIX cannot redirect NSIS relaunches.
+    StrCpy $launchLink "$appExe"
 
     Pop $R0
   !macroend

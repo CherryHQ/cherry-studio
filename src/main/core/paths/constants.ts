@@ -38,6 +38,7 @@ export const CHERRY_HOME = DEV_PROFILE_ROOT
   ? path.join(DEV_PROFILE_ROOT, CHERRY_HOME_DIRNAME)
   : path.join(os.homedir(), CHERRY_HOME_DIRNAME)
 export const BOOT_CONFIG_PATH = path.join(CHERRY_HOME, 'boot-config.json')
+export const V1_HOME_CONFIG_PATH = path.join(CHERRY_HOME, 'config', 'config.json')
 
 const DEFAULT_DEV_USER_DATA_SUFFIX = 'Dev'
 

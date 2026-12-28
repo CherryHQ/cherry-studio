@@ -107,6 +107,12 @@ preboot/
 ├── userDataLocation.ts  resolves userData (dev profile root, suffix, or
 │                        BootConfig) and exports the shared isUsableDataDir(p) validator
 │                        used by legacy profile detection
+├── bootConfigError.ts   shared preboot dialog handling BootConfig load errors
+│                        before any write can overwrite the original file
+├── windowsMsixHandoff.ts
+│                        synchronous preboot MSIX package-family and legacy NSIS
+│                        profile discovery (post-bootstrap persistence and
+│                        shortcut migration live in services/windowsMsixHandoff.ts)
 ├── chromiumFlags.ts     Chromium startup flags that must run before
 │                        app.whenReady()
 ├── crashTelemetry.ts    crashReporter + process-level error hooks +
@@ -138,14 +144,16 @@ than a subdirectory.
 
 MSIX uses the package family to resolve the same `userData` directory after a
 package update. On first launch it looks up profiles from existing NSIS
-installations by their executable and adjacent uninstaller. It checks both
-`CherryStudio` and `Cherry Studio` for existing profile data.
-It opens a matching profile before loading Chromium state or SQLite and saves
-the package-family mapping after startup. A missing directory or conflicting
-profiles opens recovery before bootstrap. Choosing an existing data folder
-saves the selection and restarts the app. When the old installation is unambiguous,
-it then binds its matching desktop and Start menu shortcuts to the package application in Windows AppsFolder. NSIS and
-portable installations continue to use executable-derived keys.
+installations by their executable and adjacent uninstaller, consulting BootConfig,
+legacy `~/.cherrystudio/config/config.json`, and both `CherryStudio` and
+`Cherry Studio` default directories via the shared read-only profile classifier.
+It opens a matching profile before loading Chromium state or SQLite; after
+bootstrap, `services/windowsMsixHandoff.ts` persists the package-family mapping
+through `PreferenceService` and updates matching desktop and Start menu shortcuts.
+A missing directory, unavailable explicit source, or conflicting profiles opens
+recovery before bootstrap (resolving any BootConfig load error before writing).
+Choosing an existing data folder saves the selection and restarts the app. NSIS
+and portable installations continue to use executable-derived keys.
 
 ### Development profile isolation
 

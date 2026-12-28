@@ -19,7 +19,7 @@ import { app } from 'electron'
 import { loggerService } from '@logger'
 import { isMac, isWin } from '@main/core/platform'
 
-import { CHERRY_HOME, LOGS_DIR } from './constants'
+import { CHERRY_HOME, LOGS_DIR, V1_HOME_CONFIG_PATH } from './constants'
 
 const logger = loggerService.withContext('PathRegistry')
 
@@ -419,7 +419,7 @@ export function buildPathRegistry() {
     'v1.trace': path.join(CHERRY_HOME, 'trace'),
     'v1.cli.install': path.join(CHERRY_HOME, 'install'),
     'v1.database.file': path.join(appUserData, 'cherrystudio.sqlite'),
-    'v1.home_config_file': path.join(CHERRY_HOME, 'config', 'config.json'),
+    'v1.home_config_file': V1_HOME_CONFIG_PATH,
     'v1.agents.claude': path.join(appUserData, '.claude'),
 
     // -- F. external.* — third-party tool paths (Cherry reads/writes, does NOT own) --
