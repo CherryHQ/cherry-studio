@@ -7,6 +7,7 @@ import fr from '@renderer/i18n/locales/fr-fr.json'
 import { anyFileExt } from '@renderer/utils/file'
 import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { FILE_TYPE } from '@shared/types/file'
 import { audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
 import { useComposerFileCapabilities } from '../useComposerFileCapabilities'
@@ -143,5 +144,7 @@ it.each(['openai', 'aihubmix'])('validates synced %s Astra media without endpoin
   const videoSupported = providerId === 'openai'
   expect(result.current.supportedExts.includes('.mp4')).toBe(videoSupported)
   expect(result.current.acceptsFile({ ext: '.MP4', size: 1024 })).toBe(videoSupported)
+  expect(result.current.acceptsFile({ ext: '.final', size: 1024, type: FILE_TYPE.VIDEO })).toBe(videoSupported)
+  expect(result.current.acceptsFile({ ext: '.final', size: 1024, type: FILE_TYPE.AUDIO })).toBe(false)
   providers.length = 0
 })
