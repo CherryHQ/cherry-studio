@@ -630,6 +630,60 @@ describe('HEIF routing', () => {
       HeifAttachmentError
     )
   })
+  it('omits a historical vision HEIF when conversion fails so a later text-only turn succeeds', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heif' })
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const past = userMessage([fileWithEntry('heif-old', 'photo.heif', 'image/heif')])
+    const current = userMessage([{ type: 'text', text: 'follow-up question' }])
+    const messages = [past, current] as UIMessage[]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+
+    expect(textOf(out[0].parts)).toEqual(['[image attachment "photo.heif" omitted: could not convert HEIF image]'])
+    expect(textOf(out[1].parts)).toEqual(['follow-up question'])
+  })
+  it('handles legacy HEIF conversion failures across historical, current, and path-forwarding turns', async () => {
+    const legacy = {
+      type: 'file',
+      url: 'file:///x/legacy.heic',
+      mediaType: 'image/heic',
+      filename: 'legacy.heic'
+    } as CherryMessagePart
+    const current = userMessage([{ type: 'text', text: 'follow-up question' }])
+
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const historicalOut = await prepareChatMessages([userMessage([legacy]), current] as UIMessage[], {
+      attachments: [],
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+    expect(textOf(historicalOut[0].parts)).toEqual([
+      '[image attachment "legacy.heic" omitted: could not convert HEIF image]'
+    ])
+    expect(textOf(historicalOut[1].parts)).toEqual(['follow-up question'])
+
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    await expect(
+      prepareChatMessages([userMessage([legacy])] as UIMessage[], {
+        attachments: [],
+        nativeSupport: ALL,
+        isToolCapable: true
+      })
+    ).rejects.toBeInstanceOf(HeifAttachmentError)
+
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const [forwarded] = await prepareChatMessages([userMessage([legacy])] as UIMessage[], {
+      attachments: [],
+      nativeSupport: ALL,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+    expect(forwarded.parts).toEqual([legacy])
+  })
   it('preserves ordinary materialization failures as the existing generic note', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: '.png' })
     resolveMock.mockRejectedValueOnce(new Error('ordinary failure'))

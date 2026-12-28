@@ -770,7 +770,8 @@ const TranslatePage: FC = () => {
 
   const processFile = useCallback(
     async (file: FileMetadata) => {
-      if (getFileExtension(file.path) === '.pdf') {
+      const fileExtension = getFileExtension(file.path).toLowerCase()
+      if (fileExtension === '.pdf') {
         const maxSize = 20 * MB
         if (file.size > maxSize) {
           toast.error(t('translate.files.error.too_large') + ` (0 ~ ${maxSize / MB} MB)`)
@@ -784,6 +785,11 @@ const TranslatePage: FC = () => {
         setPdfTextOcrRequired(false)
         setIsPdfTextExtracting(false)
         setPdfFile({ name: file.name, path: AbsoluteFilePathSchema.parse(file.path) })
+        return
+      }
+
+      if (heifImageExts.includes(fileExtension)) {
+        toast.error(t('error.heif_non_vision_unsupported'))
         return
       }
 

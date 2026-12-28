@@ -254,7 +254,36 @@ async function prepareChatMessage<T extends UIMessage>(
       // Legacy / gateway part — eager materialization, but do not let media
       // bypass the native-support gate applied to first-party attachments.
       const name = part.filename ?? 'file'
-      const inlined = await materializeNativeFilePart(part, ctx.signal)
+      let inlined: FileUIPart | null
+      try {
+        inlined = await materializeNativeFilePart(part, ctx.signal)
+      } catch (error) {
+        if (ctx.signal?.aborted || isAbortError(error)) throw error
+        if (error instanceof HeifAttachmentError) {
+          if (ctx.keepUnroutableFileParts) {
+            logger.warn('HEIF materialization failed for path-forwarding caller; keeping legacy file part', {
+              messageId: message.id,
+              displayName: name,
+              detailI18nKey: error.detailI18nKey
+            })
+            kept.push(part)
+            continue
+          }
+          if (!isCurrentTurn) {
+            logger.warn('Historical legacy HEIF image conversion failed; omitting so later turns remain sendable', {
+              messageId: message.id,
+              displayName: name,
+              detailI18nKey: error.detailI18nKey
+            })
+            kept.push({
+              type: 'text',
+              text: `[image attachment "${name}" omitted: could not convert HEIF image]`
+            })
+            continue
+          }
+        }
+        throw error
+      }
       if (!inlined) {
         logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
         kept.push(noteOf(name))
@@ -375,6 +404,19 @@ async function prepareChatMessage<T extends UIMessage>(
         kept.push(part)
         continue
       }
+      if (error instanceof HeifAttachmentError && !isCurrentTurn) {
+        logger.warn('Historical HEIF image conversion failed; omitting so later turns remain sendable', {
+          messageId: message.id,
+          displayName,
+          fileEntryId,
+          detailI18nKey: error.detailI18nKey
+        })
+        kept.push({
+          type: 'text',
+          text: `[image attachment "${handle}" omitted: could not convert HEIF image]`
+        })
+        continue
+      }
       if (error instanceof NonVisionImageOcrError || error instanceof HeifAttachmentError) throw error
       logger.error('Failed to prepare attached file', error as Error, { messageId: message.id, displayName })
       kept.push(noteOf(handle))
@@ -387,8 +429,9 @@ async function prepareChatMessage<T extends UIMessage>(
 /**
  * Prepare chat messages for the model: native files stay inline, non-native
  * files become capped extracted text. A non-vision image with unconfigured or
- * failing OCR (and a current-turn Chat non-vision HEIF) rejects before the
- * provider call; historical non-vision HEIF degrades to an omission note.
+ * failing OCR (and a current-turn non-vision HEIF or HEIF conversion failure)
+ * rejects before the provider call; historical non-vision HEIF and historical
+ * vision HEIF conversion failures degrade to omission notes.
  * Single pass, applied to every model.
  */
 export async function prepareChatMessages<T extends UIMessage = UIMessage>(

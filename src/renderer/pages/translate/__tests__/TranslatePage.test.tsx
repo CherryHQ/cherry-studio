@@ -1438,6 +1438,36 @@ describe('TranslatePage', () => {
     )
   })
 
+  it('rejects a dropped HEIC file without starting OCR', async () => {
+    fileMock.getFileExtension.mockReturnValue('.heic')
+    dropMock.getFilesFromDropEvent.mockResolvedValue([{ path: '/tmp/photo.heic', size: 10, type: 'image' }])
+
+    render(<TranslatePage />)
+
+    fireEvent.drop(screen.getByTestId('translate-input-pane'))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('error.heif_non_vision_unsupported'))
+    expect(fileMock.startTask).not.toHaveBeenCalled()
+  })
+
+  it('rejects a pasted HEIC file without starting OCR', async () => {
+    fileMock.getFileExtension.mockReturnValue('.HEIC')
+    fileMock.getPathForFile.mockReturnValue('/tmp/photo.HEIC')
+    fileMock.get.mockResolvedValue({ path: '/tmp/photo.HEIC', size: 10, type: 'image' })
+
+    render(<TranslatePage />)
+
+    fireEvent.paste(screen.getByLabelText('translate.input.placeholder'), {
+      clipboardData: {
+        getData: () => '',
+        files: [{ name: 'photo.HEIC', type: 'image/heic' }]
+      }
+    })
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('error.heif_non_vision_unsupported'))
+    expect(fileMock.startTask).not.toHaveBeenCalled()
+  })
+
   it('starts an image_to_text task for a pasted image without a file path', async () => {
     fileMock.getPathForFile.mockReturnValue('')
     fileMock.createTempFile.mockResolvedValue('/tmp/pasted.png')

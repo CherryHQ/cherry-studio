@@ -9,6 +9,7 @@ import {
   compactHistoricalImage,
   cropPng,
   fitImageToWireBudget,
+  HEIF_MAX_BYTES,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
   transcodeHeifToPng,
@@ -286,6 +287,69 @@ it('selects the primary handle, keeps transformed RGBA including alpha, and rele
   expect(releaseHandle).toHaveBeenCalledWith(handle)
   expect(freeContext).toHaveBeenCalledWith(context)
 })
+
+function mockDecodedHeifFrame(width: number, height: number, data: Uint8Array) {
+  const handle = {},
+    image = {},
+    context = {}
+  factoryOverride.mockReturnValueOnce({
+    heif_context_alloc: () => context,
+    heif_context_read_from_memory: () => ({ code: { value: 0 } }),
+    heif_context_get_primary_image_handle: () => handle,
+    heif_context_get_list_of_top_level_image_IDs: () => [],
+    heif_image_handle_get_width: () => width,
+    heif_image_handle_get_height: () => height,
+    heif_js_decode_image2: () => ({
+      image,
+      channels: [{ id: 10, width, height, stride: width * 4, data }]
+    }),
+    heif_colorspace: { heif_colorspace_RGB: 1 },
+    heif_chroma: { heif_chroma_interleaved_RGBA: 11 },
+    heif_channel: { heif_channel_interleaved: 10 },
+    heif_image_release: vi.fn(),
+    heif_image_handle_release: vi.fn(),
+    heif_context_free: vi.fn()
+  })
+}
+
+it('downscales a 48 MP noisy HEIF frame to fit HEIF_MAX_BYTES with matching PNG metadata', async () => {
+  const width = 8064
+  const height = 6048
+  const data = new Uint8Array(width * height * 4)
+  const words = new Uint32Array(data.buffer)
+  let state = 0x12345678
+  for (let i = 0; i < words.length; i++) {
+    state ^= state << 13
+    state ^= state >>> 17
+    state ^= state << 5
+    words[i] = (state | 0xff000000) >>> 0
+  }
+  mockDecodedHeifFrame(width, height, data)
+
+  const png = await transcodeHeifToPng(readFileSync('tests/fixtures/heif/quadrants.heic'))
+  const meta = await sharp(png.content).metadata()
+
+  expect(png.mediaType).toBe('image/png')
+  expect(png.content.byteLength).toBeLessThanOrEqual(HEIF_MAX_BYTES)
+  expect([png.width, png.height]).toEqual([4096, 3072])
+  expect(meta).toMatchObject({ format: 'png', width: 4096, height: 3072 })
+}, 15_000)
+
+it('keeps full resolution for a 12 MP HEIF frame within the PNG pixel cap', async () => {
+  const width = 4032
+  const height = 3024
+  const data = new Uint8Array(width * height * 4)
+  data.fill(255)
+  mockDecodedHeifFrame(width, height, data)
+
+  const png = await transcodeHeifToPng(readFileSync('tests/fixtures/heif/quadrants.heic'))
+  const meta = await sharp(png.content).metadata()
+
+  expect(png.mediaType).toBe('image/png')
+  expect(png.content.byteLength).toBeLessThanOrEqual(HEIF_MAX_BYTES)
+  expect([png.width, png.height]).toEqual([width, height])
+  expect(meta).toMatchObject({ format: 'png', width, height })
+}, 15_000)
 
 it('reports decoder initialization failure without leaking its native diagnostic', async () => {
   factoryOverride.mockImplementationOnce(() => {
