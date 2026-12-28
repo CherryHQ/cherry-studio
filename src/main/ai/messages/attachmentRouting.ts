@@ -215,7 +215,7 @@ function rejectedMediaKind(mediaType: string, ns: NativeFileSupport): 'image' | 
 
 function audioOmission(part: FileUIPart, support: NativeFileSupport): { type: 'text'; text: string } | undefined {
   if (support.audioInputPolicy !== 'openai-responses' || !part.mediaType.startsWith('audio/')) return
-  const reason = openAIResponsesAudioRejection(part.mediaType, part.url.startsWith('data:') ? part.url.length : 0)
+  const reason = openAIResponsesAudioRejection(part.mediaType, /^data:/i.test(part.url) ? part.url.length : 0)
   if (reason) return { type: 'text', text: `[audio attachment "${part.filename ?? 'file'}" omitted: ${reason}]` }
   return undefined
 }
