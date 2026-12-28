@@ -21,6 +21,8 @@ sources:
 - `official-plugin-npm` 使用 OIDC。在 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/)中，允许 `CherryHQ/cherry-studio` 的 `plugin-release.yml` 工作流从 `official-plugin-npm` 环境执行 `npm publish`。每个包单独配置。[npm 要求包已存在](https://docs.npmjs.com/cli/v11/commands/npm-trust/)，首次注册需与作用域所有者协调。即使只[暂存新包](https://docs.npmjs.com/staged-publishing/)，也会公开发布 `0.0.0-stage` 占位版本。
 - `official-plugin-catalog` 保存 `PLUGIN_DISTRIBUTION_TOKEN`（仅对分发仓库有 Contents 写权限）和 `PLUGIN_CATALOG_SIGNING_KEY`（Ed25519 PEM）。将对应的 PEM 公钥写入仓库变量 `PLUGIN_CATALOG_PUBLIC_KEY`。只有发布者可以推进 `catalog` 或创建 `schema-v*` 标签。禁止强推或删除 `catalog`，禁止修改或删除已发布的标签，也禁止创建同名分支。
 
+npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥](../../../../src/main/features/plugins/package/official/trust.ts)是否一致。仅需导出公钥变量，即可在本地运行 `pnpm plugin:release verify-pin`。公钥不一致时停止发布。更换公钥需发布经过评审的宿主版本。上线前先演练密钥轮换和紧急撤销。
+
 ## 本地演练
 
 在干净的仓库根目录运行以下命令。演练从清单 ID 选择插件，用正式构建脚本生成压缩包，再通过本地 Git 仓库、临时签名密钥和模拟的 npm 与 HTTP 端点验证发布、重试及撤销。不会改动线上仓库，也不会授予安装权限。
