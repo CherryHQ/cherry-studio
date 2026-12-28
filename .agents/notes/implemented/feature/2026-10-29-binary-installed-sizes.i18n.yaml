@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-10-29-binary-installed-sizes.md
+2026-10-29-binary-installed-sizes.md: 275858bc148bc0eb6ba900bba6194d402f511229
+2026-10-29-binary-installed-sizes.zh.md: cc0bce801c47a675f98b606142d91df0a7c43f93

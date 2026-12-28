@@ -9,9 +9,11 @@ import {
 } from '@shared/data/api/schemas/notifications'
 import type { HandlersFor } from '@shared/data/api/types'
 
+const centerOptions = { excludeConversationTargets: true }
+
 export const notificationHandlers: HandlersFor<NotificationSchemas> = {
-  '/notifications': { GET: async ({ query }) => notificationRecordService.list(query) },
-  '/notifications/unread-count': { GET: async () => ({ count: notificationRecordService.unreadCount() }) },
+  '/notifications': { GET: async ({ query }) => notificationRecordService.list(query, centerOptions) },
+  '/notifications/unread-count': { GET: async () => ({ count: notificationRecordService.unreadCount(centerOptions) }) },
   '/notifications/read-all': { POST: async () => notificationRecordService.markAllRead() },
   '/notifications/read-conversation': {
     POST: async ({ body }) =>

@@ -44,7 +44,6 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
-import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
 import {
   buildCompactedDiffFileTree,
   collectDirectoryPaths,
@@ -56,7 +55,8 @@ import {
   isTestFilePath,
   type ParsedUnifiedFileDiff,
   parseUnifiedDiffFiles
-} from './diffFileTreeModel'
+} from '../diffFileTreeModel'
+import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
 import { EditButton, InlineMarkdownEditor } from './GitHubPrInlineEditors'
 import { GitHubPrReactionBar } from './GitHubPrReactions'
 import { MERGED_TEXT_CLASS } from './githubVisuals'

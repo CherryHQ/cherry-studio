@@ -22,6 +22,7 @@ import {
   prepareAtomicCopy,
   prepareAtomicDownload,
   prepareAtomicWrite,
+  prepareAtomicWriteStream,
   type PreparedAtomicWrite,
   remove as fsRemove,
   stat as fsStat
@@ -63,6 +64,14 @@ function normaliseSource(params: CreateInternalEntryParams): NormalisedSource {
       name: params.name,
       ext: params.ext,
       prepare: (target) => prepareAtomicWrite(target, data)
+    }
+  }
+  if (params.source === 'stream') {
+    const { stream, signal } = params
+    return {
+      name: params.name,
+      ext: params.ext,
+      prepare: (target) => prepareAtomicWriteStream(stream, target, signal)
     }
   }
   if (params.source === 'base64') {

@@ -1,7 +1,7 @@
 # Pi Durable behavior
 
 Pi Durable owns goal rounds, subagents, tool gates and recovery. Main owns approval decisions.
-The [original proposal](../../../../.agents/notes/proposed/architecture/2026-10-18-agent-behavior-package.md)
+The [original proposal](../../../../.agents/notes/rejected/architecture/2026-10-18-agent-behavior-package.md)
 records the design history.
 
 - `core/` maps facts to decisions synchronously, without I/O. See [the rule core](#the-rule-core).

@@ -4,6 +4,7 @@ import {
   asString,
   type CanonicalToolCall,
   commonAcpToolFields,
+  projectAcpV4APatch,
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
@@ -82,6 +83,22 @@ const CLINE_TOOL_NAMES = new Set<string>([
 
 export function projectClineToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined {
   const name = resolveAcpToolName(tool)
+  if (
+    (name === 'apply_patch' || name?.startsWith('apply_patch:')) &&
+    isPlainRecord(tool.rawInput) &&
+    typeof tool.rawInput.input === 'string'
+  ) {
+    return (
+      projectAcpV4APatch(
+        tool.rawInput.input,
+        tool,
+        commonAcpToolFields(tool),
+        tool.locations?.[0]?.path,
+        tool.rawInput,
+        output ?? tool.rawOutput ?? tool.content
+      ) ?? undefined
+    )
+  }
   if (!name || !CLINE_TOOL_NAMES.has(name)) return undefined
   const typedName = name as ClineToolName
   const args = isPlainRecord(tool.rawInput) ? tool.rawInput : {}

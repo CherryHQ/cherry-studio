@@ -31,7 +31,7 @@ See [Adapter Family](./adapter-family.md) for the full design.
 
 ```ts
 resolveEffectiveEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
-resolveEmbeddingEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
+resolveModalityEndpoint(provider, model, endpointType?): { endpointType, baseUrl, providerOptionsKey? }
 resolveProviderVariant(baseProviderId, endpointType): AppProviderId
 resolveAiSdkProviderId(provider, endpointType): AppProviderId
 resolveProviderOptionsKey(aiSdkProviderId, context): string
@@ -54,7 +54,7 @@ export function resolveAiSdkProviderId(provider, endpointType) {
   const adapterFamily = endpointType
     ? provider.endpointConfigs?.[endpointType]?.adapterFamily
     : undefined
-  if (adapterFamily && adapterFamily in appProviderIds) {
+  if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
   return appProviderIds['openai-compatible']
@@ -95,6 +95,8 @@ model (see below). `resolveProviderVariant(baseId, endpointType)` is
 idempotent when the base id is already a variant.
 
 Embedding requests select `openai-embeddings` when the resolved model declares it, even if a chat endpoint comes first. They use the embedding endpoint URL when configured. Models without an explicit embedding endpoint keep standard resolution.
+
+For direct image requests, a prompt with reference images selects `openai-image-edit`. A text-only prompt selects `openai-image-generation`. When the model declares the selected endpoint, its configured URL takes precedence regardless of list order. A blank URL falls back to the provider's default chat URL. Models without the selected endpoint keep standard resolution.
 
 ## Provider config
 
@@ -175,7 +177,7 @@ extension declares:
 ## Where to read more
 
 - Code: `src/main/ai/provider/`
-- Tests: `provider/__tests__/endpoint.test.ts` (54 cases)
+- Tests: `provider/__tests__/endpoint.test.ts` (93 cases)
 - Legacy provider imports: [intermediate upgrade release](../data/v2-migration-guide.md)
 - Catalog (new installs): `packages/provider-registry/data/providers.json`
 - Design: [Adapter Family](./adapter-family.md)
