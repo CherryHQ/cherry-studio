@@ -10,7 +10,7 @@ A user asks an agent to turn on redaction and check how often it ran this week. 
 
 ## Decision
 
-Cherry exposes three MCP tools to interactive desktop agents through the [built-in components](../architecture/2026-12-18-builtin-agent-components.md) and to [ACP clients](../../../../docs/dev/references/ai/local-agent-runtime.md) that accept session MCP servers. Both paths call the same main-process operations for [privacy redaction](../../proposed/feature/2026-12-23-privacy-redaction.md). The settings page can stay closed.
+Cherry exposes three MCP tools to interactive desktop agents through the [built-in components](../architecture/2026-12-18-builtin-agent-components.md) and to [ACP clients](../../../../docs/dev/references/ai/local-agent-runtime.md) that accept session MCP servers. Both paths call the same main-process operations for [privacy redaction](./2026-12-23-privacy-redaction.md). The settings page can stay closed.
 
 - `redaction_status` reports the master switch, layer switches, local model readiness, local exemption, failure mode, retention and counts of custom rules, whitelist entries and exemptions.
 - `redaction_overview` returns numeric counters for 7 or 30 days, capped at the configured retention period. It reports the actual window used.

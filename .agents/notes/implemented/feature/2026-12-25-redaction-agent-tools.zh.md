@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-通过[内置组件](../architecture/2026-12-18-builtin-agent-components.md)向桌面交互式智能体提供三个 MCP 工具，同时支持能接收会话级 MCP 服务器的 [ACP 客户端](../../../../docs/dev/references/ai/local-agent-runtime.md)。两条路径都调用主进程的同一组[隐私脱敏](../../proposed/feature/2026-12-23-privacy-redaction.md)操作，设置页无需打开。
+通过[内置组件](../architecture/2026-12-18-builtin-agent-components.md)向桌面交互式智能体提供三个 MCP 工具，同时支持能接收会话级 MCP 服务器的 [ACP 客户端](../../../../docs/dev/references/ai/local-agent-runtime.md)。两条路径都调用主进程的同一组[隐私脱敏](./2026-12-23-privacy-redaction.md)操作，设置页无需打开。
 
 - `redaction_status` 返回总开关、各层开关、本地模型就绪状态、本地模型豁免开关、失败策略、保留天数，以及自定义规则、白名单条目和豁免项的数量。
 - `redaction_overview` 返回近 7 天或 30 天的数字统计。查询范围以当前保留期为限，并返回实际统计天数。
