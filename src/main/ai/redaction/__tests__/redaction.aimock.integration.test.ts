@@ -310,4 +310,44 @@ describe('privacy redaction through Cherry model requests', () => {
       expect(serialized.match(/\[CS_EMAIL_1\]/g)).toHaveLength(2)
     }
   })
+
+  it('masks expanded rules on the wire, restores replies and preserves local tool data', async () => {
+    const uniqueModelId = seed(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'gpt-4o')
+    const service = new AiService()
+    const input = { 密码: 'orchid-demo', imei: '490154203237518', qq: '12345678', cookie: 'sid=orchid-sample' }
+    const phone = '138-1234-5678'
+    const message = '联系 ' + phone + '，地址 [2001:db8::10]，订单 AB123456'
+    ai.on({ model: 'gpt-4o' }, { content: '[CS_PHONE_1] [CS_PASSWORD_1]' })
+    const result = await service.generateText({
+      uniqueModelId,
+      conversation: { id: 'extended' },
+      messages: [
+        { role: 'user', content: message },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'one', toolName: 'lookup', input }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'one',
+              toolName: 'lookup',
+              output: { type: 'json', value: { qq: input.qq } }
+            }
+          ]
+        }
+      ]
+    })
+    const wire = JSON.stringify(ai.wireRequests[0].body)
+    for (const value of [phone, '2001:db8::10', ...Object.values(input), 'orchid-sample'])
+      expect(wire).not.toContain(value)
+    expect(wire).toContain('AB123456')
+    expect(wire.match(/\[CS_ACCOUNT_1\]/g)).toHaveLength(2)
+    expect(wire).toContain('sid=[CS_TOKEN_1]')
+    expect(wire).toContain('[CS_CUSTOM_1]')
+    expect(wire).toContain('[CS_IP_1]')
+    expect(wire).toContain('[CS_PHONE_1]')
+    expect(wire).toContain('[CS_PASSWORD_1]')
+    expect(result.text).toBe(phone + ' orchid-demo')
+    expect(input).toEqual({ 密码: 'orchid-demo', imei: '490154203237518', qq: '12345678', cookie: 'sid=orchid-sample' })
+  })
 })

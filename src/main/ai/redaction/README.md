@@ -5,8 +5,10 @@ Local, fail-safe detection and restoration pipeline protecting sensitive values 
 ## Layout
 
 - `types.ts` — internal span and detector contracts.
-- `detectors/secretDetector.ts` — L1 high-precision credential detection (API keys, PEM private keys, JWT/Bearer tokens, credentialed connection strings, value-only config assignments).
-- `detectors/ruleDetector.ts` — L2 validated PII patterns (email, phone, China 18-digit ID card, Luhn-checked bank card, IPv4 excluding semver) and guarded custom literal/regex rules.
+- `detectors/secretDetector.ts` — L1 credentials, including vendor keys, PEM private keys, JWT, Bearer, Basic, cookie values, connection strings and English or Chinese configuration fields.
+- `detectors/ruleDetector.ts` — L2 contact details, identity and payment numbers, network addresses and guarded custom literal/regex rules.
+- `detectors/identifierDetector.ts` — label-specific L2 matches for text and decoded string fields in tool data.
+- `detectors/checksums.ts` — Luhn, IBAN and unified social credit code checks.
 - `filters/falsePositiveFilter.ts` — whitelist suppression and code-context false-positive checks (line ranges, non-secret hex hashes, existing `[CS_*]` placeholders).
 - `filters/localModelPostFilter.ts` — L3 confidence thresholds and code/path/public-URL suppression for local NER predictions.
 - `engine.ts` — deterministic overlap merging and SHA-256 value hashing.

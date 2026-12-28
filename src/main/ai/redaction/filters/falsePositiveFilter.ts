@@ -57,7 +57,7 @@ export function filterFalsePositives(
     if (whitelistSet.has(span.value.trim())) return false
 
     // Guard against common code-context false positives for non-secret detectors.
-    if (span.layer !== 'secret') {
+    if (span.layer !== 'secret' && !span.formatVerified) {
       if (isLineRangeInCode(text, span)) return false
       if (SEMVER_RE.test(span.value)) return false
       if ((span.category === 'account' || span.category === 'bank_card') && HEX_HASH_RE.test(span.value)) {

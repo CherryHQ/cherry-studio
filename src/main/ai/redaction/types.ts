@@ -7,6 +7,8 @@ export interface DetectedSpan {
   layer: RedactionLayer
   category: RedactionCategory
   confidence: number
+  /** A field label or checksum resolves ambiguity with source code ranges and hashes. */
+  formatVerified?: boolean
 }
 
 export interface DetectionContext {

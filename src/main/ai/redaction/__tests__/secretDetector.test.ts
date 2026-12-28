@@ -56,4 +56,78 @@ describe('secretDetector (L1)', () => {
     expect(spans[0].value).toBe('my_real_password_99')
     expect(spans[0].category).toBe('password')
   })
+
+  it.each([
+    ['gsk_', 52],
+    ['hf_', 34],
+    ['xai-', 64],
+    ['pplx-', 48],
+    ['nvapi-', 64],
+    ['r8_', 37],
+    ['tvly-dev-', 32],
+    ['LTAI', 20],
+    ['AKID', 32],
+    ['npm_', 36],
+    ['pypi-AgEIcHlwaS5vcmc', 45],
+    ['dckr_pat_', 27]
+  ] as const)('masks the full %s key and leaves short lookalikes intact', (prefix, size) => {
+    const key = prefix + 'z9'.repeat(size).slice(0, size)
+    const text = 'key ' + key + ' / ' + prefix + 'sample'
+    expect(detectSecrets(text, ctx).map((s) => text.slice(s.start, s.end))).toEqual([key])
+  })
+
+  it('recognizes cloud, Chinese and session fields without swallowing surrounding text', () => {
+    const text = [
+      '华为云密钥：云端示例值123456，完成',
+      'HUAWEICLOUD_SDK_AK=Q7W9E5R3T1Y2U8I6O4PA',
+      'ALIBABA_CLOUD_ACCESS_KEY_SECRET=orchid-value',
+      'TENCENTCLOUD_SECRET_ID=cloud-value',
+      '密码="小秘密"',
+      '访问令牌：orchid-1234',
+      'session_id=abcd123456789',
+      'DB_PASSWORD=orchid-demo'
+    ].join('\n')
+    expect(detectSecrets(text, ctx).map((s) => s.value)).toEqual([
+      '云端示例值123456',
+      'Q7W9E5R3T1Y2U8I6O4PA',
+      'orchid-value',
+      'cloud-value',
+      '小秘密',
+      'orchid-1234',
+      'abcd123456789',
+      'orchid-demo'
+    ])
+  })
+
+  it('preserves authentication schemes, cookie names and Set-Cookie attributes', () => {
+    const basic = Buffer.from('alice:orchid').toString('base64')
+    const text =
+      'Authorization: Basic ' +
+      basic +
+      '\nCookie: sid=x7kY8; auth=z9=3\nSet-Cookie: id=abc321; Path=/; HttpOnly; SameSite=Strict'
+    expect(
+      detectSecrets(text, ctx)
+        .map((s) => text.slice(s.start, s.end))
+        .sort()
+    ).toEqual([basic, 'x7kY8', 'z9=3', 'abc321'].sort())
+  })
+
+  it('ignores common prose, examples, lookalike config names and unrelated Basic strings', () => {
+    expect(
+      detectSecrets(
+        'Basic programming\nAuthorization: Basic Zm9vYmFy\nCookie: chocolate chip\n密码提示=not-private\n密钥=你的密钥\nSESSION_ID_HINT=public-example\nmyAKID' +
+          'A'.repeat(32),
+        ctx
+      )
+    ).toEqual([])
+  })
+
+  it('handles multiple serialized Cookie headers and short labeled sessions', () => {
+    const text = JSON.stringify([{ Cookie: 'id=abc01' }, { Cookie: 'other=xyz02' }]) + '\nsessionId=x9d42'
+    expect(
+      detectSecrets(text, ctx)
+        .map((s) => s.value)
+        .sort()
+    ).toEqual(['abc01', 'x9d42', 'xyz02'])
+  })
 })

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-23-privacy-redaction.md
+2026-12-23-privacy-redaction.md: 5d51323ee0c2e6a62293988d865820f3df544f6f
+2026-12-23-privacy-redaction.zh.md: cf8636b33a1ad9a5e49a19ba894acb397984a7c0
