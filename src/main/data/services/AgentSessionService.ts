@@ -169,7 +169,13 @@ export type ReuseOrCreateAgentSessionOutcome = ReusableAgentSessionPlaceholdersR
   deliveryResults: AgentSessionMessageEntity[]
 }
 
-function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
+function parsePersistedContextUsage(raw: unknown): PersistedAgentSessionContextUsage | null {
+  if (raw == null) return null
+  const parsed = PersistedAgentSessionContextUsageSchema.safeParse(raw)
+  return parsed.success ? parsed.data : null
+}
+
+function rowToSession(row: JoinedSessionRow, options?: { includeContextUsage?: boolean }): AgentSessionEntity {
   const clean = nullsToUndefined(row.session)
   return {
     id: clean.id,
@@ -184,6 +190,7 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     workspace: rowToAgentWorkspace(row.workspace),
     ...(row.session.environmentId != null ? { environmentId: row.session.environmentId } : {}),
     ...(row.environment ? { environment: rowToAgentWorkspaceEnvironment(row.environment) } : {}),
+    ...(options?.includeContextUsage ? { contextUsage: parsePersistedContextUsage(row.session.contextUsage) } : {}),
     traceId: clean.traceId,
     ...(row.linkedSource && { linkedSource: row.linkedSource }),
     ...(row.importMetadata ? { importMetadata: row.importMetadata } : {}),
@@ -730,7 +737,7 @@ export class AgentSessionService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Session', id)
     return {
-      ...rowToSession(row),
+      ...rowToSession(row, { includeContextUsage: true }),
       ...(includeTaskReuse && agentTaskConversationService.isBoundByAnyTask(id) && { isTaskReuseTarget: true })
     }
   }
@@ -1578,9 +1585,7 @@ export class AgentSessionService {
       .limit(1)
       .get()
     if (!row) throw DataApiErrorFactory.notFound('Session', sessionId)
-    if (row.contextUsage == null) return null
-    const parsed = PersistedAgentSessionContextUsageSchema.safeParse(row.contextUsage)
-    return parsed.success ? parsed.data : null
+    return parsePersistedContextUsage(row.contextUsage)
   }
 
   saveContextUsage(sessionId: string, snapshot: PersistedAgentSessionContextUsage | null): void {
@@ -1603,7 +1608,10 @@ export class AgentSessionService {
       return result.changes > 0
     })
     if (changed) {
-      notifyDataApiDataChange([{ endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId } }])
+      notifyDataApiDataChange([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: [sessionId] },
+        { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId } }
+      ])
     }
   }
 

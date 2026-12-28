@@ -57,10 +57,10 @@ const ThreadContextUsageSchema = z.object({
   breakdown: z
     .object({
       coverage: z.enum(['partial', 'complete']),
-      categories: z.array(ContextCategorySchema)
+      categories: z.array(ContextCategorySchema).readonly()
     })
     .optional(),
-  resources: z.array(ContextResourceSchema).optional()
+  resources: z.array(ContextResourceSchema).readonly().optional()
 })
 
 export const PersistedAgentSessionContextUsageSchema = z.object({

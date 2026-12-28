@@ -3114,6 +3114,7 @@ describe('AgentSessionService local session models', () => {
       .get()?.updatedAt
 
     expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+    expect(agentSessionService.getConversationById(session.id).contextUsage).toBeNull()
 
     const snapshot = {
       modelId: 'openai::gpt-5',
@@ -3133,7 +3134,9 @@ describe('AgentSessionService local session models', () => {
     notifyDataApiDataChangeMock.mockClear()
     agentSessionService.saveContextUsage(session.id, snapshot)
     expect(agentSessionService.getContextUsage(session.id)).toEqual(snapshot)
+    expect(agentSessionService.getConversationById(session.id).contextUsage).toEqual(snapshot)
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/agent-sessions/:sessionId', entityIds: [session.id] },
       { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
     ])
 
@@ -3152,7 +3155,9 @@ describe('AgentSessionService local session models', () => {
     // Clearing removes persisted context usage and notifies readers.
     agentSessionService.saveContextUsage(session.id, null)
     expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+    expect(agentSessionService.getConversationById(session.id).contextUsage).toBeNull()
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/agent-sessions/:sessionId', entityIds: [session.id] },
       { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
     ])
 
