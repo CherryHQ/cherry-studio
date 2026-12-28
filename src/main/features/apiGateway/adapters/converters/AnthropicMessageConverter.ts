@@ -5,12 +5,13 @@
  * Handles messages, tools, and special content types (images, thinking, tool results).
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { JSONSchema7 as JsonSchemaLike } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type {
+  ContentBlockParam,
   DocumentBlockParam,
   ImageBlockParam,
   MessageCreateParams,
@@ -27,6 +28,7 @@ import type { AnthropicCacheTtl, Provider } from '@shared/data/types/provider'
 import { isGemini3ModelId } from '@shared/utils/model'
 
 import type { ReasoningCacheReaders } from '../../reasoningCache'
+import { hasToolId } from '../../utils/anthropicToolHistory'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapAnthropicThinkingToProviderOptions } from './providerOptionsMapper'
 import { isBlankToolName } from './toolName'
@@ -257,13 +259,29 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
 
     // tool_use id → result conversion.
     const toolResults = new Map<string, ToolResultConversion>()
-    for (const msg of params.messages) {
+    const repairedIds = new Map<ContentBlockParam, string>()
+    const pendingIds: string[] = []
+    let previousRole: MessageParam['role'] | undefined
+    for (const msg of inputMessages) {
+      if (msg.role === 'system') continue
+      // Consecutive assistant fragments share a turn. Never pair an ID-less result across turns.
+      if (msg.role === 'assistant' && previousRole === 'user') pendingIds.length = 0
+      previousRole = msg.role
       if (!Array.isArray(msg.content)) continue
       for (const block of msg.content) {
-        if (block.type === 'tool_result') {
-          toolResults.set(block.tool_use_id, {
+        if (block.type === 'tool_use' && !hasToolId(block.id)) {
+          const id = `toolu_${randomUUID()}`
+          pendingIds.push(id)
+          repairedIds.set(block, id)
+        } else if (block.type === 'tool_result') {
+          const id = hasToolId(block.tool_use_id) ? block.tool_use_id : pendingIds.shift()
+          if (!id) {
+            throw new UnsupportedFunctionalityError({ functionality: 'tool_result without a matching tool_use ID' })
+          }
+          if (id !== block.tool_use_id) repairedIds.set(block, id)
+          toolResults.set(id, {
             ...toolResultToOutput(
-              block.tool_use_id,
+              id,
               block.content ?? '',
               (name) => this.toProviderToolName(name),
               this.options.cacheControlTtl
@@ -335,18 +353,19 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
         } else if (block.type === 'document') {
           parts.push(documentBlockToFilePart(block, this.options.cacheControlTtl))
         } else if (block.type === 'tool_use') {
-          const toolName = this.toProviderToolName(block.name)
+          const toolCallId = repairedIds.get(block) ?? block.id
+          const toolName = isBlankToolName(block.name) ? 'unknown_tool' : this.toProviderToolName(block.name)
           const callProviderMetadata = {
             ...cacheProviderOptions(block, this.options.cacheControlTtl),
             ...(replay === null
               ? { cherry: { omitGeminiThoughtSignature: true } }
-              : (replay ?? this.buildToolCallProviderOptions(params.model, block.id)))
+              : (replay ?? this.buildToolCallProviderOptions(params.model, toolCallId)))
           }
-          const result = toolResults.get(block.id)
+          const result = toolResults.get(toolCallId)
           const base = {
             type: 'dynamic-tool' as const,
             toolName,
-            toolCallId: block.id,
+            toolCallId,
             ...(Object.keys(callProviderMetadata).length ? { callProviderMetadata } : {})
           }
           const part: DynamicToolUIPart = result
@@ -370,7 +389,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
         } else if (block.type === 'tool_result') {
           // The string output is absorbed into the matching tool_use part above;
           // relocated images surface here with call-id anchors for parallel results.
-          const relocatedParts = toolResults.get(block.tool_use_id)?.relocatedParts
+          const relocatedParts = toolResults.get(repairedIds.get(block) ?? block.tool_use_id)?.relocatedParts
           if (relocatedParts?.length) {
             parts.push(...relocatedParts)
           }
