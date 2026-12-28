@@ -2,28 +2,16 @@ import { describe, expect, it } from 'vitest'
 
 import {
   AGENT_INSTRUCTIONS_MAX_BYTES,
-  agentAuthorizationSchema,
   agentDetailSchema,
   agentMethods,
   controlMethods,
   modelOptionSchema,
   sessionSchema
 } from '../src/agent'
-import { connectionMethods } from '../src/index'
 
 const time = '2026-12-28T00:00:00.000Z'
 
 describe('Agent controls public contract', () => {
-  it('advertises optional positive integer agentControlsVersion in connection.hello', () => {
-    const hello = connectionMethods(agentAuthorizationSchema)['connection.hello'].result
-    const legacy = { protocolVersion: 1, limits: {}, heartbeatMs: 20_000 }
-    expect(hello.parse(legacy)).not.toHaveProperty('agentControlsVersion')
-    expect(hello.parse({ ...legacy, agentControlsVersion: 1 }).agentControlsVersion).toBe(1)
-    for (const agentControlsVersion of [0, -1, 1.5, '1']) {
-      expect(hello.safeParse({ ...legacy, agentControlsVersion }).success).toBe(false)
-    }
-  })
-
   it('registers all 6 idempotent control RPCs without command receipts', () => {
     const expected = [
       'agent.agents.get',

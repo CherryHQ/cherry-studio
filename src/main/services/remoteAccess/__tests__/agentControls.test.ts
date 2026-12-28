@@ -264,7 +264,7 @@ describe('remote agent controls (#30652)', () => {
       async () => ({ desktopIdentity: 'desktop-test', endpoints: [], relay: null })
     )
     const hello = await callRaw('connection.hello', { protocolVersions: [1] })
-    expect('result' in hello && hello.result).toMatchObject({ agentControlsVersion: 1 })
+    expect('result' in hello && hello.result).toMatchObject({ protocolVersion: 1 })
     const claim = await callRaw('pairing.claim', {
       invitationId: invitation.invitationId,
       invitationSecret: invitation.invitationSecret,

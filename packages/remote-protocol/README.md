@@ -247,12 +247,14 @@ Content pages are read under the current Agent grant and checked against the com
 
 ## Agent details and runtime controls
 
-`connection.hello.agentControlsVersion: 1` advertises six direct, idempotent RPCs under the
-existing Agent grant (`packages/remote-protocol/src/agent/controls.ts`): `agent.agents.get`,
+The Agent export defines six direct, idempotent RPCs under the existing Agent grant
+(`packages/remote-protocol/src/agent/controls.ts`): `agent.agents.get`,
 `agent.agents.updateControls`, `agent.sessions.setModel`, `agent.sessions.setEffort`,
-`agent.sessions.setConfigOption`, and `agent.sessions.prepareControls`. These methods are
-desired-state queries/mutations without `commandId` receipts so routine control changes do not
-consume the per-device command receipt budget.
+`agent.sessions.setConfigOption`, and `agent.sessions.prepareControls`. No new
+`connection.hello` capability flag is added; clients rely on additive response field
+presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts. These methods are desired-state
+queries/mutations without `commandId` receipts so routine control changes do not consume
+the per-device command receipt budget.
 
 Catalog and session snapshots gain optional backward-compatible fields:
 - `agent.agents.list` items may include `agentType`, `presetId`, `modelDefaultKind`
@@ -284,5 +286,6 @@ Catalog and session snapshots gain optional backward-compatible fields:
   when trimmed), and `mcps`, `skills`, and `knowledgeBases` each cap at 200 `{ id, name, enabled }`
   entries.
 - **v1 backward compatibility**: All new catalog, model, and session fields are optional inside
-  `.looseObject()` schemas. Clients and hosts without `agentControlsVersion: 1` retain existing
-  Agent list, model selection, session creation, and event/checkpoint recovery behavior.
+  `.looseObject()` schemas. Older hosts without these methods return JSON-RPC `METHOD_NOT_FOUND`
+  and omit the additive fields, while clients retain existing Agent list, model selection,
+  session creation, and event/checkpoint recovery behavior.
