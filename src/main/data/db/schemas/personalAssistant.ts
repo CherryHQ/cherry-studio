@@ -1,9 +1,17 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
+import type { PaPermissionMode } from '@shared/data/api/schemas/paSettings'
+
 import { agentTable } from './agent'
 import { agentSessionTable } from './agentSession'
 import { agentWorkspaceTable } from './agentWorkspace'
+
+export interface ProjectPolicyOverride {
+  permissionMode?: PaPermissionMode
+  mcps?: string[]
+  disabledTools?: string[]
+}
 
 export const personalAssistantTable = sqliteTable(
   'personal_assistant',
@@ -24,6 +32,7 @@ export const assistantProjectTable = sqliteTable(
       .primaryKey()
       .references(() => agentWorkspaceTable.id, { onDelete: 'restrict' }),
     instructions: text().notNull().default(''),
+    policyOverride: text({ mode: 'json' }).$type<ProjectPolicyOverride | null>(),
     state: text({ enum: ['active', 'paused', 'archived'] })
       .notNull()
       .default('active'),

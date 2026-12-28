@@ -15,7 +15,7 @@ import { isBrowserMcpServer } from '@shared/utils/mcp'
 import definition from '../../../../resources/builtin-agents/personal-assistant/agent.json'
 import { agentGlobalSkillService } from './AgentGlobalSkillService'
 import { agentService } from './AgentService'
-import { assertProjectWorkAllowedTx } from './assistantProjects'
+import { assertProjectWorkAllowedTx, findProjectTx } from './assistantProjects'
 import { parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 import { mcpServerService } from './McpServerService'
 import { personalAssistantService as pa } from './PersonalAssistantService'
@@ -61,7 +61,16 @@ export function getPaSettingsSource(sessionId: string, agentId: string): PaSetti
   if (!binding && !isCoordinatorAgentTx(db, agentId) && pa.getPurpose(sessionId) !== 'coordinator') return
   if (!binding || binding.agentId !== agentId) invalidBinding()
   if (binding.workspaceId) assertProjectWorkAllowedTx(db, binding.workspaceId)
-  return readSourceTx(db)
+  const base = readSourceTx(db)
+  if (!binding.workspaceId) return base
+  const override = findProjectTx(db, binding.workspaceId)?.policyOverride
+  if (!override) return base
+  return {
+    ...base,
+    ...(override.permissionMode !== undefined && { permissionMode: override.permissionMode }),
+    ...(override.mcps !== undefined && { mcps: override.mcps }),
+    ...(override.disabledTools !== undefined && { disabledTools: override.disabledTools })
+  }
 }
 
 // The running agent keeps its own identity, memory directory, paths and task permissions.

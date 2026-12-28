@@ -77,7 +77,7 @@ export function inspectProjectBindingTx(tx: DbOrTx, workspaceId: string) {
 }
 
 function describeProject(row: ProjectRecord): ProjectScope {
-  const { workspaceId, state, instructions, revision, managed } = row.project
+  const { workspaceId, state, instructions, policyOverride, revision, managed } = row.project
   const { name } = row
   const { status } = inspectProject(row)
   return {
@@ -85,6 +85,7 @@ function describeProject(row: ProjectRecord): ProjectScope {
     name,
     state,
     instructions,
+    ...(policyOverride !== null && policyOverride !== undefined ? { policyOverride } : {}),
     revision,
     managed,
     binding: status === 'bound' || status === 'unbound' ? status : 'needs_repair'
