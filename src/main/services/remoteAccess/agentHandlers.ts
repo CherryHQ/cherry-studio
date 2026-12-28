@@ -32,6 +32,7 @@ import {
   readPersistedFileContent,
   sliceContent
 } from './agentQueries'
+import { createSessionManagementHandlers } from './agentSessionManagementHandlers'
 import type { AgentSubscriptions } from './agentSubscriptions'
 import { getTask, getTaskRun, listTasks, listTaskRuns, readTaskContent } from './agentTaskQueries'
 import {
@@ -64,6 +65,7 @@ export function registerAgentMethods(
 
   const allHandlers = {
     ...taskHandlers,
+    ...createSessionManagementHandlers(ctx),
     'agent.agents.list': async ({ cursor, limit }) => {
       const page = await listAgents(cursor, limit)
       access.requireAgent()
@@ -93,7 +95,9 @@ export function registerAgentMethods(
       queryPage((attemptLimit) => {
         const page = listSessions({ ...params, limit: attemptLimit })
         return {
-          items: buildSessionSummaries(page.items, (sessionId) => hub.activeExecutionId(sessionId)),
+          items: buildSessionSummaries(page.items, (sessionId) =>
+            params.inTrash ? undefined : hub.activeExecutionId(sessionId)
+          ),
           nextCursor: page.nextCursor
         }
       }, params.limit),

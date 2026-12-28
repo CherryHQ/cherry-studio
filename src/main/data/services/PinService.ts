@@ -27,8 +27,9 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { type PinRow, pinTable } from '@data/db/schemas/pin'
 import { classifySqliteError } from '@data/db/sqliteErrors'
-import type { DbType } from '@data/db/types'
+import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
+import { Emitter, type Event } from '@main/core/lifecycle'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreatePinDto } from '@shared/data/api/schemas/pins'
@@ -38,6 +39,13 @@ import type { Pin } from '@shared/data/types/pin'
 
 import { applyScopedMoves, insertWithOrderKey } from './utils/orderKey'
 import { timestampToISO } from './utils/rowMappers'
+
+export type PinEntityType = EntityType
+export type PinChangeEvent = {
+  entityType: PinEntityType
+  entityId: string
+  pinned: boolean
+}
 
 const logger = loggerService.withContext('DataApi:PinService')
 const SQLITE_INARRAY_CHUNK = 500
@@ -80,6 +88,9 @@ function notifyPinReadModelChange(pins: readonly Pin[], kind: 'membership' | 'or
 }
 
 export class PinService {
+  private readonly pinChanged = new Emitter<PinChangeEvent>()
+  readonly onPinChanged: Event<PinChangeEvent> = this.pinChanged.event
+
   private get db() {
     return application.get('DbService').getDb()
   }
@@ -95,6 +106,37 @@ export class PinService {
       .orderBy(asc(pinTable.orderKey))
       .all()
     return rows.map(rowToPin)
+  }
+
+  /**
+   * Batch lookup of pinned entity IDs within one entityType.
+   */
+  getPinnedEntityIds(entityType: EntityType, entityIds: readonly string[]): Set<string> {
+    const uniqueIds = [...new Set(entityIds)]
+    if (uniqueIds.length === 0) return new Set()
+    const pinned = new Set<string>()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = this.db
+        .select({ entityId: pinTable.entityId })
+        .from(pinTable)
+        .where(and(eq(pinTable.entityType, entityType), inArray(pinTable.entityId, idChunk)))
+        .all()
+      for (const row of rows) pinned.add(row.entityId)
+    }
+    return pinned
+  }
+
+  /**
+   * Check whether a single (entityType, entityId) is pinned.
+   */
+  isPinned(entityType: EntityType, entityId: string): boolean {
+    const [row] = this.db
+      .select({ id: pinTable.id })
+      .from(pinTable)
+      .where(and(eq(pinTable.entityType, entityType), eq(pinTable.entityId, entityId)))
+      .limit(1)
+      .all()
+    return Boolean(row)
   }
 
   /**
@@ -126,47 +168,49 @@ export class PinService {
    * the TOCTOU concurrency fallback.
    */
   pin(dto: CreatePinDto): Pin {
-    const result = this.db.transaction((tx) => {
-      const [existing] = tx
+    const result = this.db.transaction((tx) => this.pinTx(tx, dto))
+    if (result.created) this.notifyPinChange(result.pin, true)
+    return result.pin
+  }
+
+  pinTx(tx: DbOrTx, dto: CreatePinDto): { pin: Pin; created: boolean } {
+    const [existing] = tx
+      .select()
+      .from(pinTable)
+      .where(and(eq(pinTable.entityType, dto.entityType), eq(pinTable.entityId, dto.entityId)))
+      .limit(1)
+      .all()
+    if (existing) return { pin: rowToPin(existing), created: false }
+
+    try {
+      const inserted = insertWithOrderKey(
+        tx,
+        pinTable,
+        { entityType: dto.entityType, entityId: dto.entityId },
+        {
+          pkColumn: pinTable.id,
+          scope: eq(pinTable.entityType, dto.entityType)
+        }
+      )
+      const mapped = rowToPin(inserted as PinRow)
+      logger.info('Created pin', {
+        id: mapped.id,
+        entityType: mapped.entityType,
+        entityId: mapped.entityId
+      })
+      return { pin: mapped, created: true }
+    } catch (e) {
+      if (classifySqliteError(e)?.kind !== 'unique') throw e
+
+      const [winner] = tx
         .select()
         .from(pinTable)
         .where(and(eq(pinTable.entityType, dto.entityType), eq(pinTable.entityId, dto.entityId)))
         .limit(1)
         .all()
-      if (existing) return { pin: rowToPin(existing), created: false }
-
-      try {
-        const inserted = insertWithOrderKey(
-          tx,
-          pinTable,
-          { entityType: dto.entityType, entityId: dto.entityId },
-          {
-            pkColumn: pinTable.id,
-            scope: eq(pinTable.entityType, dto.entityType)
-          }
-        )
-        const mapped = rowToPin(inserted as PinRow)
-        logger.info('Created pin', {
-          id: mapped.id,
-          entityType: mapped.entityType,
-          entityId: mapped.entityId
-        })
-        return { pin: mapped, created: true }
-      } catch (e) {
-        if (classifySqliteError(e)?.kind !== 'unique') throw e
-
-        const [winner] = tx
-          .select()
-          .from(pinTable)
-          .where(and(eq(pinTable.entityType, dto.entityType), eq(pinTable.entityId, dto.entityId)))
-          .limit(1)
-          .all()
-        if (!winner) throw e
-        return { pin: rowToPin(winner), created: false }
-      }
-    })
-    if (result.created) notifyPinReadModelChange([result.pin], 'membership')
-    return result.pin
+      if (!winner) throw e
+      return { pin: rowToPin(winner), created: false }
+    }
   }
 
   /**
@@ -179,8 +223,35 @@ export class PinService {
       throw DataApiErrorFactory.notFound('Pin', id)
     }
 
-    notifyPinReadModelChange([rowToPin(row)], 'membership')
+    this.notifyPinChange(rowToPin(row), false)
     logger.info('Deleted pin', { id })
+  }
+
+  /**
+   * Idempotent unpin by (entityType, entityId). Returns true if a pin was removed.
+   */
+  unpinByEntity(entityType: EntityType, entityId: string): boolean {
+    const removed = this.unpinByEntityTx(this.db, entityType, entityId)
+    if (!removed) return false
+    this.notifyPinChange(removed, false)
+    return true
+  }
+
+  unpinByEntityTx(tx: Pick<DbType, 'delete'>, entityType: EntityType, entityId: string): Pin | undefined {
+    const [row] = tx
+      .delete(pinTable)
+      .where(and(eq(pinTable.entityType, entityType), eq(pinTable.entityId, entityId)))
+      .returning()
+      .all()
+    if (!row) return undefined
+    logger.info('Deleted pin by entity', { id: row.id, entityType, entityId })
+    return rowToPin(row)
+  }
+
+  /** Publish after a caller-owned transaction pins or unpins via `pinTx` / `unpinByEntityTx`. */
+  notifyPinChange(pin: Pin, pinned: boolean): void {
+    notifyPinReadModelChange([pin], 'membership')
+    this.pinChanged.fire({ entityType: pin.entityType, entityId: pin.entityId, pinned })
   }
 
   /**

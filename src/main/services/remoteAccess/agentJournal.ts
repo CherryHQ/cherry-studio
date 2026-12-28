@@ -1374,6 +1374,12 @@ class RemoteAgentListener implements StreamListener {
 export class RemoteAgentHub {
   readonly uploads = new RemoteUploads()
   private readonly journals = new Map<string, SessionJournal>()
+  private readonly evictionListeners = new Set<(sessionId: string) => void>()
+
+  onEvict(listener: (sessionId: string) => void): () => void {
+    this.evictionListeners.add(listener)
+    return () => this.evictionListeners.delete(listener)
+  }
 
   publishSession(sessionId: string, messagesChanged = false): void {
     this.journals.get(sessionId)?.publishSession(messagesChanged)
@@ -1385,9 +1391,11 @@ export class RemoteAgentHub {
 
   evictSession(sessionId: string): void {
     const journal = this.journals.get(sessionId)
-    if (!journal) return
-    journal.dispose()
-    this.journals.delete(sessionId)
+    if (journal) {
+      journal.dispose()
+      this.journals.delete(sessionId)
+    }
+    for (const listener of [...this.evictionListeners]) listener(sessionId)
   }
 
   journal(sessionId: string): SessionJournal {

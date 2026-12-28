@@ -17,6 +17,7 @@ import {
   partSchema,
   sessionSchema
 } from './resources'
+import { sessionManagementMethods } from './sessionManagement'
 import { taskMethods } from './tasks'
 import {
   uploadMetadataSchema,
@@ -36,6 +37,7 @@ export type AgentAvatar = z.infer<typeof agentAvatarSchema>
 
 export const agentMethods = {
   ...taskMethods,
+  ...sessionManagementMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
     pageOf(
@@ -72,6 +74,8 @@ export const agentMethods = {
       agentId: opaqueId.optional(),
       workspaceId: opaqueId.optional(),
       taskId: opaqueId.optional(),
+      search: unicodeText.max(256).optional(),
+      inTrash: z.boolean().optional(),
       ...pageParams
     }),
     pageOf(sessionSchema)

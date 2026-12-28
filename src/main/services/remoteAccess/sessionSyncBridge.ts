@@ -1,4 +1,5 @@
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { pinService } from '@data/services/PinService'
 import type { Disposable } from '@main/core/lifecycle'
 
 import type { RemoteAgentHub } from './agentJournal'
@@ -11,7 +12,13 @@ export function attachSessionSyncBridge(hub: RemoteAgentHub): Disposable {
   const disposables: Disposable[] = [
     agentSessionService.onSessionUpdated(({ sessionId, messagesChanged }) =>
       hub.publishSession(sessionId, messagesChanged)
-    )
+    ),
+    agentSessionService.onSessionsDeleted(({ sessionIds }) => {
+      for (const sessionId of sessionIds) hub.evictSession(sessionId)
+    }),
+    pinService.onPinChanged(({ entityType, entityId }) => {
+      if (entityType === 'session') hub.publishSession(entityId, false)
+    })
   ]
   return {
     dispose() {

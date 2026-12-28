@@ -26,7 +26,12 @@ export const sessionSchema = z.looseObject({
   updatedAt: timestamp,
   historyRevision: decimal,
   activeExecutionId: opaqueId.optional(),
-  idleRevision: decimal.optional()
+  idleRevision: decimal.optional(),
+  pinned: z.boolean().optional(),
+  completedAt: timestamp.nullable().optional(),
+  linkedSource: z.enum(['scheduled', 'channel']).optional(),
+  lastActivityAt: timestamp.optional(),
+  deletedAt: timestamp.optional()
 })
 export const executionSchema = z
   .looseObject({

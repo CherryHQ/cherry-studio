@@ -1281,6 +1281,11 @@ export class AgentService {
     this.notifyReadModelChange([id], 'membership')
     promptService.notifyTargetBindingsChanged()
     pinService.notifyPurged()
+    if (impact.purgedSessionIds && impact.purgedSessionIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(impact.purgedSessionIds, true)
+    } else if (impact.deletedSessionIds && impact.deletedSessionIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(impact.deletedSessionIds, false)
+    }
   }
 
   deleteAgentTx(tx: DbOrTx, id: string): { rowsAffected: number } {

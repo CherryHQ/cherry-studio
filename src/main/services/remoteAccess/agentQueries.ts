@@ -26,6 +26,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
+import { pinService } from '@data/services/PinService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
@@ -324,18 +325,51 @@ export function sliceContent(
   }
 }
 
-export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?: string): AgentSession | undefined {
+export function mapLinkedSource(linkedSource: AgentSessionEntity['linkedSource']): AgentSession['linkedSource'] {
+  if (linkedSource === undefined) return undefined
+  switch (linkedSource) {
+    case 'scheduled':
+      return 'scheduled'
+    case 'channel':
+      return 'channel'
+    default:
+      return linkedSource satisfies never
+  }
+}
+
+function mapWorkspaceKind(type: AgentSessionEntity['workspace']['type']): NonNullable<AgentSession['workspaceKind']> {
+  switch (type) {
+    case 'system':
+      return 'system'
+    case 'user':
+      return 'registered'
+    default:
+      return type satisfies never
+  }
+}
+
+export function toSessionSummary(
+  session: AgentSessionEntity,
+  activeExecutionId?: string,
+  pinned = pinService.isPinned('session', session.id)
+): AgentSession | undefined {
   if (!session.agentId) return undefined
   const historyRevision = revisionOf(session.updatedAt)
+  const linkedSource = mapLinkedSource(session.linkedSource)
   return {
     sessionId: session.id,
     agentId: session.agentId,
     workspaceId: session.workspaceId,
-    workspaceKind: session.workspace.type === 'system' ? 'system' : 'registered',
+    workspaceKind: mapWorkspaceKind(session.workspace.type),
     title: session.name,
     updatedAt: new Date(session.updatedAt).toISOString(),
     historyRevision,
-    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision })
+    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision }),
+    pinned,
+    completedAt: session.completedAt != null ? new Date(session.completedAt).toISOString() : null,
+    ...(linkedSource ? { linkedSource } : {}),
+    lastActivityAt: new Date(session.lastActivityAt).toISOString(),
+    ...(session.deletedAt != null ? { deletedAt: new Date(session.deletedAt).toISOString() } : {})
   }
 }
 
@@ -344,7 +378,13 @@ export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
 ): AgentSession[] {
-  return sessions.flatMap((session) => toSessionSummary(session, resolveActiveExecutionId(session.id)) ?? [])
+  const pinnedIds = pinService.getPinnedEntityIds(
+    'session',
+    sessions.map((session) => session.id)
+  )
+  return sessions.flatMap(
+    (session) => toSessionSummary(session, resolveActiveExecutionId(session.id), pinnedIds.has(session.id)) ?? []
+  )
 }
 
 export function getSession(sessionId: string): AgentSessionEntity {
@@ -1018,9 +1058,15 @@ export function listSessions(query: AgentParams<'agent.sessions.list'>): {
   items: AgentSessionEntity[]
   nextCursor: string | null
 } {
+  if (query.inTrash && query.taskId) {
+    return { items: [], nextCursor: null }
+  }
   const options = {
     agentId: query.agentId,
     workspaceId: query.workspaceId,
+    q: query.search,
+    inTrash: query.inTrash,
+    requireAgent: true,
     cursor: query.cursor,
     limit: query.limit ?? DEFAULT_PAGE
   }

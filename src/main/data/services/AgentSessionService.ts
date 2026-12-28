@@ -92,6 +92,12 @@ const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
 const SQLITE_INARRAY_CHUNK = 500
 const conversationFilter = eq(sessionsTable.type, 'conversation')
+// MAX is NULL without links and 0 when every link is unbound, so a bound conversation keeps its own source:
+// creating a task from a conversation binds it, and Work hides the scheduled source by default.
+const linkedSourceSql = sql<'scheduled' | 'channel' | null>`CASE
+  WHEN (SELECT MAX(${agentTaskConversationTable.isBound}) FROM ${agentTaskConversationTable} WHERE ${agentTaskConversationTable.sessionId} = ${sessionsTable.id}) = 0 THEN 'scheduled'
+  WHEN EXISTS (SELECT 1 FROM ${agentChannelSessionTable} WHERE ${agentChannelSessionTable.sessionId} = ${sessionsTable.id}) THEN 'channel'
+END`
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
 // agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
 type AgentSessionPatch = Omit<UpdateAgentSessionDto, 'completed'> & {
@@ -287,6 +293,13 @@ export class AgentSessionService {
   }
   private readonly sessionUpdated = new Emitter<{ sessionId: string; messagesChanged?: boolean }>()
   readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
+  private readonly sessionsDeleted = new Emitter<{ sessionIds: readonly string[]; permanent: boolean }>()
+  readonly onSessionsDeleted: Event<{ sessionIds: readonly string[]; permanent: boolean }> = this.sessionsDeleted.event
+
+  notifySessionsDeleted(sessionIds: readonly string[], permanent: boolean): void {
+    if (sessionIds.length === 0) return
+    this.sessionsDeleted.fire({ sessionIds: [...new Set(sessionIds)], permanent })
+  }
 
   notifyModelUpdated(sessionId: string): void {
     this.notifyReadModelChange([sessionId], 'projection')
@@ -359,6 +372,7 @@ export class AgentSessionService {
         routeParams: { sessionId }
       }))
     ])
+    this.notifySessionsDeleted(sessionIds, true)
   }
 
   listAddressableByCursor(query: {
@@ -705,6 +719,7 @@ export class AgentSessionService {
     const [row] = db
       .select({
         session: sessionsTable,
+        linkedSource: linkedSourceSql,
         importMetadata: importedMetadataSql(sessionsTable.id),
         workspace: agentWorkspaceTable,
         environment: agentWorkspaceEnvironmentTable
@@ -1146,7 +1161,9 @@ export class AgentSessionService {
    * session to the top independent of its own `orderKey`, so both rails share
    * one pagination contract; sorting is applied before reading each page.
    */
-  listByCursor(query: ListAgentSessionsQuery & { taskId?: string }): CursorPaginationResponse<AgentSessionEntity> {
+  listByCursor(
+    query: ListAgentSessionsQuery & { taskId?: string; q?: string; requireAgent?: boolean }
+  ): CursorPaginationResponse<AgentSessionEntity> {
     const db = application.get('DbService').getDb()
     const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT)
     const cursor = decodePinnedListCursor(query.cursor, 'agent-session')
@@ -1166,12 +1183,8 @@ export class AgentSessionService {
     const agentFilter = query.agentId ? eq(sessionsTable.agentId, query.agentId) : undefined
     const workspaceFilter = query.workspaceId ? eq(sessionsTable.workspaceId, query.workspaceId) : undefined
     const idFilter = query.ids ? inArray(sessionsTable.id, query.ids) : undefined
-    // MAX is NULL without links and 0 when every link is unbound, so a bound conversation keeps its own source:
-    // creating a task from a conversation binds it, and Work hides the scheduled source by default.
-    const linkedSource = sql<'scheduled' | 'channel' | null>`CASE
-      WHEN (SELECT MAX(${agentTaskConversationTable.isBound}) FROM ${agentTaskConversationTable} WHERE ${agentTaskConversationTable.sessionId} = ${sessionsTable.id}) = 0 THEN 'scheduled'
-      WHEN EXISTS (SELECT 1 FROM ${agentChannelSessionTable} WHERE ${agentChannelSessionTable.sessionId} = ${sessionsTable.id}) THEN 'channel'
-    END`
+    const searchFilter = buildSearchPredicate(query.q)
+    const requireAgentFilter = query.requireAgent ? isNotNull(sessionsTable.agentId) : undefined
     const taskIdFilter = query.taskId
       ? inArray(sessionsTable.id, agentTaskConversationService.linkedSessionIdsQuery(db, query.taskId))
       : undefined
@@ -1190,7 +1203,7 @@ export class AgentSessionService {
       const pinRows = db
         .select({
           session: sessionsTable,
-          linkedSource,
+          linkedSource: linkedSourceSql,
           importMetadata: importedMetadataSql(sessionsTable.id),
           workspace: agentWorkspaceTable,
           environment: agentWorkspaceEnvironmentTable,
@@ -1208,6 +1221,8 @@ export class AgentSessionService {
             agentFilter,
             workspaceFilter,
             idFilter,
+            searchFilter,
+            requireAgentFilter,
             activeAgentFilter,
             isNull(sessionsTable.deletedAt),
             pinAfter
@@ -1252,6 +1267,8 @@ export class AgentSessionService {
       agentFilter,
       workspaceFilter,
       idFilter,
+      searchFilter,
+      requireAgentFilter,
       activeAgentFilter,
       inTrash ? isNotNull(sessionsTable.deletedAt) : isNull(sessionsTable.deletedAt),
       notInArray(sessionsTable.id, pinnedSubquery)
@@ -1275,7 +1292,7 @@ export class AgentSessionService {
     const sessionRows = db
       .select({
         session: sessionsTable,
-        linkedSource,
+        linkedSource: linkedSourceSql,
         importMetadata: importedMetadataSql(sessionsTable.id),
         workspace: agentWorkspaceTable,
         environment: agentWorkspaceEnvironmentTable
@@ -1414,6 +1431,101 @@ export class AgentSessionService {
     notifyDataApiDataChange(effects)
     this.sessionUpdated.fire({ sessionId: id })
     return this.getById(id)
+  }
+
+  /**
+   * Atomically update conversation metadata (rename, completion, pin) in one transaction.
+   * Preserves `updatedAt` for pin-only and completion-only edits.
+   */
+  updateMetadata(
+    sessionId: string,
+    dto: { name?: string; isNameManuallyEdited?: boolean; completed?: boolean; pinned?: boolean }
+  ): AgentSessionEntity {
+    const sessionPatch: AgentSessionPatch = {}
+    if (dto.name !== undefined) {
+      sessionPatch.name = dto.name
+      sessionPatch.isNameManuallyEdited = dto.isNameManuallyEdited ?? true
+    } else if (dto.isNameManuallyEdited !== undefined) {
+      sessionPatch.isNameManuallyEdited = dto.isNameManuallyEdited
+    }
+    if (dto.completed !== undefined) {
+      sessionPatch.completedAt = dto.completed ? Date.now() : null
+    }
+    const hasSessionPatch = Object.keys(sessionPatch).length > 0
+    if (!hasSessionPatch && dto.pinned === undefined) return this.getConversationById(sessionId)
+
+    const outcome = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const [conversation] = tx
+            .select({ id: sessionsTable.id })
+            .from(sessionsTable)
+            .where(and(eq(sessionsTable.id, sessionId), conversationFilter, isNull(sessionsTable.deletedAt)))
+            .limit(1)
+            .all()
+          if (!conversation) throw DataApiErrorFactory.notFound('Session', sessionId)
+
+          if (hasSessionPatch) {
+            const updated = this.updateTx(tx, sessionId, sessionPatch)
+            if (!updated.row) throw DataApiErrorFactory.notFound('Session', sessionId)
+          }
+
+          let changedPin: { pin: ReturnType<typeof pinService.pin>; pinned: boolean } | undefined
+          if (dto.pinned === true) {
+            const pinResult = pinService.pinTx(tx, { entityType: 'session', entityId: sessionId })
+            if (pinResult.created) changedPin = { pin: pinResult.pin, pinned: true }
+          } else if (dto.pinned === false) {
+            const removed = pinService.unpinByEntityTx(tx, 'session', sessionId)
+            if (removed) changedPin = { pin: removed, pinned: false }
+          }
+
+          return { changedPin }
+        }),
+      defaultHandlersFor('Session', sessionId)
+    )
+
+    if (hasSessionPatch) {
+      const effects = agentSessionReadModelEffects([sessionId], 'projection')
+      if (dto.name !== undefined) effects.push({ endpoint: '/ai-usage-records/local', kind: 'projection' })
+      notifyDataApiDataChange(effects)
+    }
+    if (outcome.changedPin) {
+      pinService.notifyPinChange(outcome.changedPin.pin, outcome.changedPin.pinned)
+    }
+    if (hasSessionPatch || outcome.changedPin) {
+      this.sessionUpdated.fire({ sessionId, messagesChanged: false })
+    }
+    return this.getConversationById(sessionId)
+  }
+
+  setSessionPinned(sessionId: string, pinned: boolean): AgentSessionEntity {
+    return this.updateMetadata(sessionId, { pinned })
+  }
+
+  getDeletedAt(id: string): string | undefined {
+    const [row] = application
+      .get('DbService')
+      .getDb()
+      .select({ deletedAt: sessionsTable.deletedAt })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, id), isNotNull(sessionsTable.deletedAt)))
+      .limit(1)
+      .all()
+    return row?.deletedAt != null ? timestampToISO(row.deletedAt) : undefined
+  }
+
+  /** Validate that `id` is a trashed conversation owned by a live, non-trashed Agent. */
+  assertRestorableConversation(id: string): void {
+    const [row] = application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
+      .innerJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
+      .where(and(eq(sessionsTable.id, id), conversationFilter, isNotNull(sessionsTable.deletedAt)))
+      .limit(1)
+      .all()
+    if (!row) throw DataApiErrorFactory.notFound('Session', id)
   }
 
   updateTx(
@@ -1705,7 +1817,10 @@ export class AgentSessionService {
       publishTaskReadModelChanges(taskScheduleIds)
       getDataService('AgentSessionMessageService').publishDeliveryChanges(deliveryResults)
       this.notifyReadModelChange(trashedIds, 'membership')
-      if (trashedIds.length > 0) pinService.notifyPurged()
+      if (trashedIds.length > 0) {
+        pinService.notifyPurged()
+        this.notifySessionsDeleted(trashedIds, false)
+      }
       return { deletedIds: trashedIds, taskScheduleIds, deliveryResults }
     }
 
@@ -1732,6 +1847,7 @@ export class AgentSessionService {
     if (result.deletedIds.length > 0) {
       evictAgentWorkbenchTabGroups(result.deletedIds)
       pinService.notifyPurged()
+      this.notifySessionsDeleted(result.deletedIds, true)
     }
     return result
   }
@@ -1829,6 +1945,7 @@ export class AgentSessionService {
     if (result.deletedIds.length > 0) {
       if (options.permanent === true) evictAgentWorkbenchTabGroups(result.deletedIds)
       pinService.notifyPurged()
+      this.notifySessionsDeleted(result.deletedIds, options.permanent === true)
     }
     logger.info(options.permanent === true ? 'Permanently deleted sessions' : 'Moved sessions to Recycle Bin', {
       count: result.deletedIds.length
@@ -1957,17 +2074,23 @@ export class AgentSessionService {
   }
 
   restore(id: string): AgentSessionEntity {
-    const db = application.get('DbService').getDb()
+    const row = application.get('DbService').withWriteTx((tx) => {
+      const [target] = tx
+        .select({ id: sessionsTable.id, agentId: sessionsTable.agentId })
+        .from(sessionsTable)
+        .where(and(eq(sessionsTable.id, id), conversationFilter, isNotNull(sessionsTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!target) throw DataApiErrorFactory.notFound('Session', id)
 
-    const [row] = db
-      .update(sessionsTable)
-      .set({ deletedAt: null })
-      .where(
-        and(or(eq(sessionsTable.id, id), eq(sessionsTable.ownerSessionId, id)), isNotNull(sessionsTable.deletedAt))
-      )
-      .returning({ id: sessionsTable.id, agentId: sessionsTable.agentId })
-      .all()
-    if (!row) throw DataApiErrorFactory.notFound('Session', id)
+      tx.update(sessionsTable)
+        .set({ deletedAt: null })
+        .where(
+          and(or(eq(sessionsTable.id, id), eq(sessionsTable.ownerSessionId, id)), isNotNull(sessionsTable.deletedAt))
+        )
+        .run()
+      return target
+    })
 
     this.notifyReadModelChange([id], 'membership', row.agentId)
     logger.info('Restored session', { id })
@@ -2076,7 +2199,10 @@ export class AgentSessionService {
     this.notifyReadModelChange(result.deletedIds, 'membership', undefined, {
       touchedRunReports: result.touchedRunReports
     })
-    if (result.deletedIds.length > 0) evictAgentWorkbenchTabGroups(result.deletedIds)
+    if (result.deletedIds.length > 0) {
+      evictAgentWorkbenchTabGroups(result.deletedIds)
+      this.notifySessionsDeleted(result.deletedIds, true)
+    }
     pinService.notifyPurged()
     logger.info('Deleted user workspace', {
       workspaceId,
@@ -2149,6 +2275,7 @@ export class AgentSessionService {
     if (result.deletedIds.length > 0) {
       if (options.permanent === true) evictAgentWorkbenchTabGroups(result.deletedIds)
       pinService.notifyPurged()
+      this.notifySessionsDeleted(result.deletedIds, options.permanent === true)
     }
     logger.info(
       options.permanent === true ? 'Permanently deleted agent sessions' : 'Moved agent sessions to Recycle Bin',
