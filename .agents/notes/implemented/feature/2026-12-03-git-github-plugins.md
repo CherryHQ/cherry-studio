@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-03-git-github-plugins.zh.md)
 
-The [host extension proposal](../../proposed/architecture/2026-12-28-plugin-host-extensions.md) replaces the original built-in GitHub bootstrap. Git remains built in and retains repository operations and worktree ownership.
+The [host extension decision](../architecture/2026-12-28-plugin-host-extensions.md) replaces the original built-in GitHub bootstrap. Git remains built in and retains repository operations and worktree ownership.
 
 ## Problem
 

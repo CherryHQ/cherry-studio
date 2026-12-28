@@ -1,6 +1,6 @@
 # Agent Note: 独立于插件展示位置的 GenUI 内容表达协议
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-28-gen-ui-content-protocol.md) | 中文
 
@@ -12,7 +12,7 @@ Status: proposed
 
 [服务端 TSX](../../../../packages/plugin-sdk/src/server/genUi.ts) 已能组合可移植的节点。[GitHub 摘要](../../../../plugins/github/src/worker/ReviewSummary.tsx)使用 React 状态筛选这些节点。[宿主投影逻辑](../../../../src/renderer/services/SurfaceWorker.ts)从当前服务端文档恢复每个绑定按钮的可见内容。
 
-目前[插件声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)反过来依赖 `GenUiIconName` 表达入口图标。即使工作区来源没有 GenUI 展示树，[插槽适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)仍会去内容渲染器查找图标。这样每增加一个插件 Logo，就要扩充模型输出、历史记录和其他读取器共享的词表。
+此前[插件声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)依赖 `GenUiIconName` 表达入口图标。即使工作区来源没有展示树，也要去内容渲染器查找图标。现在由[插槽适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)独立解析包内图标，模型输出、历史记录和其他读取器共享的词表保持不变。
 
 ## 限界上下文与领域模型
 
@@ -27,8 +27,8 @@ Status: proposed
 
 ## 所有权与边界
 
-- [GenUI 组合协议](../../implemented/architecture/2026-12-27-gen-ui-composition.md)负责节点语义、子节点角色、局部编辑、可读降级与文本投影。桌面端通过现有的 [json-render 注册表](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx)映射到遵循主题的 Cherry 控件。
-- 插件提供本地化内容和服务端降级视图。获准的[实时视图](../../implemented/architecture/2026-12-27-gen-ui-live-views.md)可以在 Worker 内使用 React 状态和回调。宿主管理 DOM、键盘行为和无障碍。
+- [GenUI 组合协议](2026-12-27-gen-ui-composition.md)负责节点语义、子节点角色、局部编辑、可读降级与文本投影。桌面端通过现有的 [json-render 注册表](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx)映射到遵循主题的 Cherry 控件。
+- 插件提供本地化内容和服务端降级视图。获准的[实时视图](2026-12-27-gen-ui-live-views.md)可以在 Worker 内使用 React 状态和回调。宿主管理 DOM、键盘行为和无障碍。
 - [宿主扩展协议](2026-12-28-plugin-host-extensions.md)决定位置、入口图标和允许的交互。插件服务端拥有业务事实。主进程解析导航并执行审批流程。对话领域负责保存原始输入和显式提交消息。
 
 ## 不变量
@@ -44,6 +44,9 @@ Status: proposed
 flowchart TD
   Chat[Chat tool input or saved answer] --> Reader[Portable document reader]
   Server[Server TSX] --> Host[One scoped reading in the host]
+  Server -->|Badge or setup guidance| Compact[Host checks read-only content]
+  Compact -->|Supported| Reader
+  Compact -->|Unsupported| Text[Text only, no actions]
   Host --> Fallback[Current fallback document]
   Fallback --> Reader
   Host -->|Display props| Worker[Approved React Worker]
@@ -67,7 +70,7 @@ flowchart TD
 
 在组件目录中加入 GitHub 专用行类型或包资源解析器，会让可移植文档的读取器依赖已安装的插件。额外的表达式语言会重复实现 React 状态和现有本地控件的能力。在窗口中运行插件 React 会丢失隔离，每行嵌入页面又会丢失宿主布局能力。
 
-## 提案
+## 决策
 
 ### 按需要选择最简单的展示方式
 
@@ -99,17 +102,17 @@ flowchart TD
 
 ## 兼容性与迁移
 
-保留[协议核心](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md)、现有 TSX 转换、Worker 授权和[恢复规则](../../implemented/architecture/2026-12-27-plugin-slot-web-worker.md)。在包接入时读取旧贡献的图标名称。先将调用方迁到插槽契约，再从新注册路径移除旧查找逻辑。保留已发布的图标名称、旧版标量行和原始 `render_ui` 参数。无需改写文档、增加求值器、RPC 分发器或后端服务。
+保留[协议核心](2026-12-14-gen-ui-protocol-core-module.md)、现有 TSX 转换、Worker 授权和[恢复规则](2026-12-27-plugin-slot-web-worker.md)。插槽适配器兼容旧图标名称。读取器保留已发布的图标名称、旧版标量行和原始 `render_ui` 参数。无需改写文档、增加求值器、RPC 分发器或后端服务。
 
-## 验收标准
+## 后果
 
-- AC1 — 更换入口 Logo 或让无页面的插件展示同一份状态内容，均无需改动 GenUI 文档结构。未安装插件时，旧图标符号仍有降级图标和可读文本。 (verification: 协议样例和渲染进程测试)
-- AC2 — 在明暗主题下，状态能放进侧栏行，配置提示在 380 px 宽度下仍可读。只读插槽收到交互树时只展示文本，不分发动作。 (verification: 渲染进程与打包版 Electron)
-- AC3 — 两次挂载中只筛选其中一个，该视图保留焦点，另一个视图的行、徽标计数和偏好不变。没有新增读取、选择或注册。 (verification: Worker 集成测试和 Electron 跟踪)
-- AC4 — 重排后旧手势无效，新激活只打开一次 PR 42。更改业务标签、引用或替换子节点均无法改变目标。 (verification: 投影与主进程发布测试)
-- AC5 — 未授权 Worker 或 Worker 故障时，当前服务端视图仍可打开正确目标。读取失败后旧动作失效。恢复时不重放操作。 (verification: 打包降级与故障回放)
-- AC6 — 停用插件后，离线回答仍保留原始事实、本地控件和文本导出。对话拒绝插件动作，插件视图拒绝提交聊天消息，有效的对话表单仍只发送一次。 (verification: 严格写入、宽松读取和对话渲染测试)
+插件作者可以调整品牌图标和布局，无需改写已保存的文档。作者为紧凑插槽提供可读的回退文本，并用同一次读取生成交互视图和降级内容。宿主约束可用空间、处理无障碍语义并拒绝过期动作。复杂页面交互仍由隔离的 WebView 承载。
 
-## 风险
+## 验证
 
-过窄的紧凑布局会遮住重要状态。应使用键盘和屏幕阅读器标签对照降级视图和 Worker 视图中的同一批样例。如果降级视图和 Worker 各用一份事实，两者可能出现偏差。应从同一份读取结果派生，并一起验证两条路径。
+- AC1 — 协议样例和 `PluginSurfaceSlots.test.tsx` 验证文档中的符号与标签可独立使用。两个启动入口使用不同图标，独立状态展示无需页面或新节点类型。
+- AC2 — `SurfacePublication.test.ts` 验证状态区保留文本、移除交互控件。[380 像素宽的引导](https://github.com/CherryHQ/cherry-studio/pull/30633/artifacts/1)和 [62 × 16 像素的 PR 徽标](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1)在两种主题下均无溢出。无障碍标签包含编号和失败的检查数。
+- AC3 — `PluginSurfaceWorker.test.tsx` 和打包测试 `build.test.ts` 验证共享一次读取的两个挂载点相互隔离。键盘筛选保留焦点，没有额外读取或选中记录。另一视图、注册和偏好保持独立。
+- AC4 — Electron 回放中，重新排序后旧手势失效，新手势只打开一次 PR 42。Worker 测试拒绝被修改的标签、动作引用和替换的子节点。主进程根据当前读取校验绑定。
+- AC5 — 仅使用服务端的包能打开同一 PR。`PluginSurfaceWorker.test.tsx` 和 `PluginSurface.test.tsx` 覆盖 Worker 故障、读取失败后动作失效，以及恢复时不重放输入。
+- AC6 — 协议读写测试、`MessageGenUi.test.tsx` 和 Worker 测试覆盖离线回放、局部控件、文本导出和跨上下文动作拒绝。用户显式提交聊天表单只发送一条消息。

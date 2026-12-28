@@ -140,7 +140,7 @@ For example, row `pr-42` can reference `title-42`, `status-42` and `open-42` in 
 
 Chat tools reject plugin-only action references and filters that can hide their own controls. History retains the original input. If a saved document exceeds the structural limits, the reader keeps up to 65,536 characters of display text with no actions. Unreadable cell references leave their column empty. Copy and Markdown export preserve rich-cell order. Nested tables flatten to text before the outer table escapes the cell once.
 
-The [proposed content boundary](../../proposed/architecture/2026-12-28-gen-ui-content-protocol.md) would decouple plugin entry artwork from the document icon catalog and specify how compact slots consume existing nodes. This decision continues to govern composition, local edits, chat replay and text export.
+The [content boundary](2026-12-28-gen-ui-content-protocol.md) decouples plugin entry artwork from the document icon catalog and specifies how compact slots consume existing nodes. This decision continues to govern composition, local edits, chat replay and text export.
 
 ## Consequences
 
