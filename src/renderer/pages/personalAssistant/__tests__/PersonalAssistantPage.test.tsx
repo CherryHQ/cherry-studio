@@ -14,7 +14,13 @@ import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AgentConfigChangePreview } from '@shared/ai/agentConfigToolOutput'
-import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import type {
+  AssistantEntry,
+  ProjectScope,
+  WorkArtifact,
+  WorkCardData
+} from '@shared/data/api/schemas/personalAssistant'
 import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import type { PersonalAssistantComposerProps } from '../PersonalAssistantComposer'
@@ -55,7 +61,10 @@ beforeAll(async () => {
   HTMLElement.prototype.scrollIntoView ??= () => {}
   await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  window.localStorage.removeItem('pa.onboarding.projects.dismissed')
+  vi.restoreAllMocks()
+})
 
 const makeWork = (workRef: string, revision: number): WorkCardData => ({
   workRef,
@@ -72,6 +81,10 @@ async function openPage({
   attachments = [],
   entries = [{ id: 'msg', kind: 'input', text: 'Make the reports', attachments, createdAt: 300 }],
   work = [makeWork('first', 1), makeWork('second', 2)],
+  works,
+  hasMore,
+  scopes = [],
+  workspaces = [],
   approval,
   approvalSource,
   approvals,
@@ -82,6 +95,10 @@ async function openPage({
   attachments?: WorkArtifact[]
   entries?: AssistantEntry[]
   work?: WorkCardData[]
+  works?: WorkCardData[]
+  hasMore?: boolean
+  scopes?: ProjectScope[]
+  workspaces?: AgentWorkspaceEntity[]
   approval?: PersonalAssistantApprovalPreview | Promise<PersonalAssistantApprovalPreview>
   approvalSource?: PersonalAssistantApproval['source']
   approvals?: PersonalAssistantApproval[]
@@ -92,13 +109,19 @@ async function openPage({
   MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', true)
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
-  const conversation = { entries, work }
+  const conversation = { entries, work, ...(hasMore !== undefined ? { hasMore } : {}) }
+  const knownWorks = works ? [...work, ...works] : work
   const reads: Record<string, unknown> = {
     '/pa/conversation': conversation,
-    ...Object.fromEntries(work.map(({ workRef }) => [`/pa/works/${workRef}/process`, { delivered: false, runs: [] }])),
-    ...Object.fromEntries(work.map(({ workRef }) => [`/pa/works/${workRef}/model`, { source: 'worker', model: null }])),
-    '/pa/scopes': [],
-    '/agent-workspaces': [],
+    ...(works !== undefined ? { '/pa/works': works } : {}),
+    ...Object.fromEntries(
+      knownWorks.map(({ workRef }) => [`/pa/works/${workRef}/process`, { delivered: false, runs: [] }])
+    ),
+    ...Object.fromEntries(
+      knownWorks.map(({ workRef }) => [`/pa/works/${workRef}/model`, { source: 'worker', model: null }])
+    ),
+    '/pa/scopes': scopes,
+    '/agent-workspaces': workspaces,
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: 'p::chat', configuration: {} },
     '/models/p::chat': {
       id: 'p::chat',
@@ -1129,4 +1152,184 @@ it('surfaces needs_review work in the pending badge and Needs your attention sid
   const row = list.getByRole('button', { name: /Audit findings/ })
   expect(row).toBeVisible()
   expect(row).toHaveTextContent(en['personal_assistant.work.review_approval'])
+})
+
+it('renders independent /pa/works items in the sidebar and refreshes them on /pa/works updates', async () => {
+  const user = userEvent.setup()
+  const inPage = makeWork('in-page', 1)
+  const offPage: WorkCardData = {
+    ...makeWork('off-page', 2),
+    title: 'Backfill index',
+    status: 'running'
+  }
+  const { reads } = await openPage({
+    work: [inPage],
+    works: [inPage, offPage]
+  })
+
+  const toggle = await screen.findByRole('button', { name: en['navbar.show_sidebar'] })
+  expect(toggle).toHaveTextContent('1 running')
+
+  await user.click(toggle)
+  const listPanel = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  await waitFor(() => expect(listPanel).toBeVisible())
+  const list = within(listPanel)
+  expect(list.getByRole('heading', { name: en['personal_assistant.work.group.running'] })).toBeVisible()
+  await user.click(list.getByRole('button', { name: /Backfill index/ }))
+
+  const detailPanel = await screen.findByRole('complementary', { name: 'Backfill index' })
+  await waitFor(() => expect(detailPanel).toBeVisible())
+  expect(await within(detailPanel).findByText('#off-page')).toBeVisible()
+
+  reads['/pa/works'] = [inPage, { ...offPage, status: 'completed' }]
+  act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/works', kind: 'projection' }]))
+  expect(await within(detailPanel).findByText(en['personal_assistant.work.status.completed'])).toBeVisible()
+})
+
+it('requests paginated conversation history and loads earlier messages when hasMore is true', async () => {
+  const user = userEvent.setup()
+  const latestEntry: AssistantEntry = {
+    id: 'latest',
+    kind: 'input',
+    text: 'Latest message',
+    attachments: [],
+    createdAt: 500
+  }
+  const earlierEntry: AssistantEntry = {
+    id: 'earlier',
+    kind: 'input',
+    text: 'Earlier message',
+    attachments: [],
+    createdAt: 100
+  }
+  const { reads } = await openPage({
+    entries: [latestEntry],
+    work: [],
+    hasMore: true
+  })
+
+  const loadEarlier = await screen.findByRole('button', { name: en['personal_assistant.load_earlier'] })
+  expect(loadEarlier).toBeVisible()
+  expect(dataApiService.get).toHaveBeenCalledWith('/pa/conversation', expect.objectContaining({ query: { limit: 50 } }))
+
+  reads['/pa/conversation'] = { entries: [earlierEntry, latestEntry], work: [], hasMore: false }
+  await user.click(loadEarlier)
+
+  expect(await screen.findByText('Earlier message')).toBeVisible()
+  expect(dataApiService.get).toHaveBeenCalledWith(
+    '/pa/conversation',
+    expect.objectContaining({ query: { limit: 100 } })
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: en['personal_assistant.load_earlier'] })).not.toBeInTheDocument()
+  )
+})
+
+it('shows the 5-minute stall notice only on stalled running work without a pending approval', async () => {
+  await openPage({
+    work: [
+      { ...makeWork('stalled-run', 1), title: 'Long build', status: 'running', stalled: true },
+      { ...makeWork('done-run', 1), title: 'Finished build', status: 'completed', stalled: true }
+    ]
+  })
+
+  const stalledCard = await screen.findByRole('article', { name: 'Long build' })
+  expect(within(stalledCard).getByText(en['personal_assistant.work.stalled'])).toBeVisible()
+
+  const doneCard = screen.getByRole('article', { name: 'Finished build' })
+  expect(within(doneCard).queryByText(en['personal_assistant.work.stalled'])).not.toBeInTheDocument()
+})
+
+it('shows a skippable project onboarding card on empty state and enables selected workspaces via POST /pa/projects', async () => {
+  const user = userEvent.setup()
+  const userWorkspace = (id: string, name: string, type: 'user' | 'system' = 'user'): AgentWorkspaceEntity => ({
+    id,
+    name,
+    path: `/tmp/${id}`,
+    type,
+    orderKey: id,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  })
+  const { reads } = await openPage({
+    entries: [],
+    work: [],
+    scopes: [],
+    workspaces: [
+      userWorkspace('ws-alpha', 'Alpha Repo'),
+      userWorkspace('ws-beta', 'Beta Repo'),
+      userWorkspace('ws-sys', 'System Default', 'system')
+    ]
+  })
+
+  const card = await screen.findByRole('region', { name: en['personal_assistant.onboarding.projects_title'] })
+  expect(within(card).getByText(en['personal_assistant.onboarding.projects_hint'])).toBeVisible()
+  expect(within(card).queryByRole('button', { name: 'System Default' })).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+
+  const enableButton = within(card).getByRole('button', { name: en['personal_assistant.onboarding.enable_selected'] })
+  expect(enableButton).toBeDisabled()
+
+  const alphaChip = within(card).getByRole('button', { name: 'Alpha Repo' })
+  await user.click(alphaChip)
+  expect(alphaChip).toHaveAttribute('aria-pressed', 'true')
+  expect(enableButton).toBeEnabled()
+
+  const enabledScope: ProjectScope = {
+    workspaceId: 'ws-alpha',
+    name: 'Alpha Repo',
+    instructions: '',
+    state: 'active',
+    revision: 1,
+    binding: 'unbound',
+    managed: false
+  }
+  vi.mocked(dataApiService.post).mockImplementation(async (path, options) => {
+    if (path === '/pa/projects') {
+      reads['/pa/scopes'] = [enabledScope]
+      return enabledScope as never
+    }
+    throw new Error(`Unexpected POST ${path} ${JSON.stringify(options)}`)
+  })
+
+  await user.click(enableButton)
+  await waitFor(() =>
+    expect(dataApiService.post).toHaveBeenCalledWith('/pa/projects', { body: { workspaceId: 'ws-alpha' } })
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('region', { name: en['personal_assistant.onboarding.projects_title'] })
+    ).not.toBeInTheDocument()
+  )
+})
+
+it('dismisses the project onboarding card when skipped and persists dismissal in localStorage', async () => {
+  const user = userEvent.setup()
+  await openPage({
+    entries: [],
+    work: [],
+    scopes: [],
+    workspaces: [
+      {
+        id: 'ws-alpha',
+        name: 'Alpha Repo',
+        path: '/tmp/ws-alpha',
+        type: 'user',
+        orderKey: 'a',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      }
+    ]
+  })
+
+  const card = await screen.findByRole('region', { name: en['personal_assistant.onboarding.projects_title'] })
+  await user.click(within(card).getByRole('button', { name: en['personal_assistant.onboarding.skip'] }))
+
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('region', { name: en['personal_assistant.onboarding.projects_title'] })
+    ).not.toBeInTheDocument()
+  )
+  expect(window.localStorage.getItem('pa.onboarding.projects.dismissed')).toBe('true')
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
 })

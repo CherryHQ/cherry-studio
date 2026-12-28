@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-28-pa-sota-l2-orchestration.md
+2026-12-28-pa-sota-l2-orchestration.md: 7618b70d94f7b2efbfe4000e1b2da885fb57b2c6
+2026-12-28-pa-sota-l2-orchestration.zh.md: 82366f4b9dabab3dfb64fac0b22812d3dc880301

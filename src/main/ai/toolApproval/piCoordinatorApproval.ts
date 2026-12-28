@@ -26,6 +26,56 @@ import { toolApprovalRegistry } from './ToolApprovalRegistry'
 import type { McpAccess } from './toolDecision'
 import type { ToolGuardInteractionState } from './toolGuards'
 
+export const MAX_WORKER_TURN_APPROVAL_FAILURES = 3
+export const WORKER_APPROVAL_STORM_BLOCK_REASON =
+  'Too many tool approvals were denied or unavailable in this worker turn. Stop retrying approval-gated actions and report what needs user authorization.'
+
+const MAX_TRACKED_WORKER_TURNS = 256
+const workerApprovalFailures = new Map<string, { sessionId: string; turnRef: string; count: number }>()
+const subscribedRuntimes = new WeakSet<object>()
+
+function workerTurnFailureKey(sessionId: string, turnRef: string): string {
+  return JSON.stringify([sessionId, turnRef])
+}
+
+function ensureWorkerTurnCleanup(): void {
+  const runtime = application.getExisting('AgentSessionRuntimeService')
+  if (!runtime || subscribedRuntimes.has(runtime) || typeof runtime.onTurnTerminal !== 'function') return
+  subscribedRuntimes.add(runtime)
+  runtime.onTurnTerminal((event) => {
+    clearWorkerApprovalFailures(event.sessionId, event.assistantMessageId)
+  })
+}
+
+export function isWorkerApprovalStormTripped(turn: { sessionId: string; turnRef: string }): boolean {
+  const entry = workerApprovalFailures.get(workerTurnFailureKey(turn.sessionId, turn.turnRef))
+  return (entry?.count ?? 0) >= MAX_WORKER_TURN_APPROVAL_FAILURES
+}
+
+export function recordWorkerApprovalFailure(turn: { sessionId: string; turnRef: string }): number {
+  ensureWorkerTurnCleanup()
+  const key = workerTurnFailureKey(turn.sessionId, turn.turnRef)
+  const count = (workerApprovalFailures.get(key)?.count ?? 0) + 1
+  workerApprovalFailures.delete(key)
+  workerApprovalFailures.set(key, { sessionId: turn.sessionId, turnRef: turn.turnRef, count })
+  while (workerApprovalFailures.size > MAX_TRACKED_WORKER_TURNS) {
+    const oldest = workerApprovalFailures.keys().next().value
+    if (oldest === undefined) break
+    workerApprovalFailures.delete(oldest)
+  }
+  return count
+}
+
+export function clearWorkerApprovalFailures(sessionId: string, turnRef?: string): void {
+  if (turnRef !== undefined) {
+    workerApprovalFailures.delete(workerTurnFailureKey(sessionId, turnRef))
+    return
+  }
+  for (const [key, entry] of workerApprovalFailures) {
+    if (entry.sessionId === sessionId) workerApprovalFailures.delete(key)
+  }
+}
+
 /** A worker can route tool approvals and root questions to its PA while staying headless. */
 export function workerApprovalTurn(options: PiInteractionOptions) {
   const { input, contextId, coordinatorRoot, approval } = options
@@ -302,7 +352,8 @@ export function coordinatorAccess(
       'mcp__workspace__list_work',
       'mcp__workspace__reply',
       'mcp__workspace__send_to_user',
-      'mcp__workspace__cancel_work'
+      'mcp__workspace__cancel_work',
+      'mcp__workspace__steer_work'
     ]
     return internal.includes(name) ? { enabled: true, approval: 'auto' } : unavailableMcpTool
   }

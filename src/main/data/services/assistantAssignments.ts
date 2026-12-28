@@ -166,16 +166,30 @@ export function activeAssignmentDeliveryTx(tx: DbOrTx, work: AssistantWorkRow) {
     .get()
 }
 
+export function normalizePolicyOverride(
+  override: UpdateProject['policyOverride']
+): AssistantProjectRow['policyOverride'] | undefined {
+  if (override === undefined) return undefined
+  if (override === null) return null
+  const normalized: NonNullable<AssistantProjectRow['policyOverride']> = {
+    ...(override.permissionMode !== undefined ? { permissionMode: override.permissionMode } : {}),
+    ...(override.mcps !== undefined ? { mcps: override.mcps } : {}),
+    ...(override.disabledTools !== undefined ? { disabledTools: override.disabledTools } : {})
+  }
+  return Object.keys(normalized).length > 0 ? normalized : null
+}
+
 /** Both settings entry points advance the project and its open assignments in the same transaction. */
 export function advanceProjectRevisionTx(
   tx: DbOrTx,
   current: AssistantProjectRow,
-  patch: Pick<UpdateProject, 'state' | 'instructions'> = {}
+  patch: Pick<UpdateProject, 'state' | 'instructions' | 'policyOverride'> = {}
 ) {
   const open = openAssignmentsTx(tx, { project: current.workspaceId })
   if (open.length && patch.state === 'archived')
     throw DataApiErrorFactory.resourceLocked('Project', current.workspaceId, 'open project assignments')
   const changed = patch.instructions !== undefined && patch.instructions !== current.instructions
+  const policyOverride = normalizePolicyOverride(patch.policyOverride)
   const revision = current.revision + 1
   const paused = (patch.state ?? current.state) === 'paused'
   for (const { work, assignment } of open) {
@@ -191,7 +205,12 @@ export function advanceProjectRevisionTx(
       .run()
   }
   tx.update(projects)
-    .set({ revision, instructions: patch.instructions, state: patch.state })
+    .set({
+      revision,
+      instructions: patch.instructions,
+      state: patch.state,
+      ...(policyOverride !== undefined ? { policyOverride } : {})
+    })
     .where(eq(projects.workspaceId, current.workspaceId))
     .run()
 }

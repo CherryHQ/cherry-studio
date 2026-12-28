@@ -39,6 +39,36 @@ describe('buildCoordinatorReminder', () => {
     expect(output).not.toContain(result.summary)
   })
 
+  it('renders active_work, sibling_result, and active_workspace facts cleanly and rejects malformed entries', () => {
+    const output = buildCoordinatorReminder([
+      { kind: 'active_work', workId: 'w1', revision: 2, deliveryId: 'd1', status: 'running' },
+      { kind: 'sibling_result', workId: 'w2', revision: 1, deliveryId: 'd2', status: 'completed' },
+      { kind: 'active_workspace', workspaceId: 'ws-1', ordinaryTurns: 1, workerTurns: 2 },
+      // Zero concurrent turns must be omitted.
+      { kind: 'active_workspace', workspaceId: 'ws-empty', ordinaryTurns: 0, workerTurns: 0 },
+      // Malformed status/id must be discarded.
+      {
+        kind: 'active_work',
+        workId: 'w1',
+        revision: 1,
+        deliveryId: 'd1',
+        status: 'bad' as 'running'
+      },
+      {
+        kind: 'active_workspace',
+        workspaceId: 'ws" />',
+        ordinaryTurns: 1,
+        workerTurns: 0
+      }
+    ])
+
+    expect(output.match(/<\w+ [^>]+\/>/g)).toEqual([
+      '<active_work work_id="w1" revision="2" delivery_id="d1" status="running" />',
+      '<sibling_result work_id="w2" revision="1" delivery_id="d2" status="completed" />',
+      '<active_workspace workspace_id="ws-1" ordinary_turns="1" worker_turns="2" />'
+    ])
+  })
+
   it('discards malformed values that could introduce additional instructions', () => {
     const malformed = [
       { kind: 'work', workId: 'w8', revision: 1, deliveryId: 'r4" />' },

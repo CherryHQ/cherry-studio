@@ -19,6 +19,7 @@ import type {
   AssistantConversation,
   AssistantDestination,
   AssistantEntry,
+  ConversationQuery,
   WorkArtifact,
   WorkCardData,
   WorkSelection
@@ -224,9 +225,32 @@ function workCard(tx: DbOrTx, facts: WorkFacts, projectId?: string | null): Work
   const { work } = facts
   const card = currentCardTx(tx, facts, projectId)
   if (card.status !== 'running') return card
-  const pending = application.getExisting('AgentSessionRuntimeService')?.pendingWorkInteraction?.(work.deliveryId)
-  if (!pending) return card.blocker === 'approval' ? { ...card, status: 'blocked' } : card
-  return { ...card, status: 'blocked', blocker: pending === 'question' ? 'awaiting_answer' : 'awaiting_approval' }
+  const runtime = application.getExisting('AgentSessionRuntimeService')
+  const pending = runtime?.pendingWorkInteraction?.(work.deliveryId)
+  if (pending) {
+    return { ...card, status: 'blocked', blocker: pending === 'question' ? 'awaiting_answer' : 'awaiting_approval' }
+  }
+  if (card.blocker === 'approval') return { ...card, status: 'blocked' }
+  if (!card.blocker) {
+    const turnRef = tx
+      .select({ turnRef: messages.deliveryTurnRef })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, work.deliveryId),
+          eq(messages.sessionId, work.sessionId),
+          eq(messages.deliveryStatus, 'delivering')
+        )
+      )
+      .get()?.turnRef
+    const runtimeWithStalled = runtime as
+      | { isDeliveryStalled?: (sessionId: string, turnRef: string) => boolean }
+      | undefined
+    if (turnRef && runtimeWithStalled?.isDeliveryStalled?.(work.sessionId, turnRef)) {
+      return { ...card, stalled: true }
+    }
+  }
+  return card
 }
 
 function currentCardTx(tx: DbOrTx, facts: WorkFacts, projectId?: string | null): WorkCardData {
@@ -531,7 +555,9 @@ class AssistantPublicationService {
     return uuidv7()
   }
 
-  conversation(coordinatorWorkspaceId?: string): AssistantConversation {
+  conversation(query?: string | ConversationQuery): AssistantConversation {
+    const { coordinatorWorkspaceId, limit, before } =
+      typeof query === 'string' ? { coordinatorWorkspaceId: query } : (query ?? {})
     const tx = application.get('DbService').getDb()
     const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
     if (!binding) unavailable()
@@ -711,7 +737,27 @@ class AssistantPublicationService {
       })
     }
     entries.sort((a, b) => a.createdAt - b.createdAt)
-    return { entries, work }
+    if (limit === undefined && before === undefined) {
+      return { entries, work }
+    }
+    const filtered = before !== undefined ? entries.filter((entry) => entry.createdAt < before) : entries
+    if (limit === undefined || filtered.length <= limit) {
+      return { entries: filtered, work, hasMore: false }
+    }
+    let start = filtered.length - limit
+    const boundaryAt = filtered[start].createdAt
+    while (start > 0 && filtered[start - 1].createdAt === boundaryAt) {
+      start -= 1
+    }
+    const page = filtered.slice(start)
+    if (start === 0) {
+      return { entries: page, work, hasMore: false }
+    }
+    return { entries: page, work, hasMore: true, nextBefore: boundaryAt }
+  }
+
+  isWorkDeliveredTx(tx: DbOrTx, work: AssistantWorkRow): boolean {
+    return this.workReaderTx(tx).facts(work).delivered()
   }
 
   works(workspaceId?: string): WorkCardData[] {

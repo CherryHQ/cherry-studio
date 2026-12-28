@@ -1,4 +1,9 @@
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+
 import { application } from '@application'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessagePartTable, agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
@@ -71,6 +76,91 @@ export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?
   personalAssistantService.assertCoordinatorClaimTx(tx ?? application.get('DbService').getDb(), sessionId, inputId)
 }
 
+function hasCompactionPartTx(db: DbOrTx, sessionId: string, messageId: string): boolean {
+  return Boolean(
+    db
+      .select({ id: agentSessionMessagePartTable.id })
+      .from(agentSessionMessagePartTable)
+      .where(
+        and(
+          eq(agentSessionMessagePartTable.sessionId, sessionId),
+          eq(agentSessionMessagePartTable.messageId, messageId),
+          inArray(agentSessionMessagePartTable.type, ['data-compaction-anchor', 'data-compaction']),
+          sql`coalesce(json_extract(${agentSessionMessagePartTable.payload}, '$.data.status'), 'done') = 'done'`
+        )
+      )
+      .limit(1)
+      .get()
+  )
+}
+
+function shouldInjectActiveWorkTx(db: DbOrTx, sessionId: string, inputId: string): boolean {
+  const current = db
+    .select({
+      id: agentSessionMessageTable.id,
+      parentId: agentSessionMessageTable.parentId,
+      inputContextId: agentSessionMessageTable.inputContextId,
+      createdAt: agentSessionMessageTable.createdAt
+    })
+    .from(agentSessionMessageTable)
+    .where(and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.id, inputId)))
+    .get()
+  if (!current) return false
+
+  if (current.inputContextId) {
+    const contextCount = db
+      .select({ id: agentSessionContextTable.id })
+      .from(agentSessionContextTable)
+      .where(
+        and(
+          eq(agentSessionContextTable.sessionId, sessionId),
+          isNull(agentSessionContextTable.parentContextId),
+          sql`json_type(${agentSessionContextTable.projectionState}, '$.managedSchedule') IS NULL`
+        )
+      )
+      .limit(2)
+      .all().length
+    if (contextCount > 1) {
+      const firstInput = db
+        .select({ id: agentSessionMessageTable.id })
+        .from(agentSessionMessageTable)
+        .where(
+          and(
+            eq(agentSessionMessageTable.sessionId, sessionId),
+            eq(agentSessionMessageTable.inputContextId, current.inputContextId),
+            eq(agentSessionMessageTable.role, 'user'),
+            sql`coalesce(json_extract(${agentSessionMessageTable.data}, '$.locallyHandled'), 0) != 1`
+          )
+        )
+        .orderBy(asc(agentSessionMessageTable.createdAt), asc(agentSessionMessageTable.id))
+        .limit(1)
+        .get()
+      if (firstInput?.id === inputId) return true
+    }
+  }
+
+  if (current.parentId && hasCompactionPartTx(db, sessionId, current.parentId)) return true
+  if (current.inputContextId) {
+    const previousAssistant = db
+      .select({ id: agentSessionMessageTable.id })
+      .from(agentSessionMessageTable)
+      .where(
+        and(
+          eq(agentSessionMessageTable.sessionId, sessionId),
+          eq(agentSessionMessageTable.contextId, current.inputContextId),
+          eq(agentSessionMessageTable.role, 'assistant'),
+          ne(agentSessionMessageTable.status, 'pending'),
+          sql`(${agentSessionMessageTable.createdAt} < ${current.createdAt} OR (${agentSessionMessageTable.createdAt} = ${current.createdAt} AND ${agentSessionMessageTable.id} < ${current.id}))`
+        )
+      )
+      .orderBy(desc(agentSessionMessageTable.createdAt), desc(agentSessionMessageTable.id))
+      .limit(1)
+      .get()
+    if (previousAssistant && hasCompactionPartTx(db, sessionId, previousAssistant.id)) return true
+  }
+  return false
+}
+
 /** Read validated result facts for a native prompt. Historical facts grant no claim or turn access. */
 export function readCoordinatorFacts(
   sessionId: string,
@@ -96,6 +186,60 @@ export function readCoordinatorFacts(
       if (work?.ownerSessionId === sessionId)
         facts.push({ kind: 'work', workId: work.workRef, revision: work.revision, deliveryId: work.deliveryId })
     }
+    if (shouldInjectActiveWorkTx(db, sessionId, inputId)) {
+      const reader = publications.workReaderTx(db)
+      const scope = project?.workspaceId ?? binding?.workspaceId
+      let activeCount = 0
+      for (const { work } of assistantWorkService.listCurrent(sessionId, db, scope)) {
+        if (work.parentDeliveryId !== null) continue
+        let card: ReturnType<typeof publications.work>
+        try {
+          card = reader.resolve(work.workRef, scope).card
+        } catch (error) {
+          if (isDataApiError(error)) continue
+          throw error
+        }
+        if (card.revision !== work.revision || card.blocker === 'unavailable') continue
+        if (card.status !== 'accepted' && card.status !== 'running' && card.status !== 'blocked') continue
+        facts.push({
+          kind: 'active_work',
+          workId: work.workRef,
+          revision: work.revision,
+          deliveryId: work.deliveryId,
+          status: card.status
+        })
+        if (++activeCount >= 10) break
+      }
+    }
+    const runtime = application.getExisting('AgentSessionRuntimeService')
+    if (runtime?.activeWorkspaceTurnCounts) {
+      const targetWorkspaceId = project?.workspaceId ?? binding?.workspaceId
+      if (targetWorkspaceId) {
+        const counts = runtime.activeWorkspaceTurnCounts(targetWorkspaceId)
+        if (counts.ordinary + counts.worker > 0) {
+          facts.push({
+            kind: 'active_workspace',
+            workspaceId: targetWorkspaceId,
+            ordinaryTurns: counts.ordinary,
+            workerTurns: counts.worker
+          })
+        }
+      } else {
+        let workspaceCount = 0
+        for (const item of personalAssistantService.listProjects()) {
+          if (item.state !== 'active') continue
+          const counts = runtime.activeWorkspaceTurnCounts(item.workspaceId)
+          if (counts.ordinary + counts.worker === 0) continue
+          facts.push({
+            kind: 'active_workspace',
+            workspaceId: item.workspaceId,
+            ordinaryTurns: counts.ordinary,
+            workerTurns: counts.worker
+          })
+          if (++workspaceCount >= 5) break
+        }
+      }
+    }
     return facts
   }
   const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled', partial: 'partial' } as const
@@ -104,9 +248,9 @@ export function readCoordinatorFacts(
     return [{ kind: 'assignment', inputId, assignmentId: deliveryId, workId, revision }]
   if (!receipt.outcome) return [{ kind: 'pending', inputId, deliveryId, workId, revision }]
   const facts: CoordinatorFact[] = []
-  if (workId) {
-    const child = assistantWorkService.byDeliveryTx(db, deliveryId)
-    const parent = child?.parentDeliveryId && assistantWorkService.byDeliveryTx(db, child.parentDeliveryId)
+  const currentWork = workId ? assistantWorkService.byDeliveryTx(db, deliveryId) : undefined
+  if (currentWork) {
+    const parent = currentWork.parentDeliveryId && assistantWorkService.byDeliveryTx(db, currentWork.parentDeliveryId)
     if (parent && parent.sessionId === sessionId)
       facts.push({
         kind: 'assignment',
@@ -117,6 +261,46 @@ export function readCoordinatorFacts(
       })
   }
   facts.push({ kind: 'result', inputId, deliveryId, workId, revision, status: statuses[receipt.outcome] })
+  if (currentWork) {
+    const siblings = db
+      .select({
+        work: assistantWorkTable,
+        receiptId: agentSessionMessageTable.id
+      })
+      .from(assistantWorkTable)
+      .innerJoin(
+        agentSessionMessageTable,
+        and(
+          eq(agentSessionMessageTable.sessionId, sessionId),
+          eq(agentSessionMessageTable.deliveryInReplyTo, assistantWorkTable.deliveryId),
+          eq(agentSessionMessageTable.deliveryStatus, 'accepted')
+        )
+      )
+      .where(
+        and(
+          eq(assistantWorkTable.ownerSessionId, currentWork.ownerSessionId),
+          eq(assistantWorkTable.sourceId, currentWork.sourceId),
+          currentWork.parentDeliveryId === null
+            ? isNull(assistantWorkTable.parentDeliveryId)
+            : eq(assistantWorkTable.parentDeliveryId, currentWork.parentDeliveryId),
+          ne(assistantWorkTable.deliveryId, currentWork.deliveryId)
+        )
+      )
+      .orderBy(asc(assistantWorkTable.item), asc(assistantWorkTable.deliveryId))
+      .all()
+    for (const { work: sibling, receiptId } of siblings) {
+      const siblingReceipt = personalAssistantService.readCoordinatorReceipt(sessionId, receiptId, db)
+      if (siblingReceipt?.status === 'accepted' && siblingReceipt.outcome) {
+        facts.push({
+          kind: 'sibling_result',
+          workId: sibling.workRef,
+          revision: sibling.revision,
+          deliveryId: sibling.deliveryId,
+          status: statuses[siblingReceipt.outcome]
+        })
+      }
+    }
+  }
   return facts
 }
 
