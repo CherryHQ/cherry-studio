@@ -8,7 +8,7 @@ const host = z.object({ connectionId: z.uuid() })
 const session = host.extend({ sessionId: z.string(), viewId: z.uuid() })
 const profile = host.extend({
   name: z.string(),
-  status: z.enum(['connecting', 'offline', 'reauth', 'direct', 'relay']),
+  status: z.enum(['connecting', 'offline', 'incompatible', 'reauth', 'direct', 'relay']),
   models: z.boolean(),
   uploads: z.boolean()
 })
@@ -23,7 +23,7 @@ export type DesktopClaim = z.infer<typeof claim>
 export type RemoteDesktopEventSchemas = {
   'remote_desktop.status_changed': void
   'remote_desktop.pairing_updated': 'approved' | 'rejected' | 'expired' | 'failed'
-  'remote_desktop.session_updated': z.infer<typeof session> & { projection: AgentProjection }
+  'remote_desktop.session_updated': z.infer<typeof session> & { projection: AgentProjection; checkpoint?: boolean }
 }
 export const remoteDesktopRequestSchemas = {
   'remote_desktop.list': defineRoute({ input: z.void(), output: z.array(profile) }),
@@ -68,6 +68,10 @@ export const remoteDesktopRequestSchemas = {
   'remote_desktop.session_get': defineRoute({
     input: host.extend({ params: agentMethods['agent.sessions.get'].params }),
     output: agentMethods['agent.sessions.get'].result
+  }),
+  'remote_desktop.commands_get': defineRoute({
+    input: host.extend({ params: agentMethods['agent.commands.get'].params }),
+    output: agentMethods['agent.commands.get'].result
   }),
   'remote_desktop.session_create': defineRoute({
     input: host.extend({ params: agentMethods['agent.sessions.create'].params }),

@@ -2,9 +2,9 @@ import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
 import {
+  type AgentInteractionSummary,
   type AgentMessageListItem,
   type AgentPart,
   type AgentProjection,
@@ -12,6 +12,7 @@ import {
   type CommandReceipt
 } from '@cherrystudio/remote-protocol/agent'
 import { Button, ScrollArea } from '@cherrystudio/ui'
+import { connected } from '@renderer/hooks/useRemoteDesktops'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { DesktopProfile } from '@shared/ipc/schemas/remoteDesktop'
@@ -25,7 +26,28 @@ type Target = { connectionId: string; sessionId: string }
 function Content({ target, part }: { target: Target; part: AgentPart }) {
   const { t } = useTranslation()
   const ref: ContentRef | undefined = part.kind !== 'file' && 'ref' in part.content ? part.content.ref : undefined
-  const { data, error } = useSWR(ref ? ['desktop-content', target, ref] : null, () => readText(target, ref!))
+  const [open, setOpen] = useState(false)
+  const [result, setResult] = useState<{ key: string; data?: string }>()
+  const { connectionId, sessionId } = target
+  const { contentId, revision, byteLength, sha256 } = ref ?? {}
+  const key = ref && JSON.stringify([contentId, revision, sha256])
+  const visible = part.kind === 'text' || open
+  useEffect(() => {
+    if (!visible || !contentId || !revision || !sha256 || !byteLength || !key || result?.key === key) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void readText({ connectionId, sessionId }, { contentId, revision, byteLength, sha256 }, signal).then(
+      (data) => {
+        if (!signal.aborted) setResult({ key, data })
+      },
+      () => {
+        if (!signal.aborted) setResult({ key })
+      }
+    )
+    return () => controller.abort()
+  }, [connectionId, sessionId, visible, contentId, revision, byteLength, sha256, key, result])
+  const data = result?.key === key ? result?.data : undefined
+  const error = !!result && result.key === key && data === undefined
   if (part.kind === 'file')
     return (
       <div className="my-2 rounded-md border border-border p-2">
@@ -41,7 +63,7 @@ function Content({ target, part }: { target: Target; part: AgentPart }) {
       />
     )
   return (
-    <details className="my-2 rounded-lg bg-muted p-3">
+    <details onToggle={(event) => setOpen(event.currentTarget.open)} className="my-2 rounded-lg bg-muted p-3">
       <summary className="cursor-pointer">
         {part.kind === 'reasoning' ? t('stream.thinking') : part.kind === 'data' ? part.name : part.toolName}
       </summary>
@@ -54,11 +76,15 @@ type HistoryRow = { message: AgentMessageListItem; parts: AgentPart[] }
 function useRemoteHistory({ connectionId, sessionId }: Target, historyRevision?: string) {
   const [past, setPast] = useState<HistoryRow[]>([])
   const [error, setError] = useState(false)
+  const [request, setRequest] = useState<{ revision: string; cursor: string }>()
+  const [nextCursor, setNextCursor] = useState<string>()
+  const cursor = request?.revision === historyRevision ? request?.cursor : undefined
   const cache = useRef(new Map<string, HistoryRow>())
   useEffect(() => {
     if (!historyRevision) return
     let cancelled = false
-    const next = new Map<string, HistoryRow>()
+    setNextCursor(undefined)
+    const next = new Map(cursor ? cache.current : undefined)
     async function row(message: AgentMessageListItem) {
       const previous = cache.current.get(message.messageId)
       if (previous?.message.revision === message.revision) return previous
@@ -73,21 +99,19 @@ function useRemoteHistory({ connectionId, sessionId }: Target, historyRevision?:
     }
     async function load(revision: string) {
       setError(false)
-      let cursor: string | undefined
-      do {
-        const page = await ipcApi.request('remote_desktop.messages_list', {
-          connectionId,
-          params: { sessionId, historyRevision: revision, cursor, limit: 24 }
-        })
-        for (let start = 0; start < page.items.length; start += 3) {
-          if (cancelled) return
-          const batch = await Promise.all(page.items.slice(start, start + 3).map(row))
-          for (const entry of batch) next.set(entry.message.messageId, entry)
-        }
+
+      const page = await ipcApi.request('remote_desktop.messages_list', {
+        connectionId,
+        params: { sessionId, historyRevision: revision, cursor, limit: 24 }
+      })
+      for (let start = 0; start < page.items.length; start += 3) {
         if (cancelled) return
-        setPast([...next.values()].reverse())
-        cursor = page.nextCursor ?? undefined
-      } while (cursor)
+        const batch = await Promise.all(page.items.slice(start, start + 3).map(row))
+        for (const entry of batch) next.set(entry.message.messageId, entry)
+      }
+      if (cancelled) return
+      setPast([...next.values()].reverse())
+      setNextCursor(page.nextCursor ?? undefined)
       cache.current = next
     }
     void load(historyRevision).catch(() => {
@@ -96,14 +120,20 @@ function useRemoteHistory({ connectionId, sessionId }: Target, historyRevision?:
     return () => {
       cancelled = true
     }
-  }, [connectionId, sessionId, historyRevision])
-  return { past, error }
+  }, [connectionId, sessionId, historyRevision, cursor])
+  const older =
+    historyRevision && nextCursor ? () => setRequest({ revision: historyRevision, cursor: nextCursor }) : undefined
+  return { past, error, older }
 }
 
 export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; sessionId: string }) {
   const { t } = useTranslation()
   const { connectionId } = host
   const target = { connectionId, sessionId }
+  const online = connected(host)
+  const [refresh, setRefresh] = useState(0)
+  const [listed, setListed] = useState<AgentInteractionSummary[]>([])
+  const [listError, setListError] = useState(false)
   const [projection, update] = useState<AgentProjection>()
   const [error, failed] = useState(false)
   const [text, setText] = useState('')
@@ -113,10 +143,18 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   useIpcOn('remote_desktop.session_updated', (event) => {
-    if (event.viewId === id.current && event.sessionId === sessionId && event.connectionId === connectionId)
+    if (event.viewId === id.current && event.sessionId === sessionId && event.connectionId === connectionId) {
       update(event.projection)
+      if (event.checkpoint) setRefresh((value) => value + 1)
+    }
   })
   useEffect(() => {
+    update(undefined)
+    if (!online) {
+      setListed([])
+      return
+    }
+    failed(false)
     const view = { sessionId, connectionId, viewId: crypto.randomUUID() }
     id.current = view.viewId
     void ipcApi.request('remote_desktop.session_subscribe', view).catch(() => {
@@ -126,9 +164,39 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
       id.current = ''
       void ipcApi.request('remote_desktop.session_unsubscribe', view).catch(() => {})
     }
-  }, [connectionId, sessionId])
+  }, [connectionId, sessionId, online])
   const revision = projection?.session.historyRevision
-  const { past, error: historyError } = useRemoteHistory(target, revision)
+  const { past, error: historyError, older } = useRemoteHistory(target, revision)
+  useEffect(() => {
+    if (!online) return
+    let cancelled = false
+    void pages((cursor) => {
+      if (cancelled) throw new Error('View closed')
+      return ipcApi.request('remote_desktop.interactions_list', { connectionId, params: { sessionId, cursor } })
+    })
+      .then((items) => {
+        if (!cancelled) {
+          setListed(items)
+          setListError(false)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setListError(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [connectionId, sessionId, online, refresh, revision])
+  const interactions = new Map(listed.map((item) => [item.interactionId, item]))
+  for (const item of Object.values(projection?.interactions ?? {})) {
+    const previous = interactions.get(item.interactionId)
+    if (
+      !previous ||
+      BigInt(item.revision) > BigInt(previous.revision) ||
+      (item.revision === previous.revision && item.status !== 'pending')
+    )
+      interactions.set(item.interactionId, item)
+  }
   useEffect(() => {
     if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [past, projection])
@@ -146,7 +214,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
     setBusy(true)
     try {
       const result = await request
-      if (result.status === 'rejected' || result.status === 'interrupted') {
+      if (result.status !== 'applied' && !(result.status === 'interrupted' && result.executionId)) {
         fail()
         return false
       }
@@ -159,7 +227,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
     }
   }
   async function send() {
-    if (!idle || busy) return
+    if (!online || !idle || busy) return
     if (
       await command(
         ipcApi.request('remote_desktop.message_send', {
@@ -202,7 +270,17 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
           }
         }}>
         <div className="mx-auto flex max-w-3xl flex-col gap-5">
-          {(error || historyError) && <div role="alert">{t('common.error')}</div>}
+          {older && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                follow.current = false
+                older()
+              }}>
+              {t('remoteDesktop.older')}
+            </Button>
+          )}
+          {(error || historyError || listError) && <div role="alert">{t('common.error')}</div>}
           {[...rows.values()].map(({ message, parts }) => (
             <article
               key={message.messageId}
@@ -225,11 +303,17 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
                 </p>
               )
           )}
-          {Object.values(projection?.interactions ?? {})
-            .filter((item) => item.status === 'pending')
-            .map((item) => (
-              <RemoteApproval key={item.interactionId + item.revision} target={target} item={item} />
-            ))}
+          {online &&
+            [...interactions.values()]
+              .filter((item) => item.status === 'pending')
+              .map((item) => (
+                <RemoteApproval
+                  key={item.interactionId + item.revision}
+                  target={target}
+                  item={item}
+                  onSettled={() => setRefresh((value) => value + 1)}
+                />
+              ))}
         </div>
       </ScrollArea>
       <div className="mx-auto mb-4 w-[95%] max-w-3xl rounded-2xl border border-border p-3 shadow-sm">
@@ -238,6 +322,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
             size="sm"
             variant="outline"
             key={file.uploadId}
+            disabled={busy}
             onClick={() => setFiles(files.filter((f) => f !== file))}>
             {file.filename} ×
           </Button>
@@ -257,13 +342,13 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
         />
         <div className="flex justify-end gap-2">
           {host.uploads && (
-            <Button variant="ghost" disabled={busy || files.length >= 8} onClick={() => void upload()}>
+            <Button variant="ghost" disabled={!online || busy || files.length >= 8} onClick={() => void upload()}>
               {t('remoteDesktop.attach')}
             </Button>
           )}
           {active ? (
             <Button
-              disabled={busy}
+              disabled={!online || busy}
               onClick={() =>
                 void command(
                   ipcApi.request('remote_desktop.execution_cancel', {
@@ -275,7 +360,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
               {t('common.stop')}
             </Button>
           ) : (
-            <Button disabled={busy || !idle || (!text.trim() && !files.length)} onClick={() => void send()}>
+            <Button disabled={!online || busy || !idle || (!text.trim() && !files.length)} onClick={() => void send()}>
               {t('chat.input.send')}
             </Button>
           )}

@@ -6,13 +6,27 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { directEndpointSchema, relayEndpointSchema } from '@cherrystudio/remote-protocol'
+import { agentMethods } from '@cherrystudio/remote-protocol/agent'
 import { createDeviceIdentity, deviceIdentityId } from '@cherrystudio/remote-transport'
+
+export const pendingCommand = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('agent.sessions.create'), params: agentMethods['agent.sessions.create'].params }),
+  z.object({ method: z.literal('agent.messages.send'), params: agentMethods['agent.messages.send'].params }),
+  z.object({ method: z.literal('agent.executions.cancel'), params: agentMethods['agent.executions.cancel'].params }),
+  z.object({
+    method: z.literal('agent.interactions.respond'),
+    params: agentMethods['agent.interactions.respond'].params
+  })
+])
+export type PendingCommand = z.infer<typeof pendingCommand>
 
 const profile = z.object({
   connectionId: z.uuid(),
   name: z.string(),
   desktopIdentity: z.string(),
   deviceId: z.string(),
+  grantId: z.string().optional(),
+  pending: z.array(pendingCommand).optional(),
   accessToken: z.string(),
   expiresAt: z.string(),
   endpoints: z.array(directEndpointSchema),

@@ -25,6 +25,8 @@ it('merges history with streamed text, sends against the idle revision and answe
   }
   request.mockImplementation(async (route: string) => {
     switch (route) {
+      case 'remote_desktop.interactions_list':
+        return { items: [], nextCursor: null }
       case 'remote_desktop.messages_list':
         return { items: [{ messageId: 'old', revision: '1', role: 'user' }], nextCursor: null }
       case 'remote_desktop.parts_list':
@@ -132,6 +134,7 @@ it('creates a remote session with the selected workspace and provider model then
           ],
           nextCursor: null
         }
+      case 'remote_desktop.interactions_list':
       case 'remote_desktop.sessions_list':
         return { items: [], nextCursor: null }
       case 'remote_desktop.workspaces_list':
@@ -174,4 +177,163 @@ it('creates a remote session with the selected workspace and provider model then
       expect.objectContaining({ connectionId: 'paired', sessionId: 'new' })
     )
   )
+})
+
+const desktop = { name: 'Desktop', connectionId: 'home', status: 'direct' as const, models: true, uploads: true }
+function project(session: object) {
+  const view = request.mock.calls.filter(([route]) => route === 'remote_desktop.session_subscribe').at(-1)![1]
+  return act(() => on.mock.calls.at(-1)![1]({ ...view, projection: { session, interactions: {} } }))
+}
+
+it.each(['Approve', 'Deny'])('can %s a persisted approval absent from live state', async (action) => {
+  const item = {
+    interactionId: 'background',
+    revision: '7',
+    executionId: 'child',
+    inputDigest: 'digest',
+    status: 'pending',
+    input: { text: 'background command' }
+  }
+  let pending = true
+  request.mockImplementation(async (route: string) => {
+    if (route === 'remote_desktop.interactions_list') return { items: pending ? [item] : [], nextCursor: null }
+    if (route === 'remote_desktop.interaction_get') return { interaction: item }
+    if (route === 'remote_desktop.interaction_respond') {
+      pending = false
+      return { status: 'applied' }
+    }
+    return undefined
+  })
+  const user = userEvent.setup()
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <RemoteConversation host={desktop} sessionId="background" />
+    </SWRConfig>
+  )
+  await project({})
+  await user.click(await screen.findByRole('button', { name: action }))
+  expect(request).toHaveBeenCalledWith(
+    'remote_desktop.interaction_respond',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        interactionId: 'background',
+        expectedRevision: '7',
+        response: { kind: action.toLowerCase() }
+      })
+    })
+  )
+  await waitFor(() => expect(screen.queryByText('background command')).toBeNull())
+  expect(
+    request.mock.calls.filter(([route]) => route === 'remote_desktop.interactions_list').length
+  ).toBeGreaterThanOrEqual(2)
+})
+
+it('preserves draft and uploaded attachment while the desktop reconnects', async () => {
+  request.mockImplementation(async (route: string) => {
+    if (route === 'remote_desktop.sessions_list')
+      return { items: [{ sessionId: 's', title: 'Report' }], nextCursor: null }
+    if (route === 'remote_desktop.upload_file') return { filename: 'report.txt', uploadId: 'uploaded' }
+    return { items: [], nextCursor: null, status: 'applied' }
+  })
+  const user = userEvent.setup()
+  const page = (status: 'connecting' | 'direct') => (
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <RemoteAgents host={{ ...desktop, status }} switcher={null} />
+    </SWRConfig>
+  )
+  const view = render(page('direct'))
+  await user.click(await screen.findByText('Report'))
+  await project({ idleRevision: '2' })
+  await user.type(screen.getByRole('textbox', { name: 'Send' }), 'draft')
+  await user.click(screen.getByRole('button', { name: 'Attach file' }))
+  expect(await screen.findByText(/report.txt/)).toBeVisible()
+  view.rerender(page('connecting'))
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  view.rerender(page('direct'))
+  await project({ idleRevision: '3' })
+  expect(screen.getByRole('textbox', { name: 'Send' })).toHaveValue('draft')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  expect(request).toHaveBeenCalledWith(
+    'remote_desktop.message_send',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        text: 'draft',
+        expectedIdleRevision: '3',
+        attachments: [{ uploadId: 'uploaded' }]
+      })
+    })
+  )
+})
+
+it('pages backwards on demand and reads tool output only when expanded', async () => {
+  const ref = {
+    contentId: 'output',
+    revision: '4',
+    byteLength: '3',
+    sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  }
+  const history = vi.fn((cursor?: string) => ({
+    items: [{ messageId: cursor ?? 'new', revision: '1' }],
+    nextCursor: cursor ? null : 'older'
+  }))
+  const content = vi.fn(() => ({ dataBase64: 'YWJj', nextOffset: '3', eof: true }))
+  request.mockImplementation(async (route, { params }) => {
+    if (route === 'remote_desktop.messages_list') return history(params.cursor)
+    if (route === 'remote_desktop.parts_list')
+      return {
+        items: [
+          params.messageId === 'new'
+            ? { kind: 'tool-output', toolName: 'read', partId: 'p', content: { ref } }
+            : { kind: 'text', partId: 't', content: { text: 'older message' } }
+        ],
+        nextCursor: null
+      }
+    if (route === 'remote_desktop.content_read') return content()
+    return { items: [], nextCursor: null }
+  })
+  const user = userEvent.setup()
+  render(<RemoteConversation host={desktop} sessionId="long" />)
+  await project({ historyRevision: '9' })
+  expect(await screen.findByText('read')).toBeVisible()
+  expect(history).toHaveBeenCalledTimes(1)
+  expect(content).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Load older messages' }))
+  expect(await screen.findByText('older message')).toBeVisible()
+  expect(history.mock.calls).toEqual([[undefined], ['older']])
+  expect(content).not.toHaveBeenCalled()
+  await user.click(screen.getByText('read'))
+  expect(await screen.findByText('abc')).toBeVisible()
+  expect(content).toHaveBeenCalledTimes(1)
+})
+
+it('discards an older page when a new history revision arrives during loading', async () => {
+  const older = Promise.withResolvers<unknown>()
+  const parts = vi.fn((id: string) => ({
+    items: [{ kind: 'text', partId: id, content: { text: id } }],
+    nextCursor: null
+  }))
+  request.mockImplementation(async (route, { params }) => {
+    if (route === 'remote_desktop.messages_list') {
+      if (params.cursor) return older.promise
+      return { items: [{ messageId: 'revision-' + params.historyRevision, revision: '1' }], nextCursor: 'cursor' }
+    }
+    if (route === 'remote_desktop.parts_list') return parts(params.messageId)
+    return { items: [], nextCursor: null }
+  })
+  const user = userEvent.setup()
+  render(<RemoteConversation host={desktop} sessionId="changed" />)
+  await project({ historyRevision: '10' })
+  await user.click(await screen.findByRole('button', { name: 'Load older messages' }))
+  expect(request).toHaveBeenCalledWith(
+    'remote_desktop.messages_list',
+    expect.objectContaining({ params: expect.objectContaining({ cursor: 'cursor', historyRevision: '10' }) })
+  )
+  await project({ historyRevision: '11' })
+  expect(await screen.findByText('revision-11')).toBeVisible()
+  await act(async () => {
+    older.resolve({ items: [{ messageId: 'stale', revision: '1' }], nextCursor: null })
+    await older.promise
+  })
+  expect(parts).not.toHaveBeenCalledWith('stale')
+  expect(screen.queryByText('revision-10')).toBeNull()
 })

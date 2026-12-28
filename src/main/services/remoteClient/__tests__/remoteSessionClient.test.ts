@@ -58,9 +58,27 @@ it('correlates out-of-order responses and stops the heartbeat when a request tim
 })
 it('rejects outstanding requests immediately when a desktop disconnects', async () => {
   const { rpc, lost } = session()
-  const pending = rpc.request('agent.agents.list', {})
+  const pending = rpc.request('connection.ping', { nonce: 'a' })
   rpc.close()
   await expect(pending).rejects.toThrow('Disconnected')
-  await expect(rpc.request('agent.agents.list', {})).rejects.toThrow('Desktop unavailable')
+  await expect(rpc.request('connection.ping', { nonce: 'b' })).rejects.toThrow('Desktop unavailable')
   expect(lost).toHaveBeenCalledTimes(1)
+})
+
+it('allows pairing with an older desktop but requires failure outcomes for Agent requests', async () => {
+  const { rpc, reply, written } = session()
+  const start = rpc.start()
+  await reply(0, { protocolVersion: 1, heartbeatMs: 20000, limits: {} })
+  await start
+  try {
+    const pairing = rpc.request('pairing.get', { claimId: 'claim' })
+    await reply(1, { status: 'pending' })
+    expect(await pairing).toMatchObject({ status: 'pending' })
+    const agents = rpc.request('agent.agents.list', {})
+    if (written.length > 2) await reply(2, { items: [], nextCursor: null })
+    await expect(agents).rejects.toThrow('agentFailureVersion')
+    expect(written).toHaveLength(2)
+  } finally {
+    rpc.close()
+  }
 })

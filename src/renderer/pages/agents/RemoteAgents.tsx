@@ -230,8 +230,8 @@ export function RemoteAgents({ host, switcher }: { host: DesktopProfile; switche
             </Button>
           )}
         </header>
-        {current && online ? (
-          <RemoteConversation key={current} host={host} sessionId={current} />
+        {current && (online || host.status === 'connecting') ? (
+          <RemoteConversation key={connectionId + ':' + current} host={host} sessionId={current} />
         ) : (
           <div className="m-auto text-muted-foreground">
             {t('agent.sidebar_title')} · {host.name}

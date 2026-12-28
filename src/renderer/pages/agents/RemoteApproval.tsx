@@ -17,9 +17,11 @@ import { readText } from './remoteContent'
 
 export function RemoteApproval({
   target,
+  onSettled,
   item
 }: {
   target: { connectionId: string; sessionId: string }
+  onSettled?: () => void
   item: AgentInteractionSummary
 }) {
   const { t } = useTranslation()
@@ -42,6 +44,7 @@ export function RemoteApproval({
   })
   if (!data) return <p>{t(error ? 'common.error' : 'common.loading')}</p>
   const { form, input, questions, interaction } = data
+  if (interaction.status !== 'pending') return null
   async function respond(response: AgentInteractionResponse) {
     setBusy(true)
     try {
@@ -61,6 +64,8 @@ export function RemoteApproval({
     } catch {
       toast.error(t('common.error'))
       setBusy(false)
+    } finally {
+      onSettled?.()
     }
   }
   return (

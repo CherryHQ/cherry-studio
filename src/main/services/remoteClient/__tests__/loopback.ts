@@ -22,11 +22,13 @@ export async function loopback(host: RemoteAccessService) {
     .spyOn(relay, 'connectRelayStream')
     .mockImplementation((target, options) => connect(target, { ...options, createSocket: () => new WebSocket(url) }))
   const origin = 'https://relay.example.org'
+  let directAvailable = true
   let pair: WebSocket[] = []
   let started = 0
   let session = randomUUID()
   server.on('connection', (ws, request) => {
     if (request.url === '/v1/remote/connect') {
+      if (!directAvailable) return ws.terminate()
       host.accept(ws, '127.0.0.1')
       return
     }
@@ -69,6 +71,10 @@ export async function loopback(host: RemoteAccessService) {
   })
   return {
     port: address.port,
+    relayDial: spy,
+    closeDirect() {
+      directAvailable = false
+    },
     relay: { origin, targetId: 'a'.repeat(64) },
     drop() {
       for (const ws of server.clients) ws.terminate()

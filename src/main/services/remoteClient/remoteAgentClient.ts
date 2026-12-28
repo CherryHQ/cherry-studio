@@ -119,7 +119,7 @@ export class RemoteAgentClient {
   async subscribe(
     sessionId: string,
     signal: AbortSignal,
-    publish: (projection: AgentProjection) => void
+    publish: (projection: AgentProjection, checkpoint?: boolean) => void
   ): Promise<void> {
     const rpc = this.rpc
     const sub = await rpc.request('agent.sessions.subscribe', { sessionId })
@@ -175,7 +175,7 @@ export class RemoteAgentClient {
           })
       })
       await rpc.request('agent.subscriptions.activate', { subscriptionId, appliedCursor: initial.cursor })
-      if (!signal.aborted && rpc.events.has(subscriptionId)) publish(projection)
+      if (!signal.aborted && rpc.events.has(subscriptionId)) publish(projection, true)
     } catch (error) {
       close()
       throw error

@@ -44,6 +44,8 @@ export class RemoteSessionClient {
     )
   }
   async request<M extends Method>(method: M, params: z.infer<(typeof methods)[M]['params']>): Promise<Result<M>> {
+    if (method.startsWith('agent.') && this.hello?.agentFailureVersion !== 1)
+      throw new Error('Incompatible desktop: agentFailureVersion 1 required')
     const id = randomUUID()
     const result = await this.exchange(id, { jsonrpc: '2.0', method, id, params: methods[method].params.parse(params) })
     const parsed = methods[method].result.safeParse(result)

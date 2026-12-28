@@ -25,21 +25,22 @@ export const remoteDesktopHandlers: IpcHandlersFor<typeof remoteDesktopRequestSc
     service().agent(connectionId).rpc.request('agent.sessions.list', params),
   'remote_desktop.session_get': ({ connectionId, params }) =>
     service().agent(connectionId).rpc.request('agent.sessions.get', params),
+  'remote_desktop.commands_get': ({ connectionId, params }) => service().receipt(connectionId, params.commandId),
   'remote_desktop.session_create': ({ connectionId, params }) =>
-    service().agent(connectionId).rpc.request('agent.sessions.create', params),
+    service().command(connectionId, 'agent.sessions.create', params),
   'remote_desktop.messages_list': ({ connectionId, params }) => service().agent(connectionId).messages(params),
   'remote_desktop.parts_list': ({ connectionId, params }) =>
     service().agent(connectionId).rpc.request('agent.parts.list', params),
   'remote_desktop.content_read': ({ connectionId, params }) =>
     service().agent(connectionId).rpc.request('agent.content.read', params),
   'remote_desktop.message_send': ({ connectionId, params }) =>
-    service().agent(connectionId).rpc.request('agent.messages.send', params),
+    service().command(connectionId, 'agent.messages.send', params),
   'remote_desktop.execution_cancel': ({ connectionId, params }) =>
-    service().agent(connectionId).rpc.request('agent.executions.cancel', params),
+    service().command(connectionId, 'agent.executions.cancel', params),
   'remote_desktop.interactions_list': ({ connectionId, params }) =>
     service().agent(connectionId).rpc.request('agent.interactions.list', params),
   'remote_desktop.interaction_get': ({ connectionId, params }) =>
     service().agent(connectionId).rpc.request('agent.interactions.get', params),
   'remote_desktop.interaction_respond': ({ connectionId, params }) =>
-    service().agent(connectionId).rpc.request('agent.interactions.respond', params)
+    service().command(connectionId, 'agent.interactions.respond', params)
 }

@@ -4,11 +4,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { application } from '@application'
 import { pairingQrSchema, type RemoteAuthorization } from '@cherrystudio/remote-protocol'
+import { type AgentParams, type CommandReceipt, encodeAgentCommand } from '@cherrystudio/remote-protocol/agent'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { DesktopProfile, RemoteDesktopEventSchemas } from '@shared/ipc/schemas/remoteDesktop'
 import type { InputFor } from '@shared/ipc/types'
 
-import { ClientStore, type Profile } from './clientStore'
+import { ClientStore, pendingCommand, type PendingCommand, type Profile } from './clientStore'
 import { RemoteAgentClient } from './remoteAgentClient'
 import { dial } from './remoteDialer'
 import { RemoteSessionClient } from './remoteSessionClient'
@@ -16,6 +17,8 @@ import { RemoteSessionClient } from './remoteSessionClient'
 type Link = {
   controller: AbortController
   agent?: RemoteAgentClient
+  grantId?: string
+  suggestions?: Profile['endpoints']
   status: DesktopProfile['status']
   timer?: NodeJS.Timeout
   attempts: number
@@ -127,6 +130,8 @@ export class RemoteDesktopClientService extends BaseService {
             connectionId: id,
             name: qr.name,
             deviceId: result.deviceId,
+            pending: [],
+            grantId: result.authorization.grants.find((g) => g.domain === 'agent')?.grantId,
             accessToken: result.accessToken,
             expiresAt: result.expiresAt,
             createdAt: now,
@@ -143,7 +148,7 @@ export class RemoteDesktopClientService extends BaseService {
           signal.throwIfAborted()
           this.disconnect(id)
           this.links.set(id, link)
-          this.ready(id, link, transport, result)
+          await this.ready(id, link, transport, result)
           return 'approved'
         }
         return 'expired'
@@ -186,7 +191,11 @@ export class RemoteDesktopClientService extends BaseService {
       this.disconnect(id)
       return
     }
-    const { channel, transport } = await dial(row, identity, signal)
+    const { channel, transport } = await dial(
+      { ...row, endpoints: [...row.endpoints, ...(link.suggestions ?? [])] },
+      identity,
+      signal
+    )
     const rpc = new RemoteSessionClient(channel, (error) => this.lost(id, link, error))
     link.agent = new RemoteAgentClient(rpc)
     if (signal.aborted) {
@@ -195,7 +204,15 @@ export class RemoteDesktopClientService extends BaseService {
     }
     await rpc.start()
     const token = await rpc.request('connection.authenticate', { deviceId: row.deviceId })
-    this.ready(id, link, transport, token)
+    const restoring = link.attempts === 0
+    await this.ready(id, link, transport, token)
+    // After a process restart there is no waiting IPC call. Only look up receipts, never replay unattended.
+    if (restoring && row.grantId === link.grantId) {
+      for (const item of row.pending ?? []) {
+        if (signal.aborted || link.grantId !== row.grantId) break
+        await this.receipt(id, item.params.commandId).catch(() => {})
+      }
+    }
   }
   private lost(id: string, link: Link, error: Error) {
     if (this.links.get(id) !== link || link.controller.signal.aborted) return
@@ -208,6 +225,7 @@ export class RemoteDesktopClientService extends BaseService {
       link.timer = setTimeout(
         () => {
           const next = newLink()
+          next.suggestions = link.suggestions
           next.attempts = link.attempts + 1
           this.links.set(id, next)
           void this.open(id, next).catch((e) => this.lost(id, next, e))
@@ -217,13 +235,12 @@ export class RemoteDesktopClientService extends BaseService {
     }
     this.changed()
   }
-  private ready(id: string, link: Link, transport: Profile['lastTransport'], token: Token) {
+  private async ready(id: string, link: Link, transport: Profile['lastTransport'], token: Token) {
     const agent = link.agent
     if (!agent || agent.rpc.closed || link.controller.signal.aborted) return
-    link.status = transport
-    link.attempts = 0
     const refresh = async (current: Token) => {
-      if (!current.authorization.grants.some((g) => g.domain === 'agent')) throw new Error('FORBIDDEN')
+      const grantId = current.authorization.grants.find((g) => g.domain === 'agent')?.grantId
+      if (!grantId) throw new Error('FORBIDDEN')
       const snapshot = agent.rpc.hello?.connectionEndpointsVersion
         ? await agent.rpc.request('connection.endpoints', { domain: 'agent' }).catch(() => undefined)
         : undefined
@@ -231,17 +248,21 @@ export class RemoteDesktopClientService extends BaseService {
         link.controller.signal.throwIfAborted()
         const row = rows.find((p) => p.connectionId === id)
         if (!row) return
+        if (row.grantId !== grantId) row.pending = []
         Object.assign(row, {
+          grantId,
           accessToken: current.accessToken,
           expiresAt: current.expiresAt,
           lastConnectedAt: new Date().toISOString(),
           lastTransport: transport
         })
         if (snapshot?.desktopIdentity === row.desktopIdentity) {
-          if (snapshot.endpoints.length) row.endpoints = snapshot.endpoints
-          if (snapshot.relay) row.relay = snapshot.relay
+          link.suggestions = snapshot.endpoints
+          if (snapshot.relay === null) delete row.relay
+          else if (snapshot.relay !== undefined) row.relay = snapshot.relay
         }
       })
+      link.grantId = grantId
       if (!link.controller.signal.aborted)
         link.timer = setTimeout(
           () => {
@@ -253,14 +274,102 @@ export class RemoteDesktopClientService extends BaseService {
           Math.max(1000, Date.parse(current.expiresAt) - Date.now() - 60000)
         )
     }
-    void refresh(token).catch((error) => agent.rpc.close(error))
+    await refresh(token)
+    if (link.controller.signal.aborted) return
+    link.attempts = 0
+    if (agent.rpc.hello?.agentFailureVersion !== 1) {
+      link.status = 'incompatible'
+      this.changed()
+      stop(link)
+      return
+    }
+    link.status = transport
     this.changed()
     for (const view of this.views.values()) if (view.input.connectionId === id) void view.resume().catch(() => {})
   }
   agent(id: string) {
     const link = this.links.get(id)
+    if (link?.status === 'incompatible') throw new Error('Incompatible desktop: agentFailureVersion 1 required')
     if (!link?.agent || link.status === 'connecting') throw new Error('Offline')
     return link.agent
+  }
+  private async settle(id: string, grantId: string, receipt: CommandReceipt) {
+    if (receipt.status === 'accepted') return receipt
+    await this.store.update((rows) => {
+      const row = rows.find((p) => p.connectionId === id && p.grantId === grantId)
+      if (row) row.pending = row.pending?.filter((item) => item.params.commandId !== receipt.commandId)
+    })
+    return receipt
+  }
+  async receipt(id: string, commandId: string) {
+    const { rpc } = this.agent(id)
+    const grantId = this.links.get(id)!.grantId!
+    const result = await rpc.request('agent.commands.get', { commandId })
+    if (result.commandId !== commandId) throw new Error('Unexpected command receipt')
+    return this.settle(id, grantId, result)
+  }
+  async command<M extends PendingCommand['method']>(id: string, method: M, params: AgentParams<M>) {
+    const { rpc } = this.agent(id)
+    const grantId = this.links.get(id)!.grantId!
+    // Match the JSON wire body, which omits undefined optional fields.
+    const command = pendingCommand.parse({
+      method,
+      params: Object.fromEntries(Object.entries(params).filter(([, value]) => value !== undefined))
+    })
+    const body = Buffer.from(encodeAgentCommand(command.method, command.params))
+    let saved: PendingCommand | undefined
+    await this.store.update((rows) => {
+      const row = rows.find((p) => p.connectionId === id && p.grantId === grantId)
+      if (!row) throw new Error('Authorization changed')
+      saved = row.pending?.find((item) => {
+        if (item.method !== method) return false
+        // A reconnect may have advanced the idle revision while the original send was committing.
+        const original =
+          item.method === 'agent.messages.send' &&
+          item.params.commandId !== params.commandId &&
+          'expectedIdleRevision' in params
+            ? { ...item.params, expectedIdleRevision: params.expectedIdleRevision }
+            : item.params
+        return body.equals(encodeAgentCommand(item.method, original))
+      })
+      if (saved) return
+      if (row.pending?.some((item) => item.params.commandId === params.commandId))
+        throw new Error('IDEMPOTENCY_CONFLICT')
+      row.pending = [...(row.pending ?? []), command]
+    })
+    const original = saved ?? command
+    const { commandId } = original.params
+    const current = () => {
+      if (this.links.get(id)?.grantId !== grantId) throw new Error('Authorization changed')
+      return this.agent(id).rpc
+    }
+    const submit = async () => {
+      const result = await current().request(original.method, original.params)
+      if (result.commandId !== commandId || result.method !== method) throw new Error('Unexpected command receipt')
+      return this.settle(id, grantId, result)
+    }
+    if (!saved) {
+      try {
+        const result = await submit()
+        if (result.status !== 'accepted') return result
+      } catch (error) {
+        if (!rpc.closed) throw error
+      }
+    }
+    // Keep the IPC caller attached across the link's bounded reconnect cycle.
+    while (this.links.get(id)?.status === 'connecting') await delay(100)
+    try {
+      for (let attempt = 0; ; attempt++) {
+        current()
+        const receipt = await this.receipt(id, commandId)
+        if (receipt.status !== 'accepted' || attempt === 10) return receipt
+        await delay(500)
+      }
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'NOT_FOUND') throw error
+      if (!saved && method !== 'agent.sessions.create' && method !== 'agent.messages.send') throw error
+      return submit()
+    }
   }
   async subscribe(input: View, sender: string | null) {
     const win = sender && application.get('WindowManager').getWindow(sender)
@@ -283,9 +392,11 @@ export class RemoteDesktopClientService extends BaseService {
       controller.abort()
       controller = new AbortController()
       const { signal } = controller
-      return this.agent(input.connectionId).subscribe(input.sessionId, signal, (projection) => {
+      return this.agent(input.connectionId).subscribe(input.sessionId, signal, (projection, checkpoint) => {
         if (!signal.aborted)
-          application.get('IpcApiService').send(sender, 'remote_desktop.session_updated', { ...input, projection })
+          application
+            .get('IpcApiService')
+            .send(sender, 'remote_desktop.session_updated', { ...input, projection, checkpoint })
       })
     }
     win.once('closed', close)

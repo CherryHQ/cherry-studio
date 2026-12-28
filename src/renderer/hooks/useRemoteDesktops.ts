@@ -28,6 +28,8 @@ export function useDesktopStatus({ status }: DesktopProfile) {
       return t('agent.channels.connected') + ' · ' + t('remoteDesktop.relay')
     case 'connecting':
       return t('settings.mcp.runtimeStatus.connecting')
+    case 'incompatible':
+      return t('remoteDesktop.incompatible')
     case 'reauth':
       return t('remoteDesktop.reauth')
     default:
