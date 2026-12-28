@@ -9,6 +9,7 @@ import {
   type SurfaceWorkers,
   matchesWorkerSlots,
   surfaceSnapshot,
+  surfaceStatus,
   surfaceDeclaration,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
@@ -49,6 +50,7 @@ export class SurfacePublication {
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
     if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
+    if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
     if (provider.workspace)
@@ -80,6 +82,18 @@ export class SurfacePublication {
       }
       this.onReset()
     }
+  }
+
+  async readStatus(locale: string, signal: AbortSignal) {
+    if (!this.provider.readStatus) throw new Error('No setup provider')
+    signal = AbortSignal.any([signal, this.lifetime.signal])
+    await this.identify(signal, undefined, true)
+    signal = AbortSignal.any([signal, this.accountLifetime.signal])
+    signal.throwIfAborted()
+    const status = await this.provider.readStatus(locale, signal)
+    await this.identify(signal)
+    signal.throwIfAborted()
+    return surfaceStatus.parse(status)
   }
 
   async read(owner: Owner, scope: SurfaceScope, signal: AbortSignal) {
@@ -178,6 +192,8 @@ export class SurfacePublication {
   async openPage(windowId: WindowId, source: PageRoute, signal: AbortSignal) {
     await this.identify(AbortSignal.any([signal, this.lifetime.signal]))
     let request: SurfacePageRequest
+    if (source.kind !== 'launchpad' && this.declaration.panel?.requiresWorkspace && !source.scope.workspacePath)
+      throw new Error('Workspace required')
     if (source.kind === 'selection') {
       const { scope, token } = source
       const selection = this.selections.get(surfaceSelectionKey(scope, windowId))
@@ -189,7 +205,7 @@ export class SurfacePublication {
       if (!header?.route) throw new Error('Missing header')
       request = { route: header.route, scope: source.scope, locale: source.scope.locale, target: {} }
     } else {
-      if (!this.declaration.routes.some((item) => item.id === source.route && item.launchpad))
+      if (!this.declaration.launchpad.some((item) => item.route === source.route))
         throw new Error('Unknown launchpad route')
       request = { route: source.route, locale: source.locale, target: {} }
     }
@@ -266,6 +282,7 @@ function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown
   const bound = new Set<string>()
   for (const action of actions) {
     if (
+      !declaration.panel ||
       !refs.has(action.ref) ||
       bound.has(action.ref) ||
       !declaration.routes.some((route) => route.id === action.route)

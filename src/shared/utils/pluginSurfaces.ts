@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { collectGenUiIssues, GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
@@ -16,32 +16,99 @@ const field = pluginSettings.shape.schema.element.extend({
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
 const actionRef = z.string().min(1).max(256)
-const contribution = z.strictObject({ id, label, icon: z.enum(GEN_UI_ICON_NAMES).optional() })
-export const surfaceDeclaration = z
+const order = z.int().optional()
+const assetName = z
+  .string()
+  .max(240)
+  .regex(/^[\w-]+\.svg$/)
+const location = {
+  id,
+  order,
+  icon: z.enum(GEN_UI_ICON_NAMES).optional(),
+  artwork: assetName.optional()
+}
+const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
+const workspaceLabels = { search: label, empty: label, more: label }
+const shared = {
+  i18n: pluginResources.optional(),
+  settings: pluginSettings
+    .extend({
+      descriptionKey: label.optional(),
+      schema: z
+        .array(field)
+        .max(64)
+        .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
+    })
+    .optional()
+}
+const slots = z
   .strictObject({
-    routes: z
-      .array(contribution.extend({ launchpad: z.boolean().optional() }))
-      .min(1)
-      .max(16),
-    i18n: pluginResources.optional(),
-    settings: pluginSettings
-      .extend({
-        schema: z
-          .array(field)
-          .max(64)
-          .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
+    ...shared,
+    setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
+    routes: z.array(z.strictObject({ id })).max(16).default([]),
+    launchpad: z
+      .array(z.strictObject({ ...location, route: id, titleKey: label }))
+      .max(16)
+      .default([]),
+    panel: z
+      .strictObject({
+        ...location,
+        titleKey: label,
+        requiresWorkspace: z.boolean().optional(),
+        overview: z.strictObject({ order, defaultVisible: z.boolean().optional() }).optional()
       })
       .optional(),
     badge: contribution.optional(),
     summary: contribution.optional(),
-    workspace: contribution.extend({ search: label, empty: label, more: label }).optional(),
+    workspace: z
+      .strictObject({ ...location, labelKey: label, descriptionKey: label.optional(), ...workspaceLabels })
+      .optional(),
     header: contribution.extend({ route: id.optional() }).optional()
   })
-  .refine(({ routes, header }) => {
+  .refine(({ routes, header, panel, summary, launchpad }) => {
     const ids = new Set(routes.map((route) => route.id))
-    return ids.size === routes.length && (!header?.route || ids.has(header.route))
+    return (
+      ids.size === routes.length &&
+      new Set(launchpad.map((entry) => entry.id)).size === launchpad.length &&
+      launchpad.every((entry) => ids.has(entry.route)) &&
+      (!header?.route || (panel && ids.has(header.route))) &&
+      (!panel || (routes.length > 0 && !!(summary || header)))
+    )
   }, 'Ambiguous or missing route')
 
+// The original ABI coupled a page to every summary/header and used route ids for launchers.
+const legacy = z.strictObject({ id, label, icon: z.enum(GEN_UI_ICON_NAMES).optional() })
+const legacySlots = z
+  .strictObject({
+    ...shared,
+    routes: z
+      .array(legacy.extend({ launchpad: z.boolean().optional() }))
+      .min(1)
+      .max(16),
+    badge: legacy.optional(),
+    summary: legacy.optional(),
+    workspace: legacy.extend(workspaceLabels).optional(),
+    header: legacy.extend({ route: id.optional() }).optional()
+  })
+  .transform(({ routes, badge, summary, header, workspace, ...group }): z.input<typeof slots> => {
+    const panel = summary ?? header
+    function named<T extends { label: string }>({ label, ...rest }: T) {
+      return { ...rest, labelKey: label }
+    }
+    return {
+      ...group,
+      routes: routes.map(({ id }) => ({ id })),
+      launchpad: routes
+        .filter((r) => r.launchpad)
+        .map(({ id, label, icon }) => ({ id, route: id, titleKey: label, icon })),
+      badge: badge && named(badge),
+      summary: summary && named(summary),
+      workspace: workspace && named(workspace),
+      header: header && named(header),
+      panel: panel && { id: 'page', titleKey: panel.label, icon: panel.icon }
+    }
+  })
+export const surfaceDeclaration = z.union([slots, legacySlots.pipe(slots)])
 export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
 
 export const surfaceScope = z.strictObject({
@@ -73,10 +140,50 @@ const displayProps = SerializableSchema.refine(
     JSON.stringify(value).length <= 65536
 ).pipe(z.record(z.string(), z.json()))
 
+// Read-only slots retain the text projection even if the optional layout is unsupported.
+function statusContent(compact: boolean) {
+  return genUiInputSchema
+    .refine((doc) => {
+      const { elements } = doc
+      if (
+        elements.length > (compact ? 6 : 12) ||
+        !elements.some((node) => node.type === 'Text' || node.type === 'Badge')
+      )
+        return false
+      if (
+        compact &&
+        elements.length > 1 &&
+        (elements[0].type !== 'Stack' || elements[0].children?.length !== elements.length - 1)
+      )
+        return false
+      return (
+        elements.every((node) => {
+          switch (node.type) {
+            case 'Stack':
+              return !compact || (node.props.direction === 'horizontal' && !node.props.wrap)
+            case 'Text':
+              return node.props.text.length <= (compact ? 48 : 512)
+            case 'Badge':
+              return node.props.label.length <= 48
+            case 'Icon':
+              return !compact || node.props.size !== 'lg'
+            default:
+              return false
+          }
+        }) && !collectGenUiIssues(doc, { localImages: false }).length
+      )
+    })
+    .optional()
+    .catch(undefined)
+}
+export const surfaceStatus = z.strictObject({ label, ready: z.boolean(), content: statusContent(false) })
+
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
   viewProps: z.strictObject({ summary: displayProps.optional(), header: displayProps.optional() }).optional(),
-  badge: z.strictObject({ label, tone: z.enum(['success', 'warning', 'error', 'neutral']) }).optional(),
+  badge: z
+    .strictObject({ label, content: statusContent(true), tone: z.enum(['success', 'warning', 'error', 'neutral']) })
+    .optional(),
   header: genUiInputSchema.optional(),
   summary: genUiInputSchema.optional(),
   summaryCount: z.int().nonnegative().optional(),
@@ -111,6 +218,15 @@ export const publishedSurfaces = z
     pluginId: z.string(),
     generation: z.int().positive(),
     declaration: surfaceDeclaration,
+    artwork: z
+      .record(
+        assetName,
+        z
+          .string()
+          .max(350000)
+          .regex(/^data:image\/svg\+xml;base64,[a-zA-Z0-9+/]+={0,2}$/)
+      )
+      .optional(),
     workers: surfaceWorkers.optional()
   })
   .refine(
@@ -146,7 +262,18 @@ export const workspaceChoice = z.strictObject({
   label,
   name: label,
   path: z.string().min(1).max(4096),
-  description: z.string().max(1024).optional()
+  description: z.string().max(1024).optional(),
+  avatarUrl: z
+    .string()
+    .max(2048)
+    .refine((value) => {
+      const url = URL.parse(value)
+      return url?.protocol === 'https:' && !url.username && !url.password
+    })
+    .optional()
+    .catch(undefined),
+  suggestAvatarAsIcon: z.boolean().optional(),
+  badgeKey: label.optional()
 })
 const progressLine = z.string().transform((line) => line.slice(0, 4096))
 export const workspaceProgress = z.strictObject({

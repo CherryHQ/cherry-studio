@@ -108,9 +108,7 @@ export function WorkspaceCreateDialog({
   const registrySnapshot = useUiPluginRegistrySnapshot(registry)
   const pluginSources = useMemo(() => {
     registrySnapshot.version
-    return [...registry.getExtensions(agentWorkspaceSourceSlot)].sort(
-      (a, b) => (a.contribution.order ?? 0) - (b.contribution.order ?? 0)
-    )
+    return registry.getExtensions(agentWorkspaceSourceSlot)
   }, [registry, registrySnapshot.version])
 
   const initGitSwitchId = useId()
