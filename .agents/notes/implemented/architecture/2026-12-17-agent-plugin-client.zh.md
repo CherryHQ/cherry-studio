@@ -10,7 +10,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 ## Decision
 
-[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-platform.md)保留这些客户端入口，将结构化页面上下文和撤权检查移至 Harness 请求边界。
+[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)保留这些客户端入口，将结构化页面上下文和撤权检查移至 Harness 请求边界。
 
 ### 选择接入方式
 

@@ -129,6 +129,10 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
     if (statusCode === 413 && providerErrorCategory === 'payload') {
       return { ...facts, source: 'provider', kind: 'expected', reason: 'payload' }
     }
+    if (!('errorSource' in error && error.errorSource === 'local')) {
+      const provider = providerFailureFacts(error)
+      if (provider) return { ...facts, ...provider }
+    }
   }
   return facts
 }
