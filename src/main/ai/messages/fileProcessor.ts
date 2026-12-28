@@ -234,7 +234,7 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   const normalized = sanitizeFilePartMediaType(materialized)
   // Validate only locally available formats in this contract. Do not fetch
   // remote URLs or reject other formats merely because this decoder lacks them.
-  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:'))
+  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !/^data:/i.test(normalized.url))
     return normalized
   // History images repeat on every native model call; validate each content once.
   const key = hash('sha256', normalized.url)

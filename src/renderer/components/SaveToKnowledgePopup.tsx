@@ -20,6 +20,7 @@ import { KnowledgeBaseSelector } from '@renderer/components/KnowledgeBaseSelecto
 import CustomTag from '@renderer/components/tags/CustomTag'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
+import { useReadNoteForExport } from '@renderer/hooks/useNote'
 import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { getMessageTitle } from '@renderer/services/ExportService'
 import {
@@ -33,7 +34,6 @@ import { toast } from '@renderer/services/toast'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import type { NotesTreeNode } from '@renderer/types/note'
 import type { Topic } from '@renderer/types/topic'
-import { readTextFile } from '@renderer/utils/file'
 import type { ContentType, MessageContentStats, TopicContentStats } from '@renderer/utils/knowledge'
 import { analyzeMessageContent, CONTENT_TYPES, processMessageContent } from '@renderer/utils/knowledge'
 import {
@@ -159,6 +159,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
   const { bases } = useKnowledgeBases()
   const { submit: submitKnowledgeItems } = useAddKnowledgeItems(selectedBaseId || '')
   const { t } = useTranslation()
+  const readNote = useReadNoteForExport()
 
   const isTopicMode = source?.type === 'topic'
   const isMessagesMode = source?.type === 'messages'
@@ -359,7 +360,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
 
         let content = ''
         try {
-          content = await readTextFile(note.externalPath)
+          content = await readNote(note.externalPath)
         } catch (error) {
           logger.error('Failed to read note file:', error as Error)
           toastAppError(t('chat.save.knowledge.error.note_read_failed'), error, {

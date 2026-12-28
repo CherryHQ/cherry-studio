@@ -10,15 +10,17 @@ import type * as UpdateCheckModule from '@renderer/services/AppUpdateCheckServic
 import type * as Platform from '@renderer/utils/platform'
 let appUpdateCheckService: typeof UpdateCheckModule.appUpdateCheckService
 
+import type * as UpdateButtonModule from '../AppUpdateButton'
 import type * as ShellModule from '../ShellTabBarActions'
-let AppUpdateButton: typeof ShellModule.AppUpdateButton
+let AppUpdateButton: typeof UpdateButtonModule.AppUpdateButton
 let ShellTabBarActions: typeof ShellModule.ShellTabBarActions
 
 beforeEach(async () => {
   vi.resetModules()
   ;({ appUpdateCheckService } = await import('@renderer/services/AppUpdateCheckService'))
   appUpdateCheckService.registerUpdateDialog(async () => ({ show: mocks.showUpdatePopup }))
-  ;({ AppUpdateButton, ShellTabBarActions } = await import('../ShellTabBarActions'))
+  ;({ AppUpdateButton } = await import('../AppUpdateButton'))
+  ;({ ShellTabBarActions } = await import('../ShellTabBarActions'))
 })
 
 const { mocks, updateState } = vi.hoisted(() => ({

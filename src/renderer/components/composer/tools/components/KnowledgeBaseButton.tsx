@@ -109,7 +109,7 @@ const useKnowledgeBaseToolController = ({
   )
 
   const buildKnowledgeBaseItems = useCallback((): QuickPanelListItem[] => {
-    void language
+    language
     return configuredBases.map((base) => ({
       id: `knowledge-base:${base.id}`,
       label: base.name,

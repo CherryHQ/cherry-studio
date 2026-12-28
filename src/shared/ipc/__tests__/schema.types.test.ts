@@ -44,7 +44,7 @@ describe('IpcHandlersFor', () => {
     const handlers: SampleHandlers = {
       'demo.echo': async ({ msg }) => ({ echoed: msg })
     }
-    void handlers
+    expectTypeOf(handlers).toEqualTypeOf<SampleHandlers>()
   })
 
   it('rejects a handler for a route not in the schema', () => {
@@ -54,7 +54,7 @@ describe('IpcHandlersFor', () => {
       // @ts-expect-error — 'demo.extra' is not a declared route.
       'demo.extra': async () => {}
     }
-    void handlers
+    expectTypeOf(handlers).toEqualTypeOf<SampleHandlers>()
   })
 
   it('rejects a handler whose result violates the output schema', () => {
@@ -63,6 +63,6 @@ describe('IpcHandlersFor', () => {
       'demo.echo': async () => ({ wrong: 1 }),
       'demo.ping': async () => {}
     }
-    void handlers
+    expectTypeOf(handlers).toEqualTypeOf<SampleHandlers>()
   })
 })

@@ -10,12 +10,19 @@ export { mergeUsage, ZERO_USAGE } from './observers/usage'
 export { buildAgentParams } from './params/buildAgentParams'
 export type { RequestFeature } from './params/feature'
 export type { NativeFileSupport } from './params/nativeFileSupport'
+export type { PromptProgressSink } from '../../utils/promptProgressFetch'
 export { buildApiKeyFallbackModels } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'
-export { createRetryableWrap } from './retry/createRetryableWrap'
+export {
+  createRetryableWrap,
+  type CreateRetryableWrapOptions,
+  type FallbackResolver,
+  type ModelAttemptPolicy
+} from './retry/createRetryableWrap'
 export {
   planModelTransportRetry,
   readImageMaxRetries,
   readRetryPolicy,
-  resolveModelRetryPolicy
+  resolveModelRetryPolicy,
+  type RetryPolicy
 } from './retry/retryPolicy'

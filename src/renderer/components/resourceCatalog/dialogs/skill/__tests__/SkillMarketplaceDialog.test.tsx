@@ -95,9 +95,6 @@ vi.mock('@cherrystudio/ui', () => ({
     variant,
     ...props
   }: ComponentProps<'button'> & { loading?: boolean; size?: string; variant?: string }) => {
-    void loading
-    void size
-    void variant
     return (
       <button type="button" {...props}>
         {children}
@@ -115,7 +112,6 @@ vi.mock('@cherrystudio/ui', () => ({
     closeOnOverlayClick?: boolean
     size?: string
   }) => {
-    void size
     return (
       <div role="dialog" data-close-on-overlay-click={closeOnOverlayClick ? 'true' : 'false'} {...props}>
         {children}

@@ -170,9 +170,21 @@ vi.mock('@renderer/hooks/useWindowFrame', () => ({
 }))
 
 vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
-  ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } | null }) => {
+  ResourceEditDialogHost: ({
+    target,
+    onOpenChange
+  }: {
+    target: { kind: string; id: string } | null
+    onOpenChange: (open: boolean) => void
+  }) => {
     resourceEditDialogMocks.renderHost(target)
-    return target ? <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id} /> : null
+    return target ? (
+      <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id}>
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Close editor
+        </button>
+      </div>
+    ) : null
   }
 }))
 
@@ -405,7 +417,7 @@ vi.mock('react-i18next', () => ({
         if (key === 'assistants.groups.create') return 'New Group'
         if (key === 'chat.topics.display.time') return 'Time'
         if (key === 'chat.topics.display.assistant') return 'Assistant'
-        if (key === 'chat.topics.draft') return 'Draft'
+        if (key === 'chat.topics.draft') return 'Draft: '
         if (key === 'chat.topics.group.today') return 'Today'
         if (key === 'chat.topics.group.yesterday') return 'Yesterday'
         if (key === 'chat.topics.group.this_week') return 'This week'
@@ -477,7 +489,10 @@ vi.mock('react-i18next', () => ({
         if (key === 'common.delete_failed') return 'Delete failed'
         if (key === 'common.error') return 'Error'
         if (key === 'common.more') return 'More'
+        if (key === 'common.open_in_menu') return 'Open in'
         if (key === 'common.open_in_new_tab') return 'Open in new tab'
+        if (key === 'common.pin') return 'Pin'
+        if (key === 'common.rename') return 'Rename'
         if (key === 'tab.open_in_new_window') return 'Open in New Window'
         if (key === 'common.cancel') return 'Cancel'
         if (key === 'recycle_bin.move.confirm_action') return 'Move to Recycle Bin'
@@ -1174,6 +1189,24 @@ describe('Topics', () => {
     expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-c' }))
   })
 
+  it.each(['{Enter}', '[Space]'])(
+    'opens the active conversation exactly once with %s from the listbox',
+    async (key) => {
+      const user = userEvent.setup()
+      const { setActiveTopic } = renderTopicList()
+      const listbox = screen.getByRole('listbox')
+      const target = getTopicRow('Gamma topic')
+      listbox.focus()
+      for (let step = 0; step < 5 && listbox.getAttribute('aria-activedescendant') !== target.id; step++) {
+        await user.keyboard('{ArrowDown}')
+      }
+      expect(listbox).toHaveAttribute('aria-activedescendant', target.id)
+      expect(setActiveTopic).not.toHaveBeenCalled()
+      await user.keyboard(key)
+      expect(setActiveTopic).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'topic-c' }))
+    }
+  )
+
   it('shows a new conversation placeholder for empty topic names', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
     mockUseInfiniteQuery.mockReturnValue({
@@ -1669,9 +1702,12 @@ describe('Topics', () => {
     expect(menuContent).not.toHaveTextContent('Edit Assistant')
 
     const menu = within(menuContent as HTMLElement)
+    const clearMessages = menu.getByRole('button', { name: 'Clear messages' })
     const archive = menu.getByRole('button', { name: 'Archive' })
+    expect(clearMessages).toBeEnabled()
+    expect(clearMessages.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    expect(clearMessages.nextElementSibling).toBe(archive)
     expect(archive).toBeEnabled()
-    expect(archive.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     expect(menu.getByRole('button', { name: /Delete Permanently/ })).toBeEnabled()
   })
 
@@ -1969,11 +2005,12 @@ describe('Topics', () => {
     const menu = row.closest('[data-testid="context-menu"]')
     const getMenuContent = () => within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
     const menuContent = getMenuContent()
-    const openInTab = menuContent.getByRole('button', { name: 'Open in new tab' })
-    const openInWindow = menuContent.getByRole('button', { name: 'Open in New Window' })
-    expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+    const openInTrigger = menuContent.getByRole('button', { name: 'Open in' })
+    const openInSubmenu = openInTrigger.parentElement!
+    const openInTab = within(openInSubmenu).getByRole('button', { name: 'Open in new tab' })
+    const openInWindow = within(openInSubmenu).getByRole('button', { name: 'Open in New Window' })
+    expect(openInSubmenu.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     expect(openInTab.nextElementSibling).toBe(openInWindow)
-    expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     const animationFrameCallbacks: FrameRequestCallback[] = []
     const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
       animationFrameCallbacks.push(callback)
@@ -2853,24 +2890,100 @@ describe('Topics', () => {
     topicRow = getTopicRow('Gamma topic')
   })
 
-  it('shows and clears the draft indicator as draft content changes', () => {
+  it('keeps stream status and pin actions inside the shared trailing slot', () => {
+    setTopicStreamCacheStatus('topic-c', 'pending')
+    let view = renderTopicList()
+
+    let row = getTopicRow('Gamma topic')
+    let slot = row.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(slot).toBeInTheDocument()
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [data-testid="topic-stream-indicator"]')
+    ).toBeInTheDocument()
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"] [aria-label="Pin Conversation"]')
+    ).toBeInTheDocument()
+    // Hover and focus actions replace the base layer without changing the slot width.
+    expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).toHaveClass('group-hover:opacity-0')
+    expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')).toHaveClass(
+      'group-hover:opacity-100'
+    )
+
+    view.unmount()
+    clearTopicStreamCache('topic-c')
+    view = renderTopicList()
+    act(() => setTopicDraft('topic-c', 'Draft'))
+
+    row = getTopicRow('Gamma topic')
+    slot = row.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(slot?.querySelector('[data-testid="topic-draft-prefix"]')).not.toBeInTheDocument()
+    expect(row.querySelector('[data-testid="topic-draft-prefix"]')).toBeInTheDocument()
+    act(() => setTopicDraft('topic-c', ''))
+    view.unmount()
+  })
+
+  it('keeps the approval badge outside the shared trailing slot', () => {
+    setTopicStreamCacheStatus('topic-c', 'awaiting-approval')
+    const view = renderTopicList()
+
+    const row = getTopicRow('Gamma topic')
+    const badge = row.querySelector('[data-testid="topic-awaiting-approval-badge"]')
+    expect(badge).toBeInTheDocument()
+    expect(badge?.closest('[data-resource-list-trailing-slot="true"]')).toBeNull()
+
+    view.unmount()
+    clearTopicStreamCache('topic-c')
+  })
+
+  it('lays out a pinned topic action rail beside its slot base content', () => {
+    const view = renderTopicList()
+    const pinnedRow = getByRowText('Beta pinned').closest('[data-testid="topic-list-row"]')
+    const slot = pinnedRow?.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(slot).toHaveClass('gap-1')
+    const actions = slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')
+    expect(actions).toHaveAttribute('data-pinned', 'true')
+    expect(actions).toHaveClass('static')
+    view.unmount()
+  })
+
+  it('shows and clears the draft prefix before the title as draft content changes', () => {
     renderTopicList()
 
     let topicRow = getTopicRow('Gamma topic')
-    expect(within(topicRow).queryByRole('img', { name: 'Draft' })).not.toBeInTheDocument()
+    expect(within(topicRow).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
 
     act(() => setTopicDraft('topic-c', 'First draft'))
 
     topicRow = getTopicRow('Gamma topic')
-    expect(within(topicRow).getByRole('img', { name: 'Draft' })).toBeInTheDocument()
+    let prefix = within(topicRow).getByTestId('topic-draft-prefix')
+    expect(prefix).toHaveTextContent('Draft:')
+    expect(prefix.textContent).toBe('Draft: ')
+    expect(prefix).toHaveClass('text-warning-subtle-foreground')
+    expect(prefix.parentElement).toHaveTextContent('Draft: Gamma topic')
+    expect(prefix.nextSibling?.textContent).toBe('Gamma topic')
 
     act(() => setTopicDraft('topic-c', 'Updated draft'))
 
-    expect(within(topicRow).getByRole('img', { name: 'Draft' })).toBeInTheDocument()
+    prefix = within(getTopicRow('Gamma topic')).getByTestId('topic-draft-prefix')
+    expect(prefix).toHaveTextContent('Draft:')
 
     act(() => setTopicDraft('topic-c', ''))
 
-    expect(within(topicRow).queryByRole('img', { name: 'Draft' })).not.toBeInTheDocument()
+    expect(within(getTopicRow('Gamma topic')).queryByTestId('topic-draft-prefix')).not.toBeInTheDocument()
+  })
+
+  it('shows the draft prefix on the active topic alongside a stream status', () => {
+    const activeTopic = createRendererTopic({ id: 'topic-a', assistantId: 'assistant-1', name: 'Alpha topic' })
+
+    setTopicStreamCacheStatus('topic-a', 'pending')
+    act(() => setTopicDraft('topic-a', 'Draft'))
+    const view = renderTopicList({ activeTopic })
+
+    const topicRow = getTopicRow('Alpha topic')
+    expect(within(topicRow).getByTestId('topic-draft-prefix').textContent).toBe('Draft: ')
+    expect(topicRow.querySelector('[data-testid="topic-stream-indicator"]')).toBeInTheDocument()
+
+    view.unmount()
   })
 
   it('keeps running and error indicators on the active topic but suppresses its completion dot', () => {
@@ -3571,6 +3684,11 @@ describe('Topics', () => {
       expect.anything()
     )
     requestAnimationFrameSpy.mockRestore()
+
+    const closeEditor = within(editDialogHost).getByRole('button', { name: 'Close editor' })
+    closeEditor.focus()
+    fireEvent.click(closeEditor)
+    expect(moreButton).toHaveFocus()
 
     await userEvent.setup().click(moreButton)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin Assistant' }))

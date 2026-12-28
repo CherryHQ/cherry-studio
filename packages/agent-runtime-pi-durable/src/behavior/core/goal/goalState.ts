@@ -81,7 +81,6 @@ const bump = (goal: GoalSnapshot, now: number, patch: Partial<GoalSnapshot>): Go
 /** Back to `active` without a stop: the host counts one stop per snapshot carrying `lastStop`. */
 function reactivate(goal: GoalSnapshot): GoalSnapshot {
   const { lastStop, ...rest } = goal
-  void lastStop // dropped from the re-activated goal
   return { ...rest, phase: 'active' }
 }
 
@@ -183,9 +182,8 @@ export const withCounts = (goal: GoalSnapshot, { usage, progress }: GoalCounts):
 /** The model-facing view: the goal with its counts, its activation beside it. */
 export function goalView(goal: GoalSnapshot | undefined, counts: GoalCounts) {
   if (!goal) return { goal: null }
+  // Keep internal bookkeeping out of the model-facing view.
   const { wrapUpDone, admittedRound, armed, ...view } = withCounts(goal, counts)
-  void wrapUpDone // internal bookkeeping the model does not see
-  void admittedRound
   return { goal: view, activation: armed ? 'armed' : 'disarmed' }
 }
 

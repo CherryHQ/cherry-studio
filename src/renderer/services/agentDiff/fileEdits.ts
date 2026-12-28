@@ -113,6 +113,11 @@ function extractEditPayloads(
     if (canonical.kind === 'write') {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
+      if (canonical.hunks?.length) {
+        return [
+          { filePath, changeKind: 'modified', hunks: canonical.hunks.map(toDiffHunk), fullContent: canonical.content }
+        ]
+      }
       if (!canonical.created || canonical.content === undefined)
         return [{ filePath, changeKind: 'modified', hunks: [], partial: true, fullContent: canonical.content }]
       return [

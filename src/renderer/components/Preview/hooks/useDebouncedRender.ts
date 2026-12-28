@@ -1,5 +1,5 @@
 import { debounce } from 'es-toolkit/compat'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
@@ -60,18 +60,17 @@ export const useDebouncedRender = (
   const { debounceDelay = 300 } = options
 
   const containerRef = useRef<HTMLDivElement>(null)
+  const renderVersionRef = useRef(0)
   const debouncedFunctionRef = useRef<ReturnType<typeof debounce> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cause, setCause] = useState<unknown>(null)
   const [isLoading, setIsLoading] = useState(false)
-  // Only the latest request may commit state; an older one can settle after it.
-  const requestIdRef = useRef(0)
 
   // 包装渲染函数，添加容器检查和错误处理
   const wrappedRenderFunction = useCallback(
-    async (content: string): Promise<void> => {
+    async (content: string, version: number): Promise<void> => {
       // 检查渲染前条件
-      if (!content) {
+      if (version !== renderVersionRef.current || !content) {
         return
       }
 
@@ -80,24 +79,24 @@ export const useDebouncedRender = (
         throw new Error('Container element not available')
       }
 
-      const requestId = ++requestIdRef.current
       try {
         setIsLoading(true)
 
         await renderFunction(content, containerRef.current)
 
-        if (requestId !== requestIdRef.current) return
         // 渲染成功，确保清除错误状态
-        setError(null)
-        setCause(null)
+        if (version === renderVersionRef.current) {
+          setError(null)
+          setCause(null)
+        }
       } catch (caught) {
+        if (version !== renderVersionRef.current) return
         const errorMessage = caught instanceof Error ? caught.message : i18n.t('preview.render.unknown')
         logger.error(errorMessage)
-        if (requestId !== requestIdRef.current) return
         setCause(caught)
         setError(errorMessage)
       } finally {
-        if (requestId === requestIdRef.current) setIsLoading(false)
+        if (version === renderVersionRef.current) setIsLoading(false)
       }
     },
     [renderFunction]
@@ -105,9 +104,9 @@ export const useDebouncedRender = (
 
   // 创建防抖版本的渲染函数
   const debouncedRender = useMemo(() => {
-    const debouncedFn = debounce((content: string) => {
+    const debouncedFn = debounce((content: string, version: number) => {
       React.startTransition(() => {
-        void wrappedRenderFunction(content)
+        void wrappedRenderFunction(content, version)
       })
     }, debounceDelay)
 
@@ -120,9 +119,10 @@ export const useDebouncedRender = (
   // 手动触发渲染的函数
   const triggerRender = useCallback(
     (content: string) => {
+      const version = ++renderVersionRef.current
       if (content) {
         setIsLoading(true)
-        debouncedRender(content)
+        debouncedRender(content, version)
       } else {
         debouncedRender.cancel()
         setIsLoading(false)
@@ -136,10 +136,11 @@ export const useDebouncedRender = (
   // 立即触发渲染（跳过防抖），用于流式完成时立即渲染最终内容
   const triggerImmediateRender = useCallback(
     (content: string) => {
+      const version = ++renderVersionRef.current
       if (content) {
         setIsLoading(true)
         debouncedRender.cancel()
-        void wrappedRenderFunction(content)
+        void wrappedRenderFunction(content, version)
       } else {
         debouncedRender.cancel()
         setIsLoading(false)
@@ -151,6 +152,7 @@ export const useDebouncedRender = (
   )
 
   const cancelRender = useCallback(() => {
+    ++renderVersionRef.current
     debouncedRender.cancel()
     setIsLoading(false)
   }, [debouncedRender])
@@ -165,8 +167,8 @@ export const useDebouncedRender = (
     setIsLoading(loading)
   }, [])
 
-  // 监听 children 变化，自动触发渲染
-  useEffect(() => {
+  // Retire old requests when the new source commits, before passive effects can be delayed.
+  useLayoutEffect(() => {
     if (value) {
       triggerRender(value)
     } else {

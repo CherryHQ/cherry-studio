@@ -44,7 +44,8 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const isDraftDirtyRef = useRef(false)
   const activeSaveRequestsRef = useRef(0)
   const isJsonImportingRef = useRef(false)
-  const isSelectingLocationRef = useRef(false)
+  const locationInputRef = useRef<HTMLInputElement>(null)
+  const locationListRef = useRef<HTMLDivElement>(null)
 
   const resetLocalAuthConfig = useCallback(() => {
     setLocalProjectId(gcpConfig?.project ?? '')
@@ -210,7 +211,6 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
     setLocalLocation(value)
     setDropdownOpen(false)
     void saveAuthConfigWithLocation(value)
-    isSelectingLocationRef.current = false
   }
 
   const saveAuthConfigWithLocation = async (locationValue: string) => {
@@ -368,6 +368,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           <PopoverAnchor asChild>
             <div className="relative mt-1.5 w-full">
               <Input
+                ref={locationInputRef}
                 className="w-full pr-10"
                 aria-invalid={!localLocation.trim()}
                 value={localLocation}
@@ -378,8 +379,14 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                 }}
                 onClick={() => setDropdownOpen(true)}
                 onFocus={() => setDropdownOpen(true)}
-                onBlur={() => {
-                  if (!isSelectingLocationRef.current) {
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
+                  event.preventDefault()
+                  setDropdownOpen(false)
+                  event.currentTarget.blur()
+                }}
+                onBlur={(event) => {
+                  if (!locationListRef.current?.contains(event.relatedTarget)) {
                     void saveAuthConfig()
                   }
                 }}
@@ -396,8 +403,13 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
               </PopoverTrigger>
             </div>
           </PopoverAnchor>
-          <PopoverContent className="max-h-60 w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1" align="start">
-            <div role="listbox" aria-label={t('settings.provider.vertex_ai.location')}>
+          <PopoverContent
+            className="max-h-60 w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1"
+            align="start"
+            onOpenAutoFocus={(event) => {
+              if (locationInputRef.current?.matches(':focus')) event.preventDefault()
+            }}>
+            <div ref={locationListRef} role="listbox" aria-label={t('settings.provider.vertex_ai.location')}>
               {DEFAULT_VERTEX_AI_LOCATIONS.map((loc) => {
                 const isSelected = localLocation === loc.value
                 return (
@@ -406,9 +418,6 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                     type="button"
                     role="option"
                     aria-selected={isSelected}
-                    onMouseDown={() => {
-                      isSelectingLocationRef.current = true
-                    }}
                     onClick={() => handleLocationSelect(loc.value)}
                     className="w-full cursor-pointer rounded px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground">
                     {loc.label}

@@ -16,7 +16,7 @@ import { toast } from '@renderer/services/toast'
 import type { SerializedError } from '@renderer/types/error'
 import { getBackupErrorTitleKey, getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { uuid } from '@renderer/utils/uuid'
-import type { AutoBackupType } from '@shared/types/backup'
+import { type AutoBackupType, BACKUP_FILENAME_TIMESTAMP_FORMAT } from '@shared/types/backup'
 import { isSafeErrorCode } from '@shared/utils/appError'
 import { redactDiagnosticText } from '@shared/utils/redaction'
 
@@ -113,9 +113,9 @@ const setLocalBackupSyncState = (patch: Partial<RemoteSyncState>) => setBackupSy
 type ManualBackupOptions = { customFileName?: string }
 
 export async function backup(skipBackupFile = false) {
-  const filename = `cherry-studio.${dayjs().format('YYYYMMDDHHmm')}.zip`
   const selectFolder = await ipcApi.request('file.select_folder', {})
   if (selectFolder) {
+    const filename = `cherry-studio.${dayjs().format(BACKUP_FILENAME_TIMESTAMP_FORMAT)}.zip`
     // Use the direct compatibility archive with the selected full or slim resource set.
     await window.api.backup.backup(filename, selectFolder, skipBackupFile)
     toast.success(i18n.t('message.backup.success'))

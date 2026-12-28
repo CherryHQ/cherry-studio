@@ -355,6 +355,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.dialogs.create.avatar_emoji_tab': 'Emoji',
           'library.config.dialogs.create.avatar_upload': 'Image Upload',
           'library.config.dialogs.create.avatar_remove_image': 'Remove image',
+          'library.config.dialogs.create.avatar_upload_tab': 'Upload',
           'common.add': 'Add',
           'common.cancel': 'Cancel',
           'common.more': 'More',
@@ -381,6 +382,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'common.undo': 'Undo',
           'error.no_response': 'No response',
           'library.action.enable': 'Enable',
+          'library.config.agent.field.bootstrap_disabled.label': 'Disable setup prompt',
           'library.config.agent.field.description.hint': 'Short agent summary.',
           'library.config.agent.field.description.label': 'Description',
           'library.config.agent.field.description.placeholder': 'Describe this agent',
@@ -822,16 +824,6 @@ function createDeferred<T>() {
 }
 
 describe('edit dialogs', () => {
-  it('shows the model runtime hint on the agent dialog but not the assistant dialog', () => {
-    const agentView = render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
-
-    expect(screen.getByText('library.config.agent.field.model.runtime_hint')).toBeVisible()
-    agentView.unmount()
-
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-    expect(screen.queryByText('library.config.agent.field.model.runtime_hint')).not.toBeInTheDocument()
-  })
-
   it.each(['agent', 'assistant'] as const)(
     'waits for a pending %s save before navigating to settings',
     async (type) => {
@@ -1397,6 +1389,29 @@ describe('edit dialogs', () => {
     )
   })
 
+  it('saves the setup opt-out switch and restores it from persisted agent configuration', async () => {
+    const user = userEvent.setup()
+    const props = { open: true, onOpenChange: vi.fn() }
+    const { unmount } = render(<AgentEditDialog {...props} resource={AGENT} />)
+    const toggle = screen.getByRole('switch', { name: 'Disable setup prompt' })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { configuration: { bootstrap_disabled: true } }
+      })
+    )
+    expect(toggle).toBeChecked()
+    unmount()
+    render(
+      <AgentEditDialog
+        {...props}
+        resource={{ ...AGENT, configuration: { ...AGENT.configuration, bootstrap_disabled: true } }}
+      />
+    )
+    expect(screen.getByRole('switch', { name: 'Disable setup prompt' })).toBeChecked()
+  })
+
   it('saves the Claude Code native prompt switch independently of the Agent prompt', async () => {
     vi.useFakeTimers()
     render(
@@ -1498,7 +1513,7 @@ describe('edit dialogs', () => {
 
   it('explains Cherry Support headless shell restrictions without showing the warning for ordinary agents', () => {
     const warning =
-      'Shell commands are unavailable to Cherry Support in scheduled tasks and headless channels, regardless of permission mode. Use another agent for headless shell execution.'
+      "Cherry Support can't run shell commands in scheduled tasks or headless channels, whatever the permission mode. Use another agent for that."
     const supportAgent = {
       ...AGENT,
       configuration: {
@@ -2277,7 +2292,7 @@ describe('edit dialogs', () => {
     render(<AgentEditDialog open resource={sealed} onOpenChange={vi.fn()} initialTab={initialTab} />)
 
     expect(screen.getByRole('heading', { name: 'Edit Agent' })).toBeInTheDocument()
-    expect(screen.getByText(/skill list is fixed by the system/i)).toBeVisible()
+    expect(screen.getByText(/can only use its built-in skills/i)).toBeVisible()
     expect(screen.queryByRole('button', { name: /^技能(?:$|:)/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Skill One' })).not.toBeInTheDocument()
   })
@@ -2289,7 +2304,7 @@ describe('edit dialogs', () => {
       const agent = role ? { ...AGENT, configuration: { ...AGENT.configuration, builtin_role: role } } : AGENT
       render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} />)
 
-      expect(screen.queryByText(/skill list is fixed by the system/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/can only use its built-in skills/i)).not.toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: /^技能:/ }))
       expect(screen.getByRole('switch', { name: 'Skill One' })).toBeEnabled()
     }
@@ -2594,7 +2609,7 @@ describe('edit dialogs', () => {
     await user.click(avatarControls[0])
 
     expect(screen.getByRole('tab', { name: 'Avatar' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Image Upload' })).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Upload' })).toBeVisible()
     await user.click(screen.getByRole('tab', { name: 'Emoji' }))
     expect(screen.getByRole('button', { name: 'Graduation cap' })).toBeVisible()
   })

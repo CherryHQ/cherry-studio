@@ -55,8 +55,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Alert: (await importOriginal<typeof CherryUiModule>()).Alert,
   ScrollArea: MockCherrystudioUI.ScrollArea,
   Button: ({ children, size, variant, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => {
-    void size
-    void variant
     return (
       <button type="button" {...props}>
         {children}

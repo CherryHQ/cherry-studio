@@ -1,5 +1,11 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.4.0
+
+### Minor Changes
+
+- [#27692](https://github.com/CherryHQ/cherry-studio/pull/27692) [`99a738a`](https://github.com/CherryHQ/cherry-studio/commit/99a738aa5f4a1011d34ffab6cfd64eb9d58b9413) Thanks [@kovsu](https://github.com/kovsu)! - Reshape the package into four entries. `readGenUi` reads `render_ui` tool arguments as text or a stored input, complete or still arriving, into a document whose Image nodes carry their source, Image and Chart nodes their pending state, Grid nodes the children still to come and Metric nodes their tone; every other node keeps the props the model wrote. `resolveGenUiForm` gives each field's value and each Button's state; a Button now only waits for the required fields its message references, and never sends a blank message. `genUiToMarkdown` writes the UI as Markdown. `collectGenUiIssues` and `formatGenUiIssue` stay the check, and `repairGenUiInput` stays for tool adapters. Breaking: `buildGenUiView`, `findGenUiIssues`, `composeGenUiMessage`, `formatGenUiFieldValue`, `genUiPlaceholders`, `isGenUiField`, `genUiImageSource`, `genUiMetricTone`, `genUiElementSchema` and `GEN_UI_FIELD_TYPES`, and the types `GenUiView`, `GenUiElement` and `GenUiField`, are no longer exported; use `GenUiDocument`, `GenUiNode` and `GenUiFieldNode`.
+
 ## 0.3.0
 
 ### Minor Changes

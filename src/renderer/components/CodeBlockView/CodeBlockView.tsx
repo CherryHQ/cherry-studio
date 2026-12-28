@@ -21,6 +21,7 @@ import type { ActionTool } from '@renderer/components/ActionTools'
 import {
   CodeToolbar,
   useCopyTool,
+  useDialogTool,
   useDownloadTool,
   useExpandTool,
   useRunTool,
@@ -320,6 +321,13 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
     showPreviewTools,
     previewRef: specialViewRef,
     onDownloadSource: handleDownloadSource,
+    setTools
+  })
+
+  useDialogTool({
+    showPreviewTools,
+    previewRef: specialViewRef,
+    previewImageReady,
     setTools
   })
 

@@ -69,18 +69,35 @@ export async function persistProviderModels({
   return uniqueSelectedModels.map((model) => persistedModels.get(model.id) as Model)
 }
 
-const AUTH_SCHEME_VALUE = /^[A-Za-z][\w-]*\s+(\S+)$/
+/** Shorter literals match ordinary text, so they cannot be masked reliably. */
+export const MIN_MASKABLE_SECRET_LENGTH = 4
+
+const AUTH_SCHEME_VALUE = /^\S+\s+(.+)$/s
 
 /**
  * Every credential literal a provider request carries: the API keys plus the custom header values
- * (`extraHeaders` may still hold non-string values migrated from v1). A sensitive header written as
- * `<scheme> <credential>` also yields the bare credential, which a gateway may echo without its scheme.
+ * (`extraHeaders` may still hold non-string values migrated from v1). Cookie-style `a=b; c=d` values
+ * also yield their segments, and a `<scheme> <credential>` value yields the bare credential, which a
+ * gateway may echo without its scheme.
  */
 export function providerRequestSecrets(apiKeys: Iterable<string>, extraHeaders: object | undefined): string[] {
-  const headerValues = Object.entries(extraHeaders ?? {}).flatMap(([name, value]) => {
-    if (typeof value !== 'string') return []
-    const credential = isSensitiveKey(name) ? AUTH_SCHEME_VALUE.exec(value.trim())?.[1] : undefined
-    return credential ? [value, credential] : [value]
+  const headerValues = Object.entries(extraHeaders ?? {}).flatMap(([name, headerValue]) => {
+    let value: string
+    try {
+      value = String(headerValue ?? '').trim()
+    } catch {
+      return []
+    }
+    const segments = value.split(';')
+    const segmentValues = segments.flatMap((segment) => {
+      const separator = segment.indexOf('=')
+      return separator === -1 ? [] : [segment.slice(separator + 1)]
+    })
+    const credential =
+      isSensitiveKey(name) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
+        ? AUTH_SCHEME_VALUE.exec(value)?.[1]
+        : undefined
+    return [value, ...(segments.length > 1 ? segments : []), ...segmentValues, ...(credential ? [credential] : [])]
   })
   return [...apiKeys, ...headerValues].map((secret) => secret.trim()).filter(Boolean)
 }
@@ -92,7 +109,9 @@ export function providerRequestSecrets(apiKeys: Iterable<string>, extraHeaders: 
 export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<string>) {
   const serializedError = serializeHealthCheckError(error)
   const classification = classifyError(serializedError)
-  const knownSecrets = [...secrets].map((secret) => secret.trim()).filter(Boolean)
+  const knownSecrets = [...secrets]
+    .map((secret) => secret.trim())
+    .filter((secret) => secret.length >= MIN_MASKABLE_SECRET_LENGTH)
   const diagnostic = redactSecretLiterals(serializedError, knownSecrets, SECRET_MASK)
   return {
     i18nKey: classification.category === 'unknown' ? null : classification.i18nKey,

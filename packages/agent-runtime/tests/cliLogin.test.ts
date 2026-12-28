@@ -1,6 +1,31 @@
+import { PassThrough } from 'node:stream'
+
 import { describe, expect, it } from 'vitest'
 
-import { extractAuthPrompt } from '../src/cliLogin'
+import { extractAuthPrompt, runCliLogin } from '../src/cliLogin'
+import type { LaunchSpec, SpawnStdio, StdioProcess } from '../src/stdio'
+
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+const LAUNCH: LaunchSpec = { executable: 'cli', args: [], cwd: '/tmp', env: {} }
+
+function startLogin() {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const stderr = new PassThrough()
+  let settle!: (outcome: Awaited<StdioProcess['closed']>) => void
+  const closed = new Promise<Awaited<StdioProcess['closed']>>((resolve) => {
+    settle = resolve
+  })
+  const spawn: SpawnStdio = () => ({
+    stdin,
+    stdout,
+    stderr,
+    closed,
+    closeAndJoin: async () => {}
+  })
+  const run = runCliLogin(LAUNCH, spawn, new AbortController().signal, undefined, () => undefined)
+  return { stdout, exit: (outcome: Awaited<StdioProcess['closed']>) => settle(outcome), run }
+}
 
 describe('extractAuthPrompt', () => {
   it('extracts ANSI-colored device URL and one-time verification code from OpenCode/Copilot output', () => {
@@ -43,5 +68,46 @@ describe('extractAuthPrompt', () => {
       url: 'https://github.com/login/device',
       code: 'AB12-CD34'
     })
+  })
+})
+
+function flush() {
+  return new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+describe('runCliLogin failure tail', () => {
+  it('keeps a surrogate pair intact when the cached output boundary cuts it', async () => {
+    const f = startLogin()
+    const failure = f.run.then(
+      () => {
+        throw new Error('expected runCliLogin to reject')
+      },
+      (reason: unknown) => reason as Error
+    )
+
+    f.stdout.write(`${'a'.repeat(10)}😀${'b'.repeat(3_999)}`)
+    await flush()
+    f.exit({ kind: 'exited', code: 1, signal: null })
+
+    const error = await failure
+    expect(error.message).not.toMatch(LONE_SURROGATE)
+    expect(error.message.endsWith('b'.repeat(3_999))).toBe(true)
+  })
+
+  it('keeps the cached output intact when the boundary falls between characters', async () => {
+    const f = startLogin()
+    const failure = f.run.then(
+      () => {
+        throw new Error('expected runCliLogin to reject')
+      },
+      (reason: unknown) => reason as Error
+    )
+
+    f.stdout.write(`${'a'.repeat(10)}😀${'b'.repeat(3_998)}`)
+    await flush()
+    f.exit({ kind: 'exited', code: 1, signal: null })
+
+    const error = await failure
+    expect(error.message).toBe(`😀${'b'.repeat(3_998)}`)
   })
 })

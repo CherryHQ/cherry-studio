@@ -150,6 +150,21 @@ describe('right margin output', () => {
     expect(index.summaries()[0].reliable).toBe(false)
   })
 
+  it('advances the list revision for moved or settled blocks but not for running output', () => {
+    const { core, index } = start()
+    const listed = index.revision
+    const { contentRevision } = index.summaries()[0]
+    core.write('one\r\ntwo\r\n')
+    expect(index.summaries()[0]).toMatchObject({ end: { x: 0, y: 3 }, contentRevision: contentRevision + 1 })
+    expect(index.revision).toBe(listed)
+    core.resize(4, 24, 8, 16)
+    expect(index.summaries()[0].output).toEqual({ x: 0, y: 2 })
+    expect(index.revision).toBeGreaterThan(listed)
+    const moved = index.revision
+    index.boundary(prompt)
+    expect(index.revision).toBeGreaterThan(moved)
+  })
+
   it('does not count pending wrap inherited from the command as output', () => {
     const { index, blockId } = start(24, full)
     index.boundary(prompt)

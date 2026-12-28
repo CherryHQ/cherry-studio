@@ -5,6 +5,8 @@ import { recallText } from '../../../src/behavior/core/context/recall'
 import { assistant, callTo, compaction, marker, result, user } from '../history'
 
 const big = 'x'.repeat(2999) + '\n' + 'y'.repeat(2000)
+const hasLoneSurrogate = (text: string) =>
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text)
 
 describe('offload (D31)', () => {
   // Catches offloading errors, nested calls or read results, or a threshold below the 3000-character floor.
@@ -25,6 +27,16 @@ describe('offload (D31)', () => {
     expect(offloadName('abc')).toBe('tool-output-ba7816bf8f01cfea.txt')
     expect(offloadMarker(big, { path: 'out/f.txt' })).toContain('Full output saved to: out/f.txt')
     expect(offloadMarker(big, { error: 'disk full' })).toContain('could not be saved (disk full)')
+  })
+
+  it('keeps surrogate pairs intact at the offload head boundary', () => {
+    const headSplit = 'a'.repeat(499) + '😀' + 'b'.repeat(3000)
+    expect(hasLoneSurrogate(offloadMarker(headSplit, { path: 'out/f.txt' }))).toBe(false)
+  })
+
+  it('keeps surrogate pairs intact at the offload tail boundary', () => {
+    const tailSplit = 'x'.repeat(500) + '😀' + 'y'.repeat(999)
+    expect(hasLoneSurrogate(offloadMarker(tailSplit, { path: 'out/f.txt' }))).toBe(false)
   })
 })
 
@@ -61,5 +73,15 @@ describe('recall (D32)', () => {
       '#2 [tool_result:bash] done\n#3 [custom:cherry.subagent-status] status'
     )
     expect(recallText(history, { expand: [5] })).toBe('No entries #5; this session has #0..#3.')
+  })
+
+  it('keeps surrogate pairs intact at the recall snippet end boundary', () => {
+    const endSplit = 'a'.repeat(299) + '😀' + 'b'.repeat(50)
+    expect(hasLoneSurrogate(recallText([user(endSplit)], { range: [0, 0] }))).toBe(false)
+  })
+
+  it('keeps surrogate pairs intact at the recall snippet start boundary', () => {
+    const startSplit = 'a'.repeat(399) + '😀' + 'b'.repeat(99) + 'redis' + 'c'.repeat(200)
+    expect(hasLoneSurrogate(recallText([user(startSplit)], { query: 'redis' }))).toBe(false)
   })
 })

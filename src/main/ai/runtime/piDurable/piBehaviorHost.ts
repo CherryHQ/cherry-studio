@@ -26,6 +26,9 @@ type HostOptions = PiInteractionOptions & {
   observe(event: BehaviorEvent): void
 }
 const verdictSchema = z.object({ verdict: z.enum(['met', 'not_met', 'impossible']), reason: z.string() })
+// Reasoning models bill their hidden thinking to the output budget; at 4,096 the thinking used the
+// whole budget and the request ended with stopReason "length" before any verdict was returned.
+const VERIFIER_MAX_OUTPUT_TOKENS = 60_000
 
 /** Desktop services for one root's behavior tree; no tool loop or policy decisions live here. */
 export function createPiBehaviorHost(options: HostOptions): {
@@ -87,7 +90,11 @@ export function createPiBehaviorHost(options: HostOptions): {
                 { role: 'user', content: JSON.stringify({ objective, claim, context }), timestamp: Date.now() }
               ]
             },
-            { signal, maxTokens: Math.min(4096, selected.model.maxTokens || 4096), headers: usage.headers }
+            {
+              signal,
+              maxTokens: Math.min(VERIFIER_MAX_OUTPUT_TOKENS, selected.model.maxTokens || VERIFIER_MAX_OUTPUT_TOKENS),
+              headers: usage.headers
+            }
           )
           .finally(usage.release)
         signal.throwIfAborted()

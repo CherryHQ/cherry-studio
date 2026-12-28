@@ -91,8 +91,6 @@ vi.mock('@cherrystudio/ui', () => ({
   Alert: ({ children, role }: { children?: ReactNode; role?: string }) => <div role={role ?? 'alert'}>{children}</div>,
   Button: ({ children, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => {
     const { size, variant, ...buttonProps } = props
-    void size
-    void variant
     return (
       <button type={buttonProps.type ?? 'button'} {...buttonProps}>
         {children}

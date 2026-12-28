@@ -89,9 +89,18 @@ interface TextPreviewContentProps {
   filePath: string
   loadState: TextFileLoadState
   onLineComment?: FilePreviewPluginProps['onLineComment']
+  committedComments?: FilePreviewPluginProps['committedComments']
+  onRemoveCommittedComment?: FilePreviewPluginProps['onRemoveCommittedComment']
 }
 
-function TextPreviewContent({ filePath, loadState, onLineComment, location }: TextPreviewContentProps): ReactNode {
+function TextPreviewContent({
+  filePath,
+  loadState,
+  onLineComment,
+  committedComments,
+  onRemoveCommittedComment,
+  location
+}: TextPreviewContentProps): ReactNode {
   if (loadState.status === 'loading') return <TextPreviewLoading />
   if (loadState.status === 'empty') return <TextPreviewEmpty />
   if (loadState.status === 'too_large') return <TextPreviewTooLarge />
@@ -108,6 +117,8 @@ function TextPreviewContent({ filePath, loadState, onLineComment, location }: Te
           expanded
           wrapLines
           onLineComment={onLineComment}
+          committedComments={committedComments}
+          onRemoveCommittedComment={onRemoveCommittedComment}
           className="min-w-0 flex-1"
         />
       </Suspense>
@@ -121,6 +132,8 @@ export default function TextFilePreview({
   metadataRequest,
   refreshKey,
   onLineComment,
+  committedComments,
+  onRemoveCommittedComment,
   location
 }: FilePreviewPluginProps) {
   const [loadState, setLoadState] = useState<TextFileLoadState>({ status: 'loading' })
@@ -172,6 +185,8 @@ export default function TextFilePreview({
           filePath={filePath}
           loadState={loadState}
           onLineComment={onLineComment}
+          committedComments={committedComments}
+          onRemoveCommittedComment={onRemoveCommittedComment}
         />
       </FilePreviewLayout.Content>
     </FilePreviewLayout.Frame>

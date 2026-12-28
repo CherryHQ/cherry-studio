@@ -39,6 +39,7 @@ import DoubaoSetupGuide from '../ProviderSpecific/DoubaoSetupGuide'
 import { checkApi, getModelHealthCheckSkipReason } from '../utils/healthCheck'
 import {
   getProviderSetupErrorDetails,
+  MIN_MASKABLE_SECRET_LENGTH,
   persistProviderModels,
   providerRequestSecrets
 } from '../utils/providerModelSetup'
@@ -194,14 +195,14 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const createError = useCallback(
     (kind: SetupErrorKind, fallbackKey: string, cause: unknown): SetupError => {
       const storedKeys = apiKeysData?.keys
-      const canSafelyShowDiagnostic = apiKey.trim().length > 0 || storedKeys !== undefined
-      const details = getProviderSetupErrorDetails(
-        cause,
-        providerRequestSecrets(
-          [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)],
-          extraHeaders
-        )
-      )
+      const apiKeySecrets = [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)]
+      // A key too short to mask could survive in the diagnostic, so it stays hidden.
+      const hasUnmaskableApiKey = apiKeySecrets.some((key) => {
+        const length = key.trim().length
+        return length > 0 && length < MIN_MASKABLE_SECRET_LENGTH
+      })
+      const canSafelyShowDiagnostic = !hasUnmaskableApiKey && (apiKey.trim().length > 0 || storedKeys !== undefined)
+      const details = getProviderSetupErrorDetails(cause, providerRequestSecrets(apiKeySecrets, extraHeaders))
       return {
         kind,
         message: t(details.i18nKey ?? fallbackKey),
