@@ -4,7 +4,7 @@ import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-s
 import type { AgentWorkspaceProvisionerOptionsProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Selector, Switch } from '@cherrystudio/ui'
 
-import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
+import type { GitRefItem, VcsRpcContract } from '../contract/controls'
 import { GitRefPicker, useGitRefPicker } from './GitRefPickerPopover'
 import { formatRefDisplayName, toQualifiedLocalRef } from './groupGitRefs'
 import { useWorkspaceBranch } from './useWorkspaceBranch'

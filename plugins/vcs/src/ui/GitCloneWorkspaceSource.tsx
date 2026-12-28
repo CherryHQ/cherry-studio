@@ -6,9 +6,14 @@ import { usePluginEventSubscriber, usePluginRpcClient, usePluginTranslation } fr
 import type { AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Input, Label } from '@cherrystudio/ui'
 
-import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../events'
-import { isValidGitBranchName, type ParsedGitRemoteUrl, parseGitRemoteUrl } from '../remoteUrl'
-import type { VcsRpcContract } from '../server/rpcContract'
+import {
+  VCS_CLONE_PROGRESS_EVENT,
+  type VcsCloneProgressPayload,
+  isValidGitBranchName,
+  type ParsedGitRemoteUrl,
+  parseGitRemoteUrl,
+  type VcsRpcContract
+} from '../contract/controls'
 
 const AVATAR_PROBE_TIMEOUT_MS = 5_000
 

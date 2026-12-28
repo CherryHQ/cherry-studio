@@ -21,7 +21,7 @@ import {
 } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
-import type { VcsEnvStatus, VcsRpcContract } from '../server/rpcContract'
+import type { VcsEnvStatus, VcsRpcContract } from '../contract/controls'
 
 const TONE = {
   neutral: { band: 'border-border-subtle bg-muted/40', chip: 'border-border-subtle text-muted-foreground' },

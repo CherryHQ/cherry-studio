@@ -4,8 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentDiffHeaderActionProps } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload } from '../../events'
-import type { GitRefItem } from '../../server/rpcContract'
+import {
+  VCS_TURN_SNAPSHOTS_UPDATED_EVENT,
+  type VcsTurnSnapshotsUpdatedPayload,
+  type GitRefItem
+} from '../../contract/controls'
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
 import { makeVcsTargetScopeId } from '../vcsDiffScopeIds'
 

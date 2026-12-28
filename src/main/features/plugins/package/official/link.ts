@@ -1,9 +1,11 @@
 import * as child from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, realpathSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { promisify } from 'node:util'
 
 import { parse, type Program, tokTypes } from 'acorn'
 import { parse as parseCss } from 'postcss'
@@ -29,11 +31,13 @@ export const serverHostModules = {
   '@cherrystudio/plugin-sdk/server': server,
   '@cherrystudio/plugin-sdk/server/agent': agent,
   'node:child_process': child,
-  'node:crypto': { randomUUID },
-  'node:fs': { existsSync },
+  'node:crypto': { createHash, randomBytes, randomUUID },
+  'node:fs': { existsSync, realpathSync },
   'node:fs/promises': fs,
   'node:string_decoder': { StringDecoder },
-  'node:path': path
+  'node:os': { homedir, tmpdir },
+  'node:path': path,
+  'node:util': { promisify }
 } satisfies HostModules<'server'>
 
 const exportsByModule = new Map<string, Set<string>>(

@@ -11,8 +11,10 @@ const hostImports = {
     'node:crypto',
     'node:fs',
     'node:fs/promises',
+    'node:os',
     'node:path',
-    'node:string_decoder'
+    'node:string_decoder',
+    'node:util'
   ],
   ui: [
     ...shared,

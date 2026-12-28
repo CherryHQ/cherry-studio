@@ -15,8 +15,13 @@ import {
   useSelectorOption
 } from '@cherrystudio/ui'
 
-import type { BranchPage, BranchRow, GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { REF_PAGE_SIZE as PAGE_SIZE } from '../shared/refList'
+import {
+  type BranchPage,
+  type BranchRow,
+  type GitRefItem,
+  type VcsRpcContract,
+  REF_PAGE_SIZE as PAGE_SIZE
+} from '../contract/controls'
 import type { PickerReadMode } from './useWorkspaceBranch'
 
 export interface BranchOption extends BranchRow {
