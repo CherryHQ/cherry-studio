@@ -64,11 +64,11 @@ import {
   GlobalSearchRow,
   GlobalSearchState
 } from './GlobalSearchResults'
-import type {
-  GlobalSearchAgentSessionMessageSelectionPayload,
-  GlobalSearchAgentSessionSelectionPayload,
-  GlobalSearchTopicMessageSelectionPayload,
-  GlobalSearchTopicSelectionPayload
+import {
+  globalSearchAgentSessionKey,
+  type GlobalSearchAgentSessionMessageSelectionPayload,
+  type GlobalSearchTopicMessageSelectionPayload,
+  type GlobalSearchTopicSelectionPayload
 } from './globalSearchSelectionEvents'
 import {
   getGlobalSearchFooterItemId,
@@ -553,25 +553,13 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     (sessionId: string) => {
       const targetTabId = getSessionTargetTabId(sessionId)
       if (!targetTabId) {
-        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, sessionId })
+        logMissingSelectionTarget({ sessionId })
         onClose()
         return
       }
       emitResourceListReveal({ source: 'agents', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION,
-          {
-            sessionId,
-            targetTabId
-          } satisfies GlobalSearchAgentSessionSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION,
-            sessionId,
-            targetTabId
-          }
-        )
-      })
+      // Expire abandoned handoffs if the target tab is closed before it mounts.
+      cacheService.setCasual(globalSearchAgentSessionKey(targetTabId), sessionId, 60_000)
       onClose()
     },
     [onClose, getSessionTargetTabId]

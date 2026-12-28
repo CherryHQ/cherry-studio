@@ -18,7 +18,7 @@ import {
 } from '@renderer/components/GlobalSearch/globalSearchGroups'
 import {
   type GlobalSearchAgentSessionMessageSelectionPayload,
-  type GlobalSearchAgentSessionSelectionPayload,
+  globalSearchAgentSessionKey,
   isGlobalSearchSelectionForTab
 } from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
 import HistoryRecordsView from '@renderer/components/history/HistoryRecordsView'
@@ -688,12 +688,16 @@ const AgentPage = () => {
   })
 
   useEffect(() => {
-    const unsubscribeSession = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, (payload) => {
-      const selection = payload as GlobalSearchAgentSessionSelectionPayload
-      if (!selection.sessionId || !isGlobalSearchSelectionForTab(selection, currentTabId)) return
-
-      handleGlobalSearchSessionSelect(selection.sessionId)
-    })
+    if (!currentTabId) return
+    const key = globalSearchAgentSessionKey(currentTabId)
+    const consumeSelection = () => {
+      const sessionId = cacheService.getCasual<string>(key)
+      if (!sessionId) return
+      cacheService.deleteCasual(key)
+      handleGlobalSearchSessionSelect(sessionId)
+    }
+    const unsubscribeSession = cacheService.subscribe(key, consumeSelection)
+    consumeSelection()
     const unsubscribeMessage = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE, (payload) => {
       const selection = payload as GlobalSearchAgentSessionMessageSelectionPayload
       if (!selection.sessionId || !selection.messageId || !isGlobalSearchSelectionForTab(selection, currentTabId))

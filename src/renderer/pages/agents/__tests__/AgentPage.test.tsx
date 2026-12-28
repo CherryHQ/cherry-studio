@@ -336,7 +336,6 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => {
 vi.mock('@renderer/services/EventService', () => ({
   EVENT_NAMES: {
     FOCUS_CHAT_COMPOSER: 'FOCUS_CHAT_COMPOSER',
-    GLOBAL_SEARCH_SELECT_AGENT_SESSION: 'GLOBAL_SEARCH_SELECT_AGENT_SESSION',
     GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE: 'GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE',
     REVEAL_ACTIVE_RESOURCE_LIST: 'REVEAL_ACTIVE_RESOURCE_LIST'
   },
@@ -2177,6 +2176,23 @@ describe('AgentPage', () => {
     expect(agentPageMocks.navigate).toHaveBeenCalledWith({ to: '/app/agents', search: {}, replace: true })
     expect(screen.getByTestId('history-records-view')).toBeInTheDocument()
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
+  })
+
+  it('opens the global-search session selected before the agent tab mounted and consumes it once', async () => {
+    const select = (tabId: string, sessionId: string) =>
+      cacheService.setCasual(`navigation.global-search.agent-session.${tabId}`, sessionId)
+    select('agent-tab', 'session-open')
+    select('other-tab', 'unrelated')
+    const view = render(<AgentPage />)
+    const navigation = { to: '/app/agents', search: { sessionId: 'session-open' }, replace: true }
+    await waitFor(() => expect(agentPageMocks.navigate).toHaveBeenCalledWith(navigation))
+    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-open')
+    view.unmount()
+    agentPageMocks.navigate.mockClear()
+    render(<AgentPage />)
+    expect(agentPageMocks.navigate).not.toHaveBeenCalledWith(navigation)
+    act(() => select('agent-tab', 'session-next'))
+    await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-next'))
   })
 
   it('writes locate state into the current tab for a global-search session message', async () => {
