@@ -13,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { PortalContainerProvider } from '@cherrystudio/ui'
+import { useCherryAILocalAgentModelVisibilityFilter } from '@renderer/components/cherryCloud/useCherryCloudModelSelectorData'
 import { groupLocalAgentModels } from '@renderer/components/localAgent/groupLocalAgentModels'
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import {
@@ -78,6 +79,7 @@ export function LocalAgentModelSelector({
   onSelect
 }: LocalAgentModelSelectorProps) {
   const { t } = useTranslation()
+  const modelVisibilityFilter = useCherryAILocalAgentModelVisibilityFilter()
   const classifiedError = error ? classifyLocalAgentError(error) : undefined
   const regionRestricted = classifiedError?.kind === 'region'
   const authenticationRequired = regionRestricted || classifiedError?.kind === 'authentication'
@@ -119,7 +121,8 @@ export function LocalAgentModelSelector({
       ungroupedLabel: t('models.group.ungrouped'),
       followCliLabel,
       search: searchText,
-      value
+      value,
+      modelVisibilityFilter
     })
     for (const { key, label, entries } of groups) {
       const visible = selectedTags.length
@@ -140,7 +143,18 @@ export function LocalAgentModelSelector({
       }
     }
     return { rows, items, optionIndexes }
-  }, [disabled, followCliLabel, models, open, searchText, selectedTags, sourceRestrictions, t, value])
+  }, [
+    disabled,
+    followCliLabel,
+    modelVisibilityFilter,
+    models,
+    open,
+    searchText,
+    selectedTags,
+    sourceRestrictions,
+    t,
+    value
+  ])
   const selectedKey = value ? `model:${value}` : 'follow-cli'
   const activeKey = items.some(({ key }) => key === focusedKey)
     ? focusedKey

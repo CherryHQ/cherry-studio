@@ -17,7 +17,7 @@ import {
   getLocalAgentLaunchBinding,
   getLocalAgentModelStorage
 } from '@shared/ai/localAgentModel'
-import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { isManagedCherryCloudModel, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
@@ -36,6 +36,23 @@ export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
 const GATEWAY_MODEL_PREFIX = 'gateway-model:'
 
 export type LocalAgentModelSourceRestrictions = Partial<Record<'native' | 'gateway', string>>
+
+/**
+ * Whether a local-agent picker option belongs to a built-in CherryAI provider.
+ * Gateway options carry `providerId` directly; session receipts advertise the
+ * gateway address `providerId:apiModelId`, and persisted gateway selections use
+ * the `gateway-model:`-prefixed unique id — all three shapes hide together with
+ * the conversation/agent DB-model pickers.
+ */
+export function isManagedCherryLocalAgentModel(model: Pick<LocalAgentModelOption, 'id' | 'providerId'>): boolean {
+  if (model.providerId && isManagedCherryProviderId(model.providerId)) return true
+  const rawId = model.id.startsWith(GATEWAY_MODEL_PREFIX) ? model.id.slice(GATEWAY_MODEL_PREFIX.length) : model.id
+  if (isUniqueModelId(rawId)) return isManagedCherryProviderId(parseUniqueModelId(rawId).providerId)
+  const separatorIndex = rawId.indexOf(':')
+  return (
+    separatorIndex > 0 && rawId[separatorIndex + 1] !== ':' && isManagedCherryProviderId(rawId.slice(0, separatorIndex))
+  )
+}
 
 export function useLocalAgentModelSelection(
   config: LocalAgentConfiguration | undefined,

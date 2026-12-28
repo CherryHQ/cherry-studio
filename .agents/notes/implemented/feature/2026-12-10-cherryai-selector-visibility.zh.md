@@ -15,7 +15,7 @@ Status: implemented
 过滤放在 UI 层，由用户持有，以渲染进程持久缓存标记为键：
 
 - 新增持久键 `ui.model_selector.cherryai_hidden: boolean`，默认 `false`，位于 `RendererPersistCacheSchema` / `DefaultRendererPersistCache`。它经 `CacheService` 在重启后保留，独立于服务端权益同步、seeder 自愈以及数据库 `isEnabled` / `isHidden`。
-- 隐藏是仅展示层的用户级控制：新增钩子 `useCherryAIModelVisibilityFilter`，隐藏时从选择器行中丢弃所有 `isManagedCherryProviderId(model.providerId)` 模型（包括 `cherryai` 与 `cherryai-subscription`），但不触碰 `selectableModelsById`——已选中的隐藏模型仍可解析（多选中再添加其他模型时仍会一并发出），不会被静默丢弃。`useCherryCloudModelSelectorPolicy` 在不变的权益/调用方 `modelFilter` 之外返回该 `visibilityFilter`；`CherryCloudModelSelector` 与 `useCherryCloudModelSelectorData` 将其透传给数据钩子，对话与智能体的档案窗 `ModelPill` 也对原生 `ModelSelector` 应用同一钩子，同时保留各自兼容性 `filter`。`ModelSelector` 新增仅展示层的 `visibilityFilter` 属性，并与其内部恢复过滤器组合使用。
+- 隐藏是仅展示层的用户级控制：新增钩子 `useCherryAIModelVisibilityFilter`，隐藏时从选择器行中丢弃所有 `isManagedCherryProviderId(model.providerId)` 模型（包括 `cherryai` 与 `cherryai-subscription`），但不触碰 `selectableModelsById`——已选中的隐藏模型仍可解析（多选中再添加其他模型时仍会一并发出），不会被静默丢弃。`useCherryCloudModelSelectorPolicy` 在不变的权益/调用方 `modelFilter` 之外返回该 `visibilityFilter`；`CherryCloudModelSelector` 与 `useCherryCloudModelSelectorData` 将其透传给数据钩子，对话与智能体的档案窗 `ModelPill` 也对原生 `ModelSelector` 应用同一钩子，同时保留各自兼容性 `filter`。`ModelSelector` 新增仅展示层的 `visibilityFilter` 属性，并与其内部恢复过滤器组合使用。本地智能体会话选择器（`LocalAgentModelSelector`）与设置列表（`LocalAgentModelList`）通过网关/会话选项绕过数据库模型选择器，因此经 `groupLocalAgentModels` 应用对应钩子 `useCherryAILocalAgentModelVisibilityFilter`（`isManagedCherryLocalAgentModel` 匹配 `providerId`、`providerId:apiModelId` 网关地址与 `gateway-model:` 唯一 ID 三种形态），已选中的隐藏网关模型不会以合成行形式重新出现。
 - 隐藏时，`useCherryCloudModelSelectorOffers` 压制全部锁定行（`sign_in` / `subscription` / `amd`）、公共计划拉取和 `canOfferSubscription`，使 Cherry 条目不会以邀约卡片形式重新出现。
 - 隐藏时，`CherryCloudModelSelector` 隐藏整个合并后的 CherryAI 分组（零模型加零操作意味着分组头被跳过），并压制头部、尾部和空态中的 `Subscribe` 入口。分组头新增 `EyeOff` 隐藏按钮（`selector.cherryai.hide`）用于置位；`SubscriptionSettings`（未登录和已登录视图）新增绑定同一键的 `Switch`（`settings.subscription.cherryai_visibility.*`）作为可逆的设置层控制。
 
@@ -42,6 +42,7 @@ Status: implemented
 - Regression — `pnpm vitest run src/renderer/pages/settings/__tests__/SubscriptionSettings.test.tsx --project renderer`：17 项通过，覆盖开关默认选中、点击持久化隐藏、从已隐藏恢复。
 - Regression — `pnpm vitest run src/renderer/components/ModelSelector/__tests__/ModelSelector.test.tsx src/renderer/pages/settings/GeneralSettings/__tests__/GeneralSettings.test.tsx --project renderer`：54 项通过。
 - Regression — `pnpm vitest run src/renderer/components/chat/panes/profile --project renderer`：4 个文件共 63 项通过，覆盖现已共用可见性规则的档案窗选择器。
+- Regression — `pnpm vitest run src/renderer/components/localAgent/__tests__/LocalAgentModelList.test.tsx --project renderer`：15 项通过，覆盖本地智能体会话选择器与设置列表中内置 CherryAI 行（网关选项与会话回执地址）在隐藏时不再出现、其他模型仍可选。
 - Regression — `pnpm typecheck:web`：通过且无输出。
 - Regression — `pnpm lint`（`oxlint --deny-warnings` 与 `check:case-collisions`）：通过。
 - Regression — `pnpm check --group repository` 与 `pnpm check --group i18n`（包括 4 个新键的 `pnpm i18n:sync` 树干净、16 个完整翻译目录、严格的未使用/硬编码检查）：通过；`pnpm db:migrations:generate` 与 `pnpm gen:system-provider-ids` 无差异输出。

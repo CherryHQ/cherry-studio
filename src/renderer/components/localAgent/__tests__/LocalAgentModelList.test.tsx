@@ -1,3 +1,4 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps, useState } from 'react'
@@ -21,6 +22,7 @@ function TestModelList(props: Omit<ComponentProps<typeof LocalAgentModelList>, '
 
 describe('local agent model search', () => {
   beforeEach(() => {
+    MockUseCacheUtils.resetMocks()
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute('data-index') ? 42 : 320
     })
@@ -447,5 +449,63 @@ describe('local agent model search', () => {
     await user.keyboard('{PageDown}{ArrowDown}')
     const search = screen.getByRole('textbox')
     expect(search).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'Native model 13' }).id)
+  })
+
+  it('hides built-in CherryAI rows from the conversation picker when hidden', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn(async () => true)
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[
+          {
+            id: 'gateway-model:cherryai-subscription::deepseek-chat',
+            name: 'Subscription DeepSeek',
+            providerId: 'cherryai-subscription',
+            source: 'gateway',
+            group: 'Cherry Cloud'
+          },
+          { id: 'cherryai-subscription:qwen3-max', name: 'Cloud Qwen', source: 'native' },
+          { id: 'openai:gpt-5', name: 'GPT 5', source: 'native' }
+        ]}
+        value="gateway-model:cherryai-subscription::deepseek-chat"
+        loaded
+        onLoad={async () => {}}
+        onSelect={onSelect}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.queryByRole('option', { name: 'Subscription DeepSeek' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Cloud Qwen' })).not.toBeInTheDocument()
+    expect(screen.queryByText('gateway-model:cherryai-subscription::deepseek-chat')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'GPT 5' }))
+    expect(onSelect).toHaveBeenCalledWith('openai:gpt-5')
+  })
+
+  it('hides built-in CherryAI rows from the settings model list when hidden', () => {
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    render(
+      <TestModelList
+        models={[
+          {
+            id: 'gateway-model:cherryai::qwen',
+            name: 'Built-in Qwen',
+            providerId: 'cherryai',
+            source: 'gateway',
+            group: 'CherryAI'
+          },
+          { id: 'native', name: 'Native model', source: 'native' }
+        ]}
+        loaded
+        loading={false}
+        disabled={false}
+        loadDisabled={false}
+        onLoad={async () => {}}
+        onSelect={async () => true}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Built-in Qwen' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Native model' })).toBeVisible()
   })
 })

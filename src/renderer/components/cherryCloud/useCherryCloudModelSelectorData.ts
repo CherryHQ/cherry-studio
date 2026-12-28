@@ -9,6 +9,10 @@ import {
   type UseModelSelectorDataOptions
 } from '@renderer/components/ModelSelector'
 import { getModelDisplayTags, MODEL_DISPLAY_CAPABILITY_TAGS } from '@renderer/components/tags/Model'
+import {
+  isManagedCherryLocalAgentModel,
+  type LocalAgentModelOption
+} from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useProviders } from '@renderer/hooks/useProvider'
@@ -52,6 +56,20 @@ export function useCherryAIModelVisibilityFilter(): ModelSelectorFilter {
   const [isCherryAIHidden] = usePersistCache('ui.model_selector.cherryai_hidden')
   return useCallback<ModelSelectorFilter>(
     (model) => !isCherryAIHidden || !isManagedCherryProviderId(model.providerId),
+    [isCherryAIHidden]
+  )
+}
+
+/**
+ * Display-only counterpart of {@link useCherryAIModelVisibilityFilter} for local-agent
+ * picker options, which carry gateway/session identities instead of DB `Model`s.
+ * Hides built-in CherryAI rows from the local-agent conversation picker and settings
+ * list without touching selection resolution in `useLocalAgentModelSelection`.
+ */
+export function useCherryAILocalAgentModelVisibilityFilter(): (model: LocalAgentModelOption) => boolean {
+  const [isCherryAIHidden] = usePersistCache('ui.model_selector.cherryai_hidden')
+  return useCallback(
+    (model: LocalAgentModelOption) => !isCherryAIHidden || !isManagedCherryLocalAgentModel(model),
     [isCherryAIHidden]
   )
 }

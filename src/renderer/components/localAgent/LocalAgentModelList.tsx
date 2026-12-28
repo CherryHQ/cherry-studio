@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
+import { useCherryAILocalAgentModelVisibilityFilter } from '@renderer/components/cherryCloud/useCherryCloudModelSelectorData'
 import { modelSettingsListClasses as styles } from '@renderer/components/modelSettingsStyles'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
@@ -48,6 +49,7 @@ export function LocalAgentModelList({
   onSelect: (value?: string) => Promise<boolean>
 }) {
   const { t } = useTranslation()
+  const modelVisibilityFilter = useCherryAILocalAgentModelVisibilityFilter()
   const [refreshing, setRefreshing] = useState(false)
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -64,9 +66,10 @@ export function LocalAgentModelList({
         ungroupedLabel: t('models.group.ungrouped'),
         followCliLabel,
         search,
-        value
+        value,
+        modelVisibilityFilter
       }),
-    [models, search, followCliLabel, t, value]
+    [models, modelVisibilityFilter, search, followCliLabel, t, value]
   )
   const rows = useMemo(() => {
     const rows: ModelListRow[] = []
