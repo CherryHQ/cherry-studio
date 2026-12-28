@@ -1056,6 +1056,7 @@ export class AcpConnection extends LocalConnection {
           agentId: this.agentId,
           headless: this.headless,
           signal: this.abort.signal,
+          turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
           permissionMode: () => this.hostPermissionMode
         },
         (bridge, input) => bridge.issueRedactionLease(input)
