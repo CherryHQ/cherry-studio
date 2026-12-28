@@ -490,16 +490,37 @@ export class LocalAgentInstallService extends BaseService {
     }
     const name = recipe.package.replace(/@[^@/]+$/, '')
     const spec = targetVersion ? `${name}@${targetVersion}` : recipe.package
+    // A failed root lookup is inconclusive, not proof that no manager owns
+    // the executable: keep probing the remaining managers, and only throw
+    // at the end if none of them confirmed ownership. Callers must fail
+    // closed on that throw (no upgrade advertised, system upgrade
+    // `unsupported`, and no managed DSH repair shadowing a system copy)
+    // instead of treating a swallowed probe failure as conclusive
+    // non-ownership.
+    let ownershipLookupFailed = false
     const npmCommand = await findExecutableInEnv('npm', { env })
     if (npmCommand && !(await this.isManagedPath(npmCommand))) {
-      const root = (await this.run(npmCommand, ['root', '--global'], env, 8000).catch(() => '')).trim()
+      const root = (
+        await this.run(npmCommand, ['root', '--global'], env, 8000).catch(() => {
+          ownershipLookupFailed = true
+          return ''
+        })
+      ).trim()
       if (root && !(await this.isManagedPath(root)) && (await ownsNpmExecutable(root, name, installedPath))) {
         return { kind: 'package', manager: 'npm', command: npmCommand, package: spec, args: recipe.args }
       }
     }
-    const sibling = await findSiblingNpmPrefix(installedPath, name).catch(() => undefined)
+    const sibling = await findSiblingNpmPrefix(installedPath, name).catch(() => {
+      ownershipLookupFailed = true
+      return undefined
+    })
     if (sibling && !(await this.isManagedPath(sibling.npmCommand)) && !(await this.isManagedPath(sibling.globalRoot))) {
-      const siblingRoot = (await this.run(sibling.npmCommand, ['root', '--global'], env, 8000).catch(() => '')).trim()
+      const siblingRoot = (
+        await this.run(sibling.npmCommand, ['root', '--global'], env, 8000).catch(() => {
+          ownershipLookupFailed = true
+          return ''
+        })
+      ).trim()
       if (
         siblingRoot &&
         !(await this.isManagedPath(siblingRoot)) &&
@@ -510,7 +531,12 @@ export class LocalAgentInstallService extends BaseService {
     }
     const pnpmCommand = await findExecutableInEnv('pnpm', { env })
     if (pnpmCommand && !(await this.isManagedPath(pnpmCommand))) {
-      const pnpmRoot = (await this.run(pnpmCommand, ['root', '-g'], env, 8000).catch(() => '')).trim()
+      const pnpmRoot = (
+        await this.run(pnpmCommand, ['root', '-g'], env, 8000).catch(() => {
+          ownershipLookupFailed = true
+          return ''
+        })
+      ).trim()
       if (
         pnpmRoot &&
         !(await this.isManagedPath(pnpmRoot)) &&
@@ -538,6 +564,7 @@ export class LocalAgentInstallService extends BaseService {
         }
       }
     }
+    if (ownershipLookupFailed) throw new Error('Agent package ownership lookup unavailable')
     return undefined
   }
 
@@ -909,7 +936,15 @@ export class LocalAgentInstallService extends BaseService {
       if (!recipe && !(targetVersion && cliSelfUpgraders.has(preset.executable)))
         return { ok: false, reason: 'unsupported' }
       if (targetVersion && !preset.cli && existing.source !== 'none') {
-        const upgradePlan = await this.resolveUpgradePlan(preset, recipe, existing.path, targetVersion, env)
+        let upgradePlan: UpgradePlan | undefined
+        try {
+          upgradePlan = await this.resolveUpgradePlan(preset, recipe, existing.path, targetVersion, env)
+        } catch (error) {
+          if (this.abort.signal.aborted) throw error
+          // Ownership could not be established (e.g. a root lookup failed):
+          // fail closed as unsupported instead of upgrading blindly.
+          return { ok: false, reason: 'unsupported' }
+        }
         if (!upgradePlan) return { ok: false, reason: 'unsupported' }
         if (preset.protocol && !(await this.closeIdleAgentSessions([preset.id]))) return { ok: false, reason: 'failed' }
         this.abort.signal.throwIfAborted()

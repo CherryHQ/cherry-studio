@@ -169,7 +169,7 @@ describe('local agent system installation', () => {
 const fs = require('fs'); const root = process.env.INSTALL_ROOT;
 if (process.argv[2] === 'tool' && process.argv[3] === 'dir') { process.stdout.write(process.env.INSTALL_TARGET); }
 else if (process.argv[2] === 'config') { process.stdout.write(process.env.INSTALL_REGISTRY); }
-else if (process.argv[2] === 'root' || process.argv[2] === 'prefix') { process.stdout.write(process.env.INSTALL_TARGET); }
+else if (process.argv[2] === 'root' || process.argv[2] === 'prefix') { if (process.env.FAIL_ROOT) { process.stderr.write('npm root unavailable'); process.exit(1); } process.stdout.write(process.env.INSTALL_TARGET); }
 else {
 fs.appendFileSync(root + '/sources', (process.env.NPM_CONFIG_REGISTRY || process.env.UV_DEFAULT_INDEX || 'original') + '\\n');
 fs.appendFileSync(root + '/proxy-env', JSON.stringify({ HTTP_PROXY: process.env.HTTP_PROXY, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY, CHERRY_STUDIO_NODE_PROXY_RULES: process.env.CHERRY_STUDIO_NODE_PROXY_RULES }) + '\\n');
@@ -1422,9 +1422,11 @@ else process.exit(1);
       return base
     })
     MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
-    const service = new LocalAgentInstallService()
-    vi.spyOn(service as any, 'resolveUpgradePlan').mockRejectedValue(new Error('npm root unavailable'))
-    const result = await service.install('deepseek-harness', '0.2.1')
+    // Fail the real `npm root --global` subprocess instead of mocking
+    // resolveUpgradePlan: a swallowed probe failure must not be treated as
+    // conclusive non-ownership that authorizes the managed repair.
+    state.env.FAIL_ROOT = '1'
+    const result = await new LocalAgentInstallService().install('deepseek-harness', '0.2.1')
     expect(installByName).not.toHaveBeenCalled()
     expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
   })
