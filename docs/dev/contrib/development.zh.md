@@ -75,7 +75,7 @@ pnpm dev
 CS_DEV_PROFILE_ROOT=/absolute/path/to/cherry-profile
 ```
 
-此设置会将 Cherry 主目录、BootConfig、旧版配置发现、Electron `userData` 和日志全部保存在该根目录下。该根目录不能是相对路径或文件系统根目录，且打包构建会忽略该设置。设置后，它的优先级高于 `CS_DEV_USER_DATA_SUFFIX`。
+此设置会将 Cherry 主目录、BootConfig、旧版配置发现、Electron `userData` 和日志全部保存在该根目录下。该根目录不能是相对路径或文件系统根目录，且打包构建会忽略该设置。
 
 | 数据 | 隔离位置 |
 |------|----------|
@@ -83,20 +83,12 @@ CS_DEV_PROFILE_ROOT=/absolute/path/to/cherry-profile
 | Electron `userData` | `{profileRoot}/userData` |
 | 应用日志 | `{profileRoot}/logs` |
 
-如需轻量隔离多个开发实例，可为每个实例指定唯一的 userData 后缀。你可以在 `.env` 中设置：
+如需运行多个相互隔离的开发实例，请为每个实例指定不同的绝对根目录：
 
 ```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-profile-quito" pnpm dev
+CS_DEV_PROFILE_ROOT="$PWD/.context/cherry-profile-paris" pnpm dev
 ```
-
-或在启动开发实例时行内传入：
-
-```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito pnpm dev
-CS_DEV_USER_DATA_SUFFIX=DevParis pnpm dev
-```
-
-该后缀必须是单个路径组件（不能包含路径分隔符、盘符冒号、`* ? " < > |`、控制字符或末尾句点）。空值会回退为 `Dev`；任何其他违反上述规则的值都会中止开发运行而不会回退，以确保两个实例绝不会共用同一个目录。
 
 ### 调试
 
