@@ -38,7 +38,6 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
   const access = {
     hostAccess: [...extension.hostAccess].sort(),
     native: Object.keys(extension.native).sort(),
-    hosted: Object.keys(extension.contributes?.mcpServers ?? {}).sort(),
     workers: extension.workers && {
       protocol: extension.workers.protocol,
       summary: extension.workers.summary?.id,
@@ -133,16 +132,24 @@ export interface ReleaseRequest extends PluginTarget {
   platform: Exclude<Release['platform'], 'universal'>
 }
 
-/** Verify a candidate before preview. Only host configuration supplies the key and prior checkpoint. */
-export async function verifyOfficialRelease(input: {
-  key: KeyObject
-  catalog: Uint8Array
-  previous?: Uint8Array
-  request: ReleaseRequest
-  bytes: Uint8Array
-}) {
+export type ReleaseUse = 'admission' | 'resume'
+
+/** Only the committed, enabled installation may resume from its authenticated local checkpoint. */
+export async function verifyOfficialRelease(
+  input: {
+    key: KeyObject
+    catalog: Uint8Array
+    previous?: Uint8Array
+    request: ReleaseRequest
+    bytes: Uint8Array
+  },
+  use: ReleaseUse = 'admission'
+) {
   const { key, request, bytes } = input
-  const current = await verifyCatalog(input.catalog, key, input.previous)
+  const current =
+    use === 'resume' && !input.previous
+      ? await readCatalogCheckpoint(input.catalog, key)
+      : await verifyCatalog(input.catalog, key, input.previous)
   const release = selectRelease(current, request)
   if (bytes.byteLength !== release.tarballLength) throw new Error('Release length mismatch')
   const archive = readOfficialArchive(bytes, { integrity: release.integrity, target: request })

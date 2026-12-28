@@ -16,7 +16,9 @@ import { assetUrl, catalogUrl } from '@main/features/plugins/package/official/tr
 const folder = join(process.resourcesPath, 'trial')
 const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
 const target = { pluginId: 'cherry.github', version: String(manifest.version) }
+const git = JSON.parse(readFileSync(join(folder, 'git/plugin.json'), 'utf8'))
 const files = new Map([
+  [assetUrl({ pluginId: 'cherry.git', version: String(git.version) }), 'git/package.tgz'],
   [catalogUrl, 'catalog.json'],
   [assetUrl(target), 'package.tgz']
 ])
@@ -34,6 +36,7 @@ const client = new OfficialPluginClient(key, host, async (url) => {
 application.getLifecycleManager().on(LifecycleEvents.SERVICE_INITIALIZING, ({ name }: LifecycleEventPayload) => {
   if (name !== 'PluginManagerService') return
   application.get(name).configureOfficialPlugins(client, async (pkg, signal, generation) => {
+    if (pkg.archive.manifest.pluginId !== target.pluginId) return prepareOfficialServer(pkg, signal, generation)
     const registry = application.get('PluginRegistryService')
     const settings = registry.getPluginSettings(target.pluginId)
     registry.setPluginSetting(target.pluginId, 'gh.executablePath', join(folder, 'gh'), settings.generation)

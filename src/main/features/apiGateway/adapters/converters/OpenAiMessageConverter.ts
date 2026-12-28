@@ -27,6 +27,7 @@ import { parseDataUrl } from '@shared/utils/dataUrl'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
+import { ReplayToolIds } from './replayToolIds'
 import { isBlankToolName } from './toolName'
 
 const logger = loggerService.withContext('OpenAiMessageConverter')
@@ -77,21 +78,22 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
    * call/result pair coherently.
    */
   toUIMessages(params: ExtendedChatCompletionCreateParams): CherryUIMessage[] {
-    // tool_call_id → result output.
+    const ids = new ReplayToolIds()
     const toolResultOutputs = new Map<string, string>()
     for (const msg of params.messages) {
-      if (msg.role === 'tool') {
-        const toolMsg = msg
+      if (msg.role === 'assistant') {
+        for (const call of msg.tool_calls ?? []) ids.call(call, call.id)
+      } else if (msg.role === 'tool') {
         toolResultOutputs.set(
-          toolMsg.tool_call_id,
-          typeof toolMsg.content === 'string' ? toolMsg.content : JSON.stringify(toolMsg.content)
+          ids.result(msg, msg.tool_call_id),
+          typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
         )
       }
     }
 
     const messages: CherryUIMessage[] = []
     for (const msg of params.messages) {
-      const converted = this.convertMessage(msg, toolResultOutputs)
+      const converted = this.convertMessage(msg, toolResultOutputs, ids)
       if (converted) messages.push(converted)
     }
     return messages
@@ -102,7 +104,8 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
    */
   private convertMessage(
     msg: ChatCompletionMessageParam,
-    toolResultOutputs: Map<string, string>
+    toolResultOutputs: Map<string, string>,
+    ids: ReplayToolIds
   ): CherryUIMessage | null {
     switch (msg.role) {
       // `developer` is the renamed instruction role for newer/o-series models; same
@@ -113,7 +116,7 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       case 'user':
         return this.convertUserMessage(msg)
       case 'assistant':
-        return this.convertAssistantMessage(msg, toolResultOutputs)
+        return this.convertAssistantMessage(msg, toolResultOutputs, ids)
       // 'tool' results are folded into the assistant part; standalone tool/function
       // messages have no UIMessage representation here.
       default:
@@ -200,7 +203,8 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
 
   private convertAssistantMessage(
     msg: ExtendedAssistantMessage,
-    toolResultOutputs: Map<string, string>
+    toolResultOutputs: Map<string, string>,
+    ids: ReplayToolIds
   ): CherryUIMessage | null {
     const parts: CherryUIMessage['parts'] = []
 
@@ -239,14 +243,14 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       } catch {
         input = { raw: toolCall.function.arguments }
       }
-      const hasResult = toolResultOutputs.has(toolCall.id)
+      const toolCallId = ids.get(toolCall)
       const base = {
         type: 'dynamic-tool' as const,
         toolName: toolCall.function.name.trim(),
-        toolCallId: toolCall.id
+        toolCallId
       }
-      const part: DynamicToolUIPart = hasResult
-        ? { ...base, state: 'output-available', input, output: toolResultOutputs.get(toolCall.id) }
+      const part: DynamicToolUIPart = toolResultOutputs.has(toolCallId)
+        ? { ...base, state: 'output-available', input, output: toolResultOutputs.get(toolCallId) }
         : { ...base, state: 'input-available', input }
       parts.push(part)
     }

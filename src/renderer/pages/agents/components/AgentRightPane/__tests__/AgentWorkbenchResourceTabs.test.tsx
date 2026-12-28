@@ -347,7 +347,7 @@ function WorkbenchShell({
   const pendingFlowOpenRef = useRef<string | null>(null)
 
   const flowTab: WorkbenchFlowTabMeta | null = activeFlow
-    ? { toolCallId: activeFlow.toolCallId, title: activeFlow.title }
+    ? { toolCallId: activeFlow.toolCallId, title: activeFlow.title, flowKind: 'subagent' }
     : null
 
   useLayoutEffect(() => {

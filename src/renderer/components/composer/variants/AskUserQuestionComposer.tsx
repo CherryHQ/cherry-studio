@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { parseAskUserQuestionOptionLabel } from '@renderer/components/chat/messages/tools/shared/askUserQuestionOption'
+import { AskUserQuestionRecommendedIcon } from '@renderer/components/chat/messages/tools/shared/AskUserQuestionRecommendedIcon'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
 import { isMac } from '@renderer/utils/platform'
@@ -502,6 +504,14 @@ export default function AskUserQuestionComposer({
           <div className="mt-2 flex min-w-0 flex-col gap-0.5">
             {currentQuestion.options.map((option, optionIndex) => {
               const isSelected = selectedForCurrent.includes(option.id ?? option.label)
+              const rawLabel =
+                field?.type === 'boolean'
+                  ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
+                  : option.label
+              const { label: displayLabel, recommended: isRecommended } = parseAskUserQuestionOptionLabel(
+                rawLabel,
+                option.recommended
+              )
 
               return (
                 <Button
@@ -527,9 +537,8 @@ export default function AskUserQuestionComposer({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
-                      {field?.type === 'boolean'
-                        ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
-                        : option.label}
+                      {displayLabel}
+                      {isRecommended && <AskUserQuestionRecommendedIcon />}
                     </span>
                     {option.description && (
                       <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">

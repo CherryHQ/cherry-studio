@@ -60,10 +60,26 @@ describe('nativeOutcomeTerminal', () => {
     expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
   })
 
-  it.each(['model_error', 'model-error'])('keeps unrecognized native %s failures reportable', (code) => {
+  it.each(['model_error', 'model-error'])('keeps a native 403 quota rejection local for %s', (code) => {
+    const message = '403: {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000"}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error.message).toBe(message)
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each([
+    ['model_error', 'Unexpected state while reading the response'],
+    ['model-error', 'Unexpected state while reading the response'],
+    ['model-error', '403: Forbidden'],
+    ['model_error', 'Failed to read local quota settings']
+  ])('keeps an unrecognized native %s failure reportable: %s', (code, message) => {
     const terminal = nativeOutcomeTerminal({
       outcome: 'failed',
-      error: { operation: 'input', code, message: 'Unexpected state while reading the response' }
+      error: { operation: 'input', code, message }
     })
     if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
     expect(shouldReportFailure(classifyAiSdkFailure(terminal.error))).toBe(true)

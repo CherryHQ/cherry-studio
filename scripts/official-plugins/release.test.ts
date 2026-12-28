@@ -6,17 +6,29 @@ import { join } from 'node:path'
 
 import { FlattenedSign } from 'jose'
 import { expect, it, onTestFinished } from 'vitest'
+import { parse } from 'yaml'
 
+import manifest from '../../plugins/github/plugin.json'
 import { packFixture } from '../../src/main/features/plugins/__tests__/npmFixture'
 import type { Catalog } from '../../src/main/features/plugins/package/official/contracts'
 import {
   assetUrl,
   catalogHeader,
   maxCatalogBytes,
+  pinnedCatalogKey,
   verifyCatalog,
   verifyOfficialRelease
 } from '../../src/main/features/plugins/package/official/trust'
 import { npmMetadata } from './package'
+
+it('queues schema publication alongside releases without replacing pending catalog revocations', () => {
+  const release = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
+  const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
+  for (const policy of [release.concurrency, schemas.jobs.publish.concurrency]) {
+    expect(policy).toMatchObject({ group: 'official-plugin-publication', queue: 'max' })
+    expect(policy['cancel-in-progress']).not.toBe(true)
+  }
+})
 
 const other = generateKeyPairSync('ed25519')
 const catalog = generateKeyPairSync('ed25519')
@@ -44,6 +56,11 @@ async function checkpoint(path: string, value: Catalog) {
 
 const cli = run.bind(null, catalog.publicKey)
 
+it('requires the protected variable to match the host catalog pin', () => {
+  expect(run(pinnedCatalogKey(), undefined, 'verify-pin')).toEqual({ verified: true })
+  expect(() => run(catalog.publicKey, undefined, 'verify-pin')).toThrow('Unexpected catalog')
+}, 30000)
+
 function fixture(source = 'throw new Error("never import"); export default {}') {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-release-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
@@ -52,7 +69,7 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
       ['plugin.json', readFileSync('plugins/github/plugin.json')],
       ['com.cherryai.studio/server/index.mjs', Buffer.from(source)]
     ]),
-    npmMetadata({ pluginId: 'cherry.github', version: '1.0.0' }, sha)
+    npmMetadata({ pluginId: manifest.name, version: manifest.version }, sha)
   )
   const path = join(dir, 'package.tgz')
   writeFileSync(path, archive.bytes)
@@ -81,7 +98,7 @@ it('checks an npm tarball and publishes a catalog that the host can renew and re
       platform: 'darwin-arm64',
       channel: 'stable',
       cherry: '2.3.0',
-      sdk: '1.2.0'
+      sdk: '1.0.0'
     }
   } as const
   expect((await verifyOfficialRelease(input)).integrity).toBe(archive.integrity)

@@ -22,7 +22,6 @@ import { linkPluginEntry, serverHostModules } from '@main/features/plugins/packa
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 
 import { pluginPaths } from '../pluginPaths'
-import { getBuiltinServerPlugins } from '../registerBuiltinPlugins'
 import { createServerPluginApi } from '../serverPluginApi'
 
 interface RecordedGhCall {
@@ -140,26 +139,32 @@ function resolveGitExecutable(): string {
   return process.platform === 'win32' ? 'git.exe' : '/usr/bin/git'
 }
 
-describe('Official GitHub + built-in VCS real-Git integration', () => {
+describe('Official GitHub + official Git real-Git integration', () => {
   let githubServerPlugin: ServerPluginModule
+  let gitServerPlugin: ServerPluginModule
 
-  beforeAll(async () => {
+  async function loadPackage(directory: string, id: string) {
     const output = await mkdtemp(path.join(os.tmpdir(), 'github-integration-'))
     try {
       execFileSync(process.execPath, ['--run', 'build'], {
-        cwd: 'plugins/github',
+        cwd: directory,
         env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
       })
       const source = await readFile(path.join(output, 'com.cherryai.studio/server/index.mjs'), 'utf8')
       const entry = instantiatePluginModule(
-        linkPluginEntry(source, 'server'),
+        linkPluginEntry(source),
         new Map(Object.entries(serverHostModules))
       ) as ServerPluginModule
-      if (!isDefinedServerPlugin(entry) || entry.id !== 'cherry.github') throw new Error('Expected official GitHub')
-      githubServerPlugin = entry
+      if (!isDefinedServerPlugin(entry) || entry.id !== id) throw new Error('Wrong server identity')
+      return entry
     } finally {
       await rm(output, { recursive: true, force: true })
     }
+  }
+
+  beforeAll(async () => {
+    githubServerPlugin = await loadPackage('plugins/github', 'cherry.github')
+    gitServerPlugin = await loadPackage('plugins/vcs', 'cherry.git')
   }, 60000)
 
   const tempRoots: string[] = []
@@ -274,7 +279,7 @@ describe('Official GitHub + built-in VCS real-Git integration', () => {
       }
     }
 
-    for (const mod of [...getBuiltinServerPlugins(), githubServerPlugin]) {
+    for (const mod of [githubServerPlugin, gitServerPlugin]) {
       await mod.setup?.(makeCtx(mod.id))
     }
 
@@ -350,7 +355,7 @@ describe('Official GitHub + built-in VCS real-Git integration', () => {
       error: expect.objectContaining({ code: 'GIT_AMBIGUOUS_REMOTE' })
     })
 
-    const vcsStatus = await callRpc('builtin.vcs', ['changes', 'status'], { workspacePath: work })
+    const vcsStatus = await callRpc('cherry.git', ['changes', 'status'], { workspacePath: work })
     expect(vcsStatus).toEqual({ ok: true, data: expect.objectContaining({ dirtyCount: 1 }) })
     expect(shAllowFail(gitlabBare, env, 'rev-parse', '--verify', 'refs/heads/feat/ambiguous-pr')).toBe('')
     expect(shAllowFail(githubBare, env, 'rev-parse', '--verify', 'refs/heads/feat/ambiguous-pr')).toBe('')
@@ -391,7 +396,7 @@ describe('Official GitHub + built-in VCS real-Git integration', () => {
       error: expect.objectContaining({ code: 'GIT_AMBIGUOUS_REMOTE' })
     })
 
-    const vcsStatus = await callRpc('builtin.vcs', ['changes', 'status'], { workspacePath: work })
+    const vcsStatus = await callRpc('cherry.git', ['changes', 'status'], { workspacePath: work })
     expect(vcsStatus).toEqual({ ok: true, data: expect.objectContaining({ dirtyCount: 1 }) })
     expect(shAllowFail(githubBare, env, 'rev-parse', '--verify', 'refs/heads/feat/no-default')).toBe('')
   })
@@ -461,7 +466,7 @@ describe('Official GitHub + built-in VCS real-Git integration', () => {
     expect(sh(forkBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toMatch(/^[0-9a-f]{40}$/)
     expect(shAllowFail(upstreamBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toBe('')
 
-    const vcsStatus = await callRpc('builtin.vcs', ['changes', 'status'], { workspacePath: work })
+    const vcsStatus = await callRpc('cherry.git', ['changes', 'status'], { workspacePath: work })
     expect(vcsStatus).toEqual({
       ok: true,
       data: expect.objectContaining({
@@ -480,7 +485,7 @@ describe('Official GitHub + built-in VCS real-Git integration', () => {
     expect(getArgValue(createCall!.args, '--head')).toBe('contributor:topic')
   })
 
-  it('clones into the managed repos root via builtin.vcs and surfaces local clone status in cherry.github repos.list', async () => {
+  it('clones into the managed repos root via cherry.git and surfaces local clone status in cherry.github repos.list', async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'gh-vcs-clone-'))
     tempRoots.push(tmp)
 
@@ -521,14 +526,14 @@ describe('Official GitHub + built-in VCS real-Git integration', () => {
     try {
       const { callRpc } = await setupPlugins(cloneEnv)
 
-      const rootRes = (await callRpc('builtin.vcs', ['repo', 'getReposRoot'], undefined)) as {
+      const rootRes = (await callRpc('cherry.git', ['repo', 'getReposRoot'], undefined)) as {
         ok: boolean
         data: { reposRoot: string }
       }
       expect(rootRes.ok).toBe(true)
       const { reposRoot } = rootRes.data
 
-      const cloneRes = await callRpc('builtin.vcs', ['repo', 'clone'], {
+      const cloneRes = await callRpc('cherry.git', ['repo', 'clone'], {
         url: 'https://github.com/acme/demo.git'
       })
       const expectedClonePath = path.join(reposRoot, 'acme', 'demo')
@@ -609,7 +614,7 @@ describe('Official GitHub + built-in VCS real-Git integration', () => {
         }
       })
 
-      const vcsReusedClone = await callRpc('builtin.vcs', ['repo', 'clone'], {
+      const vcsReusedClone = await callRpc('cherry.git', ['repo', 'clone'], {
         url: 'https://github.com/acme/demo.git'
       })
       expect(vcsReusedClone).toEqual({
