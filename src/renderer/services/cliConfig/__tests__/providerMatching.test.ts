@@ -44,6 +44,17 @@ const anthropicProvider = {
 const apiKeys: ApiKeyEntry[] = [{ id: 'k1', key: 'sk-secret', isEnabled: true }]
 
 describe('cliConfigConnectionMatchesProvider', () => {
+  it.each([undefined, 'ollama'])('matches a local provider without a stored secret (%s)', (apiKey) => {
+    expect(
+      cliConfigConnectionMatchesProvider(
+        CodeCli.CLAUDE_CODE,
+        { baseUrl: 'https://api.anthropic.com', apiKey },
+        anthropicProvider,
+        []
+      )
+    ).toBe(true)
+  })
+
   it('matches MiniMax Code against the formatted OpenAI or Anthropic endpoint', () => {
     expect(
       cliConfigConnectionMatchesProvider(

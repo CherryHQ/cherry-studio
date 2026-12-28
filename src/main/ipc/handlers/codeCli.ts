@@ -1,11 +1,11 @@
 import { application } from '@application'
 import { providerService } from '@data/services/ProviderService'
 import { VaultLockedError } from '@data/vault/VaultService'
+import { configRevision, maskConfigFiles } from '@main/services/cliHost'
 import { cliFallbackToken, createCliConfigDraftFiles, getAdapter } from '@shared/cliConfig'
 import type { codeCliRequestSchemas } from '@shared/ipc/schemas/codeCli'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 import { isApiGatewayProviderId } from '@shared/types/codeCli'
-import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 /** Thin adapters: delegate to CodeCliService. */
 export const codeCliHandlers: IpcHandlersFor<typeof codeCliRequestSchemas> = {
@@ -20,26 +20,20 @@ export const codeCliHandlers: IpcHandlersFor<typeof codeCliRequestSchemas> = {
     if (!input.preview) return { files }
     const { cliTool, providerId } = input.preview
     const token = getAdapter(cliTool)?.extractConnection(createCliConfigDraftFiles(files))?.apiKey
-    if (!token) return { files }
+    const revision = configRevision(cliTool, files)
+    if (!token) return { files: maskConfigFiles(files, token), preview: { revision, credentialMatchesProvider: false } }
     let matches = false
     try {
       const keys = isApiGatewayProviderId(providerId)
         ? [application.get('PreferenceService').get('feature.api_gateway.api_key')]
         : providerService.getApiKeysForRuntime(providerId, { enabled: true }).map((entry) => entry.key)
-      if (!keys.length && token === cliFallbackToken(providerService.getByProviderId(providerId), cliTool))
-        return { files }
-      matches = keys.includes(token)
+      matches =
+        keys.includes(token) ||
+        (!keys.length && token === cliFallbackToken(providerService.getByProviderId(providerId), cliTool))
     } catch (error) {
       if (!(error instanceof VaultLockedError)) throw error
     }
-    const replacement = matches ? MASKED_VAULT_SECRET : MASKED_VAULT_SECRET + '[external]'
-    return {
-      files: files.map((file) => {
-        if (!file.content) return file
-        const content = file.content.replaceAll(JSON.stringify(token), JSON.stringify(replacement))
-        return { ...file, content: content === file.content ? content.replaceAll(token, replacement) : content }
-      })
-    }
+    return { files: maskConfigFiles(files, token), preview: { revision, credentialMatchesProvider: matches } }
   },
   'code_cli.write_config': async (input) => {
     try {

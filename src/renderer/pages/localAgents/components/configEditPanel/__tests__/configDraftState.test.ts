@@ -98,7 +98,7 @@ describe('loadInitialConfigDraft (cherry gateway)', () => {
         mocks.readCliConfigFiles.mockResolvedValueOnce(
           gatewayWrittenFiles.map((file) => ({
             ...file,
-            content: file.content.replace(MASKED_VAULT_SECRET, MASKED_VAULT_SECRET + '[external]')
+            preview: { revision: 'original', credentialMatchesProvider: false }
           }))
         )
       const draft = await loadInitialConfigDraft({

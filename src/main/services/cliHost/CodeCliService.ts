@@ -16,7 +16,7 @@ import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/b
 import { findAllCommandsInEnv } from '@main/utils/commandResolver'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import { getRawShellEnv, getShellEnv } from '@main/utils/shellEnv'
-import type { CliConfigTarget } from '@shared/cliConfig'
+import { getCliConfigTargets, type CliConfigTarget } from '@shared/cliConfig'
 import {
   CODE_CLI_TOOL_PRESET_BY_EXECUTABLE,
   CODE_CLI_TOOL_PRESET_MAP,
@@ -34,7 +34,9 @@ import {
 } from '@shared/types/codeCli'
 import type { OperationResult } from '@shared/types/codeTools'
 import { REDACTED } from '@shared/utils/redaction'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
+import { resolvePreview } from './configPreview'
 import { type CliConfigReadFile, readCliConfigFiles, writeCliConfigFiles } from './configWriter'
 import { writeLaunchScript } from './launchScript'
 import { isShellSafeModelId, posixQuote } from './shellQuote'
@@ -429,7 +431,12 @@ export class CodeCliService extends BaseService {
   private configWriteQueue: Promise<void> = Promise.resolve()
 
   /** Reject stale CLI drafts inside the write queue. */
-  public async writeConfigFiles({ cliTool, files, expectedFiles }: InputFor<'code_cli.write_config'>): Promise<void> {
+  public async writeConfigFiles({
+    cliTool,
+    files,
+    expectedFiles,
+    previewRevision
+  }: InputFor<'code_cli.write_config'>): Promise<void> {
     const operation = this.configWriteQueue
       .catch(() => {})
       .then(async () => {
@@ -443,7 +450,13 @@ export class CodeCliService extends BaseService {
             )
               throw new Error(t('code_cli.config_changed'))
           }
-          await writeCliConfigFiles(cliTool, files)
+          const resolved =
+            previewRevision === undefined
+              ? files
+              : resolvePreview(cliTool, await readCliConfigFiles(getCliConfigTargets(cliTool)), files, previewRevision)
+          if (resolved.some((file) => 'content' in file && file.content?.includes(MASKED_VAULT_SECRET)))
+            throw new Error(t('code_cli.config_changed'))
+          await writeCliConfigFiles(cliTool, resolved)
         }
         if (cliTool === CodeCli.HERMES) return application.get('HermesDashboardService').writeConfigFiles(apply)
         if (cliTool === CodeCli.OPENCLAW) return application.get('OpenClawService').writeConfigFiles(apply)

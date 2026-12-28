@@ -101,11 +101,11 @@ async function resolveContext(args: CliConfigWriteArgs, writing = false): Promis
 }
 
 export async function readCliConfigFiles(cliTool: CodeCli, providerId: string): Promise<CliConfigFileDraft[]> {
-  const { files } = await ipcApi.request('code_cli.read_config', {
+  const { files, preview } = await ipcApi.request('code_cli.read_config', {
     targets: [...getCliConfigTargets(cliTool)],
     preview: { cliTool, providerId }
   })
-  return createCliConfigDraftFiles(files)
+  return createCliConfigDraftFiles(files).map((file) => ({ ...file, preview }))
 }
 
 export async function readCliConfigDraft(args: CliConfigDraftBuildArgs): Promise<CliConfigFileDraft[]> {
@@ -114,7 +114,14 @@ export async function readCliConfigDraft(args: CliConfigDraftBuildArgs): Promise
   if (args.files && args.configBlob) {
     context.configBlob = resolveCliConfigOptionChanges(args.cliTool, args.files, context.configBlob)
   }
-  return buildCliConfigDraftFiles(args, context)
+  const drafts = await buildCliConfigDraftFiles(args, context)
+  const preview = args.files?.[0]?.preview
+  return preview
+    ? drafts.map((file) => ({
+        ...file,
+        preview: { ...preview, credentialMatchesProvider: context.apiKey === vaultMask ? true : undefined }
+      }))
+    : drafts
 }
 
 async function buildCliConfigDraftFiles(
@@ -180,7 +187,11 @@ export async function writeCliConfigDraft(args: {
   } else if (!files?.length) {
     throw new Error('Cannot write CLI config without a model id')
   }
-  if (files.some((file) => file.content.includes(vaultMask))) throw new Error('Unresolved credential in CLI config')
+  const previewRevision = !args.modelId ? files[0]?.preview?.revision : undefined
+  if (!args.modelId && (!previewRevision || files.some((file) => file.preview?.revision !== previewRevision)))
+    throw new Error('Reopen the CLI configuration before saving')
+  if (args.modelId && files.some((file) => file.content.includes(vaultMask)))
+    throw new Error('Unresolved credential in CLI config')
   validateCliConfigDraftForWrite(files)
 
   if (!isFileConfiguredCli(args.cliTool)) {
@@ -188,6 +199,7 @@ export async function writeCliConfigDraft(args: {
   }
   const result = await ipcApi.request('code_cli.write_config', {
     cliTool: args.cliTool,
+    ...(previewRevision && { previewRevision }),
     files: files.map(({ target, content }) => ({ target, content }))
   })
   if (!result.success) {

@@ -30,14 +30,15 @@ describe('codeCliHandlers', () => {
       vi.spyOn(application.get('PreferenceService'), 'get').mockImplementationOnce(() => {
         throw new VaultLockedError()
       })
-      const { files } = await codeCliHandlers['code_cli.read_config'](
+      const { files, preview } = await codeCliHandlers['code_cli.read_config'](
         {
           targets: ['codex-auth'],
           preview: { cliTool: CodeCli.OPENAI_CODEX, providerId: CLI_API_GATEWAY_PROVIDER_ID }
         },
         ctx
       )
-      expect(files[0].content).toBe('{"OPENAI_API_KEY":"••••••••[external]","other":true}')
+      expect(preview?.credentialMatchesProvider).toBe(false)
+      expect(files[0].content).toBe('{"OPENAI_API_KEY":"••••••••","other":true}')
     })
 
     it('propagates non-ENOENT read errors to the router error model instead of swallowing them', async () => {

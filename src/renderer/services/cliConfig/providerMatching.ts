@@ -38,7 +38,9 @@ export function cliConfigConnectionMatchesProvider(
     return true
   }
 
-  if (connection.apiKey === MASKED_VAULT_SECRET + '[external]') return false
+  if (connection.credentialMatchesProvider !== undefined) {
+    return connection.apiKey === MASKED_VAULT_SECRET && connection.credentialMatchesProvider
+  }
   if (!apiKeys?.length) {
     return true
   }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CliConfigFileDraft } from '@shared/cliConfig'
 import { CodeCli } from '@shared/types/codeCli'
 
-import { writeCliConfigDraft } from '../index'
+import { readCliConfigFiles, writeCliConfigDraft } from '../index'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 
@@ -11,7 +11,9 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.request }
 }))
 
+const preview = { revision: 'original', credentialMatchesProvider: false }
 const codexConfigDraft: CliConfigFileDraft = {
+  preview,
   target: 'codex-config',
   label: 'Codex config.toml',
   path: '/tmp/cherry/.codex/config.toml',
@@ -20,11 +22,12 @@ const codexConfigDraft: CliConfigFileDraft = {
 }
 
 const codexAuthDraft: CliConfigFileDraft = {
+  preview,
   target: 'codex-auth',
   label: 'Codex auth.json',
   path: '/tmp/cherry/.codex/auth.json',
   language: 'json',
-  content: '{ "OPENAI_API_KEY": "sk-secret" }\n'
+  content: '{ "OPENAI_API_KEY": "••••••••" }\n'
 }
 
 /**
@@ -40,19 +43,32 @@ describe('writeCliConfigDraft', () => {
   })
 
   it('sends the whole draft batch over code_cli.write_config, in order, without paths', async () => {
-    await writeCliConfigDraft({
-      cliTool: CodeCli.OPENAI_CODEX,
-      files: [codexConfigDraft, codexAuthDraft]
+    mocks.request.mockResolvedValueOnce({
+      preview,
+      files: [codexConfigDraft, codexAuthDraft].map(({ target, path, content }) => ({ target, path, content }))
     })
+    const files = await readCliConfigFiles(CodeCli.OPENAI_CODEX, 'custom')
+    await writeCliConfigDraft({ cliTool: CodeCli.OPENAI_CODEX, files })
 
-    expect(mocks.request).toHaveBeenCalledTimes(1)
+    expect(mocks.request).toHaveBeenCalledTimes(2)
     expect(mocks.request).toHaveBeenCalledWith('code_cli.write_config', {
       cliTool: CodeCli.OPENAI_CODEX,
+      previewRevision: preview.revision,
       files: [
         { target: 'codex-config', content: codexConfigDraft.content },
         { target: 'codex-auth', content: codexAuthDraft.content }
       ]
     })
+  })
+
+  it('rejects a foreign edit without a preview revision even with a new key', async () => {
+    await expect(
+      writeCliConfigDraft({
+        cliTool: CodeCli.OPENAI_CODEX,
+        files: [{ ...codexAuthDraft, preview: undefined, content: '{"OPENAI_API_KEY":"replacement"}' }]
+      })
+    ).rejects.toThrow('Reopen')
+    expect(mocks.request).not.toHaveBeenCalled()
   })
 
   it('throws the main-process failure message when the write is rejected', async () => {
