@@ -1,14 +1,14 @@
 # Agent Note: Install Git from the official catalog
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-28-git-official-package.zh.md)
 
 ## Problem
 
-A Git fix currently needs a desktop release. Moving the server alone would leave a clone form and branch picker pointing at an absent provider. Removing both registrations would also strand the controls for reviewing an Agent turn and managing existing worktrees.
+A fix to the built-in Git provider needed a desktop release. Moving the server alone would leave a clone form and branch picker pointing at an absent provider. Removing both registrations would also strand the controls for reviewing an Agent turn and managing existing worktrees.
 
-## Current behavior and evidence
+## Baseline and evidence
 
 At `f8c0acfa6763`, a fresh packaged profile lists `builtin.vcs` as disabled. The [server bootstrap](https://github.com/CherryHQ/cherry-studio/blob/f8c0acfa6763d7324e78d18b640eb82945a290e4/src/main/services/plugins/registerBuiltinPlugins.ts) supplies a repository path. The [UI bootstrap](https://github.com/CherryHQ/cherry-studio/blob/f8c0acfa6763d7324e78d18b640eb82945a290e4/src/renderer/services/plugins/registerBuiltinUiPlugins.ts) imports the controls, settings and translations. The [GitHub server](../../../../plugins/github/src/server/index.ts) looks up the Git provider on demand. The [release selector](../../../../scripts/official-plugins/target.ts) cannot find a Git manifest. The signed trial catalog offers only GitHub.
 
@@ -22,7 +22,7 @@ A **release** identifies reviewed bytes for one plugin, version and host range. 
 | --- | --- | --- |
 | Official distribution | Signed offers, compatibility and revocations | Installer and activation |
 | Git package | Repository operations, clone, worktree policy, turn snapshots, settings schema, localized entry declarations and artwork | Host controls, Agent hooks and GitHub |
-| Desktop | Validated version control controls, scoped RPC transport, installation state and workspace records | Current window and provisioner |
+| Desktop | Native version control UI, scoped RPC transport, installation state and workspace records | Current window and provisioner |
 | User | Consent, enablement and checkout contents | Installer and selected Git operations |
 
 ## Invariants
@@ -62,25 +62,25 @@ Another provider implementing the same version control contract should be able t
 
 Keeping the built-in as a fallback leaves two sources of commands and couples fixes to the desktop. Moving the full workflow to a WebView duplicates the host diff surface and breaks the inline branch picker. Inferring permission from the old enable flag would start newly downloaded code without review.
 
-## Proposal
+## Decision
 
-Keep `plugins/vcs` as the source of `cherry.git` and build a server-only `@cherrystudio/official-git` archive. Reuse the [distribution contract](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) and [host publication](../../implemented/architecture/2026-12-28-plugin-host-extensions.md). Advertise SDK 1.3 for hosts that support the version control contract. Preserve the existing [Git operations](../../implemented/feature/2026-12-03-git-github-plugins.md) and [shared diff surface](../../implemented/architecture/2026-12-15-host-diff-surface.md).
+[Git](../../../../plugins/vcs/plugin.json) ships as `cherry.git` in the server-only `@cherrystudio/official-git` archive. Reuse the [distribution contract](2026-12-18-official-plugin-distribution-and-server.md) and [host publication](2026-12-28-plugin-host-extensions.md). Advertise SDK 1.3 for hosts that support the version control contract. Preserve the existing [Git operations](../feature/2026-12-03-git-github-plugins.md) and [shared diff surface](2026-12-15-host-diff-surface.md).
 
-The package declares the controls it needs, including IDs, order, labels and visibility. The host binds them to its existing extension points, typed operations and events. The server retains the Git executable, filesystem checks and repository decisions. The package can change its configuration and workflow independently within this contract.
+The [package](../../../../plugins/vcs/src/server/surfaces.ts) declares controls, IDs, order, labels and visibility. The [host](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) binds them to its existing extension points, typed operations and events. The server retains the Git executable, filesystem checks and repository decisions. The package can change its configuration and workflow independently within this contract.
 
 ## Compatibility and migration
 
-Replace the built-in Git exception and the planned `builtin.vcs.git` rename. Reassign only environments owned by the previous built-in `builtin.vcs` and provisioner `worktree` to `cherry.git`. Preserve the environment ID, path, state and session links. Leave other owners and plugin-private data alone. Keep the existing repositories and worktrees roots. Users install and enable Git again. No old toggle or shortcut authorizes a new package.
+This decision retires the built-in Git exception and the proposed `builtin.vcs.git` rename. [Migration 0068](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns only `builtin.vcs` environments with the `worktree` provisioner to `cherry.git`. Conflicting ownership at either ID blocks reassignment. Environment IDs, paths, state, session links, storage roots and private data stay intact. [Pending fork journals](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts) use the same ownership checks for recovery. Activation retries a deferred rollback against the current provider after validating the stored state and directory identity. Users install and enable Git explicitly. No old toggle or shortcut authorizes a new package.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — Two clean builds yield the same verified Git archive with the declared identity, server and logo. A host below the SDK floor cannot select it. (verification: packaged artifact)
-- AC2 — Only declared controls appear and bind to their publishing owner. Invalid declarations fail and retirement removes the contributions. (verification: renderer and main)
-- AC3 — A fresh desktop bundles neither the Git nor the GitHub implementation. The signed catalog offers Git and GitHub independently. Cancelling, installing disabled and enabling Git have distinct visible outcomes. (verification: packaged Electron)
-- AC4 — The installed Git provider supports clone, branch selection, working changes, commit and turn diffs, settings and worktree controls. GitHub resolves it when active and retains remote reads without it. (verification: plugin tests and packaged Electron)
-- AC5 — An upgraded worktree keeps its path and state under the new owner. Unrelated rows are unchanged. Clearing or uninstalling Git leaves user files intact. (verification: populated SQLite and lifecycle tests)
-- AC6 — Restart restores an authorized enabled Git package offline. A disabled or untrusted package contributes no live operations. (verification: packaged Electron and activation tests)
+Git and GitHub can update independently. The desktop needs both compatible releases in the signed catalog before rollout. The local rehearsal uses Git 1.0.0 and GitHub 1.1.0 on SDK 1.3. Public distribution requires a separate release.
 
-## Risks
+## Verification
 
-A desktop that drops the built-in before a compatible signed release exists leaves users without Git controls. Gate rollout on availability of the reviewed Git package and a GitHub build that recognizes its identity. This change exercises publication locally. Production publication and desktop release remain separate decisions.
+- AC1 — `reproduce.ts` built identical Git archives twice. The packaged trial loaded the server and icon. `verifyOfficialRelease` accepted both archives on SDK 1.3 and rejected SDK 1.2 and 2.0.
+- AC2 — `SurfacePublication`, `PluginRegistryService` and `PluginHostIntegration` tests reject invalid declarations, bind the declared subset to its owner and withhold controls when the router is retired. The settings help action and branch warning use the same lifetime as the controls.
+- AC3 — The [packaged trial](../../../../scripts/official-plugins/trialCheck.mjs) excludes both implementations from the desktop build and verifies separate offers, cancellation, disabled installation and enablement.
+- AC4 — The trial switches branches and checks working, commit and turn diffs. Clone, settings, worktree and GitHub integration suites cover local operations and optional provider lookup. Remote reviews work before installing Git.
+- AC5 — `officialGitWorktreesMigration` checks populated, unrelated and conflicting rows. The fork publication suite retries a pending rollback on activation and leaves conflicting or unrelated journals intact. The trial retains the worktree, uncommitted file and session after clearing data and uninstalling Git.
+- AC6 — The trial restores Git offline and checks disabled contributions. `PluginManagerService` tests reject untrusted activations.

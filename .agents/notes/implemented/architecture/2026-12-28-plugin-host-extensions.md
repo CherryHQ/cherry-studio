@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
-The [official Git proposal](../../proposed/architecture/2026-12-28-git-official-package.md) would replace built-in Git distribution. Repository operations, worktree safety and the existing host slot contract remain in force.
+The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
 ## Problem
 
@@ -49,15 +49,15 @@ A **route** names a packaged destination. Several entries can open it. Changing 
 
 ```mermaid
 flowchart TD
-  Builtin[Built-in Git] --> Registry[Host slot registry]
+  Resume[Authorized installed release] -->|Offline restart| Server
   Browse[Open official catalog] --> Check[Host verifies and selects compatible offers]
-  Check -->|Unavailable or invalid| Retry[No offer. Git remains available]
+  Check -->|Unavailable or invalid| Retry[No new offer]
   Retry -->|Retry| Check
   Check -->|User confirms download| Package[Verify archive and preview permissions]
   Package -->|Cancelled or expired| Discard[Discard preview]
   Package -->|User confirms installation| Catalog[Installed disabled with identity and artwork]
   Catalog -->|User enables| Server[Active server publication]
-  Server -->|Validated contributions| Registry
+  Server -->|Validated contributions| Registry[Host slot registry]
   Registry -->|Availability and preferences| Entry[Visible entry]
   Catalog -->|Default artwork| Entry
   Entry -->|Compact content| View[Host control or GenUI]
@@ -111,19 +111,19 @@ The server supplies the repository choices. A single scoped read feeds the badge
 
 ## Compatibility and migration
 
-The [publication contract](2026-12-27-plugin-ui-surfaces.md) retains activation, scoped reads, page approval and accepted work. Git stays built in. The desktop excludes GitHub from server and UI registration, host aliases and style scans. Only the installed `cherry.github` package can contribute GitHub features. The host normalizes legacy declarations on admission. New fields require a compatible host range.
+The [publication contract](2026-12-27-plugin-ui-surfaces.md) retains activation, scoped reads, page approval and accepted work. The desktop excludes both implementations from registration and bundling. Active packages publish their entries. The host normalizes legacy declarations on admission. New fields require a compatible host range.
 
 Pins, badge choices and overview layout stay scoped to their original plugin and contribution IDs. A new address uses its own defaults. Existing repositories stay at their host-owned paths. The host does not copy old preferences, credentials, grants or storage across owners. This narrows the earlier [distribution migration](2026-12-18-official-plugin-distribution-and-server.md) and replaces only the GitHub bootstrap in the [Git integration decision](../feature/2026-12-03-git-github-plugins.md).
 
 ### Install by explicit choice
 
-Opening the [official catalog](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An empty or unavailable index leaves Git usable. Startup and ordinary settings visits never fetch a package.
+Opening the [official catalog](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
 
 Users see the ID, version and size before authorizing the download. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
 
 ## Consequences
 
-Git remains usable offline. GitHub needs a compatible signed release in the public catalog before desktop rollout. Users install and enable it explicitly, then choose their shortcuts and badges. The desktop no longer carries a second GitHub implementation. The package now owns the artwork and translations for each release.
+Both plugins need compatible signed releases in the public catalog before desktop rollout. Users install and enable each explicitly, then choose shortcuts and badges. Each package owns its artwork and translations.
 
 ## Verification
 

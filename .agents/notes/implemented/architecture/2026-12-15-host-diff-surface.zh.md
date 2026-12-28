@@ -75,7 +75,7 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 - AC6 — `src/renderer/components/diff/LazyDiffReviewPanel.tsx` 与 `src/renderer/components/diff/LazyPluginDiffView.tsx` 将 `@pierre/diffs` 保持在动态 `lazy()` 边界之后；由 `src/renderer/components/chat/messages/tools/__tests__/toolRenderBoundary.test.ts` 验证。
 - AC7 — `src/renderer/components/diff/usePluginDiffSources.ts` 与 `src/renderer/components/diff/DiffReviewPanel.tsx` 在停用所有 diff 插件时保持宿主 diff 完整可用，并动态组合已注册的插件数据源；由 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖。
 - AC8 — 双语 Agent Note 配对、Lint 导入边界（`scripts/lint/import-boundaries.mjs`）以及 diff 测试套件（`src/renderer/components/diff/__tests__/`、`src/renderer/pages/agents/diff/__tests__/`）完整覆盖已交付底座。
-- AC9 — `plugins/vcs/src/ui/index.ts` 与 `plugins/github/src/ui/GitHubPrCodeTab.tsx` 通过 `agentDiffSourcePoint` 贡献数据或组合 `PluginDiffView`（`src/renderer/components/diff/LazyPluginDiffView.tsx`）且不直接导入 `@pierre/diffs`；由 `plugins/github/src/ui/__tests__/GitHubInboxAndIssues.test.tsx` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖。
+- AC9 — `src/renderer/components/plugins/versionControl/addVersionControls.tsx` 与 `plugins/github/src/ui/GitHubPrCodeTab.tsx` 通过 `agentDiffSourcePoint` 贡献数据或组合 `PluginDiffView`（`src/renderer/components/diff/LazyPluginDiffView.tsx`）且不直接导入 `@pierre/diffs`；由 `plugins/github/src/ui/__tests__/GitHubInboxAndIssues.test.tsx` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖。
 
 ## Consequences
 
