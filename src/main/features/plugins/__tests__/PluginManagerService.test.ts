@@ -351,6 +351,15 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(preview.hostAccess).toContain('ui.worker')
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     expect(await manager.readUiManifest(id)).toBeNull()
+    const catalog = await manager.getCatalogItem(id)
+    expect(catalog).toMatchObject({
+      installState: 'installed-disabled',
+      display: {
+        displayName: 'GitHub',
+        shortDescription: expect.stringContaining('GitHub'),
+        logoDataUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/)
+      }
+    })
     const grant = { pluginId: id, digest: preview.digest }
     for (approval of [
       undefined,
@@ -360,7 +369,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     ]) {
       const { generation } = await manager.setEnabled(id, true)
       const manifest = await manager.readUiManifest(id)
-      expect(manifest).toMatchObject({ kind: 'surfaces', generation, declaration: { summary: { id: 'list' } } })
+      expect(manifest).toMatchObject({
+        kind: 'surfaces',
+        generation,
+        artwork: { 'icon.svg': catalog?.display?.logoDataUrl },
+        declaration: { summary: { id: 'list' } }
+      })
       const publication = registry.getSurfaces(id, generation)!
       const reading = await publication.read(
         { windowId: 'first', instance: 'view' },

@@ -36,7 +36,8 @@ plist="$host/Contents/Info.plist"
 mv "$host/Contents/MacOS/Electron" "$host/Contents/MacOS/PluginTrial"
 plutil -replace CFBundleExecutable -string PluginTrial "$plist"
 plutil -replace CFBundleIdentifier -string com.cherryai.plugin-trial "$plist"
-plutil -replace CFBundleShortVersionString -string 2.3.0 "$plist"
+version=$(node -p "require('./package.json').version")
+plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 resources="$host/Contents/Resources"
 app="$resources/app"
 mkdir -p "$app/out" "$resources/trial" "$run/profile"
@@ -66,7 +67,7 @@ cp -R out/utility-process "$app/out/"
 # The desktop build hooks rebuild native addons in shared checkout directories.
 /usr/bin/lockf -k .context/official-plugins/host.lock \
   node_modules/.bin/electron-vite build --config scripts/official-plugins/trial.config.ts --outDir "$app/out" > "$run/host.log"
-echo '{"name":"CherryPluginTrial","version":"2.3.0","main":"launch.cjs"}' > "$app/package.json"
+printf '{"name":"CherryPluginTrial","version":"%s","main":"launch.cjs"}\n' "$version" > "$app/package.json"
 cat > "$app/launch.cjs" <<'JS'
 const {app} = require('electron')
 const path = require('node:path')

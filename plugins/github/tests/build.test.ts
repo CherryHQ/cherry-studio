@@ -46,7 +46,10 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   const root = join(output, 'com.cherryai.studio')
   expect(Object.keys(extensions['com.cherryai.studio'].native)).toEqual(['server'])
   expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide'])
-  expect(readdirSync(root).sort()).toEqual(['apps', 'server'])
+  expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server'])
+  const artwork = readdirSync(join(root, 'assets')).sort()
+  expect(artwork).toEqual(['icon.svg', 'issues.svg', 'pr-review.svg'])
+  expect(new Set(artwork.map((file) => readFileSync(join(root, 'assets', file), 'utf8'))).size).toBe(3)
   const server = readFileSync(join(root, 'server/index.mjs'), 'utf8')
   expect(server).not.toContain('builtin.github')
   expect(server).toContain(name)
@@ -71,7 +74,9 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   expect(Object.keys(declaration.i18n)).toHaveLength(sources.length)
   for (const file of sources) {
     const resolved = declaration.i18n[file.slice(0, -5)]
-    expect(resolved[declaration.header.label]).toBeTruthy()
+    expect(resolved[declaration.header.labelKey]).toBeTruthy()
+    expect(resolved[declaration.settings.descriptionKey]).toBeTruthy()
+    expect(resolved['setup.install_hint']).toBeTruthy()
     expect(resolved['header.quick.create_pr']).toBeTruthy()
     expect(resolved['header.quick.view_pr']).toBeTruthy()
     expect(resolved['details.pr.show_all']).toBeTruthy()
