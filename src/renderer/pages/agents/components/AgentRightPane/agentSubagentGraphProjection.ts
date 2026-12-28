@@ -57,6 +57,7 @@ export interface SubagentGraphNodeData extends Record<string, unknown> {
 
 export interface SubagentGraphEdgeData extends Record<string, unknown> {
   readonly kind: 'spawn' | 'message'
+  readonly active?: boolean
   readonly isPeer?: boolean
   readonly count?: number
   readonly latestPreview?: string
@@ -657,7 +658,8 @@ export function buildSubagentGraphLayout({
       source: effectiveParent,
       target: worker.id,
       type: 'smoothstep',
-      animated: active,
+      // Keep edges static to avoid xyflow's non-compositable stroke-dashoffset SVG redraw (#20874).
+      animated: false,
       markerEnd: {
         type: MarkerType.ArrowClosed,
         width: 12,
@@ -666,6 +668,7 @@ export function buildSubagentGraphLayout({
       },
       data: {
         kind: 'spawn',
+        ...(active && { active: true }),
         ...(directMessages?.length && {
           count: directMessages.length,
           latestPreview: directMessages.at(-1)?.preview,

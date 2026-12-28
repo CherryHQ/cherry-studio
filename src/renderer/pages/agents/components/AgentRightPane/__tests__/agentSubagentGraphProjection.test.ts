@@ -124,6 +124,10 @@ describe('agentSubagentGraphProjection', () => {
       'worker-a->helper-a1',
       `${SUBAGENT_GRAPH_ROOT_ID}->worker-b`
     ])
+    // Active spawn edges stay static (animated: false) to avoid xyflow SVG dashdraw GPU spikes (#20874).
+    expect(spawnEdges.every((edge) => edge.animated === false)).toBe(true)
+    expect(spawnEdges.find((edge) => edge.target === 'worker-a')?.data?.active).toBe(true)
+    expect(spawnEdges.find((edge) => edge.target === 'worker-b')?.data?.active).toBeUndefined()
 
     const messageEdges = layout.edges.filter((edge) => edge.data?.kind === 'message')
     expect(messageEdges).toHaveLength(2)

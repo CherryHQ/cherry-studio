@@ -142,7 +142,7 @@ export default function AgentSubagentGraphPanel({
         ? isPeer
           ? 'var(--info)'
           : 'var(--muted-foreground)'
-        : edge.animated
+        : edge.data?.active
           ? 'var(--primary)'
           : 'var(--border-strong)'
 
