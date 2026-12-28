@@ -1,6 +1,7 @@
 import '@renderer/assets/styles/vendor/xyflow.css'
 import {
-  Controls,
+  Background,
+  BackgroundVariant,
   type EdgeMouseHandler,
   MiniMap,
   type NodeMouseHandler,
@@ -10,21 +11,24 @@ import {
   type ReactFlowInstance,
   type ReactFlowProps
 } from '@xyflow/react'
-import { ArrowRight, ArrowUpRight, GitBranch, MessageSquare, Network, Scan, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, GitBranch, MessageSquare, Minus, Network, Plus, Scan, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { SubagentAvatar } from '@renderer/components/Avatar/SubagentAvatar'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import { cn } from '@renderer/utils/style'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import type { AgentRunTask, AgentToolFlowOpenInput } from './agentRightPaneProjection'
 import { TaskStatusIcon } from './AgentSessionDetailsSections'
-import AgentSubagentGraphNode from './AgentSubagentGraphNode'
+import AgentSubagentGraphNode, { AgentSubagentGraphGroupNode } from './AgentSubagentGraphNode'
 import {
   buildSubagentGraphLayout,
+  SUBAGENT_GRAPH_GROUP_NODE_TYPE,
   SUBAGENT_GRAPH_NODE_TYPE,
+  type SubagentGraphAnyNodeModel,
   type SubagentGraphEdgeModel,
   type SubagentGraphFilter,
   type SubagentGraphMessageItem,
@@ -40,19 +44,21 @@ export interface AgentSubagentGraphPanelProps {
 }
 
 const nodeTypes = {
-  [SUBAGENT_GRAPH_NODE_TYPE]: AgentSubagentGraphNode
+  [SUBAGENT_GRAPH_NODE_TYPE]: AgentSubagentGraphNode,
+  [SUBAGENT_GRAPH_GROUP_NODE_TYPE]: AgentSubagentGraphGroupNode
 } satisfies NodeTypes
 
-const proOptions: ReactFlowProps<SubagentGraphNodeModel, SubagentGraphEdgeModel>['proOptions'] = {
+const proOptions: ReactFlowProps<SubagentGraphAnyNodeModel, SubagentGraphEdgeModel>['proOptions'] = {
   hideAttribution: true
 }
 
-function getMiniMapNodeColor(node: SubagentGraphNodeModel): string {
+function getMiniMapNodeColor(node: SubagentGraphAnyNodeModel): string {
+  if (node.type === SUBAGENT_GRAPH_GROUP_NODE_TYPE) return 'transparent'
   if (node.data.isRoot) return 'var(--primary)'
   switch (node.data.status) {
     case 'in_progress':
     case 'pending':
-      return 'var(--primary)'
+      return 'var(--info)'
     case 'completed':
       return 'var(--success)'
     case 'error':
@@ -62,17 +68,50 @@ function getMiniMapNodeColor(node: SubagentGraphNodeModel): string {
   }
 }
 
-function MessageLogList({ messages }: { readonly messages: readonly SubagentGraphMessageItem[] }) {
+function isWorkerOrRootNode(node: SubagentGraphAnyNodeModel): node is SubagentGraphNodeModel {
+  return node.type === SUBAGENT_GRAPH_NODE_TYPE
+}
+
+function MessageBoardList({
+  messages,
+  onSelectMessage
+}: {
+  readonly messages: readonly SubagentGraphMessageItem[]
+  readonly onSelectMessage?: (item: SubagentGraphMessageItem) => void
+}) {
+  const { t } = useTranslation()
+
+  if (messages.length === 0) {
+    return (
+      <p className="py-4 text-center text-xs text-muted-foreground">
+        {t('agent.right_pane.subagent_graph.no_messages')}
+      </p>
+    )
+  }
+
   return (
-    <div className="divide-y divide-border-subtle">
+    <div className="space-y-2">
       {messages.map((item) => (
-        <div key={item.id} className="space-y-0.5 py-1.5 first:pt-0 last:pb-0">
-          <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-            <span className="truncate font-medium text-foreground">{item.senderLabel}</span>
-            <ArrowRight className="size-3 shrink-0 text-foreground-tertiary" aria-hidden="true" />
-            <span className="truncate font-medium text-foreground">{item.recipientLabel}</span>
+        <div
+          key={item.id}
+          onClick={onSelectMessage ? () => onSelectMessage(item) : undefined}
+          className={cn(
+            'rounded-lg border border-border-subtle bg-card px-3 py-2 transition-colors',
+            onSelectMessage && 'cursor-pointer hover:border-border-strong'
+          )}>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
+              <span className="truncate font-medium text-foreground">{item.senderLabel}</span>
+              <ArrowRight className="size-3 shrink-0 text-foreground-tertiary" aria-hidden="true" />
+              <span className="truncate font-medium text-foreground">{item.recipientLabel}</span>
+            </div>
+            {item.isPeer && (
+              <span className="shrink-0 rounded-full bg-info-subtle px-1.5 py-0.5 text-[10px] leading-3 font-medium text-info-subtle-foreground">
+                {t('agent.right_pane.subagent_graph.peer_badge')}
+              </span>
+            )}
           </div>
-          <p className="line-clamp-3 text-xs leading-4 wrap-break-word whitespace-pre-wrap text-muted-foreground">
+          <p className="line-clamp-4 text-xs leading-[18px] wrap-break-word whitespace-pre-wrap text-muted-foreground">
             {item.text}
           </p>
         </div>
@@ -93,7 +132,7 @@ export default function AgentSubagentGraphPanel({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<
-    SubagentGraphNodeModel,
+    SubagentGraphAnyNodeModel,
     SubagentGraphEdgeModel
   > | null>(null)
 
@@ -118,13 +157,15 @@ export default function AgentSubagentGraphPanel({
     [layout.edges, selectedEdgeId]
   )
 
-  const styledNodes = useMemo(
-    () =>
-      layout.nodes.map((node) => ({
+  const styledNodes = useMemo<SubagentGraphAnyNodeModel[]>(
+    () => [
+      ...layout.groupNodes,
+      ...layout.nodes.map((node) => ({
         ...node,
         selected: node.id === effectiveSelectedNode?.id
-      })),
-    [layout.nodes, effectiveSelectedNode?.id]
+      }))
+    ],
+    [layout.groupNodes, layout.nodes, effectiveSelectedNode?.id]
   )
 
   const styledEdges = useMemo(() => {
@@ -143,7 +184,7 @@ export default function AgentSubagentGraphPanel({
           ? 'var(--info)'
           : 'var(--muted-foreground)'
         : edge.data?.active
-          ? 'var(--primary)'
+          ? 'var(--info)'
           : 'var(--border-strong)'
 
       return {
@@ -151,24 +192,24 @@ export default function AgentSubagentGraphPanel({
         selected: isSelectedEdge,
         style: {
           stroke: isSelectedEdge || connectedToSelectedNode ? (isPeer ? 'var(--info)' : 'var(--primary)') : baseColor,
-          strokeWidth: isSelectedEdge || connectedToSelectedNode ? 2.2 : isMessageEdge ? 1.5 : 1.75,
+          strokeWidth: isSelectedEdge || connectedToSelectedNode ? 2 : isMessageEdge ? 1.5 : 1.5,
           strokeDasharray: isMessageEdge ? '4 3' : undefined,
-          opacity: dimmed ? 0.28 : 1
+          opacity: dimmed ? 0.25 : 1
         },
         ...(edge.label
           ? {
               labelStyle: {
-                fill: 'var(--foreground)',
-                fontSize: 11,
+                fill: isPeer ? 'var(--info-subtle-foreground)' : 'var(--foreground)',
+                fontSize: 10.5,
                 fontWeight: 500
               },
               labelBgStyle: {
-                fill: 'var(--card)',
-                stroke: 'var(--border)',
-                strokeWidth: 1
+                fill: isPeer ? 'var(--info-subtle)' : 'var(--card)',
+                stroke: isPeer ? 'var(--info)' : 'var(--border)',
+                strokeWidth: 0.75
               },
-              labelBgPadding: [4, 2] as [number, number],
-              labelBgBorderRadius: 6
+              labelBgPadding: [6, 2] as [number, number],
+              labelBgBorderRadius: 999
             }
           : {})
       }
@@ -176,13 +217,21 @@ export default function AgentSubagentGraphPanel({
   }, [layout.edges, effectiveSelectedEdge?.id, effectiveSelectedNode?.id])
 
   const fitGraph = useCallback(() => {
-    void flowInstance?.fitView({ padding: 0.2, duration: 150, maxZoom: 1.15 })
+    void flowInstance?.fitView({ padding: 0.22, duration: 150, maxZoom: 1.05 })
+  }, [flowInstance])
+
+  const zoomIn = useCallback(() => {
+    void flowInstance?.zoomIn({ duration: 120 })
+  }, [flowInstance])
+
+  const zoomOut = useCallback(() => {
+    void flowInstance?.zoomOut({ duration: 120 })
   }, [flowInstance])
 
   useEffect(() => {
     if (!flowInstance || layout.nodes.length === 0) return
     const frame = requestAnimationFrame(() => {
-      void flowInstance.fitView({ padding: 0.2, duration: 0, maxZoom: 1.15 })
+      void flowInstance.fitView({ padding: 0.22, duration: 0, maxZoom: 1.05 })
     })
     return () => cancelAnimationFrame(frame)
   }, [flowInstance, layout.nodes.length, filter])
@@ -201,13 +250,15 @@ export default function AgentSubagentGraphPanel({
     [onOpenFlow]
   )
 
-  const handleNodeClick = useCallback<NodeMouseHandler<SubagentGraphNodeModel>>((_event, node) => {
+  const handleNodeClick = useCallback<NodeMouseHandler<SubagentGraphAnyNodeModel>>((_event, node) => {
+    if (!isWorkerOrRootNode(node)) return
     setSelectedEdgeId(null)
     setSelectedNodeId((prev) => (prev === node.id ? null : node.id))
   }, [])
 
-  const handleNodeDoubleClick = useCallback<NodeMouseHandler<SubagentGraphNodeModel>>(
+  const handleNodeDoubleClick = useCallback<NodeMouseHandler<SubagentGraphAnyNodeModel>>(
     (_event, node) => {
+      if (!isWorkerOrRootNode(node)) return
       openWorkerFlow(node)
     },
     [openWorkerFlow]
@@ -223,10 +274,25 @@ export default function AgentSubagentGraphPanel({
     setSelectedEdgeId(null)
   }, [])
 
+  const handleSelectBoardMessage = useCallback(
+    (item: SubagentGraphMessageItem) => {
+      const msgEdgeId = `msg:${item.senderId}:${item.recipientId}`
+      const spawnEdgeId = `spawn:${item.senderId}:${item.recipientId}`
+      const match = layout.edges.find((edge) => edge.id === msgEdgeId || edge.id === spawnEdgeId)
+      if (match) {
+        setSelectedNodeId(null)
+        setSelectedEdgeId(match.id)
+      }
+    },
+    [layout.edges]
+  )
+
   const selectedNodeMessages = effectiveSelectedNode
     ? (layout.messagesByNodeId.get(effectiveSelectedNode.id) ?? [])
     : []
   const selectedEdgeMessages = effectiveSelectedEdge?.data?.messages ?? []
+  const showBottomBoard =
+    Boolean(effectiveSelectedNode) || Boolean(effectiveSelectedEdge) || layout.allMessages.length > 0
 
   if (layout.stats.total === 0) {
     return (
@@ -239,36 +305,37 @@ export default function AgentSubagentGraphPanel({
 
   return (
     <div data-testid="agent-subagent-graph-panel" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-[0.5px] border-border px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
-          <span>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-[0.5px] border-border px-3.5 py-2">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground tabular-nums">
+          <span className="font-medium text-foreground">
             {t('agent.right_pane.subagent_graph.stats_total', {
               count: layout.stats.total
             })}
           </span>
           {layout.stats.active > 0 && (
-            <span className="text-primary">
+            <span className="inline-flex items-center gap-1 rounded-full bg-info-subtle px-2 py-0.5 text-[11px] font-medium text-info-subtle-foreground">
+              <span className="size-1.5 rounded-full bg-info" aria-hidden="true" />
               {t('agent.right_pane.subagent_graph.active_count', { count: layout.stats.active })}
             </span>
           )}
           {layout.stats.messages > 0 && (
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 text-foreground-tertiary">
               <MessageSquare className="size-3" aria-hidden="true" />
               {layout.stats.messages}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        {(layout.stats.active > 0 || layout.stats.stopped > 0) && (
           <div
             role="group"
             aria-label={t('agent.right_pane.subagent_graph.filter_label')}
-            className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
+            className="flex items-center gap-0.5 rounded-lg bg-background-subtle p-0.5">
             <Button
               type="button"
               size="sm"
               variant={filter === 'all' ? 'secondary' : 'ghost'}
-              className="h-5 px-2 text-[11px]"
+              className="h-5 rounded-md px-2 text-[11px]"
               onClick={() => setFilter('all')}>
               {t('agent.right_pane.subagent_graph.filter_all')}
             </Button>
@@ -277,7 +344,7 @@ export default function AgentSubagentGraphPanel({
                 type="button"
                 size="sm"
                 variant={filter === 'active' ? 'secondary' : 'ghost'}
-                className="h-5 px-2 text-[11px]"
+                className="h-5 rounded-md px-2 text-[11px]"
                 onClick={() => setFilter('active')}>
                 {t('agent.right_pane.subagent_graph.filter_active')}
               </Button>
@@ -287,42 +354,16 @@ export default function AgentSubagentGraphPanel({
                 type="button"
                 size="sm"
                 variant={filter === 'hideStopped' ? 'secondary' : 'ghost'}
-                className="h-5 px-2 text-[11px]"
+                className="h-5 rounded-md px-2 text-[11px]"
                 onClick={() => setFilter('hideStopped')}>
                 {t('agent.right_pane.subagent_graph.filter_hide_stopped')}
               </Button>
             )}
           </div>
-          <Tooltip content={t('agent.right_pane.subagent_graph.fit_view')} asChild>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              className="size-6"
-              aria-label={t('agent.right_pane.subagent_graph.fit_view')}
-              onClick={fitGraph}>
-              <Scan className="size-3.5" aria-hidden="true" />
-            </Button>
-          </Tooltip>
-        </div>
+        )}
       </div>
 
-      {layout.groups.length > 0 && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b-[0.5px] border-border-subtle px-3 py-1.5">
-          {layout.groups.map((group) => (
-            <span
-              key={group.id}
-              className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-card px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
-              <span className="max-w-44 truncate text-foreground">{group.title}</span>
-              <span>
-                {group.completed}/{group.total}
-              </span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-[220px] flex-1 bg-background-subtle">
         <ReactFlow
           nodes={styledNodes}
           edges={styledEdges}
@@ -338,107 +379,175 @@ export default function AgentSubagentGraphPanel({
           panOnScroll
           panOnScrollMode={PanOnScrollMode.Free}
           minZoom={0.25}
-          maxZoom={1.6}
+          maxZoom={1.5}
           fitView
-          fitViewOptions={{ padding: 0.2, maxZoom: 1.15 }}
+          fitViewOptions={{ padding: 0.22, maxZoom: 1.05 }}
           proOptions={proOptions}>
-          <Controls showInteractive={false} />
-          {layout.nodes.length > 6 && <MiniMap nodeColor={getMiniMapNodeColor} pannable zoomable />}
+          <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="var(--border)" />
+          {layout.nodes.length > 6 && (
+            <MiniMap
+              nodeColor={getMiniMapNodeColor}
+              pannable
+              zoomable
+              className="!rounded-lg !border !border-border !bg-card/90 !shadow-xs"
+            />
+          )}
         </ReactFlow>
-      </div>
 
-      {effectiveSelectedNode && (
-        <div
-          data-testid="subagent-graph-node-inspector"
-          className="flex max-h-48 shrink-0 flex-col border-t border-border bg-card">
-          <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-subtle px-3 py-1.5">
-            <div className="flex min-w-0 items-center gap-2">
-              {!effectiveSelectedNode.data.isRoot && (
-                <SubagentAvatar
-                  toolCallId={effectiveSelectedNode.data.toolCallId}
-                  title={effectiveSelectedNode.data.label}
-                  agentId={effectiveSelectedNode.data.agentId}
-                  role={effectiveSelectedNode.data.role}
-                  size={16}
-                />
-              )}
-              <span className="truncate text-xs font-medium text-foreground">{effectiveSelectedNode.data.label}</span>
-              <TaskStatusIcon compact status={effectiveSelectedNode.data.status} />
-              {effectiveSelectedNode.data.model && (
-                <span className="truncate text-[11px] text-muted-foreground">{effectiveSelectedNode.data.model}</span>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {!effectiveSelectedNode.data.isRoot && effectiveSelectedNode.data.toolCallId && onOpenFlow && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="h-6 gap-1 px-2 text-[11px]"
-                  onClick={() => openWorkerFlow(effectiveSelectedNode)}>
-                  <span>{t('agent.right_pane.subagent_graph.open_flow')}</span>
-                  <ArrowUpRight className="size-3" aria-hidden="true" />
-                </Button>
-              )}
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                className="size-6"
-                aria-label={t('common.close')}
-                onClick={() => setSelectedNodeId(null)}>
-                <X className="size-3.5" aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
-
-          <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-2 px-3 py-2' }}>
-            {effectiveSelectedNode.data.cwd && (
-              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-                <span className="truncate font-mono" title={effectiveSelectedNode.data.cwd}>
-                  {effectiveSelectedNode.data.cwd}
-                </span>
-              </div>
-            )}
-            {effectiveSelectedNode.data.summary && (
-              <p className="line-clamp-3 text-xs leading-4 wrap-break-word text-muted-foreground">
-                {effectiveSelectedNode.data.summary}
-              </p>
-            )}
-            {selectedNodeMessages.length > 0 && <MessageLogList messages={selectedNodeMessages} />}
-          </ScrollArea>
-        </div>
-      )}
-
-      {effectiveSelectedEdge && (
-        <div
-          data-testid="subagent-graph-edge-inspector"
-          className="flex max-h-48 shrink-0 flex-col border-t border-border bg-card">
-          <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-subtle px-3 py-1.5">
-            <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate font-medium text-foreground">
-                {t('agent.right_pane.subagent_graph.edge_messages', { count: selectedEdgeMessages.length })}
-              </span>
-            </div>
+        <div className="absolute right-3 bottom-3 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-0.5 shadow-xs">
+          <Tooltip content={t('agent.right_pane.subagent_graph.zoom_out')} asChild>
             <Button
               type="button"
               size="icon-sm"
               variant="ghost"
-              className="size-6"
-              aria-label={t('common.close')}
-              onClick={() => setSelectedEdgeId(null)}>
-              <X className="size-3.5" aria-hidden="true" />
+              className="size-6 text-muted-foreground hover:text-foreground"
+              aria-label={t('agent.right_pane.subagent_graph.zoom_out')}
+              onClick={zoomOut}>
+              <Minus className="size-3.5" aria-hidden="true" />
             </Button>
-          </div>
-          <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'px-3 py-2' }}>
-            {selectedEdgeMessages.length > 0 ? (
-              <MessageLogList messages={selectedEdgeMessages} />
-            ) : (
-              <p className="text-xs text-muted-foreground">{t('agent.right_pane.subagent_graph.spawn_edge_only')}</p>
-            )}
-          </ScrollArea>
+          </Tooltip>
+          <Tooltip content={t('agent.right_pane.subagent_graph.zoom_in')} asChild>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              className="size-6 text-muted-foreground hover:text-foreground"
+              aria-label={t('agent.right_pane.subagent_graph.zoom_in')}
+              onClick={zoomIn}>
+              <Plus className="size-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+          <span className="mx-0.5 h-3.5 w-px bg-border-subtle" aria-hidden="true" />
+          <Tooltip content={t('agent.right_pane.subagent_graph.fit_view')} asChild>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              className="size-6 text-muted-foreground hover:text-foreground"
+              aria-label={t('agent.right_pane.subagent_graph.fit_view')}
+              onClick={fitGraph}>
+              <Scan className="size-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
+
+      {showBottomBoard && (
+        <div
+          data-testid={
+            effectiveSelectedNode
+              ? 'subagent-graph-node-inspector'
+              : effectiveSelectedEdge
+                ? 'subagent-graph-edge-inspector'
+                : 'subagent-graph-board'
+          }
+          className="flex h-[42%] max-h-[340px] min-h-[176px] shrink-0 flex-col border-t border-border bg-background">
+          {effectiveSelectedNode ? (
+            <>
+              <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-subtle px-3.5 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  {!effectiveSelectedNode.data.isRoot && (
+                    <SubagentAvatar
+                      toolCallId={effectiveSelectedNode.data.toolCallId}
+                      title={effectiveSelectedNode.data.label}
+                      agentId={effectiveSelectedNode.data.agentId}
+                      role={effectiveSelectedNode.data.role}
+                      size={16}
+                    />
+                  )}
+                  <span className="truncate text-xs font-medium text-foreground">
+                    {effectiveSelectedNode.data.label}
+                  </span>
+                  <TaskStatusIcon compact status={effectiveSelectedNode.data.status} />
+                  {effectiveSelectedNode.data.model && (
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      {effectiveSelectedNode.data.model}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {!effectiveSelectedNode.data.isRoot && effectiveSelectedNode.data.toolCallId && onOpenFlow && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => openWorkerFlow(effectiveSelectedNode)}>
+                      <span>{t('agent.right_pane.subagent_graph.open_flow')}</span>
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="size-6 text-muted-foreground hover:text-foreground"
+                    aria-label={t('common.close')}
+                    onClick={() => setSelectedNodeId(null)}>
+                    <X className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+
+              <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-2.5 px-3.5 py-2.5' }}>
+                {effectiveSelectedNode.data.cwd && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+                    <span className="truncate font-mono" title={effectiveSelectedNode.data.cwd}>
+                      {effectiveSelectedNode.data.cwd}
+                    </span>
+                  </div>
+                )}
+                <MessageBoardList messages={selectedNodeMessages} />
+              </ScrollArea>
+            </>
+          ) : effectiveSelectedEdge ? (
+            <>
+              <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-subtle px-3.5 py-2">
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate font-medium text-foreground">
+                    {t('agent.right_pane.subagent_graph.edge_messages', { count: selectedEdgeMessages.length })}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  className="size-6 text-muted-foreground hover:text-foreground"
+                  aria-label={t('common.close')}
+                  onClick={() => setSelectedEdgeId(null)}>
+                  <X className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+              <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'px-3.5 py-2.5' }}>
+                {selectedEdgeMessages.length > 0 ? (
+                  <MessageBoardList messages={selectedEdgeMessages} />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {t('agent.right_pane.subagent_graph.spawn_edge_only')}
+                  </p>
+                )}
+              </ScrollArea>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-subtle px-3.5 py-2">
+                <div className="flex min-w-0 items-center gap-1.5 text-xs">
+                  <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="font-medium text-foreground">
+                    {t('agent.right_pane.subagent_graph.board_title')}
+                  </span>
+                  <span className="rounded-full bg-background-subtle px-1.5 py-0.5 text-[10px] leading-3 text-muted-foreground tabular-nums">
+                    {layout.allMessages.length}
+                  </span>
+                </div>
+              </div>
+              <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'px-3.5 py-2.5' }}>
+                <MessageBoardList messages={layout.allMessages} onSelectMessage={handleSelectBoardMessage} />
+              </ScrollArea>
+            </>
+          )}
         </div>
       )}
     </div>

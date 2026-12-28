@@ -14,8 +14,9 @@ import type { AgentRunTask } from './agentRightPaneProjection'
 
 export const SUBAGENT_GRAPH_ROOT_ID = '__subagent_graph_root__'
 export const SUBAGENT_GRAPH_NODE_TYPE = 'subagentGraphNode'
-export const SUBAGENT_GRAPH_NODE_SIZE = { width: 244, height: 108 } as const
-export const SUBAGENT_GRAPH_ROOT_SIZE = { width: 236, height: 76 } as const
+export const SUBAGENT_GRAPH_GROUP_NODE_TYPE = 'subagentGraphGroup'
+export const SUBAGENT_GRAPH_NODE_SIZE = { width: 260, height: 118 } as const
+export const SUBAGENT_GRAPH_ROOT_SIZE = { width: 268, height: 70 } as const
 
 export type SubagentGraphFilter = 'all' | 'active' | 'hideStopped'
 export type SubagentGraphNodeStatus = AgentRunTask['status']
@@ -64,7 +65,19 @@ export interface SubagentGraphEdgeData extends Record<string, unknown> {
   readonly messages?: readonly SubagentGraphMessageItem[]
 }
 
+export interface SubagentGraphGroupNodeData extends Record<string, unknown> {
+  readonly groupId: string
+  readonly title: string
+  readonly total: number
+  readonly active: number
+  readonly completed: number
+  readonly width: number
+  readonly height: number
+}
+
 export type SubagentGraphNodeModel = Node<SubagentGraphNodeData, typeof SUBAGENT_GRAPH_NODE_TYPE>
+export type SubagentGraphGroupNodeModel = Node<SubagentGraphGroupNodeData, typeof SUBAGENT_GRAPH_GROUP_NODE_TYPE>
+export type SubagentGraphAnyNodeModel = SubagentGraphNodeModel | SubagentGraphGroupNodeModel
 export type SubagentGraphEdgeModel = Edge<SubagentGraphEdgeData>
 
 export interface SubagentGraphGroupSummary {
@@ -86,9 +99,11 @@ export interface SubagentGraphStats {
 
 export interface SubagentGraphLayout {
   readonly nodes: SubagentGraphNodeModel[]
+  readonly groupNodes: SubagentGraphGroupNodeModel[]
   readonly edges: SubagentGraphEdgeModel[]
   readonly groups: readonly SubagentGraphGroupSummary[]
   readonly stats: SubagentGraphStats
+  readonly allMessages: readonly SubagentGraphMessageItem[]
   readonly messagesByNodeId: ReadonlyMap<string, readonly SubagentGraphMessageItem[]>
 }
 
@@ -195,10 +210,21 @@ function shortenPath(rawPath: string | undefined): string | undefined {
   return segments.at(-1)
 }
 
-function firstLinePreview(text: string, max = 96): string {
+function firstLinePreview(text: string, max = 140): string {
   const singleLine = text.replace(/\s+/g, ' ').trim()
   if (singleLine.length <= max) return singleLine
   return `${singleLine.slice(0, max - 1)}…`
+}
+
+function cleanCardPreview(text: string | undefined): string | undefined {
+  if (!text) return undefined
+  const stripped = text
+    .replace(/^(?:@[a-zA-Z0-9_-]+\s+)+/, '')
+    .replace(/^\[(?:done|blocked|update|status|wip|review|ack)\]\s*/i, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return stripped || text.trim() || undefined
 }
 
 function mapToolStateToStatus(state: string | undefined): SubagentGraphNodeStatus {
@@ -546,11 +572,11 @@ export function buildSubagentGraphLayout({
   dagreGraph.setDefaultEdgeLabel(() => ({}))
   dagreGraph.setGraph({
     rankdir: 'TB',
-    nodesep: 28,
-    ranksep: 68,
-    edgesep: 20,
-    marginx: 24,
-    marginy: 24
+    nodesep: 56,
+    ranksep: 92,
+    edgesep: 28,
+    marginx: 32,
+    marginy: 32
   })
 
   dagreGraph.setNode(SUBAGENT_GRAPH_ROOT_ID, {
@@ -607,11 +633,12 @@ export function buildSubagentGraphLayout({
   for (const worker of sortedVisibleWorkers) {
     const normalizedCwd = normalizeWorkspaceCwd(worker.cwd)
     const sentMessages = (messagesByNodeId.get(worker.id) ?? []).filter((msg) => msg.senderId === worker.id)
-    const fallbackSummary =
+    const rawFallbackSummary =
       worker.summary ??
       (worker.status === 'completed' && (!worker.activeText || worker.activeText === 'swarm_wait')
         ? sentMessages.at(-1)?.preview
         : undefined)
+    const cleanedSummary = cleanCardPreview(rawFallbackSummary)
     nodes.push({
       id: worker.id,
       type: SUBAGENT_GRAPH_NODE_TYPE,
@@ -632,13 +659,73 @@ export function buildSubagentGraphLayout({
         groupId: worker.groupId,
         groupTitle: worker.groupTitle,
         activeText: worker.activeText,
-        summary: fallbackSummary,
+        summary: cleanedSummary,
         toolCallId: worker.toolCallId,
         agentId: worker.agentId,
         role: worker.role,
         usage: worker.usage,
         sentCount: sentCounts.get(worker.id) ?? 0,
         receivedCount: receivedCounts.get(worker.id) ?? 0
+      }
+    })
+  }
+
+  // Compute non-interactive backdrop group frames for visible workers sharing a plan.json thread.
+  const groupBounds = new Map<
+    string,
+    { minX: number; minY: number; maxX: number; maxY: number; title: string; count: number }
+  >()
+  for (const node of nodes) {
+    if (node.data.isRoot || !node.data.groupId || !node.data.groupTitle) continue
+    const minX = node.position.x
+    const minY = node.position.y
+    const maxX = node.position.x + SUBAGENT_GRAPH_NODE_SIZE.width
+    const maxY = node.position.y + SUBAGENT_GRAPH_NODE_SIZE.height
+    const existing = groupBounds.get(node.data.groupId)
+    if (existing) {
+      existing.minX = Math.min(existing.minX, minX)
+      existing.minY = Math.min(existing.minY, minY)
+      existing.maxX = Math.max(existing.maxX, maxX)
+      existing.maxY = Math.max(existing.maxY, maxY)
+      existing.count += 1
+    } else {
+      groupBounds.set(node.data.groupId, {
+        minX,
+        minY,
+        maxX,
+        maxY,
+        title: node.data.groupTitle,
+        count: 1
+      })
+    }
+  }
+  const groupNodes: SubagentGraphGroupNodeModel[] = []
+  for (const [groupId, bounds] of groupBounds) {
+    const summary = groupMap.get(groupId)
+    const padX = 16
+    const padTop = 36
+    const padBottom = 16
+    const width = Math.round(bounds.maxX - bounds.minX + padX * 2)
+    const height = Math.round(bounds.maxY - bounds.minY + padTop + padBottom)
+    groupNodes.push({
+      id: `group:${groupId}`,
+      type: SUBAGENT_GRAPH_GROUP_NODE_TYPE,
+      position: { x: Math.round(bounds.minX - padX), y: Math.round(bounds.minY - padTop) },
+      width,
+      height,
+      selectable: false,
+      draggable: false,
+      focusable: false,
+      zIndex: -1,
+      style: { width, height, pointerEvents: 'none' },
+      data: {
+        groupId,
+        title: bounds.title,
+        total: summary?.total ?? bounds.count,
+        active: summary?.active ?? 0,
+        completed: summary?.completed ?? 0,
+        width,
+        height
       }
     })
   }
@@ -752,9 +839,11 @@ export function buildSubagentGraphLayout({
 
   return {
     nodes,
+    groupNodes,
     edges,
     groups: [...groupMap.values()],
     stats,
+    allMessages: collectedMessages,
     messagesByNodeId
   }
 }

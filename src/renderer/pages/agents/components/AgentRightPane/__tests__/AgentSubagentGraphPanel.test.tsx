@@ -8,12 +8,14 @@ import type { AgentRunTask } from '../agentRightPaneProjection'
 import AgentSubagentGraphPanel from '../AgentSubagentGraphPanel'
 import {
   SUBAGENT_GRAPH_NODE_TYPE,
-  type SubagentGraphEdgeModel,
-  type SubagentGraphNodeModel
+  type SubagentGraphAnyNodeModel,
+  type SubagentGraphEdgeModel
 } from '../agentSubagentGraphProjection'
 
-const { fitViewMock } = vi.hoisted(() => ({
-  fitViewMock: vi.fn()
+const { fitViewMock, zoomInMock, zoomOutMock } = vi.hoisted(() => ({
+  fitViewMock: vi.fn(),
+  zoomInMock: vi.fn(),
+  zoomOutMock: vi.fn()
 }))
 
 vi.mock('@cherrystudio/ui', async (original) => original())
@@ -31,12 +33,13 @@ vi.mock('react-i18next', () => ({
 vi.mock('@xyflow/react', async () => {
   const React = await import('react')
   return {
-    Controls: () => React.createElement('div', { 'data-testid': 'flow-controls' }),
+    Background: () => React.createElement('div', { 'data-testid': 'flow-background' }),
+    BackgroundVariant: { Dots: 'dots' },
     Handle: () => React.createElement('span', { 'data-testid': 'flow-handle' }),
     MarkerType: { ArrowClosed: 'arrowclosed' },
     MiniMap: () => React.createElement('div', { 'data-testid': 'flow-minimap' }),
     PanOnScrollMode: { Free: 'free' },
-    Position: { Bottom: 'bottom', Top: 'top' },
+    Position: { Bottom: 'bottom', Left: 'left', Right: 'right', Top: 'top' },
     ReactFlow: ({
       children,
       edges,
@@ -50,14 +53,18 @@ vi.mock('@xyflow/react', async () => {
       children: ReactNode
       edges: SubagentGraphEdgeModel[]
       nodeTypes: Record<string, React.ComponentType<any>>
-      nodes: SubagentGraphNodeModel[]
+      nodes: SubagentGraphAnyNodeModel[]
       onEdgeClick?: (event: React.MouseEvent, edge: SubagentGraphEdgeModel) => void
-      onInit?: (instance: { fitView: typeof fitViewMock }) => void
-      onNodeClick?: (event: React.MouseEvent, node: SubagentGraphNodeModel) => void
-      onNodeDoubleClick?: (event: React.MouseEvent, node: SubagentGraphNodeModel) => void
+      onInit?: (instance: {
+        fitView: typeof fitViewMock
+        zoomIn: typeof zoomInMock
+        zoomOut: typeof zoomOutMock
+      }) => void
+      onNodeClick?: (event: React.MouseEvent, node: SubagentGraphAnyNodeModel) => void
+      onNodeDoubleClick?: (event: React.MouseEvent, node: SubagentGraphAnyNodeModel) => void
     }) => {
       React.useEffect(() => {
-        onInit?.({ fitView: fitViewMock })
+        onInit?.({ fitView: fitViewMock, zoomIn: zoomInMock, zoomOut: zoomOutMock })
       }, [onInit])
 
       return React.createElement(
