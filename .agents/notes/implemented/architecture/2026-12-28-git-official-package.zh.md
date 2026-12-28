@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-git-official-package.md) | 中文
 
+[首发契约提案](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md)拟替换开发阶段的 SDK 下限。Git 仍负责仓库操作和工作树保留。
+
 ## 问题
 
 过去修复内置 Git 提供方需要发布桌面端。只移走服务端，克隆表单和分支选择器就会指向不存在的提供方。同时删除两处注册，用户又会失去审阅智能体每轮变更和管理已有工作树的入口。

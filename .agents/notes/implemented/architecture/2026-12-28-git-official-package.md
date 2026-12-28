@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-git-official-package.zh.md)
 
+The [first-release proposal](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md) would replace the development SDK floor. Git still owns repository operations and worktree retention.
+
 ## Problem
 
 A fix to the built-in Git provider needed a desktop release. Moving the server alone would leave a clone form and branch picker pointing at an absent provider. Removing both registrations would also strand the controls for reviewing an Agent turn and managing existing worktrees.

@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [first-release proposal](../../proposed/simplification/2026-12-28-official-plugin-contract-v1.md) would remove implicit panels and launchers. The host still owns placement and user overrides.
+
 The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
 ## Problem
