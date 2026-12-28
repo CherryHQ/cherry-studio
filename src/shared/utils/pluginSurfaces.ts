@@ -42,6 +42,8 @@ export const surfaceDeclaration = z
     return ids.size === routes.length && (!header?.route || ids.has(header.route))
   }, 'Ambiguous or missing route')
 
+export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
+
 export const surfaceScope = z.strictObject({
   sessionId: z.string().min(1).max(256),
   workspaceId: z.string().min(1).max(256).nullable(),
@@ -96,7 +98,7 @@ const surfaceWorkers = z.strictObject({
 })
 export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
 
-export function matchesWorkerSlots(declaration: z.infer<typeof surfaceDeclaration>, workers: SurfaceWorkers) {
+export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
   return (
     (!workers.summary || workers.summary.id === declaration.summary?.id) &&
     (!workers.header || (!declaration.header?.route && workers.header.id === declaration.header?.id))
@@ -133,7 +135,7 @@ export const pageRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('header'), scope: surfaceScope }),
   z.strictObject({ kind: z.literal('launchpad'), route: id, locale: surfaceScope.shape.locale })
 ])
-export type WorkspaceLabels = NonNullable<z.infer<typeof surfaceDeclaration>['workspace']>
+export type WorkspaceLabels = NonNullable<PublishedDeclaration['workspace']>
 export type PageRoute = z.infer<typeof pageRoute>
 /** UTF-16 code units, including any source attribution shown for approval. */
 export const pageActionPreviewLimit = 8192

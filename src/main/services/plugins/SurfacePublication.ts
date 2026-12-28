@@ -1,15 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
 import { collectGenUiIssues } from '@cherrystudio/gen-ui-protocol'
-import type {
-  SurfaceAction,
-  SurfaceDeclaration,
-  SurfaceProvider,
-  SurfaceScope,
-  SurfacePageRequest
-} from '@cherrystudio/plugin-sdk/server'
+import type { SurfaceAction, SurfaceProvider, SurfaceScope, SurfacePageRequest } from '@cherrystudio/plugin-sdk/server'
 import type { WindowId } from '@shared/ipc/types'
 import {
+  type PublishedDeclaration,
   type PageRoute,
   type SurfaceWorkers,
   matchesWorkerSlots,
@@ -246,7 +241,7 @@ export class SurfacePublication {
   }
 }
 
-function parseSurfaceSnapshot(declaration: SurfaceDeclaration, source: unknown) {
+function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown) {
   const snapshot = surfaceSnapshot.parse(source)
   const { header, summary, summaryCount, badge, actions } = snapshot
   if (
