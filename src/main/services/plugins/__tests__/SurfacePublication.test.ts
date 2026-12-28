@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 
-import type { SurfaceProvider, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
+import type { SurfaceDeclaration, SurfaceProvider, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
 import { surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfacePublication } from '../SurfacePublication'
@@ -24,11 +24,12 @@ function snapshot(...ids: number[]): SurfaceSnapshot {
   }
 }
 
-function fixture() {
+function fixture(header?: SurfaceDeclaration['header']) {
   let identity = 'alice'
   const read = vi.fn<SurfaceProvider['read']>(async () => snapshot(42, 13))
   const provider: SurfaceProvider = {
     declaration: {
+      header,
       badge: { id: 'count', label: 'Checks' },
       summary: { id: 'list', label: 'Summary' },
       routes: [{ id: 'detail', label: 'Details' }]
@@ -69,15 +70,13 @@ it('binds one revision to the actual window and instance and never addresses a r
 })
 
 it('binds a composed header and summary to one revision without exposing the navigation target', async () => {
-  const { provider, read, publication: plain } = fixture()
+  const plain = fixture()
   const header = snapshot(52).summary
   const result = { ...snapshot(40), header, summaryCount: 1, actions: snapshot(40, 52).actions }
-  read.mockResolvedValue(result)
-  await expect(plain.read(windowA, scope, signal)).rejects.toThrow(/Undeclared/)
-  const publication = new SurfacePublication(
-    { ...provider, declaration: { ...provider.declaration, header: { id: 'shortcuts', label: 'Shortcuts' } } },
-    new Map([['detail', 'page']])
-  )
+  plain.read.mockResolvedValueOnce(result)
+  await expect(plain.publication.read(windowA, scope, signal)).rejects.toThrow(/Undeclared/)
+  const { publication, read } = fixture({ id: 'shortcuts', label: 'Shortcuts' })
+  read.mockResolvedValueOnce(result)
   const reading = surfaceReading.parse(await publication.read(windowA, scope, signal))
   expect(reading).toMatchObject({ header, summaryCount: 1, refs: ['pr-40', 'pr-52'] })
   expect(reading).not.toHaveProperty('actions')
