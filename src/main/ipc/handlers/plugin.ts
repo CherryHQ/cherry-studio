@@ -70,6 +70,34 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
         signal
       )
     }),
+  'plugin.workspace.list': ({ pluginId, generation, cursor }, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const workspace = registry.getSurfaces(pluginId, generation)?.workspace
+      if (!workspace) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(pluginId, (ctx) => workspace.list(windowId, cursor, ctx.signal), signal)
+    }),
+  'plugin.workspace.resolve': (input, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const workspace = registry.getSurfaces(input.pluginId, input.generation)?.workspace
+      if (!workspace) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(
+        input.pluginId,
+        (ctx) =>
+          workspace.resolve(windowId, input, ctx.signal, (event) =>
+            application.get('IpcApiService').send(windowId, 'plugin.workspace.progress', event)
+          ),
+        signal
+      )
+    }),
+  'plugin.workspace.cancel': async ({ pluginId, generation, operationId }, { senderId }) => {
+    if (senderId)
+      application
+        .get('PluginRegistryService')
+        .getSurfaces(pluginId, generation)
+        ?.workspace?.cancel(senderId, operationId)
+  },
   'plugin.page.open': (input, { senderId }) =>
     withSendingWindow(senderId, (windowId, signal) =>
       application.get('PluginPageService').open(windowId, input, signal)

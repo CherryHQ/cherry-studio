@@ -7,6 +7,7 @@ import { appLaunchpadPageSlot, type ExtensionPoint, getPluginI18nNamespace } fro
 import {
   type AgentSessionScope,
   agentSessionSidebarBadgeSlot,
+  agentWorkspaceSourceSlot,
   agentSessionHeaderSlot,
   agentSessionDetailsSlot,
   agentRightPanelSlot,
@@ -21,6 +22,7 @@ import { publishedSurfaces } from '@shared/utils/pluginSurfaces'
 
 import { PluginPage } from './PluginPage'
 import { SurfaceBadge, SurfaceContent, useSurfaceScope } from './PluginSurface'
+import { WorkspaceSource } from './WorkspaceSource'
 
 function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: string) {
   const { openRightPanel } = useAgentSessionActions()
@@ -43,15 +45,23 @@ export function createSurfaceModule(pluginId: string, generation: number, source
   const publication = publishedSurfaces.parse(source)
   assertValidPluginId(pluginId)
   if (publication.pluginId !== pluginId || publication.generation !== generation) throw new Error('Stale publication')
-  const { badge, summary, header, routes } = publication.declaration
+  const { badge, summary, header, routes, workspace } = publication.declaration
   // Feed literal labels to the plugin namespace as values so punctuation cannot be interpreted as a key.
   if (!publication.declaration.i18n) {
     const labels: Record<string, string> = {}
-    for (const [index, entry] of [badge, summary, header, ...routes].entries()) {
-      if (!entry) continue
-      const key = 'surfaceLabel' + index
-      labels[key] = entry.label
-      entry.label = key
+    let index = 0
+    const literal = (text: string) => {
+      const key = 'surfaceLabel' + index++
+      labels[key] = text
+      return key
+    }
+    for (const entry of [badge, summary, header, workspace, ...routes]) {
+      if (entry) entry.label = literal(entry.label)
+    }
+    if (workspace) {
+      workspace.search = literal(workspace.search)
+      workspace.empty = literal(workspace.empty)
+      workspace.more = literal(workspace.more)
     }
     publication.declaration.i18n = { [defaultLanguage]: labels }
   }
@@ -81,6 +91,13 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       }
     })
   }
+  if (workspace)
+    add(agentWorkspaceSourceSlot, {
+      id: id(workspace.id),
+      labelKey: workspace.label,
+      icon: workspace.icon ? genUiIcons[workspace.icon] : Puzzle,
+      component: (props) => <WorkspaceSource {...props} {...identity} labels={workspace} />
+    })
   if (badge)
     add(agentSessionSidebarBadgeSlot, {
       id: id(badge.id),

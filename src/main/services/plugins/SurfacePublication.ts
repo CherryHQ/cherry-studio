@@ -12,6 +12,8 @@ import type {
 import type { WindowId } from '@shared/ipc/types'
 import { type PageRoute, surfaceSnapshot, surfaceDeclaration, surfaceSelectionKey } from '@shared/utils/pluginSurfaces'
 
+import { WorkspaceChoices } from './WorkspaceChoices'
+
 interface Owner {
   windowId: WindowId
   instance: string
@@ -28,6 +30,7 @@ interface View {
 /** Owned by one plugin activation. Neither targets nor account identities cross the renderer boundary. */
 export class SurfacePublication {
   readonly declaration
+  readonly workspace?: WorkspaceChoices
   private readonly views = new Map<string, View>()
   private readonly lifetime = new AbortController()
   private accountLifetime = new AbortController()
@@ -43,6 +46,12 @@ export class SurfacePublication {
     private readonly onReset = () => {}
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
+    if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
+      throw new Error('Missing workspace provider')
+    if (provider.workspace)
+      this.workspace = new WorkspaceChoices(provider.workspace, (signal) =>
+        this.identify(AbortSignal.any([signal, this.lifetime.signal]), undefined, true)
+      )
     for (const { id } of this.declaration.routes) if (!pages.get(id)) throw new Error('Missing packaged page: ' + id)
   }
 
@@ -59,6 +68,7 @@ export class SurfacePublication {
     if (changed) {
       for (const view of this.views.values()) if (view !== starting) this.release(view.owner)
       this.selections.clear()
+      this.workspace?.clear()
       this.accountLifetime.abort()
       this.accountLifetime = new AbortController()
       if (starting) {
@@ -208,12 +218,14 @@ export class SurfacePublication {
   }
 
   releaseWindow(windowId: WindowId) {
+    this.workspace?.clear(windowId)
     for (const [key, selection] of this.selections) if (selection.windowId === windowId) this.selections.delete(key)
     for (const { owner } of this.views.values()) if (owner.windowId === windowId) this.release(owner)
   }
 
   dispose() {
     this.lifetime.abort()
+    this.workspace?.clear()
     this.selections.clear()
     this.views.clear()
   }

@@ -63,7 +63,10 @@ export type {
   SurfacePageRequest,
   SurfaceProvider,
   SurfaceScope,
-  SurfaceSnapshot
+  SurfaceSnapshot,
+  SurfaceWorkspaceChoice,
+  SurfaceWorkspaceSource,
+  WorkspaceProgress
 } from './surfaces'
 
 /**

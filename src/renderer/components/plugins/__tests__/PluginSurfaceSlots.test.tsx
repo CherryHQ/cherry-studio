@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
 import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import {
+  agentWorkspaceSourceSlot,
   agentSessionSidebarBadgeSlot,
   agentSessionHeaderSlot,
   agentSessionDetailsSlot,
@@ -338,7 +339,7 @@ it('keeps a newer header destination when the earlier selection completes', asyn
   host.releaseInstallations()
 })
 
-it('preserves literal labels in the header and launchpad when the declaration has no language bundle', async () => {
+it('preserves literal labels in host slots when the declaration has no language bundle', async () => {
   const host = new UiPluginRegistry()
   const bridge = attachPluginI18nBridge(host)
   on.mockReturnValue(() => {})
@@ -348,6 +349,7 @@ it('preserves literal labels in the header and launchpad when the declaration ha
       ...declaration,
       i18n: undefined,
       header: { ...declaration.header, label: 'Review:Status' },
+      workspace: { id: 'clone', label: 'Repo:Clone', search: 'Repo:Find', empty: 'Repo:None', more: 'Repo:More' },
       routes: declaration.routes.map((route) => (route.launchpad ? { ...route, label: 'Review:Inbox' } : route))
     }
   })
@@ -362,6 +364,13 @@ it('preserves literal labels in the header and launchpad when the declaration ha
     expect(await view.findByRole('button')).toHaveTextContent('Review:Status')
     const { pluginId, contribution } = host.getExtensions(appLaunchpadPageSlot)[0]
     expect(translatePluginNamespaceKey(pluginId, contribution.titleKey)).toBe('Review:Inbox')
+    const { component: Source, labelKey } = host.getExtensions(agentWorkspaceSourceSlot)[0].contribution
+    request.mockResolvedValueOnce({ items: [], next: 'cursor' })
+    const source = render(<Source disabled={false} onDraftChange={vi.fn()} />)
+    expect(translatePluginNamespaceKey(pluginId, labelKey)).toBe('Repo:Clone')
+    expect(source.getByPlaceholderText('Repo:Find')).toBeInTheDocument()
+    expect(await source.findByText('Repo:None')).toBeInTheDocument()
+    expect(source.getByRole('button', { name: 'Repo:More' })).toBeInTheDocument()
   } finally {
     host.releaseInstallations()
     bridge.dispose()
@@ -384,4 +393,98 @@ it('closes a pending launchpad page if the entry is unmounted before creation fi
   await act(async () => pending.resolve({ id: 'late', src: 'https://plugin.invalid/', partition: 'plugin-page:late' }))
   expect(request).toHaveBeenCalledWith('plugin.page.close', { id: 'late' })
   host.releaseInstallations()
+})
+
+it.each(['same login', 'different host', 'manual selection', 'account reset'])(
+  'restores a failed task only when its own workspace choice reappears (%s)',
+  async (scenario) => {
+    const host = new UiPluginRegistry()
+    on.mockReturnValue(() => {})
+    const workspace = { id: 'clone', label: 'Clone', empty: 'None', search: 'Search', more: 'More' }
+    const original = { token: 'original', label: 'org/studio', name: 'studio', path: '/enterprise/org/studio' }
+    const other = { token: 'other', label: 'org/demo', name: 'demo', path: '/enterprise/org/demo' }
+    request
+      .mockResolvedValueOnce({ ...publication, declaration: { ...declaration, workspace } })
+      .mockResolvedValueOnce({ items: [original] })
+    await host.sync(active, false, loadSurfaces)
+    const Source = host.getExtensions(agentWorkspaceSourceSlot)[0].contribution.component
+    const change = vi.fn()
+    const start = render(<Source disabled={false} onDraftChange={change} />)
+    fireEvent.click(await start.findByText(original.label))
+    const saved = change.mock.lastCall![0].formState
+    start.unmount()
+    on.mockClear()
+    const switched = scenario === 'different host'
+    request.mockResolvedValueOnce(
+      switched
+        ? { items: [{ ...original, token: 'replacement', path: '/another/org/studio' }] }
+        : { items: [other], next: 'p2' }
+    )
+    const edit = render(<Source disabled={false} initialState={saved} onDraftChange={change} />)
+    await edit.findByText(switched ? original.label : other.label)
+    expect(change.mock.lastCall![0].canSubmit).toBe(false)
+    if (!switched) {
+      if (scenario === 'manual selection') fireEvent.click(edit.getByText(other.label))
+      request.mockResolvedValueOnce({ items: [original] })
+      if (scenario === 'account reset') {
+        const reset = on.mock.calls.find(([name]) => name === 'plugin.surface.reset')![1]
+        await act(() => reset({ pluginId: active.id, generation: active.generation }))
+      } else fireEvent.click(edit.getByText('More'))
+      await edit.findByText(original.label)
+      const selected = scenario === 'account reset' ? undefined : scenario === 'manual selection' ? other : original
+      expect(change.mock.lastCall![0]).toMatchObject({
+        canSubmit: Boolean(selected),
+        targetPathPreview: selected?.path
+      })
+      expect(edit.getByRole('button', { name: original.label })).toHaveAttribute(
+        'aria-pressed',
+        String(selected === original)
+      )
+    }
+    host.releaseInstallations()
+  }
+)
+
+it('materializes only the selected workspace and relays progress and cancellation by operation ID', async () => {
+  const host = new UiPluginRegistry()
+  const off = vi.fn()
+  on.mockReturnValue(off)
+  const workspace = { id: 'clone', label: 'Clone', empty: 'None', search: 'Search', more: 'More' }
+  request
+    .mockResolvedValueOnce({ ...publication, declaration: { ...declaration, workspace } })
+    .mockResolvedValueOnce({ items: [{ token: 'only', label: 'user/project', name: 'project', path: '/repo' }] })
+  await host.sync(active, false, loadSurfaces)
+  const Source = host.getExtensions(agentWorkspaceSourceSlot)[0].contribution.component
+  const change = vi.fn()
+  const view = render(<Source disabled={false} onDraftChange={change} />)
+  fireEvent.click(await view.findByText('user/project'))
+  const draft = change.mock.lastCall![0]
+  expect(draft).toMatchObject({ suggestedName: 'project', canSubmit: true, targetPathPreview: '/repo' })
+  const controller = new AbortController()
+  const reportProgress = vi.fn()
+  const result = Promise.withResolvers<unknown>()
+  request.mockReturnValueOnce(result.promise).mockResolvedValue(undefined)
+  const operation = draft.prepare(controller.signal, {
+    operationId: 'active',
+    reportProgress,
+    signal: controller.signal
+  })
+  expect(request).toHaveBeenLastCalledWith(
+    'plugin.workspace.resolve',
+    expect.objectContaining({ token: 'only', operationId: 'active', phase: 'prepare' })
+  )
+  const progress = on.mock.calls.find(([name]) => name === 'plugin.workspace.progress')![1]
+  progress({ pluginId: active.id, generation: 3, operationId: 'active', progress: { percent: 45 } })
+  progress({ pluginId: active.id, generation: 4, operationId: 'other', progress: { percent: 60 } })
+  progress({ pluginId: active.id, generation: 4, operationId: 'active', progress: { percent: 15 } })
+  expect(reportProgress.mock.calls).toEqual([[{ percent: 15 }]])
+  controller.abort()
+  expect(request).toHaveBeenLastCalledWith('plugin.workspace.cancel', {
+    pluginId: active.id,
+    generation: 4,
+    operationId: 'active'
+  })
+  result.resolve({ status: 'ready', path: '/repo' })
+  await expect(operation).rejects.toThrow()
+  expect(off).toHaveBeenCalled()
 })

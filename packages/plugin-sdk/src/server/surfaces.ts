@@ -24,6 +24,7 @@ export interface SurfaceDeclaration {
   readonly settings?: { readonly titleKey: string; readonly schema: readonly SettingsFieldSchema[] }
   readonly badge?: Contribution
   readonly summary?: Contribution
+  readonly workspace?: Contribution & { readonly search: string; readonly empty: string; readonly more: string }
   /** A fixed route renders a shortcut. Omit it to publish a GenUI header with the reading. */
   readonly header?: Contribution & { readonly route?: string }
 }
@@ -56,7 +57,34 @@ export type SurfacePageAction =
   | { readonly kind: 'quote'; readonly preview: string }
   | { readonly kind: 'command'; readonly preview: string; run(signal: AbortSignal): Promise<void> }
 
+export interface WorkspaceProgress {
+  readonly statusLine?: string
+  readonly logLines?: readonly string[]
+  readonly percent?: number
+}
+
+export interface SurfaceWorkspaceChoice {
+  readonly label: string
+  readonly name: string
+  readonly path: string
+  readonly description?: string
+  preflight(signal: AbortSignal): Promise<{ status: 'ready'; path: string } | { status: 'background' }>
+  prepare(operation: {
+    operationId: string
+    signal: AbortSignal
+    reportProgress: (update: WorkspaceProgress) => void
+  }): Promise<string>
+}
+
+export interface SurfaceWorkspaceSource {
+  list(
+    cursor: string | undefined,
+    signal: AbortSignal
+  ): Promise<{ items: readonly SurfaceWorkspaceChoice[]; next?: string }>
+}
+
 export interface SurfaceProvider {
+  readonly workspace?: SurfaceWorkspaceSource
   /** Only verified selections may update history. Persist a stable account key separately from the live identity. */
   rememberSelection?(sessionId: string, action: SurfaceAction, signal: AbortSignal): Promise<void>
   /** Validate untrusted intent against the issued model without performing the write. */

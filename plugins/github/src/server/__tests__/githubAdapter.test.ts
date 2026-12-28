@@ -333,6 +333,89 @@ describe('PR check & review thread mappers', () => {
 })
 
 describe('createGhCliGitHubAdapter', () => {
+  it('keeps the signed-in viewer visible when another preparation cancels its identity probe', async () => {
+    const probing = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    let probes = 0
+    const cancel = new AbortController()
+    const adapter = createGhCliGitHubAdapter(
+      {
+        findGh: async () => 'gh',
+        async runGh(args, options) {
+          if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
+          if (args[1] === 'token') return { stdout: 'fixture', stderr: '' }
+          if (++probes === 2) {
+            probing.resolve()
+            await resume.promise
+            options?.signal?.throwIfAborted()
+          }
+          return { stdout: 'Logged in to github.com account alice', stderr: '' }
+        }
+      },
+      { getVcsProvider: () => null }
+    )
+    const history = vi.fn(async () => [])
+    const provider = createReviewSurfaces(adapter, history, { 'en-us': en })
+    const signal = new AbortController().signal
+    const first = await provider.identity(signal)
+    const pending = provider.identity(cancel.signal)
+    const concurrent = provider.identity(signal)
+    await probing.promise
+    cancel.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    resume.resolve()
+    await expect(concurrent).resolves.toBe(first)
+    expect(probes).toBe(2)
+    await provider.read(
+      { sessionId: 's', workspaceId: 'w', workspacePath: null, environmentId: null, locale: 'en-us' },
+      signal
+    )
+    expect(history).toHaveBeenCalledWith('s', 'github.com::alice')
+    expect(await provider.identity(signal)).toBe(first)
+  })
+
+  it('keeps the listed Git host for the destination and remote across a settings change', async () => {
+    const reposDir = await mkdtemp(path.join(tmpdir(), 'gh-selection-'))
+    try {
+      let githubHost = 'git.corp.example'
+      const clones: Array<{ host?: string; remote: string }> = []
+      const adapter = createGhCliGitHubAdapter(
+        {
+          findGh: async () => 'gh',
+          async runGh(args) {
+            if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
+            if (args[0] === 'auth') return { stdout: 'Logged in to git.corp.example account alice', stderr: '' }
+            const viewer = {
+              login: 'alice',
+              repositories: { nodes: [{ name: 'studio', owner: { login: 'CherryHQ' } }] }
+            }
+            return { stdout: JSON.stringify({ data: { viewer } }), stderr: '' }
+          },
+          async runGhStreaming(args, options) {
+            clones.push({ host: options?.host, remote: args[2] })
+            options?.onStderrChunk?.('diagnostic'.repeat(700) + '\nReceiving objects:  75%\n')
+            await mkdir(args[3])
+            return { stdout: '', stderr: '' }
+          }
+        },
+        { reposDir, getVcsProvider: () => null, getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost }) }
+      )
+      const provider = createReviewSurfaces(adapter, async () => [], { 'en-us': en })
+      const signal = new AbortController().signal
+      const {
+        items: [choice]
+      } = await provider.workspace!.list(undefined, signal)
+      githubHost = 'github.com'
+      const reportProgress = vi.fn()
+      await expect(choice.prepare({ operationId: 'clone', signal, reportProgress })).resolves.toBe(choice.path)
+      expect(clones).toEqual([{ host: 'git.corp.example', remote: 'git.corp.example/CherryHQ/studio' }])
+      expect(reportProgress).toHaveBeenCalledWith(expect.objectContaining({ percent: 75 }))
+      await expect(choice.preflight(signal)).rejects.toMatchObject({ code: 'CONFLICT' })
+    } finally {
+      await rm(reposDir, { recursive: true, force: true })
+    }
+  })
+
   function reviewWorkspace(host: string) {
     const { provider } = createMockVcs()
     provider.detectRepository = vi.fn(async () => ({

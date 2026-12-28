@@ -32,6 +32,7 @@ export const surfaceDeclaration = z
       .optional(),
     badge: contribution.optional(),
     summary: contribution.optional(),
+    workspace: contribution.extend({ search: label, empty: label, more: label }).optional(),
     header: contribution.extend({ route: id.optional() }).optional()
   })
   .refine(({ routes, header }) => {
@@ -91,7 +92,22 @@ export const pageRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('header'), scope: surfaceScope }),
   z.strictObject({ kind: z.literal('launchpad'), route: id, locale: surfaceScope.shape.locale })
 ])
+export type WorkspaceLabels = NonNullable<z.infer<typeof surfaceDeclaration>['workspace']>
 export type PageRoute = z.infer<typeof pageRoute>
 /** UTF-16 code units, including any source attribution shown for approval. */
 export const pageActionPreviewLimit = 8192
 export const pluginPagePartition = 'plugin-page:'
+
+export const workspaceChoice = z.strictObject({
+  token: z.uuid(),
+  label,
+  name: label,
+  path: z.string().min(1).max(4096),
+  description: z.string().max(1024).optional()
+})
+const progressLine = z.string().transform((line) => line.slice(0, 4096))
+export const workspaceProgress = z.strictObject({
+  statusLine: progressLine.optional(),
+  percent: z.number().min(0).max(100).optional(),
+  logLines: z.array(progressLine).max(256).optional()
+})
