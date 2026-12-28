@@ -58,14 +58,19 @@ function makeDetector() {
     'Miller',
     '.'
   ]
+  const tokenIds = new Map(vocabulary.map((token, id) => [token, id]))
+  const pieces = (text: string) => text.match(/[a-zA-Z]+|\S/gu) ?? []
   const tokenizer = Object.assign(
     async (text: string, options?: { truncation?: boolean; max_length?: number }) => {
-      const pieces = text.match(/[a-zA-Z]+|\S/gu) ?? []
-      const ids = [0, ...pieces.map((piece) => vocabulary.indexOf(piece)), 2]
+      const ids = [0, ...pieces(text).map((piece) => tokenIds.get(piece) ?? 1), 2]
       const data = BigInt64Array.from(ids.slice(0, options?.truncation ? options.max_length : undefined), BigInt)
       return { input_ids: { data }, attention_mask: { data: new BigInt64Array(data.length).fill(1n) } }
     },
-    { decode: ([id]: number[]) => vocabulary[id] ?? '<unk>' }
+    {
+      decode: ([id]: number[]) => vocabulary[id] ?? '<unk>',
+      tokenize: (text: string, { add_special_tokens }: { add_special_tokens: boolean }) =>
+        add_special_tokens ? ['<s>', ...pieces(text), '</s>'] : pieces(text)
+    }
   )
   const run = vi.fn(async (feeds: Record<string, unknown>) => {
     const input = feeds.input_ids as FakeTensor
@@ -108,11 +113,23 @@ describe('inferenceRedactionHandlers', () => {
     ])
   })
 
+  it('keeps names aligned after unknown token IDs in the same batch', async () => {
+    const { detect } = makeDetector()
+    const texts = ['Hi Alice', '🩷 My name is Sarah Miller.', '🧑‍💻 Sarah Miller']
+    const result = await detect(texts)
+    expect(result.entitiesByText).toEqual(
+      texts.map((text, index) => {
+        const value = index === 0 ? 'Alice' : 'Sarah Miller'
+        const start = text.indexOf(value)
+        return [expect.objectContaining({ value, start, end: start + value.length })]
+      })
+    )
+  })
+
   it('rejects uncovered text instead of returning an empty successful scan', async () => {
     const { detect } = makeDetector()
     await expect(detect(['你'.repeat(3100) + '我叫张三。'])).rejects.toThrow()
     await expect(detect(['x '.repeat(3500) + 'Alice'])).rejects.toThrow()
-    await expect(detect(['Hi Alice 未知'])).rejects.toThrow()
   })
 
   it.each([

@@ -64,6 +64,23 @@ describe('bioDecoder', () => {
     expect(text.slice(entities[1].start, entities[1].end)).toBe('北京市朝阳区')
   })
 
+  it('keeps internal whitespace in a date and respects the next entity boundary', () => {
+    const text = '1992 年 7 月 3 日 Alice'
+    const tokens = ['<s>', '▁1992', '▁', '年', '', '7', '▁', '月', '', '3', '▁', '日', '', 'Alice', '</s>']
+    const offsets = alignTokenOffsets(text, tokens)
+    const labels = { ...ID2LABEL, '3': 'B-private_date', '4': 'I-private_date' }
+    const predictions = [0, 3, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 1, 0].map((id) => ({ id }))
+    const logits = makeLogits(tokens.length, 5, predictions)
+    expect(decodeBioLogits(text, offsets, logits, tokens.length, 5, labels)).toEqual([
+      expect.objectContaining({ label: 'private_date', value: '1992 年 7 月 3 日' }),
+      expect.objectContaining({ label: 'private_person', value: 'Alice' })
+    ])
+  })
+
+  it('still rejects unaccounted source text after a valid token', () => {
+    expect(() => alignTokenOffsets('Hi Alice 未知', ['<s>', 'Hi', 'Alice', '</s>'])).toThrow(/coverage/)
+  })
+
   it('filters low-confidence spans', () => {
     const text = 'Maybe Alice'
     const tokens = ['▁Maybe', '▁Alice']

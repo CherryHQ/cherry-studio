@@ -177,10 +177,8 @@ export function decodeBioLogits(
   }
   for (let idx = 0; idx < seqLen; idx += 1) {
     const offset = offsets[idx]
-    if (!offset) {
-      flushActive()
-      continue
-    }
+    // SentencePiece can encode internal whitespace separately. The next source token decides BIO continuity.
+    if (!offset) continue
 
     const { labelId, score } = bestSoftmaxLabel(logits, idx * numLabels, numLabels)
     const tag = id2label[String(labelId)]

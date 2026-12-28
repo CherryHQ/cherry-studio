@@ -26,10 +26,7 @@ const WINDOW_TOKENS = 512 - 2 // Reserve <s> and </s> for every classifier call.
 const WINDOW_STRIDE = WINDOW_TOKENS - 64
 
 interface TokenizerLike {
-  model?: {
-    convert_ids_to_tokens?: (ids: number[]) => string[]
-  }
-  decode?: (ids: number[], options?: { skip_special_tokens?: boolean }) => string
+  tokenize: (text: string, options: { add_special_tokens: boolean }) => string[]
   (
     text: string,
     options?: { truncation?: boolean; padding?: boolean }
@@ -85,16 +82,6 @@ function toBigInt64Array(values: readonly number[]): BigInt64Array {
   return out
 }
 
-function convertIdsToTokens(tokenizer: TokenizerLike, ids: readonly number[]): string[] {
-  if (typeof tokenizer.model?.convert_ids_to_tokens === 'function') {
-    return tokenizer.model.convert_ids_to_tokens([...ids])
-  }
-  if (typeof tokenizer.decode === 'function') {
-    return ids.map((id) => tokenizer.decode!([id], { skip_special_tokens: false }))
-  }
-  throw new Error('Cannot decode redaction tokens')
-}
-
 function getRedactionModel(
   modelDir: RedactionModelDir,
   logger: { info: (m: string) => void; warn: (m: string) => void }
@@ -127,7 +114,8 @@ async function detectSingleText(model: LoadedRedactionModel, text: string): Prom
   if (ids.length - 2 > WINDOW_TOKENS + (MAX_WINDOWS - 1) * WINDOW_STRIDE) {
     throw new Error('Redaction input exceeds the token window budget')
   }
-  const tokens = convertIdsToTokens(model.tokenizer, ids)
+  // Unigram preserves out-of-vocabulary source pieces only before conversion to the shared <unk> ID.
+  const tokens = model.tokenizer.tokenize(text, { add_special_tokens: true })
   if (ids.length < 3 || tokens.length !== ids.length || tokens[0] !== '<s>' || tokens.at(-1) !== '</s>') {
     throw new Error('Invalid redaction token sequence')
   }
