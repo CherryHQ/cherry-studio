@@ -8,6 +8,8 @@ import { denyGuestNetwork } from '@main/core/security/guestNetwork'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import { pluginPagePartition } from '@shared/utils/pluginSurfaces'
 
+import { PageActions } from './PageActions'
+
 interface Slot {
   partition: string
   session: Electron.Session
@@ -23,6 +25,7 @@ interface View {
   owner: WebContents
   windowId: WindowId
   claimed: boolean
+  decide: (token: string, accept: boolean, signal: AbortSignal) => ReturnType<PageActions['decide']>
   close: () => void
 }
 
@@ -141,15 +144,31 @@ export class PluginPageService extends BaseService {
     isolated.setPermissionCheckHandler(() => false)
     isolated.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
     isolated.on('will-download', deny)
+    const actions = new PageActions(page, (action) =>
+      application.get('IpcApiService').send(windowId, 'plugin.page.pending', { id, action })
+    )
     const isModel = (url: string) => {
       if (url === src + 'model') return true
       if (route.kind !== 'launchpad' || !url.startsWith(src + 'model?query=')) return false
       const params = new URL(url).searchParams
       return params.size === 1 && params.get('query')!.length <= 256
     }
-    isolated.webRequest.onBeforeRequest(({ url }, answer) => answer({ cancel: url !== src && !isModel(url) }))
+    isolated.webRequest.onBeforeRequest(({ url }, answer) =>
+      answer({ cancel: url !== src && url !== src + 'intent' && !isModel(url) })
+    )
     isolated.protocol.handle('https', async (request) => {
-      if (!guest || lifetime.aborted || request.method !== 'GET') return new Response(null, { status: 403 })
+      if (!guest || lifetime.aborted || registry.getSurfaces(pluginId, generation) !== publication)
+        return new Response(null, { status: 403 })
+      const signal = AbortSignal.any([lifetime, request.signal])
+      if (request.url === src + 'intent' && request.method === 'POST') {
+        try {
+          await registry.runPluginOperation(pluginId, (ctx) => actions.propose(request, ctx.signal), signal)
+          return new Response(null, { status: 202 })
+        } catch {
+          return new Response(null, { status: 403 })
+        }
+      }
+      if (request.method !== 'GET') return new Response(null, { status: 403 })
       if (request.url === src)
         return new Response(page.html, {
           headers: {
@@ -158,18 +177,13 @@ export class PluginPageService extends BaseService {
             'Cache-Control': 'no-store'
           }
         })
-      if (!isModel(request.url) || registry.getSurfaces(pluginId, generation) !== publication)
-        return new Response(null, { status: 403 })
+      if (!isModel(request.url)) return new Response(null, { status: 403 })
       try {
         const query = new URL(request.url).searchParams.get('query') ?? undefined
-        const data = await registry.runPluginOperation(
-          pluginId,
-          (ctx) => page.read(ctx.signal, query),
-          AbortSignal.any([lifetime, request.signal])
-        )
+        const model = await registry.runPluginOperation(pluginId, (ctx) => actions.read(ctx.signal, query), signal)
         lifetime.throwIfAborted()
         return Response.json(
-          { route: page.request.route, locale: page.request.locale, dark, data },
+          { route: page.request.route, locale: page.request.locale, dark, ...model },
           { headers: { 'Cache-Control': 'no-store' } }
         )
       } catch {
@@ -214,11 +228,32 @@ export class PluginPageService extends BaseService {
         if (main && code !== -3) close()
       })
     }
-    this.views.set(id, { src, partition, windowId, owner, claimed: false, close })
+    this.views.set(id, {
+      src,
+      partition,
+      windowId,
+      owner,
+      claimed: false,
+      close,
+      decide: (token, accept, signal) => {
+        if (lifetime.aborted || registry.getSurfaces(pluginId, generation) !== publication)
+          throw new Error('Retired page')
+        return registry.runPluginOperation(
+          pluginId,
+          (ctx) => actions.decide(token, accept, AbortSignal.any([lifetime, ctx.signal])),
+          signal
+        )
+      }
+    })
     lifetime.addEventListener('abort', close, { once: true })
     owner.once('destroyed', close)
     owner.on('did-attach-webview', attach)
     return { id, src, partition }
+  }
+  async decide(windowId: WindowId, { id, token, accept }: InputFor<'plugin.page.decide'>, signal: AbortSignal) {
+    const view = this.views.get(id)
+    if (!view?.claimed || view.windowId !== windowId) throw new Error('Unknown page')
+    return view.decide(token, accept, signal)
   }
   close(windowId: WindowId, id: string) {
     const view = this.views.get(id)

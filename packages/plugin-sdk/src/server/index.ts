@@ -59,6 +59,7 @@ export type {
 export type {
   SurfaceAction,
   SurfaceDeclaration,
+  SurfacePageAction,
   SurfacePageRequest,
   SurfaceProvider,
   SurfaceScope,
