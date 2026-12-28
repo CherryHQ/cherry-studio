@@ -251,24 +251,42 @@ vi.mock('../ErrorBlock', () => ({
   default: ({ error }: any) => <div data-testid="mock-error-block" data-error-message={error?.message ?? ''} />
 }))
 
-vi.mock('../ThinkingBlock', () => ({
-  __esModule: true,
-  ThinkingBlockContent: ({ content, isStreaming }: any) => (
-    <div data-testid="mock-thinking-content" data-streaming={String(!!isStreaming)}>
-      {content}
-    </div>
-  ),
-  default: function ThinkingBlockMock({ content, isStreaming }: any) {
-    React.useEffect(() => {
-      mockThinkingBlockMounted()
-    }, [])
-    return (
-      <div data-testid="mock-thinking-block" data-streaming={String(!!isStreaming)}>
+// The mock keeps the real disclosure hook (same leaf key and scope resolution
+// as production) so turn-end resets of the inner reasoning choice are actually
+// exercised; content stays in the DOM like the real hidden panel.
+vi.mock('../ThinkingBlock', async () => {
+  const { CompactLivePreviewContext, useMessageDisclosureState } = await import('../../hooks/useMessageDisclosureState')
+  const { useMessageRenderConfig } = await import('../../MessageListProvider')
+  return {
+    __esModule: true,
+    ThinkingBlockContent: ({ content, isStreaming }: any) => (
+      <div data-testid="mock-thinking-content" data-streaming={String(!!isStreaming)}>
         {content}
       </div>
-    )
+    ),
+    default: function ThinkingBlockMock({ id, content, isStreaming }: any) {
+      const { thoughtAutoCollapse } = useMessageRenderConfig()
+      const compactPreview = React.use(CompactLivePreviewContext)
+      const [isExpanded, setIsExpanded] = useMessageDisclosureState(
+        `reasoning:${id}`,
+        !compactPreview && !thoughtAutoCollapse
+      )
+      React.useEffect(() => {
+        mockThinkingBlockMounted()
+      }, [])
+      return (
+        <div
+          data-testid="mock-thinking-block"
+          data-streaming={String(!!isStreaming)}
+          data-expanded={String(isExpanded)}
+          aria-expanded={isExpanded}
+          onClick={() => setIsExpanded((expanded: boolean) => !expanded)}>
+          {content}
+        </div>
+      )
+    }
   }
-}))
+})
 
 vi.mock('../../frame/MessageAttachments', () => ({
   __esModule: true,
@@ -3639,10 +3657,9 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
     })
 
-    it('collapses a manually opened reasoning group when the turn finishes with auto-collapse on', () => {
+    it('collapses a manually opened pure-reasoning group and its inner thought when the turn finishes', () => {
       const parts = [
         { type: 'reasoning', text: 'Deep thought', state: 'done' },
-        toolPart('read'),
         { type: 'text', text: 'done' }
       ] as unknown as CherryMessagePart[]
       const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
@@ -3661,6 +3678,9 @@ describe('MessagePartsRenderer', () => {
 
       fireEvent.click(historyTrigger)
       expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
+      // Open the inner thought before settlement, through the real disclosure.
+      fireEvent.click(screen.getByTestId('mock-thinking-block'))
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'true')
 
       finishTurn('done')
       rerender(
@@ -3670,9 +3690,15 @@ describe('MessagePartsRenderer', () => {
       )
 
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+
+      // Reopening the parent must show the inner thought folded, not the
+      // manual expand from before the turn ended.
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'false')
     })
 
-    it('collapses a manually opened intent-bearing reasoning group when the turn finishes with auto-collapse on', () => {
+    it('keeps a manually opened mixed intent-bearing group open at turn end but folds its inner reasoning', () => {
       const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
       const parts = [
         { type: 'reasoning', text: 'Weighing the next step', state: 'done' },
@@ -3697,9 +3723,10 @@ describe('MessagePartsRenderer', () => {
 
       fireEvent.click(historyTrigger)
       expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
-      // Tool intents no longer hide reasoning, so the opened group shows it and
-      // counts as a reasoning-containing group for the turn-end reset.
+      // Tool intents no longer hide reasoning, so the opened group shows it.
       expect(screen.queryByTestId('mock-thinking-block')).not.toBeNull()
+      fireEvent.click(screen.getByTestId('mock-thinking-block'))
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'true')
 
       finishTurn('done')
       rerender(
@@ -3708,14 +3735,64 @@ describe('MessagePartsRenderer', () => {
         </MessagePartsScopeProvider>
       )
 
-      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      // Mixed tool groups own their folding lifecycle: the outer group (and
+      // its tool steps) stay open, only the inner reasoning folds.
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'false')
     })
 
-    it('collapses a manually opened group when the turn finishes while the row is unmounted', () => {
+    it('does not close a mixed reasoning-plus-tools group at turn end while its tool steps are open', () => {
       const parts = [
         { type: 'reasoning', text: 'Deep thought', state: 'done' },
-        toolPart('read'),
+        toolPart('read-1', 'output-available', 'Read'),
+        toolPart('read-2', 'output-available', 'Read'),
+        { type: 'text', text: 'done' }
+      ] as unknown as CherryMessagePart[]
+      const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
+      const activeMessage = msg({ status: 'pending', isBeforeLatestRunInput: true })
+      const finishedMessage = msg({ isBeforeLatestRunInput: true })
+
+      activateTurn('streaming')
+      const { rerender } = render(
+        <MessagePartsScopeProvider messageId={activeMessage.id} parts={parts}>
+          {renderPartsTree(parts, activeMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      const historyTrigger = screen.getByTestId('completed-process-trigger')
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(historyTrigger)
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+      const subfold = screen.queryByTestId('tool-subfold-trigger')
+      if (subfold) {
+        fireEvent.click(subfold)
+        expect(subfold).toHaveAttribute('aria-expanded', 'true')
+      }
+      fireEvent.click(screen.getByTestId('mock-thinking-block'))
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'true')
+
+      finishTurn('done')
+      rerender(
+        <MessagePartsScopeProvider messageId={finishedMessage.id} parts={parts}>
+          {renderPartsTree(parts, finishedMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      // The user is inspecting tool results: the outer group stays open and
+      // the tools stay visible; only the inner reasoning folds.
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+      if (subfold) {
+        expect(screen.getByTestId('tool-subfold-trigger')).toHaveAttribute('aria-expanded', 'true')
+      }
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('collapses a manually opened pure-reasoning group when the turn finishes while the row is unmounted', () => {
+      const parts = [
+        { type: 'reasoning', text: 'Deep thought', state: 'done' },
         { type: 'text', text: 'done' }
       ] as unknown as CherryMessagePart[]
       const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
@@ -3801,13 +3878,13 @@ describe('MessagePartsRenderer', () => {
 
       const disclosures = getCachedMessageUiState(finishedMessage.id).disclosures ?? {}
       expect(disclosures['reasoning:msg-1-part-0']).toBeUndefined()
+      expect(Object.keys(disclosures).some((key) => key.endsWith('reasoning:msg-1-part-0'))).toBe(false)
       expect(disclosures['thought-auto-collapse-armed']).toBeUndefined()
     })
 
-    it('collapses a manually opened group after the turn finishes while simplified presentation hides reasoning', () => {
+    it('collapses a manually opened pure-reasoning group after the turn finishes while simplified presentation hides reasoning', () => {
       const parts = [
         { type: 'reasoning', text: 'Deep thought', state: 'done' },
-        toolPart('read'),
         { type: 'text', text: 'done' }
       ] as unknown as CherryMessagePart[]
       const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }

@@ -2046,7 +2046,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     try {
       const completed = projectCompletedMessageParts(displayEntries, { keepIntermediateAssistantText })
       const reasoningLeafKey = (entry: PartEntry) => `reasoning:${entry.partId ?? `${message.id}-part-${entry.index}`}`
-      const processReasoningGroups: { outerLeafKey: string; reasoningLeafKeys: string[] }[] = []
+      const processReasoningGroups: { outerLeafKey: string; reasoningLeafKeys: string[]; reasoningOnly: boolean }[] = []
       const groupedEntries = new Set<PartEntry>()
       for (const item of completed.items) {
         if (item.kind !== 'process') continue
@@ -2057,7 +2057,11 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
         if (!reasoningEntries.length) continue
         processReasoningGroups.push({
           outerLeafKey: `completed-process:${String(item.key)}`,
-          reasoningLeafKeys: reasoningEntries.map(reasoningLeafKey)
+          reasoningLeafKeys: reasoningEntries.map(reasoningLeafKey),
+          // Mirror ProcessHistory/AddressedProcessSection: only pure-reasoning
+          // stretches sync with thoughtAutoCollapse; mixed tool groups own
+          // their folding lifecycle, so the turn-end reset must not close them.
+          reasoningOnly: buildToolRenderItems(item.entries, message.id, true).length === 0
         })
       }
       const standaloneReasoningLeafKeys = displayEntries
@@ -2087,9 +2091,11 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
           const outerKey = resolveKey(group.outerLeafKey)
           // Only fold a group the user opened themselves. An inner expand that
           // keeps a consolidated group open (no explicit outer choice) is the
-          // settled-group lifecycle upstream owns, so leave it intact.
+          // settled-group lifecycle upstream owns, so leave it intact. Mixed
+          // tool groups keep their outer (and nested tool) disclosure at turn
+          // end; only their inner reasoning folds.
           if (!outerKey || disclosures[outerKey] !== true) continue
-          disclosures[outerKey] = false
+          if (group.reasoningOnly) disclosures[outerKey] = false
           for (const leafKey of group.reasoningLeafKeys) foldLeaf(leafKey)
         }
         delete disclosures[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]

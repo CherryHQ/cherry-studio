@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
+import { getCachedMessageUiState, invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import ThinkingBlock from '../ThinkingBlock'
 
@@ -81,7 +82,10 @@ describe('ThinkingBlock', () => {
     ...overrides
   })
 
-  const renderThinkingBlock = (block: ThinkingBlockFixture, props: { showTitlePreview?: boolean } = {}) => {
+  const renderThinkingBlock = (
+    block: ThinkingBlockFixture,
+    props: { showTitlePreview?: boolean; compactPreview?: boolean } = {}
+  ) => {
     return render(
       <ThinkingBlock
         id={block.id}
@@ -92,7 +96,11 @@ describe('ThinkingBlock', () => {
       {
         wrapper: ({ children }) => (
           <MessagePartsScopeProvider messageId="thinking-test-message" parts={[]}>
-            {children}
+            {props.compactPreview ? (
+              <CompactLivePreviewContext value={true}>{children}</CompactLivePreviewContext>
+            ) : (
+              children
+            )}
           </MessagePartsScopeProvider>
         )
       }
@@ -344,6 +352,27 @@ describe('ThinkingBlock', () => {
 
       expect(getToggleButton()).toHaveAttribute('aria-expanded', 'false')
       expect(getContentContainer()).toHaveAttribute('hidden')
+    })
+
+    it('should not write a closed override for an untouched compact live preview when streaming ends', () => {
+      mockRenderConfig.thoughtAutoCollapse = true
+      const block = createThinkingBlock({ status: 'streaming' })
+      const preview = renderThinkingBlock(block, { compactPreview: true })
+
+      expect(getToggleButton()).toHaveAttribute('aria-expanded', 'false')
+
+      preview.rerender(<ThinkingBlock id={block.id} content={block.content} isStreaming={false} />)
+
+      const disclosures = getCachedMessageUiState('thinking-test-message').disclosures ?? {}
+      expect(disclosures[`reasoning:${block.id}`]).toBeUndefined()
+      preview.unmount()
+
+      // Disabling auto-collapse before the full row mounts must expand it; a
+      // phantom `false` from the preview would otherwise win over the default.
+      mockRenderConfig.thoughtAutoCollapse = false
+      renderThinkingBlock(block)
+      expect(getToggleButton()).toHaveAttribute('aria-expanded', 'true')
+      expect(getContentContainer()).not.toHaveAttribute('hidden')
     })
 
     it('should keep manually collapsed thinking closed when it finishes with auto-collapse off', () => {
