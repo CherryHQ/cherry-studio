@@ -68,7 +68,11 @@ import {
   sanitizeSeedreamImageParams,
   validateSeedreamImageParams
 } from '@shared/ai/seedreamImageContract'
-import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  type AiToolApprovalRespondRequest,
+  type AiToolApprovalRespondResponse
+} from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -149,8 +153,7 @@ import {
   type RetryPolicy
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
-import type { AiStreamSource } from './streamManager'
-import { type MessageRuntimeTimingSink } from './streamManager'
+import { AiStreamAdmissionError, type AiStreamSource, type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
 import type { RequestContext } from './tools/adapters/aiSdk/context'
@@ -498,6 +501,8 @@ export type AsInProcess<T extends AiRequest> = Omit<T, 'requestOptions'> & {
   /** Trusted in-process classification for remote token analytics. */
   tokenUsageSource?: TokenUsageSource
   resolvedModel?: { readonly provider: Provider; readonly model: Model; readonly replayRouteId?: string }
+  /** Internal-only bypass for Settings connectivity checks on disabled providers. */
+  allowDisabledProvider?: boolean
 }
 
 /** Chat requests additionally carry the turn's correlation and the stream manager's sinks. */
@@ -2186,7 +2191,7 @@ export class AiService extends BaseService {
   /** Captures one model configuration for related probes without re-reading changing settings. */
   prepareModelCheck(uniqueModelId: UniqueModelId) {
     // oxlint-disable-next-line no-restricted-globals -- Resolve one request model independently of mutable provider/model settings.
-    const resolvedModel = structuredClone(this.getProviderAndModel({ uniqueModelId }))
+    const resolvedModel = structuredClone(this.getProviderAndModel({ uniqueModelId, allowDisabledProvider: true }))
     const { provider, model } = resolvedModel
     const endpoint = resolveEffectiveEndpoint(provider, model)
     const primaryEndpoint = model.endpointTypes?.[0]
@@ -2196,7 +2201,10 @@ export class AiService extends BaseService {
       modelName: model.name,
       isCurrent: () => {
         try {
-          return isDeepStrictEqual(this.getProviderAndModel({ uniqueModelId }), resolvedModel)
+          return isDeepStrictEqual(
+            this.getProviderAndModel({ uniqueModelId, allowDisabledProvider: true }),
+            resolvedModel
+          )
         } catch (error) {
           if (isDataApiNotFoundError(error)) return false
           throw error
@@ -2233,7 +2241,7 @@ export class AiService extends BaseService {
     options?: { chatOnly: boolean }
   ): Promise<{ latency: number }> {
     request.requestOptions?.signal?.throwIfAborted()
-    const { provider, model } = this.getProviderAndModel(request)
+    const { provider, model } = this.getProviderAndModel({ ...request, allowDisabledProvider: true })
     const start = performance.now()
     const timeout = request.timeout ?? 15000
 
@@ -2251,7 +2259,11 @@ export class AiService extends BaseService {
       onAbort = () => reject(signal.reason)
       signal.addEventListener('abort', onAbort, { once: true })
     })
-    const probeRequest = { ...request, requestOptions: { ...request.requestOptions, signal } }
+    const probeRequest = {
+      ...request,
+      allowDisabledProvider: true,
+      requestOptions: { ...request.requestOptions, signal }
+    }
     try {
       let probe: Promise<unknown>
       if (isOllamaProvider(provider) && !options?.chatOnly) {
@@ -2408,8 +2420,15 @@ export class AiService extends BaseService {
     } catch {
       assistant = undefined
     }
+    const routerModelId = requestedRouter ? request.uniqueModelId : assistant?.modelId
     const router = requestedRouter ?? (assistant?.modelId ? modelRouterRegistry.get(assistant.modelId) : undefined)
     if (!router) return undefined
+    if (!request.allowDisabledProvider && routerModelId) {
+      const { providerId } = parseUniqueModelId(routerModelId)
+      if (providerService.getByProviderId(providerId).isEnabled === false) {
+        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+      }
+    }
 
     const settings = assistant?.settings
     // Tools the user turned on for this turn; built-in helpers alone do not make a turn an agent turn.
@@ -2490,7 +2509,12 @@ export class AiService extends BaseService {
 
   /** Priority: explicit `uniqueModelId` > `assistant.modelId`. */
   private getProviderAndModel(request: AsInProcess<AiRequest>) {
-    if (request.resolvedModel) return { ...request.resolvedModel, assistant: undefined }
+    if (request.resolvedModel) {
+      if (!request.allowDisabledProvider && request.resolvedModel.provider.isEnabled === false) {
+        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+      }
+      return { ...request.resolvedModel, assistant: undefined }
+    }
     let assistant: Assistant | undefined
     if (request.assistantId) {
       try {
@@ -2515,6 +2539,9 @@ export class AiService extends BaseService {
     if (!modelId) throw new Error('Cannot resolve modelId: not in request and assistant has no model')
 
     const provider = providerService.getByProviderId(providerId)
+    if (!request.allowDisabledProvider && provider.isEnabled === false) {
+      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+    }
     const model = modelService.getByKey(providerId, modelId)
 
     return { provider, model, assistant }

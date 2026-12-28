@@ -70,6 +70,9 @@ export function formatErrorMessageWithPrefix(
 function getActionableAiErrorMessage(error: unknown): string | undefined {
   if (isAgentSessionArchiveBusyError(error)) return t('recycle_bin.move.blocked_generation')
   switch (aiStreamAdmissionReason(error)) {
+    case 'PROVIDER_DISABLED':
+    case 'AGENT_PROVIDER_DISABLED':
+      return t('error.provider_disabled')
     case 'SINGLE_MODEL_REQUIRED':
       return t('message.error.stream_admission.single_model_required')
     case 'TARGET_NOT_IN_LIVE_GROUP':

@@ -6119,4 +6119,99 @@ describe('promptProgressSink gating in streamSdkText', () => {
     expect(agentWeak.deref()).toBeUndefined()
     expect(payloadWeak.deref()).toBeUndefined()
   })
+
+  describe('disabled provider guard', () => {
+    it('rejects generateText via uniqueModelId, assistant.modelId, and resolvedModel when provider is disabled', async () => {
+      const service = createService()
+      mockApplicationGet.mockImplementation(
+        (name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name]
+      )
+      const disabledProvider = makeProvider({ id: 'cherryin', name: 'CherryIN', isEnabled: false })
+      const model = makeModel({
+        id: 'cherryin::deepseek/deepseek-v4-flash',
+        providerId: 'cherryin',
+        apiModelId: 'deepseek/deepseek-v4-flash'
+      })
+      mockProviderGetByProviderId.mockReturnValue(disabledProvider)
+      mockModelGetByKey.mockReturnValue(model)
+      mockAssistantGetById.mockReturnValue({ id: 'asst-1', modelId: model.id, settings: {} })
+
+      await expect(
+        service.generateText({
+          uniqueModelId: model.id,
+          conversation: { id: 'c1' },
+          prompt: 'hi'
+        })
+      ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+      await expect(
+        service.generateText({
+          assistantId: 'asst-1',
+          conversation: { id: 'c2' },
+          prompt: 'hi'
+        })
+      ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+      await expect(
+        service.generateText({
+          resolvedModel: { provider: disabledProvider, model },
+          conversation: { id: 'c3' },
+          prompt: 'hi'
+        })
+      ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+      expect(mockCreateAgent).not.toHaveBeenCalled()
+      expect(mockAgentGenerate).not.toHaveBeenCalled()
+    })
+
+    it('rejects streamText when provider is disabled', async () => {
+      const service = createService()
+      mockApplicationGet.mockImplementation(
+        (name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name]
+      )
+      const disabledProvider = makeProvider({ id: 'cherryin', name: 'CherryIN', isEnabled: false })
+      const model = makeModel({
+        id: 'cherryin::deepseek/deepseek-v4-flash',
+        providerId: 'cherryin',
+        apiModelId: 'deepseek/deepseek-v4-flash'
+      })
+      mockProviderGetByProviderId.mockReturnValue(disabledProvider)
+      mockModelGetByKey.mockReturnValue(model)
+
+      await expect(
+        service.streamText({
+          uniqueModelId: model.id,
+          conversation: { id: 'c4', topicId: 't4' },
+          trigger: 'submit-message',
+          messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] } as never],
+          requestOptions: { signal: new AbortController().signal }
+        })
+      ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+      expect(mockCreateAgent).not.toHaveBeenCalled()
+    })
+
+    it('allows checkModel and prepareModelCheck when provider is disabled', async () => {
+      const service = createService()
+      mockApplicationGet.mockImplementation(
+        (name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name]
+      )
+      const disabledProvider = makeProvider({ id: 'cherryin', name: 'CherryIN', isEnabled: false })
+      const model = makeModel({
+        id: 'cherryin::deepseek/deepseek-v4-flash',
+        providerId: 'cherryin',
+        apiModelId: 'deepseek/deepseek-v4-flash',
+        supportsStreaming: false
+      })
+      mockProviderGetByProviderId.mockReturnValue(disabledProvider)
+      mockModelGetByKey.mockReturnValue(model)
+      mockAgentGenerate.mockResolvedValue({ text: 'ok', steps: [], totalUsage: {} })
+
+      const prepared = service.prepareModelCheck(model.id)
+      expect(prepared.uniqueModelId).toBe(model.id)
+      await expect(service.checkModel({ uniqueModelId: model.id })).resolves.toMatchObject({
+        latency: expect.any(Number)
+      })
+    })
+  })
 })

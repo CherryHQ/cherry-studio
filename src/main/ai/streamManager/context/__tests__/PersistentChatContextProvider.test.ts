@@ -83,7 +83,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
 
   beforeEach(async () => {
     const [providerKey, modelKey] = generateOrderKeySequence(2)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values({
       id: MODEL_ID,
       providerId: 'openai',
@@ -602,7 +604,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
   it('uses an explicit assistant-less model without reading the default preference', async () => {
     const selectedModelId = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
     const [providerKey, modelKey] = generateOrderKeySequence(2)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values({
       id: selectedModelId,
       providerId: 'anthropic',
@@ -735,7 +739,7 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     const [bProviderKey, bModelKey] = generateOrderKeySequence(2)
     await dbh.db
       .insert(userProviderTable)
-      .values({ providerId: 'anthropic', name: 'Anthropic', orderKey: bProviderKey })
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: bProviderKey })
     await dbh.db.insert(userModelTable).values({
       id: MODEL_B,
       providerId: 'anthropic',
@@ -818,7 +822,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     const appendedModelId = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
     const settledSiblingModelId = createUniqueModelId('openai', 'gpt-4.1')
     const [providerKey, modelKey, settledSiblingModelKey] = generateOrderKeySequence(3)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values([
       {
         id: appendedModelId,
@@ -991,7 +997,9 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
   beforeEach(async () => {
     vi.clearAllMocks()
     const [providerKey, modelKey, anchorModelKey] = generateOrderKeySequence(3)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values([
       {
         id: MODEL_ID,
@@ -1179,5 +1187,206 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
     const lastAssistant = history?.[history.length - 1]
     const toolPart = lastAssistant?.parts.find((p) => p.type === 'tool-fetch_url') as { state: string } | undefined
     expect(toolPart?.state).toBe('approval-responded')
+  })
+})
+
+describe('PersistentChatContextProvider — disabled provider admission guard', () => {
+  const dbh = setupTestDatabase()
+  const provider = new PersistentChatContextProvider()
+  const DISABLED_MODEL_ID = createUniqueModelId('cherryin', 'deepseek/deepseek-v4-flash')
+  const ENABLED_MODEL_ID = createUniqueModelId('deepseek', 'deepseek-chat')
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    const [p1, m1, p2, m2] = generateOrderKeySequence(4)
+    await dbh.db.insert(userProviderTable).values([
+      { providerId: 'cherryin', name: 'CherryIN', isEnabled: false, orderKey: p1 },
+      { providerId: 'deepseek', name: 'DeepSeek', isEnabled: true, orderKey: p2 }
+    ])
+    await dbh.db.insert(userModelTable).values([
+      {
+        id: DISABLED_MODEL_ID,
+        providerId: 'cherryin',
+        modelId: 'deepseek/deepseek-v4-flash',
+        presetModelId: 'deepseek/deepseek-v4-flash',
+        name: 'DeepSeek V4 Flash',
+        isEnabled: true,
+        isHidden: false,
+        orderKey: m1
+      },
+      {
+        id: ENABLED_MODEL_ID,
+        providerId: 'deepseek',
+        modelId: 'deepseek-chat',
+        presetModelId: 'deepseek-chat',
+        name: 'DeepSeek Chat',
+        isEnabled: true,
+        isHidden: false,
+        orderKey: m2
+      }
+    ])
+    await dbh.db.insert(topicTable).values({ id: 'topic-disabled', activeNodeId: 'a-prev', orderKey: 'a0' })
+    await dbh.db.insert(messageTable).values(
+      withRoot('topic-disabled', [
+        {
+          id: 'u-prev',
+          parentId: null,
+          topicId: 'topic-disabled',
+          role: 'user',
+          data: { parts: [{ type: 'text', text: 'earlier question' }] },
+          status: 'success',
+          siblingsGroupId: 0,
+          createdAt: 100,
+          updatedAt: 100
+        },
+        {
+          id: 'a-prev',
+          parentId: 'u-prev',
+          topicId: 'topic-disabled',
+          role: 'assistant',
+          data: { parts: [{ type: 'text', text: 'earlier reply' }] },
+          status: 'error',
+          siblingsGroupId: 1,
+          modelId: DISABLED_MODEL_ID,
+          createdAt: 200,
+          updatedAt: 200
+        }
+      ])
+    )
+  })
+
+  it('rejects submit-message for a disabled provider without persisting any user or assistant row', async () => {
+    vi.mocked(resolveAssistantModelId).mockReturnValueOnce({
+      assistantId: undefined,
+      defaultModelId: DISABLED_MODEL_ID
+    })
+    vi.mocked(resolveModels).mockReturnValueOnce([
+      {
+        id: DISABLED_MODEL_ID,
+        name: 'DeepSeek V4 Flash',
+        providerId: 'cherryin',
+        apiModelId: 'deepseek/deepseek-v4-flash'
+      }
+    ] as ReturnType<typeof resolveModels>)
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-disabled',
+          parentAnchorId: 'a-prev',
+          mentionedModelIds: [DISABLED_MODEL_ID],
+          userMessageParts: [{ type: 'text', text: 'saved draft text' }]
+        },
+        { hasLiveStream: false }
+      )
+    ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+    const rows = dbh.db.select().from(messageTable).where(eq(messageTable.topicId, 'topic-disabled')).all()
+    expect(rows.map((r) => r.id).sort()).toEqual(['a-prev', 'u-prev', 'vroot-topic-disabled'])
+  })
+
+  it('rejects live steer submit-message for a disabled provider without persisting a steer user row', async () => {
+    vi.mocked(resolveAssistantModelId).mockReturnValueOnce({
+      assistantId: undefined,
+      defaultModelId: DISABLED_MODEL_ID
+    })
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-disabled',
+          parentAnchorId: 'a-prev',
+          mentionedModelIds: [DISABLED_MODEL_ID],
+          userMessageParts: [{ type: 'text', text: 'steer draft' }]
+        },
+        { hasLiveStream: true }
+      )
+    ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+    const rows = dbh.db.select().from(messageTable).where(eq(messageTable.topicId, 'topic-disabled')).all()
+    expect(rows.map((r) => r.id).sort()).toEqual(['a-prev', 'u-prev', 'vroot-topic-disabled'])
+  })
+
+  it('rejects multi-model submit-message if any mentioned model provider is disabled without partial writes', async () => {
+    vi.mocked(resolveAssistantModelId).mockReturnValueOnce({ assistantId: undefined, defaultModelId: ENABLED_MODEL_ID })
+    vi.mocked(resolveModels).mockReturnValueOnce([
+      { id: ENABLED_MODEL_ID, name: 'DeepSeek Chat', providerId: 'deepseek', apiModelId: 'deepseek-chat' },
+      {
+        id: DISABLED_MODEL_ID,
+        name: 'DeepSeek V4 Flash',
+        providerId: 'cherryin',
+        apiModelId: 'deepseek/deepseek-v4-flash'
+      }
+    ] as ReturnType<typeof resolveModels>)
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-disabled',
+          parentAnchorId: 'a-prev',
+          mentionedModelIds: [ENABLED_MODEL_ID, DISABLED_MODEL_ID],
+          userMessageParts: [{ type: 'text', text: 'multi-model draft' }]
+        },
+        { hasLiveStream: false }
+      )
+    ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+    const rows = dbh.db.select().from(messageTable).where(eq(messageTable.topicId, 'topic-disabled')).all()
+    expect(rows.map((r) => r.id).sort()).toEqual(['a-prev', 'u-prev', 'vroot-topic-disabled'])
+  })
+
+  it('rejects in-place assistant retry for a disabled provider without mutating message status', async () => {
+    vi.mocked(resolveModels).mockReturnValueOnce([
+      {
+        id: DISABLED_MODEL_ID,
+        name: 'DeepSeek V4 Flash',
+        providerId: 'cherryin',
+        apiModelId: 'deepseek/deepseek-v4-flash'
+      }
+    ] as ReturnType<typeof resolveModels>)
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'regenerate-message',
+          topicId: 'topic-disabled',
+          parentAnchorId: 'u-prev',
+          retryMessageId: 'a-prev',
+          mentionedModelIds: [DISABLED_MODEL_ID]
+        },
+        { hasLiveStream: false }
+      )
+    ).rejects.toMatchObject({ name: 'AiStreamAdmissionError', reason: 'PROVIDER_DISABLED' })
+
+    expect(messageService.getById('a-prev').status).toBe('error')
+  })
+
+  it('allows submit-message when the provider is enabled', async () => {
+    vi.mocked(resolveAssistantModelId).mockReturnValueOnce({ assistantId: undefined, defaultModelId: ENABLED_MODEL_ID })
+    vi.mocked(resolveModels).mockReturnValueOnce([
+      { id: ENABLED_MODEL_ID, name: 'DeepSeek Chat', providerId: 'deepseek', apiModelId: 'deepseek-chat' }
+    ] as ReturnType<typeof resolveModels>)
+
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'submit-message',
+        topicId: 'topic-disabled',
+        parentAnchorId: 'a-prev',
+        mentionedModelIds: [ENABLED_MODEL_ID],
+        userMessageParts: [{ type: 'text', text: 'enabled draft' }]
+      },
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models).toHaveLength(1)
+    expect(prepared.models[0].modelId).toBe(ENABLED_MODEL_ID)
   })
 })

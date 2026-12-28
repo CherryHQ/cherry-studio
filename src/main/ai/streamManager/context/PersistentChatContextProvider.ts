@@ -222,6 +222,15 @@ function assertUniqueMentionedModelIds(modelIds: readonly UniqueModelId[] | unde
   }
 }
 
+/** Reject requests targeting a disabled provider before persisting any user or assistant row. */
+function assertProvidersEnabled(providerIds: Iterable<string>): void {
+  for (const providerId of new Set(providerIds)) {
+    if (providerService.getByProviderId(providerId).isEnabled === false) {
+      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+    }
+  }
+}
+
 export class PersistentChatContextProvider implements ChatContextProvider {
   readonly name = 'persistent'
   readonly isPersistentConversation = true
@@ -288,6 +297,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // with it — `prepareSteerContinuation` reads `userMessage.modelId`. Steer is single-model: if
       // multiple models were @-mentioned, only the first is used (multi-model steer is unsupported).
       const steerModelId = req.mentionedModelIds?.[0] ?? defaultModelId
+      assertProvidersEnabled([parseUniqueModelId(steerModelId).providerId])
       const userMessage = messageService.create(req.topicId, {
         role: 'user',
         parentId: req.parentAnchorId,
@@ -313,6 +323,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     // 3. Models (single or multi)
     const isRegenerate = req.trigger === 'regenerate-message'
     const models = resolveModels(req.mentionedModelIds, defaultModelId)
+    assertProvidersEnabled(models.map((model) => model.providerId))
     // Single-model submits also carry the composer's current model snapshot.
     const modelSelection =
       models.length > 1 || (isRegenerate && req.appendToLiveGroupMessageId !== undefined) ? 'explicit' : 'default'
@@ -553,6 +564,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       throw new Error('In-place retry cannot change the assistant model')
     }
     const [model] = resolveModels([targetModelId], targetModelId)
+    assertProvidersEnabled([model.providerId])
     const compatibleSiblingsGroupId = target.siblingsGroupId > 0 ? target.siblingsGroupId : undefined
     const manager = application.get('AiStreamManager')
     await manager.awaitExecutionRetry(
@@ -696,6 +708,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     // `anchor.modelId` is nullable; coalesce null/undefined away first, then a single boundary cast.
     const continueModelId = (anchor.modelId ?? resolveAssistantModelId(assistantId).defaultModelId) as UniqueModelId
     const [model] = resolveModels([continueModelId], continueModelId)
+    assertProvidersEnabled([model.providerId])
 
     // `ai.turn` span under the topic's container trace; end it explicitly if
     // anything below throws or it leaks.
@@ -790,6 +803,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
 
     const steerModelId = (userMessage.modelId ?? resolveAssistantModelId(assistantId).defaultModelId) as UniqueModelId
     const [model] = resolveModels([steerModelId], steerModelId)
+    assertProvidersEnabled([model.providerId])
     const messageSnapshot = buildAssistantMessageSnapshot(model, resolveAssistantIdentity(assistantId))
     const turnOptions: AssistantTurnOptions = {
       reasoningEffort: req.reasoningEffort,

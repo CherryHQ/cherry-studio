@@ -7,6 +7,8 @@ import type { ExecutionFinishEvent, ExecutionContentUpdate } from '@renderer/typ
 import type { Topic } from '@renderer/types/topic'
 import type { ActiveExecution } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const mocks = vi.hoisted(() => ({
   turnControllerConfig: null as any,
@@ -23,7 +25,25 @@ const mocks = vi.hoisted(() => ({
   sendTurn: vi.fn(),
   autoReadConsume: vi.fn(async () => ({ status: 'started' })),
   scrollToBottomOnSend: true,
-  autoReadEnabled: true
+  autoReadEnabled: true,
+  toastWarning: vi.fn(),
+  openSettingsTab: vi.fn()
+}))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key })
+}))
+
+vi.mock('@renderer/services/toast', () => ({
+  toast: {
+    warning: mocks.toastWarning,
+    errorFromException: vi.fn(),
+    closeToast: vi.fn()
+  }
+}))
+
+vi.mock('@renderer/services/mainWindowNavigation', () => ({
+  openSettingsTab: mocks.openSettingsTab
 }))
 
 vi.mock('@logger', () => ({
@@ -555,5 +575,27 @@ describe('useChatRuntimeState', () => {
       isError: false,
       eligible: false
     })
+  })
+
+  it('shows provider_disabled warning with provider settings action when send is rejected for a disabled provider', () => {
+    render(<RuntimeHost topicId="topic-1" />)
+    const error = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, 'PROVIDER_DISABLED', {
+      reason: 'PROVIDER_DISABLED'
+    })
+
+    mocks.turnControllerConfig.onError(error, {
+      text: 'preserved draft',
+      options: { mentionedModels: ['cherryin::deepseek/deepseek-v4-flash'] }
+    })
+
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'error.provider_disabled',
+        description: 'deepseek/deepseek-v4-flash',
+        action: expect.objectContaining({ label: 'toast.error.configure' })
+      })
+    )
+    mocks.toastWarning.mock.lastCall![0].action.onClick()
+    expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=cherryin')
   })
 })
