@@ -664,9 +664,6 @@ importers:
       '@cherrystudio/openai':
         specifier: 6.15.0
         version: 6.15.0(ws@8.23.1)(zod@4.6.6)
-      '@cherrystudio/plugin-github':
-        specifier: workspace:*
-        version: link:plugins/github
       '@cherrystudio/plugin-sdk':
         specifier: workspace:*
         version: link:packages/plugin-sdk

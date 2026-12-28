@@ -4,7 +4,6 @@ import { app } from 'electron'
 
 import { application } from '@application'
 import * as server from '@cherrystudio/plugin-sdk/server'
-import { getBuiltinServerPlugins, officialServerBinding } from '@main/services/plugins/registerBuiltinPlugins'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
@@ -40,7 +39,6 @@ export async function prepareOfficialServer(
 ) {
   signal.throwIfAborted()
   const { pluginId, version, extension } = pkg.archive.manifest
-  const bind = officialServerBinding(pluginId, getBuiltinServerPlugins())
   if (!extension.native.server || extension.native.ui) throw new Error('Expected server-only package')
   if (createHash('sha512').update(pkg.bytes).digest('hex') !== pkg.archive.digest) throw new Error('Package changed')
   const files = pkg.archive.files
@@ -67,5 +65,5 @@ export async function prepareOfficialServer(
         }
     }
   }
-  return application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal, pages, workers)
+  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pages, workers)
 }
