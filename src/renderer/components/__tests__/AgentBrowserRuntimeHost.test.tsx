@@ -170,6 +170,50 @@ describe('AgentBrowserRuntimeHost', () => {
     expect(topicRuntime.get('topic-a')).toBeUndefined()
   })
 
+  it('keeps the original topic browser and accepts new pages until a background turn ends', async () => {
+    const key = 'topic.stream.statuses.topic-a' as const
+    const turn = { activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, status: 'streaming' })
+    bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
+    const view = render(<AgentBrowserRuntimeHost />)
+    act(() => topicRuntime.ensure('topic-a'))
+    await waitFor(() => expect(bridge.binding).toBe(42))
+    const guest = view.getByTestId('webview-browser-guest')
+
+    bridge.tabs = [{ ...bridge.tabs[0], url: '/app/chat?topicId=topic-b' }]
+    view.rerender(<AgentBrowserRuntimeHost />)
+    act(() => cacheService.setShared(key, { ...turn, status: 'awaiting-approval' }))
+    expect(view.getByTestId('webview-browser-guest')).toBe(guest)
+    act(() =>
+      bridge.listeners.get('browser.guest.ensure_requested')?.({ scope: 'topic', sessionId: 'topic-a', pageId: 'next' })
+    )
+    expect(topicRuntime.get('topic-a', 'next')?.guest?.isConnected).toBe(true)
+    expect(topicRuntime.getPages('topic-b')).toHaveLength(0)
+
+    act(() => cacheService.setShared(key, { ...turn, status: 'done' }))
+    await waitFor(() => expect(bridge.binding).toBeUndefined())
+    expect(view.queryAllByTestId('webview-browser-guest')).toHaveLength(0)
+    expect(topicRuntime.openPage('topic-a')).toBeUndefined()
+  })
+
+  it('can open the first page after switching away and keep it when the pending topic returns', () => {
+    const key = 'topic.stream.statuses.topic-a' as const
+    const turn = { activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, status: 'pending' })
+    const tab: Tab = { id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }
+    bridge.tabs = [tab]
+    const view = render(<AgentBrowserRuntimeHost />)
+    bridge.tabs = [{ ...tab, url: '/app/chat?topicId=topic-b' }]
+    view.rerender(<AgentBrowserRuntimeHost />)
+    act(() => bridge.listeners.get('browser.guest.ensure_requested')?.({ scope: 'topic', sessionId: 'topic-a' }))
+    const guest = view.getByTestId('webview-browser-guest')
+
+    bridge.tabs = [tab]
+    view.rerender(<AgentBrowserRuntimeHost />)
+    act(() => cacheService.setShared(key, { ...turn, status: 'done' }))
+    expect(view.getByTestId('webview-browser-guest')).toBe(guest)
+  })
+
   it('retains a topic guest until its last owning tab leaves, including an atomic owner transfer', async () => {
     const tab: Tab = { id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }
     bridge.tabs = [tab]

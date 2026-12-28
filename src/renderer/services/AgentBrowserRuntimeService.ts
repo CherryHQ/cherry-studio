@@ -44,7 +44,7 @@ function normalizeComparableUrl(url: string): string {
   }
 }
 
-/** Guests outlive presentation subscriptions and retain active Agent turns without an app tab. */
+/** Guests outlive presentation subscriptions and retain active turns without an app tab. */
 export class AgentBrowserRuntimeService {
   private readonly owners = new Map<string, Set<string>>()
   private readonly sessions = new Map<string, BrowserPages>()
@@ -71,6 +71,10 @@ export class AgentBrowserRuntimeService {
       if (previousSessionId === sessionId || !previousOwners.delete(ownerTabId)) continue
       this.releaseUnowned(previousSessionId)
     }
+    this.addOwner(sessionId, ownerTabId)
+  }
+
+  private addOwner(sessionId: string, ownerTabId: string): void {
     const owners = this.owners.get(sessionId) ?? new Set<string>()
     owners.add(ownerTabId)
     this.owners.set(sessionId, owners)
@@ -262,41 +266,37 @@ export class AgentBrowserRuntimeService {
 
   private releaseUnowned(sessionId: string): void {
     if (this.owners.get(sessionId)?.size) return
-    if (this.scope === 'agent') {
-      const routeKey = AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)
-      const topicId = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-      const key = `topic.stream.statuses.${topicId}` as const
-      if (classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
-        if (!this.turnSubscriptions.has(sessionId)) {
-          const update = () => this.releaseUnowned(sessionId)
-          let offStatus = cacheService.subscribe(key, update)
-          const offTopic = cacheService.subscribe(routeKey, () => {
-            offStatus()
-            const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-            offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
-            update()
-          })
-          this.turnSubscriptions.set(sessionId, () => {
-            offTopic()
-            offStatus()
-          })
-        }
-        return
-      }
+    const routeKey = this.scope === 'agent' ? AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId) : undefined
+    const topicId = routeKey ? (cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)) : sessionId
+    const key = `topic.stream.statuses.${topicId}` as const
+    if (!classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
+      this.close(sessionId)
+      return
     }
-    this.close(sessionId)
+    if (this.turnSubscriptions.has(sessionId)) return
+    const update = () => this.releaseUnowned(sessionId)
+    let offStatus = cacheService.subscribe(key, update)
+    if (!routeKey) {
+      this.turnSubscriptions.set(sessionId, offStatus)
+      return
+    }
+    const offTopic = cacheService.subscribe(routeKey, () => {
+      offStatus()
+      const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
+      offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
+      update()
+    })
+    this.turnSubscriptions.set(sessionId, () => {
+      offTopic()
+      offStatus()
+    })
   }
 
   syncOwners(sessionByTab: ReadonlyMap<string, string>): void {
-    this.owners.clear()
-    for (const [tabId, sessionId] of sessionByTab) {
-      const owners = this.owners.get(sessionId) ?? new Set<string>()
-      owners.add(tabId)
-      this.owners.set(sessionId, owners)
-    }
-    for (const sessionId of this.sessions.keys()) {
-      if (!this.owners.has(sessionId)) this.close(sessionId)
-    }
+    // Keep the entry until the turn ends, even if its first browser request is still pending.
+    for (const owners of this.owners.values()) owners.clear()
+    for (const [tabId, sessionId] of sessionByTab) this.addOwner(sessionId, tabId)
+    for (const sessionId of this.owners.keys()) this.releaseUnowned(sessionId)
   }
 
   close(sessionId: string): void {

@@ -1345,10 +1345,12 @@ Each automation run releases its Topic controller when the run ends; renderer-ow
 
 The existing retained WebView host also renders Topic browsers outside page Activity. A Topic
 browser capability supplies its anchor inside the existing right-panel shell, alongside resources,
-branches and trace. Closing its owning tab or deleting the Topic releases the retained guest.
+branches and trace. Deleting the Topic releases the retained guest.
 The host derives Topic ownership from the tab's conversation URL outside Activity. Clearing
-or retargeting that URL releases the guest only after its last owner leaves; hiding a page
-does not revoke ownership. Ownership transfers are reconciled atomically.
+or retargeting that URL or closing the last owning tab releases idle pages. A pending,
+streaming or approval-paused turn can still use existing pages and open new ones. Once the
+turn ends, the host releases those pages unless a tab owns the Topic again. Hiding a page
+preserves ownership. Ownership transfers are reconciled atomically.
 Browser navigation, history, import UI and cursor rendering are shared with Agent browsers.
 
 `settings.enableBrowser` is an assistant-level opt-out, defaulting to enabled when absent.
