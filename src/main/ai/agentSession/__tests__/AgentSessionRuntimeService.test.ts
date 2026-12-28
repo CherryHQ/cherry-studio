@@ -9798,6 +9798,165 @@ describe('AgentSessionRuntimeService', () => {
     expect(mocks.broadcastTopicError).not.toHaveBeenCalled()
     expect(service.isSessionBusy('session-1')).toBe(false)
   })
+
+  it('fires onLocalSessionUpdated, prepares window-free local controls, enforces confirmation checks, and handles setSessionModel', async () => {
+    const { agentSessionService: sessionSvc } = await import('@data/services/AgentSessionService')
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-local', type: 'local', name: 'Local ACP', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-local', name: 'Workspace', path: '/workspace', type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'session-1',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        type: 'conversation',
+        name: 'Local Session',
+        orderKey: 'a0'
+      })
+      .run()
+    const getConversationSpy = vi.spyOn(sessionSvc, 'getConversationById').mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-local',
+      workspace: { path: '/workspace' }
+    } as never)
+    mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-local', workspace: { path: '/workspace' } })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      model: null,
+      localRuntime: { providerId: 'provider-acp', presetId: 'opencode', enabled: true, args: [], env: {} }
+    })
+
+    const liveInfo = {
+      models: [
+        { id: 'model-a', name: 'Model A' },
+        { id: 'model-b', name: 'Model B' }
+      ],
+      activeModel: { id: 'model-a', name: 'Model A' },
+      images: true,
+      resume: true,
+      configOptions: [
+        {
+          id: 'allow_all',
+          name: 'Allow All',
+          type: 'boolean' as const,
+          currentValue: false,
+          confirmationValue: true
+        },
+        {
+          id: 'risk_mode',
+          name: 'Risk Mode',
+          type: 'select' as const,
+          currentValue: 'safe',
+          options: [
+            { value: 'safe', name: 'Safe' },
+            { value: 'danger', name: 'Danger', requiresConfirmation: true as const }
+          ]
+        }
+      ],
+      thoughtLevel: {
+        id: 'acp-effort',
+        application: 'session' as const,
+        currentValue: 'default',
+        options: [
+          { value: 'default', name: 'Default' },
+          { value: 'high', name: 'High' }
+        ]
+      }
+    }
+    const selectModel = vi.fn(async (modelId: string) => {
+      liveInfo.activeModel = { id: modelId, name: modelId }
+      return liveInfo
+    })
+    const setConfigOption = vi.fn(async (configId: string, value: string | boolean) => {
+      const opt = liveInfo.configOptions.find((item) => item.id === configId)
+      if (opt && opt.type === 'boolean' && typeof value === 'boolean') opt.currentValue = value
+      if (opt && opt.type === 'select' && typeof value === 'string') opt.currentValue = value
+      return liveInfo
+    })
+    const setThoughtLevel = vi.fn(async (_id: string, val: string) => {
+      liveInfo.thoughtLevel.currentValue = val
+      return liveInfo
+    })
+    const updateLocalModelSpy = vi.spyOn(sessionSvc, 'updateLocalModel').mockImplementation(
+      () =>
+        ({
+          id: 'session-1',
+          agentId: 'agent-local',
+          workspace: { path: '/workspace' }
+        }) as never
+    )
+
+    runtimeDriverRegistry.register({
+      type: 'local',
+      getExecutionId: () => 'runtime:agent-local',
+      commands: () => ({ liveCatalog: 'push' }),
+      connect: vi.fn().mockResolvedValue({
+        ...createAsyncQueue<any>(),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        localRuntime: { providerId: 'provider-acp', presetId: 'opencode', enabled: true, args: [], env: {} },
+        localSessionInfo: liveInfo,
+        selectModel,
+        setConfigOption,
+        setThoughtLevel
+      }),
+      validateSession: vi.fn()
+    })
+
+    const service = new AgentSessionRuntimeService()
+    const localEvents: Array<{ sessionId: string }> = []
+    const sub = service.onLocalSessionUpdated((event) => localEvents.push(event))
+
+    try {
+      // Pre-saved effort override with empty configId replays on first connect.
+      service.saveLocalSessionEffortOverride('session-1', { configId: '', value: 'high' })
+
+      const view = await service.prepareLocalSessionControls('session-1')
+      expect(view.info?.activeModel?.id).toBe('model-a')
+      expect(setThoughtLevel).toHaveBeenCalledWith('acp-effort', 'high')
+      expect(localEvents.some((e) => e.sessionId === 'session-1')).toBe(true)
+
+      // Full access confirmation check in owner layer.
+      expect(() => service.assertFullAccessConfirmation('bypassPermissions')).toThrow(/confirmation/i)
+      expect(() => service.assertFullAccessConfirmation('bypassPermissions', true)).not.toThrow()
+      expect(() => service.assertFullAccessConfirmation('auto')).not.toThrow()
+
+      // Risk confirmation for boolean confirmationValue & select requiresConfirmation.
+      await expect(
+        service.setLocalConfigOption('session-1', 'allow_all', true, { enforceRiskConfirmation: true })
+      ).rejects.toThrow(/confirm/i)
+      await service.setLocalConfigOption('session-1', 'allow_all', true, {
+        enforceRiskConfirmation: true,
+        confirmedRisk: true
+      })
+      expect(setConfigOption).toHaveBeenCalledWith('allow_all', true)
+
+      await expect(
+        service.setLocalConfigOption('session-1', 'risk_mode', 'danger', { enforceRiskConfirmation: true })
+      ).rejects.toThrow(/confirm/i)
+      await service.setLocalConfigOption('session-1', 'risk_mode', 'danger', {
+        enforceRiskConfirmation: true,
+        confirmedRisk: true
+      })
+      expect(setConfigOption).toHaveBeenCalledWith('risk_mode', 'danger')
+
+      // Live ACP setSessionModel calls selectModel AND aligns DB via updateLocalModel.
+      await service.setSessionModel('session-1', { kind: 'local', selection: { kind: 'native', modelId: 'model-b' } })
+      expect(selectModel).toHaveBeenCalledWith('model-b')
+      expect(updateLocalModelSpy).toHaveBeenCalledWith('session-1', { kind: 'native', modelId: 'model-b' })
+    } finally {
+      sub.dispose()
+      getConversationSpy.mockRestore()
+      updateLocalModelSpy.mockRestore()
+      await service.closeSession('session-1')
+    }
+  })
 })
 
 function turnUsage(totalTokens: number): Extract<AgentRuntimeEvent, { type: 'message-metadata' }> {

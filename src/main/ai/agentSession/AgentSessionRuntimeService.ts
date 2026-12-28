@@ -7,6 +7,7 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
+import { isAgentFullAccessMode, requiresPermissionConfirmation } from '@cherrystudio/agent-runtime/cli'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
@@ -108,6 +109,7 @@ import {
   isAcpLocalAgentProtocol,
   localAgentModelConfig,
   supportsPresetSubscriptionUsage,
+  type LocalAgentModelSelection,
   type LocalAgentRuntime,
   type LocalAgentNotice,
   type LocalAgentSessionInfo,
@@ -118,7 +120,7 @@ import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
   AgentTypeSchema,
   type AgentEntity,
@@ -259,6 +261,18 @@ type StandaloneCompactionResult =
 const ABANDONED_APPROVAL_ERROR = 'The runtime connection closed before this request was answered'
 
 export type { AgentSessionBusyReason, AgentSessionBusyScope, AgentSessionBusyState }
+
+export class ConfirmationRequiredError extends Error {
+  readonly code = 'CONFIRMATION_REQUIRED' as const
+  constructor(message: string) {
+    super(message)
+    this.name = 'ConfirmationRequiredError'
+  }
+}
+
+export type SessionModelSelectionInput =
+  | { kind: 'builtin'; modelId: UniqueModelId | null }
+  | { kind: 'local'; selection: LocalAgentModelSelection | null }
 
 function knowledgeScopeEquals(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false
@@ -714,6 +728,9 @@ export class AgentSessionRuntimeService extends BaseService {
   readonly onInteractiveTurnStarted: Event<{ sessionId: string }> = this._onInteractiveTurnStarted.event
   private readonly _onRuntimeIdle = new Emitter<{ sessionId: string }>()
   readonly onRuntimeIdle: Event<{ sessionId: string }> = this._onRuntimeIdle.event
+  private readonly _onLocalSessionUpdated = new Emitter<{ sessionId: string; view: LocalAgentSessionView }>()
+  public readonly onLocalSessionUpdated: Event<{ sessionId: string; view: LocalAgentSessionView }> =
+    this._onLocalSessionUpdated.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
   private readonly closingSessions = new Map<
@@ -1870,6 +1887,96 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry) this.clearIdleTimer(entry)
     await this.closingSessions.get(sessionId)?.promise
     if (this.interactiveLocalSessions.get(windowId) === sessionId) await this.refreshSessionCommands(sessionId)
+  }
+
+  /** Window-free preparation for remote control inspection; stays bounded by the normal idle TTL. */
+  async prepareLocalSessionControls(sessionId: string): Promise<LocalAgentSessionView> {
+    if (this.isShuttingDown || this.isWriteQuiesced) throw new Error('Session writes are paused')
+    const session = agentSessionService.getConversationById(sessionId)
+    const config = this.localConfigForSession(sessionId, session.agentId)
+    if (!config?.enabled) {
+      throw DataApiErrorFactory.invalidOperation('prepare local session controls', 'Local agent is unavailable')
+    }
+    if (!session.workspace?.path) {
+      throw DataApiErrorFactory.invalidOperation('prepare local session controls', 'Session has no working directory')
+    }
+    await this.closingSessions.get(sessionId)?.promise
+    await this.ensureSessionConnection(sessionId)
+    return this.getLocalSessionView(sessionId)
+  }
+
+  assertFullAccessConfirmation(permissionMode: AgentPermissionMode | undefined, confirmedFullAccess?: boolean): void {
+    if (isAgentFullAccessMode(permissionMode) && confirmedFullAccess !== true) {
+      throw new ConfirmationRequiredError('Full access permission mode requires explicit confirmation')
+    }
+  }
+
+  /** Unified model setter handling built-in, live ACP, and idle/SDK local sessions with busy guards. */
+  async setSessionModel(sessionId: string, input: SessionModelSelectionInput): Promise<void> {
+    this.assertSessionWritable(sessionId)
+    const streamManager = application.getExisting?.('AiStreamManager') ?? application.get('AiStreamManager')
+    if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
+      throw new AgentSessionEditError('busy')
+    }
+    const session = agentSessionService.getConversationById(sessionId)
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : null
+    if (!agent) throw DataApiErrorFactory.notFound('Agent', session.agentId ?? '')
+
+    if (agent.type !== 'local') {
+      if (input.kind !== 'builtin') {
+        throw DataApiErrorFactory.invalidOperation(
+          'set session model',
+          'Built-in agent session requires a provider model selection'
+        )
+      }
+      agentSessionService.update(sessionId, { model: input.modelId })
+      const entry = this.entries.get(sessionId)
+      if (entry) {
+        const effectiveModel = this.getAgentExecutionId(agent, input.modelId)
+        if (effectiveModel && entry.modelId !== effectiveModel) {
+          entry.modelId = effectiveModel
+          this.invalidateContextUsage(entry)
+        }
+        await this.reconcileEntryConnection(entry, agent)
+      }
+      return
+    }
+
+    if (input.kind !== 'local') {
+      throw DataApiErrorFactory.invalidOperation(
+        'set session model',
+        'Local agent session requires a local model selection'
+      )
+    }
+    if (!agent.localRuntime?.enabled) {
+      throw DataApiErrorFactory.invalidOperation('set session model', 'Local agent is disabled')
+    }
+    const protocol = getLocalAgentProtocol(agent.localRuntime.presetId)
+    const connection = this.localOptionConnection(sessionId)
+    if (
+      protocol === 'acp' &&
+      connection?.selectModel &&
+      input.selection?.kind === 'native' &&
+      !connection.localRuntime?.sourceModelViaGateway
+    ) {
+      await this.selectLocalSessionModel(sessionId, input.selection.modelId)
+      agentSessionService.updateLocalModel(sessionId, input.selection)
+      return
+    }
+
+    agentSessionService.updateLocalModel(sessionId, input.selection)
+    const entry = this.entries.get(sessionId)
+    if (entry) await this.reconcileEntryConnection(entry, agent)
+  }
+
+  saveLocalSessionEffortOverride(
+    sessionId: string,
+    effort: { configId: string; value: string; modelId?: string }
+  ): void {
+    this.saveLocalSessionOverride(sessionId, { thoughtLevel: effort })
   }
 
   private releaseLocalSessionInterest(windowId: WindowId): void {
@@ -6117,13 +6224,13 @@ export class AgentSessionRuntimeService extends BaseService {
       saved.thoughtLevel &&
       connection.setThoughtLevel &&
       thoughtInfo &&
-      thoughtInfo.id === saved.thoughtLevel.configId &&
-      thoughtInfo.modelId === saved.thoughtLevel.modelId &&
+      (!saved.thoughtLevel.configId || thoughtInfo.id === saved.thoughtLevel.configId) &&
+      (saved.thoughtLevel.modelId === undefined || thoughtInfo.modelId === saved.thoughtLevel.modelId) &&
       thoughtInfo.currentValue !== saved.thoughtLevel.value &&
       thoughtInfo.options.some((option) => option.value === saved.thoughtLevel!.value)
     ) {
       try {
-        await connection.setThoughtLevel(saved.thoughtLevel.configId, saved.thoughtLevel.value)
+        await connection.setThoughtLevel(thoughtInfo.id, saved.thoughtLevel.value)
       } catch (error) {
         logger.warn('Failed to restore local session thought level override', error as Error, {
           sessionId: entry.sessionId,
@@ -6178,10 +6285,54 @@ export class AgentSessionRuntimeService extends BaseService {
     return connection.selectModel(modelId)
   }
 
-  async setLocalConfigOption(sessionId: string, configId: string, value: string | boolean) {
+  async setLocalConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string | boolean,
+    options?: { enforceRiskConfirmation?: boolean; confirmedRisk?: boolean }
+  ) {
+    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+      throw new AgentSessionEditError('busy')
+    }
     const connection = this.localOptionConnection(sessionId)
-    if (!connection?.setConfigOption || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
+    if (!connection?.setConfigOption) {
       throw new Error('Local agent session is unavailable or busy')
+    }
+    if (options?.enforceRiskConfirmation) {
+      const targetOption = connection.localSessionInfo?.configOptions?.find((item) => item.id === configId)
+      if (!targetOption) throw DataApiErrorFactory.notFound('ConfigOption', configId)
+      if (targetOption.type === 'boolean') {
+        if (typeof value !== 'boolean') {
+          throw DataApiErrorFactory.invalidOperation(
+            'set local config option',
+            'Boolean option requires a boolean value'
+          )
+        }
+        if (
+          targetOption.confirmationValue !== undefined &&
+          value === targetOption.confirmationValue &&
+          options.confirmedRisk !== true
+        ) {
+          throw new ConfirmationRequiredError('Confirming this high-risk option is required')
+        }
+      } else {
+        if (typeof value !== 'string') {
+          throw DataApiErrorFactory.invalidOperation('set local config option', 'Select option requires a string value')
+        }
+        const matched = targetOption.options
+          .flatMap((choice) => ('group' in choice ? choice.options : [choice]))
+          .find((choice) => choice.value === value)
+        if (!matched) {
+          throw DataApiErrorFactory.invalidOperation(
+            'set local config option',
+            'This session option value is no longer available'
+          )
+        }
+        if (requiresPermissionConfirmation(matched) && options.confirmedRisk !== true) {
+          throw new ConfirmationRequiredError('Confirming this high-risk option is required')
+        }
+      }
+    }
     const info = await connection.setConfigOption(configId, value)
     const option = info.configOptions?.find((item) => item.id === configId)
     if (option?.application === 'session' && this.localOptionConnection(sessionId) === connection) {
@@ -6289,9 +6440,11 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async setLocalThoughtLevel(sessionId: string, configId: string, value: string, modelId?: string) {
+    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+      throw new AgentSessionEditError('busy')
+    }
     const connection = this.localOptionConnection(sessionId)
-    if (!connection?.setThoughtLevel || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
-      throw new Error('Local agent session is unavailable or busy')
+    if (!connection?.setThoughtLevel) throw new Error('Local agent session is unavailable or busy')
     const effort = connection.localSessionInfo?.thoughtLevel
     if (
       !effort ||
@@ -6343,6 +6496,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (isDeepStrictEqual(entry.lastPublishedLocalSessionPayload, payload)) return
     entry.lastPublishedLocalSessionPayload = payload
     application.get('IpcApiService').broadcast('ai.local_agents.session_updated', payload)
+    this._onLocalSessionUpdated.fire({ sessionId: entry.sessionId, view })
   }
 
   private shouldRetainWhileIdle(entry: AgentSessionRuntimeEntry): boolean {

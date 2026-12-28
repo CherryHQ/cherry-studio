@@ -655,6 +655,53 @@ export class AgentSessionService {
     return parsed.success && parsed.data.kind !== 'native-default' ? parsed.data : undefined
   }
 
+  updateLocalModel(sessionId: string, localModel: LocalAgentModelSelection | null): AgentSessionEntity {
+    withSqliteErrors(
+      () => application.get('DbService').withWriteTx((tx) => this.updateLocalModelTx(tx, sessionId, localModel)),
+      defaultHandlersFor('Session', sessionId)
+    )
+    this.notifyModelUpdated(sessionId)
+    return this.getConversationById(sessionId)
+  }
+
+  updateLocalModelTx(tx: DbOrTx, sessionId: string, localModel: LocalAgentModelSelection | null): void {
+    const [current] = tx
+      .select({ agentId: sessionsTable.agentId })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), conversationFilter, isNull(sessionsTable.deletedAt)))
+      .limit(1)
+      .all()
+    if (!current) throw DataApiErrorFactory.notFound('Session', sessionId)
+    if (!current.agentId) {
+      throw DataApiErrorFactory.invalidOperation('update local model', 'Session has no active agent')
+    }
+    const [owner] = tx
+      .select({ type: agentsTable.type })
+      .from(agentsTable)
+      .where(and(eq(agentsTable.id, current.agentId), isNull(agentsTable.deletedAt)))
+      .limit(1)
+      .all()
+    if (!owner || owner.type !== 'local') {
+      throw DataApiErrorFactory.invalidOperation(
+        'update local model',
+        'Only local agent sessions accept a local model override'
+      )
+    }
+    if (!agentProviderService.isEnabledTx(tx, current.agentId)) {
+      throw DataApiErrorFactory.invalidOperation('update local model', 'Local agent is disabled')
+    }
+    if (localModel !== null) {
+      const parsed = LocalAgentModelSelectionSchema.safeParse(localModel)
+      if (!parsed.success || parsed.data.kind === 'native-default') {
+        throw DataApiErrorFactory.invalidOperation('update local model', 'Invalid local session model override')
+      }
+    }
+    tx.update(sessionsTable)
+      .set({ localModel, updatedAt: sessionsTable.updatedAt })
+      .where(and(eq(sessionsTable.id, sessionId), conversationFilter, isNull(sessionsTable.deletedAt)))
+      .run()
+  }
+
   clearLocalModelsForAgentTx(tx: DbOrTx, agentId: string, kind?: 'cherry' | 'native'): string[] {
     return tx
       .update(sessionsTable)
@@ -1502,14 +1549,17 @@ export class AgentSessionService {
     // The previous Agent's tasks can no longer run in it; their links stay as history.
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
-    const completionOnly = Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'completedAt')
+    const preserveUpdatedAt =
+      Object.keys(patch).length === 1 &&
+      (Object.prototype.hasOwnProperty.call(patch, 'completedAt') ||
+        Object.prototype.hasOwnProperty.call(patch, 'model'))
     const [row] = tx
       .update(sessionsTable)
       .set(
         reassigned
           ? { ...patch, localModel: null }
-          : completionOnly
-            ? // Keep completion toggles from bumping updatedAt ahead of newer empty placeholders.
+          : preserveUpdatedAt
+            ? // Keep completion and model-only edits from bumping updatedAt / historyRevision.
               { ...patch, updatedAt: sessionsTable.updatedAt }
             : patch
       )
