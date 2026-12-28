@@ -91,7 +91,13 @@ function truncateText(text: string | undefined, max = 160): string | undefined {
   if (!text) return undefined
   const singleLine = text.replace(/\s+/g, ' ').trim()
   if (!singleLine) return undefined
-  return singleLine.length > max ? `${singleLine.slice(0, max - 1)}…` : singleLine
+  if (singleLine.length <= max) return singleLine
+  let end = max - 1
+  const high = singleLine.charCodeAt(end - 1)
+  const low = singleLine.charCodeAt(end)
+  // Keep an astral character whole instead of emitting half a surrogate pair.
+  if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) end -= 1
+  return `${singleLine.slice(0, end)}…`
 }
 
 function extractCreatedSubagentId(content: string): string | undefined {

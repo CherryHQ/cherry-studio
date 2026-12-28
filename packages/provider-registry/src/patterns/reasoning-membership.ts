@@ -18,6 +18,7 @@
  * capability / descriptor instead.
  */
 import type { ReasoningFamilyRule } from '../schemas/model'
+import { foldModelAliases } from '../utils/normalize'
 
 /**
  * Creator-agnostic id shapes that mark a reasoning model regardless of
@@ -58,7 +59,7 @@ export function normalizeReasoningBaseName(rawModelId: string): string {
   if (base.endsWith(':free')) base = base.slice(0, -':free'.length)
   if (base.endsWith('(free)')) base = base.slice(0, -'(free)'.length)
   if (base.endsWith(':cloud')) base = base.slice(0, -':cloud'.length)
-  return base
+  return foldModelAliases(base)
 }
 
 /** Test an id against the rule table: profile rules + generic shapes grant membership. */

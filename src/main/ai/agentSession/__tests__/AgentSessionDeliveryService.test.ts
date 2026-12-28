@@ -166,6 +166,8 @@ const runtime = {
   recoverSessionForks: vi.fn().mockResolvedValue(undefined),
   listActiveWork: () => [],
   drainInFlight: async () => ({ stragglerIds: [] }),
+  getSessionBusyState: (sessionId: string) =>
+    mocks.runtimeBusy(sessionId) ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
   closeSession: mocks.closeSession,

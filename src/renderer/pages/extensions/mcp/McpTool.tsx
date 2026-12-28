@@ -63,10 +63,10 @@ const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectio
     const itemType = type === 'array' && itemsType ? `${itemsType}[]` : type
 
     return (
-      <div key={key} data-schema-property={key} className="min-w-0 border-border border-b py-2 last:border-b-0">
+      <div key={key} data-schema-property={key} className="min-w-0 border-b border-border py-2 last:border-b-0">
         <Flex className="min-w-0 items-start gap-2">
           <Flex className="w-40 shrink-0 items-center gap-1">
-            <span className="wrap-anywhere min-w-0 font-semibold">{key}</span>
+            <span className="min-w-0 font-semibold wrap-anywhere">{key}</span>
             {required && (
               <>
                 <RequiredMark />
@@ -76,14 +76,14 @@ const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectio
           </Flex>
           {itemType && <Badge className={`shrink-0 ${getTypeBadgeClass(type)}`}>{itemType}</Badge>}
           {description && (
-            <span className="wrap-break-word min-w-0 flex-1 text-muted-foreground text-sm leading-5">
+            <span className="min-w-0 flex-1 text-sm leading-5 wrap-break-word text-muted-foreground">
               {description}
             </span>
           )}
         </Flex>
         {property.enum && (
           <div className="mt-1 ml-42 flex flex-wrap items-center gap-1.5">
-            <span className="text-muted-foreground text-sm">
+            <span className="text-sm text-muted-foreground">
               {t('settings.mcp.tools.inputSchema.enum.allowedValues')}
             </span>
             {property.enum.map((enumValue, index) => (
@@ -99,7 +99,7 @@ const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectio
           renderSchemaProperties(property.properties, property.required, depth + 1)}
         {depth < MAX_NESTING_DEPTH && type === 'array' && itemsType === 'object' && items?.properties && (
           <div className="mt-2">
-            <span className="text-muted-foreground text-sm italic">items:</span>
+            <span className="text-sm text-muted-foreground italic">items:</span>
             {renderSchemaProperties(items.properties, items.required, depth + 1)}
           </div>
         )}
@@ -116,8 +116,8 @@ const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectio
       <div
         className={
           depth === 0
-            ? 'mt-1 min-w-0 select-text overflow-hidden rounded-md border border-border bg-background px-3'
-            : 'mt-2 ml-3 min-w-0 select-text border-border border-l pl-3'
+            ? 'mt-1 min-w-0 overflow-hidden rounded-md border border-border bg-background px-3 select-text'
+            : 'mt-2 ml-3 min-w-0 border-l border-border pl-3 select-text'
         }>
         {Object.entries(properties).map(([key, property]) =>
           renderProperty(key, property, required.includes(key), depth)
@@ -135,18 +135,23 @@ const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectio
       <ColFlex className="gap-4">
         {tool.description && (
           <div>
-            <h4 className="mb-2 font-bold text-foreground text-sm">{t('common.description')}</h4>
+            <h4 className="mb-2 text-sm font-bold text-foreground">{t('common.description')}</h4>
             <Markdown
               id={`mcp-tool-description-${tool.id}`}
               footnoteLabel={t('common.footnotes')}
-              className="font-normal text-muted-foreground text-sm">
+              linkLabels={{
+                externalLink: t('settings.doctor.actions.open_link'),
+                openLink: t('settings.doctor.actions.open_link'),
+                close: t('common.close')
+              }}
+              className="text-sm font-normal text-muted-foreground">
               {tool.description}
             </Markdown>
           </div>
         )}
         {hasInputSchema && properties && (
           <div>
-            <h4 className="mb-2 font-bold text-foreground text-sm">{t('settings.mcp.tools.inputSchema.label')}</h4>
+            <h4 className="mb-2 text-sm font-bold text-foreground">{t('settings.mcp.tools.inputSchema.label')}</h4>
             {renderSchemaProperties(properties, tool.inputSchema.required)}
           </div>
         )}

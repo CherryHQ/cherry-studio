@@ -200,7 +200,7 @@ export class StreamPaint {
       groups.set(name, ranges)
     }
     this.clear()
-    // Streamdown can commit the new block a frame after its source changes.
+    // The markdown renderer can commit the new block a frame after its source changes.
     for (const letter of this.letters) if (!active.has(letter.index)) this.births.delete(letter.index)
     for (const [index, born] of this.births) {
       if (index < this.source.length - 1024 || (!active.has(index) && now - born > this.settings.duration))

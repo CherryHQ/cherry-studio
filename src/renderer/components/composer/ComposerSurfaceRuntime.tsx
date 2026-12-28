@@ -51,6 +51,7 @@ import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
+import type { FileLocation } from '@renderer/types/fileLocation'
 import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
 import { readTextFile } from '@renderer/utils/file'
 import {
@@ -91,7 +92,11 @@ import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
-import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
+import {
+  COMPOSER_TOKEN_NODE_NAME,
+  type ComposerTokenRenderer,
+  resolveComposerTokenDeletionEnd
+} from './ComposerTokenNode'
 import {
   ComposerToolFooterActionsSync,
   ComposerToolMenu,
@@ -100,7 +105,11 @@ import {
 } from './ComposerToolRuntime'
 import type { ComposerInputFilePreviewAction } from './filePreview'
 import { createComposerFolderToken } from './folderToken'
-import { type InputHistoryDirection, shouldHandleInputHistoryNavigation } from './inputHistoryNavigation'
+import {
+  type InputHistoryDirection,
+  matchesHistoryRecallShortcut,
+  shouldHandleInputHistoryNavigation
+} from './inputHistoryNavigation'
 import { handleMarkdownCodeKey } from './markdownLivePreview/codeBlockKeys'
 import { hasMarkdownLivePreview, isMarkdownFencedCodePosition } from './markdownLivePreview/livePreviewPlugin'
 import { handleMarkdownFormatKey } from './markdownLivePreview/selectionFormatKeys'
@@ -136,7 +145,7 @@ import {
   type ComposerSerializedToken,
   createComposerSkillCommandToken
 } from './tokens'
-import { FileComposerToken } from './tokenView'
+import { FileComposerToken, ReferenceComposerToken } from './tokenView'
 import type { ComposerToolLauncher } from './toolLauncher'
 import { useCompactComposerPresentation } from './useCompactComposerPresentation'
 import { useComposerEditorFrameSizing } from './useComposerEditorFrameSizing'
@@ -358,6 +367,7 @@ export interface ComposerSurfaceProps {
   supportedExts: string[]
   setFiles: React.Dispatch<React.SetStateAction<ComposerAttachment[]>>
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: (path: string, location: FileLocation) => void
   filesCount: number
   isExpanded: boolean
   onExpandedChange: (expanded: boolean) => void
@@ -470,7 +480,10 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
     })
     const token = draft.tokens[0]
     if (token && shouldRemove(token)) {
-      ranges.push({ from: position, to: position + node.nodeSize })
+      ranges.push({
+        from: position,
+        to: position + node.nodeSize
+      })
     }
   })
 
@@ -478,7 +491,7 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
 
   const transaction = editor.state.tr
   for (const range of ranges.reverse()) {
-    transaction.delete(range.from, range.to)
+    transaction.delete(range.from, resolveComposerTokenDeletionEnd(transaction.doc, range.from, range.to))
   }
   editor.view.dispatch(transaction)
 }
@@ -701,6 +714,7 @@ export default function ComposerSurfaceRuntime({
   supportedExts,
   setFiles,
   previewInputFile,
+  onLocateFileRange,
   filesCount,
   isExpanded,
   onExpandedChange,
@@ -751,6 +765,7 @@ export default function ComposerSurfaceRuntime({
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
   const sendMessageShortcut = _sendMessageShortcut ?? resolveSendShortcut(preferredSendMessageShortcut)
+  const [historyRecall] = usePreference('chat.input.history_recall')
   const [preferredNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   const newlineShortcut = resolveNewlineShortcut(preferredNewlineShortcut, sendMessageShortcut)
   const [pasteLongTextAsFile] = usePreference('chat.input.paste_long_text_as_file')
@@ -784,6 +799,7 @@ export default function ComposerSurfaceRuntime({
   const sendDisabledRef = useRef(sendDisabled)
   const sendBlockedReasonRef = useRef(sendBlockedReason)
   const sendMessageShortcutRef = useRef(sendMessageShortcut)
+  const historyRecallRef = useRef(historyRecall)
   const newlineShortcutRef = useRef(newlineShortcut)
   const steerShortcutRef = useRef(steerShortcut)
   const markdownLivePreviewRef = useRef(markdownLivePreview)
@@ -810,6 +826,7 @@ export default function ComposerSurfaceRuntime({
     sendDisabledRef.current = sendDisabled
     sendBlockedReasonRef.current = sendBlockedReason
     sendMessageShortcutRef.current = sendMessageShortcut
+    historyRecallRef.current = historyRecall
     newlineShortcutRef.current = newlineShortcut
     steerShortcutRef.current = steerShortcut
     markdownLivePreviewRef.current = markdownLivePreview
@@ -819,6 +836,7 @@ export default function ComposerSurfaceRuntime({
     isInputHistoryActiveRef.current = isInputHistoryActive
     onInputHistoryNavigateRef.current = onInputHistoryNavigate
   }, [
+    historyRecall,
     filesCount,
     steerShortcut,
     markdownLivePreview,
@@ -1011,9 +1029,6 @@ export default function ComposerSurfaceRuntime({
   const compactMeasurementInputsRef = useRef({
     draftTokens,
     fontSize,
-    renderCompactControls,
-    renderPrimaryAction,
-    sendAccessory,
     text,
     tokens
   })
@@ -1023,32 +1038,17 @@ export default function ComposerSurfaceRuntime({
     const inputsChanged =
       previousInputs.draftTokens !== draftTokens ||
       previousInputs.fontSize !== fontSize ||
-      previousInputs.renderCompactControls !== renderCompactControls ||
-      previousInputs.renderPrimaryAction !== renderPrimaryAction ||
-      previousInputs.sendAccessory !== sendAccessory ||
       previousInputs.text !== text ||
       previousInputs.tokens !== tokens
 
     compactMeasurementInputsRef.current = {
       draftTokens,
       fontSize,
-      renderCompactControls,
-      renderPrimaryAction,
-      sendAccessory,
       text,
       tokens
     }
     if (inputsChanged) requestCompactMeasurement()
-  }, [
-    draftTokens,
-    fontSize,
-    renderCompactControls,
-    renderPrimaryAction,
-    requestCompactMeasurement,
-    sendAccessory,
-    text,
-    tokens
-  ])
+  }, [draftTokens, fontSize, requestCompactMeasurement, text, tokens])
   const toggleEditorExpandedRef = useRef(toggleEditorExpanded)
 
   useLayoutEffect(() => {
@@ -1679,10 +1679,29 @@ export default function ComposerSurfaceRuntime({
   const activateFilePreview = useCallback<ComposerInputFilePreviewAction>((input) => {
     return previewInputFileRef.current?.(input)
   }, [])
+  const onLocateFileRangeRef = useRef(onLocateFileRange)
+  useLayoutEffect(() => {
+    onLocateFileRangeRef.current = onLocateFileRange
+  }, [onLocateFileRange])
+  const locateFileRange = useCallback((path: string, location: FileLocation) => {
+    onLocateFileRangeRef.current?.(path, location)
+  }, [])
 
   const renderComposerToken = useCallback<ComposerTokenRenderer>(
     (token, { selected, nodeViewProps }) => {
       const currentToken = tokenByIdRef.current.get(token.id) ?? token
+      if (currentToken.kind === 'reference' && onLocateFileRangeRef.current) {
+        const referenceToken = currentToken as ComposerDraftToken & { kind: 'reference' }
+        return (
+          <ReferenceComposerToken
+            token={referenceToken}
+            selected={selected}
+            onLocateFileRange={locateFileRange}
+            onRemove={() => removeToken(referenceToken.id)}
+            removeLabel={t('common.delete')}
+          />
+        )
+      }
       if (currentToken.kind !== 'file') return undefined
 
       const fileToken = currentToken as ComposerDraftToken & { kind: 'file' }
@@ -1717,7 +1736,7 @@ export default function ComposerSurfaceRuntime({
         />
       )
     },
-    [activateFilePreview, handleShowPastedTextFileInInput, previewInputFile, removeToken, t]
+    [activateFilePreview, handleShowPastedTextFileInInput, locateFileRange, previewInputFile, removeToken, t]
   )
 
   const editorExtensions = useMemo(
@@ -1780,27 +1799,28 @@ export default function ComposerSurfaceRuntime({
           }
         }
 
-        if (
-          (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          !event.shiftKey &&
-          shouldHandleInputHistoryNavigation({
-            ...getComposerSelectionState(view, event.key, isInputHistoryActiveRef.current),
-            isComposing: event.isComposing,
-            isQuickPanelVisible: qp.isVisible && !exactCommandPanel,
-            key: event.key,
-            text: textRef.current
-          })
-        ) {
-          const direction: InputHistoryDirection = event.key === 'ArrowUp' ? 'up' : 'down'
-          const handled = onInputHistoryNavigateRef.current?.(direction) ?? false
-          if (handled) {
-            if (exactCommandPanel) qp.close()
-            event.preventDefault()
-            event.stopPropagation()
-            return true
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          const historyRecall = historyRecallRef.current
+          const isHistoryShortcut = historyRecall !== 'off' && matchesHistoryRecallShortcut(event, historyRecall)
+          if (
+            isHistoryShortcut &&
+            shouldHandleInputHistoryNavigation({
+              ...getComposerSelectionState(view, event.key, isInputHistoryActiveRef.current),
+              isHistoryShortcut,
+              isComposing: event.isComposing,
+              isQuickPanelVisible: qp.isVisible && !exactCommandPanel,
+              key: event.key,
+              text: textRef.current
+            })
+          ) {
+            const direction: InputHistoryDirection = event.key === 'ArrowUp' ? 'up' : 'down'
+            const handled = onInputHistoryNavigateRef.current?.(direction) ?? false
+            if (handled) {
+              if (exactCommandPanel) qp.close()
+              event.preventDefault()
+              event.stopPropagation()
+              return true
+            }
           }
         }
 

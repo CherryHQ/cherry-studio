@@ -104,7 +104,7 @@ it('uses a fresh Claude identity when the latest native token belongs to a forei
   expect(context.runtimeKind).toBe('claude-code')
   expect(context.nativeThreadId).not.toBe(foreignNativeId)
   expect(context.handoffStatus).toBe('pending')
-  expect(context.projectionState?.referenceHistory).toBe(true)
+  expect(context.handoffCutoffMessageId).toBe(current.id)
   expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', foreignNativeId, current.id)).toBeUndefined()
 })
 
@@ -122,11 +122,16 @@ it('accepts a native identity only for the matching Claude branch reservation', 
   const nativeId = randomUUID()
   application.get('DbService').withWriteTx((tx) => {
     const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
-    messages.stampMessageContextTx(tx, sessionId, [edited.id, pendingReply.id], reserved.id)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
   })
 
   expect(resolveClaudeBranchResumeToken(sessionId, '/test/claude', nativeId, pendingReply.id)).toBeUndefined()
-  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', nativeId, pendingReply.id)).toBe(nativeId)
+  const identity = resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', nativeId, pendingReply.id)
+  expect(identity).toBe(nativeId)
+  expect(prepareClaudeBranch(sessionId, '/test/claude', identity, pendingReply.id, true)).toMatchObject({
+    nativeThreadId: nativeId,
+    status: 'pending'
+  })
   expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/other-claude', nativeId, pendingReply.id)).toBeUndefined()
   expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', randomUUID(), pendingReply.id)).toBeUndefined()
 })
@@ -172,7 +177,7 @@ it('reuses the original configDir after replacing the first reply', () => {
   })
 })
 
-it('supersedes an incompatible active Claude configDir context even on an empty segment', () => {
+it('retains prior Claude configDir contexts across configDir switches and supersedes only matching configDir roots', () => {
   const original = contexts.activateContext(
     prepareClaudeBranch(sessionId, '/test/claude', 'cc-original').id,
     'cc-original',
@@ -187,8 +192,18 @@ it('supersedes an incompatible active Claude configDir context even on an empty 
 
   const settled = contexts.confirmNativeAdmission(switched.id)
   expect(settled?.activated).toMatchObject({ id: switched.id, status: 'active' })
-  expect(settled?.superseded.map((row) => row.id)).toContain(original.id)
+  expect(settled?.superseded).toEqual([])
+  expect(contexts.context(original.id).status).toBe('active')
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(true)
+
+  // Switching back on an empty segment reuses original; activating a fresh matching configDir supersedes only it.
+  expect(prepareClaudeBranch(sessionId, '/test/claude').id).toBe(original.id)
+  const replacement = prepareClaudeBranch(sessionId, '/test/claude', 'cc-replacement')
+  expect(replacement.id).not.toBe(original.id)
+  const replaced = contexts.confirmNativeAdmission(replacement.id)
+  expect(replaced?.superseded.map((row) => row.id)).toEqual([original.id])
   expect(contexts.context(original.id).status).toBe('reclaimable')
+  expect(contexts.context(switched.id).status).toBe('active')
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
 })
 

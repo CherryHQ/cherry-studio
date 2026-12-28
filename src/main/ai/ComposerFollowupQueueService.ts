@@ -18,7 +18,7 @@ import type { WindowId } from '@shared/ipc/types'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { type CanonicalFilePath, canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
 
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '../core/lifecycle'
+import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '../core/lifecycle'
 import { agentSessionService } from '../data/services/AgentSessionService'
 import { getMetadataByPath } from '../services/file'
 import { isSameOrInside } from '../utils/file'
@@ -98,6 +98,10 @@ function bytes(data: unknown): Uint8Array | undefined {
 @DependsOn(['AiStreamManager', 'FileManager', 'WindowManager'])
 export class ComposerFollowupQueueService extends BaseService {
   private readonly queues = new Map<string, QueueRecord>()
+  private readonly _onSessionChanged = new Emitter<string>()
+
+  /** Fired whenever an agent session's composer follow-up queue changes membership. */
+  public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
 
   protected onInit(): void {
     const windows = application.get('WindowManager')
@@ -185,6 +189,10 @@ export class ComposerFollowupQueueService extends BaseService {
 
   /** Wake delivery scheduling once the composer queue no longer owns the next turn. */
   private notifyDeliveryQueue(topicId: string): void {
+    const baseTopicId = topicId.split(':edit:', 1)[0]
+    if (isAgentSessionTopic(baseTopicId)) {
+      this._onSessionChanged.fire(extractAgentSessionId(baseTopicId))
+    }
     const record = this.existingRecord(topicId)
     if (record && !record.paused && (record.items.length > 0 || record.sendingIds.size > 0)) return
     if (!isAgentSessionTopic(topicId)) return
@@ -295,6 +303,15 @@ export class ComposerFollowupQueueService extends BaseService {
 
   hasQueuedItemsForSession(topicId: string): boolean {
     return [...this.queues.keys()].some((key) => key === topicId || key.startsWith(`${topicId}:edit:`))
+  }
+
+  listQueuedAgentSessionIds(): string[] {
+    const sessionIds = new Set<string>()
+    for (const key of this.queues.keys()) {
+      const baseTopicId = key.split(':edit:', 1)[0]
+      if (isAgentSessionTopic(baseTopicId)) sessionIds.add(extractAgentSessionId(baseTopicId))
+    }
+    return [...sessionIds]
   }
 
   async send(topicId: string, id: string): Promise<boolean> {

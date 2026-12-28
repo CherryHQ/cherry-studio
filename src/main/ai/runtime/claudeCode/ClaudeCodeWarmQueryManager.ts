@@ -3,13 +3,12 @@ import { createHash } from 'node:crypto'
 import type { Options, WarmQuery } from '@anthropic-ai/claude-agent-sdk'
 
 import { application } from '@application'
-import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import {
   claudeBranchQueryIdentity,
   prepareClaudeBranch,
-  resolveClaudeBranchResumeToken
+  resolveClaudeResumeToken
 } from '@main/ai/runtime/claudeCode/claudeContext'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -204,15 +203,11 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       const warmRequest = await buildClaudeCodeWarmQueryRequestForAgentSession(sessionId)
       if (!warmRequest) return
       const configDir = resolveClaudeConfigDirectory(warmRequest.options.env)
-      const storedResume = resolveClaudeBranchResumeToken(
-        sessionId,
-        configDir,
-        messages.getLastRuntimeResumeToken(sessionId) ?? undefined
-      )
-      const context = prepareClaudeBranch(sessionId, configDir, storedResume, undefined, true)
+      const claudeResume = resolveClaudeResumeToken(sessionId, configDir)
+      const context = prepareClaudeBranch(sessionId, configDir, claudeResume, undefined, true)
       warmRequest.options = {
         ...warmRequest.options,
-        ...claudeBranchQueryIdentity(context, storedResume)
+        ...claudeBranchQueryIdentity(context, claudeResume)
       }
       if (await this.prewarm(await this.withTraceEnv(sessionId, warmRequest), usageId)) usageId = undefined
     } catch (error) {

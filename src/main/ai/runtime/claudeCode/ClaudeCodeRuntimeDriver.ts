@@ -4,7 +4,9 @@ import { validate as isUuid } from 'uuid'
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { loggerService } from '@logger'
+import { resolveBranchOwnership } from '@main/ai/agentSession/threadOwnership'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
@@ -71,7 +73,15 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   async start(): Promise<this | UnavailableNativeContext> {
     // Route with the host-chosen model, not a fresh DB read: a live turn's connection must serve
     // the model captured when that turn was created, even if the agent was edited since.
-    const storedResume = messages.getLastRuntimeResumeToken(this.input.sessionId, this.input.branchHead)
+    const branchHead =
+      this.input.branchHead ??
+      getAgentSessionHead(application.get('DbService').getDb(), this.input.sessionId) ??
+      undefined
+    const ownership = branchHead ? resolveBranchOwnership(this.input.sessionId, branchHead) : undefined
+    const storedResume =
+      !ownership?.branchContext || ownership.branchContext.row.runtimeKind === 'claude-code'
+        ? messages.getLastRuntimeResumeToken(this.input.sessionId, branchHead)
+        : null
     const request = await buildClaudeCodeQueryRequestForAgentSession(
       this.input.sessionId,
       storedResume,
@@ -83,7 +93,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.headless === true,
       this.input.permissionModeOverride,
       this.input.useAgentDefaultModel === true,
-      this.input.branchHead
+      branchHead
     )
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
@@ -97,12 +107,12 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.sessionId,
       resolveClaudeConfigDirectory(request.options.env),
       this.input.nativeSessionId,
-      this.input.branchHead
+      branchHead
     )
     this.context = this.prepareContext(
       request.options.env,
       validatedResume ?? validatedNativeSessionId,
-      this.input.branchHead,
+      branchHead,
       true
     )
     if (!this.context.nativeThreadId || !isUuid(this.context.nativeThreadId))
@@ -124,7 +134,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       abortController: this.abortController,
       spawnClaudeCodeProcess: createSpawnClaudeCodeProcess(coldProcessDiagnostics)
     }
-    if (!options.resume) this.resumeToken = undefined
+    this.resumeToken = options.resume
     // Env is part of the warm signature, so a traced turn asks with the OTEL vars merged in and can
     // never match a query parked without them: the mismatch cold-starts and disposes the stale park,
     // which is exactly what tracing needs (env is fixed at spawn). No trace branch required here.

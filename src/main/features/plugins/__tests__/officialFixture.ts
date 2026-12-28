@@ -9,7 +9,7 @@ import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
 import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
-export async function officialFixture(extraId?: string) {
+export async function officialFixture(entries?: { server: string; ui?: string }, extraId?: string) {
   const catalog = generateKeyPairSync('ed25519')
   const host = {
     platform: 'linux-x64',
@@ -20,15 +20,19 @@ export async function officialFixture(extraId?: string) {
   const assets = new Map<string, Buffer>()
   const releases: Release[] = []
   const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
+  if (entries && !entries.ui) delete manifest.extensions['com.cherryai.studio'].native.ui
   const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
   if (extraId) targets.push({ name: extraId, version: '1.0.0' })
   for (const { name, version } of targets) {
     const archive = packFixture(
       new Map([
         ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
-        ...['server', 'ui'].map(
+        ...Object.keys(manifest.extensions['com.cherryai.studio'].native).map(
           (side) =>
-            [`com.cherryai.studio/${side}/index.mjs`, Buffer.from('throw new Error("unexpected execution")')] as const
+            [
+              `com.cherryai.studio/${side}/index.mjs`,
+              Buffer.from(entries?.[side as keyof typeof entries] ?? 'throw new Error("unexpected execution")')
+            ] as const
         )
       ])
     )

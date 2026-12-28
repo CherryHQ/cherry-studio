@@ -10,8 +10,9 @@ import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
   inspectTurnBranchTx,
-  resolveBranchOwnershipTx,
-  resolveExecutionTransition
+  planSessionTransition,
+  resolveBranchContextAllocationTx,
+  resolveBranchOwnershipTx
 } from '@main/ai/agentSession/threadOwnership'
 
 export function resolveClaudeBranchResumeToken(
@@ -23,15 +24,10 @@ export function resolveClaudeBranchResumeToken(
   const db = application.get('DbService').getDb()
   const normalizedConfigDir = configDir || null
   const head = messageId ?? getAgentSessionHead(db, sessionId)
-  if (head) {
-    const existing = inspectTurnBranchTx(db, sessionId, head, 'claude-code').branchContext?.row
-    if (existing && existing.status !== 'reclaimable') {
-      if (existing.runtimeKind !== 'claude-code' || (existing.runtimeMeta?.configDir ?? null) !== normalizedConfigDir)
-        return undefined
-      return existing.status === 'active' ? (existing.nativeThreadId ?? undefined) : undefined
-    }
-  }
-  if (!candidate) return undefined
+  const view = head && inspectTurnBranchTx(db, sessionId, head, 'claude-code')
+  if (view && view.kind === 'reserved_pending' && view.branchContext.row.status === 'pending') return undefined
+  const resume = resolveClaudeResumeToken(sessionId, configDir, head ?? undefined)
+  if (resume || !candidate || !view || view.branchContext || view.hasVisibleHistory) return resume
   return contexts.hasClaudeNativeThreadTx(db, sessionId, normalizedConfigDir, candidate) ? candidate : undefined
 }
 
@@ -46,10 +42,23 @@ export function resolveClaudeBranchNativeIdentity(
   const head = messageId ?? getAgentSessionHead(db, sessionId)
   if (!head) return undefined
   const existing = inspectTurnBranchTx(db, sessionId, head, 'claude-code').branchContext?.row
-  if (!existing || existing.status === 'reclaimable') return undefined
+  if (!existing || existing.status === 'reclaimable' || existing.projectionState?.nativePrefixDiverged) return undefined
   if (existing.runtimeKind !== 'claude-code' || (existing.runtimeMeta?.configDir ?? null) !== (configDir || null))
     return undefined
   return existing.nativeThreadId === candidate ? candidate : undefined
+}
+
+export function resolveClaudeResumeToken(
+  sessionId: string,
+  configDir: string,
+  branchHead?: string
+): string | undefined {
+  const { plan } = planSessionTransition(
+    sessionId,
+    { kind: 'claude-code', claudeConfigDir: configDir || null },
+    branchHead
+  )
+  return plan.kind === 'reuse' || plan.kind === 'resume_with_delta' ? plan.context.nativeThreadId : undefined
 }
 
 export function prepareClaudeBranch(
@@ -63,42 +72,22 @@ export function prepareClaudeBranch(
   agentSessionService.assertIndependentSession(sessionId)
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const view = inspectTurnBranchTx(
+    const normalizedConfigDir = configDir || null
+    const allocation = resolveBranchContextAllocationTx(
       tx,
       sessionId,
+      { kind: 'claude-code', claudeConfigDir: normalizedConfigDir },
       messageId ?? getAgentSessionHead(tx, sessionId) ?? root,
-      'claude-code'
+      { canReuse: (row) => opening || !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
     )
-    const existing = view.branchContext?.row
-    const normalizedConfigDir = configDir || null
-    if (
-      existing &&
-      existing.status !== 'reclaimable' &&
-      existing.runtimeKind === 'claude-code' &&
-      (existing.runtimeMeta?.configDir ?? null) === normalizedConfigDir
-    ) {
-      if (opening || !nativeId || existing.nativeThreadId === nativeId) {
-        return existing
-      }
+    if (allocation.kind === 'reuse') {
+      return allocation.context
     }
-    const plan = resolveExecutionTransition({
-      target: {
-        kind: 'claude-code',
-        agentId: '',
-        agentUpdatedAt: '',
-        claudeConfigDir: normalizedConfigDir
-      },
-      branchContext: view.branchContext,
-      branchHead: view.settledHead,
-      hasVisibleHistory: view.hasVisibleHistory
-    })
     const cutoff =
-      plan.kind === 'create_fresh' &&
-      plan.handoffCutoffMessageId &&
-      (Boolean(view.branchContext) || !nativeId || opening)
-        ? plan.handoffCutoffMessageId
-        : opening && !nativeId && view.hasVisibleHistory
-          ? view.settledHead
+      allocation.cutoffMessageId && (Boolean(allocation.branchContext) || !nativeId || opening)
+        ? allocation.cutoffMessageId
+        : opening && !nativeId && allocation.hasVisibleHistory
+          ? allocation.preTurnBranchHead
           : null
     const boundImmediately = Boolean(db && nativeId)
     return contexts.reserveBranchTx(tx, {
@@ -108,8 +97,7 @@ export function prepareClaudeBranch(
       nativeThreadId: nativeId ?? uuid(),
       status: boundImmediately ? 'active' : 'pending',
       handoffCutoffMessageId: cutoff,
-      handoffStatus: cutoff ? 'pending' : 'none',
-      projectionState: cutoff || (opening && !nativeId) ? { referenceHistory: true } : undefined
+      handoffStatus: cutoff ? 'pending' : 'none'
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)

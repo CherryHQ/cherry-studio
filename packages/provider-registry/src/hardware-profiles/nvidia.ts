@@ -22,6 +22,18 @@ export default [
         fit: 'recommended',
         variant: { modelId: 'gemma-4-12b-it', format: 'gguf', quant: 'Q4_K_M' },
         priority: 2
+      },
+      {
+        contextSize: 32768,
+        fit: 'recommended',
+        variant: { modelId: 'qwen3-5-9b', format: 'gguf', quant: 'Q4_K_M' },
+        priority: 3
+      },
+      {
+        contextSize: 32768,
+        fit: 'recommended',
+        variant: { modelId: 'qwen3-5-4b', format: 'gguf', quant: 'UD-Q4_K_XL' },
+        priority: 4
       }
     ],
     profileId: 'nvidia-rtx5080-16g'

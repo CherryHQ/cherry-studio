@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Varsayılan uygulamayla aç",
   "file_preview.unsupported.description": "Bu dosya türü henüz önizlenemiyor.",
   "file_preview.unsupported.title": "Önizleme kullanılamıyor",
+  "preview.dialog": "İletişim Kutusunu Aç",
   "preview.flip_horizontal": "Yatay Çevir",
   "preview.flip_vertical": "Dikey Çevir",
   "preview.label": "Önizleme",

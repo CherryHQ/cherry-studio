@@ -214,7 +214,7 @@ synchronous document sessions, and a bounded asynchronous snapshot executor. It 
 React nor application services; metadata access does not initialize WASM. Import this subpath
 instead of the component entry in workers and editor adapters.
 
-`createCodeHighlightPlugin({ execute, themes })` connects Streamdown to a snapshot executor.
+`createCodeHighlightPlugin({ execute, themes })` connects the Markdown renderer to a snapshot executor.
 Standalone Markdown defaults to a shared local executor and GitHub light/dark themes. The app
 injects its renderer worker executor and viewer theme preferences. Adopted message editors use the same selected code palette; generic CodeMirror editors and standalone UI consumers retain their own themes.
 
@@ -234,7 +234,7 @@ compiled from Rust to WASM). `renderMermaidSvg(source, { theme, diagramId })` lo
 per realm on first use and measures labels with an `OffscreenCanvas`, so it runs on the page or in a
 Web Worker; the app runs it in a worker. A worker must load the theme's `fontFaces` first, which
 `renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
-The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
+The Markdown `withMermaid()` preset uses the same renderer.
 
 ### Charts
 
