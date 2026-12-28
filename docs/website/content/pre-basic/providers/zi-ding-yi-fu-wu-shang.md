@@ -135,6 +135,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://pass.wafer.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `GLM-5.3`、`Kimi-K3.1-Pro`、`DeepSeek-V4.1-Flash` 等模型 ID。实时模型列表可查看 [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models)，模型说明见 [Wafer 文档](https://docs.wafer.ai/serverless/models)。
 
+## 使用 ModelTunnel 作为自定义 AI 服务商
+
+[ModelTunnel](https://modeltunnel.ai/) 提供统一的多模型 API 网关，使用一个 API Key 即可调用 GPT、Claude、Gemini、DeepSeek、Seedream 与 Seedance 等模型，同时兼容 OpenAI 与 Anthropic 协议。
+
+1. **获取 API 密钥：** 登录 [modeltunnel.ai](https://modeltunnel.ai/)（新用户可领 $1.00 免费试用，支持支付宝与微信扫码充值），在控制台 `/api` 创建 `sk-mt-...` 密钥。
+2. **添加自定义服务商：**
+   * **提供商名称：** `ModelTunnel`
+   * **API 密钥：** 填入您的 `sk-mt-...` 密钥。
+   * **端点设置 → OpenAI：** `https://modeltunnel.ai/v1`
+   * **端点设置 → Anthropic：** `https://modeltunnel.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“获取模型列表”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `gpt-5.3-codex`、`claude-opus-5-6`、`gemini-4-neon`、`deepseek-v4-1-flash-261017` 等模型 ID。完整实时模型列表与价格可查看 [https://modeltunnel.ai/models](https://modeltunnel.ai/models) 与 [https://modeltunnel.ai/zh/pricing](https://modeltunnel.ai/zh/pricing)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
