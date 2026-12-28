@@ -1,18 +1,14 @@
-import { randomUUID } from 'node:crypto'
-
 import { application } from '@application'
 import { redactionAuditService } from '@data/services/RedactionAuditService'
 import { redactionEntryService } from '@data/services/RedactionEntryService'
 import { loggerService } from '@logger'
 import {
   DEFAULT_REDACTION_SETTINGS,
-  RedactionWhitelistItemSchema,
   type RedactionLiveEvent,
   type RedactionPreferences,
   type RedactionRetentionDays,
   type RedactionSettings,
-  RedactionWhitelistItemSchema,
-  validateCustomRulePattern
+  RedactionWhitelistItemSchema
 } from '@shared/data/types/redaction'
 import type { InputFor } from '@shared/ipc/types'
 
@@ -142,10 +138,23 @@ export class RedactionService {
   }
 
   async updateSettings(change: InputFor<'redaction.update_settings'>): Promise<void> {
+    switch (change.action) {
+      case 'addRule':
+        return redactionEntryService.addRule(change.rule)
+      case 'toggleRule':
+        return redactionEntryService.toggleRule(change.id, change.enabled)
+      case 'removeRule':
+        return redactionEntryService.removeRule(change.id)
+      case 'addWhitelistItem':
+        return redactionEntryService.addWhitelistItem(change.value, change.note)
+      case 'removeWhitelistItem':
+        return redactionEntryService.removeWhitelistItem(change.id)
+    }
+
     // PreferenceService updates its cache before awaiting notifications. Keep the read and write in one turn.
     const preferences = application.get('PreferenceService')
     const current = preferences.get('feature.redaction.settings')
-    const save = (patch: Partial<RedactionSettings>) =>
+    const save = (patch: Partial<RedactionPreferences>) =>
       preferences.set('feature.redaction.settings', { ...current, ...patch })
 
     switch (change.action) {
@@ -156,27 +165,6 @@ export class RedactionService {
         return save({ [change.action]: change.value })
       case 'setLayer':
         return save({ layers: { ...current.layers, [change.layer]: change.enabled } })
-      case 'addRule':
-        if (validateCustomRulePattern(change.rule.pattern, change.rule.isRegex)) {
-          throw new Error('Invalid redaction rule pattern')
-        }
-        return save({ customRules: [...current.customRules, { ...change.rule, id: `rule-${randomUUID()}` }] })
-      case 'toggleRule':
-        return save({
-          customRules: current.customRules.map((rule) =>
-            rule.id === change.id ? { ...rule, enabled: change.enabled } : rule
-          )
-        })
-      case 'removeRule':
-        return save({ customRules: current.customRules.filter((rule) => rule.id !== change.id) })
-      case 'addWhitelistItem': {
-        if (current.whitelist.some((item) => item.value === change.value)) return
-        const note = change.note?.trim()
-        const item = { id: `wl-${randomUUID()}`, value: change.value, ...(note ? { note } : {}), createdAt: Date.now() }
-        return save({ whitelist: [...current.whitelist, item] })
-      }
-      case 'removeWhitelistItem':
-        return save({ whitelist: current.whitelist.filter((item) => item.id !== change.id) })
       case 'setProviderExemption':
         return save({
           exemptProviderIds: change.exempt

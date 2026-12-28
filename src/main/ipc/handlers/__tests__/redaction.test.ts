@@ -1,7 +1,10 @@
+import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
+import { redactionRuleTable, redactionWhitelistTable } from '@data/db/schemas/redactionEntry'
+import { redactionEntryService } from '@data/services/RedactionEntryService'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { redactionRequestSchemas } from '@shared/ipc/schemas/redaction'
 import type { InputFor } from '@shared/ipc/types'
@@ -24,6 +27,7 @@ const update = (change: InputFor<'redaction.update_settings'>, senderId = 'setti
   router.dispatch('redaction.update_settings', change, { senderId })
 
 describe('redaction commands', () => {
+  const dbh = setupTestDatabase()
   beforeEach(() => {
     vi.clearAllMocks()
     MockMainPreferenceServiceUtils.resetMocks()
@@ -71,20 +75,24 @@ describe('redaction commands', () => {
 
     audit.revealOriginalByHash.mockReturnValueOnce(value)
     await expect(add()).resolves.toEqual({ added: true })
-    expect(MockMainPreferenceServiceUtils.getPreferenceValue(key)).toMatchObject({ whitelist: [{ value }] })
+    expect(redactionEntryService.getEntries()).toMatchObject({ whitelist: [{ value }] })
+    expect(MockMainPreferenceServiceExport.preferenceService.set).not.toHaveBeenCalled()
   })
 
   it('edits individual layers and list entries without losing other windows or audit additions', async () => {
     const rule = { name: 'Project', pattern: 'private', enabled: true, category: 'custom', isRegex: false } as const
     MockMainPreferenceServiceUtils.setPreferenceValue(key, {
-      ...DEFAULT_REDACTION_SETTINGS,
+      ...DefaultPreferences.default[key],
       layers: { secrets: true, rules: true, localModel: false },
-      customRules: [{ ...rule, id: 'existing' }],
-      whitelist: [{ id: 'remove', value: 'obsolete', createdAt: 1 }],
       exemptProviderIds: ['old'],
       exemptModelIds: ['p::m']
     })
 
+    dbh.db
+      .insert(redactionRuleTable)
+      .values({ ...rule, id: 'existing' })
+      .run()
+    dbh.db.insert(redactionWhitelistTable).values({ id: 'remove', value: 'obsolete', createdAt: 1 }).run()
     await Promise.all([
       update({ action: 'setLayer', layer: 'secrets', enabled: false }),
       update({ action: 'setLayer', layer: 'rules', enabled: false }, 'detached'),
@@ -99,13 +107,17 @@ describe('redaction commands', () => {
 
     expect(MockMainPreferenceServiceUtils.getPreferenceValue(key)).toMatchObject({
       layers: { secrets: false, rules: false, localModel: false },
+      exemptProviderIds: ['new'],
+      exemptModelIds: ['p::m']
+    })
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(key)).not.toHaveProperty('whitelist')
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(key)).not.toHaveProperty('customRules')
+    expect(redactionEntryService.getEntries()).toMatchObject({
       customRules: [
         { id: 'existing', enabled: false },
         { name: 'New', pattern: 'private' }
       ],
-      whitelist: [{ value: 'from-audit' }, { value: 'local' }],
-      exemptProviderIds: ['new'],
-      exemptModelIds: ['p::m']
+      whitelist: [{ value: 'from-audit' }, { value: 'local' }]
     })
   })
 
