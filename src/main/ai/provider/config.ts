@@ -1162,7 +1162,11 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
   // only the entry endpoint: `resolveEffectiveEndpoint` picks the model's
   // first endpoint type, so a base-host generation entry must not hide a
   // full-URL edit counterpart (multipart edits would otherwise stay on the
-  // generation base host), and vice versa.
+  // generation base host), and vice versa. Only endpoints the model declares
+  // use their own configured bucket: a model without the requested operation
+  // keeps standard resolution (the resolved entry endpoint), so a
+  // generation-only model with a reference image stays on its resolved
+  // generation base instead of borrowing the provider's edit bucket.
   if (
     ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION ||
     ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
@@ -1172,21 +1176,22 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
     const genIsFull = Boolean(genRaw?.trim() && isFullImageRequestUrl(genRaw))
     const editIsFull = Boolean(editRaw?.trim() && isFullImageRequestUrl(editRaw))
     if (genIsFull || editIsFull) {
-      // Each operation goes to its own configured destination: a full URL
-      // as-is, or a configured base host with the SDK operation join on that
-      // host — never the entry endpoint when the operation has its own.
-      const genDest = resolveImageOperationDest(
-        genRaw,
-        ctx.actualProvider,
-        ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
-        '/images/generations'
-      )
-      const editDest = resolveImageOperationDest(
-        editRaw,
-        ctx.actualProvider,
-        ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
-        '/images/edits'
-      )
+      // Each declared operation goes to its own configured destination: a
+      // full URL as-is, or a configured base host with the SDK operation
+      // join on that host.
+      const genDeclared = ctx.model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) ?? false
+      const editDeclared = ctx.model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) ?? false
+      const genDest = genDeclared
+        ? resolveImageOperationDest(
+            genRaw,
+            ctx.actualProvider,
+            ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+            '/images/generations'
+          )
+        : null
+      const editDest = editDeclared
+        ? resolveImageOperationDest(editRaw, ctx.actualProvider, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, '/images/edits')
+        : null
       const entryRaw = ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT ? editRaw : genRaw
       const entryDest = ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT ? editDest : genDest
       const sdkBaseURL =
@@ -1200,12 +1205,21 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
       // the operation suffix joined onto it — it must not borrow the other
       // operation's configured destination.
       const entryIsBlank = !entryRaw?.trim()
+      const entryIsFull = Boolean(entryRaw?.trim() && isFullImageRequestUrl(entryRaw))
       const sdkDest = (suffix: '/images/generations' | '/images/edits'): string | null =>
         sdkBaseURL.trim() ? appendImageOperation(sdkBaseURL, suffix) : null
-      const resolvedGenDest =
-        genDest ?? (entryIsBlank ? sdkDest('/images/generations') : entryDest) ?? editDest ?? sdkBaseURL
-      const resolvedEditDest =
-        editDest ?? (entryIsBlank ? sdkDest('/images/edits') : entryDest) ?? genDest ?? sdkBaseURL
+      // An operation the model does not declare keeps the resolved entry
+      // endpoint: a full resolved URL is a complete endpoint and is posted
+      // as-is; a base-host resolved URL keeps the standard SDK operation
+      // join (suffix inserted before any query) on that base.
+      const undeclaredDest = (suffix: '/images/generations' | '/images/edits'): string =>
+        entryIsFull ? sdkBaseURL : (sdkDest(suffix) ?? entryDest ?? sdkBaseURL)
+      const resolvedGenDest = genDeclared
+        ? (genDest ?? (entryIsBlank ? sdkDest('/images/generations') : entryDest) ?? editDest ?? sdkBaseURL)
+        : undeclaredDest('/images/generations')
+      const resolvedEditDest = editDeclared
+        ? (editDest ?? (entryIsBlank ? sdkDest('/images/edits') : entryDest) ?? genDest ?? sdkBaseURL)
+        : undeclaredDest('/images/edits')
 
       return {
         providerId: 'openai-compatible',

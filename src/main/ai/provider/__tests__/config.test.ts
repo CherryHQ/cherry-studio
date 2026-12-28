@@ -2280,7 +2280,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'custom-distinct',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
@@ -2360,7 +2360,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'custom-query-edit',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
@@ -2466,7 +2466,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'custom-mixed-edit-base',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
@@ -2517,7 +2517,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'custom-mixed-gen-base',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
@@ -2693,7 +2693,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'custom-blank-gen-entry',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
@@ -2752,7 +2752,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'custom-blank-edit-entry',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
@@ -2794,6 +2794,185 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
 
       expect(seen).toEqual([genFull, 'https://relay.example/v1/images/edits'])
+    })
+
+    it('keeps the resolved generation base for a generation-only model when editing (#25653)', async () => {
+      const provider = makeProvider({
+        id: 'custom-undeclared-edit',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://gen.example/v1?tenant=x' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example/v2.1/modify' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-undeclared-edit',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      // The model does not declare editing, so it keeps standard resolution:
+      // the resolved generation base with the SDK operation join, not the
+      // provider's configured edit full URL.
+      expect(settings.baseURL).toBe('https://gen.example/v1?tenant=x')
+      expect(config.imageOperationBaseURLs).toEqual({
+        generation: 'https://gen.example/v1/images/generations?tenant=x',
+        edit: 'https://gen.example/v1/images/edits?tenant=x'
+      })
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+      await imageModel.doGenerate(baseOptions)
+
+      expect(seen).toEqual([
+        'https://gen.example/v1/images/edits?tenant=x',
+        'https://gen.example/v1/images/generations?tenant=x'
+      ])
+    })
+
+    it('keeps the resolved edit base for an edit-only model when generating (#25653)', async () => {
+      const provider = makeProvider({
+        id: 'custom-undeclared-gen',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://gen.example/v2.1/gen?tenant=x' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example/v1?tenant=y' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-undeclared-gen',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      // The model does not declare generation, so it keeps standard
+      // resolution on the resolved edit base, not the generation full URL.
+      expect(settings.baseURL).toBe('https://edit.example/v1?tenant=y')
+      expect(config.imageOperationBaseURLs).toEqual({
+        generation: 'https://edit.example/v1/images/generations?tenant=y',
+        edit: 'https://edit.example/v1/images/edits?tenant=y'
+      })
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate(baseOptions)
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+
+      expect(seen).toEqual([
+        'https://edit.example/v1/images/generations?tenant=y',
+        'https://edit.example/v1/images/edits?tenant=y'
+      ])
+    })
+
+    it('keeps a full generation URL as-is for a generation-only model when editing (#25653)', async () => {
+      const genFull = 'https://gen.example/v2.1/gen?tenant=x'
+      const provider = makeProvider({
+        id: 'custom-undeclared-edit-full',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: genFull },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example/v2.1/edit' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-undeclared-edit-full',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      // A full resolved URL is the model's complete endpoint: an undeclared
+      // edit stays on it as-is instead of borrowing the edit bucket.
+      expect(settings.baseURL).toBe(genFull)
+      expect(config.imageOperationBaseURLs).toEqual({ generation: genFull, edit: genFull })
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+      await imageModel.doGenerate(baseOptions)
+
+      expect(seen).toEqual([genFull, genFull])
     })
 
     it.each([

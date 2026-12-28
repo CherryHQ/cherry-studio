@@ -1711,17 +1711,17 @@ describe('AiService', () => {
           }
         })
       )
-      // Generation-only declaration: the entry endpoint stays generation, so
-      // only the full-URL routing wrapper can send the multipart edit to the
-      // edit host — and only the operation serving URL can authenticate its
-      // result download.
+      // Dual declaration: AiService selects the edit endpoint for a prompt
+      // with reference images, and the full-URL routing wrapper serves the
+      // multipart edit from the edit URL — only the operation serving URL
+      // can authenticate its result download.
       mockModelGetByKey.mockReturnValue(
         makeModel({
           id: uniqueModelId,
           providerId: 'test-provider',
           apiModelId: 'test-model',
           capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
-          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
         })
       )
       mockProviderResolveApiKey.mockReturnValue({ value: apiKey, apiKeySelection: { attribution: 'unknown' } })
