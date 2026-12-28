@@ -143,6 +143,37 @@ describe('PluginRegistryService', () => {
     expect(teardown).toHaveBeenCalledOnce()
   })
 
+  it('keeps staged version controls private when the router is released before publication', async () => {
+    mockSurfaceWindows()
+    const activated = vi.fn()
+    service.onDidActivate(activated)
+    let release: () => void
+    const mod = defineServerPlugin({
+      id: 'cherry.example',
+      setup(ctx) {
+        const contract = implement({ ping: pingContract.ping }).$context<CallContext>()
+        const router = ctx.registerRpcRouter(
+          contract.router({ ping: contract.ping.handler(async () => ({ reply: 'ready' })) })
+        )
+        release = () => router.dispose()
+        ctx.registerSurfaces({
+          declaration: { versionControl: { version: 1, branch: { id: 'status' } } },
+          identity: async () => 'local',
+          read: async () => ({ actions: [] })
+        })
+      }
+    })
+    const prepared = await service.preparePlugin(mod, 1, new AbortController().signal)
+    try {
+      release!()
+      expect(prepared.publish).toThrow('Missing version control RPC router')
+      expect(activated).not.toHaveBeenCalled()
+      expect(service.getSurfaces(mod.id, 1)).toBeUndefined()
+    } finally {
+      await prepared.dispose()
+    }
+  })
+
   it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
     const id = 'cherry.demo'
     const { reset, pooled } = mockSurfaceWindows()

@@ -12,7 +12,7 @@ Host platform SDK providing domain clients and defining Cherry Studio's plugin r
 | Ask the host to perform an operation | The domain client supplied by the host | Host domain |
 | Describe a summary from a server plugin | The [GenUI authoring entry](src/server/genUi.ts) at `./gen-ui` | The host renders validated data |
 | Keep local state in an approved summary or dynamic header | [Worker adapter](src/worker/index.ts) at `./gen-ui/worker` | Each mount owns its React state. Cherry renders its controls. |
-| Request native version control controls | [Surface declaration](src/server/surfaces.ts) and the [control contract](../../plugins/vcs/src/contract/controls.ts) | The host binds each declared slot to the publishing server’s RPC router |
+| Request version control slots | [Surface declaration](src/server/surfaces.ts) and [control contract](../../plugins/vcs/src/contract/controls.ts) | Requires a desktop advertising SDK `^1.3.0`. Keep the publishing server’s RPC router registered for the lifetime of its controls. |
 | Render host UI inside a page | Component exports under `./ui` or `./ui/agent` | Host UI |
 | Let the host call your plugin | The slot, hook, provisioner or extension point declared by the host | Host declaring the call site |
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
