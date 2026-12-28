@@ -2319,7 +2319,9 @@ export class McpRuntimeService extends BaseService {
         if (
           !items.some((item) => {
             if (item.id === server.id || !item.baseUrl) return false
-            const baseUrl = item.baseUrl === MASKED_VAULT_SECRET ? this.getServerById(item.id).baseUrl : item.baseUrl
+            const baseUrl = item.baseUrl.includes(MASKED_VAULT_SECRET)
+              ? this.getServerById(item.id).baseUrl
+              : item.baseUrl
             return baseUrl === server.baseUrl
           })
         ) {

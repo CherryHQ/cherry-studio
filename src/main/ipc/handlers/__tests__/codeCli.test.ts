@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { VaultLockedError } from '@data/vault/VaultService'
 import { codeCliRequestSchemas } from '@shared/ipc/schemas/codeCli'
+import { CLI_API_GATEWAY_PROVIDER_ID } from '@shared/types/codeCli'
 import { CodeCli } from '@shared/types/codeCli'
 
 import { codeCliHandlers } from '../codeCli'
@@ -21,6 +23,23 @@ const ctx = { senderId: 'w1' }
 
 describe('codeCliHandlers', () => {
   describe('code_cli.read_config', () => {
+    it('shows a masked preview with a locked vault', async () => {
+      codeCliService.readConfigFiles.mockResolvedValueOnce([
+        { target: 'codex-auth', path: 'auth.json', content: '{"OPENAI_API_KEY":"fixture-key","other":true}' }
+      ])
+      vi.spyOn(application.get('PreferenceService'), 'get').mockImplementationOnce(() => {
+        throw new VaultLockedError()
+      })
+      const { files } = await codeCliHandlers['code_cli.read_config'](
+        {
+          targets: ['codex-auth'],
+          preview: { cliTool: CodeCli.OPENAI_CODEX, providerId: CLI_API_GATEWAY_PROVIDER_ID }
+        },
+        ctx
+      )
+      expect(files[0].content).toBe('{"OPENAI_API_KEY":"••••••••[external]","other":true}')
+    })
+
     it('propagates non-ENOENT read errors to the router error model instead of swallowing them', async () => {
       codeCliService.readConfigFiles.mockRejectedValue(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
 

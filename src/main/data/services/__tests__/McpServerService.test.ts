@@ -39,6 +39,20 @@ describe('McpServerService', () => {
     return values
   }
 
+  it.each(['accessToken', 'api-key', 'sig', 'signature', 'X-Amz-Signature'])(
+    'protects the %s URL query value',
+    (key) => {
+      const prefix = 'https://example.test/mcp?signal=ok&' + key + '='
+      const baseUrl = prefix + 'fixture-token'
+      const { id } = mcpServerService.create({ name: 'remote', type: 'sse', baseUrl })
+      expect(mcpServerService.getById(id).baseUrl).toBe(prefix + '••••••••')
+      expect(dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).get()?.baseUrl).toMatch(
+        /^__cherry_vault_v1__:/
+      )
+      expect(mcpServerService.getByIdWithSecrets(id).baseUrl).toBe(baseUrl)
+    }
+  )
+
   it('rejects moving a masked password into the former token slot', () => {
     const server = mcpServerService.create({ name: 'args', command: 'npx', args: ['--token', 'A', '--password', 'B'] })
     const args = mcpServerService.getById(server.id).args!

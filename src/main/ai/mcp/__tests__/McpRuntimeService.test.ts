@@ -28,11 +28,13 @@ import { BaseService } from '@main/core/lifecycle'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+import { maskMcpUrl } from '@shared/utils/vault'
 
 import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
 import type * as ExternalMcpConnectionModule from '../connections/ExternalMcpConnection'
 import type { McpConnectionEvents } from '../connections/McpConnection'
 import { mcpPackageService } from '../McpPackageService'
+import { oauthServerUrlHash } from '../oauth/storage'
 
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
@@ -1047,6 +1049,26 @@ describe('McpRuntimeService connection ownership', () => {
     } finally {
       getPathSpy.mockRestore()
       fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps shared OAuth storage until the last server with a masked URL is removed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-oauth-'))
+    const paths = vi.spyOn(application, 'getPath').mockReturnValue(dir)
+    try {
+      const service = new McpRuntimeService()
+      const baseUrl = 'https://example.test/mcp?token=fixture'
+      const file = path.join(dir, oauthServerUrlHash(baseUrl) + '_oauth.json')
+      fs.writeFileSync(file, '{}')
+      getByIdMock.mockImplementation((id) => ({ ...server, id, baseUrl }))
+      listServersMock.mockReturnValueOnce({ items: [{ ...server, id: 'second', baseUrl: maskMcpUrl(baseUrl) }] })
+      await service.removeServer('first')
+      expect(fs.existsSync(file)).toBe(true)
+      await service.removeServer('second')
+      expect(fs.existsSync(file)).toBe(false)
+    } finally {
+      paths.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 

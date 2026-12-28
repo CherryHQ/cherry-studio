@@ -1,5 +1,6 @@
 import { application } from '@application'
 import { providerService } from '@data/services/ProviderService'
+import { VaultLockedError } from '@data/vault/VaultService'
 import { cliFallbackToken, createCliConfigDraftFiles, getAdapter } from '@shared/cliConfig'
 import type { codeCliRequestSchemas } from '@shared/ipc/schemas/codeCli'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -20,12 +21,17 @@ export const codeCliHandlers: IpcHandlersFor<typeof codeCliRequestSchemas> = {
     const { cliTool, providerId } = input.preview
     const token = getAdapter(cliTool)?.extractConnection(createCliConfigDraftFiles(files))?.apiKey
     if (!token) return { files }
-    const keys = isApiGatewayProviderId(providerId)
-      ? [application.get('PreferenceService').get('feature.api_gateway.api_key')]
-      : providerService.getApiKeysForRuntime(providerId, { enabled: true }).map((entry) => entry.key)
-    if (!keys.length && token === cliFallbackToken(providerService.getByProviderId(providerId), cliTool))
-      return { files }
-    const matches = keys.includes(token)
+    let matches = false
+    try {
+      const keys = isApiGatewayProviderId(providerId)
+        ? [application.get('PreferenceService').get('feature.api_gateway.api_key')]
+        : providerService.getApiKeysForRuntime(providerId, { enabled: true }).map((entry) => entry.key)
+      if (!keys.length && token === cliFallbackToken(providerService.getByProviderId(providerId), cliTool))
+        return { files }
+      matches = keys.includes(token)
+    } catch (error) {
+      if (!(error instanceof VaultLockedError)) throw error
+    }
     const replacement = matches ? MASKED_VAULT_SECRET : MASKED_VAULT_SECRET + '[external]'
     return {
       files: files.map((file) => {

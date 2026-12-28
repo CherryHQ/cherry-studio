@@ -40,14 +40,27 @@ export const preferenceSecret = (scope: string, key: string, ...path: string[]) 
 export const channelField = (id: string, key: string) => target('channels', [id, key], 'channel.config')
 export const mcpField = (id: string, path: string[], schema: string) => target('mcp', [id, ...path], schema)
 
-const sensitiveUrlQuery = new Set(['api_key', 'apikey', 'token', 'access_token', 'key', 'secret', 'auth', 'password'])
+const sensitiveUrlQuery = new Set([
+  'apikey',
+  'token',
+  'accesstoken',
+  'key',
+  'secret',
+  'auth',
+  'password',
+  'sig',
+  'signature',
+  'xamzsignature'
+])
+const isSensitiveUrlQuery = (key: string) => sensitiveUrlQuery.has(key.toLowerCase().replace(/[-_]/g, ''))
+
 export function maskMcpUrl(value: string) {
   if (!containsUrlCredential(value)) return value
   const url = new URL(value)
   if (url.username) url.username = MASKED_VAULT_SECRET
   if (url.password) url.password = MASKED_VAULT_SECRET
   for (const key of new Set(url.searchParams.keys())) {
-    if (sensitiveUrlQuery.has(key.toLowerCase())) url.searchParams.set(key, MASKED_VAULT_SECRET)
+    if (isSensitiveUrlQuery(key)) url.searchParams.set(key, MASKED_VAULT_SECRET)
   }
   return url.href.replaceAll(encodeURIComponent(MASKED_VAULT_SECRET), MASKED_VAULT_SECRET)
 }
@@ -55,11 +68,7 @@ export function maskMcpUrl(value: string) {
 export function containsUrlCredential(value: string): boolean {
   try {
     const url = new URL(value)
-    return Boolean(
-      url.username ||
-      url.password ||
-      [...url.searchParams.keys()].some((key) => sensitiveUrlQuery.has(key.toLowerCase()))
-    )
+    return Boolean(url.username || url.password || [...url.searchParams.keys()].some(isSensitiveUrlQuery))
   } catch {
     return false
   }
