@@ -160,6 +160,7 @@ import {
 } from '@shared/data/types/uiParts'
 import type { SerializedError } from '@shared/types/error'
 
+import { hashStoredToolOutputsTx, updateHashJsonValue } from './agentSessionContentHash'
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor, type RuntimeForkCheckpoint } from './agentSessionForkContract'
@@ -183,7 +184,6 @@ import {
   orderAgentSessionPath,
   readAgentSessionAncestry,
   readAgentSessionMessagePartIdsTx,
-  readAgentSessionPath,
   readBranchCacheToken,
   recordVerifiedBranchAncestors,
   recordVerifiedPosSuffix,
@@ -2002,17 +2002,29 @@ export class AgentSessionMessageService {
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)
     if (resolution.kind !== 'ready')
       throw new AgentSessionEditError(resolution.kind === 'invalid' ? 'invalid_target' : 'checkpoint_unsupported')
-    const rows = readAgentSessionPath(tx, sessionId)
-    const user = rows.find((row) => row.id === messageId)
-    if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
+    // Keep stored rows compact; tool output bytes are streamed directly from SQLite below.
+    const rows = readStoredAgentSessionPath(tx, sessionId)
+    const storedUser = rows.find((row) => row.id === messageId)
+    if (!storedUser || storedUser.role !== 'user' || storedUser.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
     if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
+    const user = {
+      ...storedUser,
+      data: hydrateAgentSessionMessageDataTx(tx, storedUser.id, storedUser.data)
+    }
+    const hash = createHash('sha256')
+    updateHashJsonValue(hash, { source, rows })
+    hashStoredToolOutputsTx(
+      tx,
+      rows.map((row) => row.id),
+      hash
+    )
     return {
       ...source,
       rows,
       user,
       plan: resolution.plan,
-      version: createHash('sha256').update(JSON.stringify({ source, rows })).digest('hex')
+      version: hash.digest('hex')
     }
   }
 
