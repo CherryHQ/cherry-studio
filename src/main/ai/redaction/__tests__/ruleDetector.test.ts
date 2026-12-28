@@ -37,6 +37,15 @@ describe('ruleDetector (L2)', () => {
     expect(values).not.toContain('1.2.3.4')
   })
 
+  it('ends an IPv4 match before sentence punctuation without matching versions or dotted names', () => {
+    const text =
+      'version 1.2.3.4. v2.3.4.5. 10.20.30.40.example host.10.20.30.40 10.20.30.40.5 The server is at 10.20.30.40.'
+    const spans = detectRules(text, { settings: DEFAULT_REDACTION_SETTINGS })
+    expect(spans).toEqual([
+      expect.objectContaining({ category: 'ip_address', start: text.lastIndexOf('10.20.30.40'), end: text.length - 1 })
+    ])
+  })
+
   it('applies custom literal and regex rules while skipping invalid or disabled rules safely', () => {
     const settings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,

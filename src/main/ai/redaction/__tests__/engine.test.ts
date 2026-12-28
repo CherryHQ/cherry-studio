@@ -16,6 +16,33 @@ describe('redaction engine and false-positive filter', () => {
     expect(spans.map((s) => s.value)).toEqual(['real@example.com'])
   })
 
+  it('protects the whole phone number and custom match even when the regex contains groups', () => {
+    const text = '+86-13800138000 / +86 13800138000 / 13800138000 ACME-123456 BETA-654321'
+    const spans = detectSensitiveSpans(text, {
+      ...DEFAULT_REDACTION_SETTINGS,
+      customRules: [
+        { id: '1', name: 'Order', pattern: '(ACME|BETA)-(\\d{6})', isRegex: true, category: 'custom', enabled: true }
+      ]
+    })
+    expect(spans.map((s) => text.slice(s.start, s.end))).toEqual([
+      '+86-13800138000',
+      '+86 13800138000',
+      '13800138000',
+      'ACME-123456',
+      'BETA-654321'
+    ])
+  })
+
+  it('selects assignment values by offset, including quoted JSON with escapes', () => {
+    const text = 'PASSWORD=PASSWORD\nDB_PASS=\'alpha beta gamma\'\n{"password":"one \\"two\\" three"}'
+    const spans = detectSensitiveSpans(text, DEFAULT_REDACTION_SETTINGS)
+    expect(spans.map((s) => [s.start, text.slice(s.start, s.end)])).toEqual([
+      [9, 'PASSWORD'],
+      [text.indexOf('alpha'), 'alpha beta gamma'],
+      [text.indexOf('one'), 'one \\"two\\" three']
+    ])
+  })
+
   it('resolves overlaps deterministically preferring secret > rule > local_model', () => {
     const apiKey = 'sk-proj-1234567890abcdefghijklmnop'
     const settings: RedactionSettings = {
@@ -60,6 +87,15 @@ describe('redaction engine and false-positive filter', () => {
     expect(spans).toEqual([])
   })
 
+  it('keeps credentials and query parameters out of connection previews', () => {
+    const uri = new URL('postgresql://db.example/app')
+    uri.username = 'alice'
+    uri.password = 'demo'
+    uri.searchParams.set('password', 'woodlands')
+    const spans = detectSensitiveSpans(uri.href, DEFAULT_REDACTION_SETTINGS)
+    expect(spans.map(({ value, category }) => maskValuePreview(value, category))).toEqual(['postgresql://****'])
+  })
+
   it('respects layer toggles and generates masked previews and deterministic hashes', () => {
     const offSettings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,
@@ -71,9 +107,7 @@ describe('redaction engine and false-positive filter', () => {
     expect(maskValuePreview('13812345678', 'phone')).toBe('138****5678')
     expect(maskValuePreview('alice@example.com', 'email')).toBe('a***@example.com')
     expect(maskValuePreview('abc', 'custom')).toBe('***')
-    expect(maskValuePreview('postgres://admin:secret123@db:5432/app', 'connection_string')).toBe(
-      'postgres://admin:****@db:5432/app'
-    )
+    expect(maskValuePreview('postgres://admin:secret123@db:5432/app', 'connection_string')).toBe('postgres://****')
     expect(hashRedactionValue('alice@example.com')).toBe(hashRedactionValue('alice@example.com'))
     expect(hashRedactionValue('alice@example.com')).not.toBe(hashRedactionValue('bob@example.com'))
   })

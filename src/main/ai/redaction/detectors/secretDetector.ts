@@ -5,8 +5,6 @@ import type { DetectedSpan, DetectionContext } from '../types'
 interface PatternSpec {
   category: RedactionCategory
   regex: RegExp
-  /** Capture group index holding only the sensitive value; 0 uses the whole match. */
-  group?: number
   confidence?: number
 }
 
@@ -33,8 +31,7 @@ const SECRET_PATTERNS: readonly PatternSpec[] = [
   // Authorization Bearer tokens (capture token only so header prefix stays readable)
   {
     category: 'token',
-    regex: /\bBearer\s+([A-Za-z0-9._~+/=-]{20,})/gi,
-    group: 1,
+    regex: /\bBearer\s+([A-Za-z0-9._~+/=-]{20,})/dgi,
     confidence: 0.95
   },
   // Database / broker connection strings with embedded credentials
@@ -47,8 +44,7 @@ const SECRET_PATTERNS: readonly PatternSpec[] = [
   {
     category: 'password',
     regex:
-      /\b(?:API_KEY|APIKEY|ACCESS_KEY|SECRET_KEY|CLIENT_SECRET|PRIVATE_SECRET|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|PASSWORD|PASSWD|DB_PASS)\s*[:=]\s*["']?([^\s"',;}{]{8,256})["']?/gi,
-    group: 1,
+      /\b(?:API_KEY|APIKEY|ACCESS_KEY|SECRET_KEY|CLIENT_SECRET|PRIVATE_SECRET|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|PASSWORD|PASSWD|DB_PASS)\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n])+)"|'((?:\\[^\r\n]|[^'\\\r\n])+)'|([^\s"',;}{]{8,}))/dgi,
     confidence: 0.9
   }
 ]
@@ -57,16 +53,11 @@ const PLACEHOLDER_VALUE_RE =
   /^(?:true|false|null|undefined|none|example|changeme|placeholder|your[_-]?key|\*{3,}|\$\{[^}]+\}|<[^>]+>)$/i
 
 function pushMatch(spans: DetectedSpan[], match: RegExpExecArray, spec: PatternSpec): void {
-  const groupIndex = spec.group ?? 0
-  const captured = match[groupIndex]
-  if (!captured) return
-
-  let start = match.index
-  if (groupIndex > 0) {
-    const relative = match[0].indexOf(captured)
-    if (relative < 0) return
-    start += relative
-  }
+  // The value may also occur in the key. Use the matched group's actual offsets.
+  const group = match.findIndex((value, index) => index > 0 && value !== undefined)
+  const captured = group === -1 ? match[0] : match[group]
+  const start = group === -1 ? match.index : match.indices?.[group]?.[0]
+  if (!captured || start === undefined) return
 
   // Skip obvious template/example placeholders in config snippets to avoid false positives.
   if (spec.category === 'password' && PLACEHOLDER_VALUE_RE.test(captured)) {
