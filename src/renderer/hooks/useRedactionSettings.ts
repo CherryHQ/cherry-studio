@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -11,9 +12,16 @@ import type {
 } from '@shared/data/types/redaction'
 import type { InputFor } from '@shared/ipc/types'
 
-export function useRedactionSettings() {
+export function useRedactionSettings(loadEntries = true) {
   const { t } = useTranslation()
-  const [settings] = usePreference('feature.redaction.settings')
+  const [preferences] = usePreference('feature.redaction.settings')
+  const { data: entries, refetch } = useQuery('/redaction/entries', { enabled: loadEntries })
+  useDataChange(loadEntries ? '/redaction/entries' : [], () => void refetch())
+  const settings: RedactionSettings = {
+    ...preferences,
+    customRules: entries?.customRules ?? [],
+    whitelist: entries?.whitelist ?? []
+  }
 
   // Subscribe to committed preferences and send only the user's edit, never a stale window snapshot.
   const updateSettings = async (change: InputFor<'redaction.update_settings'>) => {

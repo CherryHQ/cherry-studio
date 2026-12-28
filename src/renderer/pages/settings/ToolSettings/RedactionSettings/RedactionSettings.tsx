@@ -13,9 +13,9 @@ type RedactionTab = 'overview' | 'config'
 
 export function RedactionSettings() {
   const { t } = useTranslation()
-  const controller = useRedactionSettings()
-  const { settings } = controller
   const [activeTab, setActiveTab] = useState<RedactionTab>('config')
+  const controller = useRedactionSettings(activeTab === 'config')
+  const { settings } = controller
 
   const { data: overview } = useQuery('/redaction/overview', {
     query: { days: settings.retentionDays }
