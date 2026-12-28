@@ -5,6 +5,7 @@ import { streamText, wrapLanguageModel, type LanguageModelMiddleware } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
@@ -84,6 +85,16 @@ describe('privacyRedactionFeature', () => {
   })
 
   afterEach(() => MockApplicationUtils.resetServices())
+
+  it('uses saved protection while the gateway accepts requests before application readiness', () => {
+    MockApplicationUtils.setService('PreferenceService', { get: () => enabled })
+    const ready = vi.spyOn(application, 'isReady').mockReturnValue(false)
+    try {
+      expect(redactionService.isEnabled()).toBe(true)
+    } finally {
+      ready.mockRestore()
+    }
+  })
 
   it('bypasses immediately when disabled and exempts local or configured providers', () => {
     vi.spyOn(redactionService, 'getSettings').mockReturnValue({ ...DEFAULT_REDACTION_SETTINGS, enabled: false })

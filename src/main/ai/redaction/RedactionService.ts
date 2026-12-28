@@ -51,7 +51,7 @@ export class RedactionService {
   getSettings(): DetectionSettings {
     let preferences: RedactionPreferences
     try {
-      preferences = application.get('PreferenceService').get('feature.redaction.settings')
+      return application.get('PreferenceService').get('feature.redaction.settings') ?? DEFAULT_REDACTION_SETTINGS
     } catch {
       return DEFAULT_REDACTION_SETTINGS
     }
