@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router'
 import {
   type LucideIcon,
   Check,
@@ -43,6 +42,7 @@ import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { useNavigateToWork } from '@renderer/hooks/agent/useNavigateToWork'
 import { useLocalModelSnapshot } from '@renderer/hooks/useLocalModel'
 import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
 import { useLocalModelResidency } from '@renderer/hooks/useLocalModelResidency'
@@ -381,6 +381,7 @@ const ModelRow = memo(function ModelRow({
   const downloadProgress = stage === 'runtime' ? (runtimePercent ?? percent) : percent
   const isChat = task === 'llm'
   const ready = status === 'ready'
+  const hasLocalFiles = ready || Boolean(keptBytes) || Boolean(versions?.pending)
   const [pending, setPending] = useState(false)
   const manage = async (
     route: 'local_model.load' | 'local_model.unload' | 'local_model.cancel_load' | 'local_model.update_runtime'
@@ -593,7 +594,7 @@ const ModelRow = memo(function ModelRow({
       ) : (
         action
       )}
-      {(ready || isChat || sources.length > 0) && (
+      {(hasLocalFiles || isChat || sources.length > 0) && (
         <DropdownMenu modal={false}>
           <Tooltip title={t('common.more')} asChild>
             <DropdownMenuTrigger asChild>
@@ -652,7 +653,7 @@ const ModelRow = memo(function ModelRow({
                 ))}
               </>
             )}
-            {ready && (
+            {hasLocalFiles && (
               <>
                 {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
                 <DropdownMenuItem
@@ -702,7 +703,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
   initialId
 }) => {
   const { t } = useTranslation()
-  const navigate = useNavigate()
+  const navigateToWork = useNavigateToWork()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const agentCreated = useRef(false)
   const { data, error, isLoading, reload, refreshInstallation } = useLocalModelCatalog()
@@ -941,9 +942,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
             }
             setAgentModel(null)
           }}
-          onStartConversation={async (agentId) => {
-            await navigate({ to: '/app/agents', search: { agentId } })
-          }}
+          onStartConversation={(agentId) => navigateToWork({ agentId })}
         />
       )}
     </div>

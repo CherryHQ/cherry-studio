@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import { FlattenedSign } from 'jose'
 import { expect, it, onTestFinished } from 'vitest'
+import { parse } from 'yaml'
 
 import { packFixture } from '../../src/main/features/plugins/__tests__/npmFixture'
 import type { Catalog } from '../../src/main/features/plugins/package/official/contracts'
@@ -13,10 +14,20 @@ import {
   assetUrl,
   catalogHeader,
   maxCatalogBytes,
+  pinnedCatalogKey,
   verifyCatalog,
   verifyOfficialRelease
 } from '../../src/main/features/plugins/package/official/trust'
 import { npmMetadata } from './package'
+
+it('queues schema publication alongside releases without replacing pending catalog revocations', () => {
+  const release = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
+  const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
+  for (const policy of [release.concurrency, schemas.jobs.publish.concurrency]) {
+    expect(policy).toMatchObject({ group: 'official-plugin-publication', queue: 'max' })
+    expect(policy['cancel-in-progress']).not.toBe(true)
+  }
+})
 
 const other = generateKeyPairSync('ed25519')
 const catalog = generateKeyPairSync('ed25519')
@@ -44,13 +55,18 @@ async function checkpoint(path: string, value: Catalog) {
 
 const cli = run.bind(null, catalog.publicKey)
 
+it('requires the protected variable to match the host catalog pin', () => {
+  expect(run(pinnedCatalogKey(), undefined, 'verify-pin')).toEqual({ verified: true })
+  expect(() => run(catalog.publicKey, undefined, 'verify-pin')).toThrow('Unexpected catalog')
+}, 30000)
+
 function fixture(source = 'throw new Error("never import"); export default {}') {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-release-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const archive = packFixture(
     new Map([
       ['plugin.json', readFileSync('plugins/github/plugin.json')],
-      ...['server', 'ui'].map((side) => [`com.cherryai.studio/${side}/index.mjs`, Buffer.from(source)] as const)
+      ['com.cherryai.studio/server/index.mjs', Buffer.from(source)]
     ]),
     npmMetadata({ pluginId: 'cherry.github', version: '1.0.0' }, sha)
   )
@@ -58,6 +74,11 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
   writeFileSync(path, archive.bytes)
   return { archive, path, out: join(dir, 'catalog.json') }
 }
+
+it('refuses to publish an independently built module with an unsupported import', () => {
+  const { path } = fixture('import main from "@main/application"; export default main')
+  expect(() => cli(undefined, 'check', path, sha)).toThrow('Unexpected external import')
+}, 30000)
 
 it('checks an npm tarball and publishes a catalog that the host can renew and revoke', async () => {
   const { archive, path, out } = fixture()
@@ -76,7 +97,7 @@ it('checks an npm tarball and publishes a catalog that the host can renew and re
       platform: 'darwin-arm64',
       channel: 'stable',
       cherry: '2.3.0',
-      sdk: '1.0.0'
+      sdk: '1.2.0'
     }
   } as const
   expect((await verifyOfficialRelease(input)).integrity).toBe(archive.integrity)

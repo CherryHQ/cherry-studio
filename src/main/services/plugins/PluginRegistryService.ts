@@ -4,24 +4,30 @@ import path from 'node:path'
 
 import { application } from '@application'
 import {
+  assertPluginValueCloneable,
   assertValidPluginId,
   assertValidPluginSettingKey,
+  createPluginEventMeta,
   type Disposable,
   DisposableStore,
+  hasPluginEventSchema,
   isDefinedPluginEvent,
   isValidPluginSettingKey,
   PLUGIN_SETTINGS_KEY_PREFIX,
   COMMAND_REPLACEMENT_SETTING,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
   type PluginRpcCallRequest,
   type PluginRpcCallResponse,
   type PluginRuntimeState,
-  toDisposable
+  toDisposable,
+  validatePluginEventPayload
 } from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
   type AnyRouter,
+  createPluginCache,
   isDefinedServerPlugin,
   type PluginCacheHandle,
   invokePluginRpc,
@@ -36,23 +42,30 @@ import { loggerService } from '@logger'
 import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
+import { parsePluginIdFromUiSharedCacheKey, pluginUiSharedCachePrefix } from '@shared/data/cache/pluginCacheKey'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
+import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 import { HookRegistry } from './HookRegistry'
 import { createHostApiDispatcher } from './host/hostApi'
 import type { HostApiIpcCaller, HostApiIpcRequest, ResolvedPluginCaller } from './host/ipcTransport'
 import type { HostApiCallResponse } from './host/runtime'
+import { pluginPaths } from './pluginPaths'
+import {
+  PLUGIN_MEMORY_CACHE_MAX_ENTRIES,
+  PLUGIN_PERSIST_CACHE_FILE,
+  PluginPersistCacheStore
+} from './pluginPersistCache'
 import { createServerPluginApi } from './serverPluginApi'
+import { SurfacePublication } from './SurfacePublication'
 
 const logger = loggerService.withContext('PluginRegistryService')
 
 function toLogError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
 }
-
-const MAX_PLUGIN_CACHE_ENTRIES = 500
 
 interface MemoryCacheEntry {
   value: unknown
@@ -66,10 +79,16 @@ interface ActivationSession {
   readonly inFlightOperations: Set<Promise<void>>
   readonly lifetime: AbortController
   rpc?: { router: AnyRouter }
+  surfaces?: SurfacePublication
   disposed: boolean
 }
 
 interface PluginRecord {
+  staged: boolean
+  pages?: ReadonlyMap<string, string>
+  workers?: SurfaceWorkers
+  failedCleanups?: ActivationSession['asyncCleanups']
+  retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
   readonly version: string
   runtimeState: PluginRuntimeState
@@ -105,19 +124,64 @@ export class PluginRegistryService extends BaseService {
   private readonly activeCalls = new Map<string, AbortController>()
   private readonly hostApiDispatcher = createHostApiDispatcher()
   private readonly settingsGenerations = new Map<string, number>()
+  private readonly cacheEpochs = new Map<string, number>()
+  private readonly bootId = randomUUID()
+  private readonly persistCacheStore = new PluginPersistCacheStore((pluginId) =>
+    path.join(application.getPath('feature.plugins.cache', pluginId), PLUGIN_PERSIST_CACHE_FILE)
+  )
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
+  private readonly sharedCacheWriteValidator = (key: string, value: unknown): boolean => {
+    const pluginId = parsePluginIdFromUiSharedCacheKey(key)
+    if (!pluginId || value === undefined) return true
+    if (typeof value !== 'object' || value === null || !('cacheEpoch' in value)) return false
+    const incomingEpoch = (value as { readonly cacheEpoch?: unknown }).cacheEpoch
+    if (typeof incomingEpoch !== 'number' || !Number.isInteger(incomingEpoch)) return false
+    return incomingEpoch === this.getPluginCacheEpoch(pluginId)
+  }
+
+  private ensureSharedCacheWriteFence(): void {
+    try {
+      const cacheService = application.get('CacheService') as
+        | { setSharedWriteValidator?: (validator?: (key: string, value: unknown) => boolean) => void }
+        | undefined
+      cacheService?.setSharedWriteValidator?.(this.sharedCacheWriteValidator)
+    } catch {
+      // CacheService may not be registered in minimal unit test containers.
+    }
+  }
+
+  protected override onInit(): void {
+    this.ensureSharedCacheWriteFence()
+  }
 
   protected async onDestroy(): Promise<void> {
+    try {
+      const cacheService = application.get('CacheService') as
+        | { setSharedWriteValidator?: (validator?: (key: string, value: unknown) => boolean) => void }
+        | undefined
+      cacheService?.setSharedWriteValidator?.(undefined)
+    } catch {
+      // Ignore missing CacheService in minimal test containers.
+    }
     this._onDidActivate.dispose()
     this.hostApiDispatcher.dispose()
     for (const call of this.activeCalls.values()) call.abort()
     this.activeCalls.clear()
     for (const pluginId of [...this.plugins.keys()]) {
-      await this.deactivatePlugin(pluginId, 'disposed')
+      await this.runAsyncCleanup(pluginId, async () => {
+        await this.deactivatePlugin(pluginId, 'disposed')
+      })
     }
+    this.cacheEpochs.clear()
+    this.persistCacheStore.clearAllMemoryMirrors()
   }
 
   async registerPlugin(mod: ServerPluginModule, { activate = true } = {}) {
+    this.reserve(mod)
+    return activate ? this.activatePlugin(mod.id) : this.getRuntime(mod.id)
+  }
+
+  private reserve(mod: ServerPluginModule) {
     assertValidPluginId(mod.id)
     if (
       !isDefinedServerPlugin(mod) ||
@@ -130,6 +194,7 @@ export class PluginRegistryService extends BaseService {
       throw new PluginError(PluginErrorCode.CONFLICT, `Plugin "${mod.id}" is already registered`)
     }
     const record: PluginRecord = {
+      staged: false,
       module: mod,
       version: mod.version ?? '0.0.1',
       runtimeState: 'dormant',
@@ -139,7 +204,91 @@ export class PluginRegistryService extends BaseService {
       memoryCache: new Map()
     }
     this.plugins.set(mod.id, record)
-    return activate ? this.activatePlugin(mod.id) : this.getRuntime(mod.id)
+    return record
+  }
+
+  // Failed setup can leave cleanup work before the activation owner receives a handle.
+  retrySetupCleanup(pluginId: string) {
+    return this.plugins.get(pluginId)?.retrySetupCleanup?.()
+  }
+
+  /** Register privately until the manager commits the verified installation. */
+  async preparePlugin(
+    mod: ServerPluginModule,
+    generation: number,
+    signal: AbortSignal,
+    pages?: ReadonlyMap<string, string>,
+    workers?: SurfaceWorkers
+  ) {
+    signal.throwIfAborted()
+    const retry = this.retrySetupCleanup(mod.id)
+    if (retry) {
+      await retry
+      signal.throwIfAborted()
+    }
+    const record = this.reserve(mod)
+    const id = mod.id
+    record.staged = true
+    record.pages = pages
+    record.workers = workers
+    record.failedCleanups = []
+    record.generation = generation - 1
+    const dispose = async () => {
+      if (this.plugins.get(id) !== record) return
+      record.staged = true
+      await this.deactivatePlugin(id)
+      if (this.plugins.get(id) === record) this.plugins.delete(id)
+    }
+    // Setup may be waiting for its own onDispose callback to cancel an operation.
+    const cancel = () => {
+      void this.deactivatePlugin(id).catch((error) => logger.error('Plugin cancellation failed', toLogError(error)))
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const state = await this.activatePlugin(id)
+      signal.throwIfAborted()
+      if (state.runtimeState !== 'activating') throw new Error(state.lastError ?? 'Preparation interrupted')
+      return {
+        publish: () => {
+          signal.throwIfAborted()
+          if (
+            this.plugins.get(id) !== record ||
+            record.runtimeState !== 'activating' ||
+            record.generation !== generation
+          )
+            throw new Error('Stale server registration')
+          record.staged = false
+          this.publishActivation(record)
+        },
+        dispose
+      }
+    } catch (error) {
+      // Setup failed before the caller received a disposal handle. Keep it until cleanup succeeds.
+      record.retrySetupCleanup = dispose
+      await dispose()
+      throw error
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+  }
+
+  private publishActivation(record: PluginRecord) {
+    record.runtimeState = 'active'
+    this._onDidActivate.fire(record.module.id)
+  }
+
+  getSurfaces(pluginId: string, generation: number) {
+    const record = this.plugins.get(pluginId)
+    const session = record?.activeSession
+    if (
+      record?.staged ||
+      record?.runtimeState !== 'active' ||
+      session?.generation !== generation ||
+      session.disposed ||
+      session.lifetime.signal.aborted
+    )
+      return
+    return session.surfaces
   }
 
   getRuntime(pluginId: string): Pick<PluginRecord, 'runtimeState' | 'generation' | 'lastError'> {
@@ -152,20 +301,55 @@ export class PluginRegistryService extends BaseService {
     }
   }
 
-  clearPluginCache(pluginId: string): void {
+  getPluginCacheEpoch(pluginId: string): number {
+    return this.cacheEpochs.get(pluginId) ?? 0
+  }
+
+  getClearToken(pluginId: string): { readonly bootId: string; readonly cacheEpoch: number } {
+    return { bootId: this.bootId, cacheEpoch: this.getPluginCacheEpoch(pluginId) }
+  }
+
+  bumpPluginCacheEpoch(pluginId: string): number {
+    const next = (this.cacheEpochs.get(pluginId) ?? 0) + 1
+    this.cacheEpochs.set(pluginId, next)
+    return next
+  }
+
+  /** Clears disposable memory/persisted/shared caches and advances the out-of-band cacheEpoch barrier. */
+  clearPluginCacheStorage(pluginId: string): number {
+    this.ensureSharedCacheWriteFence()
+    this.plugins.get(pluginId)?.memoryCache.clear()
+    this.clearPersistedPluginCache(pluginId)
+    this.clearSharedPluginCache(pluginId)
+    return this.bumpPluginCacheEpoch(pluginId)
+  }
+
+  private clearSharedPluginCache(pluginId: string): void {
+    try {
+      application.get('CacheService')?.deleteSharedByPrefix?.(pluginUiSharedCachePrefix(pluginId))
+    } catch {
+      // CacheService may be unavailable in minimal lifecycle teardown or unit tests.
+    }
+  }
+
+  clearPluginCache(pluginId: string): { readonly bootId: string; readonly cacheEpoch: number } {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    record.memoryCache.clear()
-    this.clearPersistedPluginCache(pluginId)
-    this.purgePluginDirectory('feature.plugins.cache', pluginId)
-    this.broadcastStorageCleared({ pluginId, scope: 'cache' })
+    const cacheEpoch = this.clearPluginCacheStorage(pluginId)
+    // Broadcast committed epoch invalidation even if physical directory removal fails.
+    try {
+      this.purgePluginCacheDirectory(pluginId)
+    } finally {
+      this.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
+    }
+    return { bootId: this.bootId, cacheEpoch }
   }
 
   /**
    * Allows host domains to declare live filesystem paths inside a plugin's data
-   * directory that must not be removed during Clear Data (inversion of control so
+   * directory that must not be removed during Clear Data or uninstall (inversion of control so
    * the plugin runtime stays decoupled from concrete host domains).
    */
   registerProtectedDataPathsProvider(provider: (pluginId: string) => readonly string[]): Disposable {
@@ -175,7 +359,14 @@ export class PluginRegistryService extends BaseService {
     })
   }
 
+  assertProtectedDataPathsReady(): void {
+    // IPC can accept destructive requests before the workspace provider registers.
+    if (!this.protectedDataPathProviders.size)
+      throw new IpcError(IpcErrorCode.INTERNAL, 'Protected plugin paths unavailable')
+  }
+
   getProtectedDataPaths(pluginId: string): string[] {
+    this.assertProtectedDataPathsReady()
     const protectedPaths: string[] = []
     for (const provider of this.protectedDataPathProviders) {
       protectedPaths.push(...provider(pluginId))
@@ -183,44 +374,76 @@ export class PluginRegistryService extends BaseService {
     return protectedPaths
   }
 
+  async hasOnlyProtectedData(pluginId: string): Promise<boolean> {
+    const target = this.pluginDirectory('feature.plugins.data', pluginId)
+    if (!target || !(await fs.promises.lstat(target)).isDirectory()) return false
+    const root = await fs.promises.realpath(target)
+    const protectedPaths = this.getProtectedDataPaths(pluginId).map((item) => {
+      const absolute = path.resolve(item)
+      return absolute.startsWith(target + path.sep) ? path.join(root, path.relative(target, absolute)) : absolute
+    })
+
+    // A removed workspace can leave empty ancestors. Never follow links or claim unrelated siblings.
+    const check = async (dir: string): Promise<boolean> => {
+      if (!protectedPaths.some((item) => item.startsWith(dir + path.sep))) return false
+      for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) return false
+        const child = path.join(dir, entry.name)
+        if (!protectedPaths.includes(child) && !(await check(child))) return false
+      }
+      return true
+    }
+    return check(root)
+  }
+
+  async purgePluginDataDirectory(pluginId: string, options?: { requireProtectedPaths: boolean }): Promise<void> {
+    const paths = this.getProtectedDataPaths(pluginId)
+    if (options?.requireProtectedPaths && !paths.length) throw new Error('Protected plugin paths unavailable')
+    await this.prunePluginData(pluginId, paths)
+  }
+
   /** Manager serializes the purge and any subsequent restart under its per-plugin lock. */
-  async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
+  async clearPluginData(
+    pluginId: string,
+    options?: { readonly includeSecrets?: boolean }
+  ): Promise<{ readonly bootId: string; readonly cacheEpoch: number }> {
     const record = this.plugins.get(pluginId)
     if (!record) throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     await this.deactivatePlugin(pluginId)
     const dirErrors: Error[] = []
     const protectedDataPaths = this.getProtectedDataPaths(pluginId)
-    record.memoryCache.clear()
-    this.clearPersistedPluginCache(pluginId)
+    const cacheEpoch = this.clearPluginCacheStorage(pluginId)
     const generation = this.purgePluginStorage(pluginId, options?.includeSecrets === true)
     try {
-      this.purgePluginDirectory('feature.plugins.cache', pluginId)
+      this.purgePluginCacheDirectory(pluginId)
     } catch (err) {
       dirErrors.push(toLogError(err))
     }
     try {
-      this.purgePluginDirectory('feature.plugins.data', pluginId, protectedDataPaths)
+      await this.prunePluginData(pluginId, protectedDataPaths)
     } catch (err) {
       dirErrors.push(toLogError(err))
     }
-    // Broadcast right after database purge commits so UI reloads cleared state even if folder removal fails.
-    this.broadcastStorageCleared({ pluginId, scope: 'data', generation })
+    // Broadcast with this clear operation's own captured cacheEpoch so overlapping clear_cache cannot alias it.
+    this.broadcastStorageCleared({ pluginId, scope: 'data', generation, cacheEpoch })
     if (dirErrors.length > 0) {
       throw new IpcError(
         IpcErrorCode.INTERNAL,
         `Plugin database storage was cleared; failed to clear plugin directory: ${dirErrors.map((err) => err.message).join('; ')}`
       )
     }
+    return { bootId: this.bootId, cacheEpoch }
   }
 
   getProvider<TProvider>(token: ProviderToken<TProvider>, id: string, pluginId?: string): TProvider | undefined {
     const bucket = this.providers.get(token.id)
     if (!bucket) return undefined
     if (pluginId !== undefined) {
+      if (this.plugins.get(pluginId)?.staged) return undefined
       return bucket.get(`${pluginId}\0${id}`)?.provider as TProvider | undefined
     }
     for (const entry of bucket.values()) {
-      if (entry.providerId === id) return entry.provider as TProvider
+      if (entry.providerId === id && !this.plugins.get(entry.pluginId)?.staged) return entry.provider as TProvider
     }
     return undefined
   }
@@ -231,7 +454,9 @@ export class PluginRegistryService extends BaseService {
   ): ReadonlyArray<{ readonly pluginId: string; readonly provider: TProvider }> {
     const bucket = this.providers.get(token.id)
     if (!bucket) return []
-    return [...bucket.values()].map((entry) => ({ pluginId: entry.pluginId, provider: entry.provider as TProvider }))
+    return [...bucket.values()]
+      .filter((entry) => !this.plugins.get(entry.pluginId)?.staged)
+      .map((entry) => ({ pluginId: entry.pluginId, provider: entry.provider as TProvider }))
   }
 
   /**
@@ -311,9 +536,7 @@ export class PluginRegistryService extends BaseService {
   }
 
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {
-    const bucket = this.providers.get(token.id)
-    if (!bucket) return []
-    return [...bucket.values()].map((entry) => entry.provider as TProvider)
+    return this.getProviderEntries(token).map((entry) => entry.provider)
   }
 
   async invokeRpc(
@@ -416,16 +639,32 @@ export class PluginRegistryService extends BaseService {
       logger.error(`Error disposing sync resources for plugin "${pluginId}"`, toLogError(err))
     }
 
-    const cleanups = session.asyncCleanups.splice(0).reverse()
+    await this.drainCleanups(pluginId, session.asyncCleanups.splice(0).reverse())
+  }
+
+  private async drainCleanups(pluginId: string, cleanups: ActivationSession['asyncCleanups']) {
+    const failed = this.plugins.get(pluginId)?.failedCleanups
+    const errors: unknown[] = []
     for (const cleanup of cleanups) {
-      await this.runAsyncCleanup(pluginId, cleanup)
+      if (!failed) {
+        await this.runAsyncCleanup(pluginId, cleanup)
+        continue
+      }
+      try {
+        await cleanup()
+      } catch (error) {
+        failed.push(cleanup)
+        errors.push(error)
+      }
     }
+    if (errors.length) throw new AggregateError(errors, 'Plugin cleanup failed')
   }
 
   async activatePlugin(pluginId: string) {
     const record = this.plugins.get(pluginId)
     if (!record) throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     while (record.drainingPromise) await record.drainingPromise
+    if (record.failedCleanups?.length) throw new Error('Plugin cleanup is still pending')
     if (record.runtimeState === 'active' || record.runtimeState === 'activating') return this.getRuntime(pluginId)
 
     record.generation += 1
@@ -459,8 +698,7 @@ export class PluginRegistryService extends BaseService {
       if (typeof teardown === 'function') {
         session.asyncCleanups.push(teardown)
       }
-      record.runtimeState = 'active'
-      this._onDidActivate.fire(pluginId)
+      if (!record.staged) this.publishActivation(record)
     } catch (err) {
       if (
         session.disposed ||
@@ -499,9 +737,12 @@ export class PluginRegistryService extends BaseService {
       if (priorDrain) {
         await priorDrain.catch(() => {})
       }
+      if (record.failedCleanups?.length) await this.drainCleanups(pluginId, record.failedCleanups.splice(0))
       if (ownsSession && session) {
         if (session.inFlightOperations.size) await Promise.all(session.inFlightOperations)
         record.generation += 1
+        this.bumpPluginCacheEpoch(pluginId)
+        this.clearSharedPluginCache(pluginId)
         deactivateGeneration = record.generation
         if (record.activeSession === session) {
           record.activeSession = null
@@ -510,6 +751,8 @@ export class PluginRegistryService extends BaseService {
       } else {
         if (!session && !priorDrain) {
           record.generation += 1
+          this.bumpPluginCacheEpoch(pluginId)
+          this.clearSharedPluginCache(pluginId)
         }
         deactivateGeneration = record.generation
       }
@@ -535,6 +778,16 @@ export class PluginRegistryService extends BaseService {
     const generation = session.generation
     const pluginLogger = loggerService.withContext(`plugin:${pluginId}`)
     const isStale = () => session.disposed || record.activeSession !== session || record.generation !== generation
+    // Hide published providers immediately, but keep compensation handles valid until tracked work drains.
+    const unavailable = () => isStale() || (record.staged && !session.inFlightOperations.size)
+    const memoryCache = this.createMemoryCacheHandle(record, unavailable)
+    const persistCache = this.createPersistCacheHandle(pluginId, unavailable)
+    const cache = createPluginCache({
+      memoryCache,
+      persistCache,
+      getEpoch: () => this.getPluginCacheEpoch(pluginId),
+      isActive: () => !unavailable()
+    })
 
     return {
       pluginId,
@@ -542,7 +795,7 @@ export class PluginRegistryService extends BaseService {
         pluginId,
         generation,
         lifetime: session.lifetime.signal,
-        isStale
+        isStale: unavailable
       }),
       version: record.version,
       logger: {
@@ -556,18 +809,15 @@ export class PluginRegistryService extends BaseService {
           else pluginLogger.error(msg)
         }
       },
-      memoryCache: this.createMemoryCacheHandle(record, isStale),
-      persistCache: this.createPersistCacheHandle(pluginId, isStale),
-      storage: this.createStorageHandle(pluginId, isStale),
-      secrets: this.createSecretsHandle(pluginId, isStale),
-      paths: {
-        cache: application.getPath('feature.plugins.cache', pluginId),
-        data: application.getPath('feature.plugins.data', pluginId),
-        userAssets: application.getPath('feature.plugins.user_assets', pluginId)
-      },
+      memoryCache,
+      persistCache,
+      cache,
+      storage: this.createStorageHandle(pluginId, unavailable),
+      secrets: this.createSecretsHandle(pluginId, unavailable),
+      paths: pluginPaths(pluginId),
       system: {
         shellEnv: async (signal) => {
-          if (isStale()) {
+          if (unavailable()) {
             throw new PluginError(
               PluginErrorCode.UNAVAILABLE,
               `Plugin "${pluginId}" system handle is no longer active`,
@@ -579,7 +829,7 @@ export class PluginRegistryService extends BaseService {
           return getShellEnv(signal)
         },
         findExecutable: async (name, signal) => {
-          if (isStale()) {
+          if (unavailable()) {
             throw new PluginError(
               PluginErrorCode.UNAVAILABLE,
               `Plugin "${pluginId}" system handle is no longer active`,
@@ -592,8 +842,8 @@ export class PluginRegistryService extends BaseService {
         }
       },
       events: {
-        emit: (event, payload, scope) => {
-          if (isStale()) return
+        emit: (event, payload, scope, options?: PluginEventEmitOptions) => {
+          if (unavailable()) return
           if (typeof event !== 'string') {
             if (!isDefinedPluginEvent(event) || event.pluginId !== pluginId) {
               const owner =
@@ -609,12 +859,22 @@ export class PluginRegistryService extends BaseService {
           }
           const eventName = typeof event === 'string' ? event : event.event
           const visibility = typeof event === 'string' ? 'private' : event.visibility
+          const validatedPayload =
+            typeof event === 'string'
+              ? (assertPluginValueCloneable(payload, 'Plugin event payload'), payload)
+              : validatePluginEventPayload(event, payload)
+          const resolvedScope = scope ?? options?.scope
+          const meta =
+            options !== undefined || (typeof event !== 'string' && hasPluginEventSchema(event))
+              ? createPluginEventMeta(options)
+              : undefined
           application.get('IpcApiService').broadcast('plugin.event', {
             pluginId,
             event: eventName,
             visibility,
-            payload,
-            ...(scope !== undefined ? { scope } : {})
+            payload: validatedPayload,
+            ...(resolvedScope !== undefined ? { scope: resolvedScope } : {}),
+            ...meta
           })
         }
       },
@@ -630,6 +890,32 @@ export class PluginRegistryService extends BaseService {
           const disposable = this.hooks.tap(pluginId, generation, token, handler, declaration.onError)
           return session.store.add(disposable)
         }
+      },
+      registerSurfaces: (provider) => {
+        if (!record.staged || record.runtimeState !== 'activating' || isStale() || session.surfaces)
+          throw new PluginError(
+            PluginErrorCode.PERMISSION_DENIED,
+            'Surface registration requires private server preparation'
+          )
+        const surfaces = new SurfacePublication(
+          provider,
+          record.pages,
+          () => {
+            application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
+          },
+          record.workers
+        )
+        const windows = application.get('WindowManager')
+        const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
+        session.store.add(windows.onWindowDestroyed(release))
+        session.store.add(windows.onWindowRendererReset(release))
+        session.store.add(windows.onWindowReleasedToPool(release))
+        session.lifetime.signal.addEventListener('abort', () => surfaces.dispose(), { once: true })
+        session.surfaces = surfaces
+        session.store.addCleanup(() => {
+          session.surfaces = undefined
+          surfaces.dispose()
+        })
       },
       registerRpcRouter: (router) => {
         if (isStale()) return toDisposable(() => {})
@@ -663,7 +949,7 @@ export class PluginRegistryService extends BaseService {
         )
       },
       getProviders: <TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] => {
-        if (isStale()) return []
+        if (unavailable()) return []
         return this.getProviders(token)
       },
       onDispose: (cleanup) => {
@@ -769,7 +1055,7 @@ export class PluginRegistryService extends BaseService {
       },
       set: (key, value, opts) => {
         if (isStale()) return
-        if (record.memoryCache.size >= MAX_PLUGIN_CACHE_ENTRIES && !record.memoryCache.has(key)) {
+        if (record.memoryCache.size >= PLUGIN_MEMORY_CACHE_MAX_ENTRIES && !record.memoryCache.has(key)) {
           const oldest = record.memoryCache.keys().next().value
           if (oldest !== undefined) record.memoryCache.delete(oldest)
         }
@@ -785,64 +1071,51 @@ export class PluginRegistryService extends BaseService {
       clear: () => {
         if (isStale()) return
         record.memoryCache.clear()
+      },
+      deletePrefix: (prefix) => {
+        if (isStale()) return
+        for (const key of [...record.memoryCache.keys()]) {
+          if (key.startsWith(prefix)) record.memoryCache.delete(key)
+        }
       }
     }
   }
 
   private createPersistCacheHandle(pluginId: string, isStale: () => boolean): PluginCacheHandle {
-    const readBucket = (): Record<string, MemoryCacheEntry> => {
-      const all = application.get('CacheService').getPersist('plugin.persist_cache')
-      return { ...all?.[pluginId] }
-    }
-
-    const writeBucket = (bucket: Record<string, MemoryCacheEntry>): void => {
-      const cacheService = application.get('CacheService')
-      const all = { ...cacheService.getPersist('plugin.persist_cache') }
-      all[pluginId] = bucket
-      cacheService.setPersist('plugin.persist_cache', all)
-    }
-
     return {
-      get: <T>(key: string): T | undefined => {
-        const bucket = readBucket()
-        const entry = bucket[key]
-        if (!entry) return undefined
-        if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
-          delete bucket[key]
-          writeBucket(bucket)
-          return undefined
-        }
-        return entry.value as T
-      },
+      get: <T>(key: string): T | undefined => this.persistCacheStore.get<T>(pluginId, key),
       set: (key, value, opts) => {
-        if (isStale()) return
-        const bucket = readBucket()
-        const keys = Object.keys(bucket)
-        if (keys.length >= MAX_PLUGIN_CACHE_ENTRIES && !(key in bucket)) {
-          delete bucket[keys[0]]
-        }
-        bucket[key] = {
-          value,
-          ...(opts?.ttlMs !== undefined ? { expiresAt: Date.now() + opts.ttlMs } : {})
-        }
-        writeBucket(bucket)
+        if (isStale()) return false
+        return this.persistCacheStore.set(pluginId, key, value, opts)
       },
       delete: (key) => {
         if (isStale()) return
-        const bucket = readBucket()
-        if (!(key in bucket)) return
-        delete bucket[key]
-        writeBucket(bucket)
+        this.persistCacheStore.delete(pluginId, key)
       },
       clear: () => {
         if (isStale()) return
         this.clearPersistedPluginCache(pluginId)
+      },
+      deletePrefix: (prefix) => {
+        if (isStale()) return
+        this.persistCacheStore.deletePrefix(pluginId, prefix)
       }
     }
   }
 
   broadcastStorageCleared(event: PluginStorageClearedEvent): void {
-    application.get('IpcApiService').broadcast('plugin.storage_cleared', event)
+    const enriched: PluginStorageClearedEvent =
+      event.scope === 'data'
+        ? {
+            ...event,
+            cacheEpoch: event.cacheEpoch ?? this.getPluginCacheEpoch(event.pluginId),
+            bootId: event.bootId ?? this.bootId
+          }
+        : {
+            ...event,
+            bootId: event.bootId ?? this.bootId
+          }
+    application.get('IpcApiService').broadcast('plugin.storage_cleared', enriched)
   }
 
   private resolveMaybeRealpath(targetPath: string): string {
@@ -853,24 +1126,42 @@ export class PluginRegistryService extends BaseService {
     }
   }
 
-  private purgePluginDirectory(
+  private pluginDirectory(
     pathKey: 'feature.plugins.cache' | 'feature.plugins.data',
-    pluginId: string,
-    protectedPaths: readonly string[] = []
-  ): void {
+    pluginId: string
+  ): string | undefined {
     if (!pluginId || pluginId.includes('..') || pluginId.includes('/') || pluginId.includes('\\')) return
     const root = path.resolve(application.getPath(pathKey))
     const target = path.resolve(application.getPath(pathKey, pluginId))
     if (target === root || !target.startsWith(`${root}${path.sep}`)) return
-    if (!fs.existsSync(target)) return
+    return target
+  }
 
+  purgePluginCacheDirectory(pluginId: string): void {
+    const target = this.pluginDirectory('feature.plugins.cache', pluginId)
+    if (!target) return
+    try {
+      fs.rmSync(target, { recursive: true, force: true })
+    } catch (error) {
+      throw new IpcError(
+        IpcErrorCode.INTERNAL,
+        `Failed to clear plugin directory "${target}": ${toLogError(error).message}`
+      )
+    }
+  }
+
+  private async prunePluginData(pluginId: string, protectedPaths: readonly string[]): Promise<void> {
+    const target = this.pluginDirectory('feature.plugins.data', pluginId)
+    if (!target || !fs.existsSync(target)) return
     const resolvedTarget = this.resolveMaybeRealpath(target)
     const relevantProtected = protectedPaths
       .map((item) => this.resolveMaybeRealpath(item))
       .filter((item) => item === resolvedTarget || item.startsWith(`${resolvedTarget}${path.sep}`))
+      // Released workspace rows can outlive their directories. Keep permission errors fatal.
+      .filter((item) => fs.lstatSync(item, { throwIfNoEntry: false }))
 
-    const pruneDirectory = (dir: string): void => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const pruneDirectory = async (dir: string): Promise<void> => {
+      for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
         const entryPath = path.join(dir, entry.name)
         const resolvedEntry = this.resolveMaybeRealpath(entryPath)
         const isProtectedOrInside = relevantProtected.some(
@@ -881,18 +1172,18 @@ export class PluginRegistryService extends BaseService {
           protectedPath.startsWith(`${resolvedEntry}${path.sep}`)
         )
         if (isAncestorOfProtected && entry.isDirectory()) {
-          pruneDirectory(entryPath)
+          await pruneDirectory(entryPath)
           continue
         }
-        fs.rmSync(entryPath, { recursive: true, force: true })
+        await fs.promises.rm(entryPath, { recursive: true, force: true })
       }
     }
 
     try {
       if (relevantProtected.length > 0) {
-        pruneDirectory(target)
+        await pruneDirectory(target)
       } else {
-        fs.rmSync(target, { recursive: true, force: true })
+        await fs.promises.rm(target, { recursive: true, force: true })
       }
     } catch (err) {
       const error = toLogError(err)
@@ -902,11 +1193,7 @@ export class PluginRegistryService extends BaseService {
   }
 
   private clearPersistedPluginCache(pluginId: string): void {
-    const cacheService = application.get('CacheService')
-    const all = { ...cacheService.getPersist('plugin.persist_cache') }
-    if (!(pluginId in all)) return
-    delete all[pluginId]
-    cacheService.setPersist('plugin.persist_cache', all)
+    this.persistCacheStore.clear(pluginId)
   }
 
   purgePluginStorage(pluginId: string, includeSecrets: boolean): number {

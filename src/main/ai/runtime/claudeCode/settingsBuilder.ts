@@ -626,7 +626,9 @@ async function buildToolPermissions(
     decisionToPermissionResult,
     snapshot: () => sessionState().getToolPolicySnapshot(session.id),
     interaction: () => application.get('AgentSessionRuntimeService').getInteractionState(session.id),
-    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit
+    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit,
+    resolveParentToolCallId: (agentId) =>
+      sessionState().peekToolApprovalEmitter(session.id)?.resolveParentToolCallId?.(agentId)
   })
 
   return {

@@ -49,6 +49,7 @@ export interface AgentFormState {
   // configuration.* derived fields we edit in the library UI.
   avatar: string
   permissionMode: string
+  bootstrapDisabled: boolean
   /** Raw multi-line `KEY=VALUE` text; parsed at save time. */
   envVarsText: string
   /** Stored trigger percentage, or null to inherit the task/default percentage. */
@@ -123,6 +124,7 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     ),
     avatar: asString(cfg.avatar),
     permissionMode: asString(cfg.permission_mode),
+    bootstrapDisabled: cfg.bootstrap_disabled === true,
     envVarsText: envVarsToText(cfg.env_vars),
     autoCompactPct: cfg.auto_compact_pct === undefined ? null : normalizeAutoCompactTriggerPct(cfg.auto_compact_pct),
     ...initialLanguageFields(cfg.language),
@@ -236,6 +238,10 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
   }
   if (baseline.permissionMode !== next.permissionMode) {
     cfgPatch.permission_mode = normalizePermissionMode(next.permissionMode)
+    cfgDirty = true
+  }
+  if (baseline.bootstrapDisabled !== next.bootstrapDisabled) {
+    cfgPatch.bootstrap_disabled = next.bootstrapDisabled
     cfgDirty = true
   }
   if (baseline.envVarsText !== next.envVarsText) {

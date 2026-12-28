@@ -2,6 +2,9 @@ const shared = ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/api'] as c
 const hostImports = {
   server: [
     ...shared,
+    '@cherrystudio/plugin-sdk/gen-ui',
+    '@cherrystudio/plugin-sdk/gen-ui/jsx-runtime',
+    '@cherrystudio/plugin-sdk/gen-ui/jsx-dev-runtime',
     '@cherrystudio/plugin-sdk/server',
     '@cherrystudio/plugin-sdk/server/agent',
     'node:child_process',
@@ -28,4 +31,9 @@ export type HostModules<Side extends PluginSide> = Record<(typeof hostImports)[S
 /** Build tools and the artifact linker check the same host module names without loading their implementations. */
 export function allowedImports(side: PluginSide): ReadonlySet<string> {
   return new Set(hostImports[side])
+}
+
+/** Prefix document-wide CSS names. Plugin IDs cannot contain underscores. */
+export function pluginCssPrefix(pluginId: string) {
+  return pluginId.replaceAll('.', '_') + '__'
 }

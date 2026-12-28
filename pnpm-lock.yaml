@@ -238,7 +238,7 @@ patchedDependencies:
   '@ai-sdk/amazon-bedrock@4.0.96': 7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee
   '@ai-sdk/anthropic@3.0.150': f3baa67b9d883b40ed045154468918413cdd87d26c3ada62d07537fe9cbb732c
   '@ai-sdk/deepseek@2.0.84': 44155ba41b73a245be64580562de2850b178afa3c7d54511174e9f27d6ac94ed
-  '@ai-sdk/google@3.0.156': 83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b
+  '@ai-sdk/google@3.0.156': dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b
   '@ai-sdk/groq@3.0.86': bc060f72f0f1b780f2217963258e7201454a0fc0a1a1a5c7cd50b7b51a743f5a
   '@ai-sdk/mistral@3.0.86': b7ab9824488fb7593bc56927516f59a0f574b82ab37b9b6760c5533ab5aff424
   '@ai-sdk/open-responses@1.0.34': 89e27700a586ed9f6b633cb071911be318bc827e11a527806c60bee03d6ddc1f
@@ -261,6 +261,7 @@ patchedDependencies:
   '@napi-rs/system-ocr@1.2.0': 72d651f33c307945c636ea0a25b97b48018cab99b440ca02d8ea2dac222033d0
   '@openrouter/ai-sdk-provider@2.10.0': bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642
   '@opeoginni/github-copilot-openai-compatible@1.0.0': e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301
+  '@paddleocr/api-sdk@0.2.0': 6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de
   '@pierre/diffs@1.6.1': b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a
   '@plantuml/mcp-js@0.2.4': 171a273274956477f387f2e5130ac7d47dfb25a065e5e6a436349f940b36c4e2
   '@radix-ui/react-collapsible@1.1.12': aa7a1e66a1e5ec21c0f78fafa02cb59e78717742e713ca1ac66f1afa668524c8
@@ -272,8 +273,8 @@ patchedDependencies:
   '@tiptap/markdown@3.26.1': 040402bfe04cac716a5a9becf021732decb788b421036a01eb8244b30885ffab
   '@vercel/ai-sdk-openai-websocket-fetch@1.0.0': 5d9560e3b74296a4fddc78369e43e97a3d15e34dd376365d32d98b5f65ab3448
   ai-retry@1.11.1: dd62d80fe89f038df2cd7a491bd7c2a3196ec9a03c009d1ebc5805cb9cc5c2ce
-  ai@6.0.185: b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c
-  app-builder-lib@26.15.6: debffccc2fb18e5debe87b9b55103cc9bbc72576696e06a56a681b40e474a75e
+  ai@6.0.185: 60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05
+  app-builder-lib@26.15.6: c3d2ac8bf12d391605f542bf5d8d5c2a4b84f574e11291fbe9177b20e56447b0
   bonjour-service@1.3.0: ce76684812d05a0ac063923cfea7b96c9281e5ac059b6684fd8f13675aaa4d49
   builder-util@26.15.3: 6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8
   dingtalk-stream@2.1.7-beta.1: b81b5999ab52fb82bc76c6c7599eb74137cf8c6304b84aa5e8d3c3c562049172
@@ -293,6 +294,7 @@ patchedDependencies:
   tesseract.js@6.0.1: a131c9f36e950911e9fc548408131145a3e5e53977d67abe5196f6b23b32bb6e
   undici@7.30.5: e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf
   vfile-location@5.0.3: 6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2
+  virtua@0.56.1: 39fe2ad412c4a5109fe6503b6baa58472a1461ede0dd1076a1e839ce7489ed16
 
 importers:
 
@@ -378,7 +380,7 @@ importers:
         version: 0.1.8(@vectorstores/core@0.1.8)(@vectorstores/env@0.1.0)(encoding@0.1.13)(supports-color@8.1.1)
       ai:
         specifier: 6.0.185
-        version: 6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6)
+        version: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
       better-sqlite3:
         specifier: 13.0.3
         version: 13.0.3
@@ -475,7 +477,7 @@ importers:
         version: 3.0.116(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.156
-        version: 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+        version: 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/google-vertex':
         specifier: ^4.0.249
         version: 4.0.249(supports-color@8.1.1)(zod@4.6.6)
@@ -662,9 +664,6 @@ importers:
       '@cherrystudio/openai':
         specifier: 6.15.0
         version: 6.15.0(ws@8.23.1)(zod@4.6.6)
-      '@cherrystudio/plugin-github':
-        specifier: workspace:*
-        version: link:plugins/github
       '@cherrystudio/plugin-sdk':
         specifier: workspace:*
         version: link:packages/plugin-sdk
@@ -829,7 +828,7 @@ importers:
         version: 2.3.0(encoding@0.1.13)
       '@openrouter/ai-sdk-provider':
         specifier: ^2.10.0
-        version: 2.10.0(patch_hash=bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6)
+        version: 2.10.0(patch_hash=bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642)(ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6))(zod@4.6.6)
       '@opentelemetry/api':
         specifier: 1.9.1
         version: 1.9.1
@@ -853,7 +852,7 @@ importers:
         version: 1.0.0(patch_hash=e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301)(zod@4.6.6)
       '@paddleocr/api-sdk':
         specifier: ^0.2.0
-        version: 0.2.0
+        version: 0.2.0(patch_hash=6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de)
       '@pierre/diffs':
         specifier: 1.6.1
         version: 1.6.1(patch_hash=b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1099,7 +1098,7 @@ importers:
         version: 8.15.0
       ai-retry:
         specifier: ^1.11.0
-        version: 1.11.1(patch_hash=dd62d80fe89f038df2cd7a491bd7c2a3196ec9a03c009d1ebc5805cb9cc5c2ce)(@ai-sdk/provider-utils@4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6))(@ai-sdk/provider@3.0.19)(@opentelemetry/api@1.9.1)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6)
+        version: 1.11.1(patch_hash=dd62d80fe89f038df2cd7a491bd7c2a3196ec9a03c009d1ebc5805cb9cc5c2ce)(@ai-sdk/provider-utils@4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6))(@ai-sdk/provider@3.0.19)(@opentelemetry/api@1.9.1)(ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6))(zod@4.6.6)
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -1390,7 +1389,7 @@ importers:
         version: 5.1.1
       ollama-ai-provider-v2:
         specifier: 3.3.1
-        version: 3.3.1(patch_hash=961a418ade312a6f56ffd6ca8c82a261a8d5c7fec64663b0c07f972cc4242caa)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6)
+        version: 3.3.1(patch_hash=961a418ade312a6f56ffd6ca8c82a261a8d5c7fec64663b0c07f972cc4242caa)(ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6))(zod@4.6.6)
       open:
         specifier: ^8.4.2
         version: 8.4.2
@@ -1584,8 +1583,8 @@ importers:
         specifier: 5.0.3
         version: 5.0.3(patch_hash=6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2)
       virtua:
-        specifier: ^0.54.2
-        version: 0.54.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^0.56.1
+        version: 0.56.1(patch_hash=39fe2ad412c4a5109fe6503b6baa58472a1461ede0dd1076a1e839ce7489ed16)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       vite:
         specifier: 8.4.1
         version: 8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)
@@ -1842,7 +1841,7 @@ importers:
         version: 7.0.15
       ai:
         specifier: 6.0.185
-        version: 6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6)
+        version: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
       cross-spawn:
         specifier: 7.1.2
         version: 7.1.2
@@ -1951,7 +1950,7 @@ importers:
         version: 1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6)
       ai:
         specifier: 6.0.185
-        version: 6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6)
+        version: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -2593,7 +2592,7 @@ importers:
         version: 3.0.150(patch_hash=f3baa67b9d883b40ed045154468918413cdd87d26c3ada62d07537fe9cbb732c)(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.156
-        version: 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+        version: 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.150
         version: 3.0.150(patch_hash=a0bf2e5ca7e0fac6b85fffc20b35af3a7e7fcca9f9d6598c3c1c7ef895bf48df)(zod@4.6.6)
@@ -2630,7 +2629,7 @@ importers:
         version: 2.0.84(patch_hash=44155ba41b73a245be64580562de2850b178afa3c7d54511174e9f27d6ac94ed)(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.156
-        version: 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+        version: 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.150
         version: 3.0.150(patch_hash=a0bf2e5ca7e0fac6b85fffc20b35af3a7e7fcca9f9d6598c3c1c7ef895bf48df)(zod@4.6.6)
@@ -2648,10 +2647,10 @@ importers:
         version: link:../ai-sdk-provider
       '@openrouter/ai-sdk-provider':
         specifier: ^2.10.0
-        version: 2.10.0(patch_hash=bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6)
+        version: 2.10.0(patch_hash=bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642)(ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6))(zod@4.6.6)
       ai:
         specifier: 6.0.185
-        version: 6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6)
+        version: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
       quick-lru:
         specifier: ^5.1.1
         version: 5.1.1
@@ -2873,6 +2872,9 @@ importers:
 
   packages/plugin-sdk:
     dependencies:
+      '@cherrystudio/gen-ui-protocol':
+        specifier: workspace:*
+        version: link:../gen-ui-protocol
       '@cherrystudio/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -2895,12 +2897,18 @@ importers:
       '@types/react':
         specifier: ^19.2.7
         version: 19.2.7
+      '@types/react-reconciler':
+        specifier: 0.34.1
+        version: 0.34.1(@types/react@19.2.7)
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
       react:
-        specifier: ^19.3.1
+        specifier: 19.3.1
         version: 19.3.1
+      react-reconciler:
+        specifier: 0.34.0
+        version: 0.34.0(react@19.3.1)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -3418,9 +3426,6 @@ importers:
       '@cherrystudio/plugin-cli':
         specifier: workspace:*
         version: link:../../packages/plugin-cli
-      '@tailwindcss/vite':
-        specifier: ^4.3.3
-        version: 4.3.3(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
       '@types/node':
         specifier: 24.10.4
         version: 24.10.4
@@ -3431,8 +3436,11 @@ importers:
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
       react:
-        specifier: ^19.3.1
+        specifier: 19.3.1
         version: 19.3.1
+      react-reconciler:
+        specifier: 0.34.0
+        version: 0.34.0(react@19.3.1)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -10251,6 +10259,11 @@ packages:
     peerDependencies:
       '@types/react': ^19.2.0
 
+  '@types/react-reconciler@0.34.1':
+    resolution: {integrity: sha512-XAzeH3rARrfApMETpkcFmfJQRS3rPpXsSR/XA8H3sV8WgA0bp6UE7sLNM92l1ZbCclUKmrH28Ik2fSejh9UxRg==}
+    peerDependencies:
+      '@types/react': '*'
+
   '@types/react-transition-group@4.4.12':
     resolution: {integrity: sha512-8TV6R3h2j7a91c+1DXdJi3Syo69zzIZbz7Lg5tORM5LEJG7X/E6a1V3drRyBRZq7/utz7A+c4OgYLiLcYGHG6w==}
     peerDependencies:
@@ -15810,6 +15823,12 @@ packages:
       react: ^17.0.2 || ^18 || ^19
       react-dom: ^17.0.2 || ^18 || ^19
 
+  react-reconciler@0.34.0:
+    resolution: {integrity: sha512-eVibvB1fc9j5Qf1KRkiM3GzRPBdjg2P6G6QV2f3P6Eb3OGMxRBhdg2rrUwjbV5JrQaJj8nOa8uajmmJA5tJWjQ==}
+    engines: {node: '>=0.10.0'}
+    peerDependencies:
+      react: ^19.3.0
+
   react-remove-scroll-bar@2.3.8:
     resolution: {integrity: sha512-9r+yi9+mgU33AKcj6IbT9oRCO78WriSj6t/cF8DWBZJ9aOGPOTEDvdUDz1FwKim7QXWwmHqtdHnRJfhAxEG46Q==}
     engines: {node: '>=10'}
@@ -17365,20 +17384,23 @@ packages:
   vimeo-video-element@1.6.3:
     resolution: {integrity: sha512-pSBMYV+7KbChvtzuXGR3Sg7ZqaAZuTOnHrlZxrauIH2GWMLDnOEK5D0o7yWCcnswtQHVlIz6hXeJYbvQC+gAkw==}
 
-  virtua@0.54.2:
-    resolution: {integrity: sha512-lYCAxyXCGkhXVvuKv8a+LklZquy0E9dIObYcOUyo6nP4VSvLeiIsiz94mA3ZKYuM5egkke5RIi2nXi5OIATc7A==}
+  virtua@0.56.1:
+    resolution: {integrity: sha512-pCKkmsGmflf0V9ZdTsDbSDiHAKJb7Etdcmso7guwOiOUKibqawnjURlBHFRPbW+wAA/dEgy05z+kJ7eyYzUnjg==}
     peerDependencies:
       '@angular/common': '>=20.0.0'
       '@angular/core': '>=20.0.0'
+      '@solidjs/web': '>=2.0'
       react: '>=16.14.0'
       react-dom: '>=16.14.0'
-      solid-js: '>=1.0'
+      solid-js: '>=2.0'
       svelte: '>=5.0'
       vue: '>=3.2'
     peerDependenciesMeta:
       '@angular/common':
         optional: true
       '@angular/core':
+        optional: true
+      '@solidjs/web':
         optional: true
       react:
         optional: true
@@ -17970,7 +17992,7 @@ snapshots:
   '@ai-sdk/google-vertex@4.0.249(supports-color@8.1.1)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/anthropic': 3.0.150(patch_hash=f3baa67b9d883b40ed045154468918413cdd87d26c3ada62d07537fe9cbb732c)(zod@4.6.6)
-      '@ai-sdk/google': 3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)
+      '@ai-sdk/google': 3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)
       '@ai-sdk/openai-compatible': 2.0.96(patch_hash=634eb3673046f2746a70be5c1c17f5372e110862ffc84237d67d48e18ba4b026)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)
@@ -17979,7 +18001,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@ai-sdk/google@3.0.156(patch_hash=83bd5b80f3840c645983dcc879654f7edc141b217a9b310d66d86a36fa35c58b)(zod@4.6.6)':
+  '@ai-sdk/google@3.0.156(patch_hash=dfa79dc59a0ef6996a0af8392c34c19b98995dca884de106f39ce857e8f3ef2b)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)
@@ -21656,9 +21678,9 @@ snapshots:
 
   '@open-draft/until@2.1.0': {}
 
-  '@openrouter/ai-sdk-provider@2.10.0(patch_hash=bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6)':
+  '@openrouter/ai-sdk-provider@2.10.0(patch_hash=bdece7685c8126d89616ee9775716dbb03817abb7b8f3adf6605203471ed1642)(ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6))(zod@4.6.6)':
     dependencies:
-      ai: 6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6)
+      ai: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
       zod: 4.6.6
 
   '@opentelemetry/api-logs@0.200.0':
@@ -22334,7 +22356,7 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.94.0':
     optional: true
 
-  '@paddleocr/api-sdk@0.2.0': {}
+  '@paddleocr/api-sdk@0.2.0(patch_hash=6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de)': {}
 
   '@paymoapp/electron-shutdown-handler@1.2.0':
     dependencies:
@@ -25127,6 +25149,10 @@ snapshots:
     dependencies:
       '@types/react': 19.2.7
 
+  '@types/react-reconciler@0.34.1(@types/react@19.2.7)':
+    dependencies:
+      '@types/react': 19.2.7
+
   '@types/react-transition-group@4.4.12(@types/react@19.2.7)':
     dependencies:
       '@types/react': 19.2.7
@@ -26194,16 +26220,16 @@ snapshots:
 
   agent-base@9.0.0: {}
 
-  ai-retry@1.11.1(patch_hash=dd62d80fe89f038df2cd7a491bd7c2a3196ec9a03c009d1ebc5805cb9cc5c2ce)(@ai-sdk/provider-utils@4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6))(@ai-sdk/provider@3.0.19)(@opentelemetry/api@1.9.1)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6):
+  ai-retry@1.11.1(patch_hash=dd62d80fe89f038df2cd7a491bd7c2a3196ec9a03c009d1ebc5805cb9cc5c2ce)(@ai-sdk/provider-utils@4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6))(@ai-sdk/provider@3.0.19)(@opentelemetry/api@1.9.1)(ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6))(zod@4.6.6):
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)
-      ai: 6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6)
+      ai: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
       zod: 4.6.6
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
 
-  ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6):
+  ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6):
     dependencies:
       '@ai-sdk/gateway': 3.0.116(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
@@ -26262,7 +26288,7 @@ snapshots:
 
   anynum@1.0.1: {}
 
-  app-builder-lib@26.15.6(patch_hash=debffccc2fb18e5debe87b9b55103cc9bbc72576696e06a56a681b40e474a75e)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
+  app-builder-lib@26.15.6(patch_hash=c3d2ac8bf12d391605f542bf5d8d5c2a4b84f574e11291fbe9177b20e56447b0)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
     dependencies:
       '@electron/asar': 3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)
       '@electron/fuses': 1.8.0
@@ -27328,7 +27354,7 @@ snapshots:
 
   dmg-builder@26.15.6(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
     dependencies:
-      app-builder-lib: 26.15.6(patch_hash=debffccc2fb18e5debe87b9b55103cc9bbc72576696e06a56a681b40e474a75e)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
+      app-builder-lib: 26.15.6(patch_hash=c3d2ac8bf12d391605f542bf5d8d5c2a4b84f574e11291fbe9177b20e56447b0)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
       builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       fs-extra: 10.1.0
       js-yaml: 4.3.0
@@ -27469,7 +27495,7 @@ snapshots:
 
   electron-builder-squirrel-windows@26.15.6(dmg-builder@26.15.6)(supports-color@8.1.1):
     dependencies:
-      app-builder-lib: 26.15.6(patch_hash=debffccc2fb18e5debe87b9b55103cc9bbc72576696e06a56a681b40e474a75e)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
+      app-builder-lib: 26.15.6(patch_hash=c3d2ac8bf12d391605f542bf5d8d5c2a4b84f574e11291fbe9177b20e56447b0)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
       builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       electron-winstaller: 5.4.0(supports-color@8.1.1)
     transitivePeerDependencies:
@@ -27478,7 +27504,7 @@ snapshots:
 
   electron-builder@26.15.6(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1):
     dependencies:
-      app-builder-lib: 26.15.6(patch_hash=debffccc2fb18e5debe87b9b55103cc9bbc72576696e06a56a681b40e474a75e)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
+      app-builder-lib: 26.15.6(patch_hash=c3d2ac8bf12d391605f542bf5d8d5c2a4b84f574e11291fbe9177b20e56447b0)(dmg-builder@26.15.6)(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
       builder-util: 26.15.3(patch_hash=6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8)(supports-color@8.1.1)
       builder-util-runtime: 9.7.0(supports-color@8.1.1)
       chalk: 4.1.2
@@ -31097,11 +31123,11 @@ snapshots:
       node-ensure: 0.0.0
       yauzl: 3.4.0
 
-  ollama-ai-provider-v2@3.3.1(patch_hash=961a418ade312a6f56ffd6ca8c82a261a8d5c7fec64663b0c07f972cc4242caa)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6):
+  ollama-ai-provider-v2@3.3.1(patch_hash=961a418ade312a6f56ffd6ca8c82a261a8d5c7fec64663b0c07f972cc4242caa)(ai@6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6))(zod@4.6.6):
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(patch_hash=d5b2c3a9b4543e62d900ae46e57ebd88cf8aa84af8a1cd55a304e01bb1922308)(zod@4.6.6)
-      ai: 6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6)
+      ai: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
       zod: 4.6.6
 
   on-finished@2.4.1:
@@ -32002,6 +32028,11 @@ snapshots:
       youtube-video-element: 1.8.1
     transitivePeerDependencies:
       - '@types/react-dom'
+
+  react-reconciler@0.34.0(react@19.3.1):
+    dependencies:
+      react: 19.3.1
+      scheduler: 0.28.0
 
   react-remove-scroll-bar@2.3.8(@types/react@19.2.7)(react@19.3.1):
     dependencies:
@@ -33953,7 +33984,7 @@ snapshots:
     dependencies:
       '@vimeo/player': 2.29.0
 
-  virtua@0.54.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  virtua@0.56.1(patch_hash=39fe2ad412c4a5109fe6503b6baa58472a1461ede0dd1076a1e839ce7489ed16)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

@@ -178,7 +178,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    renderCompactionRecoveryActions
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -197,14 +198,22 @@ const MessageErrorInfo: React.FC<{
     (!errorI18nKey &&
       (errorMessage === 'Durable response ended: length' ||
         (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
+  // A durable submission only lands here with `stop` when the message ended
+  // while a tool call was still open (#27765): the producer classifies it as
+  // `no-final-answer` precisely because the final answer never came. The raw
+  // string is an internal detail — show the actionable retry heading instead.
+  const isToolCallStreamEnded = !errorI18nKey && errorMessage === 'Durable response ended: stop'
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
-    : typeof errorI18nKey === 'string'
-      ? `error.${errorI18nKey}`
-      : ''
+    : isToolCallStreamEnded
+      ? 'error.stream_ended_before_tool_completed'
+      : typeof errorI18nKey === 'string'
+        ? `error.${errorI18nKey}`
+        : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
   const useAppOwnedHeading =
-    hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
+    hasAppOwnedI18nKey &&
+    (isOutputTruncation || isToolCallStreamEnded || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
   const authentication = getProviderAuthenticationFailure(error)
   const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
@@ -378,7 +387,7 @@ const MessageErrorInfo: React.FC<{
       </div>
 
       {/* Description */}
-      {!(isOutputTruncation && hasAppOwnedI18nKey) && (
+      {!(isOutputTruncation && hasAppOwnedI18nKey) && !(isToolCallStreamEnded && hasAppOwnedI18nKey) && (
         <div
           className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
           style={{ color: ERROR_DESCRIPTION_COLOR }}>
@@ -402,6 +411,8 @@ const MessageErrorInfo: React.FC<{
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
+        {classification.i18nKey === 'error.diagnosis.compaction_content_filtered' &&
+          renderCompactionRecoveryActions?.(message)}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

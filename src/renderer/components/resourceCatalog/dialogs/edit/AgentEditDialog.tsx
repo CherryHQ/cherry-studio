@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Button, FormField, FormItem, InputNumber, Textarea } from '@cherrystudio/ui'
+import { Button, FormField, FormItem, InputNumber, Switch, Textarea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { AgentChannels } from '@renderer/components/channel/AgentChannels'
@@ -91,6 +91,7 @@ type AgentEditFormValues = {
   disabledTools: string[]
   permissionMode: string
   autoCompactPct: number | null
+  bootstrapDisabled: boolean
   envVarsText: string
   languageMode: AgentLanguageMode
   languageCustom: string
@@ -131,6 +132,7 @@ function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
     skillIds: [...form.skillIds],
     disabledTools: [...form.disabledTools],
     permissionMode: form.permissionMode,
+    bootstrapDisabled: form.bootstrapDisabled,
     envVarsText: form.envVarsText,
     autoCompactPct: form.autoCompactPct,
     languageMode: form.languageMode,
@@ -164,6 +166,7 @@ function buildAgentFormState(baseline: AgentFormState, values: AgentEditFormValu
     skillIds: [...values.skillIds],
     disabledTools: [...values.disabledTools],
     permissionMode: values.permissionMode,
+    bootstrapDisabled: values.bootstrapDisabled,
     envVarsText: values.envVarsText,
     autoCompactPct: values.autoCompactPct,
     languageMode: values.languageMode,
@@ -201,6 +204,7 @@ function advanceAgentFormBaseline(
     if (hasOwn(configuration, 'avatar')) next.avatar = submitted.avatar
     if (hasOwn(configuration, 'permission_mode')) next.permissionMode = submitted.permissionMode
     if (hasOwn(configuration, 'auto_compact_pct')) next.autoCompactPct = submitted.autoCompactPct
+    if (hasOwn(configuration, 'bootstrap_disabled')) next.bootstrapDisabled = submitted.bootstrapDisabled
     if (hasOwn(configuration, 'env_vars')) next.envVarsText = submitted.envVarsText
     if (hasOwn(configuration, 'language')) {
       next.languageMode = submitted.languageMode
@@ -224,6 +228,7 @@ function syncAgentFormState(form: UseFormReturn<AgentEditFormValues>, next: Agen
   form.setValue('disabledTools', next.disabledTools, { shouldDirty: true })
   form.setValue('autoCompactPct', next.autoCompactPct, { shouldDirty: true })
   form.setValue('permissionMode', next.permissionMode, { shouldDirty: true })
+  form.setValue('bootstrapDisabled', next.bootstrapDisabled, { shouldDirty: true })
   form.setValue('languageMode', next.languageMode, { shouldDirty: true })
   form.setValue('languageCustom', next.languageCustom, { shouldDirty: true })
 }
@@ -802,6 +807,7 @@ function AgentSettingsCards({
       summary: countSummary(t, 'enabled', activeTaskTotal, taskTotal)
     }
   ]
+  const bootstrapLabel = t('library.config.agent.field.bootstrap_disabled.label')
   const promptLabel = t('library.config.prompt.label')
   const memoryLabel = t('agent.memory.button')
 
@@ -841,6 +847,15 @@ function AgentSettingsCards({
           </p>
         ) : null}
         <ReplyLanguageRow form={form} portalContainer={portalContainer} patchAgentForm={patchAgentForm} />
+        <SettingsRow label={bootstrapLabel} hint={t('library.config.agent.field.bootstrap_disabled.hint')}>
+          <FormField
+            control={form.control}
+            name="bootstrapDisabled"
+            render={({ field }) => (
+              <Switch size="sm" checked={field.value} onCheckedChange={field.onChange} aria-label={bootstrapLabel} />
+            )}
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>

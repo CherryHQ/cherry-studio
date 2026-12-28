@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-11-09-message-list-subscriptions.md
-2026-11-09-message-list-subscriptions.md: 84fef87dd3f57f4b8b51123b6c67f72a98ce5c7f
-2026-11-09-message-list-subscriptions.zh.md: 133fb9bafa51eadd1d993cc9f83708de5519677d

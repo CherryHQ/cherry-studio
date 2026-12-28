@@ -17,13 +17,14 @@ sources:
 
 `ProcessManager` 是位于 `src/main/services/process/` 下的业务服务，不属于核心生命周期基础设施。它拥有 Cherry Studio 直接启动的外部子进程，提供 `ChildProcessHandle` 实例注册表，并作为生命周期系统的停机安全网清理应用停止时仍活跃的句柄。
 
-就绪探测、配置回滚、诊断信息以及外部已启动进程的发现逻辑仍保留在各业务服务内部。
+本地 Web 服务共用启动和停止流程。就绪条件、配置回滚、诊断和外部进程发现由各服务负责。
 
 ## 所有权与防腐层（Ownership & ACL）
 
 - **`ProcessManager`（`src/main/services/process/ProcessManager.ts`）**：业务生命周期服务，负责 Cherry 直接拉起的外部子进程的句柄注册（`register`）、预构建环境启动（`spawn`）、查询（`get`）、注销（`unregister`）与应用停机清扫（`onStop`）。
 - **`ProcessRegistry`（`src/main/utils/ProcessRegistry.ts`）**：无 Electron 依赖的归属注册表，强制 ID 唯一、按实例身份核验释放（防止已退役句柄移除替代句柄）并在停机时关闭准入。
 - **`ChildProcessHandle`（`src/main/services/process/ChildProcessHandle.ts`）**：管理单个子进程的状态迁移（`Idle` → `Starting` → `Running` → `Stopping` → `Stopped`/`Crashed`）、并发 `start()`/`stop()` 合流、单句柄回调以及受单一 `killTimeoutMs` 截止时间约束的进程树终止。
+- [`LocalWebProcess`](../../../../src/main/services/process/LocalWebProcess.ts) 按进程 ID 串行执行启动和停止，管理就绪超时并清理启动失败的子进程。各智能体预设独立运行。进程崩溃后不自动重启。
 - **归属业务服务（`CodeBuddyWebUiService`、`LocalAgentWebUiService`、`OpenClawService`、`OvmsManager`、`HermesDashboardService`、`DeepSeekHarnessService`）**：声明 `@DependsOn(['ProcessManager'])`，并各自负责就绪探测、凭据脱敏、配置回滚与外部进程发现。
 
 ## 不变量
@@ -68,7 +69,9 @@ import { type ChildProcessHandle, type ProcessLogChunk, ProcessState } from '@ma
 
 ### 使用预构建环境变量的服务
 
-CodeBuddy Web UI、本地智能体 Web UI、OpenClaw、Hermes Dashboard 与 DeepSeek Harness 使用 `ProcessManager.spawn(id, command, args, options)`。它注册子进程并立即返回 Node.js 流，便于归属方观测就绪状态并消费诊断输出。传入的环境变量被视为完整环境 — 再次合并 Shell 环境会还原归属方刻意移除的凭据或代理设置。管理器在启动失败或进程退出时释放注册；OpenClaw 保留其网关专有的强制停止与端口检查逻辑。
+CodeBuddy、本地智能体 Web UI、OpenClaw、Hermes Dashboard 和 DeepSeek Harness 通过 `LocalWebProcess` 调用 `ProcessManager.spawn(id, command, args, options)`。输出流立即可读。请原样传入完整环境，避免重新合并 Shell 环境时还原已移除的凭据或代理设置。
+
+停止会取消排队和进行中的启动以及就绪探测。句柄在创建失败或退出时释放注册。旧进程迟到的事件不会影响新进程。CodeBuddy 和 OpenClaw 可以复用外部服务，停止和应用退出都会保留这些服务。OpenClaw 保留强制停止和端口检查逻辑。
 
 ### 注册选项
 
@@ -209,7 +212,7 @@ export class ExampleService extends BaseService {
 }
 ```
 
-协议就绪探测、输出解析、重试与外部进程回退发现均保留在归属服务中。
+本地 Web 服务可用 `pollWebPage` 重复协议检查，或用 `readWebUrl` 从标准输出读取完整地址。
 
 ## 独立工具进程
 

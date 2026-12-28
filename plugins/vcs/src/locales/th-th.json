@@ -35,6 +35,7 @@
   "changes.file_count": "ไฟล์ที่เปลี่ยนแปลง: {{count}}",
   "changes.push.branch_changed": "สาขาเปลี่ยนก่อนทำการ push จึงยกเลิกการ push",
   "changes.push.detached_head": "ไม่สามารถ push ขณะที่ HEAD แยกตัวอยู่ได้",
+  "changes.push.local_target": "ไม่สามารถเผยแพร่ไปยังที่เก็บปัจจุบัน (\".\") ได้ โปรดเลือกที่เก็บ Git ระยะไกล",
   "changes.quick.publish": "เผยแพร่สาขา",
   "changes.quick.pull": "พูล",
   "changes.quick.push": "พุช",

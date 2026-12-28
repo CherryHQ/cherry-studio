@@ -50,6 +50,7 @@ export interface ActionDescriptor<TContext> {
   surface?: ActionSurfaceSpec
   danger?: boolean
   shortcut?: ActionText<TContext>
+  collapseSingle?: boolean
   children?: ActionChildren<TContext>
   confirm?: ActionConfirm<TContext> | ((context: TContext) => ActionConfirm<TContext> | undefined)
   availability?: ActionAvailabilityResolver<TContext>
@@ -140,6 +141,15 @@ export function projectMenu<C>(
     const children = typeof action.children === 'function' ? action.children(context) : (action.children ?? [])
     const projected = children.flatMap(project)
     if (action.children && !projected.length) return []
+    if (action.collapseSingle && projected.length === 1) {
+      return [
+        {
+          ...projected[0],
+          group: action.group ?? projected[0].group,
+          order: action.order ?? projected[0].order
+        }
+      ]
+    }
     return [
       {
         id: action.id,

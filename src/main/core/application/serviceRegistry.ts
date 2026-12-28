@@ -93,6 +93,7 @@ import { OfficialAnnouncementService } from '@main/services/OfficialAnnouncement
 import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
+import { PluginPageService } from '@main/services/plugins/PluginPageService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
@@ -230,6 +231,7 @@ export const services = {
   OpenClawService,
   PdfTranslationService,
   PluginRegistryService,
+  PluginPageService,
   PluginManagerService,
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
