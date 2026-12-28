@@ -7446,7 +7446,6 @@
   "settings.redaction.flow.empty": "Οι διαδρομές ροής θα εμφανιστούν μετά τον έλεγχο των αιτημάτων.",
   "settings.redaction.flow.more_items": "+{{count}} ακόμη",
   "settings.redaction.hero.range_label": "Χρονικό διάστημα",
-  "settings.redaction.hero.source_summary_clean": "Ελέγχθηκαν {{checked}} · Δεν βρέθηκαν δεδομένα για απόκρυψη",
   "settings.redaction.hero.source_summary_redacted": "Ελέγχθηκαν {{checked}} · Με απόκρυψη {{redacted}} · Μόνο βάσει κανόνων {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Ημερήσια τάση απόκρυψης",
   "settings.redaction.hero.stat_unrestored": "Δεν επαναφέρθηκαν",

@@ -1,5 +1,5 @@
 import { ArrowRight, Eye, EyeOff, ShieldPlus } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
@@ -12,7 +12,7 @@ import { layerIndicators } from './RedactionIndicators'
 
 export function RedactionValueRow({ item }: { item: RedactionDistinctValueItem | RedactionValueHitRecord }) {
   const { t } = useTranslation()
-  // Keep the plaintext local to the mounted row so leaving this view hides it again.
+  const reveal = useRef<AbortController | null>(null)
   const [original, setOriginal] = useState<string | null>(null)
   const [revealing, setRevealing] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -23,21 +23,39 @@ export function RedactionValueRow({ item }: { item: RedactionDistinctValueItem |
     : t('settings.redaction.audit.reveal_original')
   const whitelistLabel = t('settings.redaction.audit.add_whitelist')
 
+  const hide = useCallback(() => {
+    if (!reveal.current) return
+    reveal.current.abort()
+    reveal.current = null
+    setOriginal(null)
+    setRevealing(false)
+  }, [])
+
+  // Activity preserves state when a tab is hidden, but runs layout effect cleanup.
+  useLayoutEffect(() => hide, [hide, item.valueHash, item.canReveal])
+
   const toggleReveal = async () => {
-    if (visible) {
-      setOriginal(null)
+    if (reveal.current) {
+      hide()
       return
     }
+    const controller = new AbortController()
+    reveal.current = controller
+    document.addEventListener('visibilitychange', hide, { signal: controller.signal })
     setRevealing(true)
     try {
       const { value } = await ipcApi.request('redaction.reveal_value', { valueHash: item.valueHash })
-      if (value === null) toast.error(t('settings.redaction.audit.reveal_unavailable'))
-      else setOriginal(value)
+      if (controller.signal.aborted) return
+      if (value !== null) {
+        setOriginal(value)
+        setRevealing(false)
+        return
+      }
     } catch {
-      toast.error(t('settings.redaction.audit.reveal_unavailable'))
-    } finally {
-      setRevealing(false)
+      if (controller.signal.aborted) return
     }
+    hide()
+    toast.error(t('settings.redaction.audit.reveal_unavailable'))
   }
 
   const whitelist = async () => {

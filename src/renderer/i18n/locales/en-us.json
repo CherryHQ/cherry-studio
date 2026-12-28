@@ -7446,7 +7446,6 @@
   "settings.redaction.flow.empty": "Flow paths appear after requests are checked.",
   "settings.redaction.flow.more_items": "+{{count}} more",
   "settings.redaction.hero.range_label": "Time range",
-  "settings.redaction.hero.source_summary_clean": "Checked {{checked}} · nothing to redact",
   "settings.redaction.hero.source_summary_redacted": "Checked {{checked}} · {{redacted}} redacted · {{ruleOnly}} rule-only",
   "settings.redaction.hero.sparkline_label": "Daily redaction trend",
   "settings.redaction.hero.stat_unrestored": "Unrestored",

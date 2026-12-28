@@ -7446,7 +7446,6 @@
   "settings.redaction.flow.empty": "İstekler denetlendikten sonra veri akış yolları gösterilir.",
   "settings.redaction.flow.more_items": "+{{count}} tane daha",
   "settings.redaction.hero.range_label": "Zaman aralığı",
-  "settings.redaction.hero.source_summary_clean": "{{checked}} istek denetlendi · Maskelenecek veri bulunamadı",
   "settings.redaction.hero.source_summary_redacted": "{{checked}} istek denetlendi · {{redacted}} istek maskelendi · {{ruleOnly}} istek yalnızca kurallarla eşleşti",
   "settings.redaction.hero.sparkline_label": "Günlük maskeleme eğilimi",
   "settings.redaction.hero.stat_unrestored": "Geri yüklenmeyen",

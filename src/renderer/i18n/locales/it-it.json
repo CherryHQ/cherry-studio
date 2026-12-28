@@ -7447,7 +7447,6 @@
   "settings.redaction.flow.empty": "Il percorso delle richieste apparirà dopo i primi controlli.",
   "settings.redaction.flow.more_items": "Altri {{count}}",
   "settings.redaction.hero.range_label": "Intervallo di tempo",
-  "settings.redaction.hero.source_summary_clean": "Richieste controllate {{checked}} · Nessun valore mascherato",
   "settings.redaction.hero.source_summary_redacted": "Richieste controllate {{checked}} · Con mascheramento {{redacted}} · Solo regole {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Andamento giornaliero del mascheramento",
   "settings.redaction.hero.stat_unrestored": "Non ripristinati",

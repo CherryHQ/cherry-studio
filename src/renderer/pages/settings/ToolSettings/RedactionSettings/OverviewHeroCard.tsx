@@ -76,7 +76,7 @@ export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryO
             aria-label={t('settings.redaction.hero.sparkline_label')}
             className="mt-3 flex h-9 items-end gap-0.5">
             {timeline.map(({ date, redactedCount }) => (
-              <Tooltip key={date} asChild content={`${date} · ${redactedCount.toLocaleString()}`}>
+              <Tooltip key={date} asChild content={`${date} UTC · ${redactedCount.toLocaleString()}`}>
                 <span className="flex h-full min-w-0 flex-1 items-end rounded-sm hover:bg-background-subtle">
                   <span
                     className={cn('w-full rounded-sm', redactedCount ? 'redaction-bar bg-chart-4' : 'bg-border')}
@@ -88,7 +88,7 @@ export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryO
           </div>
           <div className="mt-1.5 flex justify-between text-[11px] text-muted-foreground tabular-nums">
             <span>{timeline[0]?.date.slice(5) ?? '—'}</span>
-            <span>{t('settings.redaction.hero.today')}</span>
+            <span>{t('settings.redaction.hero.today')} (UTC)</span>
           </div>
         </div>
         <RedactionFlowDiagram overview={overview} enabled={enabled} />

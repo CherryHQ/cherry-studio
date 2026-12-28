@@ -7446,7 +7446,6 @@
   "settings.redaction.flow.empty": "Flusspfade erscheinen nach geprüften Anfragen.",
   "settings.redaction.flow.more_items": "+{{count}} weitere",
   "settings.redaction.hero.range_label": "Zeitraum",
-  "settings.redaction.hero.source_summary_clean": "{{checked}} geprüft · nichts zu maskieren",
   "settings.redaction.hero.source_summary_redacted": "{{checked}} geprüft · {{redacted}} maskiert · {{ruleOnly}} nur Regeln",
   "settings.redaction.hero.sparkline_label": "Täglicher Maskierungstrend",
   "settings.redaction.hero.stat_unrestored": "Nicht wiederhergestellt",

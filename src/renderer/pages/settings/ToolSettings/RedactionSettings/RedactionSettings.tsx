@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { SWRConfig } from 'swr'
 
 import { Button, Switch, Tooltip } from '@cherrystudio/ui'
-import { useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import type { AppRouter } from '@renderer/types/router'
@@ -13,7 +13,7 @@ import { cn } from '@renderer/utils/style'
 import type { RedactionRetentionDays } from '@shared/data/types/redaction'
 
 import { AuditConsoleSection } from './AuditConsoleSection'
-import { OverviewHeroCard } from './OverviewHeroCard'
+import { OverviewHeroCard, type OverviewHeroCardProps } from './OverviewHeroCard'
 import { RulesConfigTab } from './RulesConfigTab'
 
 import './redactionAnimations.css'
@@ -48,14 +48,6 @@ function RedactionSettingsContent() {
   const controller = useRedactionSettings(configOpen)
   const { enabled, retentionDays } = controller.settings
   const [days, setDays] = useState<RedactionRetentionDays>(retentionDays)
-  const {
-    data: overview,
-    error,
-    refetch
-  } = useQuery('/redaction/overview', {
-    query: { days },
-    enabled: !configOpen
-  })
 
   return (
     <SettingsContentColumn key={configOpen ? 'config' : 'overview'} width="wide" innerClassName="@container/redaction">
@@ -115,17 +107,37 @@ function RedactionSettingsContent() {
       {configOpen ? (
         <RulesConfigTab controller={controller} />
       ) : (
-        <div className="flex flex-col gap-6">
-          <OverviewHeroCard
-            overview={overview}
-            days={days}
-            onDaysChange={setDays}
-            enabled={enabled}
-            retryOnError={error && !overview ? () => void refetch() : undefined}
-          />
-          <AuditConsoleSection days={days} overview={overview} enabled={enabled} />
-        </div>
+        // Clearing the logs on the config page can invalidate every cached reporting period.
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <AuditOverview days={days} onDaysChange={setDays} enabled={enabled} />
+        </SWRConfig>
       )}
     </SettingsContentColumn>
+  )
+}
+
+function AuditOverview({
+  days,
+  onDaysChange,
+  enabled
+}: Pick<OverviewHeroCardProps, 'days' | 'onDaysChange' | 'enabled'>) {
+  const { data, error, refetch } = useQuery('/redaction/overview', {
+    query: { days },
+    swrOptions: { keepPreviousData: false, dedupingInterval: 0 }
+  })
+  useDataChange('/redaction/overview', () => void refetch())
+  const overview = error ? undefined : data
+
+  return (
+    <div className="flex flex-col gap-6">
+      <OverviewHeroCard
+        overview={overview}
+        days={days}
+        onDaysChange={onDaysChange}
+        enabled={enabled}
+        retryOnError={error ? () => void refetch() : undefined}
+      />
+      <AuditConsoleSection days={days} overview={overview} enabled={enabled} />
+    </div>
   )
 }
