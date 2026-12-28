@@ -5,7 +5,7 @@ import { readWorkProcess } from '@data/services/assistantWorkProcess'
 import { initializeCoordinatorModel } from '@data/services/coordinatorModel'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import {
-  CoordinatorQuerySchema,
+  ConversationQuerySchema,
   WorkModelQuerySchema,
   WorkProcessQuerySchema,
   UpdateWorkModelSchema,
@@ -49,7 +49,7 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
   },
   '/pa/conversation': {
     GET: async ({ query }) => ({
-      ...publications.conversation(CoordinatorQuerySchema.parse(query ?? {}).coordinatorWorkspaceId),
+      ...publications.conversation(ConversationQuerySchema.parse(query ?? {})),
       ...scheduleAvailability()
     })
   },

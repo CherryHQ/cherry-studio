@@ -12,6 +12,7 @@ import {
   describeDispatchWork,
   dispatchWork,
   listWorkTargets,
+  steerWork,
   type WorkReceipt
 } from '@main/ai/agentSession/coordinatorDispatch'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
@@ -596,6 +597,12 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
         await cancelWork(origin, args.delivery_id)
         return { requested: true, delivery_id: args.delivery_id }
       }
+    ),
+    tool(
+      'steer_work',
+      'Send a mid-flight course correction to a currently running worker by delivery_id. If steered is false because the turn already finished, use dispatch_work to revise it instead.',
+      z.strictObject({ delivery_id: id, message: z.string().trim().min(1), input_id }),
+      async (origin, args) => steerWork(origin, args.delivery_id, args.message)
     )
   ]
 }

@@ -34,6 +34,7 @@ import {
   scheduledDispatchAttachmentLabels
 } from '@main/ai/messages/coordinatorAttachments'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
@@ -451,6 +452,13 @@ export async function dispatchWork(
       if (selectionIdentity && selectionIdentity.checkoutIdentity !== checkoutIdentity) conflict()
       if (prior && !input.transfer && prior.envelope.checkoutIdentity !== checkoutIdentity) conflict()
       const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
+      const rawOverride = findProjectTx(tx, target.workspaceId)?.policyOverride?.permissionMode
+      const supportedModes =
+        target.agentType in AGENT_RUNTIME_CAPABILITIES
+          ? AGENT_RUNTIME_CAPABILITIES[target.agentType as keyof typeof AGENT_RUNTIME_CAPABILITIES].permissionModes
+          : undefined
+      const permissionModeOverride =
+        rawOverride && supportedModes?.some((mode) => mode === rawOverride) ? rawOverride : undefined
       const request = messages.acceptCoordinatorDeliveryTx(tx, {
         senderAgentId: origin.agentId,
         senderSessionId: origin.sessionId,
@@ -459,6 +467,7 @@ export async function dispatchWork(
         receiverPurpose: target.purpose,
         checkoutIdentity,
         parentId: anchor,
+        ...(permissionModeOverride && { permissionModeOverride }),
         ...coordinatorMaterialPayload(materials)
       })
       const row = works.recordTx(tx, {
@@ -575,6 +584,54 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
         await application.get('AgentSessionRuntimeService').interruptDelivery(child.sessionId, request.delivery.turnRef)
     })
   }
+}
+
+/** Send a mid-flight course correction to a live worker delivery while holding its topic lock. */
+export async function steerWork(
+  origin: TrustedTurn,
+  deliveryId: string,
+  message: string
+): Promise<{ steered: boolean; delivery_id: string; reason?: string }> {
+  const trimmed = message.trim()
+  if (!trimmed) conflict()
+  if (origin.scheduledRun) throw DataApiErrorFactory.notFound('Work')
+  assertAvailable(origin)
+  const db = application.get('DbService').getDb()
+  const work = works.byDeliveryTx(db, deliveryId)
+  if (!work || work.ownerSessionId !== origin.sessionId) throw DataApiErrorFactory.notFound('Work')
+  const { sessionId } = work
+  return application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(sessionId), async () => {
+    const binding = assertAvailable(origin)
+    const scope = selectedProjectTx(db, origin)
+    if (
+      (scope && work.workspaceId !== scope) ||
+      work.parentDeliveryId !== null ||
+      !works.isPublicTx(db, work) ||
+      (binding?.workspaceId &&
+        (!pa.isProjectUserInputTx(db, binding, origin.sourceRef) ||
+          !pa.isProjectUserInputTx(db, binding, work.sourceId)))
+    )
+      conflict()
+    assertSelectedWork(db, origin, work.workRef, work.revision)
+    works.verifyTx(db, work, origin.sessionId, sessionId)
+    const request = messages.getSessionMessage(sessionId, deliveryId)
+    const delivery = request.delivery
+    if (delivery?.status !== 'delivering' || !delivery.turnRef) {
+      return {
+        steered: false,
+        delivery_id: deliveryId,
+        reason: delivery?.status && delivery.status !== 'delivering' ? delivery.status : 'not-running'
+      }
+    }
+    const result = await application
+      .get('AgentSessionRuntimeService')
+      .steerDelivery(sessionId, delivery.turnRef, trimmed)
+    return {
+      steered: result.steered,
+      delivery_id: deliveryId,
+      ...(result.reason !== undefined && { reason: result.reason })
+    }
+  })
 }
 
 function hasDispatchModel(tx: DbOrTx, type: string, model: string | null | undefined) {
@@ -711,6 +768,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string, queryWorks
           status: blocked ? 'blocked' : assignment ? assignmentStatus : status,
           outcome: blocked && (!assignment || outcome === 'success') ? null : outcome,
           ...(card?.blocker && { blocker: card.blocker }),
+          ...(card?.stalled && { stalled: true }),
           ...(assignment && { project_assignment: true }),
           item: work.item,
           ...(results?.length ? { results } : {})
@@ -744,6 +802,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string, queryWorks
           }
         })
       : undefined
+  const runtime = application.getExisting('AgentSessionRuntimeService')
   const visible = {
     ...(project && {
       project: {
@@ -781,16 +840,25 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string, queryWorks
     sessions: interactive && workId === undefined ? recentTargets(db, origin, scope) : [],
     workspaces: locations.workspaces
       .filter((w) => !scope || w.id === scope)
-      .map((w) => ({
-        workspace_id: register(workspace, w.id),
-        name: w.name,
-        ...(projects.has(w.id) && { project: projects.get(w.id)!.state }),
-        environments: interactive
-          ? locations.environments
-              .filter((e) => e.workspaceId === w.id)
-              .map((e) => ({ environment_id: register(env, e.id), name: e.name }))
-          : []
-      }))
+      .map((w) => {
+        const projectRow = projects.get(w.id)
+        const activeTurns = runtime?.activeWorkspaceTurnCounts?.(w.id)
+        return {
+          workspace_id: register(workspace, w.id),
+          name: w.name,
+          ...(projectRow && {
+            project: projectRow.state,
+            has_instructions: Boolean(projectRow.instructions.trim())
+          }),
+          ...(activeTurns && activeTurns.ordinary + activeTurns.worker > 0 && { active_turns: activeTurns }),
+          environments: interactive
+            ? locations.environments
+                .filter((e) => e.workspaceId === w.id)
+                .map((e) => ({ environment_id: register(env, e.id), name: e.name }))
+            : []
+        }
+      })
+      .sort((a, b) => Number(b.project === 'active') - Number(a.project === 'active'))
   }
   if (workId !== undefined && !work.length && !previousWork?.length) throw DataApiErrorFactory.notFound('Work')
   return {

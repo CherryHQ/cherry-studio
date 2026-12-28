@@ -5,6 +5,7 @@ import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@d
 import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import {
@@ -101,6 +102,7 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly kicks = new Map<string, Promise<void>>()
   private readonly pendingKicks = new Set<string>()
   private readonly inFlight = new Map<Promise<void>, string>()
+  private readonly fanInTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly suppressedSessionIds = new Set<string>()
   private idleWork?: SessionIdleWork
   private readonly shutdownUnsubscribers: Disposable[] = []
@@ -193,8 +195,32 @@ export class AgentSessionDeliveryService extends BaseService {
 
   protected override async onStop(): Promise<void> {
     this.isShuttingDown = true
+    this.clearFanInTimer()
     for (const disposable of this.shutdownUnsubscribers.splice(0)) disposable.dispose()
     await this.waitForInFlight()
+  }
+
+  private clearFanInTimer(sessionId?: string): void {
+    if (sessionId !== undefined) {
+      const existing = this.fanInTimers.get(sessionId)
+      if (existing) {
+        clearTimeout(existing)
+        this.fanInTimers.delete(sessionId)
+      }
+      return
+    }
+    for (const timer of this.fanInTimers.values()) clearTimeout(timer)
+    this.fanInTimers.clear()
+  }
+
+  private syncFanInTimer(sessionId: string, delayMs: number | undefined): void {
+    this.clearFanInTimer(sessionId)
+    if (delayMs === undefined || this.isShuttingDown) return
+    const timer = setTimeout(() => {
+      if (this.fanInTimers.get(sessionId) === timer) this.fanInTimers.delete(sessionId)
+      this.kick(sessionId)
+    }, delayMs)
+    this.fanInTimers.set(sessionId, timer)
   }
 
   accept(input: AcceptSessionDeliveryInput): AgentSessionMessageEntity {
@@ -379,6 +405,18 @@ export class AgentSessionDeliveryService extends BaseService {
       if ((await coordinatorService.recover(sessionId, subscriber)) || this.deletingSession(sessionId)) return
       const db = application.get('DbService').getDb()
       const next = this.nextAcceptedDeliveryTx(db, sessionId)
+      if (!next) {
+        const delay = personalAssistantService.getCoordinatorBindingTx(db, sessionId)
+          ? coordinatorService.nextHeldReceiptWakeDelayMsTx(
+              db,
+              sessionId,
+              agentSessionMessageService.listAcceptedSessionDeliveriesTx(db, sessionId)
+            )
+          : undefined
+        this.syncFanInTimer(sessionId, delay)
+      } else {
+        this.clearFanInTimer(sessionId)
+      }
       const choice = coordinatorService.nextBackgroundInputTx(db, sessionId, next)
       if (choice && isScheduledCandidateSource(choice.source)) {
         if (!schedulesReady) return
@@ -695,8 +733,41 @@ export class AgentSessionDeliveryService extends BaseService {
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
     if (result) publishCoordinatorDelivery('receipt', result)
+    if (request.delivery?.coordinated && request.delivery.inReplyTo) {
+      this.settleCoveredSiblingReceipts(event.sessionId, request.delivery.inReplyTo, event.assistantMessageId)
+    }
     if (request.delivery?.coordinated && request.delivery.replyPolicy === 'none')
       await this.sweepAssignments(event.sessionId)
+  }
+
+  private settleCoveredSiblingReceipts(sessionId: string, primaryDeliveryId: string, assistantMessageId: string): void {
+    const consumedIds = application.get('DbService').withWriteTx((tx) => {
+      const work = assistantWorkService.byDeliveryTx(tx, primaryDeliveryId)
+      if (!work || work.ownerSessionId !== sessionId) return []
+      const accepted = agentSessionMessageService.listAcceptedSessionDeliveriesTx(tx, sessionId)
+      const consumed: string[] = []
+      for (const receipt of accepted) {
+        const siblingDeliveryId = receipt.delivery?.coordinated ? receipt.delivery.inReplyTo : null
+        if (!siblingDeliveryId || siblingDeliveryId === work.deliveryId) continue
+        const siblingWork = assistantWorkService.byDeliveryTx(tx, siblingDeliveryId)
+        if (
+          !siblingWork ||
+          siblingWork.ownerSessionId !== work.ownerSessionId ||
+          siblingWork.sourceId !== work.sourceId ||
+          siblingWork.parentDeliveryId !== work.parentDeliveryId
+        ) {
+          continue
+        }
+        if (!publications.isWorkDeliveredTx(tx, siblingWork)) continue
+        if (agentSessionMessageService.consumeCoveredSiblingReceiptTx(tx, sessionId, receipt.id, assistantMessageId)) {
+          consumed.push(receipt.id)
+        }
+      }
+      return consumed
+    })
+    if (consumedIds.length > 0) {
+      agentSessionMessageService.publishDeliveryProjections(sessionId, consumedIds)
+    }
   }
 
   private async reconcileCompletedDelivery(sessionId: string): Promise<boolean> {
@@ -751,6 +822,9 @@ export class AgentSessionDeliveryService extends BaseService {
       outcome: assistant.status === 'success' ? 'success' : assistant.status === 'paused' ? 'interrupted' : 'failed'
     })
     if (result) publishCoordinatorDelivery('receipt', result)
+    if (delivering.delivery?.coordinated && delivering.delivery.inReplyTo) {
+      this.settleCoveredSiblingReceipts(sessionId, delivering.delivery.inReplyTo, assistant.id)
+    }
     return false
   }
 }
