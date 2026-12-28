@@ -17,9 +17,9 @@ type RedactionView = 'overview' | 'config'
 
 export function RedactionSettings() {
   const { t } = useTranslation()
-  const controller = useRedactionSettings()
-  const { settings } = controller
   const [activeView, setActiveView] = useState<RedactionView>('overview')
+  const controller = useRedactionSettings(activeView === 'config')
+  const { settings } = controller
   const [overviewDays, setOverviewDays] = useState<RedactionRetentionDays>(settings.retentionDays)
 
   const { data: overview } = useQuery('/redaction/overview', {
