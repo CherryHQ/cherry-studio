@@ -11,6 +11,7 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
+import { useRestoreSessionForUndo } from '@renderer/hooks/useConversationRestore'
 import { ipcApi } from '@renderer/ipc'
 import {
   restoreRecycleBinItems,
@@ -61,10 +62,7 @@ export function useAgentRemoval({
   activeSessionIdRef.current = activeSessionId
 
   const restoreAgent = useCallback((agentId: string) => ipcApi.request('ai.agent.restore', { agentId }), [])
-  const restoreSession = useCallback(
-    (sessionId: string) => ipcApi.request('ai.agent.session.restore', { sessionId }),
-    []
-  )
+  const restoreSession = useRestoreSessionForUndo()
 
   const refreshAfterRestore = useCallback(async () => {
     const outcomes = await Promise.allSettled([refetchAgents(), reload()])

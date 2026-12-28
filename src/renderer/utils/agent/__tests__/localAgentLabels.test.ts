@@ -22,6 +22,143 @@ beforeAll(async () => {
 })
 
 describe('installed agent translations', () => {
+  it('localizes Cursor auto-review even when the native option has no description', () => {
+    const mode = getLocalAgentLaunchMode({ presetId: 'cursor', env: {} })
+    expect(
+      resolveUnifiedLocalPermissionModes(mode, i18n.t, 'cursor')?.options.find(({ value }) => value === 'default')
+    ).toMatchObject({
+      canonicalMode: 'auto',
+      name: zh['local_agents.modes.cursor_auto_review'],
+      description: zh['local_agents.modes.cursor_auto_review_description']
+    })
+  })
+
+  it.each([
+    ['autoedit', zh['local_agents.modes.antigravity_edit_description']],
+    ['auto-edit', zh['local_agents.modes.antigravity_edit_description']],
+    ['acceptedits', zh['local_agents.modes.antigravity_workspace_edits_description']],
+    ['accept-edits', zh['local_agents.modes.antigravity_workspace_edits_description']],
+    ['yolo', zh['local_agents.modes.antigravity_yolo_description']]
+  ])('uses the native Antigravity policy for %s even with an unfamiliar display name', (value, description) => {
+    const declared = localCliPresetById.get('antigravity-acp')?.permissionMode
+    const options = ['default', value].map((id) =>
+      acpPermissionChoice({ value: id, name: 'CLI label' }, 'mode', declared)
+    )
+    const mode = { id: 'mode', currentValue: value, nativePermissionNames: declared?.nativePermissionNames, options }
+    const result = resolveUnifiedLocalPermissionModes(mode, i18n.t, 'antigravity-acp')
+    expect(result?.options.find((option) => option.value === value)?.description).toBe(description)
+  })
+
+  it.each([
+    [
+      'devin',
+      'accept-edits',
+      zh['local_agents.modes.accept_edits'],
+      zh['local_agents.modes.devin_accept_edits_description']
+    ],
+    [
+      'devin',
+      'smart',
+      zh['agent.settings.tooling.permissionMode.auto.title'],
+      zh['local_agents.modes.devin_smart_description']
+    ],
+    [
+      'muse-code',
+      'onRequest',
+      zh['local_agents.modes.muse_on_request'],
+      zh['local_agents.modes.muse_on_request_description']
+    ],
+    [
+      'muse-code',
+      'promptUnmatched',
+      zh['local_agents.modes.muse_prompt_unmatched'],
+      zh['local_agents.modes.muse_prompt_unmatched_description']
+    ],
+    [
+      'muse-code',
+      'denyUnmatched',
+      zh['local_agents.modes.muse_deny_unmatched'],
+      zh['local_agents.modes.muse_deny_unmatched_description']
+    ]
+  ])('keeps the meaning of %s %s even when permissions share a category', (presetId, value, name, description) => {
+    const declared = localCliPresetById.get(presetId)?.permissionMode
+    const options = [value, presetId === 'devin' ? 'bypass' : 'allowAll'].map((id) =>
+      acpPermissionChoice({ value: id, name: id, description: 'Provider description' }, 'mode', declared)
+    )
+    const mode = { id: 'mode', currentValue: value, nativePermissionNames: declared?.nativePermissionNames, options }
+    const result = resolveUnifiedLocalPermissionModes(mode, i18n.t, presetId)
+    expect(result?.options.find((item) => item.value === value)).toMatchObject({ name, description })
+    expect(result?.options.find((item) => item.canonicalMode === 'bypassPermissions')).toMatchObject({
+      name:
+        presetId === 'devin'
+          ? zh['agent.settings.tooling.permissionMode.bypassPermissions.title']
+          : zh['local_agents.config.allow_all'],
+      description:
+        presetId === 'devin'
+          ? zh['agent.settings.tooling.permissionMode.bypassPermissions.description']
+          : zh['local_agents.modes.muse_allow_all_description']
+    })
+  })
+
+  it('translates Devin workflow options using the same labels as the permission picker', () => {
+    const mode = {
+      id: 'mode',
+      currentValue: 'ask',
+      options: [
+        { value: 'ask', name: 'Ask', workflowOnly: true as const },
+        { value: 'accept-edits', name: 'Code', permissionMode: 'default' as const }
+      ]
+    }
+    expect(localAgentModeOptions(mode, i18n.t, 'devin').map(({ name }) => name)).toEqual([
+      zh['local_agents.modes.ask'],
+      zh['local_agents.modes.accept_edits']
+    ])
+  })
+
+  it.each(['devin', 'custom-agent', undefined])(
+    'keeps unclassified permissions from %s verbatim in the config menu',
+    (presetId) => {
+      const choice = { value: 'future', name: 'Auto', description: 'Ask before edits.' }
+      const option: LocalAgentConfigOption = {
+        type: 'select',
+        id: 'mode',
+        role: 'mode',
+        name: 'Mode',
+        currentValue: choice.value,
+        options: [choice]
+      }
+      expect(localAgentConfigOptions([option], presetId, i18n.t)[0]).toMatchObject({ options: [choice] })
+    }
+  )
+
+  it('preserves unknown native IDs and custom presets even if the label matches a known permission', () => {
+    const choice = { value: 'future', name: 'Auto', description: 'Custom rules', permissionMode: 'auto' as const }
+    const mode = {
+      id: 'mode',
+      currentValue: choice.value,
+      nativePermissionNames: true as const,
+      options: [
+        choice,
+        { value: 'default', name: 'Default', description: 'Custom default', permissionMode: 'default' as const }
+      ]
+    }
+    expect(
+      resolveUnifiedLocalPermissionModes(mode, i18n.t, 'antigravity-acp')?.options.find(
+        ({ value }) => value === choice.value
+      )
+    ).toMatchObject({
+      name: 'Auto',
+      description: 'Custom rules'
+    })
+    expect(localAgentModeOptions(mode, i18n.t, 'antigravity-acp')[0]).toEqual(choice)
+    expect(
+      resolveUnifiedLocalPermissionModes(mode, i18n.t, 'custom')?.options.find(({ value }) => value === 'default')
+    ).toMatchObject({
+      name: 'Default',
+      description: 'Custom default'
+    })
+  })
+
   it('translates canonical reasoning descriptions and groups without promoted controls', () => {
     const option: LocalAgentConfigOption = {
       id: 'effort',

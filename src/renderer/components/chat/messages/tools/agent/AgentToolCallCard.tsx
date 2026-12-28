@@ -2,6 +2,7 @@ import { use, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { extractSubagentAvatarIdentity } from '@renderer/components/Avatar/SubagentAvatar'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
 import { loadRecordedEdits } from '@renderer/services/agentDiff'
@@ -194,12 +195,16 @@ export function AgentToolCallCard({
   const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =
     openFlowOnClick && actions?.openAgentToolFlow && toolCallId
-      ? () =>
+      ? () => {
+          const { agentId, role } = extractSubagentAvatarIdentity(input, canonicalTool)
           actions.openAgentToolFlow?.({
             toolCallId,
             toolName,
-            title: getAgentToolFlowTitle(toolName, input, canonicalTool)
+            title: getAgentToolFlowTitle(toolName, input, canonicalTool),
+            ...(agentId ? { agentId } : {}),
+            ...(role ? { role } : {})
           })
+        }
       : undefined
   if (openToolFlow) {
     const title = getAgentToolFlowTitle(toolName, input, canonicalTool) ?? t('agent.right_pane.info.subagents')
@@ -389,13 +394,14 @@ export function AgentToolCallCard({
   const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
   const showPreview =
     !compactPreview && !canonicalTool?.turnEnded && !background && (isStreaming || phase === 'running')
+  const inlineContent = !compactPreview ? presentation.inlineContent : undefined
 
   return (
     <ToolRowFrame
       phase={phase}
       variant="agent"
       className={shell && showPreview ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
-      preview={showPreview ? presentation.preview : undefined}
+      preview={inlineContent ?? (showPreview ? presentation.preview : undefined)}
       chevron={canShowInlineDetails ? 'always' : 'none'}
       isStreaming={isLiveStreaming}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}

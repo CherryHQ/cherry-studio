@@ -147,11 +147,13 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       headless: Boolean(input.headless)
     })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
+    const isCrossBackendOrigin = launch?.latestContext !== undefined && launch.latestContext.row.runtimeKind !== 'local'
     if (
       !launch ||
       (context && !context.nativeThreadId) ||
       (!context &&
         input.nativeSessionId &&
+        !isCrossBackendOrigin &&
         (launch.target.kind !== 'new' ||
           (!launch.target.handoffCutoffMessageId && !launch.target.supersedesPriorSessionContexts)))
     ) {

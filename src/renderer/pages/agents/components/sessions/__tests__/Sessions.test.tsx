@@ -1,7 +1,7 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -310,6 +310,7 @@ const dataApiMocks = vi.hoisted(() => ({
     createdAt: string
     updatedAt: string
   }>,
+  workspaceReferencesError: undefined as unknown,
   workspacesError: undefined as unknown,
   workspacesLoading: false,
   workspacesRefreshing: false
@@ -507,7 +508,7 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
     })
   },
   useInvalidateCache: () => dataApiMocks.invalidate,
-  useQuery: vi.fn((path: string, options?: { enabled?: boolean }) => {
+  useQuery: vi.fn((path: string, options?: { enabled?: boolean; params?: { workspaceId?: string } }) => {
     dataApiMocks.useQuery(path, options)
     if (options?.enabled === false) {
       return {
@@ -535,6 +536,18 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
         error: agentResult.error,
         refetch: vi.fn(),
         mutate: vi.fn()
+      }
+    }
+
+    if (path === '/agent-workspaces/:workspaceId/references') {
+      const sessions = options?.params?.workspaceId === 'ws-a' ? [{ id: 'session-a', name: 'Alpha session' }] : []
+      const empty = { items: [], total: 0 }
+      return {
+        data: { sessions: { items: sessions, total: sessions.length }, channels: empty, tasks: empty },
+        isLoading: false,
+        isRefreshing: false,
+        error: dataApiMocks.workspaceReferencesError,
+        refetch: vi.fn()
       }
     }
 
@@ -718,8 +731,6 @@ vi.mock('react-i18next', () => ({
         'agent.session.search.placeholder': 'Search tasks',
         'agent.session.update.error.failed': 'Failed to update task',
         'agent.session.unpin.title': 'Unpin task',
-        'agent.session.workdir.delete.content':
-          'Deleting this work directory also deletes tasks under it. The actual folder is not deleted.',
         'agent.session.workdir.delete.error.failed': 'Failed to delete work directory',
         'agent.session.workdir.delete.title': 'Delete work directory',
         'agent.session.workdir.delete.trigger': 'Delete work directory',
@@ -752,7 +763,9 @@ vi.mock('react-i18next', () => ({
         'common.more': 'More',
         'common.name': 'Name',
         'common.open_in': `Open in ${options?.name ?? ''}`,
+        'common.open_in_menu': 'Open in',
         'common.open_in_new_tab': 'Open in new tab',
+        'common.pin': 'Pin',
         'common.rename': 'Rename',
         'tab.open_in_new_window': 'Open in New Window',
         'common.required_field': 'Required field',
@@ -987,6 +1000,7 @@ describe('Sessions', () => {
       makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' }),
       makeWorkspace('/Users/jd/project-b', { id: 'ws-b', name: 'Project B Workspace', orderKey: 'b' })
     ]
+    dataApiMocks.workspaceReferencesError = undefined
     dataApiMocks.workspacesError = undefined
     dataApiMocks.workspacesLoading = false
     dataApiMocks.workspacesRefreshing = false
@@ -1639,7 +1653,8 @@ describe('Sessions', () => {
     expect(onShowMissingAgentSelection).not.toHaveBeenCalled()
   })
 
-  it('deletes a work directory that does not have tasks', async () => {
+  it.each([false, true])('requires a valid impact preview for empty project deletion (error: %s)', async (failed) => {
+    dataApiMocks.workspaceReferencesError = failed ? new Error('Preview unavailable') : undefined
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-empty', { id: 'ws-empty', name: 'Empty Workspace', orderKey: 'a' })
     ]
@@ -1651,6 +1666,18 @@ describe('Sessions', () => {
     expect(emptyWorkspaceGroup).not.toBeNull()
     await userEvent.setup().click(within(emptyWorkspaceGroup as HTMLElement).getByRole('button', { name: 'More' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete work directory' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Delete work directory' })
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' })
+    expect(dataApiMocks.deleteWorkspace).not.toHaveBeenCalled()
+    if (failed) {
+      expect(confirm).toBeDisabled()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      expect(dataApiMocks.deleteWorkspace).not.toHaveBeenCalled()
+      return
+    }
+    await userEvent.setup().click(confirm)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
 
     await vi.waitFor(() =>
       expect(dataApiMocks.deleteWorkspace).toHaveBeenCalledWith({
@@ -2415,11 +2442,12 @@ describe('Sessions', () => {
       fireEvent.contextMenu(session)
       const menu = session.closest('[data-testid="context-menu"]')
       const menuContent = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
-      const openInTab = menuContent.getByRole('menuitem', { name: 'Open in new tab' })
-      const openInWindow = menuContent.getByRole('menuitem', { name: 'Open in New Window' })
-      expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      const openInTrigger = menuContent.getByRole('button', { name: 'Open in' })
+      const openInSubmenu = openInTrigger.parentElement!
+      const openInTab = within(openInSubmenu).getByRole('menuitem', { name: 'Open in new tab' })
+      const openInWindow = within(openInSubmenu).getByRole('menuitem', { name: 'Open in New Window' })
+      expect(openInSubmenu.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       expect(openInTab.nextElementSibling).toBe(openInWindow)
-      expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       const animationFrameCallbacks: FrameRequestCallback[] = []
       const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
         animationFrameCallbacks.push(callback)
@@ -4322,18 +4350,21 @@ describe('Sessions', () => {
     })
     fireEvent.click(deleteWorkspaceButton)
 
+    const dialog = await screen.findByRole('dialog', { name: 'Delete work directory' })
+    expect(within(dialog).getByText('Alpha session')).toBeVisible()
+    expect(within(dialog).getByText('/Users/jd/project-a')).toBeVisible()
+    expect(dataApiMocks.deleteWorkspace).not.toHaveBeenCalled()
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+
     await vi.waitFor(() =>
       expect(dataApiMocks.deleteWorkspace).toHaveBeenCalledWith({
         params: { workspaceId: 'ws-a' }
       })
     )
-    expect(popup.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: 'Deleting this work directory also deletes tasks under it. The actual folder is not deleted.'
-      })
-    )
+    expect(popup.confirm).not.toHaveBeenCalled()
     expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.workspace.delete', { workspaceId: 'ws-a' })
-    for (const key of ['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels']) {
+    for (const key of ['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels', '/agent-tasks']) {
       expect(dataApiMocks.invalidate).toHaveBeenCalledWith(key)
     }
     expect(sessionDataMocks.deleteSession).not.toHaveBeenCalled()

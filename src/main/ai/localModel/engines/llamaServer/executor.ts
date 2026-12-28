@@ -9,7 +9,7 @@ import type {
   LanguageModelV3Prompt,
   LanguageModelV3FinishReason
 } from '@ai-sdk/provider'
-import { EventSourceParserStream } from '@ai-sdk/provider-utils'
+import { EventSourceParserStream, generateId } from '@ai-sdk/provider-utils'
 import { Agent } from 'undici'
 
 import {
@@ -18,19 +18,12 @@ import {
   type LlmLoadPlan,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
-import {
-  generationOutput,
-  samplingOverrides,
-  thinking,
-  toolCall,
-  toolResultText,
-  toolDefinition,
-  messageText
-} from '../sdk'
+import { generationOutput, samplingOverrides, thinking, toolResultText, toolDefinition, messageText } from '../sdk'
 import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
 
 interface ResidentServer extends LlmLoadPlan {
+  pid?: number
   gpuLayers?: number
   pending: number[]
   executable: string
@@ -249,6 +242,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     throw new Error('Local multimodal runtime exited before initialization completed')
   }
   resident = {
+    pid: child.pid,
     backend,
     slots,
     gpuLayers,
@@ -444,7 +438,12 @@ async function complete(
         outputTokens + previousTokens,
         [...calls.entries()]
           .sort(([a], [b]) => a - b)
-          .map(([, call]) => toolCall(call.name, JSON.parse(call.args || '{}'), call.id))
+          .map(([, call]) => ({
+            type: 'tool-call' as const,
+            toolCallId: call.id ?? generateId(),
+            toolName: call.name,
+            input: call.args.trim() || '{}'
+          }))
       )
     }
     const chunk: ChatChunk = JSON.parse(data)
@@ -491,7 +490,8 @@ export default nativeSession<LlamaServerGenerationRequest>(
       effectiveContextSize: server.effectiveContextSize,
       backend: server.backend,
       slots: server.slots,
-      gpuLayers: server.gpuLayers
+      gpuLayers: server.gpuLayers,
+      ...(server.pid !== undefined && { pids: [server.pid] })
     }
   },
   generateMultimodal,

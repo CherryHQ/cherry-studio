@@ -1,29 +1,16 @@
 import { GitPullRequest } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
-import { usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePersistCache, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import type { GitHubRpcContract } from '../server/rpcContract'
+import { getSessionBoundPrs, setSelectedGitHubPr } from './events'
+import { dedupeSessionOverviewPrEntries, type SessionOverviewPrEntry, sessionOverviewPrKey } from './githubDataCache'
 import {
-  getSessionBoundPrs,
-  setSelectedGitHubPr,
-  subscribeGitHubWorkspaceRefresh,
-  useVcsTargetBranchChanged
-} from './events'
-import {
-  countPullRequestChecksByState,
-  dedupeSessionOverviewPrEntries,
-  fetchWorkspaceStatusFresh,
-  markSessionPrListStale,
-  markWorkspaceStatusStale,
-  type SessionOverviewPrEntry,
-  sessionOverviewPrKey,
-  sessionPrListCache,
-  sessionPrListCacheKey,
-  workspaceStatusCache,
-  workspaceStatusCacheKey
-} from './githubDataCache'
+  useSessionBoundPrDetailsQuery,
+  useWorkspaceGitHubStatusQuery,
+  workspaceStatusToOverviewEntry
+} from './githubQueries'
 import { MERGED_TEXT_CLASS } from './githubVisuals'
 
 export const GITHUB_PR_PANEL_ID = 'github-pr'
@@ -40,8 +27,7 @@ function getPrIconColor(entry: SessionOverviewPrEntry): string {
 
 /**
  * Displays pull requests associated with the active Agent session (from the
- * workspace branch or PR-agent session bindings) using an SWR cache so toggling
- * Overview or switching sessions renders immediately without refetch flashes.
+ * workspace branch or PR-agent session bindings) using shared host-managed queries.
  */
 export function GitHubPrSummarySection({
   scope,
@@ -51,147 +37,33 @@ export function GitHubPrSummarySection({
   readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
 }) {
   const { t } = usePluginTranslation()
-  const client = usePluginRpcClient<GitHubRpcContract>()
   const { openRightPanel } = useAgentSessionActions()
   const [sessionsByPr] = usePersistCache<Readonly<Record<string, readonly string[]>>>(
     'pr_agent_sessions',
     EMPTY_SESSIONS_BY_PR
   )
   const workspacePath = scope.workspacePath
-  const cacheKey = sessionPrListCacheKey(scope.sessionId, workspacePath)
-
   const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
 
-  const [entries, setEntries] = useState<readonly SessionOverviewPrEntry[]>(
-    () => sessionPrListCache.get(cacheKey)?.value ?? []
-  )
-  const [syncedKey, setSyncedKey] = useState(cacheKey)
+  const workspaceQuery = useWorkspaceGitHubStatusQuery(workspacePath, scope.sessionId)
+  const boundQuery = useSessionBoundPrDetailsQuery(boundPrRefs)
+
+  const entries = useMemo(() => {
+    const merged: SessionOverviewPrEntry[] = []
+    const workspaceEntry = workspaceStatusToOverviewEntry(workspaceQuery.data)
+    if (workspaceEntry) merged.push(workspaceEntry)
+    if (boundQuery.data && boundQuery.data.length > 0) merged.push(...boundQuery.data)
+    return dedupeSessionOverviewPrEntries(merged)
+  }, [boundQuery.data, workspaceQuery.data])
+
+  const scopeKey = `${scope.sessionId}\0${workspacePath ?? ''}`
+  const [syncedScopeKey, setSyncedScopeKey] = useState(scopeKey)
   const [showAll, setShowAll] = useState(false)
 
-  if (syncedKey !== cacheKey) {
-    setSyncedKey(cacheKey)
+  if (syncedScopeKey !== scopeKey) {
+    setSyncedScopeKey(scopeKey)
     setShowAll(false)
-    setEntries(sessionPrListCache.get(cacheKey)?.value ?? [])
   }
-
-  const load = useCallback(
-    async (force = false) => {
-      if (!workspacePath && boundPrRefs.length === 0) {
-        setEntries([])
-        return
-      }
-      const cached = sessionPrListCache.get(cacheKey)
-      if (cached) {
-        setEntries(cached.value)
-        if (!force && !cached.isStale) return
-      }
-      const startGeneration = sessionPrListCache.getGeneration()
-
-      try {
-        const merged: SessionOverviewPrEntry[] = []
-        const seen = new Set<string>()
-
-        if (workspacePath) {
-          const shouldForce = force || Boolean(cached?.isStale)
-          const statusKey = workspaceStatusCacheKey(workspacePath, scope.sessionId)
-          const fetcher = () =>
-            client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce })
-          const status = shouldForce
-            ? await fetchWorkspaceStatusFresh(statusKey, fetcher)
-            : await workspaceStatusCache.fetch(statusKey, fetcher)
-          if (status.isGitHubRepo && status.ghInstalled && status.ghAuthenticated && status.pr) {
-            const entry: SessionOverviewPrEntry = {
-              host: status.host,
-              owner: status.owner,
-              repo: status.repo,
-              number: status.pr.number,
-              title: status.pr.title,
-              state: status.pr.state,
-              isDraft: status.pr.isDraft,
-              checksFailed: status.pr.checksFailed,
-              checksPending: status.pr.checksPending,
-              checksPassed: status.pr.checksPassed,
-              reviewDecision: status.pr.reviewDecision
-            }
-            seen.add(sessionOverviewPrKey(entry))
-            merged.push(entry)
-          }
-        }
-
-        if (boundPrRefs.length > 0) {
-          const details = await Promise.all(
-            boundPrRefs
-              .filter((ref) => !seen.has(sessionOverviewPrKey(ref)))
-              .map(async (ref) => {
-                const detail = await client.inbox
-                  .detail({
-                    ...(ref.host ? { host: ref.host } : {}),
-                    owner: ref.owner,
-                    repo: ref.repo,
-                    number: ref.number,
-                    force
-                  })
-                  .catch(() => null)
-                return detail ? { detail, boundHost: ref.host } : null
-              })
-          )
-          for (const resolved of details) {
-            if (!resolved) continue
-            const { detail, boundHost } = resolved
-            const entryHost = detail.host ?? boundHost
-            const entryKey = sessionOverviewPrKey({
-              host: entryHost,
-              owner: detail.owner,
-              repo: detail.repo,
-              number: detail.number
-            })
-            if (seen.has(entryKey)) continue
-            seen.add(entryKey)
-            merged.push({
-              host: entryHost,
-              owner: detail.owner,
-              repo: detail.repo,
-              number: detail.number,
-              title: detail.title,
-              state: detail.state,
-              isDraft: detail.isDraft,
-              ...countPullRequestChecksByState(detail.checks),
-              reviewDecision: detail.reviewDecision
-            })
-          }
-        }
-
-        if (sessionPrListCache.getGeneration() !== startGeneration) return
-        const deduped = dedupeSessionOverviewPrEntries(merged)
-        sessionPrListCache.set(cacheKey, deduped)
-        setEntries(deduped)
-      } catch {
-        if (sessionPrListCache.getGeneration() !== startGeneration) return
-        if (!cached) setEntries([])
-      }
-    },
-    [boundPrRefs, cacheKey, client, scope.sessionId, workspacePath]
-  )
-
-  useEffect(() => {
-    void load(false)
-  }, [load])
-
-  useEffect(
-    () =>
-      subscribeGitHubWorkspaceRefresh(workspacePath, () => {
-        if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
-        markSessionPrListStale(scope.sessionId, workspacePath)
-        void load(false)
-      }),
-    [load, scope.sessionId, workspacePath]
-  )
-
-  useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
-    if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
-    markSessionPrListStale(scope.sessionId, workspacePath)
-    void load(true)
-  })
 
   if (entries.length === 0) return null
 

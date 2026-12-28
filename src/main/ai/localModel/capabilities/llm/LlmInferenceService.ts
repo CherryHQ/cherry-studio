@@ -8,6 +8,7 @@ import { t } from '@main/i18n'
 import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { LocalSessionInfo } from '@shared/ipc/schemas/localModel'
+import type { OutputFor } from '@shared/ipc/types'
 
 import { llamaServerCudaPaths } from '../../acquisition/runtimeStorage'
 import { engineDefinitions } from '../../engines/registry'
@@ -92,18 +93,20 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
   }
 
   protected onReady(): void {
-    this.registerDisposable(
-      application.get('PreferenceService').subscribeChange('feature.local_model.chat_settings', () => {
-        if (this.residentModelId)
-          this.applyIdleTimeout(getLocalChatSettings(this.residentModelId).settings.idleUnloadMinutes)
-      })
-    )
+    const syncIdleTimeout = () => {
+      if (this.residentModelId)
+        this.applyIdleTimeout(getLocalChatSettings(this.residentModelId).settings.idleUnloadMinutes)
+    }
+    const preferences = application.get('PreferenceService')
+    this.registerDisposable(preferences.subscribeChange('feature.local_model.chat_settings', syncIdleTimeout))
+    this.registerDisposable(preferences.subscribeChange('feature.local_model.idle_unload_minutes', syncIdleTimeout))
   }
 
   private applyIdleTimeout(minutes: number): void {
     this.client.setIdleTimeoutMs(minutes === 0 ? undefined : minutes * 60_000)
   }
 
+  readonly recent: OutputFor<'local_model.get_monitor'>['recent'] = []
   private active: 'loading' | 'running' | 'loaded' | undefined
   private loading?: { id: string; controller: AbortController }
 
@@ -245,6 +248,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const started = performance.now()
         let firstToken: number | undefined
         let observed: LlmInferenceService['observation']
+        let contextSize = configured
         this.running++
         this.active = 'running'
         try {
@@ -258,6 +262,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
               }
               if (event.type === 'session_info') {
                 observed = { configured, session: event.session }
+                contextSize = event.session.effectiveContextSize ?? configured
                 if (!input.utilityTask || !this.observation) this.observation = observed
                 return
               }
@@ -267,7 +272,9 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
               }
               if (
                 firstToken === undefined &&
-                (event.type === 'text-delta' || event.type === 'reasoning-delta') &&
+                (event.type === 'text-delta' ||
+                  event.type === 'reasoning-delta' ||
+                  event.type === 'tool-input-delta') &&
                 event.delta
               ) {
                 firstToken = performance.now()
@@ -280,6 +287,17 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
           if (observed && firstToken !== undefined && tokens !== undefined && tokens > 1) {
             const elapsed = performance.now() - firstToken
             if (elapsed > 0) observed.tokensPerSecond = Math.round(((tokens - 1) * 10000) / elapsed) / 10
+          }
+          if (!input.utilityTask) {
+            this.recent.push({
+              id: modelId,
+              contextSize,
+              timeFirstTokenMs: firstToken !== undefined ? firstToken - started : null,
+              timeCompletionMs: performance.now() - started,
+              inputTokens: result.usage?.inputTokens?.total,
+              outputTokens: tokens ?? null
+            })
+            if (this.recent.length > 30) this.recent.shift()
           }
           return result
         } finally {

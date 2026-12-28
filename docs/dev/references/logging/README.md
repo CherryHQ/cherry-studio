@@ -1,5 +1,5 @@
 ---
-description: How to log through the unified LoggerService in main and renderer, with levels, contexts, and env filtering
+description: Logging and error-reporting domain contract — ownership, FailureFacts/LogLevel model, compiled invariants, anti-patterns, and navigation
 sources:
   - src/main/core/logger/LoggerService.ts
   - src/main/core/logger/logFailure.ts
@@ -23,388 +23,62 @@ sources:
   - src/main/ai/mcp/failureFacts.ts
 ---
 
-# How to use the LoggerService
+# Logging & Error Reporting Reference
 
-This is a developer document on how to use the logger.
+English | [中文](README.zh.md)
 
-CherryStudio uses a unified logging service to print and record logs. **Unless there is a special reason, do not use `console.xxx` to print logs**.
+Cherry Studio routes all structured logging through the preboot `LoggerService` singleton (`@logger`) in main and renderer, and governs production Sentry error and native-minidump reporting through `ErrorReportingService`.
 
-## Error reporting
+## Ownership & ACL
 
-Production Sentry uploads require data collection to be enabled and the current
-privacy policy to be accepted. Disabling collection blocks outbound reporting;
-local logging continues.
+- **Unified logger (`@ref src/main/core/logger/LoggerService.ts#LoggerService`, `src/renderer/services/LoggerService.ts`)**: Owns `withContext(moduleName, context?)`, credential redaction, Error payload bounding, file rotation, dev/diagnostics env filters (`CSLOGGER_*`, `CS_DIAGNOSTICS`), and renderer→main log forwarding (`warn`/`error` by default).
+- **Sensitive boundary helper (`@ref src/main/core/logger/logFailure.ts#logFailure`)**: Keeps full errors in local diagnostics while projecting only verified stack frames and stable `FailureFacts` for reporting; has zero dependency on Sentry or the lifecycle container.
+- **Error reporting & Sentry policy (`@ref src/main/services/errorReporting/ErrorReportingService.ts#ErrorReportingService`, `@ref src/main/services/errorReporting/sentry.ts#initSentry`)**: `initSentry()` installs preboot hooks; `ErrorReportingService` starts in `BeforeReady` after `PreferenceService`, owns the logger error observer, consent gate, native minidump scanning, signature deduplication, and hourly budgets. Business services must never depend on reporting.
+- **Domain classifiers**: Each domain (AI SDK, Claude/Pi, MCP, DataApi, File/Edit/Clipboard, Backup/Remote Storage, Agent memory) classifies its own failures at its boundary; shared policy decides reportability from `FailureFacts` without importing domain runtimes.
 
-The main-process SDK initializes during preboot in `sentry.ts`, so automatic
-exception capture is installed before lifecycle services start. Reporting stays
-blocked until `PreferenceService` is ready and consent is valid; the same check
-runs before sending each envelope, including after preferences stop.
+## Domain model
 
-`ErrorReportingService` owns the main logger's error observer and the final
-Sentry event policy. It starts in `BeforeReady` after `PreferenceService`, whose
-own dependency is `DbService`. Business services must not depend on reporting:
-stopping telemetry must never cascade into an Agent or a window. The service
-imports no AI runtime, data API, or diagnostic-bundle implementation.
+Logging levels and structured failure classifications are closed contracts (`@ref src/shared/types/logger.ts#LogLevel`, `@ref src/shared/types/errorReporting.ts#FailureFacts`):
 
-The SDK installs automatic exception handlers during preboot. Its `beforeSend`
-and transport consult only the already-existing reporting service. Before that
-service is ready, after it stops, or without consent, outbound reporting is
-blocked. Startup database/migration failures therefore still require local
-logs or a diagnostic bundle. No offline event queue is maintained.
-
-`ErrorReportingService` also installs the SDK's native minidump integration after
-`PreferenceService` is ready. Crashpad collects dumps locally during preboot;
-Sentry uploads main-process dumps on the next launch and renderer or child-process
-dumps when their termination is observed. Uploads use the same current consent
-checks as error events, without a separate prompt or diagnostic bundle. The SDK
-consumes and deletes scanned dumps, so scanning must not start before preferences
-are ready. Binary dumps can contain process memory and are not redacted by the
-JSON event sanitizer. The SDK limits uploads to ten dumps per session; the
-transport does not persist failed uploads for an offline retry.
-
-Pass an original `Error` and a fixed operation identifier for ordinary failures:
-
-```typescript
-logger.error('Save failed', error, {
-  operation: 'translate.history.save',
-  failure: {
-    source: 'application',
-    kind: 'reliability',
-    reason: 'persistence_failed',
-    outcome: 'failed'
-  }
-})
+```ts type-equiv from="src/shared/types/logger.ts#LogLevel"
+type UnifiedLogLevel = 'error' | 'warn' | 'info' | 'debug' | 'verbose' | 'silly' | 'none'
 ```
 
-`FailureFacts` describes source, kind, stable reason, outcome, and optional
-runtime. Domain classifiers stay with their owners; shared policy decides
-whether those facts warrant reporting. Expected failures and cancellation stay
-local. Retrying failures stay local unless they are program defects. Recovered
-internal faults remain eligible. Structured failures can be captured without a
-JavaScript stack, such as a renderer process crash.
-
-Claude and Pi classify SDK results before losing their semantics. Execution
-limits, known provider failures and cancellation do not become product errors;
-unknown SDK failures remain eligible. Runtime logging preserves bounded payload
-shapes and marks capture ownership on extensible errors. IPC serializes that
-ownership so renderer logging and global capture do not recapture the failure.
-
-Ordinary chat classifies AI SDK failures at the Agent boundary, before stream
-management or IPC projects them. Typed provider authentication, quota, rate
-limit, model availability, context limits and network/server failures stay
-local, including exhausted retry wrappers. The provider fetch boundary wraps
-recognized Chromium network, connection-loss and proxy/TLS errors with their
-transport category; the original error remains its cause. Ordinary application
-errors with similar text do not acquire that classification. Unclassified HTTP 400 failures,
-response/schema parsing failures and native programming errors remain eligible.
-Tool-input rejection and the configured tool-loop limit are expected outcomes.
-The AI helper preserves the SDK's original thrown value and applies the same
-ownership marker to Error instances and structured provider events.
-
-MCP owns classification at connection and request boundaries. Known external
-transport failures, protocol rejections, missing capabilities, auth and
-configuration failures stay local. The corresponding built-in server protocol
-failures remain reportable, as do invalid client lifecycle states and native
-programming errors. The external fetch boundary preserves recognized Node and
-Chromium transport failures through SDK cause wrappers; cause traversal is bounded
-and does not turn an unclassified programming error into a network failure.
-A tool's `isError` result stays a tool outcome. Server names,
-URLs, arguments and result bodies are not copied into reporting context.
-
-After consent, classification and rate limits accept an event, the main process
-writes `Error report accepted for delivery` with its Sentry `event_id` as
-`reportId` in the local application log. A diagnostic bundle that includes the
-log can be matched to that report without uploading the bundle. This records
-acceptance for delivery, not successful ingestion; transport can still fail or
-consent can be revoked before sending. Dropped events create no such reference.
-
-DataApi classifies after business error translation: validation and explicit
-conflicts stay local; unhandled SQLite constraints, corrupt storage, inconsistent
-data and missing handlers remain eligible. The response carries reporting
-ownership through `DataApiError` serialization. Database initialization and
-schema migration log the same facts, but cannot report before consent is ready.
-The preboot legacy-upgrade gate directs unsupported profiles to an intermediate
-release; its failures remain in local logs before reporting is available.
-
-File IPC classifies at its domain boundary. Missing or unwritable user-selected
-paths stay local; missing managed files and metadata failures after a content
-commit remain eligible. Metadata lookups still return null on failure, while
-unexpected faults are recorded. Entry reads and conditional writes classify with
-the resolved entry origin; rename collisions retain `EEXIST`. Copy distinguishes
-a missing or unreadable managed source from an external destination failure;
-source probes that cannot establish readability retain managed-file reporting.
-File editing classifies original filesystem errors and domain `FILE_EDIT_*`
-codes in `FileEditService`; IPC normalization retains that classification's
-reporting ownership. Each lease retains whether its target is an external file
-or managed storage. This includes external library entries and read/write
-requests carrying only an `editId`. Missing, permission-denied, read-only and
-full-disk external targets stay local, while the same managed-storage failures
-and generic editing I/O failures remain eligible.
-Clipboard copying also classifies the original filesystem error with the entry's
-storage origin before returning `FILE_COPY_TARGET_UNAVAILABLE`. Missing or
-permission-denied external targets stay local; managed-storage and unexpected
-I/O failures remain eligible. Raw-path failures resolve managed ownership using
-the existing managed-storage guard, including directory aliases and missing
-descendants; unverifiable ownership remains eligible. Successful copies need no
-additional ownership lookup. Clipboard availability status keeps its existing
-`missing` / `inaccessible` shape without reporting a status probe as a failure.
-Word export uses the external-path policy.
-Backup/restore retain snapshot and integrity failures; busy writers and
-unsupported backup versions stay local. WebDAV/S3 classify at their SDK
-boundaries so authentication, remote availability and network failures do not
-escape through the outer backup logger. Update cancellation and temporary
-network failures stay local; broken feeds, signatures and checksums remain eligible.
-
-Sensitive data/storage boundaries use `core/logger/logFailure`: local diagnostics
-retain the error, while reporting receives only stable facts and stack frames.
-Frame extraction first removes the complete error name/message header, including
-multiline content. Frame-like lines inside that header remain local. If the header
-cannot be matched, reporting retains the classification without the unverified stack.
-SQL text, parameters, remote responses and file contents are not reporting fields.
-The IpcApi fallback uses the same projection for unowned handler failures, including
-JSON parse errors. Its structured IPC response retains the original error message.
-Agent memory writes classify version conflicts, read-only journals and size limits
-as expected at their rejection sites; unknown I/O and application failures remain eligible.
-These helpers do not resolve lifecycle services or depend on Sentry.
-
-Logged failures require valid domain classification; error severity, a stack,
-or an operation name alone does not make them eligible. Unclassified logs stay
-in local diagnostics. React error boundaries explicitly classify render failures;
-automatic unhandled exception capture remains independent of handled logging.
-In the main process, each JavaScript event signature, including classified failures,
-retains only its first sample per ten minutes. Native crash events bypass signature
-deduplication because their fault identity resides in the binary dump; process and
-exit reason alone cannot distinguish separate crashes. They still consume the
-critical hourly budget and pass the current consent checks.
-Two independent hourly budgets each admit at
-most ten events: one for critical stability failures and one for other eligible
-unexpected failures. Critical events are fatal or unhandled exceptions, renderer
-process exits, React render failures (including file previews), caught service
-initialization failures (`service.initialize`), and failures at the database startup
-boundaries (`database.open`, `database.migrate`). Consent, expected-failure
-filtering and capture ownership apply before either budget; ordinary errors
-cannot consume the critical reserve.
-The conservative ten-plus-ten limits bound a running application's volume while
-preserving capacity to diagnose a crash after an unrelated error burst. All
-windows share the budgets at the main-process boundary.
-Both SDKs omit their `Dedupe` integration. Its message/stack comparison runs
-before `beforeSend`, ignores failure classification and has no expiry. The
-main-process reporting service alone applies the ten-minute signature window,
-so distinct failures and later recurrences can reach the shared policy.
-
-A bounded 256-entry LRU tracks signatures using budget class, module, operation,
-failure classification and stack frames, never session IDs or error messages.
-Stopping the service releases its counters, signatures and logger observer;
-restarting attaches one observer. Sentry SDK listeners remain installed, but
-the stopped service blocks their outbound events too.
-
-These in-memory limits reset on restart and do not enforce the Sentry project's
-aggregate quota across installations. Project-wide control requires server-side
-quota/rate limits and sampling adjusted to actual volume; it is not provided by
-these client counters.
-
-Reports allow only module/window/process, operation, string error code, failure
-facts and React component stack from log context. Arbitrary business context is
-excluded and credentials are redacted. Never derive operation identifiers or
-failure reasons from user input; use letters, digits, dots, underscores or
-hyphens, starting with a letter (max 80 characters).
-
-Renderer errors are captured in their originating process to retain causes and source-map
-Debug IDs. Both processes share the package-based release and `app.version`,
-`app.edition` (`global` / `cn`), and `app.channel` (prerelease identifier or `stable`).
-
-The following are detailed instructions.
-
-## Usage in the `main` process
-
-### Importing
-
-```typescript
-import { loggerService } from '@logger'
+```ts type-equiv from="src/shared/types/errorReporting.ts#FailureFacts"
+interface ClassifiedFailureFacts {
+  source: 'application' | 'sdk' | 'provider' | 'tool' | 'environment'
+  kind: 'defect' | 'reliability' | 'expected' | 'unknown'
+  reason: string
+  outcome: 'retrying' | 'recovered' | 'failed' | 'cancelled'
+  runtime?: 'claude-code' | 'pi' | 'ai-sdk'
+}
 ```
 
-### Setting module information (Required by convention)
+- **Window source resolution**: Renderer windows declare `<meta name="logger-window-source" content="..." />` in `index.html`; documentless workers call `loggerService.initWindowSource(...)` once. Missing sources fall back to `UNKNOWN` with a `console.error`.
+- **Two-bucket reporting budgets**: Main enforces two independent hourly limits of 10 events each (critical stability vs. other unexpected failures) plus a 10-minute signature deduplication window (256-entry LRU); accepted reports log `reportId` (`event_id`) locally for diagnostic-bundle matching.
+- **Allowed report fields**: Only module/window/process, fixed `operation` identifier (max 80 chars, `[A-Za-z][A-Za-z0-9._-]*`), string error code, `FailureFacts`, and React component stack are forwarded; arbitrary business context, SQL, prompts, and credentials are excluded.
 
-After the import statements, set it up as follows:
+## Invariants
 
-```typescript
-const logger = loggerService.withContext('moduleName')
-```
+- `INV-LOGGING-01` — File and error logs mask credential-shaped strings (including Basic/Bearer auth headers and URLs) and bound oversized Error messages and nested SDK payloads before writing. (Enforced by: `src/main/core/logger/__tests__/LoggerService.test.ts`)
+- `INV-LOGGING-02` — Production Sentry uploads (events and native minidumps) remain blocked before `PreferenceService` is ready, after `ErrorReportingService` stops, or when data collection and privacy-policy consent are not both valid; no offline retry queue is maintained. (Enforced by: `src/main/services/errorReporting/__tests__/sentry.test.ts`, `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
+- `INV-LOGGING-03` — Handled error logs require explicit domain `FailureFacts` classification to become eligible for reporting; unclassified errors, expected failures, cancellations, and already-owned remote errors stay local. (Enforced by: `src/main/services/errorReporting/__tests__/sentryLog.test.ts`, `src/renderer/services/__tests__/sentry.test.ts`)
+- `INV-LOGGING-04` — Main enforces a 10-minute per-signature deduplication window (256-entry LRU keyed on budget class, module, operation, classification, and frames — never session IDs or messages) plus independent 10-critical and 10-other hourly budgets; native minidumps bypass signature deduplication while consuming the critical budget. (Enforced by: `src/main/services/errorReporting/__tests__/sentry.test.ts`, `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
+- `INV-LOGGING-05` — Renderer windows resolve their source at construction from `<meta name="logger-window-source">` (overridable once via `initWindowSource` for workers), and renderer errors are captured in their originating process without main recapturing forwarded renderer logs. (Enforced by: `src/renderer/services/__tests__/LoggerService.test.ts`, `src/renderer/services/__tests__/sentry.test.ts`, `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
+- `INV-LOGGING-06` — `ErrorReportingService` initializes in `BeforeReady` after `PreferenceService` with zero business-service dependents and releases its logger observer, signatures, and counters cleanly on stop and restart. (Enforced by: `src/main/services/errorReporting/__tests__/sentryLog.test.ts`)
 
-- `moduleName` is the name of the current file's module. It can be named after the filename, main class name, main function name, etc. The principle is to be clear and understandable.
-- `moduleName` will be printed in the terminal and will also be present in the file log, making it easier to filter.
+## Deprecated & Anti-patterns
 
-### Setting `CONTEXT` information (Optional)
+- **No `console.*` logging**: Always log through `loggerService.withContext('moduleName')` from `@logger`.
+- **No secrets or user content in logs**: Never log credentials, authorization headers, SQL parameters, full prompts, or user file contents at any level; never derive `operation` or `failure.reason` from user input.
+- **No Sentry `Dedupe` integration**: Both SDKs deliberately omit `Dedupe`; only main's 10-minute signature window deduplicates events so distinct or recurring classified faults are not dropped silently.
+- **No business dependency on telemetry**: Never inject `ErrorReportingService` into business services, and never scan minidumps before `PreferenceService` is ready.
 
-In `withContext`, you can also set other `CONTEXT` information:
+## Documentation map
 
-```typescript
-const logger = loggerService.withContext('moduleName', CONTEXT)
-```
-
-- `CONTEXT` is an object of the form `{ key: value, ... }`.
-- `CONTEXT` information will not be printed in the terminal, but it will be recorded in the file log, making it easier to filter.
-
-### Logging
-
-In your code, you can call `logger` at any time to record logs. The supported levels are: `error`, `warn`, `info`, `verbose`, `debug`, and `silly`.
-For the meaning of each level, please refer to the subsequent sections.
-
-Logging methods take a string message followed by optional `Error` and/or object context values (using `logger.LEVEL` as an example):
-
-```typescript
-logger.LEVEL(message)
-logger.LEVEL(message, CONTEXT)
-logger.LEVEL(message, error)
-logger.LEVEL(message, error, CONTEXT)
-logger.LEVEL(message, CONTEXT, MORE_CONTEXT)
-```
-
-| Parameter | Type     | Description                                                                                                                                                                                                                                                                                                                   |
-| --------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `message` | `string` | Required. This is the core field of the log, containing the main content to be recorded.                                                                                                                                                                                                                                      |
-| `CONTEXT` | `object` | Optional. Additional information to be recorded in the log file. It is recommended to use the `{ key: value, ...}` format.                                                                                                                                                                                                    |
-| `error`   | `Error`  | Optional. The error stack trace will also be printed.<br />Note that the `error` caught by `catch(error)` is of the `unknown` type. According to TypeScript best practices, you should first use `instanceof` for type checking. If you are certain it is an `Error` type, you can also use a type assertion like `as Error`. |
-
-#### Recording non-`object` type context information
-
-```typescript
-const foo = getFoo()
-logger.debug(`foo ${foo}`)
-```
-
-### Log Levels
-
-- In the development environment, all log levels are printed to the terminal and recorded in the file log.
-- In the production environment, the default log level is `info`. Logs are only recorded to the file and are not printed to the terminal.
-
-Changing the log level:
-
-- You can change the log level with `logger.setLevel('newLevel')`.
-- `logger.resetLevel()` resets it to the default level.
-- `logger.getLevel()` gets the current log level.
-
-**Note:** Changing the log level has a global effect. Please do not change it arbitrarily in your code unless you are very clear about what you are doing.
-
-## Usage in the `renderer` process
-
-Usage in the `renderer` process for _importing_, _setting module information_, and _setting context information_ is **exactly the same** as in the `main` process.
-The following section focuses on the differences.
-
-### Window source
-
-In the `renderer` process there are different `window`s, so each log records which window it came from. Every window declares its source declaratively in its `index.html`:
-
-```html
-<meta name="logger-window-source" content="mainWindow" />
-```
-
-`LoggerService` reads this meta tag when it is constructed. Because the `<meta>` is parsed before any module script runs, the source is available before any import-time log — there are no ordering rules to follow in `entryPoint.tsx`.
-
-- The `content` value is recorded in the `main` process terminal and the file log; it is not printed in the `devTool`'s `console`.
-- If a window has no meta tag (and no explicit override), early logs fall back to `UNKNOWN` and a `console.error` is printed.
-
-#### `initWindowSource` (explicit override)
-
-Documentless contexts such as workers — and any special case — set the source explicitly. An explicit source overrides the meta-derived one:
-
-```typescript
-loggerService.initWindowSource('Worker')
-```
-
-- It can only be set once; subsequent attempts have no effect.
-- It returns the LoggerService instance, allowing for method chaining.
-
-### Log Levels
-
-- In the development environment, all log levels are printed to the `devTool`'s `console` by default.
-- In the production environment, the default log level is `info`, and logs are printed to the `devTool`'s `console`.
-- In both development and production environments, `warn` and `error` level logs are, by default, transmitted to the `main` process and recorded in the file log.
-  - In the development environment, the `main` process terminal will also print the logs transmitted from the renderer.
-
-#### Changing the Log Level
-
-Same as in the `main` process, you can manage the log level using `setLevel('level')`, `resetLevel()`, and `getLevel()`.
-Similarly, changing the log level is a global adjustment.
-
-#### Changing the Level Transmitted to `main`
-
-Logs from the `renderer` are sent to `main` to be managed and recorded to a file centrally (according to `main`'s file logging level). By default, only `warn` and `error` level logs are transmitted to `main`.
-
-There are two ways to change the log level for transmission to `main`:
-
-##### Global Change
-
-The following methods can be used to set, reset, and get the log level for transmission to `main`, respectively.
-
-```typescript
-logger.setLogToMainLevel('newLevel')
-logger.resetLogToMainLevel()
-logger.getLogToMainLevel()
-```
-
-**Note:** This method has a global effect. Please do not change it arbitrarily in your code unless you are very clear about what you are doing.
-
-##### Per-log Change
-
-By adding `{ logToMain: true }` at the end of the log call, you can force a single log entry to be transmitted to `main` (bypassing the global log level restriction), for example:
-
-```typescript
-logger.info('message', { logToMain: true })
-```
-
-## About `worker` Threads
-
-- Currently, logging is not supported for workers in the `main` process.
-- Logging is supported for workers started in the `renderer` process, but currently these logs are not sent to `main` for recording.
-
-### How to Use Logging in `renderer` Workers
-
-Since worker threads are independent, using LoggerService in them is equivalent to using it in a new `renderer` window. Therefore, you must first call `initWindowSource`.
-
-If the worker is relatively simple (just one file), you can also use method chaining directly:
-
-```typescript
-const logger = loggerService.initWindowSource('Worker').withContext('LetsWork')
-```
-
-## Filtering Logs with Environment Variables
-
-In a development environment, you can define environment variables to filter displayed logs by level and module. This helps developers focus on their specific logs and improves development efficiency.
-
-Environment variables can be set in the terminal or defined in the `.env` file in the project's root directory. The available variables are as follows:
-
-| Variable Name                    | Description                                                                                                                                                                 |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CSLOGGER_MAIN_LEVEL`            | Log level for the `main` process. Logs below this level will not be displayed.                                                                                              |
-| `CSLOGGER_MAIN_SHOW_MODULES`     | Filters log modules for the `main` process. Use a comma (`,`) to separate modules. The filter is case-sensitive. Only logs from modules in this list will be displayed.     |
-| `CSLOGGER_RENDERER_LEVEL`        | Log level for the `renderer` process. Logs below this level will not be displayed.                                                                                          |
-| `CSLOGGER_RENDERER_SHOW_MODULES` | Filters log modules for the `renderer` process. Use a comma (`,`) to separate modules. The filter is case-sensitive. Only logs from modules in this list will be displayed. |
-
-Example:
-
-```bash
-CSLOGGER_MAIN_LEVEL=verbose
-CSLOGGER_MAIN_SHOW_MODULES=McpService,SelectionService
-```
-
-Note:
-
-- By default these variables are only effective in the development environment. To enable them in a packaged build, launch it with `CS_DIAGNOSTICS` set — the logger then behaves exactly as in dev (verbose file level, console output, and these overrides all turn on). See [Performance Diagnostics](../diagnostics/README.md).
-- These variables only affect the logs displayed in the terminal or DevTools. They do not affect file logging or the `logToMain` recording logic.
-
-## Log Level Usage Guidelines
-
-There are many log levels. The following are the guidelines that should be followed in CherryStudio for when to use each level:
-(Arranged from highest to lowest log level)
-
-| Log Level     | Core Definition & Use case                                                                                                                                                                          | Example                                                                                                                                                                                                            |
-| :------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`error`**   | **Critical error causing the program to crash or core functionality to become unusable.** <br> This is the highest-priority log, usually requiring immediate reporting or user notification.        | - Main or renderer process crash. <br> - Failure to read/write critical user data files (e.g., database, configuration files), preventing the application from running. <br> - All unhandled exceptions.           |
-| **`warn`**    | **Potential issue or unexpected situation that does not affect the program's core functionality.** <br> The program can recover or use a fallback.                                                  | - Configuration file `settings.json` is missing; started with default settings. <br> - Auto-update check failed, but does not affect the use of the current version. <br> - A non-essential plugin failed to load. |
-| **`info`**    | **Records application lifecycle events and key user actions.** <br> This is the default level that should be recorded in a production release to trace the user's main operational path.            | - Application start, exit. <br> - User successfully opens/saves a file. <br> - Main window created/closed. <br> - Starting an important task (e.g., "Start video export").                                         |
-| **`debug`**   | **Diagnostic information useful during ordinary development and debugging.** <br> It is below the production `info` threshold by default. | - A selected execution branch. <br> - Safe identifiers and timing details. <br> - A cache hit/miss. |
-| **`verbose`** | **More detailed execution-flow tracing than `debug`.** <br> Use it for noisy step-by-step diagnostics that are normally hidden. | - Loading a UI module. <br> - An IPC route being invoked. <br> - Individual stages in a multi-step operation. |
-| **`silly`**   | **The most detailed, low-level information, used only for extreme debugging.** <br> Rarely used in regular development; only for solving very difficult problems.                                   | - Real-time mouse coordinates `(x: 150, y: 320)`. <br> - Size of each data chunk when reading a file. <br> - Time taken for each rendered frame.                                                                   |
-
-Never log secrets, authorization headers, full prompts, or user file contents at any level. Lower levels are still written to files in development and when diagnostics is enabled.
+| Document | Scope |
+| --- | --- |
+| [LoggerService Usage and Error Reporting Policy](./usage-and-error-reporting.md) | Domain-by-domain classification rules (AI/MCP/DataApi/File/Backup), main/renderer/worker usage, `CSLOGGER_*` env filters, and log-level guidelines |
+| [Performance Diagnostics](../diagnostics/README.md) | `CS_DIAGNOSTICS` packaged-build logging behavior and diagnostic bundles |
+| [Service Lifecycle](../lifecycle/README.md) | Preboot singletons (`@logger`) vs. `BeforeReady` lifecycle services (`ErrorReportingService`) |
+| [Data Layer](../data/README.md) | `PreferenceService` consent gate and `DataApiError` classification ownership |

@@ -37,7 +37,10 @@ import type { JobContext } from '@main/core/job/types'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import {
+  type AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_TIMEOUT_REASON
+} from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
@@ -268,7 +271,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   } catch (err) {
     const runError = err instanceof Error ? err : new Error(String(err))
     if (pausedStatus) await ctx.patchMetadata({ taskResultStatus: pausedStatus })
-    else if (timedOut()) await ctx.patchMetadata({ taskFailureReason: 'timeout' })
+    else if (timedOut()) await ctx.patchMetadata({ taskFailureReason: AGENT_TASK_RUN_TIMEOUT_REASON })
     if (!runSignal.aborted && !pausedStatus && subscribedChannels.length > 0) {
       await notifyTaskError(
         { id: scheduleId, name: taskName, durationMs: Date.now() - startTimeMs },

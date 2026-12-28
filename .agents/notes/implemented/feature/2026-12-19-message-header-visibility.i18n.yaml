@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-19-message-header-visibility.md
-2026-12-19-message-header-visibility.md: 40c8893939202aa771150d757c6c14dc5298ee57
-2026-12-19-message-header-visibility.zh.md: d3b21267f554481f95296050a57a13ae2aa1f5cb

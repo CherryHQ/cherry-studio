@@ -35,12 +35,14 @@ import {
   QUOTE_TOOLTIP_CONTENT_CLASS_NAME
 } from '@renderer/components/composer/quoteToken'
 import { parseReplyTokenPromptText } from '@renderer/components/composer/replyToken'
+import { parseLineCommentTokenTarget } from '@renderer/components/composer/selectionReferenceToken'
 import { BracesVariableIcon } from '@renderer/components/icons/BracesVariableIcon'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
+import type { FileLocation } from '@renderer/types/fileLocation'
 import { formatAttachmentFileSize, readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -140,6 +142,7 @@ export interface ComposerTokenProps {
   onRemove?: () => void
   onEdit?: () => void
   onOpenLink?: (url: string) => void | Promise<void>
+  onLocateFileRange?: (path: string, location: FileLocation) => void
   removeLabel?: string
 }
 
@@ -157,6 +160,7 @@ interface FileComposerTokenProps extends ComposerTokenProps {
 
 interface ActiveComposerTokenProps extends ComposerTokenProps {
   icon: ReactNode
+  inline?: boolean
   colorClassName?: string
   /** Set when a richer hover surface (NormalTooltip) wraps the chip, so the native title would double up. */
   hideNativeTitle?: boolean
@@ -253,6 +257,7 @@ function renderActiveComposerTokenElement({
   token,
   readOnly = false,
   selected = false,
+  inline = false,
   className,
   children,
   maxWidthClassName = 'max-w-[calc(100%_-_0.25rem)]',
@@ -273,8 +278,8 @@ function renderActiveComposerTokenElement({
   return (
     <Element
       className={cn(
-        'group/composer-token mx-0.5 inline-flex items-baseline gap-1 align-baseline leading-[inherit] select-none',
-        maxWidthClassName,
+        'group/composer-token mx-0.5 align-baseline leading-[inherit] select-none',
+        inline ? 'inline' : cn('inline-flex items-baseline gap-1', maxWidthClassName),
         colorClassName,
         readOnly && 'rounded-sm focus-visible:underline focus-visible:underline-offset-2',
         selected && 'text-primary underline decoration-primary/40 underline-offset-2',
@@ -284,7 +289,11 @@ function renderActiveComposerTokenElement({
       data-composer-token-kind={token.kind}
       onMouseDown={onMouseDown}
       {...interactionProps}>
-      <span className="inline-flex shrink-0 translate-y-[0.08em] items-baseline leading-[inherit] text-current">
+      <span
+        className={cn(
+          'inline-flex shrink-0 translate-y-[0.08em] items-baseline leading-[inherit] text-current',
+          inline && 'me-1'
+        )}>
         <InlineTokenIconSlot
           icon={token.icon ? (typeof token.icon === 'string' && namedTokenIcons[token.icon]) || token.icon : icon}
           removeLabel={removeLabel}
@@ -292,7 +301,9 @@ function renderActiveComposerTokenElement({
           removeButtonClassName="size-[1em] rounded-[4px]"
         />
       </span>
-      {children ?? <span className="min-w-0 truncate">{token.label}</span>}
+      {children ?? (
+        <span className={inline ? 'wrap-anywhere whitespace-normal' : 'min-w-0 truncate'}>{token.label}</span>
+      )}
     </Element>
   )
 }
@@ -440,16 +451,58 @@ function getPastedTextPreviewPath(
 
 function TokenPathTooltipContent({ path, sizeLabel }: { path: string; sizeLabel?: string }) {
   return (
-    <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
-      <span className="min-w-0 break-all" data-token-path="">
-        {path}
-      </span>
-      {sizeLabel && (
-        <span className="shrink-0 whitespace-nowrap" data-token-size="">
-          {sizeLabel}
+    <ScrollArea
+      type="auto"
+      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb:currentColor] [--scrollbar-thumb-hover:currentColor]"
+      contentProps={{ className: 'pr-3' }}>
+      <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
+        <span className="min-w-0 break-all" data-token-path="">
+          {path}
         </span>
-      )}
-    </span>
+        {sizeLabel && (
+          <span className="shrink-0 whitespace-nowrap" data-token-size="">
+            {sizeLabel}
+          </span>
+        )}
+      </span>
+    </ScrollArea>
+  )
+}
+
+function TokenPathTooltip({
+  path,
+  sizeLabel,
+  triggerProps,
+  children
+}: {
+  path: string
+  sizeLabel?: string
+  triggerProps?: ComponentPropsWithoutRef<'button'>
+  children: ReactNode
+}) {
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  return (
+    <NormalTooltip
+      content={<TokenPathTooltipContent path={path} sizeLabel={sizeLabel} />}
+      contentProps={{ ref: contentRef }}
+      side="top"
+      sideOffset={6}
+      delayDuration={TOKEN_TOOLTIP_DELAY_MS}
+      triggerProps={{
+        ...triggerProps,
+        onKeyDown: (event) => {
+          triggerProps?.onKeyDown?.(event)
+          const viewport = contentRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+          if (event.defaultPrevented || !viewport || viewport.scrollHeight <= viewport.clientHeight) return
+          const direction = event.key === 'PageDown' ? 1 : event.key === 'PageUp' ? -1 : 0
+          if (!direction) return
+          event.preventDefault()
+          event.stopPropagation()
+          viewport.scrollTop += direction * viewport.clientHeight
+        }
+      }}>
+      {children}
+    </NormalTooltip>
   )
 }
 
@@ -962,8 +1015,10 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       data-composer-token-kind={token.kind}
       data-file-token-variant={presentation.variant}
       role={tokenIsDirectPreviewButton ? 'button' : undefined}
-      tabIndex={tokenIsDirectPreviewButton ? 0 : undefined}
-      aria-label={tokenIsDirectPreviewButton ? accessibleTitle : undefined}
+      tabIndex={tokenIsDirectPreviewButton || (readOnly && !readOnlyFilePreviewActivation) ? 0 : undefined}
+      aria-label={
+        tokenIsDirectPreviewButton || (readOnly && !readOnlyFilePreviewActivation) ? accessibleTitle : undefined
+      }
       onClick={tokenIsDirectPreviewButton ? handleFilePreviewClick : undefined}
       onKeyDown={tokenIsDirectPreviewButton ? handleFilePreviewKeyDown : undefined}
       onMouseDown={props.onMouseDown}>
@@ -994,17 +1049,13 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       ? formatAttachmentFileSize(file.size, i18n?.resolvedLanguage ?? i18n?.language)
       : undefined
   if (pathTooltipPath && shouldShowPathTooltip) {
-    const tooltipContent = <TokenPathTooltipContent path={pathTooltipPath} sizeLabel={sizeLabel} />
-
     return (
-      <NormalTooltip
-        content={tooltipContent}
-        side="top"
-        sideOffset={6}
-        delayDuration={TOKEN_TOOLTIP_DELAY_MS}
+      <TokenPathTooltip
+        path={pathTooltipPath}
+        sizeLabel={sizeLabel}
         triggerProps={readOnly ? { tabIndex: 0, 'aria-label': accessibleTitle } : undefined}>
         {activatedChipElement}
-      </NormalTooltip>
+      </TokenPathTooltip>
     )
   }
 
@@ -1012,14 +1063,9 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     const detail = [presentation.typeLabel, sizeLabel].filter(Boolean).join(' · ')
 
     return (
-      <NormalTooltip
-        content={<TokenPathTooltipContent path={label} sizeLabel={detail} />}
-        side="top"
-        sideOffset={6}
-        delayDuration={TOKEN_TOOLTIP_DELAY_MS}
-        triggerProps={{ tabIndex: 0, 'aria-label': accessibleTitle }}>
+      <TokenPathTooltip path={label} sizeLabel={detail} triggerProps={{ tabIndex: 0, 'aria-label': accessibleTitle }}>
         {activatedChipElement}
-      </NormalTooltip>
+      </TokenPathTooltip>
     )
   }
 
@@ -1105,9 +1151,36 @@ export function KnowledgeComposerToken(props: ComposerTokenProps) {
 }
 
 export function ReferenceComposerToken(props: ComposerTokenProps) {
+  const lineCommentTarget = parseLineCommentTokenTarget(props.token)
+  const locateFileRange =
+    lineCommentTarget && props.onLocateFileRange
+      ? () =>
+          props.onLocateFileRange?.(lineCommentTarget.path, {
+            line: lineCommentTarget.startLine,
+            endLine: lineCommentTarget.endLine
+          })
+      : undefined
   return renderActiveComposerTokenElement({
     ...props,
-    icon: tokenIconByKind.reference
+    icon: tokenIconByKind.reference,
+    className: cn(locateFileRange && 'cursor-pointer hover:underline focus-visible:underline', props.className),
+    interactionProps: locateFileRange
+      ? {
+          role: 'link',
+          tabIndex: 0,
+          'aria-label': props.token.label,
+          onClick: (event) => {
+            stopTokenActionEvent(event)
+            locateFileRange()
+          },
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            locateFileRange()
+          }
+        }
+      : undefined
   })
 }
 
@@ -1120,9 +1193,10 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
   const tokenElement = renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.quote,
+    inline: true,
     className: cn(sourceMessageId && 'cursor-pointer hover:underline focus-visible:underline', props.className),
     children: quotePreview ? (
-      <span className="min-w-0 truncate" data-composer-token-preview="quote">
+      <span className="wrap-anywhere whitespace-normal" data-composer-token-preview="quote">
         {quotePreview}
       </span>
     ) : undefined,
@@ -1185,13 +1259,14 @@ export function ReplyComposerToken(props: ComposerTokenProps) {
   const tokenElement = renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.reply,
+    inline: true,
     className: cn(
       (editable || Boolean(props.readOnly && sourceMessageId)) &&
         'cursor-pointer hover:underline focus-visible:underline',
       props.className
     ),
     children: replyPreview ? (
-      <span className="min-w-0 truncate" data-composer-token-preview="reply">
+      <span className="wrap-anywhere whitespace-normal" data-composer-token-preview="reply">
         {replyPreview}
       </span>
     ) : undefined,

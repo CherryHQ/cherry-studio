@@ -163,7 +163,7 @@ export function RightPaneTabs({
       value={activeKey ?? ''}
       onValueChange={onActivate}
       className="min-w-0 flex-1 flex-row items-center gap-1">
-      <TabsList aria-label={label} className="min-w-0 flex-1 gap-1">
+      <TabsList aria-label={label} className="min-w-0 flex-1 gap-1 overflow-hidden">
         {visible.map((tab) => {
           const active = tab.key === activeKey
           const tooltipContent = tabTooltip?.(tab)
@@ -209,7 +209,8 @@ export function RightPaneTabs({
                 onClose(tab.key, false)
               }}
               className={cn(
-                'flex h-7 max-w-48 min-w-0 flex-1 basis-28 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',
+                'flex h-7 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',
+                visible.length === 1 ? 'max-w-60 flex-initial' : 'max-w-48 flex-1 basis-28',
                 active
                   ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
                   : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'

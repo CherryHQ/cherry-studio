@@ -82,6 +82,7 @@ import {
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { type ClaudeRefusalAttribution, readRefusalOriginalModel } from './refusalPresentation'
 import { expandClaudeSkillChips } from './skillChips'
 import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
@@ -132,6 +133,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'opening'; pending: Promise<ClaudeChildResource | undefined> }
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
+  private readonly subagentParentToolCallIds = new Map<string, string>()
   private runActive = false
   private pendingSubmissions = 0
   private hasPendingBackgroundResults = false
@@ -151,6 +153,8 @@ export abstract class ClaudeSdkConnection<
   protected sdkModelId?: string
   protected approvalEmitter?: ToolApprovalEmitterHolder
   protected mcpToolMetadata?: Record<string, McpToolDisplayMetadata>
+  protected refusalAttribution?: ClaudeRefusalAttribution
+  private lastRefusalOriginalModel?: string
   protected resumeToken?: string
   private readonly currentSources = new Set<string>()
 
@@ -515,7 +519,7 @@ export abstract class ClaudeSdkConnection<
   }
 
   private async observeRoot(handle: ClaudeThreadHandle): Promise<void> {
-    const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol)
+    const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol, this.refusalAttribution)
     const contextId = this.context!.id
     this.rootContexts.set(handle.thread.id, this.context!)
     let legacy: ClaudeObservation['legacy']
@@ -553,6 +557,11 @@ export abstract class ClaudeSdkConnection<
             (control.type === 'autonomous-turn-state' && control.state === 'started')
           for (const control of batch.controls ?? [])
             if (opensTurn(control)) await this.handleControl(control, contextId)
+          for (const { source, message } of batch.native) {
+            if (source !== 'live') continue
+            const originalModel = readRefusalOriginalModel(message)
+            if (originalModel) this.lastRefusalOriginalModel = originalModel
+          }
           const replaces = batch.replaces ?? {}
           for (const [previous, replacement] of Object.entries(replaces))
             if (this.currentSources.delete(previous)) this.currentSources.add(replacement)
@@ -760,10 +769,12 @@ export abstract class ClaudeSdkConnection<
       if (contextId === this.context?.id)
         this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
     } else if (control.type === 'input-boundary') {
+      this.lastRefusalOriginalModel = undefined
       this.eventQueue.push({ type: this.isRunActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'autonomous-turn-state' && control.state === 'started') {
+      this.lastRefusalOriginalModel = undefined
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'session') {
@@ -817,10 +828,18 @@ export abstract class ClaudeSdkConnection<
       if (control.terminal || failure) this.runActive = false
       if (failure) {
         this.pendingAdmissionContextId = undefined
-        const error = new ClaudeCodeResultError(failure)
+        const refusalOriginalModel = this.lastRefusalOriginalModel
+        this.lastRefusalOriginalModel = undefined
+        const normalizedFailure =
+          failure.stopReason || !control.stopReason ? failure : { ...failure, stopReason: control.stopReason }
+        const error = new ClaudeCodeResultError(normalizedFailure, {
+          refusalAttribution: this.refusalAttribution,
+          refusalOriginalModel
+        })
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }
       }
+      this.lastRefusalOriginalModel = undefined
       if (!control.terminal) return
       this.updateResumeToken(control.sessionId)
       const checkpoint = ClaudeForkCheckpointSchema.safeParse({
@@ -837,13 +856,21 @@ export abstract class ClaudeSdkConnection<
     return undefined
   }
 
+  private rememberSubagentRelation(relation: Subagent | undefined): void {
+    if (relation?.origin?.toolCallId) {
+      this.subagentParentToolCallIds.set(relation.id, relation.origin.toolCallId)
+    }
+  }
+
   private discoverChild(relation: Subagent): void {
+    this.rememberSubagentRelation(relation)
     if (relation.child) void this.observeChild(relation.child)
   }
 
   private restoreChildren(parent: ReturnType<typeof contexts.context>): void {
     for (const context of contexts.children(parent.id)) {
       if (context.status !== 'active' || !context.nativeThreadId || !context.spawnToolCallId) continue
+      this.subagentParentToolCallIds.set(context.nativeThreadId, context.spawnToolCallId)
       void this.observeChild(
         { backendId: runtimeId(contextRuntimeBackendKey(context)), id: runtimeId(context.nativeThreadId) },
         undefined,
@@ -894,6 +921,7 @@ export abstract class ClaudeSdkConnection<
           handle = opened.value
         }
         const relation = handle.claude.relation()
+        this.rememberSubagentRelation(relation)
         let context = saved
         if (!context) {
           if (!relation) throw new Error('Native child parent is unavailable')
@@ -913,7 +941,11 @@ export abstract class ClaudeSdkConnection<
         }
         const childContext = context
         const access = handle
-        const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol)
+        const metadata = new ClaudeMessageMetadata(
+          this.mcpToolMetadata,
+          this.localAgentProtocol,
+          this.refusalAttribution
+        )
         const responseOwners = new Set<string>()
         this.observationEnds.push(
           new Promise<void>((resolve) => {
@@ -1003,6 +1035,7 @@ export abstract class ClaudeSdkConnection<
 
   private bindApprovalEmitter(): void {
     if (!this.approvalEmitter) return
+    this.approvalEmitter.resolveParentToolCallId = (agentId) => this.subagentParentToolCallIds.get(agentId)
     this.approvalEmitter.emit = (request) => this.eventQueue.push({ type: 'tool-approval-request', request })
     this.approvalEmitter.emitInput = (request) =>
       this.eventQueue.push({
@@ -1025,6 +1058,7 @@ export abstract class ClaudeSdkConnection<
   private async teardownSession(): Promise<void> {
     if (this.sessionTornDown) return
     this.sessionTornDown = true
+    this.subagentParentToolCallIds.clear()
     this.approvalEmitter?.dispose?.()
     await this.disposeSettings()
   }

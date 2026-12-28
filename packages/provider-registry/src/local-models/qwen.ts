@@ -339,6 +339,7 @@ export const qwen = [
             engine: 'ryzen-hybrid-bridge',
             compatible: '0.1',
             name: 'Qwen3.5 4B (Ryzen Vulkan)',
+            adaptedBy: 'Cherry Studio',
             group: 'Ryzen Hybrid Bridge',
             template: 'qwen3.5',
             functionCall: true,

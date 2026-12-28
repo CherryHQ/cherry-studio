@@ -34,6 +34,7 @@ import {
   type PluginDiffViewProps,
   resolvePluginSvgIconSrc,
   usePersistCache,
+  useSharedCache,
   usePluginContextKey,
   usePluginEventSubscriber,
   usePluginRpcClient,
@@ -261,6 +262,14 @@ describe('AgentSessionPluginProvider', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
@@ -285,6 +294,14 @@ describe('AgentSessionPluginProvider', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
@@ -397,6 +414,14 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     const usePersistCacheHost = vi.fn(
       (_pluginId: string, _key: string, initial: unknown) => [initial, vi.fn()] as const
     )
+    const useSharedCacheHost = vi.fn((_pluginId: string, _key: string, initial: unknown) => [initial, vi.fn()] as const)
+    const useQueryHost = vi.fn(() => ({
+      data: undefined,
+      error: undefined,
+      isLoading: false,
+      isFetching: false,
+      refresh: vi.fn(async () => undefined)
+    }))
     const useTranslationHost = vi.fn((pluginId: string) => ({ t: (key: string) => `${pluginId}:${key}` }))
 
     const bridge: PluginUiHostBridge = {
@@ -404,6 +429,8 @@ describe('defineEvent and BoundPluginScope isolation', () => {
       invokeRpc,
       subscribeEvent,
       usePersistCache: usePersistCacheHost,
+      useSharedCache: useSharedCacheHost,
+      useQuery: useQueryHost,
       useContextKey,
       useTranslation: useTranslationHost
     }
@@ -427,6 +454,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
       alphaClient = usePluginRpcClient()
       alphaSubscribeEvent = usePluginEventSubscriber()
       usePersistCache('draft', 'hello')
+      useSharedCache('selected', 42)
       usePluginContextKey('ready', true)
       label = usePluginTranslation().t('title')
       return null
@@ -454,6 +482,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     expect(boundScope?.pluginId).toBe('fixture.alpha')
     expect(label).toBe('fixture.alpha:title')
     expect(usePersistCacheHost).toHaveBeenCalledWith('fixture.alpha', 'draft', 'hello')
+    expect(useSharedCacheHost).toHaveBeenCalledWith('fixture.alpha', 'selected', 42)
     expect(useContextKey).toHaveBeenCalledWith('plugin.fixture.alpha.ready', true)
 
     await alphaClient.ping()

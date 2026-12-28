@@ -14,10 +14,10 @@ registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), '
 export const CHERRY_EDITOR_CSS =
   '[data-gutter]{position:relative}[data-editor-widget]{--diffs-bg:var(--popover)}' +
   '[data-no-newline] span{opacity:1;color:var(--muted-foreground)}' +
-  ':is([data-line],[data-column-number])[data-editor-active-line]{--diffs-computed-editor-active-line-bg:var(--accent)}' +
+  ':is([data-line],[data-column-number])[data-editor-active-line]:not([data-selected-line]):not([data-comment-range]){--diffs-computed-editor-active-line-bg:var(--accent)}' +
   // The editor's outline rule is unlayered and beats this layer, so clear the border colour it reads instead.
   '[data-line]{--diffs-editor-line-highlight-border:transparent}' +
-  '[data-column-number][data-editor-active-line]{color:var(--foreground)}'
+  '[data-column-number][data-editor-active-line]:not([data-selected-line]):not([data-comment-range]){color:var(--foreground)}'
 
 /**
  * A neutral chip centred between line number and code instead of Pierre's filled block
@@ -27,6 +27,12 @@ export const COMMENT_BUTTON_CSS =
   '[data-utility-button]{background-color:color-mix(in oklch,var(--foreground) 10%,transparent);color:var(--foreground);width:14px;height:calc(1lh - 4px);margin-block:2px;margin-right:-8px;border-radius:4px}' +
   '[data-utility-button]:hover{background-color:color-mix(in oklch,var(--foreground) 20%,transparent)}' +
   '[data-utility-button] [data-icon]{width:12px;height:12px}' +
+  ':is([data-line-annotation],[data-gutter-buffer="annotation"])[data-selected-line]{--diffs-computed-selected-line-bg:transparent}' +
+  ':is([data-line],[data-column-number])[data-comment-range]:not([data-selected-line]){--diffs-computed-decoration-bg:color-mix(in oklch,var(--primary) 10%,transparent)}' +
+  '[data-column-number][data-comment-range]{box-shadow:inset 3px 0 0 var(--primary)}' +
+  '[data-line][data-comment-range="first"]:not([data-selected-line])::after{box-shadow:inset 0 1px 0 color-mix(in oklch,var(--primary) 28%,transparent)}' +
+  '[data-line][data-comment-range="last"]:not([data-selected-line])::after{box-shadow:inset 0 -1px 0 color-mix(in oklch,var(--primary) 28%,transparent)}' +
+  '[data-line][data-comment-range="single"]:not([data-selected-line])::after{box-shadow:inset 0 1px 0 color-mix(in oklch,var(--primary) 28%,transparent),inset 0 -1px 0 color-mix(in oklch,var(--primary) 28%,transparent)}' +
   commentMarginCSS('[data-disable-line-numbers]')
 
 function commentMarginCSS(scope: string): string {

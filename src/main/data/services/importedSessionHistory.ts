@@ -5,12 +5,15 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { appStateTable } from '@data/db/schemas/appState'
 import type { DbOrTx } from '@data/db/types'
+import { loggerService } from '@logger'
 import {
   AgentSessionImportMetadataSchema,
   MessageProvenanceSchema,
   type AgentSessionImportMetadata,
   type MessageProvenance
 } from '@shared/data/types/conversationImport'
+
+const logger = loggerService.withContext('DataApi:ImportedSessionHistory')
 
 const sessionPrefix = 'conversation-import:session:'
 const messagePrefix = 'conversation-import:message:'
@@ -33,15 +36,31 @@ function keyRange(prefix: string) {
   return and(gte(appStateTable.key, prefix), lt(appStateTable.key, prefix + '\uffff'))!
 }
 
+function parseImportedJson<T>(value: unknown, schema: z.ZodType<T>, label: string): T | null {
+  if (value == null) return null
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value
+    const result = schema.safeParse(parsed)
+    if (result.success) return result.data
+    logger.warn(`Invalid ${label} in app_state`, { error: result.error.message })
+    return null
+  } catch (error) {
+    logger.warn(`Failed to parse ${label} JSON in app_state`, {
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
+}
+
 export function importedMetadataSql(sessionId: SQL | typeof agentSessionTable.id) {
-  return sql<AgentSessionImportMetadata | null>`(SELECT json_extract(value, '$.metadata') FROM app_state WHERE key = ${sessionPrefix} || ${sessionId})`.mapWith(
-    (value) => (value == null ? null : AgentSessionImportMetadataSchema.parse(JSON.parse(value)))
+  return sql<AgentSessionImportMetadata | null>`(SELECT json_extract(value, '$.metadata') FROM app_state WHERE key = ${sessionPrefix} || ${sessionId} AND json_valid(value))`.mapWith(
+    (value) => parseImportedJson(value, AgentSessionImportMetadataSchema, 'imported session metadata')
   )
 }
 
 export function messageProvenanceSql() {
   return sql<MessageProvenance | null>`(SELECT value FROM app_state WHERE key = ${messagePrefix} || ${agentSessionMessageTable.sessionId} || ':' || ${agentSessionMessageTable.id})`.mapWith(
-    (value) => (value == null ? null : MessageProvenanceSchema.parse(JSON.parse(value)))
+    (value) => parseImportedJson(value, MessageProvenanceSchema, 'message provenance')
   )
 }
 

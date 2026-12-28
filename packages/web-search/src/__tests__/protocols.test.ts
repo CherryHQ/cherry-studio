@@ -94,6 +94,30 @@ describe('portable provider contracts', () => {
     expect(result.results[0]).toMatchObject({ content, sourceInput: 'hello' })
   })
 
+  it.each([
+    [deepseek, 'deepseek-search-response.json', '/v1', '/v1/tools/search'],
+    [firecrawl, 'firecrawl-response.json', '/v2/', '/v2/search'],
+    [serpkite, 'serpkite-response.json', '/v1/', '/v1/search?q=hello&num=4'],
+    [searchapi, 'searchapi-response.json', '/api/v1', '/api/v1/search?engine=google&q=hello'],
+    [deepseek, 'deepseek-search-response.json', '/v10', '/v10/v1/tools/search']
+  ] as const)('joins versioned proxy routes for %s (%s, %s)', async (provider, name, suffix, expected) => {
+    const { client, requests } = setup(provider, fixture(name))
+    const proxy = 'https://service.example/proxy'
+    await client.execute({ ...search(provider.metadata.id), config: { apiHost: proxy + suffix, maxResults: 4 } })
+    expect(requests[0].url).toBe(proxy + expected)
+  })
+
+  it('uses the configured version once when fetching a page through Firecrawl', async () => {
+    const { client, requests } = setup(firecrawl, fixture('firecrawl-scrape-response.json'))
+    await client.execute({
+      providerId: 'firecrawl',
+      capability: 'fetchUrls',
+      input: 'https://example.com',
+      config: { apiHost: 'https://service.example/v2' }
+    })
+    expect(requests[0].url).toBe('https://service.example/v2/scrape')
+  })
+
   it('uses the full Zhipu endpoint without appending a route', async () => {
     const { client, requests } = setup(zhipu, fixture('zhipu-response.json'))
     const result = await client.execute(search('zhipu'))
