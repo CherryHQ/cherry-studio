@@ -534,7 +534,13 @@ export class PluginManagerService extends BaseService {
       if (row.installState !== 'installed-enabled' || state?.runtimeState !== 'active') return null
       const publication = application.get('PluginRegistryService').getSurfaces(pluginId, state.generation)
       return publication
-        ? { kind: 'surfaces', pluginId, generation: state.generation, declaration: publication.declaration }
+        ? {
+            kind: 'surfaces',
+            pluginId,
+            generation: state.generation,
+            declaration: publication.declaration,
+            workers: publication.workers
+          }
         : null
     }
     return this.getPluginLock(pluginId).runExclusive(async () => {

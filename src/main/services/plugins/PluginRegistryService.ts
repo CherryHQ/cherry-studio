@@ -46,6 +46,7 @@ import { parsePluginIdFromUiSharedCacheKey, pluginUiSharedCachePrefix } from '@s
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
+import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 import { HookRegistry } from './HookRegistry'
 import { createHostApiDispatcher } from './host/hostApi'
@@ -84,6 +85,7 @@ interface ActivationSession {
 interface PluginRecord {
   staged: boolean
   pages?: ReadonlyMap<string, string>
+  workers?: SurfaceWorkers
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -214,7 +216,8 @@ export class PluginRegistryService extends BaseService {
     mod: ServerPluginModule,
     generation: number,
     signal: AbortSignal,
-    pages?: ReadonlyMap<string, string>
+    pages?: ReadonlyMap<string, string>,
+    workers?: SurfaceWorkers
   ) {
     signal.throwIfAborted()
     const retry = this.retrySetupCleanup(mod.id)
@@ -226,6 +229,7 @@ export class PluginRegistryService extends BaseService {
     const id = mod.id
     record.staged = true
     record.pages = pages
+    record.workers = workers
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -896,9 +900,14 @@ export class PluginRegistryService extends BaseService {
             PluginErrorCode.PERMISSION_DENIED,
             'Surface registration requires private server preparation'
           )
-        const surfaces = new SurfacePublication(provider, record.pages, () => {
-          application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
-        })
+        const surfaces = new SurfacePublication(
+          provider,
+          record.pages,
+          () => {
+            application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
+          },
+          record.workers
+        )
         const windows = application.get('WindowManager')
         const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
         session.store.add(windows.onWindowDestroyed(release))

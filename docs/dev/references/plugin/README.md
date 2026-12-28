@@ -15,6 +15,8 @@ sources:
   - src/renderer/services/plugins/pluginUiQuery.ts
   - src/main/features/plugins/PluginManagerService.ts
   - src/main/features/plugins/package/community.ts
+  - scripts/official-plugins/trial.sh
+  - scripts/official-plugins/trialCheck.mjs
   - scripts/official-plugins/package.ts
   - scripts/official-plugins/registry.ts
 ---
@@ -50,7 +52,25 @@ The app currently registers VCS and GitHub through static [server](../../../../s
 
 The [external package loader](../../../../src/main/features/plugins/PluginManagerService.ts) reads UI contributions from `plugin.json`. It does not resolve arbitrary npm imports for installed UI plugins. An independently distributed plugin would need to package its private dependencies and resolve shared modules, including their subpaths, through a compatible host.
 
-The [standalone GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into a single server entry. The host supplies the SDK, including the GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries. Detailed views use local HTML under `com.cherryai.studio/apps/` in isolated WebViews. The package includes no React entry or stylesheet for the host renderer. Keep the built-in registration in production until the isolated trial verifies feature parity.
+The [standalone GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into a single server entry. The host supplies the SDK, including the GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries.
+
+Plugins compose the Overview header and summary in server TSX from the same snapshot. The host renders the components with the current theme and validates each `actionRef`. Declare `header.route` for a fixed shortcut. Omit it to return `SurfaceSnapshot.header` instead. Set `summaryCount` to display the number of items next to the summary title.
+
+Detailed views use local HTML under `com.cherryai.studio/apps/` in isolated WebViews. The package includes no React entry or stylesheet for the host renderer. Keep the built-in registration in production until the isolated trial verifies feature parity.
+
+### Run the packaged GitHub trial
+
+On macOS arm64, run these commands from the repository root. The trial checks that Electron can open an in-memory SQLite database. If Electron is missing or the check fails, the script runs `pnpm rebuild:electron` and checks again before copying the app.
+
+```sh
+pnpm install
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh --verify
+```
+
+The [trial build](../../../../scripts/official-plugins/trial.config.ts) excludes the built-in GitHub plugin on both sides. A disposable profile installs a locally signed package. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) uses a local Git repository, a fixture `gh` and a loopback model. The create action writes only a fixture record. The replay checks the saved Agent reply for a successful turn and verifies that the approved command starts exactly once and completes, even across crash recovery and restart.
+
+The replay checks that a long Git diagnostic still lets progress through. Cancelling one workspace preparation during authentication leaves the other running until the login changes. Allow one normal refresh interval with no plugin page open. The replay checks settings, both launchpad pages, the badge and summary, quoting, the Agent turn, PR creation, crash recovery, restart and disable. It prints the run directory under `.context/official-plugins/`. Inspect `captures/` there. Omit `--verify` to launch manually with the printed `start` command. Delete that run directory after closing the trial to reclaim the copied app and profile.
 
 ## Invariants
 

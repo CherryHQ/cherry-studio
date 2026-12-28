@@ -2,7 +2,9 @@ import * as z from 'zod'
 
 import { GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
+import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
+import { SerializableSchema } from './serializable'
 
 const field = pluginSettings.shape.schema.element.extend({
   key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
@@ -59,8 +61,19 @@ export const surfaceOwner = z.strictObject({
   instance: z.uuid()
 })
 
+// React consumes key and ref before the component can read its props. A reading must never replace the root.
+const displayProps = SerializableSchema.refine(
+  (value) =>
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !('key' in value || 'ref' in value || 'children' in value) &&
+    JSON.stringify(value).length <= 65536
+).pipe(z.record(z.string(), z.json()))
+
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
+  viewProps: z.strictObject({ summary: displayProps.optional(), header: displayProps.optional() }).optional(),
   badge: z.strictObject({ label, tone: z.enum(['success', 'warning', 'error', 'neutral']) }).optional(),
   header: genUiInputSchema.optional(),
   summary: genUiInputSchema.optional(),
@@ -68,12 +81,40 @@ export const surfaceReading = z.strictObject({
   refs: z.array(actionRef).max(1024)
 })
 
-export const publishedSurfaces = z.strictObject({
-  kind: z.literal('surfaces'),
-  pluginId: z.string(),
-  generation: z.int().positive(),
-  declaration: surfaceDeclaration
+const workerEntry = z.strictObject({
+  id,
+  source: z
+    .string()
+    .min(1)
+    .max(512 * 1024)
 })
+const surfaceWorkers = z.strictObject({
+  protocol: z.literal(1),
+  digest: officialPackageDigestSchema,
+  summary: workerEntry.optional(),
+  header: workerEntry.optional()
+})
+export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
+
+export function matchesWorkerSlots(declaration: z.infer<typeof surfaceDeclaration>, workers: SurfaceWorkers) {
+  return (
+    (!workers.summary || workers.summary.id === declaration.summary?.id) &&
+    (!workers.header || (!declaration.header?.route && workers.header.id === declaration.header?.id))
+  )
+}
+
+export const publishedSurfaces = z
+  .strictObject({
+    kind: z.literal('surfaces'),
+    pluginId: z.string(),
+    generation: z.int().positive(),
+    declaration: surfaceDeclaration,
+    workers: surfaceWorkers.optional()
+  })
+  .refine(
+    ({ declaration, workers }) => !workers || matchesWorkerSlots(declaration, workers),
+    'Wrong Worker contribution'
+  )
 
 export const surfaceSnapshot = surfaceReading.omit({ revision: true, refs: true }).extend({
   actions: z

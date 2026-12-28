@@ -6,11 +6,17 @@ import type {
   SurfaceDeclaration,
   SurfaceProvider,
   SurfaceScope,
-  SurfacePageRequest,
-  SurfaceSnapshot
+  SurfacePageRequest
 } from '@cherrystudio/plugin-sdk/server'
 import type { WindowId } from '@shared/ipc/types'
-import { type PageRoute, surfaceSnapshot, surfaceDeclaration, surfaceSelectionKey } from '@shared/utils/pluginSurfaces'
+import {
+  type PageRoute,
+  type SurfaceWorkers,
+  matchesWorkerSlots,
+  surfaceSnapshot,
+  surfaceDeclaration,
+  surfaceSelectionKey
+} from '@shared/utils/pluginSurfaces'
 
 import { WorkspaceChoices } from './WorkspaceChoices'
 
@@ -43,9 +49,11 @@ export class SurfacePublication {
   constructor(
     private readonly provider: SurfaceProvider,
     private readonly pages: ReadonlyMap<string, string> = new Map(),
-    private readonly onReset = () => {}
+    private readonly onReset = () => {},
+    readonly workers?: SurfaceWorkers
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
+    if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
     if (provider.workspace)
@@ -112,10 +120,17 @@ export class SurfacePublication {
       const result = await this.provider.read(view.scope, signal)
       await this.identify(signal)
       signal.throwIfAborted()
-      const { actions, ...reading } = parseSurfaceSnapshot(this.declaration, result)
+      const { actions, viewProps, ...reading } = parseSurfaceSnapshot(this.declaration, result)
+      const props =
+        viewProps && this.workers
+          ? {
+              summary: this.workers.summary && viewProps.summary,
+              header: this.workers.header && viewProps.header
+            }
+          : undefined
       view.bindings = new Map(actions.map((action) => [action.ref, action]))
       view.revision = ++this.sequence
-      return { ...reading, revision: view.revision, refs: [...view.bindings.keys()] }
+      return { ...reading, viewProps: props, revision: view.revision, refs: [...view.bindings.keys()] }
     } catch (error) {
       if (this.views.get(instance) === view && view.pending === request) this.release(owner)
       throw error
@@ -232,7 +247,7 @@ export class SurfacePublication {
 }
 
 function parseSurfaceSnapshot(declaration: SurfaceDeclaration, source: unknown) {
-  const snapshot: SurfaceSnapshot = surfaceSnapshot.parse(source)
+  const snapshot = surfaceSnapshot.parse(source)
   const { header, summary, summaryCount, badge, actions } = snapshot
   if (
     (header && (!declaration.header || declaration.header.route)) ||
@@ -244,6 +259,7 @@ function parseSurfaceSnapshot(declaration: SurfaceDeclaration, source: unknown) 
   const refs = new Set<string>()
   for (const slot of ['header', 'summary'] as const) {
     const document = snapshot[slot]
+    if (!document && snapshot.viewProps?.[slot]) throw new Error('Worker requires a fallback')
     if (!document) continue
     if (collectGenUiIssues(document, { localImages: false }).length) throw new Error('Invalid ' + slot)
     for (const node of document.elements) {
