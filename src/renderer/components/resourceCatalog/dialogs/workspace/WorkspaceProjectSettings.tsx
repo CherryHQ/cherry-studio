@@ -5,13 +5,39 @@ import { Button, Label, Textarea } from '@cherrystudio/ui'
 import { BindingRecovery } from '@renderer/components/personalAssistant/BindingRecovery'
 import { useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { toast } from '@renderer/services/toast'
+import type { PermissionModeCard } from '@renderer/types/agent'
+import { getPermissionModeCards } from '@renderer/utils/agent'
+import { cn } from '@renderer/utils/style'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
-import type { ProjectScope, UpdateProject } from '@shared/data/api/schemas/personalAssistant'
+import type { PaPermissionMode } from '@shared/data/api/schemas/paSettings'
+import type { ProjectPolicyOverride, ProjectScope, UpdateProject } from '@shared/data/api/schemas/personalAssistant'
+
+type ProjectPermissionMode = PaPermissionMode | 'inherit'
+
+const PROJECT_PERMISSION_MODES = new Set<PaPermissionMode>(['default', 'acceptEdits', 'auto'])
+const projectPermissionCards = getPermissionModeCards('pi-durable').filter(
+  (card): card is PermissionModeCard & { mode: PaPermissionMode } =>
+    card.mode !== 'plan' && PROJECT_PERMISSION_MODES.has(card.mode)
+)
+
+function buildNextPolicyOverride(
+  baseOverride: ProjectPolicyOverride | null | undefined,
+  permissionMode: ProjectPermissionMode
+): ProjectPolicyOverride | null {
+  if (permissionMode === 'inherit') {
+    const rest: ProjectPolicyOverride = {}
+    if (baseOverride?.mcps !== undefined) rest.mcps = baseOverride.mcps
+    if (baseOverride?.disabledTools !== undefined) rest.disabledTools = baseOverride.disabledTools
+    return Object.keys(rest).length > 0 ? rest : null
+  }
+  return { ...baseOverride, permissionMode }
+}
 
 type ProjectDraft = {
   base?: ProjectScope
   instructions: string
   state?: ProjectScope['state']
+  permissionMode: ProjectPermissionMode
 }
 
 export function useWorkspaceProject(workspaceId: string | undefined) {
@@ -32,28 +58,36 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
 
   const latest = data?.find((scope) => scope.workspaceId === workspaceId)
   // Keep the revision the user edited, even when another window refreshes the shared cache.
-  const { base, instructions, state } = draft ?? {
+  const { base, instructions, state, permissionMode } = draft ?? {
     base: latest,
     instructions: latest?.instructions ?? '',
-    state: latest?.state
+    state: latest?.state,
+    permissionMode: latest?.policyOverride?.permissionMode ?? 'inherit'
   }
   const instructionsChanged = base ? instructions !== base.instructions : !!instructions.trim()
   const stateChanged = state !== base?.state
-  const dirty = instructionsChanged || stateChanged
+  const policyChanged = permissionMode !== (base?.policyOverride?.permissionMode ?? 'inherit')
+  const dirty = base ? instructionsChanged || stateChanged || policyChanged : instructionsChanged
   const stale = conflict || (dirty && base?.revision !== latest?.revision)
-  const edit = (patch: Partial<Pick<ProjectDraft, 'instructions' | 'state'>>) =>
-    setDraft({ base, instructions, state, ...patch })
+  const edit = (patch: Partial<Pick<ProjectDraft, 'instructions' | 'state' | 'permissionMode'>>) =>
+    setDraft({ base, instructions, state, permissionMode, ...patch })
 
   const save = async (name?: string) => {
     if (!workspaceId || !dirty || stale) return false
     const body: UpdateProject = { expectedRevision: base?.revision ?? 0 }
     if (instructionsChanged) body.instructions = instructions
     if (stateChanged) body.state = state
+    if (policyChanged) body.policyOverride = buildNextPolicyOverride(base?.policyOverride, permissionMode)
     if (name) body.name = name
 
     try {
       const saved = await update({ params: { workspaceId }, body })
-      setDraft({ base: saved, instructions: saved.instructions, state: saved.state })
+      setDraft({
+        base: saved,
+        instructions: saved.instructions,
+        state: saved.state,
+        permissionMode: saved.policyOverride?.permissionMode ?? 'inherit'
+      })
       return true
     } catch (err) {
       if (isDataApiError(err) && err.code === ErrorCode.CONFLICT) {
@@ -71,7 +105,8 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
     setDraft({
       base: latest,
       instructions: keepEdits && instructionsChanged ? instructions : latest.instructions,
-      state: keepEdits && stateChanged ? state : latest.state
+      state: keepEdits && stateChanged ? state : latest.state,
+      permissionMode: keepEdits && policyChanged ? permissionMode : (latest.policyOverride?.permissionMode ?? 'inherit')
     })
     setConflict(false)
   }
@@ -80,6 +115,7 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
     latest,
     instructions,
     state,
+    permissionMode,
     dirty,
     stale,
     edit,
@@ -101,12 +137,13 @@ interface WorkspaceProjectSettingsProps {
 export function WorkspaceProjectSettings({ workspaceId, project, disabled, onResolve }: WorkspaceProjectSettingsProps) {
   const { t } = useTranslation()
   const inputId = useId()
+  const permissionLabelId = useId()
   const stateLabels = {
     active: t('personal_assistant.project.state.active'),
     paused: t('personal_assistant.project.state.paused'),
     archived: t('personal_assistant.project.state.archived')
   }
-  const { latest, instructions, state, stale, edit, error, loading, refetch } = project
+  const { latest, instructions, state, permissionMode, stale, edit, error, loading, refetch } = project
 
   return (
     <section className="space-y-2 border-border-subtle border-t pt-4">
@@ -160,6 +197,45 @@ export function WorkspaceProjectSettings({ workspaceId, project, disabled, onRes
             value={instructions}
             onValueChange={(value) => edit({ instructions: value })}
           />
+          {latest ? (
+            <div className="space-y-1.5 pt-1">
+              <Label id={permissionLabelId}>{t('personal_assistant.project.permission_mode')}</Label>
+              <div role="group" aria-labelledby={permissionLabelId} className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={permissionMode === 'inherit'}
+                  disabled={disabled || stale}
+                  onClick={() => edit({ permissionMode: 'inherit' })}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50',
+                    permissionMode === 'inherit'
+                      ? 'border-primary bg-primary/10 font-medium text-foreground'
+                      : 'border-border-subtle bg-background text-muted-foreground hover:border-border hover:text-foreground'
+                  )}>
+                  {t('personal_assistant.project.permission_inherit')}
+                </button>
+                {projectPermissionCards.map((card) => {
+                  const active = permissionMode === card.mode
+                  return (
+                    <button
+                      key={card.mode}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={disabled || stale}
+                      onClick={() => edit({ permissionMode: card.mode })}
+                      className={cn(
+                        'rounded-lg border px-2.5 py-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50',
+                        active
+                          ? 'border-primary bg-primary/10 font-medium text-foreground'
+                          : 'border-border-subtle bg-background text-muted-foreground hover:border-border hover:text-foreground'
+                      )}>
+                      {t(card.titleKey, card.titleFallback)}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
           {latest?.binding === 'needs_repair' ? (
             workspaceId ? (
               <BindingRecovery workspaceId={workspaceId} onReady={() => void refetch()} />
