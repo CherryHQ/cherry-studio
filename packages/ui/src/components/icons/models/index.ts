@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-11-26T20:21:17.193Z
- * Total icons: 195
+ * Generated at: 2026-12-23T13:10:45.707Z
+ * Total icons: 197
  */
 export { AceIcon as Ace } from './ace'
 export { AdobeIcon as Adobe } from './adobe'
@@ -102,6 +102,7 @@ export { Gpt61SolIcon as Gpt61Sol } from './gpt-6-1-sol/gpt-6-1-sol'
 export { Gpt61TerraIcon as Gpt61Terra } from './gpt-6-1-terra/gpt-6-1-terra'
 export { Gpt62AstraIcon as Gpt62Astra } from './gpt-6-2-astra/gpt-6-2-astra'
 export { Gpt62SolIcon as Gpt62Sol } from './gpt-6-2-sol/gpt-6-2-sol'
+export { Gpt63AstraIcon as Gpt63Astra } from './gpt-6-3-astra/gpt-6-3-astra'
 export { Gpt6AstraIcon as Gpt6Astra } from './gpt-6-astra/gpt-6-astra'
 export { Gpt6CyberIcon as Gpt6Cyber } from './gpt-6-cyber/gpt-6-cyber'
 export { Gpt6LunaIcon as Gpt6Luna } from './gpt-6-luna/gpt-6-luna'
@@ -159,6 +160,7 @@ export { MenloIcon as Menlo } from './menlo'
 export { MetaIcon as Meta } from './meta'
 export { MicrosoftIcon as Microsoft } from './microsoft'
 export { MimoIcon as Mimo } from './mimo'
+export { MinicpmIcon as Minicpm } from './minicpm/minicpm'
 export { MinimaxIcon as Minimax } from './minimax'
 export { MistralIcon as Mistral } from './mistral'
 export { MoonshotIcon as Moonshot } from './moonshot'

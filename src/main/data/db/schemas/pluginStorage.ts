@@ -1,6 +1,7 @@
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateTimestamps } from './_columnHelpers'
+import { pluginTable } from './plugin'
 
 /**
  * Plugin KV table - durable plugin-global key-value state isolated by `pluginId`.
@@ -11,26 +12,30 @@ import { createUpdateTimestamps } from './_columnHelpers'
 export const pluginKvTable = sqliteTable(
   'plugin_kv',
   {
-    pluginId: text().notNull(),
+    pluginId: text()
+      .notNull()
+      .references(() => pluginTable.id, { onDelete: 'cascade' }),
     key: text().notNull(),
     valueJson: text().notNull(),
     revision: integer().notNull().default(1),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.pluginId, t.key] }), index('plugin_kv_plugin_id_idx').on(t.pluginId)]
+  (t) => [primaryKey({ columns: [t.pluginId, t.key] })]
 )
 
 /**
  * Plugin entity state table - polymorphic durable metadata attached to host entities.
  *
- * Mirrors `pin` and `entity_tag`: no outward FK to entity tables. Owning entity
- * services MUST call `pluginStorageService.purgeForEntityTx` or
+ * `pluginId` cascades from `plugin.id`; polymorphic `entityId` has no outward FK, so
+ * owning entity services MUST call `pluginStorageService.purgeForEntityTx` or
  * `pluginStorageService.purgeForEntitiesTx` in their permanent-delete transactions.
  */
 export const pluginEntityStateTable = sqliteTable(
   'plugin_entity_state',
   {
-    pluginId: text().notNull(),
+    pluginId: text()
+      .notNull()
+      .references(() => pluginTable.id, { onDelete: 'cascade' }),
     entityType: text().notNull(),
     entityId: text().notNull(),
     namespace: text().notNull(),
@@ -42,8 +47,7 @@ export const pluginEntityStateTable = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.pluginId, t.entityType, t.entityId, t.namespace, t.key] }),
     index('plugin_entity_state_entity_idx').on(t.entityType, t.entityId),
-    index('plugin_entity_state_plugin_entity_ns_idx').on(t.pluginId, t.entityType, t.namespace, t.entityId),
-    index('plugin_entity_state_plugin_id_idx').on(t.pluginId)
+    index('plugin_entity_state_plugin_entity_ns_idx').on(t.pluginId, t.entityType, t.namespace, t.entityId)
   ]
 )
 
@@ -56,12 +60,14 @@ export const pluginEntityStateTable = sqliteTable(
 export const pluginSecretTable = sqliteTable(
   'plugin_secret',
   {
-    pluginId: text().notNull(),
+    pluginId: text()
+      .notNull()
+      .references(() => pluginTable.id, { onDelete: 'cascade' }),
     key: text().notNull(),
     secretValue: text().notNull(),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.pluginId, t.key] }), index('plugin_secret_plugin_id_idx').on(t.pluginId)]
+  (t) => [primaryKey({ columns: [t.pluginId, t.key] })]
 )
 
 export type InsertPluginKvRow = typeof pluginKvTable.$inferInsert

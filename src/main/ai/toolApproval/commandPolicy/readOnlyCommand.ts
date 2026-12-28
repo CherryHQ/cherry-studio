@@ -135,24 +135,130 @@ const GIT_READ_ONLY_SUBCOMMANDS = new Set([
   'version'
 ])
 
-const GIT_BRANCH_WRITE_OPTIONS = new Set([
-  '-d',
-  '-D',
-  '-m',
-  '-M',
-  '-c',
-  '-C',
-  '-f',
-  '--force',
+const GIT_BRANCH_READ_ONLY_SHORT_OPTIONS = new Set(['-a', '-r', '-v', '-q', '-i'])
+
+const GIT_BRANCH_READ_ONLY_LONG_OPTIONS = [
+  '--all',
+  '--remotes',
+  '--verbose',
+  '--no-verbose',
+  '--quiet',
+  '--no-quiet',
+  '--ignore-case',
+  '--no-ignore-case',
+  '--list',
+  '--no-list',
+  '--show-current',
+  '--no-show-current',
+  '--abbrev',
+  '--no-abbrev',
+  '--color',
+  '--no-color',
+  '--column',
+  '--no-column',
+  '--merged',
+  '--no-merged',
+  '--contains',
+  '--no-contains',
+  '--points-at',
+  '--no-points-at',
+  '--sort',
+  '--no-sort',
+  '--format',
+  '--no-format',
+  '--omit-empty',
+  '--no-omit-empty',
+  '--recurse-submodules',
+  '--no-recurse-submodules'
+] as const
+
+const GIT_BRANCH_NON_READ_ONLY_LONG_OPTIONS = [
   '--delete',
+  '--no-delete',
   '--move',
+  '--no-move',
   '--copy',
-  '--edit-description',
+  '--no-copy',
+  '--force',
+  '--no-force',
+  '--track',
+  '--no-track',
+  '--set-upstream',
   '--set-upstream-to',
-  '-u',
+  '--no-set-upstream-to',
   '--unset-upstream',
-  '--create-reflog'
-])
+  '--no-unset-upstream',
+  '--create-reflog',
+  '--no-create-reflog',
+  '--edit-description',
+  '--no-edit-description'
+] as const
+
+const GIT_REMOTE_LIST_SHORT_OPTIONS = new Set(['-v'])
+
+const GIT_REMOTE_SHOW_SHORT_OPTIONS = new Set(['-v', '-n'])
+
+const GIT_REMOTE_LIST_LONG_OPTIONS = ['--verbose', '--no-verbose'] as const
+
+const GIT_REMOTE_GET_URL_LONG_OPTIONS = [
+  '--verbose',
+  '--no-verbose',
+  '--push',
+  '--no-push',
+  '--all',
+  '--no-all'
+] as const
+
+const GIT_TAG_READ_ONLY_SHORT_OPTIONS = new Set(['-l', '-i', '-n'])
+
+const GIT_TAG_READ_ONLY_LONG_OPTIONS = [
+  '--list',
+  '--column',
+  '--no-column',
+  '--contains',
+  '--no-contains',
+  '--merged',
+  '--no-merged',
+  '--omit-empty',
+  '--no-omit-empty',
+  '--sort',
+  '--no-sort',
+  '--points-at',
+  '--no-points-at',
+  '--format',
+  '--no-format',
+  '--color',
+  '--no-color',
+  '--ignore-case',
+  '--no-ignore-case'
+] as const
+
+const GIT_TAG_NON_READ_ONLY_LONG_OPTIONS = [
+  '--delete',
+  '--no-delete',
+  '--verify',
+  '--no-verify',
+  '--annotate',
+  '--no-annotate',
+  '--message',
+  '--no-message',
+  '--file',
+  '--no-file',
+  '--trailer',
+  '--no-trailer',
+  '--edit',
+  '--no-edit',
+  '--sign',
+  '--no-sign',
+  '--cleanup',
+  '--no-cleanup',
+  '--local-user',
+  '--no-local-user',
+  '--force',
+  '--no-force',
+  '--create-reflog',
+  '--no-create-reflog'
+] as const
 
 const GIT_GREP_PAGER_OPTION = '--open-files-in-pager'
 
@@ -193,6 +299,77 @@ function opensGrepPager(command: CommandSemantics): boolean {
   )
 }
 
+// Match Git parse-options: exact read-only options or prefixes unambiguous across known options.
+function isUnambiguousGitOption(
+  option: string,
+  shortOptions: ReadonlySet<string>,
+  readOnlyLongOptions: readonly string[],
+  nonReadOnlyLongOptions: readonly string[] = []
+): boolean {
+  if (shortOptions.has(option)) return true
+  if (!option.startsWith('--') || option.length <= 2) return false
+  if (readOnlyLongOptions.includes(option)) return true
+  if (nonReadOnlyLongOptions.some((candidate) => candidate.startsWith(option))) return false
+  let matches = 0
+  for (const candidate of readOnlyLongOptions) {
+    if (candidate.startsWith(option)) matches++
+  }
+  return matches === 1
+}
+
+// Fail closed on dynamic/expanding arguments or attached `=` on short options.
+function hasOnlyStaticGitArgs(command: CommandSemantics): boolean {
+  return command.args.every(
+    (arg) =>
+      arg.value !== undefined && !(arg.value.startsWith('-') && !arg.value.startsWith('--') && arg.value.includes('='))
+  )
+}
+
+function isReadOnlyGitBranchCommand(command: CommandSemantics): boolean {
+  if (command.operands.length !== 0 || !hasOnlyStaticGitArgs(command)) return false
+  return [...command.options.keys()].every((option) =>
+    isUnambiguousGitOption(
+      option,
+      GIT_BRANCH_READ_ONLY_SHORT_OPTIONS,
+      GIT_BRANCH_READ_ONLY_LONG_OPTIONS,
+      GIT_BRANCH_NON_READ_ONLY_LONG_OPTIONS
+    )
+  )
+}
+
+function isReadOnlyGitRemoteCommand(command: CommandSemantics): boolean {
+  if (!hasOnlyStaticGitArgs(command)) return false
+  if (command.operands.length === 0) {
+    return [...command.options.keys()].every((option) =>
+      isUnambiguousGitOption(option, GIT_REMOTE_LIST_SHORT_OPTIONS, GIT_REMOTE_LIST_LONG_OPTIONS)
+    )
+  }
+  const subcommand = command.subcommands[1]
+  if (subcommand === 'show') {
+    return [...command.options.keys()].every((option) =>
+      isUnambiguousGitOption(option, GIT_REMOTE_SHOW_SHORT_OPTIONS, GIT_REMOTE_LIST_LONG_OPTIONS)
+    )
+  }
+  if (subcommand === 'get-url') {
+    return [...command.options.keys()].every((option) =>
+      isUnambiguousGitOption(option, GIT_REMOTE_LIST_SHORT_OPTIONS, GIT_REMOTE_GET_URL_LONG_OPTIONS)
+    )
+  }
+  return false
+}
+
+function isReadOnlyGitTagCommand(command: CommandSemantics): boolean {
+  if (command.operands.length !== 0 || !hasOnlyStaticGitArgs(command)) return false
+  return [...command.options.keys()].every((option) =>
+    isUnambiguousGitOption(
+      option,
+      GIT_TAG_READ_ONLY_SHORT_OPTIONS,
+      GIT_TAG_READ_ONLY_LONG_OPTIONS,
+      GIT_TAG_NON_READ_ONLY_LONG_OPTIONS
+    )
+  )
+}
+
 function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   if (
     command.gitGlobalOptions.has('--exec-path') ||
@@ -213,20 +390,9 @@ function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   }
   if (subcommand === 'grep' && opensGrepPager(command)) return false
   if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) return true
-  if (subcommand === 'branch') {
-    return (
-      command.operands.length === 0 && !rawArgs(command).some((arg) => GIT_BRANCH_WRITE_OPTIONS.has(arg.split('=')[0]))
-    )
-  }
-  if (subcommand === 'remote') {
-    return command.operands.length === 0 || ['show', 'get-url'].includes(command.subcommands[1] ?? '')
-  }
-  if (subcommand === 'tag') {
-    return (
-      command.operands.length === 0 &&
-      (command.options.has('-l') || command.options.has('--list') || command.args.length === 1)
-    )
-  }
+  if (subcommand === 'branch') return isReadOnlyGitBranchCommand(command)
+  if (subcommand === 'remote') return isReadOnlyGitRemoteCommand(command)
+  if (subcommand === 'tag') return isReadOnlyGitTagCommand(command)
   return false
 }
 
@@ -253,6 +419,8 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
   if (!name || name !== command.executable) return false
   if (PURE_READ_ONLY_COMMANDS.has(name)) return true
   if (dialect === 'powershell' && POWERSHELL_READ_ONLY_COMMANDS.has(name)) return true
+  // Conditional read-only commands inspect arguments statically, so fail closed on dynamic expansions.
+  if (command.args.some((arg) => arg.value === undefined)) return false
 
   const args = rawArgs(command)
   if (name === 'git') return isReadOnlyGitCommand(command)
@@ -275,11 +443,11 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
 export async function isReadOnlyCommand(command: string, dialect: CommandDialect): Promise<boolean> {
   if (!command.trim()) return false
   try {
-    const { commands, redirections, complete, hasPowerShellAssignment } = await resolveInvocationCommands(
+    const { commands, assignments, redirections, complete, hasPowerShellAssignment } = await resolveInvocationCommands(
       command,
       dialect
     )
-    if (!complete || hasPowerShellAssignment || commands.length === 0) return false
+    if (!complete || hasPowerShellAssignment || assignments.length > 0 || commands.length === 0) return false
     if (redirections.some((redirection) => !isReadOnlyRedirection(redirection, dialect))) return false
     return commands.every((entry) => isReadOnlyCommandSemantics(entry, dialect))
   } catch {

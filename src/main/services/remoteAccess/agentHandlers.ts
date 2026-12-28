@@ -50,6 +50,7 @@ import {
   resolveInteractionSubmission,
   resolveLegacyInteractionResponse
 } from './interactionProjection'
+import { readRemoteAgentAvatar } from './localAgentAvatars'
 import { isLocalNativeProviderId, verifyLocalNativeModel, type VerifiedLocalNativeModel } from './localAgentModels'
 import type { UploadOwner } from './RemoteUploads'
 
@@ -151,7 +152,17 @@ export function registerAgentMethods(
     return remoteCommandService.settle(key, outcome)
   }
 
-  on('agent.agents.list', ({ cursor, limit }) => listAgents(cursor, limit))
+  on('agent.agents.list', async ({ cursor, limit }) => {
+    const page = await listAgents(cursor, limit)
+    access.requireAgent()
+    return page
+  })
+  on('agent.avatars.read', async ({ digest }) => {
+    const avatar = await readRemoteAgentAvatar(digest)
+    access.requireAgent()
+    if (!avatar) throw new RemoteRpcError('NOT_FOUND', 'Avatar not found')
+    return avatar
+  })
   on('agent.models.list', async (params) => {
     if (!params.cursor) {
       // A cloud refresh failure still leaves locally configured models available.

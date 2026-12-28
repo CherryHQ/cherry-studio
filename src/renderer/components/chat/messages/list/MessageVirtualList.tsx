@@ -12,7 +12,7 @@
  */
 
 import { ArrowDown } from 'lucide-react'
-import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Virtualizer } from 'virtua'
 
@@ -28,7 +28,7 @@ import {
   ScrollOwnershipProvider
 } from './ScrollOwnershipContext'
 
-export const MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX = 6
+export const MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX = 12
 export const MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX = 12
 /**
  * Extra pixel space rendered before/after the viewport by virtua.
@@ -73,8 +73,8 @@ function hasIndependentKeyboardFocusOwner(target: EventTarget | null, scroller: 
   return owner instanceof HTMLElement && owner !== scroller
 }
 
-function focusScrollerForKeyboard(scroller: HTMLElement): void {
-  scroller.focus({ preventScroll: true })
+function focusScrollerForKeyboard(scroller: HTMLElement, focusVisible?: boolean): void {
+  scroller.focus({ preventScroll: true, focusVisible })
 }
 
 function isDocumentFocusUnowned(ownerDocument: Document): boolean {
@@ -98,6 +98,7 @@ export interface MessageVirtualListProps<T> {
   renderItem(item: T, index: number): ReactNode
   /** Initial pixel estimate per item; refined as items are measured. */
   estimateSize?: number
+  fillInitialViewport?: boolean
   /**
    * Item-count threshold for `onReachTop`: when the topmost rendered index
    * falls within `overscan` of index 0 the caller prefetches older messages.
@@ -147,6 +148,7 @@ export function MessageVirtualList<T>({
   getItemKey,
   renderItem,
   estimateSize,
+  fillInitialViewport = false,
   overscan = 6,
   bufferSize = MESSAGE_VIRTUAL_LIST_DEFAULT_BUFFER_SIZE_PX,
   onReachTop,
@@ -177,6 +179,14 @@ export function MessageVirtualList<T>({
     keepMountedKeys
   })
   const [scrollerElement, setScrollerElement] = useState<HTMLDivElement | null>(null)
+  // Paint a viewport of messages while the virtualizer measures its new scroller.
+  const initialVisibleCount = useMemo(
+    () =>
+      fillInitialViewport && scrollerElement
+        ? Math.ceil(scrollerElement.clientHeight / (estimateSize || 200))
+        : undefined,
+    [estimateSize, fillInitialViewport, scrollerElement]
+  )
   const { beginScrollbarDrag, endScrollbarDrag, scrollToBottom, markUserInput, takeUserControl } = runtime
   const { onWheel } = runtime.scrollerProps
   const { armAutoscrollCandidate, confirmAutoscroll, dismissAutoscroll } = runtime
@@ -207,7 +217,8 @@ export function MessageVirtualList<T>({
         isDocumentFocusUnowned(scrollerElement.ownerDocument) &&
         !hasIndependentKeyboardFocusOwner(event.target, scrollerElement)
       )
-        focusScrollerForKeyboard(scrollerElement)
+        // A wheel is pointer input, so this focus must not show the keyboard focus halo.
+        focusScrollerForKeyboard(scrollerElement, false)
       onWheel(event)
     }
     scrollerElement.addEventListener('wheel', handleWheel, { passive: true })
@@ -231,8 +242,6 @@ export function MessageVirtualList<T>({
         pointerType: event.pointerType,
         lastClientY: event.clientY
       }
-      if (!nestedScroller && !hasIndependentKeyboardFocusOwner(event.target, scrollerElement))
-        focusScrollerForKeyboard(scrollerElement)
       if (event.target === scrollerElement) beginScrollbarDrag()
     }
     const onPointerMove = (event: PointerEvent) => {
@@ -353,7 +362,7 @@ export function MessageVirtualList<T>({
   ])
 
   const handleScrollToBottom = useCallback(() => {
-    scrollToBottom()
+    scrollToBottom('instant')
   }, [scrollToBottom])
 
   const requestDisclosureReadingControl = useCallback(
@@ -377,9 +386,10 @@ export function MessageVirtualList<T>({
           tabIndex: 0,
           role: 'region',
           'aria-label': t('globalSearch.groups.message'),
-          className: '[overflow-anchor:none]'
+          className: 'rounded-lg [overflow-anchor:none]'
         }}
-        className={cn('min-h-0 flex-1', className)}>
+        // The margin keeps the region's halo inside the conversation panel's clip.
+        className={cn('m-[3px] min-h-0 flex-1', className)}>
         <div ref={runtime.contentRef}>
           <ScrollOwnershipProvider
             scrollContainerRef={runtime.scrollerRef}
@@ -398,12 +408,14 @@ export function MessageVirtualList<T>({
                 scrollRef={runtime.scrollerRef}
                 data={runtime.wrappedItems}
                 itemSize={estimateSize}
+                ssrCount={initialVisibleCount}
                 bufferSize={bufferSize}
                 shift={runtime.shift}
                 keepMounted={runtime.keepMounted}
                 startMargin={topPadding}
                 onScroll={runtime.scrollerProps.onScroll}
-                onScrollEnd={runtime.scrollerProps.onScrollEnd}>
+                onScrollEnd={runtime.scrollerProps.onScrollEnd}
+                onResize={runtime.scrollerProps.onResize}>
                 {runtime.wrappedRenderItem}
               </Virtualizer>
             )}

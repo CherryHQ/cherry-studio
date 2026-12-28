@@ -6,6 +6,7 @@ import type { TranscriptionModelV3 } from '@ai-sdk/provider'
 import { application } from '@application'
 import type { TranscriptionOptions } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import { resolveDownloadSourcePreference } from '@main/ai/localModel'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { regionService } from '@main/services/RegionService'
 import { FUNASR_SUPPORTED_PLATFORM_KEYS } from '@shared/ai/localVoice'
@@ -78,6 +79,20 @@ async function requireReady(signal?: AbortSignal): Promise<void> {
   if (status.status !== 'ready') throw new VoiceRuntimeError(status.reason ?? 'operation_failed')
 }
 
+function wavForFunAsr(audio: Uint8Array, metadata: ReturnType<typeof inspectCanonicalWav>): Uint8Array {
+  if (!metadata.hasOddChunkBeforeData) return audio
+
+  // Sherpa's WAV reader does not skip the padding byte after an odd-sized metadata chunk.
+  const { formatOffset, formatBytes, dataOffset, dataBytes } = metadata
+  const wav = Buffer.concat([
+    audio.subarray(0, 12),
+    audio.subarray(formatOffset - 8, formatOffset + formatBytes),
+    audio.subarray(dataOffset - 8, dataOffset + dataBytes)
+  ])
+  wav.writeUInt32LE(wav.byteLength - 8, 4)
+  return wav
+}
+
 export function createFunAsrTranscriptionModel(options: TranscriptionOptions): TranscriptionModelV3 {
   return {
     specificationVersion: 'v3',
@@ -92,19 +107,13 @@ export function createFunAsrTranscriptionModel(options: TranscriptionOptions): T
       if (!isWebm && !wavMetadata) throw new VoiceRuntimeError('invalid_audio')
       if (wavMetadata) {
         // FunASR accepts a narrower PCM fmt contract than the shared RIFF validator.
+        const { formatOffset, formatBytes } = wavMetadata
         const view = new DataView(audio.buffer, audio.byteOffset, audio.byteLength)
-        for (let offset = 12; offset < audio.byteLength;) {
-          const chunkSize = view.getUint32(offset + 4, true)
-          const payloadOffset = offset + 8
-          if (String.fromCharCode(...audio.subarray(offset, offset + 4)) === 'fmt ') {
-            if (
-              (chunkSize !== 16 && chunkSize !== 18) ||
-              (chunkSize === 18 && view.getUint16(payloadOffset + 16, true) !== 0)
-            )
-              throw new VoiceRuntimeError('invalid_audio')
-            break
-          }
-          offset = payloadOffset + chunkSize + (chunkSize % 2)
+        if (
+          (formatBytes !== 16 && formatBytes !== 18) ||
+          (formatBytes === 18 && view.getUint16(formatOffset + 16, true) !== 0)
+        ) {
+          throw new VoiceRuntimeError('invalid_audio')
         }
       }
       await requireReady(input.abortSignal)
@@ -113,7 +122,7 @@ export function createFunAsrTranscriptionModel(options: TranscriptionOptions): T
           let wavBytes: Uint8Array
           let durationSeconds: number
           if (wavMetadata) {
-            wavBytes = audio
+            wavBytes = wavForFunAsr(audio, wavMetadata)
             durationSeconds = wavMetadata.durationSeconds
           } else {
             const decoded = await decodeVoiceRecording(audio, input.abortSignal)
@@ -192,7 +201,7 @@ export const funAsrTranscriptionDefinition: TranscriptionModelDefinition = {
   download: () =>
     application
       .get('LocalModelService')
-      .download(FUNASR_BUNDLE_ID, async () => ((await regionService.isInChina()) ? 'china-first' : 'global-first'))
+      .download(FUNASR_BUNDLE_ID, () => resolveDownloadSourcePreference(regionService))
       .catch(() => {
         throw new VoiceRuntimeError('download_failed')
       }),

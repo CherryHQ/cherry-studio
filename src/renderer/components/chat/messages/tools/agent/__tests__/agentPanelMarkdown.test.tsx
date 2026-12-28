@@ -1,6 +1,6 @@
 /**
  * Agent tool panels render model output, so they must go through the shared
- * `<Markdown>` pipeline rather than a bare `<Streamdown>`: the stock pipeline
+ * `<Markdown>` pipeline rather than a bare markdown renderer: the stock pipeline
  * rewrites a link/image it will not load into a `[blocked]` placeholder,
  * defacing text the model actually returned.
  */
@@ -32,7 +32,7 @@ const SANDBOX_IMAGE = '![Chart](sandbox:/c.png)'
 
 describe('agent tool panels', () => {
   it('renders a plan containing an unlinkable download link without defacing it', () => {
-    const { container } = render(<>{ExitPlanModeTool({ input: { plan: SANDBOX_LINK } }).children}</>)
+    const { container } = render(<>{ExitPlanModeTool({ input: { plan: SANDBOX_LINK } }).renderBody?.()}</>)
 
     expect(container.textContent).toContain('Download deck')
     expect(container.innerHTML).not.toContain('blocked')
@@ -40,7 +40,7 @@ describe('agent tool panels', () => {
   })
 
   it('renders tool output containing an unloadable image without defacing it', () => {
-    const { container } = render(<>{NotebookEditTool({ output: SANDBOX_IMAGE }).children}</>)
+    const { container } = render(<>{NotebookEditTool({ output: SANDBOX_IMAGE }).renderBody?.()}</>)
 
     expect(container.textContent).toContain('Chart')
     expect(container.innerHTML).not.toContain('blocked')

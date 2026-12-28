@@ -1,6 +1,17 @@
 import type { RuntimeAccountResult, RuntimeLoginRequest } from './account'
 import type { PermissionModeCatalog } from './permissionMode'
 
+export type {
+  McpResumeBehavior,
+  McpToolsListChanged,
+  McpTransport,
+  RefusedRuntimeOptions,
+  ResumedRuntimeOptions,
+  ResumeOptionSemantics,
+  RuntimeCapabilities,
+  RuntimeSessionOptionKey
+} from './capabilities'
+
 export interface RuntimeAccountDeclaration {
   readonly canReadAccount?: true
   readonly methods?: readonly RuntimeLoginMethod[]
@@ -164,9 +175,27 @@ export type CliInstallPlan =
   | { manager: 'npm' | 'uv'; package: string; args: string[] }
   | { manager: 'binary'; version: string; archive: string; cmd: string; sha256?: string }
   | { manager: 'script'; command: string; args: string[] }
+export interface CliSelfUpgradeContext {
+  readonly executablePath: string
+  readonly realPath: string
+  readonly homeDir: string
+  readonly env: Readonly<Record<string, string>>
+  readonly platform: NodeJS.Platform
+}
+
+export interface CliSelfUpgrade {
+  readonly executable: string
+  matchesInstallation(context: CliSelfUpgradeContext): boolean
+  readonly probe?: readonly string[]
+  accepts?(helpOutput: string): boolean
+  args(targetVersion?: string): readonly string[]
+  readonly fallbackArgs?: readonly string[]
+}
+
 export interface CliInstaller {
   executable: string
   script(platform: string, version?: string): Extract<CliInstallPlan, { manager: 'script' }> | undefined
+  upgrade?: Omit<CliSelfUpgrade, 'executable'>
   removal:
     | {
         kind: 'command'

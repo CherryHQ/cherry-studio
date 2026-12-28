@@ -13,6 +13,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
+import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
 import {
   dedupePathSegments,
@@ -267,7 +268,11 @@ type IsolatedEnvSnapshot = {
 
 // The Windows ARM64 Claude install uses mise's HTTP backend, which lists it as
 // `http:claude` while the recipe identity is `claude`.
-const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([['http:claude', 'claude']])
+const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([
+  ['http:claude', 'claude'],
+  // The retired RTK preset used the short name that mise still lists for existing installs.
+  ['rtk', 'aqua:rtk-ai/rtk']
+])
 
 // Code-owned catalog of the fixed tools Cherry ships: every Dependencies preset
 // executable and every Code CLI executable mapped to its canonical mise recipe.
@@ -1425,22 +1430,22 @@ export class BinaryManager extends BaseService {
     }
   }
 
-  /**
-   * Whether a recipe is applied AND runnable: an active install entry, a proven
-   * shim, and a target inside that entry's install. The per-recipe counterpart of
-   * the snapshot derivation, which reads the same facts from its batched listing.
-   */
-  private async isRecipeRunnable(name: string, tool: string): Promise<boolean> {
+  /** Reports which installation check failed, using the same facts as the tool snapshot. */
+  private async getRecipeRunnabilityFailure(name: string, tool: string): Promise<string | undefined> {
     const { stdout } = await this.runMise(['ls', '--json', tool])
     const entries = this.parseMiseEntries(stdout)
     const activeEntry = entries.find((entry) => entry.active)
-    if (!activeEntry) return false
+    if (!activeEntry) return t('binary.verification.no_active_installation')
+
     const runnable = await this.resolveRunnableShim(name, tool)
-    return (
-      runnable !== null &&
-      (await this.isWithinInstall(activeEntry, runnable.canonical)) &&
-      this.hasRequiredRuntimeDependencies(tool, runnable.canonical)
-    )
+    if (!runnable) return t('binary.verification.no_runnable_shim')
+    if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
+      return t('binary.verification.unverified_installation')
+    }
+    if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
+      return t('binary.verification.missing_runtime_dependency')
+    }
+    return undefined
   }
 
   /**
@@ -1702,8 +1707,9 @@ export class BinaryManager extends BaseService {
   }
 
   /**
-   * mise reads win32/win64 as OS tokens only, so a release shipping both scores
-   * them equally and the tie-break installs the 32-bit build (#24608).
+   * @quirk mise-windows-64bit-asset-regex: Inspect PE bitness after Windows github: installs and reinstall once with 64-bit matching_regex if i386 was picked
+   * @why Bundled mise 2026.7.14 treats win32/win64 as OS tokens rather than architecture tokens, installing 32-bit binaries that fail with STATUS_DLL_NOT_FOUND
+   * @revisit Remove once bundled mise distinguishes win32 vs win64 architectures in asset_matcher.rs
    */
   private async prefer64BitWindowsAsset(
     definition: InstallableToolDefinition,
@@ -2086,9 +2092,8 @@ export class BinaryManager extends BaseService {
     // installWithMise resolves the installed version as verification that mise
     // actually applied the request; the value itself is not consumed.
     await this.installWithMise(definition, targetVersion, definitions)
-    if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
-      throw new Error(`Tool installed but not runnable: ${definition.name}`)
-    }
+    const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
+    if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
 
     // Only explicit updates clean versions no longer referenced by mise.
     if (targetVersion) {
@@ -2102,8 +2107,9 @@ export class BinaryManager extends BaseService {
         return
       }
       await this.runMise(['reshim'])
-      if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
-        throw new Error(`Tool not runnable after pruning obsolete versions: ${definition.name}`)
+      const failureAfterPruning = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
+      if (failureAfterPruning) {
+        throw new Error(t('binary.verification.after_prune', { name: definition.name, reason: failureAfterPruning }))
       }
     }
   }

@@ -22,7 +22,7 @@ import {
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
 import { buildAcpIdleSessionView } from './acp/acpPermissionPolicy'
@@ -116,17 +116,44 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     if (!session.workspace?.path) throw new Error('Session has no working directory')
   }
   async connect(input: AgentRuntimeConnectInput) {
+    let released = false
+    const { connect, target } = await this.prepareConnection({
+      ...input,
+      onStartupReleased: () => {
+        released = true
+      }
+    }).catch((error: unknown) => {
+      input.onStartupReleased?.()
+      throw error
+    })
+    try {
+      try {
+        return await connect(target)
+      } catch (error) {
+        if (target.kind !== 'resume' || !(error instanceof LocalAgentSessionRestoreError)) throw error
+        released = false
+        return await connect({ ...target, kind: 'new', replaces: target.context })
+      }
+    } catch (error) {
+      if (released) input.onStartupReleased?.()
+      throw error
+    }
+  }
+
+  private async prepareConnection(input: AgentRuntimeConnectInput) {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
     const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead, {
       headless: Boolean(input.headless)
     })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
+    const isCrossBackendOrigin = launch?.latestContext !== undefined && launch.latestContext.row.runtimeKind !== 'local'
     if (
       !launch ||
       (context && !context.nativeThreadId) ||
       (!context &&
         input.nativeSessionId &&
+        !isCrossBackendOrigin &&
         (launch.target.kind !== 'new' ||
           (!launch.target.handoffCutoffMessageId && !launch.target.supersedesPriorSessionContexts)))
     ) {
@@ -159,15 +186,10 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },
         config,
-        session.workspace.path
+        getSessionWorkingDirectory(session)
       )
     }
-    try {
-      return await connect(target)
-    } catch (error) {
-      if (target.kind !== 'resume' || !(error instanceof LocalAgentSessionRestoreError)) throw error
-      return connect({ ...target, kind: 'new', replaces: target.context })
-    }
+    return { connect, target }
   }
 }
 

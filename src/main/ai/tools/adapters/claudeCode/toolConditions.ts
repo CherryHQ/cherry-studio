@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { CLAUDE_TOOL_DEFS } from '@shared/ai/claudecode/toolRegistry'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 
 /** Raw session context the enable-predicates compute from (not pre-digested per-condition flags). */
 export interface ClaudeToolContext {
@@ -60,7 +61,7 @@ export function resolveDisallowedTools(
       blocked.add(def.name)
       continue
     }
-    if (def.exposure === 'user' && userDisabled.has(def.name)) {
+    if ((def.exposure === 'user' && userDisabled.has(def.name)) || isAgentMcpToolDisabled(def.name, userDisabled)) {
       blocked.add(def.name)
       continue
     }
@@ -83,7 +84,9 @@ export function resolveDisallowedTools(
   }
 
   for (const toolName of userDisabled) {
-    if (toolName.startsWith('mcp__') && !registeredToolNames.has(toolName)) blocked.add(toolName)
+    if ((toolName === 'PowerShell' || toolName.startsWith('mcp__')) && !registeredToolNames.has(toolName)) {
+      blocked.add(toolName)
+    }
   }
 
   return [...blocked]

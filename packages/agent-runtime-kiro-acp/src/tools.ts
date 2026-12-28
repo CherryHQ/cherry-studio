@@ -7,8 +7,8 @@ import {
   commonAcpToolFields,
   extractAcpFirstString,
   isPlainRecord,
-  mapAcpContentBlocks,
   nonEmptyString,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -61,31 +61,34 @@ export function projectKiroToolCall(tool: AcpToolCallState, output?: unknown): C
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     case 'fs_write': {
-      const diff = mapAcpContentBlocks(tool, tool.content).find((b) => b.type === 'diff')
-      const targetPath = filePath ?? (diff?.type === 'diff' ? diff.path : undefined)
-      const oldText =
-        asString(args.old_str ?? args.old_string) ??
-        (diff?.type === 'diff' && diff.oldText != null ? diff.oldText : undefined)
-      const newText =
-        asString(args.new_str ?? args.new_string ?? args.file_text) ??
-        (diff?.type === 'diff' ? diff.newText : undefined)
-      if (oldText !== undefined && newText !== undefined) {
+      const oldText = asString(args.old_str ?? args.old_string)
+      const newText = asString(args.new_str ?? args.new_string)
+      const fileContent = asString(args.file_text ?? args.content)
+      if (oldText !== undefined && (newText !== undefined || fileContent !== undefined)) {
         return {
           kind: 'edit',
           ...common,
-          ...(targetPath && { filePath: targetPath }),
+          ...(filePath && { filePath }),
           oldString: oldText,
-          newString: newText,
+          newString: newText ?? fileContent ?? '',
           ...(resolvedOutput !== undefined && { output: resolvedOutput })
         }
       }
+      if (fileContent !== undefined || newText !== undefined) {
+        return {
+          kind: 'write',
+          ...common,
+          ...(filePath && { filePath }),
+          content: fileContent ?? newText ?? '',
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+      const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+      if (acpFallback) return acpFallback
       return {
         kind: 'write',
         ...common,
-        ...(targetPath && { filePath: targetPath }),
-        ...(asString(args.file_text ?? args.content ?? newText) !== undefined && {
-          content: asString(args.file_text ?? args.content ?? newText)
-        }),
+        ...(filePath && { filePath }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }

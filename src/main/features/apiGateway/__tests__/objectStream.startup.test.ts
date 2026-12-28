@@ -377,6 +377,83 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
     expect(captured.listener!.isAlive?.()).toBe(false)
   })
 
+  it.each([
+    { transportKind: 'openai-completions', input: [1, 2], serialized: '[1,2]' },
+    { transportKind: 'openai-completions', input: 'Beijing', serialized: '"Beijing"' },
+    { transportKind: 'openai-responses', input: [1, 2], serialized: '[1,2]' },
+    { transportKind: 'openai-responses', input: 'Beijing', serialized: '"Beijing"' },
+    { transportKind: 'anthropic-messages', input: [1, 2], serialized: '[1,2]' },
+    { transportKind: 'anthropic-messages', input: 'Beijing', serialized: '"Beijing"' }
+  ] as const)(
+    '$transportKind forwards non-object tool-input-available $input without failing',
+    async ({ transportKind, input, serialized }) => {
+      const transports = createGatewayObjectTransports({ agentContext })
+      const pending =
+        transportKind === 'anthropic-messages'
+          ? transports['anthropic-messages'](
+              { model: 'openai:gpt-4', max_tokens: 1024, messages: [], stream: true },
+              {}
+            )
+          : transportKind === 'openai-completions'
+            ? transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+            : transports['openai-responses']({ model: 'openai:gpt-4', input: [], stream: true }, {})
+
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({ type: 'tool-input-start', toolCallId: 'non-obj', toolName: 'weather' })
+      const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
+      expect(response.status).toBe(200)
+
+      listener.onChunk({ type: 'tool-input-delta', toolCallId: 'non-obj', inputTextDelta: serialized })
+      listener.onChunk({ type: 'tool-input-available', toolCallId: 'non-obj', toolName: 'weather', input })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({} as any)
+
+      const events = await collectEvents(response.events)
+      if (transportKind === 'anthropic-messages') {
+        const partials = events
+          .filter((e: any) => e.type === 'content_block_delta' && e.delta?.type === 'input_json_delta')
+          .map((e: any) => e.delta.partial_json)
+          .join('')
+        expect(partials).toBe(serialized)
+      } else if (transportKind === 'openai-completions') {
+        const args = events
+          .flatMap((e: any) => e.choices?.[0]?.delta?.tool_calls?.map((tc: any) => tc.function?.arguments ?? '') ?? [])
+          .join('')
+        expect(args).toBe(serialized)
+      } else {
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: 'response.function_call_arguments.done', arguments: serialized })
+        )
+      }
+    }
+  )
+
+  it('rejects non-object tool-input-available on google-generative-ai', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['google-generative-ai']({ model: 'openai:gpt-4', contents: [] }, {})
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    captured.listener!.onChunk({
+      type: 'tool-input-available',
+      toolCallId: 'non-obj',
+      toolName: 'weather',
+      input: [1, 2]
+    })
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    expect((result as { error: Error }).error).toMatchObject({
+      message: 'Invalid tool arguments for weather: expected an object'
+    })
+    expect(captured.listener!.isAlive?.()).toBe(false)
+  })
+
   it('rejects non-base64 Gemini file chunk before startup', async () => {
     const transports = createGatewayObjectTransports({ agentContext })
     const pending = transports['google-generative-ai']({ model: 'openai:gpt-4', contents: [] }, {})

@@ -9,7 +9,8 @@ import {
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { AGENT_RUNTIME_CAPABILITIES } from '../agentRuntimeCapabilities'
+import { getAgentNativeTools } from '../agentNativeTools'
+import { AGENT_RUNTIME_BUILTIN_COMMANDS, AGENT_RUNTIME_CAPABILITIES } from '../agentRuntimeCapabilities'
 import { normalizePiDisabledToolId } from '../piBuiltinTools'
 
 function makeProvider(overrides: Partial<Provider>): Provider {
@@ -37,8 +38,17 @@ function makeModel(overrides: Partial<Model>): Model {
 }
 
 describe('AGENT_RUNTIME_CAPABILITIES', () => {
+  it('declares /clear as a builtin slash command for pi-durable', () => {
+    expect(AGENT_RUNTIME_BUILTIN_COMMANDS['pi-durable']).toContainEqual(
+      expect.objectContaining({ name: 'clear', builtin: true })
+    )
+    expect(AGENT_RUNTIME_CAPABILITIES['pi-durable'].slashCommands).toContainEqual(
+      expect.objectContaining({ command: '/clear' })
+    )
+  })
+
   it('offers PowerShell only on Windows for pi-durable', () => {
-    const tools = AGENT_RUNTIME_CAPABILITIES['pi-durable'].builtinTools
+    const tools = (platform?: string) => getAgentNativeTools('pi-durable', platform)
     expect(tools('win32').map((tool) => tool.id)).toContain('powershell')
     expect(tools('darwin').map((tool) => tool.id)).not.toContain('powershell')
     expect(tools('linux').map((tool) => tool.id)).not.toContain('powershell')

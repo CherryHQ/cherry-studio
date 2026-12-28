@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next'
 import type React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import { anyFileExt } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -59,6 +60,26 @@ describe('useFileDragDrop', () => {
       },
       configurable: true
     })
+  })
+
+  it.each([
+    [1, '1 file is not supported'],
+    [2, '2 files are not supported']
+  ])('rejects dropped videos with the correct message for count %i', async (count, message) => {
+    const setFiles = vi.fn()
+    const videos = Array.from({ length: count }, (_, i) => new File([], `clip-${i}.mp4`, { type: 'video/mp4' }))
+    fileApi.getPathForFile.mockImplementation((file: File) => `/tmp/${file.name}`)
+    mocks.request.mockResolvedValue({ ...fileMetadata, type: FILE_TYPE.VIDEO, mime: 'video/mp4' })
+    const { result } = renderHook(() =>
+      useFileDragDrop({ supportedExts: ['.md'], setFiles, enabled: true, t: i18n.getFixedT('en-US') })
+    )
+
+    await act(async () => {
+      await result.current.handleDrop?.(createDropEvent('', videos))
+    })
+
+    expect(setFiles).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledWith(message)
   })
 
   it('extracts a single local path from dropped text', () => {

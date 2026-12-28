@@ -4,11 +4,11 @@ icon: terminal
 
 <a id="bian-ma-da-dang"></a>
 
-# 智能体服务（Code CLI）
+# 智能体（Code CLI）
 
-【智能体服务】（Beta）用于安装、配置和启动常见编程命令行工具。Cherry Studio 会区分应用托管版本、系统 PATH 中已有版本和工具自己的账号登录，不会自动覆盖系统安装。
+【智能体】（Beta）用于安装、配置和启动常见编程命令行工具。Cherry Studio 会区分应用托管版本、系统 PATH 中已有版本和工具自己的账号登录，不会自动覆盖系统安装。
 
-<figure><img src="../../assets/c31174590b7e27595be1b9e4.webp" alt="设置 → 智能体服务：左侧是 Claude Code、Codex、Kimi 等编程工具及安装状态，右侧是 Claude Code 的程序路径、登录状态和按服务商分组的模型列表"><figcaption><p>① 左侧选择工具并确认安装状态；② 右侧查看程序路径和账号状态，在模型列表里选择官方订阅或兼容服务商的模型。</p></figcaption></figure>
+<figure><img src="../../assets/c31174590b7e27595be1b9e4.webp" alt="设置 → 智能体：左侧是 Claude Code、Codex、Kimi 等编程工具及安装状态，右侧是 Claude Code 的程序路径、登录状态和按服务商分组的模型列表"><figcaption><p>① 左侧选择工具并确认安装状态；② 右侧查看程序路径和账号状态，在模型列表里选择官方订阅或兼容服务商的模型。</p></figcaption></figure>
 
 ## 页面能做什么
 
@@ -32,9 +32,9 @@ icon: terminal
 <a id="1-da-kai-zuo-ce-dao-hang--bian-ma-da-dang-"></a>
 <a id="1-打开左侧导航编码搭档"></a>
 
-### 1. 打开【智能体服务】
+### 1. 打开【智能体】
 
-进入【设置】→【智能体服务】，或在启动台点击【智能体服务】。在左侧选择需要的工具，先看状态是未安装、由 Cherry Studio 托管，还是来自系统（右侧的程序路径会显示实际使用的可执行文件）。
+进入【设置】→【智能体】，或在启动台点击【智能体】。在左侧选择需要的工具，先看状态是未安装、由 Cherry Studio 托管，还是来自系统（右侧的程序路径会显示实际使用的可执行文件）。
 {% endstep %}
 
 {% step %}
@@ -73,7 +73,7 @@ icon: terminal
 
 ## DeepSeek Harness
 
-<figure><img src="../../assets/c774ab72048ebd0ee24cbc96.webp" alt="智能体服务中选中 DeepSeek Harness：未安装，右上角有【安装】按钮，下方是按服务商分组的模型列表"><figcaption><p>① 未安装时先点【安装】完成托管安装；安装后选择兼容服务商的模型，配置默认权限和智能体模式，再启动 Web UI。</p></figcaption></figure>
+<figure><img src="../../assets/c774ab72048ebd0ee24cbc96.webp" alt="智能体中选中 DeepSeek Harness：未安装，右上角有【安装】按钮，下方是按服务商分组的模型列表"><figcaption><p>① 未安装时先点【安装】完成托管安装；安装后选择兼容服务商的模型，配置默认权限和智能体模式，再启动 Web UI。</p></figcaption></figure>
 
 DeepSeek Harness 与普通终端 CLI 的流程不同：安装并选择服务商后，由 Cherry Studio 托管运行，并可打开独立 Web UI。参数中可以选择默认智能体模式和默认权限：
 
@@ -90,7 +90,7 @@ DeepSeek Harness 与普通终端 CLI 的流程不同：安装并选择服务商�
 
 | 来源 | Cherry Studio 会做什么 | 你应该如何维护 |
 | ---------------- | ------------------ | ----------------- |
-| Cherry Studio 托管 | 安装、更新和卸载对应托管副本 | 在【智能体服务】或【环境依赖】中管理 |
+| Cherry Studio 托管 | 安装、更新和卸载对应托管副本 | 在【智能体】或【本地工具】中管理 |
 | 系统 PATH | 检测并直接使用，不覆盖 | 用原包管理器更新或卸载 |
 | 工具官方账号 | 保留工具自己的登录流程 | 在工具界面管理账号和授权 |
 | 应用内置 | 直接使用，不提供系统级卸载 | 随 Cherry Studio 更新 |

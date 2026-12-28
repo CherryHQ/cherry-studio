@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import type { RuntimeEffortControl, RuntimeModelOption } from '@cherrystudio/agent-runtime'
 import type { PermissionModeApplication, PermissionModeChoice } from '@cherrystudio/agent-runtime/cli'
-import { type AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { type AgentEntity, type AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import {
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
@@ -12,12 +12,12 @@ import {
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
-import { CodeCli } from '@shared/types/codeCli'
 
 export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
+  getLocalAgentCliToolId,
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
   LocalRuntimeCapabilitiesSchema,
@@ -28,12 +28,12 @@ export {
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 
-const CODE_CLI_VALUES: ReadonlySet<string> = new Set(Object.values(CodeCli))
-
-export function getLocalAgentCliToolId(presetId: string | undefined): CodeCli | undefined {
-  const preset = getLocalAgentPreset(presetId)
-  if (!preset || !('legacyCliId' in preset) || typeof preset.legacyCliId !== 'string') return undefined
-  return CODE_CLI_VALUES.has(preset.legacyCliId) ? (preset.legacyCliId as CodeCli) : undefined
+export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntime'>): boolean {
+  if (agent.type !== 'local') return true
+  const runtime = agent.localRuntime
+  return (
+    !!runtime?.enabled && (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
+  )
 }
 
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
@@ -357,6 +357,8 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'unsupported',
       'missing_runtime',
       'managed_runtime',
+      'package_resolution',
+      'incompatible_runtime',
       'failed',
       'not_detected',
       'stopping'
@@ -383,10 +385,13 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
 export const LocalAgentPlanEntrySchema = z.object({
+  id: z.string().optional(),
   content: z.string(),
-  priority: z.enum(['high', 'medium', 'low']),
-  status: z.enum(['pending', 'in_progress', 'completed'])
+  priority: z.enum(['high', 'medium', 'low']).optional(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'error']),
+  activeForm: z.string().optional()
 })
+export type LocalAgentPlanEntry = z.infer<typeof LocalAgentPlanEntrySchema>
 
 export const LocalAgentPlanSchema = z.object({
   entries: z.array(LocalAgentPlanEntrySchema).optional(),

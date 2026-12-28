@@ -19,13 +19,15 @@ const runtimeMockState = vi.hoisted(() => ({
   confirmAutoscroll: vi.fn(),
   dismissAutoscroll: vi.fn(),
   onWheel: vi.fn(),
+  onResize: vi.fn(),
   shift: false,
   scrollerRef: { current: null as HTMLDivElement | null }
 }))
 
 const virtuaMockState = vi.hoisted(() => ({
   scrollRefReadyAtMount: [] as boolean[],
-  bufferSizes: [] as unknown[]
+  bufferSizes: [] as unknown[],
+  lastOnResize: undefined as (() => void) | undefined
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -33,8 +35,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   return {
     ...actual,
     Button: ({ children, size, variant, ...props }: any) => {
-      void size
-      void variant
       return (
         <button type={props.type ?? 'button'} {...props}>
           {children}
@@ -60,9 +60,10 @@ vi.mock('react-i18next', () => {
 
 vi.mock('virtua', () => {
   return {
-    Virtualizer: ({ ref, scrollRef, children, data, shift, startMargin, bufferSize }: any) => {
+    Virtualizer: ({ ref, scrollRef, children, data, shift, startMargin, onResize, bufferSize }: any) => {
       virtuaMockState.scrollRefReadyAtMount.push(Boolean(scrollRef.current))
       virtuaMockState.bufferSizes.push(bufferSize)
+      virtuaMockState.lastOnResize = onResize
       return (
         <div ref={ref} data-shift={String(shift)} data-start-margin={startMargin} data-testid="virtualizer">
           {data.map((item: unknown, index: number) => (
@@ -84,7 +85,8 @@ vi.mock('../chatVirtualizerRuntime', async () => {
       scrollerProps: {
         onScroll: vi.fn(),
         onScrollEnd: vi.fn(),
-        onWheel: runtimeMockState.onWheel
+        onWheel: runtimeMockState.onWheel,
+        onResize: runtimeMockState.onResize
       },
       scrollerRef: runtimeMockState.scrollerRef,
       vlistHandleRef: { current: null },
@@ -140,10 +142,12 @@ describe('MessageVirtualList', () => {
     runtimeMockState.confirmAutoscroll.mockClear()
     runtimeMockState.dismissAutoscroll.mockClear()
     runtimeMockState.onWheel.mockClear()
+    runtimeMockState.onResize.mockClear()
     runtimeMockState.shift = false
     runtimeMockState.scrollerRef.current = null
     virtuaMockState.scrollRefReadyAtMount.length = 0
     virtuaMockState.bufferSizes.length = 0
+    virtuaMockState.lastOnResize = undefined
   })
 
   it('mounts virtua only after the external scroller ref is ready', () => {
@@ -152,6 +156,7 @@ describe('MessageVirtualList', () => {
     expect(screen.getByTestId('virtualizer')).toBeInTheDocument()
     expect(virtuaMockState.scrollRefReadyAtMount).not.toContain(false)
     expect(virtuaMockState.scrollRefReadyAtMount.length).toBeGreaterThan(0)
+    expect(virtuaMockState.lastOnResize).toBe(runtimeMockState.onResize)
   })
 
   it('exposes the message viewport as a keyboard-focusable named region', () => {
@@ -162,15 +167,10 @@ describe('MessageVirtualList', () => {
     expect(scroller).toHaveFocus()
   })
 
-  it('takes keyboard scroll ownership after direct interaction with plain message content', () => {
+  it('takes keyboard scroll ownership when plain message content is wheeled with nothing focused', () => {
     const scroller = renderMessageList(() => <span data-testid="plain-message-content">content</span>)
-    const content = screen.getByTestId('plain-message-content')
 
-    fireEvent.pointerDown(content)
-    expect(scroller).toHaveFocus()
-
-    scroller.blur()
-    fireEvent.wheel(content, { deltaY: 40 })
+    fireEvent.wheel(screen.getByTestId('plain-message-content'), { deltaY: 40 })
     expect(scroller).toHaveFocus()
   })
 
@@ -626,7 +626,7 @@ describe('MessageVirtualList', () => {
     expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function))
   })
 
-  it('renders a scroll-to-bottom button when the runtime is far from bottom', () => {
+  it('jumps to the bottom when the user clicks the button from far above', () => {
     runtimeMockState.isScrollToBottomButtonVisible = true
 
     render(
@@ -644,7 +644,7 @@ describe('MessageVirtualList', () => {
 
     fireEvent.click(button)
 
-    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledWith()
+    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledExactlyOnceWith('instant')
   })
 
   it('uses a small default buffer so long topics do not mount extra heavy groups', () => {

@@ -27,7 +27,9 @@ const logger = loggerService.withContext('ai:outputReservation')
  * (and, on metered gateways such as OpenRouter, pre-authorises more credit
  * than the balance holds — #25536). Explicit user limits bypass this bound.
  */
-export function boundAnthropicDefaultMaxOutputTokens(model: Model): number | undefined {
+export function boundAnthropicDefaultMaxOutputTokens(
+  model: Pick<Model, 'maxOutputTokens' | 'contextWindow'>
+): number | undefined {
   const ceiling = model.maxOutputTokens
   if (ceiling === undefined) return undefined
   const contextWindow = model.contextWindow

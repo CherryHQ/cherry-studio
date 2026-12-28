@@ -1,9 +1,12 @@
 import fs from 'fs/promises'
+import os from 'os'
 import path from 'path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
+import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
+import * as binaryResolver from '@main/utils/binaryResolver'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
@@ -27,6 +30,15 @@ const writeTool = (args: Record<string, unknown>, root: string) => callFsTool('w
 const deleteTool = (args: Record<string, unknown>, root: string) => callFsTool('delete', args, root)
 
 const tempDirs: string[] = []
+
+function loneSurrogateCount(text: string): number {
+  let count = 0
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) count++
+  }
+  return count
+}
 
 async function createTempDir(prefix: string) {
   const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
@@ -82,6 +94,39 @@ describe('filesystem MCP preset root', () => {
   })
 })
 
+describe('filesystem MCP glob results', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)('returns the newest matching files before applying the result limit', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createTempDir('glob-order-')
+    // Make the default traversal order deterministic across filesystems.
+    const config = path.join(root, 'ripgrep.conf')
+    await fs.writeFile(config, '--sort=path\n')
+    vi.stubEnv('RIPGREP_CONFIG_PATH', config)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const reports = path.join(root, 'reports')
+    await fs.mkdir(reports)
+    const paths: string[] = []
+    for (let i = 0; i < 105; i++) {
+      const file = path.join(reports, `report-${String(i).padStart(3, '0')}.${i < 100 ? 'md' : 'txt'}`)
+      await fs.writeFile(file, '')
+      const time = new Date(Date.UTC(2025, 0, 1, 0, i))
+      await fs.utimes(file, time, time)
+      paths.push(file)
+    }
+
+    const exactLimit = await globTool({ pattern: '*.md', path: reports }, root)
+    expect(toolText(exactLimit).split('\n')).toEqual(paths.slice(0, 100).reverse())
+
+    const [matches, notice] = toolText(await globTool({ pattern: 'report-*' }, root)).split('\n\n')
+    expect(matches.split('\n')).toEqual(paths.slice(-100).reverse())
+    expect(notice).toContain('truncated to 100')
+  })
+})
+
 describe('filesystem MCP read size limit', () => {
   it('rejects a file above the read limit even when only the first lines are requested', async () => {
     const workspace = await createTempDir('read-size-limit-')
@@ -90,6 +135,19 @@ describe('filesystem MCP read size limit', () => {
     await fs.truncate(hugeFile, types.MAX_READ_FILE_BYTES + 1)
 
     await expect(readTool({ file_path: 'huge.log', limit: 1 }, workspace)).rejects.toThrow(/read limit/)
+  })
+})
+
+describe('filesystem MCP long line truncation', () => {
+  it('does not split a surrogate pair when truncating a long read line', async () => {
+    const workspace = await createTempDir('read-surrogate-')
+    const prefix = 'a'.repeat(types.MAX_LINE_LENGTH - 1)
+    await fs.writeFile(path.join(workspace, 'long.txt'), `${prefix}😀tail`, 'utf-8')
+
+    const content = toolText(await readTool({ file_path: 'long.txt' }, workspace))
+
+    expect(content).toContain(`${prefix}...`)
+    expect(loneSurrogateCount(content)).toBe(0)
   })
 })
 
@@ -406,6 +464,29 @@ describe('filesystem MCP security', () => {
 
   describe('edit replacement fidelity', () => {
     it.each([
+      ['repeated text at different depths', 'api:\n  retries: 3\nworker:\n  sync:\n    retries: 3\n', 'retries: 3'],
+      ['different spacing on one line', 'Team  meeting and Team   meeting', 'Team meeting'],
+      ['equally similar blocks', 'if (ok) {\n  send(1)\n}\nif (ok) {\n  send(2)\n}', 'if (ok) {\n  send(0)\n}']
+    ])('leaves the file intact for ambiguous single edits with %s', async (_case, content, oldString) => {
+      const root = await createTempDir('edit-ambiguous-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, content)
+
+      await expect(
+        editTool({ file_path: 'f.txt', old_string: oldString, new_string: 'updated' }, root)
+      ).rejects.toThrow('multiple matches')
+      expect(await fs.readFile(target, 'utf8')).toBe(content)
+    })
+
+    it('prefers a unique exact match over a similar line', async () => {
+      const root = await createTempDir('edit-exact-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, 'Team  meeting\nTeam meeting')
+      await editTool({ file_path: 'f.txt', old_string: 'Team meeting', new_string: 'Team sync' }, root)
+      expect(await fs.readFile(target, 'utf8')).toBe('Team  meeting\nTeam sync')
+    })
+
+    it.each([
       { name: 'notes.md', bytes: Buffer.from('status=A\ncafé\n', 'latin1'), replaceAll: false },
       { name: 'settings.txt', bytes: Buffer.from('A=A\n', 'utf16le'), replaceAll: true }
     ])(
@@ -440,8 +521,7 @@ describe('filesystem MCP security', () => {
     // String.prototype.replaceAll interprets `$`-patterns in its replacement
     // argument, so a literal `$&`, `$'`, `$`` or `$$` in new_string is rewritten
     // to the matched text / surrounding text instead of being written verbatim.
-    // The single-match path builds the result by hand and keeps them literal,
-    // so replace_all must agree with it.
+    // Single and replace_all edits must both write the replacement literally.
     const DOLLAR_CASES = [
       ['$& (matched text)', 'job $& done'],
       ["$' (text after the match)", "job $' done"],
@@ -510,5 +590,69 @@ describe('filesystem MCP security', () => {
     it('still replaces a whitespace old_string that literally appears', async () => {
       await expect(editInWorkspace('a\n   \nb\n', '   ', true)).resolves.toBe('a\nX\nb\n')
     })
+  })
+})
+
+describe('filesystem MCP glob path globs and exclusions', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  // Create temp workspaces outside the repo so `.gitignore` does not mask missing `--glob` exclusions.
+  async function createExternalTempDir(prefix: string) {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)))
+    tempDirs.push(dir)
+    return dir
+  }
+
+  it.skipIf(!rgPath)('matches path-scoped glob patterns relative to the searched directory', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createExternalTempDir('glob-path-pattern-')
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src', 'nested'), { recursive: true }),
+      fs.mkdir(path.join(root, 'other'), { recursive: true })
+    ])
+    const srcTop = path.join(root, 'src', 'a.js')
+    const srcNested = path.join(root, 'src', 'nested', 'b.js')
+    const otherFile = path.join(root, 'other', 'c.js')
+    const rootFile = path.join(root, 'root.js')
+    await Promise.all([
+      fs.writeFile(srcTop, ''),
+      fs.writeFile(srcNested, ''),
+      fs.writeFile(otherFile, ''),
+      fs.writeFile(rootFile, '')
+    ])
+
+    const rootMatches = toolText(await globTool({ pattern: 'src/*.js' }, root)).split('\n')
+    expect(rootMatches).toEqual([srcTop])
+
+    const subMatches = toolText(await globTool({ pattern: 'nested/*.js', path: path.join(root, 'src') }, root)).split(
+      '\n'
+    )
+    expect(subMatches).toEqual([srcNested])
+  })
+
+  it.skipIf(!rgPath)('excludes default ignored directories such as node_modules, .git, and dist', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createExternalTempDir('glob-default-excludes-')
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src'), { recursive: true }),
+      fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
+      fs.mkdir(path.join(root, '.git'), { recursive: true }),
+      fs.mkdir(path.join(root, 'dist'), { recursive: true }),
+      fs.mkdir(path.join(root, 'build'), { recursive: true }),
+      fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
+    ])
+    const kept = path.join(root, 'src', 'a.js')
+    await Promise.all([
+      fs.writeFile(kept, ''),
+      fs.writeFile(path.join(root, 'node_modules', 'top.js'), ''),
+      fs.writeFile(path.join(root, 'node_modules', 'pkg', 'deep.js'), ''),
+      fs.writeFile(path.join(root, '.git', 'config.js'), ''),
+      fs.writeFile(path.join(root, 'dist', 'bundle.js'), ''),
+      fs.writeFile(path.join(root, 'build', 'out.js'), ''),
+      fs.writeFile(path.join(root, '__pycache__', 'mod.js'), '')
+    ])
+
+    const matches = toolText(await globTool({ pattern: '*.js' }, root)).split('\n')
+    expect(matches).toEqual([kept])
   })
 })

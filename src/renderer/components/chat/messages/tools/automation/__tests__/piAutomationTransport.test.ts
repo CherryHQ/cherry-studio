@@ -7,7 +7,8 @@ import { expect, it, onTestFinished } from 'vitest'
 import { isLivePartInput, runtimeId, ThreadFeed, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 
-import { buildToolResponseFromPart } from '../../toolResponse'
+import { projectToolCall } from '../../model/projectToolCall'
+import { getToolCallRawOutput } from '../../model/toolCallView'
 import { getAutomationCell, parseAutomationReplOutput } from '../automationRepl'
 
 it.each([false, true])(
@@ -63,7 +64,7 @@ it.each([false, true])(
       const part = messages.flatMap((message) => message.parts).find((part) => part.type === 'dynamic-tool')
       expect(part).toBeDefined()
       if (!part || part.type !== 'dynamic-tool') throw new Error('Missing tool part')
-      const response = buildToolResponseFromPart({
+      const view = projectToolCall({
         ...part,
         callProviderMetadata: {
           cherry: {
@@ -76,7 +77,8 @@ it.each([false, true])(
             }
           }
         }
-      })?.response
+      })
+      const response = view ? getToolCallRawOutput(view) : undefined
       expect(getAutomationCell(response)).toBe(cell)
       expect(parseAutomationReplOutput(response)).toMatchObject({
         text: expect.stringContaining(isError ? 'Script failed' : 'Script completed'),

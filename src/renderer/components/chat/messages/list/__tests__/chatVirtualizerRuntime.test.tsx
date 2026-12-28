@@ -1,13 +1,18 @@
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { type ReactNode, type Ref } from 'react'
 import type { VListHandle } from 'virtua'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import CompactBlock from '../../blocks/CompactBlock'
 import {
   type ChatVirtualizerRuntime,
   type MessageVirtualListHandle,
   useChatVirtualizerRuntime
 } from '../chatVirtualizerRuntime'
+import { ScrollOwnershipProvider } from '../ScrollOwnershipContext'
+
+vi.unmock('@cherrystudio/ui')
+vi.mock('../../markdown/ChatMarkdown', () => ({ default: () => <p>Summary text</p> }))
 
 const getStringItemKey = (item: string) => item
 
@@ -23,7 +28,7 @@ interface RuntimeProbeProps {
 }
 
 interface RuntimeDomProbeProps extends RuntimeProbeProps {
-  content?: string
+  content?: ReactNode
   nonce?: number
 }
 
@@ -60,13 +65,11 @@ function RuntimeDomProbe({
   handleRef,
   hasMoreTop = false,
   keepMountedKeys,
-  nonce,
   onReachTop,
   onRuntime,
   topicId,
   topPadding
 }: RuntimeDomProbeProps) {
-  void nonce
   const runtime = useChatVirtualizerRuntime({
     items,
     getItemKey: getStringItemKey,
@@ -117,7 +120,10 @@ function SelectionRuntimeProbe({
       ref={(element) => {
         runtime.scrollerRef.current = element
       }}>
-      {runtime.wrappedItems.map(runtime.wrappedRenderItem)}
+      {/* Mirrors MessageVirtualList: the top spacer is a sibling of the
+          virtua container, never a row itself. */}
+      <div aria-hidden="true" data-message-virtual-list-top-spacer style={{ height: 12 }} />
+      <div>{runtime.wrappedItems.map(runtime.wrappedRenderItem)}</div>
     </div>
   )
 }
@@ -358,14 +364,13 @@ describe('useChatVirtualizerRuntime', () => {
 
   it('retains every group for an ancestor-container select-all range', () => {
     let runtime: ChatVirtualizerRuntime<string> | undefined
-    const view = render(
+    render(
       <SelectionRuntimeProbe
         items={['message-a', 'message-b', 'message-c']}
         onRuntime={(nextRuntime) => (runtime = nextRuntime)}
         testId="message-list"
       />
     )
-    void view
 
     // Native Select All can produce a range with both endpoints on a shared
     // ancestor (e.g. document.body) and offsets on opposite sides of the
@@ -391,14 +396,13 @@ describe('useChatVirtualizerRuntime', () => {
 
   it('pins an enclosing range when the intersectsNode fast path is unavailable', () => {
     let runtime: ChatVirtualizerRuntime<string> | undefined
-    const view = render(
+    render(
       <SelectionRuntimeProbe
         items={['message-a', 'message-b', 'message-c']}
         onRuntime={(nextRuntime) => (runtime = nextRuntime)}
         testId="message-list"
       />
     )
-    void view
 
     // Fallback path for PR #25866: without intersectsNode an enclosing range
     // must still pin every group via boundary-point comparison.
@@ -446,6 +450,45 @@ describe('useChatVirtualizerRuntime', () => {
     selectContents(view.getByTestId('chat-header'))
 
     expect(runtime?.keepMounted).toEqual([])
+  })
+
+  it('pins nothing for a spacer-only selection but every row for an enclosing range', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b', 'message-c']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+
+    // Selecting only the top spacer (layout padding before the first row)
+    // touches the scroller but covers zero message groups, so it must not
+    // pin every loaded group until the selection clears.
+    const spacer = view.container.querySelector('[data-message-virtual-list-top-spacer]')
+    if (!spacer) throw new Error('Top spacer is unavailable')
+    const selection = document.getSelection()
+    if (!selection) throw new Error('Selection API is unavailable')
+    const spacerRange = document.createRange()
+    spacerRange.selectNode(spacer)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(spacerRange)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([])
+
+    // An enclosing range still crosses every row and pins them all.
+    const enclosingRange = document.createRange()
+    enclosingRange.selectNodeContents(document.body)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(enclosingRange)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([0, 1, 2])
   })
 
   it('expands open-ended selection pins when older groups are prepended', () => {
@@ -768,6 +811,29 @@ describe('useChatVirtualizerRuntime', () => {
       }
     }
   )
+
+  it('reaches the last message immediately when an instant jump replaces a bottom animation', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    render(<RuntimeDomProbe items={['message-a', 'message-b']} onRuntime={(value) => (runtime = value)} />)
+    const scroller = runtime!.scrollerRef.current!
+    setElementMetric(scroller, 'scrollHeight', () => 2400)
+    setElementMetric(scroller, 'clientHeight', () => 400)
+    runtime!.vlistHandleRef.current = createHandle(scroller, {
+      scrollToIndex: (index, options) => {
+        if (index === 1 && !options?.smooth) scroller.scrollTop = 2000
+      },
+      scrollTo: (offset) => {
+        scroller.scrollTop = offset
+      }
+    })
+    scroller.scrollTop = 100
+    act(() => runtime!.takeUserControl('user-scrolled-up'))
+    act(() => runtime!.scrollToBottom())
+    expect(scroller.scrollTop).toBe(100)
+
+    act(() => runtime!.scrollToBottom('instant'))
+    expect(scroller.scrollTop).toBe(2000)
+  })
 
   it('hides the scroll-to-bottom button after programmatic scroll to bottom', () => {
     let runtime: ChatVirtualizerRuntime<string> | undefined
@@ -1165,6 +1231,74 @@ describe('useChatVirtualizerRuntime', () => {
     expect(handle!.getNavigationBaseKey()).toBe('message-a')
   })
 
+  it('lands an instant key locate on the first mounted frame without animating the follow-up element', () => {
+    const raf = installQueuedAnimationFrame()
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let handle: MessageVirtualListHandle | null = null
+      const handleRef: Ref<MessageVirtualListHandle> = (value) => {
+        handle = value
+      }
+      render(
+        <RuntimeDomProbe items={['first', 'report']} handleRef={handleRef} onRuntime={(value) => (runtime = value)} />
+      )
+      const scroller = runtime!.scrollerRef.current!
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => 1600)
+      act(() => handle!.scrollToKey('report', 'start', 'instant'))
+      runtime!.vlistHandleRef.current = createHandle(scroller, { getItemOffset: (index) => index * 600 })
+      raf.tick()
+      expect(scroller.scrollTop).toBe(600)
+
+      const marker = document.createElement('div')
+      marker.dataset.messageKey = 'report'
+      marker.getBoundingClientRect = () => new DOMRect(0, 650 - scroller.scrollTop, 200, 36)
+      runtime!.contentRef.current!.append(marker)
+      act(() => handle!.scrollToElement(marker))
+      expect(scroller.scrollTop).toBe(650)
+      raf.tick(60)
+      expect(scroller.scrollTop).toBe(650)
+    } finally {
+      raf.restore()
+    }
+  })
+
+  it('continues toward a report when remeasurement unmounts its target during navigation', () => {
+    const raf = installQueuedAnimationFrame()
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      render(
+        <RuntimeDomProbe
+          items={['earlier', 'report']}
+          topPadding={6}
+          onRuntime={(value) => (runtime = value)}
+          content={
+            <div data-message-key="report">
+              <div data-message-id="run" />
+            </div>
+          }
+        />
+      )
+      const scroller = runtime!.scrollerRef.current!
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => 1600)
+      let offset = 650
+      runtime!.vlistHandleRef.current = createHandle(scroller, { getItemOffset: (index) => (index === 1 ? offset : 0) })
+      const target = scroller.querySelector<HTMLElement>('[data-message-id="run"]')!
+      target.parentElement!.getBoundingClientRect = () => new DOMRect(0, offset + 6 - scroller.scrollTop, 200, 60)
+      target.getBoundingClientRect = () => new DOMRect(0, offset + 10 - scroller.scrollTop, 200, 36)
+      act(() => runtime!.scrollToElement(target))
+      raf.tick(2)
+      expect(scroller.scrollTop).toBeGreaterThan(0)
+      target.parentElement!.remove()
+      offset = 900
+      raf.tick(60)
+      expect(scroller.scrollTop).toBe(910)
+    } finally {
+      raf.restore()
+    }
+  })
+
   it('keeps key navigation aimed at the same message when history is prepended mid-animation', () => {
     const raf = installQueuedAnimationFrame()
 
@@ -1482,6 +1616,198 @@ describe('useChatVirtualizerRuntime', () => {
     )
 
     await vi.waitFor(() => expect(scrollTop).toBe(623))
+  })
+
+  it('coalesces streamed mutations and follows without measuring the scroller', async () => {
+    const raf = installQueuedAnimationFrame()
+
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let handle: MessageVirtualListHandle | null = null
+      const handleRef: Ref<MessageVirtualListHandle> = (nextHandle) => {
+        handle = nextHandle
+      }
+      let scrollTop = 0
+      let scrollHeightReads = 0
+      const view = render(
+        <RuntimeDomProbe
+          content=""
+          items={['message-a']}
+          handleRef={handleRef}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        />
+      )
+      const scroller = runtime!.scrollerRef.current!
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value) => {
+          scrollTop = value
+        }
+      })
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get: () => {
+          scrollHeightReads++
+          return 1000
+        }
+      })
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 400 })
+      const scrollToIndex = vi.fn()
+      runtime!.vlistHandleRef.current = createHandle(scroller, { scrollToIndex })
+
+      raf.tick(3)
+      act(() => runtime!.scrollToBottom('instant'))
+      scrollToIndex.mockClear()
+      scrollHeightReads = 0
+
+      await act(async () => {
+        for (const content of ['one', 'two', 'three']) {
+          view.rerender(
+            <RuntimeDomProbe
+              content={content}
+              items={['message-a']}
+              handleRef={handleRef}
+              onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+            />
+          )
+        }
+        await Promise.resolve()
+      })
+
+      expect(scrollToIndex).not.toHaveBeenCalled()
+      expect(scrollHeightReads).toBe(0)
+      raf.tick()
+      expect(scrollToIndex).toHaveBeenCalledTimes(1)
+      expect(handle!.isFollowing()).toBe(true)
+      expect(scrollHeightReads).toBe(0)
+    } finally {
+      raf.restore()
+    }
+  })
+
+  it('reconciles structural content additions before paint without measuring the scroller', async () => {
+    const raf = installQueuedAnimationFrame()
+
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let handle: MessageVirtualListHandle | null = null
+      const handleRef: Ref<MessageVirtualListHandle> = (nextHandle) => {
+        handle = nextHandle
+      }
+      let scrollHeightReads = 0
+      render(
+        <RuntimeDomProbe
+          content=""
+          items={['message-a']}
+          handleRef={handleRef}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        />
+      )
+      const scroller = runtime!.scrollerRef.current!
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => 0,
+        set: () => {}
+      })
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get: () => {
+          scrollHeightReads++
+          return 1000
+        }
+      })
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 400 })
+      const scrollToIndex = vi.fn()
+      runtime!.vlistHandleRef.current = createHandle(scroller, { scrollToIndex })
+
+      raf.tick(3)
+      act(() => runtime!.scrollToBottom('instant'))
+      scrollToIndex.mockClear()
+      scrollHeightReads = 0
+
+      await act(async () => {
+        const added = document.createElement('p')
+        added.textContent = 'new message block'
+        runtime!.contentRef.current!.append(added)
+        await Promise.resolve()
+      })
+
+      expect(scrollToIndex).toHaveBeenCalledTimes(1)
+      expect(handle!.isFollowing()).toBe(true)
+      expect(scrollHeightReads).toBe(0)
+      raf.tick()
+      expect(scrollToIndex).toHaveBeenCalledTimes(1)
+    } finally {
+      raf.restore()
+    }
+  })
+
+  it('flushes a pending mutation follow on resize without a duplicate frame', async () => {
+    const callbacks: ResizeObserverCallback[] = []
+    const restoreResizeObserver = installResizeObserverMock(callbacks)
+    const raf = installQueuedAnimationFrame()
+
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let handle: MessageVirtualListHandle | null = null
+      const handleRef: Ref<MessageVirtualListHandle> = (nextHandle) => {
+        handle = nextHandle
+      }
+      let scrollHeightReads = 0
+      const view = render(
+        <RuntimeDomProbe
+          content=""
+          items={['message-a']}
+          handleRef={handleRef}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        />
+      )
+      const scroller = runtime!.scrollerRef.current!
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => 0,
+        set: () => {}
+      })
+      Object.defineProperty(scroller, 'scrollHeight', {
+        configurable: true,
+        get: () => {
+          scrollHeightReads++
+          return 1000
+        }
+      })
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 400 })
+      const scrollToIndex = vi.fn()
+      runtime!.vlistHandleRef.current = createHandle(scroller, { scrollToIndex })
+
+      raf.tick(3)
+      act(() => runtime!.scrollToBottom('instant'))
+      scrollToIndex.mockClear()
+      scrollHeightReads = 0
+
+      await act(async () => {
+        view.rerender(
+          <RuntimeDomProbe
+            content="streamed"
+            items={['message-a']}
+            handleRef={handleRef}
+            onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          />
+        )
+        await Promise.resolve()
+      })
+      expect(scrollToIndex).not.toHaveBeenCalled()
+
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+      expect(scrollToIndex).toHaveBeenCalledTimes(1)
+      expect(scrollHeightReads).toBe(0)
+      raf.tick()
+      expect(scrollToIndex).toHaveBeenCalledTimes(1)
+      expect(handle!.isFollowing()).toBe(true)
+    } finally {
+      restoreResizeObserver()
+      raf.restore()
+    }
   })
 
   it('keeps following when a message is appended at the live bottom', () => {
@@ -2426,6 +2752,41 @@ describe('useChatVirtualizerRuntime', () => {
     }
   })
 
+  it('reveals one row below a compact summary opened at the viewport edge', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    const restoreResizeObserver = installResizeObserverMock(callbacks)
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      render(<RuntimeDomProbe items={['message-a']} onRuntime={(next) => (runtime = next)} />)
+      const scroller = runtime!.scrollerRef.current!
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => 1200)
+      runtime!.vlistHandleRef.current = createHandle(scroller)
+      const item = document.createElement('div')
+      item.dataset.messageKey = 'message-a'
+      runtime!.contentRef.current!.prepend(item)
+      const { getByRole } = render(
+        <ScrollOwnershipProvider
+          scrollContainerRef={runtime!.scrollerRef}
+          requestReadingControl={(anchor) => runtime!.takeUserControl('disclosure', anchor)}>
+          <CompactBlock id="summary" content="Summary text" compactedContent="" />
+        </ScrollOwnershipProvider>,
+        { container: item }
+      )
+      scroller.scrollTop = 500
+      const trigger = getByRole('button')
+      const triggerTop = scroller.scrollTop + 360
+      trigger.getBoundingClientRect = () => new DOMRect(0, triggerTop - scroller.scrollTop, 200, 32)
+      setElementLayoutPresence(trigger)
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+      expect(scroller.clientHeight - trigger.getBoundingClientRect().bottom).toBe(36)
+    } finally {
+      restoreResizeObserver()
+    }
+  })
+
   it('uses the interacted DOM element to survive reflow inside one virtual item', () => {
     const callbacks: ResizeObserverCallback[] = []
     const restoreResizeObserver = installResizeObserverMock(callbacks)
@@ -2453,7 +2814,7 @@ describe('useChatVirtualizerRuntime', () => {
 
       const item = document.createElement('div')
       item.dataset.messageKey = 'message-a'
-      const toggle = document.createElement('button')
+      const toggle = document.createElement('div')
       Object.defineProperty(toggle, 'getBoundingClientRect', {
         configurable: true,
         value: () => ({
@@ -2468,6 +2829,12 @@ describe('useChatVirtualizerRuntime', () => {
         })
       })
       setElementLayoutPresence(toggle)
+      const bottomButton = document.createElement('button')
+      bottomButton.setAttribute('aria-expanded', 'false')
+      let bottom = 190
+      bottomButton.getBoundingClientRect = () => new DOMRect(0, bottom, 80, 32)
+      setElementLayoutPresence(bottomButton)
+      toggle.append(bottomButton)
       item.append(toggle)
       runtime!.contentRef.current!.prepend(item)
 
@@ -2475,6 +2842,7 @@ describe('useChatVirtualizerRuntime', () => {
 
       // Content above the toggle reflows inside the same MessageGroup. The
       // virtual item's start offset is unchanged, but the interacted element moved.
+      bottom += 1000
       anchorTop = 170
       act(() => callbacks[0]?.([], {} as ResizeObserver))
       expect(scrollTop).toBe(550)
@@ -2593,9 +2961,16 @@ describe('useChatVirtualizerRuntime', () => {
 
     try {
       let runtime: ChatVirtualizerRuntime<string> | undefined
+      const handleRef: { current: MessageVirtualListHandle | null } = { current: null }
       let scrollTop = 800
       let naturalScrollHeight = 1200
-      render(<RuntimeDomProbe items={['message-a']} onRuntime={(nextRuntime) => (runtime = nextRuntime)} />)
+      render(
+        <RuntimeDomProbe
+          handleRef={handleRef}
+          items={['message-a']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        />
+      )
       const scroller = runtime!.scrollerRef.current!
       Object.defineProperty(scroller, 'scrollTop', {
         configurable: true,
@@ -2619,6 +2994,7 @@ describe('useChatVirtualizerRuntime', () => {
 
       expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
       expect(scrollTop).toBe(800)
+      expect(handleRef.current?.getDistanceToBottom()).toBe(-500)
     } finally {
       restoreResizeObserver()
     }

@@ -68,3 +68,9 @@ it('points the CLI at a non-default config dir', async () => {
   const env = await spawnEnvironment((home) => join(home, 'agents', 'claude'))
   expect(env.CLAUDE_CONFIG_DIR).toMatch(/agents[\\/]claude$/)
 })
+
+it('rejects shared placement for Claude queries', () => {
+  expect(() =>
+    createClaudeCodeRuntime({ placement: 'shared', backendId: runtimeId('test'), configDir: tmpdir() })
+  ).toThrow('Unsupported runtime placement')
+})
