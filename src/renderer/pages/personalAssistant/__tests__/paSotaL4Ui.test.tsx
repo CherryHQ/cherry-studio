@@ -15,7 +15,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
 import type { PaSettings, UpdatePaSettings } from '@shared/data/api/schemas/paSettings'
-import type { AssistantEntry, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { AssistantEntry, PaEventSubscriptionItem, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 
 import type { PersonalAssistantComposerProps } from '../PersonalAssistantComposer'
 import PersonalAssistantPage from '../PersonalAssistantPage'
@@ -481,4 +481,194 @@ it('renders Memory and Quiet Hours tabs in SharedAssistantSettings and persists 
       body: { quietHours: { enabled: true, start: '22:30', end: '07:30' } }
     })
   )
+})
+
+it('handles worktree Create PR created banner, fallback composer prefill, and no_commits notice', async () => {
+  const work: WorkCardData = {
+    workRef: 'work-pr-1',
+    workspaceId: 'ws-main',
+    revision: 2,
+    title: 'Add PR flow',
+    owner: 'Coder',
+    status: 'completed',
+    artifacts: [],
+    createdAt: 500,
+    worktree: {
+      environmentId: 'env-pr-1',
+      sessionId: 'sess-pr-1',
+      path: '/tmp/wt-pr',
+      repoRoot: '/tmp/repo',
+      branch: 'refs/heads/feat/pr-flow',
+      baseRef: 'refs/heads/main',
+      releasedAt: null
+    }
+  }
+  const createPrResponses: Array<Record<string, unknown>> = [
+    { status: 'no_commits' },
+    { status: 'fallback_needed', reason: 'gh CLI is not authenticated' },
+    { status: 'created', url: 'https://github.com/org/repo/pull/42', number: 42 }
+  ]
+  const { user, ipcSpy } = await renderPage({
+    entries: [{ id: 'm1', kind: 'input', text: 'Build PR flow', attachments: [], createdAt: 300 }],
+    work: [work],
+    workspaces: [{ id: 'ws-main', name: 'Cherry Studio' }],
+    ipcHandler: (route) => {
+      if (route === 'ai.personal_assistant.worktree.summary') {
+        return {
+          branch: 'refs/heads/feat/pr-flow',
+          baseRef: 'refs/heads/main',
+          files: [{ path: 'src/pr.ts', kind: 'added', additions: 20, deletions: 0, binary: false }],
+          aheadCommits: 1,
+          hasUncommitted: false
+        }
+      }
+      if (route === 'ai.personal_assistant.worktree.create_pr') {
+        return createPrResponses.shift()
+      }
+      if (route === 'system.shell.open_external_website') {
+        return undefined
+      }
+      return undefined
+    }
+  })
+
+  const workRow = await screen.findByRole('article', { name: 'Add PR flow' })
+  await user.click(within(workRow).getByRole('button', { name: /^Add PR flow/ }))
+  const details = await screen.findByRole('complementary', { name: 'Add PR flow' })
+  await waitFor(() => expect(details).toBeVisible())
+
+  const createPrButton = within(details).getByRole('button', { name: en['personal_assistant.worktree.create_pr'] })
+
+  // 1. no_commits displays the dedicated notice.
+  await user.click(createPrButton)
+  expect(await within(details).findByText(en['personal_assistant.worktree.pr_no_commits'])).toBeVisible()
+
+  // 2. fallback_needed shows the reason and prefills the composer with the fallback prompt.
+  await user.click(createPrButton)
+  expect(await within(details).findByText('gh CLI is not authenticated')).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    en['personal_assistant.worktree.pr_fallback_prompt']
+      .replace('{{branch}}', 'feat/pr-flow')
+      .replace('{{baseRef}}', 'main')
+  )
+
+  // 3. created renders a clickable PR #42 banner that opens externally.
+  await user.click(createPrButton)
+  const prLink = await within(details).findByRole('link', { name: 'PR #42' })
+  expect(prLink).toHaveAttribute('href', 'https://github.com/org/repo/pull/42')
+  expect(within(details).getByText(en['personal_assistant.worktree.pr_created'])).toBeVisible()
+  await user.click(prLink)
+  expect(ipcSpy).toHaveBeenCalledWith('system.shell.open_external_website', 'https://github.com/org/repo/pull/42')
+})
+
+it('manages MCP event subscriptions in SharedAssistantSettings Channels tab', async () => {
+  const user = userEvent.setup()
+  let subscriptions: PaEventSubscriptionItem[] = [
+    {
+      id: 'sub-gh-1',
+      serverId: 'srv-github',
+      serverName: 'GitHub MCP',
+      eventType: 'pull_request.opened',
+      enabled: true,
+      notifyDuringQuietHours: false,
+      receipt: {
+        lastTriggeredAt: Date.parse('2026-12-28T07:15:00Z'),
+        lastOutcome: 'notified',
+        notifiedCount: 3,
+        quietHoursCount: 1,
+        suppressedCount: 0
+      },
+      createdAt: Date.parse('2026-12-20T00:00:00Z')
+    }
+  ]
+  MockDataApiUtils.resetMocks()
+  vi.mocked(dataApiService.get).mockImplementation(async (path) => {
+    if (path === '/pa/settings') {
+      return { mcps: [], disabledTools: [], permissionMode: 'auto', skills: [] } as never
+    }
+    if (path === '/mcp-servers') return { items: [], total: 0 } as never
+    if (path === '/agent-channels') return [] as never
+    if (path === '/pa/event-subscriptions') return subscriptions as never
+    throw new Error('Unexpected GET ' + path)
+  })
+  const patchSpy = vi.mocked(dataApiService.patch).mockImplementation(async (path, options) => {
+    if (path !== '/pa/event-subscriptions/sub-gh-1') throw new Error('Unexpected PATCH ' + path)
+    const body = (options as { body: { notifyDuringQuietHours: boolean } }).body
+    subscriptions = subscriptions.map((item) =>
+      item.id === 'sub-gh-1' ? { ...item, notifyDuringQuietHours: body.notifyDuringQuietHours } : item
+    )
+    return subscriptions[0] as never
+  })
+  const deleteSpy = vi.mocked(dataApiService.delete).mockImplementation(async (path) => {
+    if (path !== '/pa/event-subscriptions/sub-gh-1') throw new Error('Unexpected DELETE ' + path)
+    subscriptions = subscriptions.filter((item) => item.id !== 'sub-gh-1')
+    return undefined as never
+  })
+
+  const { Wrapper } = createSWRTestWrapper()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Wrapper>
+        <AssistantSettingsDialog open onOpenChange={() => {}} agentId="pa-global" />
+      </Wrapper>
+    </I18nextProvider>
+  )
+
+  const dialog = await screen.findByRole('dialog', { name: en['personal_assistant.shared_settings.title'] })
+  await user.click(await within(dialog).findByRole('tab', { name: en['library.config.dialogs.edit.page.channels'] }))
+
+  const eventsSection = await within(dialog).findByRole('region', { name: en['personal_assistant.events.title'] })
+  expect(await within(eventsSection).findByText('GitHub MCP')).toBeVisible()
+  expect(within(eventsSection).getByText('pull_request.opened')).toBeVisible()
+  expect(within(eventsSection).getByText(/3 notified · 1 saved for morning brief/)).toBeVisible()
+
+  const quietHoursCheckbox = within(eventsSection).getByRole('checkbox', {
+    name: en['personal_assistant.plan.notify_during_quiet_hours']
+  })
+  expect(quietHoursCheckbox).not.toBeChecked()
+  await user.click(quietHoursCheckbox)
+  await waitFor(() =>
+    expect(patchSpy).toHaveBeenCalledWith('/pa/event-subscriptions/sub-gh-1', {
+      body: { notifyDuringQuietHours: true }
+    })
+  )
+  await waitFor(() => expect(quietHoursCheckbox).toBeChecked())
+
+  await user.click(within(eventsSection).getByRole('button', { name: en['personal_assistant.events.unsubscribe'] }))
+  await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('/pa/event-subscriptions/sub-gh-1'))
+  expect(await within(eventsSection).findByText(en['personal_assistant.events.empty'])).toBeVisible()
+})
+
+it('renders 1-click mute during quiet hours on timeline entries with quietHoursOverrideSubscriptionId', async () => {
+  const overrideEntry: AssistantEntry = {
+    id: 'notice-override-1',
+    kind: 'notice',
+    text: 'Production alert from PagerDuty',
+    createdAt: Date.parse('2026-12-28T03:10:00Z'),
+    attachments: [],
+    quietHoursOverrideSubscriptionId: 'sub-pd-1'
+  }
+  const { user } = await renderPage({ entries: [overrideEntry] })
+  const patchSpy = vi.mocked(dataApiService.patch).mockResolvedValue({
+    id: 'sub-pd-1',
+    serverId: 'srv-pd',
+    eventType: 'incident.triggered',
+    enabled: true,
+    notifyDuringQuietHours: false,
+    receipt: { notifiedCount: 1, quietHoursCount: 0, suppressedCount: 0 },
+    createdAt: 100
+  })
+
+  expect(await screen.findByText('Production alert from PagerDuty')).toBeVisible()
+  const muteButton = screen.getByRole('button', { name: en['personal_assistant.events.mute_in_quiet_hours'] })
+  expect(muteButton).toBeEnabled()
+
+  await user.click(muteButton)
+  await waitFor(() =>
+    expect(patchSpy).toHaveBeenCalledWith('/pa/event-subscriptions/sub-pd-1', {
+      body: { notifyDuringQuietHours: false }
+    })
+  )
+  const mutedButton = await screen.findByRole('button', { name: en['personal_assistant.events.muted_in_quiet_hours'] })
+  expect(mutedButton).toBeDisabled()
 })

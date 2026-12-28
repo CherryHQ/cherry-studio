@@ -75,20 +75,20 @@ export function assertOrdinarySessionTopic(topicId: string): void {
   if (isAgentSessionTopic(topicId)) assertSessionAccess(extractAgentSessionId(topicId), ordinarySessionAccess)
 }
 
-function isVerifiedCoordinatorEventWakeTx(
+function readVerifiedCoordinatorEventWakeTx(
   tx: DbOrTx,
   sessionId: string,
   inputId: string,
   expectedStatus: 'accepted' | 'delivering',
   turnRef?: string
-): boolean {
+): { eventSubscriptionId?: string } | null {
   const binding = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
-  if (!binding) return false
+  if (!binding) return null
   if (binding.workspaceId !== undefined) {
     try {
       assertProjectWorkAllowedTx(tx, binding.workspaceId)
     } catch (error) {
-      if (isDataApiError(error)) return false
+      if (isDataApiError(error)) return null
       throw error
     }
   }
@@ -118,18 +118,18 @@ function isVerifiedCoordinatorEventWakeTx(
       )
     )
     .get()
-  if (!row || row.purpose !== 'coordinator' || row.agentId !== binding.agentId) return false
-  if (row.status !== expectedStatus || row.inReplyTo !== null || row.senderSessionId !== sessionId) return false
-  if (row.data.locallyHandled || row.data.stagedFollowup || row.data.managedScheduleRunId) return false
+  if (!row || row.purpose !== 'coordinator' || row.agentId !== binding.agentId) return null
+  if (row.status !== expectedStatus || row.inReplyTo !== null || row.senderSessionId !== sessionId) return null
+  if (row.data.locallyHandled || row.data.stagedFollowup || row.data.managedScheduleRunId) return null
   if (
     expectedStatus === 'delivering' &&
     (!row.turnRef || row.replyId !== row.turnRef || (turnRef && row.turnRef !== turnRef))
   )
-    return false
+    return null
   const parsed = AgentSessionDeliveryEnvelopeSchema.safeParse(row.envelope)
-  if (!parsed.success) return false
+  if (!parsed.success) return null
   const env = parsed.data
-  return (
+  const valid =
     env.wakeupKind === 'mcp-events' &&
     env.replyPolicy === 'none' &&
     !env.coordinated &&
@@ -141,17 +141,19 @@ function isVerifiedCoordinatorEventWakeTx(
     env.sender.agentId === binding.agentId &&
     env.receiver.sessionId === sessionId &&
     env.receiver.agentId === binding.agentId
-  )
+  if (!valid) return null
+  return { ...(env.eventSubscriptionId ? { eventSubscriptionId: env.eventSubscriptionId } : {}) }
 }
 
-function isVerifiedCoordinatorEventWakePiTurnTx(
+function readVerifiedCoordinatorEventWakePiTurnTx(
   db: DbOrTx,
   live: Pick<TurnIdentity<unknown>, 'agentId' | 'sessionId' | 'contextId' | 'nativeRoot' | 'turnRef' | 'sourceRef'>
-): boolean {
+): { eventSubscriptionId?: string } | null {
   const { agentId, sessionId, contextId, nativeRoot, turnRef, sourceRef } = live
   const binding = personalAssistantService.getCoordinatorBindingTx(db, sessionId)
-  if (!binding || binding.agentId !== agentId) return false
-  if (!isVerifiedCoordinatorEventWakeTx(db, sessionId, sourceRef, 'delivering', turnRef)) return false
+  if (!binding || binding.agentId !== agentId) return null
+  const verifiedWake = readVerifiedCoordinatorEventWakeTx(db, sessionId, sourceRef, 'delivering', turnRef)
+  if (!verifiedWake) return null
   const replyMessages = alias(agentSessionMessageTable, 'event_wake_reply')
   const match = db
     .select({ id: agentSessionMessageTable.id })
@@ -182,13 +184,13 @@ function isVerifiedCoordinatorEventWakePiTurnTx(
       )
     )
     .get()
-  return Boolean(match)
+  return match ? verifiedWake : null
 }
 
 /** Recheck the committed completion inside the same transaction that claims it. */
 export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?: DbOrTx): void {
   const db = tx ?? application.get('DbService').getDb()
-  if (isVerifiedCoordinatorEventWakeTx(db, sessionId, inputId, 'accepted')) return
+  if (readVerifiedCoordinatorEventWakeTx(db, sessionId, inputId, 'accepted')) return
   personalAssistantService.assertCoordinatorClaimTx(db, sessionId, inputId)
 }
 
@@ -432,6 +434,7 @@ type TurnIdentity<Permission> = {
   sourceRef: string
   sourceRefs?: readonly string[]
   isEventWake?: true
+  eventSubscriptionId?: string
   scheduledRun?: Readonly<{
     id: string
     taskId: string
@@ -459,12 +462,17 @@ export function createTrustedTurn<Permission extends object>(
     return undefined
 
   let isEventWake = false
+  let eventSubscriptionId: string | undefined
   const source = personalAssistantService.getPiTurnSource(live)
   if (!source) {
-    if (!headless || !isVerifiedCoordinatorEventWakePiTurnTx(application.get('DbService').getDb(), live)) {
+    const verifiedWake = headless
+      ? readVerifiedCoordinatorEventWakePiTurnTx(application.get('DbService').getDb(), live)
+      : null
+    if (!verifiedWake) {
       return undefined
     }
     isEventWake = true
+    eventSubscriptionId = verifiedWake.eventSubscriptionId
   } else if (source.data.locallyHandled || source.data.stagedFollowup || source.data.wakeupKind) {
     return undefined
   }
@@ -552,6 +560,7 @@ export function createTrustedTurn<Permission extends object>(
     sourceRef,
     ...(live.sourceRefs && { sourceRefs: Object.freeze([...live.sourceRefs]) }),
     ...(isEventWake && { isEventWake: true as const }),
+    ...(eventSubscriptionId && { eventSubscriptionId }),
     ...(scheduled &&
       scheduled.plan.execution !== 'remind' && {
         scheduledRun: Object.freeze({

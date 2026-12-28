@@ -189,6 +189,7 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     const accepted = agentSessionMessageService.listAcceptedSessionDeliveriesTx(db, binding.mainSessionId)
     expect(accepted).toHaveLength(1)
     expect(accepted[0].delivery?.wakeupKind).toBe('mcp-events')
+    expect(accepted[0].delivery?.eventSubscriptionId).toBe(sub.id)
     expect(accepted[0].delivery?.readonlyEventTurn).toBe(true)
     expect(accepted[0].delivery?.replyPolicy).toBe('none')
     expect(accepted[0].delivery?.sender).toEqual({ agentId: binding.agentId, sessionId: binding.mainSessionId })
@@ -376,6 +377,7 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     const trusted = createTrustedTurn(live)
     expect(trusted).toBeDefined()
     expect(trusted?.isEventWake).toBe(true)
+    expect(trusted?.eventSubscriptionId).toBe(sub.id)
     expect(trusted?.permission).toBe(callPermission)
     // Interactive mode must be rejected for an mcp-events delivery.
     expect(createTrustedTurn({ ...live, headless: false })).toBeUndefined()

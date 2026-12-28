@@ -8351,5 +8351,20 @@
   "personal_assistant.plan.receipt.failed": "运行失败",
   "personal_assistant.plan.receipt.missed": "错过运行时间",
   "personal_assistant.shared_settings.memory_tab": "记忆",
-  "personal_assistant.shared_settings.memory_hint": "存储你的跨项目偏好与长期背景；单个仓库的代码规范仍由目录内的 AGENTS.md 管理。"
+  "personal_assistant.shared_settings.memory_hint": "存储你的跨项目偏好与长期背景；单个仓库的代码规范仍由目录内的 AGENTS.md 管理。",
+  "personal_assistant.worktree.create_pr": "创建 PR",
+  "personal_assistant.worktree.pr_created": "已创建 Pull Request",
+  "personal_assistant.worktree.pr_existing": "已存在关联的 Pull Request",
+  "personal_assistant.worktree.pr_view": "PR #{{number}}",
+  "personal_assistant.worktree.pr_open": "查看 PR",
+  "personal_assistant.worktree.pr_no_commits": "当前分支暂无可提交到 PR 的新提交",
+  "personal_assistant.worktree.pr_fallback_prompt": "请将分支 {{branch}} 推送到远端，并基于 {{baseRef}} 创建 Pull Request，附带简要改动说明。",
+  "personal_assistant.events.title": "外部事件订阅",
+  "personal_assistant.events.empty": "暂无活跃的外部事件订阅",
+  "personal_assistant.events.unsubscribe": "取消订阅",
+  "personal_assistant.events.mute_in_quiet_hours": "免打扰时段静音此提醒",
+  "personal_assistant.events.muted_in_quiet_hours": "已在免打扰时段静音",
+  "personal_assistant.events.receipt_notified_count": "已提醒 {{count}} 次",
+  "personal_assistant.events.receipt_quiet_hours_count": "归入早报 {{count}} 次",
+  "personal_assistant.events.receipt_never": "暂未收到事件"
 }

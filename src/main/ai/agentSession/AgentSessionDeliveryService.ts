@@ -4,8 +4,10 @@ import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { declarationsTx } from '@data/services/assistantDeclarations'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
+import { consumeHandledEventWakeDelivery, recordPaEventSubscriptionReceipt } from '@data/services/paQuietHours'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import {
@@ -717,6 +719,13 @@ export class AgentSessionDeliveryService extends BaseService {
       error
     })
     if (result) publishCoordinatorDelivery('receipt', result)
+    if (message.delivery?.wakeupKind === 'mcp-events' && message.delivery.eventSubscriptionId) {
+      try {
+        recordPaEventSubscriptionReceipt(application.get('DbService'), message.delivery.eventSubscriptionId, 'failed')
+      } catch {
+        // Receipt bookkeeping must not affect delivery failure settlement.
+      }
+    }
   }
 
   private async handleTurnTerminal(event: {
@@ -733,6 +742,23 @@ export class AgentSessionDeliveryService extends BaseService {
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
     if (result) publishCoordinatorDelivery('receipt', result)
+    if (request.delivery?.wakeupKind === 'mcp-events' && request.delivery.eventSubscriptionId) {
+      try {
+        const dbService = application.get('DbService')
+        const subId = request.delivery.eventSubscriptionId
+        if (event.status === 'error') {
+          consumeHandledEventWakeDelivery(request.id)
+          recordPaEventSubscriptionReceipt(dbService, subId, 'failed')
+        } else if (event.status === 'success') {
+          const alreadyHandled = consumeHandledEventWakeDelivery(request.id)
+          if (!alreadyHandled && declarationsTx(dbService.getDb(), event.sessionId, [request.id]).length === 0) {
+            recordPaEventSubscriptionReceipt(dbService, subId, 'no_change')
+          }
+        }
+      } catch {
+        // Receipt bookkeeping must not affect delivery terminal settlement.
+      }
+    }
     if (request.delivery?.coordinated && request.delivery.inReplyTo) {
       this.settleCoveredSiblingReceipts(event.sessionId, request.delivery.inReplyTo, event.assistantMessageId)
     }

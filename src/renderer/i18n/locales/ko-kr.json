@@ -8351,5 +8351,20 @@
   "personal_assistant.plan.receipt.failed": "실행 실패",
   "personal_assistant.plan.receipt.missed": "실행 누락",
   "personal_assistant.shared_settings.memory_tab": "메모리",
-  "personal_assistant.shared_settings.memory_hint": "프로젝트 공통 선호와 장기 컨텍스트를 저장합니다. 저장소별 코드 규칙은 AGENTS.md에서 관리합니다."
+  "personal_assistant.shared_settings.memory_hint": "프로젝트 공통 선호와 장기 컨텍스트를 저장합니다. 저장소별 코드 규칙은 AGENTS.md에서 관리합니다.",
+  "personal_assistant.worktree.create_pr": "PR 생성",
+  "personal_assistant.worktree.pr_created": "Pull Request가 생성되었습니다",
+  "personal_assistant.worktree.pr_existing": "기존 Pull Request가 있습니다",
+  "personal_assistant.worktree.pr_view": "PR #{{number}}",
+  "personal_assistant.worktree.pr_open": "PR 보기",
+  "personal_assistant.worktree.pr_no_commits": "PR에 포함할 새 커밋이 없습니다",
+  "personal_assistant.worktree.pr_fallback_prompt": "브랜치 {{branch}}를 푸시하고 {{baseRef}} 대상으로 변경 요약을 포함한 Pull Request를 생성해 주세요.",
+  "personal_assistant.events.title": "외부 이벤트 구독",
+  "personal_assistant.events.empty": "활성화된 외부 이벤트 구독이 없습니다",
+  "personal_assistant.events.unsubscribe": "구독 취소",
+  "personal_assistant.events.mute_in_quiet_hours": "방해 금지 시간에는 음소거",
+  "personal_assistant.events.muted_in_quiet_hours": "방해 금지 시간 알림이 음소거되었습니다",
+  "personal_assistant.events.receipt_notified_count": "알림 {{count}}건",
+  "personal_assistant.events.receipt_quiet_hours_count": "아침 요약 {{count}}건",
+  "personal_assistant.events.receipt_never": "수신된 이벤트 없음"
 }

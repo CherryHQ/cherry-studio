@@ -11,6 +11,11 @@ import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/ag
 import { findProjectTx } from '@data/services/assistantProjects'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import type { ProjectedMcpEventRecord } from '@data/services/McpAutomationReadService'
+import {
+  deletePaEventSubscriptionState,
+  notifyPaEventSubscriptionsChanged,
+  recordPaEventSubscriptionReceipt
+} from '@data/services/paQuietHours'
 import { type CoordinatorBinding, personalAssistantService } from '@data/services/PersonalAssistantService'
 import { publishCoordinatorDelivery } from '@main/ai/agentSession/coordinatorEvents'
 import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
@@ -135,7 +140,14 @@ export async function admitPaMcpEventBatch(
   if (deliveryService?.isWriteQuiesced || manager?.isWriteQuiesced) return 'busy'
 
   const preCheck = inspectCoordinatorAgentTx(application.get('DbService').getDb(), input.row.agentId)
-  if (preCheck.kind !== 'active') return 'unavailable'
+  if (preCheck.kind !== 'active') {
+    try {
+      recordPaEventSubscriptionReceipt(application.get('DbService'), input.row.id, 'failed')
+    } catch {
+      // Receipt bookkeeping must not affect wakeup admission status.
+    }
+    return 'unavailable'
+  }
   const waitingUser = coordinatorService.hasWaitingUser(preCheck.binding.mainSessionId)
   if (waitingUser) return 'busy'
 
@@ -185,6 +197,7 @@ export async function admitPaMcpEventBatch(
       error: null,
       statusAt,
       wakeupKind: 'mcp-events',
+      eventSubscriptionId: input.row.id,
       autoApproveHeadlessTools: input.row.permissionProfile === 'elevated',
       ...(readonlyEventTurn ? { readonlyEventTurn: true } : {})
     }
@@ -220,6 +233,12 @@ export async function admitPaMcpEventBatch(
   if (result.outcome === 'admitted') {
     agentSessionMessageService.publishDeliveryChanges([result.message])
     publishCoordinatorDelivery('input', result.message)
+  } else if (result.outcome === 'unavailable') {
+    try {
+      recordPaEventSubscriptionReceipt(application.get('DbService'), input.row.id, 'failed')
+    } catch {
+      // Receipt bookkeeping must not affect wakeup admission status.
+    }
   }
   return result.outcome
 }
@@ -284,6 +303,7 @@ export async function subscribeCoordinatorEvent(origin: TrustedTurn, input: Subs
       reuseSession: true,
       permissionProfile: profile
     })
+    notifyPaEventSubscriptionsChanged(subscription.id)
     return { subscription }
   } catch (error) {
     if (error instanceof Error) throw new McpEventInputCorrection(error.message)
@@ -300,5 +320,6 @@ export function unsubscribeCoordinatorEvent(origin: TrustedTurn, input: { subscr
   if (!removed) {
     throw new McpEventInputCorrection(`Subscription not found: ${input.subscription_id}`)
   }
+  deletePaEventSubscriptionState(application.get('DbService'), input.subscription_id)
   return { removed: true, subscription_id: input.subscription_id }
 }

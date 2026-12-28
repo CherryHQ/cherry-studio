@@ -19,18 +19,20 @@ Deliver all four capabilities on `feat/pa-sota-l4` with zero new SQLite schema m
 
 1. **Isolated Worktree review, non-destructive local merge, and safe cleanup**:
    - Project `worktree` metadata (`environmentId`, `sessionId`, `path`, `repoRoot`, `branch`, `baseRef`, `releasedAt`) onto `WorkCardData` in `AssistantPublicationService`.
-   - Add Main-verified PA IPC routes (`ai.personal_assistant.worktree.summary`, `.merge`, `.inspect_release`, `.release`) backed by `paWorktreeLifecycle.ts`:
+   - Add Main-verified PA IPC routes (`ai.personal_assistant.worktree.summary`, `.merge`, `.create_pr`, `.inspect_release`, `.release`) backed by `paWorktreeLifecycle.ts`:
      - `merge` requires clean worktree and base repo working trees, attempts `--ff-only` then `--no-edit`, and immediately aborts (`git merge --abort`) on conflict so the base working tree stays untouched while returning conflicting filenames.
+     - `create_pr` pushes the committed worktree branch and opens (or returns an existing) GitHub PR via `gh`, or returns `fallback_needed` when `gh`/remote is unavailable so the UI can prefill a worker handoff prompt.
      - `release` verifies the worker session is idle, closes any idle runtime connection, detaches `environmentId` from `work.sessionId` so `WorkProcess` history remains intact, releases the environment via `WorkspaceEnvironmentService.release`, and restores the attachment if release fails or reports unconfirmed risks.
    - Mount compact changed-file rows and actions in `WorkDetailsPanel` (`WorkWorktreeSection`) and reuse Cherry's native docked `LazyDiffReviewPanel` (`DiffFileTree` + `StyledDiffView` + line-level review comments feeding back into `PersonalAssistantComposer`).
-2. **One-line wakeup receipts on `PlanCard`**:
+2. **One-line wakeup receipts on `PlanCard` and MCP Event Subscriptions**:
    - Project up to 5 recent settled runs (`recentRuns`) deterministically from `agent_task_run` onto `PlanCardData` (`notified`, `dispatched_work`, `no_change`, `quiet_hours`, `failed`, `missed`) and display a compact one-line status row expandable to the last 5 runs.
+   - Expose PA MCP event subscriptions via `/pa/event-subscriptions` (`GET`, `PATCH`, `DELETE`) with per-subscription 1-line receipts and a plain `Notify during quiet hours` toggle in `SharedAssistantSettings` (`Channels` tab), plus one-click mute on event alerts that bypassed quiet hours in `CoordinatorTimeline`.
 3. **Plain-language Quiet Hours and Morning Brief**:
-   - Store `quietHours` (`enabled`, `start`, `end`) on Global PA settings (`PaSettings`) and allow per-plan opt-out via `notifyDuringQuietHours` in `PaPlan`.
-   - Buffer automatic scheduled notices (when `!notifyDuringQuietHours`) and event wakeup notices during quiet hours in `app_state` (`pa.quiet_hours.buffer`), draining them into a single Morning Brief `AssistantEntry` (`briefItems`) once outside quiet hours or when disabled.
+   - Store `quietHours` (`enabled`, `start`, `end`) on Global PA settings (`PaSettings`), allow per-plan opt-out via `notifyDuringQuietHours` in `PaPlan`, and allow per-event-subscription opt-out in `app_state` (`pa.mcp_events.state`) with an invisible hourly override safeguard.
+   - Buffer automatic scheduled notices (when `!notifyDuringQuietHours`) and event wakeup notices (unless opted in and within safeguard limits) during quiet hours in `app_state` (`pa.quiet_hours.buffer`), draining them into a single Morning Brief `AssistantEntry` (`briefItems`) once outside quiet hours or when disabled.
    - Render Morning Briefs in `CoordinatorTimeline` as a single-line compact row opening the full list in `WorkDetailsPanel`, and expose a single switch + time-range tab in `SharedAssistantSettings`.
-4. **Global Memory tab & single-project `WorkRow` clarity**:
-   - Mount existing `<AgentMemoryPanel>` in a `Memory` tab inside `SharedAssistantSettings`.
+4. **Global Memory tab, cross-harness delegation hint & single-project `WorkRow` clarity**:
+   - Mount existing `<AgentMemoryPanel>` in a `Memory` tab inside `SharedAssistantSettings`, and instruct the built-in PA prompt to include task-relevant user preferences from `USER.md` or `FACT.md` when delegating to external workers.
    - Omit redundant workspace labels on `WorkRow` when a conversation only spans a single workspace, while preserving multi-workspace disambiguation whenever two or more workspaces appear.
 
 ## Alternatives considered
@@ -41,9 +43,9 @@ Deliver all four capabilities on `feat/pa-sota-l4` with zero new SQLite schema m
 
 ## Acceptance criteria
 
-- AC1 — `WorkCardData` projects active/released worktree metadata, `ai.personal_assistant.worktree.summary` lists changed files, `.merge` merges cleanly or aborts non-destructively with `conflictFiles`, and `.release` cleans up idle worktrees while preserving `WorkProcess` history (verification: unit)
-- AC2 — `WorkDetailsPanel` shows `WorkWorktreeSection`, opens Cherry's docked `LazyDiffReviewPanel` with line comments prefilling `PersonalAssistantComposer`, and offers one-click worker rebase on merge conflict (verification: renderer)
-- AC3 — `PlanCardData` projects up to 5 deterministic `recentRuns` receipts and `notifyDuringQuietHours`, rendered as a one-line expandable receipt and plain edit checkbox in `PlanCard` (verification: unit, renderer)
+- AC1 — `WorkCardData` projects active/released worktree metadata, `ai.personal_assistant.worktree.summary` lists changed files, `.merge` merges cleanly or aborts non-destructively with `conflictFiles`, `.create_pr` creates/returns a PR or reports `fallback_needed`, and `.release` cleans up idle worktrees while preserving `WorkProcess` history (verification: unit)
+- AC2 — `WorkDetailsPanel` shows `WorkWorktreeSection` (including `Create PR` with PR link banner or worker prefill fallback), opens Cherry's docked `LazyDiffReviewPanel` with line comments prefilling `PersonalAssistantComposer`, and offers one-click worker rebase on merge conflict (verification: renderer)
+- AC3 — `PlanCardData` projects up to 5 deterministic `recentRuns` receipts and `notifyDuringQuietHours`, rendered as a one-line expandable receipt and plain edit checkbox in `PlanCard`; `/pa/event-subscriptions` exposes PA event subscriptions with 1-line receipts, `Notify during quiet hours` toggle, unsubscribe action, and one-click mute on bypassed timeline alerts (verification: unit, renderer)
 - AC4 — `PaSettings.quietHours` buffers automatic schedule and event notices during quiet hours (respecting `notifyDuringQuietHours` and never buffering manual runs or interactive replies), flushes them into a Morning Brief `AssistantEntry` (`briefItems`) rendered as a single-line row opening in `WorkDetailsPanel` (verification: unit, renderer)
 - AC5 — `SharedAssistantSettings` mounts `<AgentMemoryPanel>` under a `Memory` tab and plain-language `Quiet Hours` controls under a `Quiet Hours` tab, and `CoordinatorTimeline` hides redundant single-workspace labels on `WorkRow` while keeping multi-workspace disambiguation (verification: renderer)
 

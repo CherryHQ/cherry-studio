@@ -7,7 +7,16 @@ import { application } from '@application'
 import { agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
-import { bufferQuietHoursItemTx, isWithinQuietHours } from '@data/services/paQuietHours'
+import {
+  allowQuietHoursOverride,
+  bufferQuietHoursItemTx,
+  getPaEventSubscriptionState,
+  isWithinQuietHours,
+  markEventWakeDeliveryHandled,
+  notifyPaEventSubscriptionsChanged,
+  recordPaEventSubscriptionReceipt,
+  recordPaEventSubscriptionReceiptTx
+} from '@data/services/paQuietHours'
 import { readPaQuietHoursTx } from '@data/services/paSettings'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import {
@@ -665,10 +674,27 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
           const dbService = application.get('DbService')
           const now = Date.now()
           const quietHours = readPaQuietHoursTx(dbService.getDb())
+          const eventSubscriptionId = origin.eventSubscriptionId
           if (quietHours.enabled && isWithinQuietHours(quietHours, now)) {
             assertCoordinatorTurn(origin)
             if (application.getExisting('AiStreamManager')?.isWriteQuiesced)
               throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
+            const subscriptionState = eventSubscriptionId
+              ? getPaEventSubscriptionState(dbService, eventSubscriptionId)
+              : undefined
+            const allowOverride =
+              Boolean(eventSubscriptionId) &&
+              subscriptionState?.notifyDuringQuietHours === true &&
+              allowQuietHoursOverride(`event-sub:${eventSubscriptionId}`, now)
+            if (allowOverride && eventSubscriptionId) {
+              const declared = declareUserText(origin, args, {
+                quietHoursOverrideSubscriptionId: eventSubscriptionId
+              })
+              recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now)
+              markEventWakeDeliveryHandled(origin.sourceRef)
+              publishPaOutput(origin.sessionId)
+              return declared
+            }
             dbService.withWriteTx((tx) => {
               assistantPublicationService.authorizeDeclarationTx(tx, origin.sessionId, origin.sourceRef, {
                 kind: 'notice'
@@ -680,9 +706,23 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
                 ...(binding?.workspaceId && { workspaceId: binding.workspaceId }),
                 createdAt: now
               })
+              if (eventSubscriptionId) {
+                recordPaEventSubscriptionReceiptTx(tx, eventSubscriptionId, 'quiet_hours', now)
+              }
             })
+            if (eventSubscriptionId) {
+              notifyPaEventSubscriptionsChanged(eventSubscriptionId)
+            }
+            markEventWakeDeliveryHandled(origin.sourceRef)
             return { bufferedForMorningBrief: true }
           }
+          const declared = declareUserText(origin, args)
+          if (eventSubscriptionId) {
+            recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now)
+          }
+          markEventWakeDeliveryHandled(origin.sourceRef)
+          publishPaOutput(origin.sessionId)
+          return declared
         }
         if (!origin.scheduledRun) {
           try {

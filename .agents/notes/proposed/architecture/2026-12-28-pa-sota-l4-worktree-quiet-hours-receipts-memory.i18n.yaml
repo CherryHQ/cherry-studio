@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-28-pa-sota-l4-worktree-quiet-hours-receipts-memory.md
-2026-12-28-pa-sota-l4-worktree-quiet-hours-receipts-memory.md: af1cae2b5f87bdfe8fc98c73b8de4fd19176468b
-2026-12-28-pa-sota-l4-worktree-quiet-hours-receipts-memory.zh.md: 7ed63fbf465cb821e4eb310b42c700dedc07353e
+2026-12-28-pa-sota-l4-worktree-quiet-hours-receipts-memory.md: 18d879f80f3b7cce6e71ebfa9fbc6b6033feaa73
+2026-12-28-pa-sota-l4-worktree-quiet-hours-receipts-memory.zh.md: d306d0f4dea192be042312176f61e183c727f3fa

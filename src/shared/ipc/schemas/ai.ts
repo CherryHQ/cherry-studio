@@ -647,6 +647,22 @@ export const aiRequestSchemas = {
       z.strictObject({ status: z.literal('conflict'), conflictFiles: z.array(z.string()) })
     ])
   }),
+  'ai.personal_assistant.worktree.create_pr': defineRoute({
+    input: z.strictObject({
+      workRef: z.string().min(1).max(256),
+      ...CoordinatorQuerySchema.shape
+    }),
+    output: z.discriminatedUnion('status', [
+      z.strictObject({
+        status: z.enum(['created', 'existing']),
+        url: z.string().min(1),
+        number: z.number().int().positive().optional()
+      }),
+      z.strictObject({ status: z.literal('dirty_worktree') }),
+      z.strictObject({ status: z.literal('no_commits') }),
+      z.strictObject({ status: z.literal('fallback_needed'), reason: z.string().min(1) })
+    ])
+  }),
   'ai.personal_assistant.worktree.inspect_release': defineRoute({
     input: z.strictObject({
       workRef: z.string().min(1).max(256),

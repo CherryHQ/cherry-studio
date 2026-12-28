@@ -1,4 +1,4 @@
-import { FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react'
+import { ExternalLink, FileDiff, GitBranch, GitMerge, GitPullRequest, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -47,6 +47,7 @@ export interface WorkWorktreeSectionProps {
   artifactScope?: string
   onOpenDiff: (filePath?: string) => void
   onRequestRebase?: (work: WorkCardData, conflictFiles: string[]) => void
+  onRequestCreatePr?: (prompt: string) => void
   onReleased?: () => void
 }
 
@@ -55,6 +56,7 @@ export function WorkWorktreeSection({
   artifactScope,
   onOpenDiff,
   onRequestRebase,
+  onRequestCreatePr,
   onReleased
 }: WorkWorktreeSectionProps) {
   const { t } = useTranslation()
@@ -72,6 +74,16 @@ export function WorkWorktreeSection({
     type: 'warning' | 'error'
     message: string
     conflictFiles?: string[]
+  } | null>(null)
+  const [creatingPr, setCreatingPr] = useState(false)
+  const [createdPr, setCreatedPr] = useState<{
+    url: string
+    number?: number
+    status: 'created' | 'existing'
+  } | null>(null)
+  const [prNotice, setPrNotice] = useState<{
+    type: 'info' | 'warning' | 'error'
+    message: string
   } | null>(null)
   const [inspectingRelease, setInspectingRelease] = useState(false)
   const [releasing, setReleasing] = useState(false)
@@ -109,6 +121,8 @@ export function WorkWorktreeSection({
   useEffect(() => {
     setMergedLocally(false)
     setMergeNotice(null)
+    setCreatedPr(null)
+    setPrNotice(null)
     setReleaseConfirm(null)
     setSummary(null)
   }, [work.workRef, environmentId])
@@ -136,12 +150,13 @@ export function WorkWorktreeSection({
   const files = summary?.files ?? []
   const totalAdditions = files.reduce((sum, file) => sum + file.additions, 0)
   const totalDeletions = files.reduce((sum, file) => sum + file.deletions, 0)
-  const busy = merging || inspectingRelease || releasing
+  const busy = merging || creatingPr || inspectingRelease || releasing
 
   const handleMerge = async () => {
     if (busy) return
     setMerging(true)
     setMergeNotice(null)
+    setPrNotice(null)
     try {
       const result = await ipcApi.request('ai.personal_assistant.worktree.merge', {
         workRef: work.workRef,
@@ -169,6 +184,43 @@ export function WorkWorktreeSection({
       toast.error(t('personal_assistant.worktree.merge_failed'))
     } finally {
       setMerging(false)
+    }
+  }
+
+  const handleCreatePr = async () => {
+    if (busy) return
+    setCreatingPr(true)
+    setMergeNotice(null)
+    setPrNotice(null)
+    try {
+      const result = await ipcApi.request('ai.personal_assistant.worktree.create_pr', {
+        workRef: work.workRef,
+        ...(artifactScope ? { coordinatorWorkspaceId: artifactScope } : {})
+      })
+      if (result.status === 'created' || result.status === 'existing') {
+        setCreatedPr({ url: result.url, number: result.number, status: result.status })
+        if (result.status === 'created') {
+          toast.success(t('personal_assistant.worktree.pr_created'))
+        } else {
+          toast.info(t('personal_assistant.worktree.pr_existing'))
+        }
+      } else if (result.status === 'dirty_worktree') {
+        setPrNotice({ type: 'warning', message: t('personal_assistant.worktree.merge_dirty_worktree') })
+      } else if (result.status === 'no_commits') {
+        setPrNotice({ type: 'warning', message: t('personal_assistant.worktree.pr_no_commits') })
+      } else if (result.status === 'fallback_needed') {
+        setPrNotice({ type: 'info', message: result.reason })
+        const prompt = t('personal_assistant.worktree.pr_fallback_prompt', {
+          branch: branchName ?? worktree.branch ?? 'HEAD',
+          baseRef: baseName ?? worktree.baseRef ?? 'main',
+          interpolation: { escapeValue: false }
+        })
+        onRequestCreatePr?.(prompt)
+      }
+    } catch {
+      toast.error(t('personal_assistant.send_unknown'))
+    } finally {
+      setCreatingPr(false)
     }
   }
 
@@ -302,6 +354,36 @@ export function WorkWorktreeSection({
         )}
       </div>
 
+      {createdPr ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-success-border bg-success-subtle px-3 py-2 text-xs text-success-subtle-foreground">
+          <span className="min-w-0 truncate font-medium">
+            {t(
+              createdPr.status === 'created'
+                ? 'personal_assistant.worktree.pr_created'
+                : 'personal_assistant.worktree.pr_existing'
+            )}
+          </span>
+          <a
+            href={createdPr.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault()
+              void ipcApi.request('system.shell.open_external_website', createdPr.url)
+            }}
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-link hover:underline">
+            <span>
+              {createdPr.number
+                ? t('personal_assistant.worktree.pr_view', { number: createdPr.number })
+                : t('personal_assistant.worktree.pr_open')}
+            </span>
+            <ExternalLink aria-hidden className="size-3 shrink-0" />
+          </a>
+        </div>
+      ) : null}
+
+      {prNotice ? <Alert type={prNotice.type} message={prNotice.message} /> : null}
+
       {mergeNotice ? (
         <Alert type={mergeNotice.type}>
           <div className="space-y-2">
@@ -339,6 +421,17 @@ export function WorkWorktreeSection({
           className="h-7 gap-1.5 text-xs">
           <GitMerge aria-hidden className="size-3.5 text-muted-foreground" />
           <span>{t('personal_assistant.worktree.merge_local')}</span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          loading={creatingPr}
+          onClick={() => void handleCreatePr()}
+          className="h-7 gap-1.5 text-xs">
+          <GitPullRequest aria-hidden className="size-3.5 text-muted-foreground" />
+          <span>{t('personal_assistant.worktree.create_pr')}</span>
         </Button>
         <Button
           type="button"

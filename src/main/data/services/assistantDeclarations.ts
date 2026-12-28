@@ -23,7 +23,8 @@ const declaration = z.object({
   revision: z.number().int().positive().optional(),
   members: z.array(z.string()).optional(),
   files: z.array(z.object({ fileEntryId: z.string().min(1), deliveryId: z.string().optional() })).optional(),
-  createdAt: z.number().optional()
+  createdAt: z.number().optional(),
+  quietHoursOverrideSubscriptionId: z.string().min(1).optional()
 })
 export type AssistantDeclaration = z.infer<typeof declaration>
 

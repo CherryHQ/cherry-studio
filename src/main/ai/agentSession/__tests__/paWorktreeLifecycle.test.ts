@@ -23,11 +23,13 @@ import { aiHandlers } from '@main/ipc/handlers/ai'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import {
+  createPaWorktreePr,
   inspectPaWorktreeRelease,
   mergePaWorktree,
   releasePaWorktree,
   resolveWorktreeContext,
-  summarizePaWorktree
+  summarizePaWorktree,
+  type PaWorktreeCommandRunner
 } from '../paWorktreeLifecycle'
 
 const GIT_TEST_ENV_BASE = {
@@ -476,8 +478,211 @@ describe('PA Worktree Lifecycle', () => {
     })
   })
 
+  describe('createPaWorktreePr', () => {
+    function makeGitPassThroughRunner(
+      onGh: (args: readonly string[], cwd: string) => Promise<{ stdout: string; stderr: string }>,
+      onGitOverride?: (args: readonly string[], cwd: string) => Promise<{ stdout: string; stderr: string } | undefined>
+    ): PaWorktreeCommandRunner {
+      return async (command, args, options) => {
+        if (command === 'gh') {
+          return onGh(args, options.cwd)
+        }
+        const overridden = onGitOverride ? await onGitOverride(args, options.cwd) : undefined
+        if (overridden) return overridden
+        const stdout = runGit(options.cwd, ...args)
+        return { stdout, stderr: '' }
+      }
+    }
+
+    async function addLocalBareOrigin(): Promise<string> {
+      const barePath = path.join(tmpRoot, 'origin.git')
+      await mkdir(barePath, { recursive: true })
+      runGit(barePath, 'init', '--bare')
+      runGit(repoRoot, 'remote', 'add', 'origin', barePath)
+      runGit(repoRoot, 'push', '-u', 'origin', 'main')
+      return barePath
+    }
+
+    it('returns dirty_worktree when uncommitted files exist without calling gh', async () => {
+      await writeFile(path.join(worktreePath, 'dirty.txt'), 'uncommitted\n')
+      const ghSpy = vi.fn(async () => ({ stdout: '', stderr: '' }))
+
+      const result = await createPaWorktreePr({ workRef: WORK_REF }, { runCommand: makeGitPassThroughRunner(ghSpy) })
+      expect(result).toEqual({ status: 'dirty_worktree' })
+      expect(ghSpy).not.toHaveBeenCalled()
+    })
+
+    it('returns no_commits when branch has zero commits ahead of baseRef', async () => {
+      const ghSpy = vi.fn(async () => ({ stdout: '', stderr: '' }))
+
+      const result = await createPaWorktreePr({ workRef: WORK_REF }, { runCommand: makeGitPassThroughRunner(ghSpy) })
+      expect(result).toEqual({ status: 'no_commits' })
+      expect(ghSpy).not.toHaveBeenCalled()
+    })
+
+    it('returns existing when gh pr view finds an open PR without pushing', async () => {
+      await addLocalBareOrigin()
+      await writeFile(path.join(worktreePath, 'feat.txt'), 'new feature\n')
+      runGit(worktreePath, 'add', 'feat.txt')
+      runGit(worktreePath, 'commit', '-m', 'add feat')
+
+      const gitPushSpy = vi.fn()
+      const ghCalls: string[][] = []
+      const runner = makeGitPassThroughRunner(
+        async (args) => {
+          ghCalls.push([...args])
+          return {
+            stdout: JSON.stringify({ url: 'https://github.com/org/repo/pull/108', number: 108 }),
+            stderr: ''
+          }
+        },
+        async (args) => {
+          if (args[0] === 'push') {
+            gitPushSpy(args)
+            throw new Error('push should not be called when PR already exists')
+          }
+          return undefined
+        }
+      )
+
+      const result = await createPaWorktreePr({ workRef: WORK_REF }, { runCommand: runner })
+      expect(result).toEqual({
+        status: 'existing',
+        url: 'https://github.com/org/repo/pull/108',
+        number: 108
+      })
+      expect(ghCalls).toEqual([['pr', 'view', BRANCH_NAME, '--json', 'url,number']])
+      expect(gitPushSpy).not.toHaveBeenCalled()
+    })
+
+    it('pushes branch to real remote and creates PR via gh when none exists yet', async () => {
+      const barePath = await addLocalBareOrigin()
+      await writeFile(path.join(worktreePath, 'feat.txt'), 'implemented pr feature\n')
+      runGit(worktreePath, 'add', 'feat.txt')
+      runGit(worktreePath, 'commit', '-m', 'implement pr feature')
+
+      const ghCalls: string[][] = []
+      const runner = makeGitPassThroughRunner(async (args) => {
+        ghCalls.push([...args])
+        if (args[0] === 'pr' && args[1] === 'view') {
+          const err = Object.assign(new Error('no pull requests found for branch'), {
+            stderr: `no pull requests found for branch "${BRANCH_NAME}"`
+          })
+          throw err
+        }
+        if (args[0] === 'pr' && args[1] === 'create') {
+          return { stdout: 'https://github.com/org/repo/pull/245\n', stderr: '' }
+        }
+        throw new Error(`Unexpected gh args: ${args.join(' ')}`)
+      })
+
+      const result = await createPaWorktreePr({ workRef: WORK_REF }, { runCommand: runner })
+      expect(result).toEqual({
+        status: 'created',
+        url: 'https://github.com/org/repo/pull/245',
+        number: 245
+      })
+
+      // Branch was actually pushed to the bare origin repository.
+      const pushedRef = runGit(barePath, 'rev-parse', `refs/heads/${BRANCH_NAME}`).trim()
+      expect(pushedRef).toBe(runGit(worktreePath, 'rev-parse', 'HEAD').trim())
+
+      expect(ghCalls).toHaveLength(2)
+      expect(ghCalls[0]).toEqual(['pr', 'view', BRANCH_NAME, '--json', 'url,number'])
+      expect(ghCalls[1]).toEqual([
+        'pr',
+        'create',
+        '--head',
+        BRANCH_NAME,
+        '--base',
+        'main',
+        '--title',
+        'Worktree task',
+        '--body',
+        expect.stringContaining('implement pr feature')
+      ])
+    })
+
+    it('returns fallback_needed without throwing when remote is missing, gh is missing/unauthenticated, or push/create fails', async () => {
+      await writeFile(path.join(worktreePath, 'feat.txt'), 'commit for fallback\n')
+      runGit(worktreePath, 'add', 'feat.txt')
+      runGit(worktreePath, 'commit', '-m', 'fallback test commit')
+
+      // 1) No git remote configured
+      const noRemote = await createPaWorktreePr(
+        { workRef: WORK_REF },
+        { runCommand: makeGitPassThroughRunner(async () => ({ stdout: '', stderr: '' })) }
+      )
+      expect(noRemote).toEqual({ status: 'fallback_needed', reason: 'No git remote configured' })
+
+      // 2) gh binary missing (ENOENT)
+      await addLocalBareOrigin()
+      const enoentRes = await createPaWorktreePr(
+        { workRef: WORK_REF },
+        {
+          runCommand: makeGitPassThroughRunner(async () => {
+            throw Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })
+          })
+        }
+      )
+      expect(enoentRes).toEqual({ status: 'fallback_needed', reason: 'GitHub CLI (gh) is not installed' })
+
+      // 3) gh not authenticated
+      const unauthRes = await createPaWorktreePr(
+        { workRef: WORK_REF },
+        {
+          runCommand: makeGitPassThroughRunner(async () => {
+            throw Object.assign(new Error('Command failed'), {
+              stderr: 'To get started with GitHub CLI, please run:  gh auth login'
+            })
+          })
+        }
+      )
+      expect(unauthRes.status).toBe('fallback_needed')
+      if (unauthRes.status === 'fallback_needed') {
+        expect(unauthRes.reason).toContain('gh auth login')
+      }
+
+      // 4) git push fails
+      const pushFailRes = await createPaWorktreePr(
+        { workRef: WORK_REF },
+        {
+          runCommand: makeGitPassThroughRunner(
+            async () => {
+              throw Object.assign(new Error('no pr'), { stderr: 'no pull requests found for branch' })
+            },
+            async (args) => {
+              if (args[0] === 'push') {
+                throw Object.assign(new Error('push failed'), { stderr: 'remote rejected: permission denied' })
+              }
+              return undefined
+            }
+          )
+        }
+      )
+      expect(pushFailRes).toEqual({ status: 'fallback_needed', reason: 'remote rejected: permission denied' })
+
+      // 5) gh pr create fails
+      const createFailRes = await createPaWorktreePr(
+        { workRef: WORK_REF },
+        {
+          runCommand: makeGitPassThroughRunner(async (args) => {
+            if (args[1] === 'view') {
+              throw Object.assign(new Error('no pr'), { stderr: 'no pull requests found for branch' })
+            }
+            throw Object.assign(new Error('create failed'), { stderr: 'pull request create failed: validation error' })
+          })
+        }
+      )
+      expect(createFailRes).toEqual({
+        status: 'fallback_needed',
+        reason: 'pull request create failed: validation error'
+      })
+    })
+  })
+
   describe('IPC handler authorization', () => {
-    it('enforces requirePersonalAssistantSender on all 4 worktree IPC handlers', async () => {
+    it('enforces requirePersonalAssistantSender on all 5 worktree IPC handlers', async () => {
       MockApplicationUtils.setService('WindowManager', {
         getWindowType: () => undefined,
         getWindow: () => undefined
@@ -488,6 +693,9 @@ describe('PA Worktree Lifecycle', () => {
       ).rejects.toMatchObject({ code: IpcErrorCode.FORBIDDEN_SENDER })
       await expect(
         aiHandlers['ai.personal_assistant.worktree.merge']({ workRef: WORK_REF }, { senderId: null })
+      ).rejects.toMatchObject({ code: IpcErrorCode.FORBIDDEN_SENDER })
+      await expect(
+        aiHandlers['ai.personal_assistant.worktree.create_pr']({ workRef: WORK_REF }, { senderId: null })
       ).rejects.toMatchObject({ code: IpcErrorCode.FORBIDDEN_SENDER })
       await expect(
         aiHandlers['ai.personal_assistant.worktree.inspect_release']({ workRef: WORK_REF }, { senderId: null })

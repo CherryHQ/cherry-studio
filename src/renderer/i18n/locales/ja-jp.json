@@ -8351,5 +8351,20 @@
   "personal_assistant.plan.receipt.failed": "実行失敗",
   "personal_assistant.plan.receipt.missed": "実行スキップ",
   "personal_assistant.shared_settings.memory_tab": "メモリ",
-  "personal_assistant.shared_settings.memory_hint": "プロジェクト横断の好みや長期コンテキストを保存します。リポジトリ固有のルールは AGENTS.md で管理されます。"
+  "personal_assistant.shared_settings.memory_hint": "プロジェクト横断の好みや長期コンテキストを保存します。リポジトリ固有のルールは AGENTS.md で管理されます。",
+  "personal_assistant.worktree.create_pr": "PR を作成",
+  "personal_assistant.worktree.pr_created": "Pull Request を作成しました",
+  "personal_assistant.worktree.pr_existing": "既存の Pull Request が見つかりました",
+  "personal_assistant.worktree.pr_view": "PR #{{number}}",
+  "personal_assistant.worktree.pr_open": "PR を開く",
+  "personal_assistant.worktree.pr_no_commits": "PR に含める新しいコミットがありません",
+  "personal_assistant.worktree.pr_fallback_prompt": "ブランチ {{branch}} をプッシュし、{{baseRef}} 向けに簡潔な変更概要付きの Pull Request を作成してください。",
+  "personal_assistant.events.title": "外部イベント購読",
+  "personal_assistant.events.empty": "有効な外部イベント購読はありません",
+  "personal_assistant.events.unsubscribe": "購読解除",
+  "personal_assistant.events.mute_in_quiet_hours": "おやすみ時間中はミュート",
+  "personal_assistant.events.muted_in_quiet_hours": "おやすみ時間中の通知をミュートしました",
+  "personal_assistant.events.receipt_notified_count": "通知 {{count}} 件",
+  "personal_assistant.events.receipt_quiet_hours_count": "朝のブリーフ {{count}} 件",
+  "personal_assistant.events.receipt_never": "まだイベントを受信していません"
 }

@@ -25,6 +25,7 @@ import { createManagedProject } from '@main/ai/agentSession/coordinatorProjects'
 import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { assertOrdinarySessionTopic, assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import {
+  createPaWorktreePr,
   inspectPaWorktreeRelease,
   mergePaWorktree,
   releasePaWorktree,
@@ -564,6 +565,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.personal_assistant.worktree.merge': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)
     return mergePaWorktree(input)
+  },
+  'ai.personal_assistant.worktree.create_pr': async (input, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return createPaWorktreePr(input)
   },
   'ai.personal_assistant.worktree.inspect_release': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)

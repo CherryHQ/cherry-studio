@@ -119,6 +119,30 @@ export type QuietHoursBriefItem = {
   createdAt: number
 }
 
+export type PaEventSubscriptionReceipt = {
+  lastTriggeredAt?: number
+  lastOutcome?: 'notified' | 'quiet_hours' | 'no_change' | 'failed'
+  notifiedCount: number
+  quietHoursCount: number
+  suppressedCount: number
+}
+
+export type PaEventSubscriptionItem = {
+  id: string
+  serverId: string
+  serverName?: string
+  eventType: string
+  enabled: boolean
+  notifyDuringQuietHours: boolean
+  receipt: PaEventSubscriptionReceipt
+  createdAt: number
+}
+
+export const UpdatePaEventSubscriptionSchema = z.strictObject({
+  notifyDuringQuietHours: z.boolean()
+})
+export type UpdatePaEventSubscription = z.infer<typeof UpdatePaEventSubscriptionSchema>
+
 export interface AssistantEntry {
   id: string
   /** First public declaration of a contiguous answer. Only adjacent entries may share a display row. */
@@ -138,6 +162,7 @@ export interface AssistantEntry {
   state?: 'processing' | 'retry'
   activity?: string
   briefItems?: QuietHoursBriefItem[]
+  quietHoursOverrideSubscriptionId?: string
 }
 
 export const MAX_COORDINATOR_ACTIVITY_LENGTH = 80
@@ -230,5 +255,12 @@ export type PersonalAssistantSchemas = PaSettingsSchemas & {
   }
   '/pa/entry/:sessionId': {
     GET: { params: { sessionId: string }; response: AssistantDestination }
+  }
+  '/pa/event-subscriptions': {
+    GET: { response: PaEventSubscriptionItem[] }
+  }
+  '/pa/event-subscriptions/:id': {
+    PATCH: { params: { id: string }; body: UpdatePaEventSubscription; response: PaEventSubscriptionItem }
+    DELETE: { params: { id: string }; response: void }
   }
 }

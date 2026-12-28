@@ -20,7 +20,11 @@ export type UserMessage = {
 }
 
 // Pi commits the result beside the tool input. No second public copy of the text is written.
-export function declareUserText(origin: TrustedTurn, input: UserMessage) {
+export function declareUserText(
+  origin: TrustedTurn,
+  input: UserMessage,
+  options?: { quietHoursOverrideSubscriptionId?: string }
+) {
   assertCoordinatorTurn(origin)
   if (origin.scheduledRun || !input.message.trim()) throw DataApiErrorFactory.notFound('Assistant request')
   if (application.get('AiStreamManager').isWriteQuiesced)
@@ -36,7 +40,19 @@ export function declareUserText(origin: TrustedTurn, input: UserMessage) {
     origin.sourceRef,
     { kind, work, covered: input.covered_delivery_ids }
   )
-  return { message_id: id, pa: { id, sourceId: origin.sourceRef, kind, createdAt: Date.now(), ...target } }
+  return {
+    message_id: id,
+    pa: {
+      id,
+      sourceId: origin.sourceRef,
+      kind,
+      createdAt: Date.now(),
+      ...target,
+      ...(options?.quietHoursOverrideSubscriptionId
+        ? { quietHoursOverrideSubscriptionId: options.quietHoursOverrideSubscriptionId }
+        : {})
+    }
+  }
 }
 
 /** Missing responses get one durable chance to correct the same authenticated input. */
