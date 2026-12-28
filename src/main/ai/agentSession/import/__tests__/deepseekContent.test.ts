@@ -298,3 +298,82 @@ it('streams empty non-image attachments cleanly', async () => {
     })
   )
 })
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(data.length, 0)
+  return Buffer.concat([length, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)])
+}
+
+it('rejects an APNG whose acTL chunk appears past the header prefix without leaving a managed entry', async () => {
+  const apng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', Buffer.alloc(13)),
+    pngChunk('tEXt', Buffer.alloc(8000, 0x61)),
+    pngChunk('acTL', Buffer.alloc(8)),
+    pngChunk('IDAT', Buffer.alloc(4)),
+    pngChunk('IEND', Buffer.alloc(0))
+  ])
+  const source = message(1, null, 'USER', 'Animated PNG')
+  source.fragments.push({
+    type: 'FILE',
+    files: [
+      { id: 'apng', file_name: 'anim.png', file_size: apng.length, export_path: 'files/anim.png', is_image: true }
+    ]
+  })
+  await expect(
+    deepseekContent(
+      source,
+      () => chunksOf(apng, 2048),
+      {},
+      () => {
+        throw new Error('Rejected APNG must not save a receipt')
+      }
+    )
+  ).rejects.toThrow('Unsupported DeepSeek image')
+  expect(fileEntryService.listAllIds().size).toBe(0)
+  expect(await readdir(join(root, 'feature.files.data'))).toEqual([])
+})
+
+it('accepts a valid PNG with metadata larger than the header prefix consistently across reuse', async () => {
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', Buffer.alloc(13)),
+    pngChunk('tEXt', Buffer.alloc(8000, 0x62)),
+    pngChunk('IDAT', Buffer.alloc(4)),
+    pngChunk('IEND', Buffer.alloc(0))
+  ])
+  const source = message(1, null, 'USER', 'PNG with large metadata')
+  source.fragments.push({
+    type: 'FILE',
+    files: [{ id: 'png', file_name: 'meta.png', file_size: png.length, export_path: 'files/meta.png', is_image: true }]
+  })
+  const receipts: Record<string, string> = {}
+  const first = await deepseekContent(
+    source,
+    () => chunksOf(png, 2048),
+    receipts,
+    (id, entryId) => {
+      receipts[id] = entryId
+    }
+  )
+  expect(first.parts).toContainEqual(
+    expect.objectContaining({
+      type: 'file',
+      filename: 'meta.png',
+      mediaType: 'image/png',
+      url: manager.getUrl(receipts.png)
+    })
+  )
+  const reused = await deepseekContent(
+    source,
+    () => {
+      throw new Error('Saved PNG receipt must not re-stream from archive')
+    },
+    receipts,
+    () => {
+      throw new Error('Saved PNG receipt must not re-save')
+    }
+  )
+  expect(reused.parts).toEqual(first.parts)
+})

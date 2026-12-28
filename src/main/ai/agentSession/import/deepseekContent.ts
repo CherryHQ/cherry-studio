@@ -1,7 +1,8 @@
+import { createReadStream } from 'node:fs'
 import { extname } from 'node:path'
 import { Readable } from 'node:stream'
 
-import { fileTypeFromBuffer, fileTypeFromFile } from 'file-type'
+import { type AnyWebReadableStream, fileTypeFromBuffer, fileTypeFromStream } from 'file-type'
 import { v7 as uuid } from 'uuid'
 
 import { application } from '@application'
@@ -18,6 +19,18 @@ export interface ImportedContent {
 const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 // Enough leading bytes to sniff supported image headers before streaming to disk.
 const HEADER_SNIFF_BYTES = 4100
+
+// Stream-based detection avoids fileTypeFromFile's non-literal import('strtok3'),
+// which fails to resolve when file-type is bundled into the packaged main process.
+async function detectFileMediaType(filePath: string, signal?: AbortSignal): Promise<string> {
+  const stream = createReadStream(filePath)
+  try {
+    const detected = await fileTypeFromStream(Readable.toWeb(stream) as AnyWebReadableStream<Uint8Array>, { signal })
+    return detected?.mime ?? 'application/octet-stream'
+  } finally {
+    stream.destroy()
+  }
+}
 
 async function importAttachmentStream(
   file: DeepseekFile,
@@ -68,9 +81,16 @@ async function importAttachmentStream(
       cleanupPolicy: 'manual',
       signal
     })
-    const detected =
-      done || file.is_image ? headerType : ((await fileTypeFromFile(manager.getPhysicalPath(entry.id))) ?? headerType)
-    return { entryId: entry.id, mediaType: detected?.mime ?? 'application/octet-stream' }
+    try {
+      const mediaType = await detectFileMediaType(manager.getPhysicalPath(entry.id), signal)
+      if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
+        throw new Error('Unsupported DeepSeek image')
+      }
+      return { entryId: entry.id, mediaType }
+    } catch (error) {
+      await manager.permanentDelete(entry.id).catch(() => undefined)
+      throw error
+    }
   } finally {
     await iterator.return?.()
   }
@@ -137,7 +157,7 @@ export async function deepseekContent(
           let entryId = Object.hasOwn(files, file.id) ? files[file.id] : undefined
           let mediaType: string
           if (entryId) {
-            mediaType = (await fileTypeFromFile(manager.getPhysicalPath(entryId)))?.mime ?? 'application/octet-stream'
+            mediaType = await detectFileMediaType(manager.getPhysicalPath(entryId), signal)
             if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
               throw new Error('Unsupported DeepSeek image')
             }
