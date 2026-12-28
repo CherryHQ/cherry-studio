@@ -235,6 +235,41 @@ describe('useMessageSelectionController', () => {
     expect(setCacheValue).toHaveBeenCalledWith('chat.selected_message_ids', [])
   })
 
+  it('resolves continuation segments to their durable source before the first delete', async () => {
+    const run = { ...message('run'), role: 'assistant' as const, sourceMessageId: 'run' }
+    const continuation = { ...message('run:part:p2'), role: 'assistant' as const, sourceMessageId: 'run' }
+    const other = message('u2')
+    const rerenderRef: { current?: (props: { messages: MessageListItem[] }) => void } = {}
+    const deleteMessage = vi.fn(async () => {
+      // Simulate the history refresh after the first deletion dropping the
+      // run's segment mappings while the bulk loop is still iterating.
+      rerenderRef.current?.({ messages: [other] })
+    })
+    const hook = renderHook(
+      (props: { messages: MessageListItem[] }) =>
+        useMessageSelectionController({
+          topicId: 'topic-1',
+          messages: props.messages,
+          partsByMessageId: {},
+          deleteMessage
+        }),
+      { initialProps: { messages: [run, continuation, other] as MessageListItem[] } }
+    )
+    rerenderRef.current = hook.rerender
+
+    await act(async () => {
+      await hook.result.current.actions.deleteSelectedMessages?.(['run', 'run:part:p2', 'u2'])
+    })
+
+    // The durable run is deleted once; the continuation never forwards its
+    // synthetic id, and the remaining message still deletes.
+    expect(deleteMessage.mock.calls).toEqual([
+      ['run', { selectedMessageIds: ['run', 'run:part:p2', 'u2'] }],
+      ['u2', { selectedMessageIds: ['run', 'run:part:p2', 'u2'] }]
+    ])
+    expect((window as any).toast.error).not.toHaveBeenCalled()
+  })
+
   it('clears multi-select state when deleting a selected message fails', async () => {
     const deleteMessage = vi.fn().mockRejectedValue(new Error('delete failed'))
     const { result } = renderHook(() =>

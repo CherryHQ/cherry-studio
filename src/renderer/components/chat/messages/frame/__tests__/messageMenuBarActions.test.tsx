@@ -260,6 +260,33 @@ describe('messageMenuBarActions', () => {
     expect(resolveMessageMenuBarMenuActions(context).some((action) => action.id === 'new-branch')).toBe(false)
   })
 
+  it('exposes and runs Fork from the user-message toolbar when available', async () => {
+    const forkSession = vi.fn()
+    const context = createActionContext({
+      message: {
+        id: 'message-1',
+        role: 'user',
+        topicId: 'topic-1',
+        parentId: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      },
+      actions: {
+        forkSession: {
+          label: 'Fork this conversation',
+          availability: () => ({ visible: true, enabled: true }),
+          run: forkSession
+        }
+      },
+      isAssistantMessage: false,
+      isUserMessage: true
+    })
+    const toolbarActions = resolveMessageMenuBarToolbarActions(context)
+    expect(toolbarActions.some((action) => action.id === 'user-fork-session')).toBe(true)
+    await executeMessageMenuBarAction('user-fork-session', context)
+    expect(forkSession).toHaveBeenCalledWith('message-1')
+  })
+
   it('keeps write actions hidden when capabilities are absent', () => {
     const toolbarActions = resolveMessageMenuBarToolbarActions(
       createActionContext({
@@ -1022,6 +1049,34 @@ describe('messageMenuBarActions', () => {
 
     expect(notifyError).toHaveBeenCalledWith(expect.stringContaining('clipboard denied'))
     expect(setCopied).not.toHaveBeenCalled()
+  })
+
+  it('excludes commentary parts when copying an assistant reply that has a final answer', async () => {
+    const copyText = vi.fn()
+    const setCopied = vi.fn()
+    const context = createActionContext({
+      actions: { copyText },
+      messageParts: [
+        { type: 'text', text: 'Checking files first.', providerMetadata: { codex: { phase: 'commentary' } } },
+        { type: 'text', text: 'Final answer.', providerMetadata: { codex: { phase: 'final_answer' } } }
+      ] as any,
+      setCopied
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+    expect(copyText).toHaveBeenCalledWith('Final answer.', { successMessage: 'message.copied' })
+    expect(setCopied).toHaveBeenCalledWith(true)
+
+    copyText.mockClear()
+    const commentaryOnly = createActionContext({
+      actions: { copyText },
+      messageParts: [
+        { type: 'text', text: 'Only commentary.', providerMetadata: { codex: { phase: 'commentary' } } }
+      ] as any,
+      setCopied
+    })
+    await executeMessageMenuBarAction('copy', commentaryOnly)
+    expect(copyText).toHaveBeenCalledWith('Only commentary.', { successMessage: 'message.copied' })
   })
 
   describe('Work mode live projection export', () => {

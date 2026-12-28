@@ -19,7 +19,7 @@ import { previewAgentSystemPrompt, resolveAgentPromptInstructions } from '@main/
 import { logFailure } from '@main/core/logger/logFailure'
 import { agentAvatarService } from '@main/services/AgentAvatarService'
 import type { AgentMemoryFile, agentRequestSchemas } from '@shared/ipc/schemas/agent'
-import type { IpcHandlersFor } from '@shared/ipc/types'
+import type { IpcHandlersFor, OutputFor } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('AgentMemory')
 
@@ -253,6 +253,16 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
   'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft),
   'agent.workspace.environment.list_provisioners': ({ workspaceId }) =>
     workspaceEnvironmentService.listProvisioners(workspaceId),
+  'agent.workspace.environment.get_project_default': async ({ workspaceId }) => {
+    const result = await workspaceEnvironmentService.getWorkspaceDefault(workspaceId)
+    if (!result) return null
+    return {
+      ...result,
+      options: result.options as NonNullable<OutputFor<'agent.workspace.environment.get_project_default'>>['options']
+    }
+  },
+  'agent.workspace.environment.set_project_default': async ({ workspaceId, selection }) =>
+    workspaceEnvironmentService.setWorkspaceDefault(workspaceId, selection),
   'agent.workspace.environment.list_by_workspace': async ({ workspaceId }) =>
     workspaceEnvironmentService.listByWorkspace(workspaceId),
   'agent.workspace.environment.set_session_environment': async ({ sessionId, environmentId }) =>

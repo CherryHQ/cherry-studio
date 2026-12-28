@@ -42,6 +42,7 @@ import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { MessageProjectionUpdate, MessageProjectionView } from '@shared/ai/messageProjection'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { resolveApprovalIdleTimeoutMs, resolveStreamIdleTimeoutMs } from '@shared/ai/streamTimeouts'
 import type {
   ActiveExecution,
   AiStreamAttachRequest,
@@ -569,6 +570,7 @@ export class AiStreamManager extends BaseService {
   /** Shutdown wins over pause-release compensation (same posture as JobManager). */
   private isShuttingDown = false
   /** Constructed once and reused — `dispatchStreamRequest` passes it through `send()`. */
+  private readonly hasExplicitApprovalTimeout: boolean
   readonly chatLifecycle: StreamLifecycle
 
   /**
@@ -586,10 +588,32 @@ export class AiStreamManager extends BaseService {
 
   constructor(config: Partial<AiStreamManagerConfig> = {}) {
     super()
+    this.hasExplicitApprovalTimeout = config.approvalIdleTimeoutMs !== undefined
     this.config = { ...DEFAULT_CONFIG, ...config }
     this.chatLifecycle = createChatStreamLifecycle(this.config.gracePeriodMs, (event) =>
       this._onConversationCompleted.fire(event)
     )
+  }
+
+  private resolveStreamIdleTimeoutMs(): number {
+    try {
+      return resolveStreamIdleTimeoutMs(application.get('PreferenceService').get('chat.stream.idle_timeout_minutes'))
+    } catch {
+      return CHAT_STREAM_IDLE_TIMEOUT_MS
+    }
+  }
+
+  private resolveApprovalIdleTimeoutMs(): number | null {
+    if (this.hasExplicitApprovalTimeout) {
+      return this.config.approvalIdleTimeoutMs > 0 ? this.config.approvalIdleTimeoutMs : null
+    }
+    try {
+      return resolveApprovalIdleTimeoutMs(
+        application.get('PreferenceService').get('chat.stream.approval_idle_timeout_minutes')
+      )
+    } catch {
+      return this.config.approvalIdleTimeoutMs
+    }
   }
 
   protected async onInit(): Promise<void> {
@@ -1476,7 +1500,10 @@ export class AiStreamManager extends BaseService {
           logger.warn('Listener threw', { topicId, listenerId: id, event: 'onApprovalResolved', err })
         }
       }
-      if (pendingApprovals.size === 0) pendingApprovalFlipped = true
+      if (pendingApprovals.size === 0) {
+        pendingApprovalFlipped = true
+        exec.rearmIdle?.()
+      }
     }
     if (pendingApprovalFlipped && isLiveStatus(stream.status)) stream.lifecycle.onApprovalPendingChanged(stream)
     return changed
@@ -1497,7 +1524,10 @@ export class AiStreamManager extends BaseService {
       if (!exec.pendingApprovalToolCallIds?.delete(toolCallId)) continue
       while (exec.runtimeTiming.finishApproval({ toolCallId })) {}
       changed = true
-      if (exec.pendingApprovalToolCallIds.size === 0) pendingApprovalFlipped = true
+      if (exec.pendingApprovalToolCallIds.size === 0) {
+        pendingApprovalFlipped = true
+        exec.rearmIdle?.()
+      }
     }
     if (changed && pendingApprovalFlipped) {
       stream.lifecycle.onApprovalPendingChanged(stream)
@@ -2457,7 +2487,10 @@ export class AiStreamManager extends BaseService {
       if (!active || active.executions.get(modelId) !== exec) return
       const hadPending = !!exec.pendingApprovalToolCallIds?.size
       for (const part of message.parts) if (hasToolOutcome(part)) finishToolApproval(part.toolCallId)
-      if (hadPending && !exec.pendingApprovalToolCallIds?.size) active.lifecycle.onApprovalPendingChanged(active)
+      if (hadPending && !exec.pendingApprovalToolCallIds?.size) {
+        exec.rearmIdle?.()
+        active.lifecycle.onApprovalPendingChanged(active)
+      }
       notifyContent(active, (sink) => sink.snapshot(current, source.kind))
     }
 
@@ -2514,8 +2547,8 @@ export class AiStreamManager extends BaseService {
 
     // Idle-chunk timer; on timeout aborts `exec.abortController`, which the
     // upstream AI SDK request is already wired to. Caller override via
-    // `requestOptions.timeout`; otherwise `CHAT_STREAM_IDLE_TIMEOUT_MS`.
-    const timeoutMs = request.requestOptions?.timeout ?? CHAT_STREAM_IDLE_TIMEOUT_MS
+    // `requestOptions.timeout`; otherwise `chat.stream.idle_timeout_minutes` (fallback 120 min).
+    const timeoutMs = request.requestOptions?.timeout ?? this.resolveStreamIdleTimeoutMs()
     let result: Awaited<ReturnType<typeof pipeStreamLoop>>
     if (source.kind === 'messages') {
       const { stream, idle } = withIdleTimeout(source.stream, exec.abortController, timeoutMs)
@@ -2527,52 +2560,60 @@ export class AiStreamManager extends BaseService {
         .get(topicId)
         ?.readAgentFrom(modelId, exec.attemptId, () => exec.readMessage?.() ?? exec.finalMessage)
       const resetIdle = () =>
-        idle.reset(exec.pendingApprovalToolCallIds?.size ? this.config.approvalIdleTimeoutMs : timeoutMs)
-      result = await pipeMessageStream(
-        { ...source, stream },
-        signal,
-        initial,
-        (message) => {
-          publishMessage(message)
-          resetIdle()
-        },
-        (chunk, metadata) => {
-          this.onChunk(topicId, modelId, chunk, exec)
-          if (metadata) {
-            header = { ...header, metadata }
-            this.projections.get(topicId)?.refreshAgentMessage(modelId, exec.attemptId)
+        idle.reset(exec.pendingApprovalToolCallIds?.size ? this.resolveApprovalIdleTimeoutMs() : timeoutMs)
+      exec.rearmIdle = () => idle.reset(timeoutMs)
+      try {
+        result = await pipeMessageStream(
+          { ...source, stream },
+          signal,
+          initial,
+          (message) => {
+            publishMessage(message)
+            resetIdle()
+          },
+          (chunk, metadata) => {
+            this.onChunk(topicId, modelId, chunk, exec)
+            if (metadata) {
+              header = { ...header, metadata }
+              this.projections.get(topicId)?.refreshAgentMessage(modelId, exec.attemptId)
+            }
+            resetIdle()
+          },
+          (change) => {
+            resetIdle()
+            const active = this.activeStreams.get(topicId)
+            const projection = this.projections.get(topicId)
+            if (change.type === 'part-put' && change.terminalPatch) {
+              projection?.relayAgentPart(modelId, exec.attemptId, change.terminalPatch)
+            } else if (change.type === 'part-put' || change.type === 'part-add') {
+              const { patch, ref } = projectAgentNonTextPart(topicId, change)
+              projection?.relayAgentPart(modelId, exec.attemptId, patch)
+              if (ref) projection?.invalidateToolResults([ref])
+              const hadPending = !!exec.pendingApprovalToolCallIds?.size
+              const { part } = change
+              if (hasToolOutcome(part)) finishToolApproval(part.toolCallId)
+              if (active && hadPending && !exec.pendingApprovalToolCallIds?.size) {
+                exec.rearmIdle?.()
+                active.lifecycle.onApprovalPendingChanged(active)
+              }
+            } else projection?.relayAgentPart(modelId, exec.attemptId, change)
+            if (active?.executions.get(modelId) === exec) notifyContent(active, (sink) => sink.part(change))
           }
-          resetIdle()
-        },
-        (change) => {
-          resetIdle()
-          const active = this.activeStreams.get(topicId)
-          const projection = this.projections.get(topicId)
-          if (change.type === 'part-put' && change.terminalPatch) {
-            projection?.relayAgentPart(modelId, exec.attemptId, change.terminalPatch)
-          } else if (change.type === 'part-put' || change.type === 'part-add') {
-            const { patch, ref } = projectAgentNonTextPart(topicId, change)
-            projection?.relayAgentPart(modelId, exec.attemptId, patch)
-            if (ref) projection?.invalidateToolResults([ref])
-            const hadPending = !!exec.pendingApprovalToolCallIds?.size
-            const { part } = change
-            if (hasToolOutcome(part)) finishToolApproval(part.toolCallId)
-            if (active && hadPending && !exec.pendingApprovalToolCallIds?.size)
-              active.lifecycle.onApprovalPendingChanged(active)
-          } else projection?.relayAgentPart(modelId, exec.attemptId, change)
-          if (active?.executions.get(modelId) === exec) notifyContent(active, (sink) => sink.part(change))
-        }
-      )
+        )
+      } finally {
+        exec.rearmIdle = undefined
+      }
       if (result.finalMessage)
         exec.finalMessage = withResolvedApprovals(withCompactionAnchors(result.finalMessage, exec), exec)
       exec.readMessage = undefined
     } else {
-      const { stream: idleStream, idle } = withIdleTimeout(source.stream, exec.abortController, timeoutMs)
+      // Ordinary Chat (`chunks`) approvals are answered after the stream ends via continuation,
+      // so the live stream is still waiting on the upstream provider and keeps its finite timeout.
+      const { stream: idleStream } = withIdleTimeout(source.stream, exec.abortController, timeoutMs)
       const lastIncoming = request.messages?.at(-1)
       result = await pipeStreamLoop(withReasoningTimingMetadata(idleStream), signal, {
         onChunk: (chunk) => {
           this.onChunk(topicId, modelId, chunk, exec)
-          if (exec.pendingApprovalToolCallIds?.size) idle.reset(this.config.approvalIdleTimeoutMs)
         },
         accumulatorSeed: lastIncoming?.role === 'assistant' ? (lastIncoming as CherryUIMessage) : undefined,
         onAccumulatedSnapshot: publishMessage

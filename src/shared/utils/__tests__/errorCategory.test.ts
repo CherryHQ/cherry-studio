@@ -77,9 +77,92 @@ describe('classifyErrorCategory unusable API responses', () => {
   })
 })
 
+describe('classifyErrorCategory Chinese quota failures (#23588)', () => {
+  it.each([
+    'Failed to authenticate. API Error: 403 用户额度不足, 剩余额度: ＄0.000000',
+    '403 {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000"}}',
+    'API Error: 403 预扣费额度失败'
+  ])('diagnoses reported HTTP 403 exhaustion as quota: %s', (text) => {
+    expect(classifyErrorCategory({ status: 403, text })).toBe('quota')
+  })
+
+  it.each(['额度不足', '预扣费额度失败'])('recognizes %s independently of status', (text) => {
+    for (const status of [200, 400, 403, 429, undefined]) {
+      expect(classifyErrorCategory({ status, text })).toBe('quota')
+    }
+  })
+
+  it.each([
+    '额度不足是另一种错误；本次仅为请求频率过高',
+    '额度不足是另一种错误；rate_limit',
+    '余额不足是另一种错误；请求过于频繁'
+  ])('keeps an explicit rate-limit statement ahead of a Chinese quota mention: %s', (text) => {
+    expect(classifyErrorCategory({ status: 429, text })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it('recognizes insufficient quota even when the remaining balance is positive', () => {
+    expect(classifyErrorCategory({ status: 403, text: '用户额度不足, 剩余额度: ＄12.340000' })).toBe('quota')
+  })
+
+  it.each([
+    [403, 'permission'],
+    [400, 'bad_request'],
+    [undefined, 'unknown']
+  ] as const)('does not treat sufficient balance at %s as exhaustion', (status, category) => {
+    expect(classifyErrorCategory({ status, text: '余额充足' })).toBe(category)
+  })
+
+  it.each(['剩余额度: ＄0.000000', '剩余额度: ＄12.340000'])(
+    'does not infer exhaustion from a remaining-balance label: %s',
+    (text) => {
+      expect(classifyErrorCategory({ status: 403, text })).toBe('permission')
+      expect(classifyErrorCategory({ text })).toBe('unknown')
+    }
+  )
+
+  it.each(['无权访问此资源，请联系管理员开通访问权限', '无权查询余额', '额度查询接口无访问权限'])(
+    'keeps Chinese access refusals in permission: %s',
+    (text) => {
+      expect(classifyErrorCategory({ status: 403, text })).toBe('permission')
+    }
+  )
+
+  it.each([
+    [401, 'auth'],
+    [404, 'model'],
+    [503, 'server']
+  ] as const)('keeps HTTP %i ahead of Chinese exhaustion', (status, category) => {
+    expect(classifyErrorCategory({ status, text: '用户额度不足' })).toBe(category)
+  })
+
+  it.each([
+    ['unsupported_country unauthorized 用户额度不足', 403, 'region'],
+    ['authentication failed 用户额度不足', 403, 'auth'],
+    ['model_not_found 用户额度不足', 403, 'model'],
+    ['unauthorized client 用户额度不足', 401, 'permission'],
+    ['unauthorized client 用户额度不足 invalid_api_key', 401, 'auth']
+  ] as const)('keeps higher-priority signals in %s ahead of exhaustion', (text, status, category) => {
+    expect(classifyErrorCategory({ status, text })).toBe(category)
+  })
+
+  it('keeps a safety finish reason ahead of HTTP 503 and Chinese exhaustion', () => {
+    expect(classifyErrorCategory({ status: 503, finishReason: 'safety', text: '用户额度不足' })).toBe('content')
+  })
+})
+
 describe('classifyErrorCategory HTTP 400', () => {
   it('identifies a provider request failure without guessing its cause', () => {
     expect(classifyErrorCategory({ status: 400, text: 'API Error: 400 Provider returned error' })).toBe('bad_request')
+  })
+
+  it('classifies an upstream invalid JSON response as a response parse error', () => {
+    expect(
+      classifyErrorCategory({
+        status: 400,
+        text: 'Invalid JSON response: Invalid JSON payload received from upstream model server'
+      })
+    ).toBe('parse')
   })
 
   it.each([
@@ -466,6 +549,17 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
   })
 
+  it.each([
+    // A line-initial token followed by a word is a validation sentence
+    // naming the token, not a rejection heading (#25867 review).
+    'AlgoInspectionFailed is an unknown field',
+    'DataInspectionFailed is not a valid code',
+    'data_inspection_failed was not recognized'
+  ])('keeps a line-initial validation sentence naming a gateway code as bad_request: %s', (text) => {
+    expect(classifyErrorCategory({ text })).not.toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
   it('keeps a status-less prose echo of a gateway code out of content', () => {
     const text = 'Unknown field "code":"AlgoInspectionFailed"'
     expect(classifyErrorCategory({ text })).not.toBe('content')
@@ -573,8 +667,30 @@ describe('classifyErrorCategory transport failures', () => {
 })
 
 describe('classifyErrorCategory server failures', () => {
+  it.each([
+    ['Upstream model provider is temporarily unavailable. Please try again in a moment.', 'server'],
+    ['The requested model is unavailable.', 'model'],
+    ['The model "example-35b" is not loaded; currently serving "small".', 'model'],
+    ["Model 'small' is not loaded.", 'model'],
+    [JSON.stringify({ error: { message: 'The model "example-35b" is not loaded.' } }), 'model'],
+    ['404 ' + JSON.stringify({ message: 'Model "example-35b" is not loaded.' }), 'model'],
+    [JSON.stringify({ error: { message: 'Unexpected state' }, input: 'Model "small" is not loaded.' }), 'unknown'],
+    ['HTTP 503 ' + JSON.stringify({ error: { message: 'Model "small" is not loaded.' } }), 'server'],
+    ['The model selection panel is not loaded.', 'unknown'],
+    ['model_not_found: upstream model provider is temporarily unavailable', 'model']
+  ])('classifies a provider message without an HTTP status: %s', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
   it.each([500, 502, 503, 504, 522, 524, 529])('maps HTTP %i to server', (status) => {
     expect(classifyErrorCategory({ status })).toBe('server')
+  })
+
+  it.each([
+    '服务器繁忙，请稍后重试。如果持续出现，请联系客服并提供请求 ID。The server is busy. Please try again later. If this keeps happening, contact support with the request ID.',
+    JSON.stringify({ code: 'server_busy', message: 'Please try again later.' })
+  ])('maps statusless busy-server wording to server: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
   })
 
   it.each(['unauthorized', 'insufficient_balance', 'too many requests', 'model_not_found'])(

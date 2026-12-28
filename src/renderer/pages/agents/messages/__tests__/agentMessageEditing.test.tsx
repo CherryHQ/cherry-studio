@@ -39,6 +39,43 @@ it('offers editing on earlier user messages and disables it while the session is
   expect(result.current.actions.canEditMessage!(firstUser)).toBe(false)
 })
 
+it('disables editing on other user messages while isEditing is true even when editBusy is false and re-enables on cancel', () => {
+  const messages: CherryUIMessage[] = [
+    { id: 'user-a', role: 'user', parts: [{ type: 'text', text: 'Question A' }] },
+    { id: 'assistant-a', role: 'assistant', parts: [{ type: 'text', text: 'Answer A' }] },
+    { id: 'user-b', role: 'user', parts: [{ type: 'text', text: 'Question B' }] }
+  ]
+  const { result, rerender } = renderHook(
+    ({ editBusy, isEditing }) =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:source', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic,
+        messages,
+        historyActions: {
+          'user-a': { fork: 'not_turn_boundary', edit: null, delete: null },
+          'user-b': { fork: 'not_turn_boundary', edit: null, delete: null }
+        },
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor',
+        startEditing: async () => {},
+        editBusy,
+        isEditing
+      }),
+    { initialProps: { editBusy: false, isEditing: false } }
+  )
+  const [firstUser, , lastUser] = result.current.state.messages
+  expect(result.current.actions.canEditMessage!(firstUser)).toBe(true)
+  expect(result.current.actions.canEditMessage!(lastUser)).toBe(true)
+
+  rerender({ editBusy: false, isEditing: true })
+  expect(result.current.actions.canEditMessage!(firstUser)).toBe(false)
+  expect(result.current.actions.canEditMessage!(lastUser)).toBe(false)
+
+  rerender({ editBusy: false, isEditing: false })
+  expect(result.current.actions.canEditMessage!(firstUser)).toBe(true)
+  expect(result.current.actions.canEditMessage!(lastUser)).toBe(true)
+})
+
 it('does not offer edit without Main checkpoint approval, including unsupported Durable history', () => {
   const { result } = renderHook(() =>
     useAgentMessageListProviderValue({
@@ -172,4 +209,54 @@ it('refreshes only the row whose Main delete eligibility flips', () => {
   view.rerender(<List lockA lockRun />)
   expect(view.container).toHaveTextContent('a:nosegment:no')
   expect([...counts.keys()]).toEqual(['segment'])
+})
+
+it('refreshes Fork availability for failed replies when history actions update', () => {
+  const topic = {
+    id: 'agent-session:error-refresh',
+    assistantId: 'agent-1',
+    name: 'Source',
+    messages: []
+  } as unknown as Topic
+  const counts = new Map<string, number>()
+  function Menu({ message }: { message: MessageListItem }) {
+    const actions = useMessageItemActions('menu', message)
+    counts.set(message.id, (counts.get(message.id) ?? 0) + 1)
+    const fork = actions.forkSession?.availability(message)
+    const enabled = fork && typeof fork === 'object' && fork.enabled
+    return (
+      <span>
+        {message.id}:{enabled ? 'yes' : 'no'}
+      </span>
+    )
+  }
+  const failed = {
+    id: 'failed-reply',
+    role: 'assistant',
+    sourceMessageId: 'failed-reply',
+    topicId: topic.id,
+    createdAt: '',
+    status: 'error'
+  } as MessageListItem
+  function List({ fork }: { fork: 'unsupported_checkpoint' | null }) {
+    const value = useAgentMessageListProviderValue({
+      topic,
+      messages: [],
+      partsByMessageId: {},
+      isLoading: false,
+      messageNavigation: 'none',
+      historyActions: { 'failed-reply': { edit: 'invalid_target', fork, delete: null } }
+    })
+    return (
+      <MessageListProvider value={value}>
+        <Menu message={failed} />
+      </MessageListProvider>
+    )
+  }
+  const view = render(<List fork="unsupported_checkpoint" />)
+  expect(view.container).toHaveTextContent('failed-reply:no')
+  counts.clear()
+  view.rerender(<List fork={null} />)
+  expect(view.container).toHaveTextContent('failed-reply:yes')
+  expect([...counts.keys()]).toEqual(['failed-reply'])
 })

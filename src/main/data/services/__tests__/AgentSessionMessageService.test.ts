@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -265,8 +265,7 @@ describe('AgentSessionMessageService', () => {
       nativeThreadId: 'native-replacement',
       status: 'pending',
       handoffCutoffMessageId: ASSISTANT_MESSAGE_ID,
-      handoffStatus: 'pending',
-      projectionState: { referenceHistory: true }
+      handoffStatus: 'pending'
     })
     agentSessionContextService.activateContextTx(dbh.db, replacement.id, 'native-replacement')
     expect(
@@ -338,8 +337,7 @@ describe('AgentSessionMessageService', () => {
       nativeThreadId: 'native-replacement',
       status: 'pending',
       handoffCutoffMessageId: ASSISTANT_MESSAGE_ID,
-      handoffStatus: 'pending',
-      projectionState: { referenceHistory: true }
+      handoffStatus: 'pending'
     })
     agentSessionContextService.activateContextTx(dbh.db, replacement.id, 'native-replacement')
 
@@ -395,8 +393,7 @@ describe('AgentSessionMessageService', () => {
       nativeThreadId: 'native-replacement',
       status: 'pending',
       handoffCutoffMessageId: ASSISTANT_MESSAGE_ID,
-      handoffStatus: 'pending',
-      projectionState: { referenceHistory: true }
+      handoffStatus: 'pending'
     })
     // Idle pending handoff: the next attempt re-reads history, so deleting now
     // is the recovery path and stays allowed.
@@ -435,6 +432,207 @@ describe('AgentSessionMessageService', () => {
       agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
     ).toBeNull()
     agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+  })
+
+  it('locks a pending-handoff reply during an ordinary interactive retry, where dispatch persists a pending reply', () => {
+    const user = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'poisoned' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: user.id,
+      message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    const context = prepareClaudeBranch(SESSION_ID, '/test/context', 'native-thread')
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: context.id })
+      .where(eq(agentSessionMessageTable.id, USER_MESSAGE_ID))
+      .run()
+    agentSessionContextService.detachBranchTx(dbh.db, context.id)
+    agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'native-replacement',
+      status: 'pending',
+      handoffCutoffMessageId: ASSISTANT_MESSAGE_ID,
+      handoffStatus: 'pending'
+    })
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBeNull()
+    // Ordinary interactive dispatch (AgentChatContextProvider.persistDispatchTx)
+    // persists the retry user row plus a pending assistant row before
+    // admission reads reference history; no delivery row exists on this path.
+    const retry = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: ASSISTANT_MESSAGE_ID,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d014',
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'retry' }] }
+      }
+    })
+    const pendingReply = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: retry.id,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d015',
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [] }
+      }
+    })
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBe('native_input_binding')
+    expect(() => agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow(
+      'native input binding'
+    )
+    // A stopped turn terminalizes the pending reply; the next attempt would
+    // re-read history, so the recovery delete opens again.
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ status: 'error' })
+      .where(eq(agentSessionMessageTable.id, pendingReply.id))
+      .run()
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBeNull()
+    agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+  })
+
+  it('locks migrated assistant history once a fresh context delivers its reference handoff', () => {
+    // Migration 0049 retains historical messages while clearing their
+    // context bindings, so neither the reply nor its parent carries a
+    // binding for the guard to consult.
+    const user = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'migrated poison' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: user.id,
+      message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBeNull()
+    const replacement = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'native-replacement',
+      status: 'pending',
+      handoffCutoffMessageId: ASSISTANT_MESSAGE_ID,
+      handoffStatus: 'pending'
+    })
+    agentSessionContextService.deliverHandoff(replacement.id)
+    expect(
+      agentSessionMessageService.readDeleteFailures(SESSION_ID, [ASSISTANT_MESSAGE_ID]).get(ASSISTANT_MESSAGE_ID)
+    ).toBe('native_input_binding')
+    expect(agentSessionMessageService.readDeleteFailures(SESSION_ID, [USER_MESSAGE_ID]).get(USER_MESSAGE_ID)).toBe(
+      'native_input_binding'
+    )
+    expect(() => agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow(
+      'native input binding'
+    )
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).id).toBe(ASSISTANT_MESSAGE_ID)
+  })
+
+  it('leaves replies before a data-clear boundary deletable after a later handoff delivers', () => {
+    const oldUser = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d020',
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'before clear' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: oldUser.id,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021',
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [] }
+      }
+    })
+    const context = prepareClaudeBranch(SESSION_ID, '/test/context', 'native-thread')
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: context.id })
+      .where(eq(agentSessionMessageTable.id, oldUser.id))
+      .run()
+    const marker = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021',
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d022',
+        role: 'system',
+        status: 'success',
+        data: { parts: [{ type: 'data-clear', data: {} }] }
+      }
+    })
+    const newUser = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: marker.id,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d023',
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'after clear' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: newUser.id,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d024',
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [] }
+      }
+    })
+    agentSessionContextService.detachBranchTx(dbh.db, context.id)
+    const replacement = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'native-replacement',
+      status: 'pending',
+      handoffCutoffMessageId: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d024',
+      handoffStatus: 'pending'
+    })
+    agentSessionContextService.deliverHandoff(replacement.id)
+    // The producer stops at the clear boundary, so the pre-clear reply never
+    // entered the replacement thread and stays deletable.
+    expect(
+      agentSessionMessageService
+        .readDeleteFailures(SESSION_ID, ['018f6ed6-73b8-7f40-8d0d-9bb2f8f1d024'])
+        .get('018f6ed6-73b8-7f40-8d0d-9bb2f8f1d024')
+    ).toBe('native_input_binding')
+    expect(
+      agentSessionMessageService
+        .readDeleteFailures(SESSION_ID, ['018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021'])
+        .get('018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021')
+    ).toBeNull()
+    agentSessionMessageService.deleteSessionMessage(SESSION_ID, '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021')
+    expect(() =>
+      agentSessionMessageService.getSessionMessage(SESSION_ID, '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021')
+    ).toThrow()
   })
 
   it('mirrors the cross-session delivery lock in the history read so Delete never offers a row Main would reject', async () => {
@@ -2095,23 +2293,26 @@ describe('AgentSessionMessageService', () => {
           })
           const operations = new AgentSessionForkOperations()
           if (storedType === 'claude-code') {
+            // A missing native transcript falls back to rebuilding the child from product history.
             fork.mockRejectedValueOnce(new AgentSessionForkError('history_missing'))
-            await expect(operations.fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
-              reason: 'history_missing'
-            })
-            expect(await readdir(directory)).toEqual([])
-            expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(2)
+            const rebuiltId = await operations.fork('fork-source', ASSISTANT_MESSAGE_ID)
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(rebuiltId)).toBeNull()
+            expect(agentSessionMessageService.listSessionMessages(rebuiltId).items[0].id).not.toBe(ASSISTANT_MESSAGE_ID)
+            expect(fork).toHaveBeenCalledTimes(1)
           }
           const operation = operations.fork('fork-source', ASSISTANT_MESSAGE_ID)
           if (storedType === 'pi-durable') {
-            await expect(operation).rejects.toMatchObject({ reason: 'unsupported_checkpoint' })
+            const rebuiltId = await operation
             expect(fork).not.toHaveBeenCalled()
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(rebuiltId)).toBeNull()
+            const rebuilt = agentSessionMessageService.listSessionMessages(rebuiltId).items[0]
+            expect(rebuilt.data.parts?.map((part) => part.type)).toEqual(['text', 'data-agent-session-fork'])
           } else {
             const childId = await operation
             expect(agentSessionService.getById(childId)).toMatchObject({
               agentId: 'fork-agent',
               workspaceId: 'workspace-fork-source',
-              name: 'Source (1)'
+              name: storedType === 'claude-code' ? 'Source (2)' : 'Source (1)'
             })
             const child = agentSessionMessageService.listSessionMessages(childId).items[0]
             expect(child.id).not.toBe(ASSISTANT_MESSAGE_ID)
@@ -2385,50 +2586,53 @@ describe('AgentSessionMessageService', () => {
     })
 
     it.each([
-      ['missing native identifier', undefined, 'legacy_history'],
-      ['invalid native identifier', { checkpoint: { runtime: 'pi-durable' } }, 'unsupported_checkpoint']
-    ] as const)(
-      'reports %s when fork is requested without publishing a session',
-      async (_label, runtimeAnchor, reason) => {
-        runtimeDriverRegistry.register({
-          type: 'claude-code',
-          validateSession: vi.fn(),
-          connect: vi.fn(),
-          fork: vi.fn()
-        })
-        await seedAgent('fork-agent', 'Fork Agent')
-        dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
-        runtimeDriverRegistry.register({
-          type: 'pi-durable',
-          validateSession() {},
-          isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
-          async connect() {
-            throw new Error('History validation must not connect')
-          },
-          async fork() {
-            throw new Error('Invalid checkpoints must not reach native preparation')
-          }
-        })
-        await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
-        const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'fork-source.sqlite', 'bound')
-        const context = agentSessionContextService.reserveBranchTx(dbh.db, {
-          sessionId: 'fork-source',
-          runtimeKind: 'pi-durable',
-          durableStoreId: store.id,
-          nativeThreadId: '1',
-          status: 'active'
-        })
-        agentSessionMessageService.saveMessage({
-          sessionId: 'fork-source',
-          contextId: context.id,
-          message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
-        })
-        if (runtimeAnchor !== undefined) {
-          agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+      ['missing native identifier', undefined],
+      ['invalid native identifier', { checkpoint: { runtime: 'pi-durable' } }]
+    ] as const)('rebuilds %s into a child without native history', async (_label, runtimeAnchor) => {
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        validateSession: vi.fn(),
+        connect: vi.fn(),
+        fork: vi.fn()
+      })
+      await seedAgent('fork-agent', 'Fork Agent')
+      dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
+      runtimeDriverRegistry.register({
+        type: 'pi-durable',
+        validateSession() {},
+        isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
+        async connect() {
+          throw new Error('History validation must not connect')
+        },
+        async fork() {
+          throw new Error('Invalid checkpoints must not reach native preparation')
         }
-        await expect(new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
-          reason
-        })
+      })
+      await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
+      const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'fork-source.sqlite', 'bound')
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: 'fork-source',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id,
+        nativeThreadId: '1',
+        status: 'active'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: 'fork-source',
+        contextId: context.id,
+        message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      if (runtimeAnchor !== undefined) {
+        agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+      }
+      const directory = await mkdtemp(path.join(tmpdir(), 'rebuild-fork-'))
+      const getPath = vi
+        .spyOn(application, 'getPath')
+        .mockImplementation((_key, filename) => (filename ? path.join(directory, filename) : directory))
+      try {
+        const childId = await new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)
+        expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBeNull()
+        expect(agentSessionMessageService.listSessionMessages(childId).items[0].id).not.toBe(ASSISTANT_MESSAGE_ID)
         expect(
           dbh.db
             .select()
@@ -2436,9 +2640,12 @@ describe('AgentSessionMessageService', () => {
             .all()
             .map((row) => row.id)
             .sort()
-        ).toEqual(['fork-source', SESSION_ID])
+        ).toEqual(['fork-source', SESSION_ID, childId].sort())
+      } finally {
+        getPath.mockRestore()
+        await rm(directory, { recursive: true, force: true })
       }
-    )
+    })
 
     it.each(['edit', 'delete'])('rolls back checkpoint invalidation and %s without notifying windows', (operation) => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {

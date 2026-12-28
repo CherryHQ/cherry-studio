@@ -5,6 +5,7 @@ import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
+import { clampSurrogateBoundary } from '../utils/text'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -25,6 +26,17 @@ const UNPROCESSABLE_RESPONSE_MESSAGE =
 
 export const PROXY_413_ERROR_MESSAGE =
   'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+
+/**
+ * Cloud gateways declare quota exhaustion in `Cherry-Error-Code` even when the body stays neutral.
+ * Response headers are dropped before the renderer sees the error, so every reader must ask here.
+ */
+export function hasQuotaExhaustedErrorCodeHeader(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object') return false
+  return Object.entries(headers as Record<string, unknown>).some(
+    ([name, code]) => name.toLowerCase() === 'cherry-error-code' && code === 'QUOTA_EXHAUSTED'
+  )
+}
 
 interface ProviderErrorSource {
   message?: unknown
@@ -268,13 +280,54 @@ export function isAutoToolChoiceUnsupported(message: string): boolean {
   )
 }
 
+const COMPACTION_SUMMARIZATION_PREFIX = /^(?:Compaction failed:\s*)?Summarization failed:\s*([\s\S]+)$/i
+
+/**
+ * Matches an automatic context-compaction summarization request stopped by the provider's content filter.
+ */
+export function isCompactionContentFilterError(error: unknown, compactionError = false): boolean {
+  if (typeof error === 'string') {
+    const trimmed = error.trim()
+    const match = COMPACTION_SUMMARIZATION_PREFIX.exec(trimmed)
+    if (!match && !compactionError) return false
+    return classifyErrorCategory({ text: match ? match[1] : trimmed }) === 'content'
+  }
+  if (!error || typeof error !== 'object') return false
+  const record = error as Record<string, unknown>
+  if (record.i18nKey === 'compaction_content_filtered') return true
+  const message = typeof record.message === 'string' ? record.message.trim() : ''
+  const match = COMPACTION_SUMMARIZATION_PREFIX.exec(message)
+  if (!match && !compactionError && record.compactionError !== true) return false
+  const innerText = match ? match[1] : message
+  const responseBodyText = typeof record.responseBody === 'string' ? record.responseBody : ''
+  let dataText = ''
+  if (record.data !== undefined && record.data !== null) {
+    try {
+      dataText = typeof record.data === 'string' ? record.data : JSON.stringify(record.data)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const finishReason = typeof record.finishReason === 'string' ? record.finishReason : undefined
+  const codes = getProviderErrorCodes(record)
+  return (
+    classifyErrorCategory({
+      text: [innerText, responseBodyText, dataText].filter(Boolean).join('\n'),
+      codes,
+      finishReason
+    }) === 'content'
+  )
+}
+
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
   const text =
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
     payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
     providerPayloadText(source.message)
-  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
+  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+    ? `${text.slice(0, clampSurrogateBoundary(text, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
+    : text
 }
 
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
@@ -333,7 +386,7 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   if (!rawMessage) return undefined
   const message =
     rawMessage.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
-      ? `${rawMessage.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…`
+      ? `${rawMessage.slice(0, clampSurrogateBoundary(rawMessage, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
       : rawMessage
 
   const rawType = typeof errorRecord.type === 'string' ? redactSecretTokens(providerPayloadText(errorRecord.type)) : ''
@@ -507,6 +560,7 @@ function serializeNestedProviderErrorAtDepth(
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
+    const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)
     return {
       ...attribution,
       name: value.name,
@@ -515,8 +569,9 @@ function serializeNestedProviderErrorAtDepth(
       ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
         ? { providerErrorCodeCategory: structuredCodeCategory }
         : {}),
-      providerErrorCategory:
-        diagnostic === INTERRUPTED_RESPONSE_MESSAGE
+      providerErrorCategory: headerQuotaRefusal
+        ? 'quota'
+        : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'
           : diagnostic && (category === 'unknown' || category === 'parse')
             ? 'parse'

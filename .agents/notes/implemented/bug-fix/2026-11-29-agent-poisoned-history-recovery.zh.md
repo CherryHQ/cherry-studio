@@ -12,9 +12,9 @@ Status: implemented
 
 ## 决策
 
-把网关输入安检拒绝归为 `content`，并让单条消息删除成为 Agent 会话可用的恢复路径：`src/shared/utils/errorCategory.ts` 与 DashScope 门控共用结构化证据分析——解析出的 `code`/`type` 值为 `data_inspection_failed` 或网关改写（`DataInspectionFailed`、`AlgoInspectionFailed`、`algo_inspection_failed`，可带 `InternalError.` 前缀）、DashScope 句子，或未解析文本中的行首 token 才计入；散文提及与校验消息中转义回显的 code 保持 `bad_request`。`content` 分类在 `ErrorBlock` 渲染本地化内容诊断（content 错误不提供设置或 AI 诊断动作）；`src/renderer/utils/errorDiagnosis.ts` 在其上下文提示中复用相同的锚定匹配器。用户侧恢复入口是删除 affordance 加从之前 fork，而非 AI 诊断。`canDeleteMessage` 改为允许 `user` 与 `assistant` 行，继续拦截 `system` 与时间线 `marker`/`interrupted` 占位行；适配器在调用 DataApi DELETE 前把任意分段 id 映射回 `sourceMessageId`；当会话没有删除能力时包装器保持 `undefined`，以保留无删除态。Main 的删除门控按消息计：reclaimable 绑定的行仅当 replacement handoff 实际 admit 了该消息（cutoff 祖先链），或在提交飞行中覆盖该消息时锁定；未被走到的 sibling 分支仍可删除。
+把网关输入安检拒绝归为 `content`，并让单条消息删除成为 Agent 会话可用的恢复路径：`src/shared/utils/errorCategory.ts` 与 DashScope 门控共用结构化证据分析——解析出的 `code`/`type` 值为 `data_inspection_failed` 或网关改写（`DataInspectionFailed`、`AlgoInspectionFailed`、`algo_inspection_failed`，可带 `InternalError.` 前缀）、DashScope 句子，或未解析文本中的行首 token 才计入；散文提及与校验消息中转义回显的 code 保持 `bad_request`。`content` 分类在 `ErrorBlock` 渲染本地化内容诊断（content 错误不提供设置或 AI 诊断动作）；`src/renderer/utils/errorDiagnosis.ts` 仅在 `diagnoseError` 的上下文提示中复用相同的锚定匹配器，而生产 `ErrorBlock` 路径不会对已归为 content 的错误使用该提示。用户侧恢复入口是删除 affordance 加从之前 fork，而非 AI 诊断。`canDeleteMessage` 改为允许 `user` 与 `assistant` 行，继续拦截 `system` 与时间线 `marker`/`interrupted` 占位行；适配器在调用 DataApi DELETE 前把任意分段 id 映射回 `sourceMessageId`；当会话没有删除能力时包装器保持 `undefined`，以保留无删除态。Main 的删除门控按消息计：当 replacement handoff 实际 admit 了该消息时锁定——即 cutoff 祖先链中最后一个 `data-clear` 边界之后、限于 reference-history 的行，且不论该行自身绑定是否在迁移后存留——或当 pending handoff 在一轮正在飞行时覆盖该消息（跨会话投递待处理，或普通交互分发在 admission 读取历史前持久化的 pending assistant 行）时锁定；未被走到的 sibling 分支与 clear 之前的回复仍可删除。
 
-#25867 的两条复审加固规则是本决策的一部分。映射后的删除回调同时供单条删除与多选批量删除使用，因此选中靠后的 continuation 分段（`<id>:part:<partId>`）会删除其持久 Run，而不是报成功但回复仍在；渲染层对未知 id 永不静默成功，交由 Main 抛出 `notFound`。当前置 user 输入仍保持原生绑定（父消息上的 `inputContextId`/`nativeSessionId`）时，删除已落定的 assistant 回复会在 `deleteSessionMessageTx` 以 `native input binding` 被拒绝，因为热发送会复用原生 follow-up 句柄、冷发送会恢复同一原生线程，污染内容仍留在原生 transcript 中。原生绑定会话的恢复路径仍是从干净原生 checkpoint 之前的 fork。
+#25867 的两条复审加固规则是本决策的一部分。映射后的删除回调同时供单条删除与多选批量删除使用，且多选控制器还在第一次 DELETE 之前、依据删除前的消息快照把每个选中分段 id 解析为其持久 source id 并去重，因此中途的历史刷新不会丢失 continuation 的映射；选中靠后的 continuation 分段（`<id>:part:<partId>`）会删除其持久 Run，而不是报成功但回复仍在。渲染层对未知 id 永不静默成功，交由 Main 抛出 `notFound`。当前置 user 输入仍保持原生绑定（父消息上的 `inputContextId`/`nativeSessionId`）时，删除已落定的 assistant 回复会在 `deleteSessionMessageTx` 以 `native input binding` 被拒绝，因为热发送会复用原生 follow-up 句柄、冷发送会恢复同一原生线程，污染内容仍留在原生 transcript 中。原生绑定会话的恢复路径仍是从干净原生 checkpoint 之前的 fork。
 
 ## 备选方案
 
@@ -29,7 +29,7 @@ Status: implemented
 
 ## 验证
 
-- 回归 — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts src/shared/ai/__tests__/providerError.test.ts src/renderer/utils/__tests__/errorClassifier.test.ts`：518 项测试通过。
-- 回归 — `pnpm vitest run src/renderer/pages/agents/messages/__tests__/agentMessageListAdapter.test.tsx src/renderer/pages/agents/messages/__tests__/agentMessageEditing.test.tsx`：39 项测试通过。
-- 回归 — 对全部七个改动源码/测试文件执行 `pnpm exec oxlint`：干净。
-- 回归 — `git diff --check`：干净。
+- 回归 — 对九个受影响套件（消息服务、history actions、session-messages handler、错误分类、选择控制器、Agent 适配器/编辑）执行定向 `pnpm exec vitest run`：1287 项测试通过；最终格式化触及的四个文件复跑干净（261 项），submission、session-history、chat-context 与 home-adapter 套件通过（171 项）。
+- 回归 — `pnpm typecheck:node` 与 `pnpm typecheck:web`：通过。
+- 回归 — 对全部改动源码/测试文件执行 `pnpm exec oxlint --deny-warnings` 与 `pnpm exec oxfmt --check`：干净。
+- 回归 — 对本文档执行 `pnpm docs:check-pairing --write` 并执行 `pnpm docs:check-notes`：配对已记录、格式通过。`git diff --check`：干净。

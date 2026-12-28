@@ -308,18 +308,27 @@ it('delivers a native suffix under the same part ID and saves it once on stop', 
   ])
 })
 
-it('replaces the queued notice when a follow-up becomes a steer and clears it on placement', async () => {
+it('marks a promoted steer as pending and clears it on placement', async () => {
   const f = await fixture()
   const cache = application.get('CacheService')
   const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('root')
-  const controls = cache.getShared(key)!
   const inputId = runtimeId<'input'>('followup')
-  cache.setShared(key, { ...controls, delivery: { inputId, status: 'queued' } })
   await f.emit({ type: 'followup-queue', queue: [], steerIds: [inputId] })
   expect(cache.getShared(key)?.pendingSteerIds).toEqual([inputId])
-  expect(cache.getShared(key)?.delivery).toBeUndefined()
   await f.emit({ type: 'steer-boundary', inputIds: [inputId] })
   expect(cache.getShared(key)?.pendingSteerIds).toEqual([])
+})
+
+it('tracks queued non-durable steers in pendingSteerIds and clears them when the turn completes', async () => {
+  const f = await fixture(undefined, false, 'claude-code')
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  const cache = application.get('CacheService')
+  const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('root')
+  const steer = savedUser(f.reply.id, 'Queued steer')
+  f.service.enqueueUserMessage('root', steer)
+  await vi.waitFor(() => expect(cache.getShared(key)?.pendingSteerIds).toEqual([steer.id]))
+  await f.emit({ type: 'turn-complete' })
+  await vi.waitFor(() => expect(cache.getShared(key)?.pendingSteerIds).toEqual([]))
 })
 
 it('keeps SDK backoff through an empty projection and clears it when the reply resumes', async () => {
@@ -1472,6 +1481,7 @@ it.each([false, true])('retains approval=%s through native results, persistence 
   const f = await fixture()
   const toolCallId = 'write-result'
   const approvalId = 'host-write-approval'
+  const reason = approved ? undefined : 'Keep the existing count and reply in text.'
   const input = { path: '/test/result.txt', content: 'owned' }
   const call = { type: 'dynamic-tool' as const, toolCallId, toolName: 'write', input }
   await f.project([{ id: 'native-write', role: 'assistant', parts: [{ ...call, state: 'input-available' }] }])
@@ -1492,7 +1502,7 @@ it.each([false, true])('retains approval=%s through native results, persistence 
   onTestFinished(() => {
     toolApprovalRegistry.clear()
   })
-  expect(f.service.respondToolApproval(approvalId, { approved })).toEqual({ ok: true })
+  expect(f.service.respondToolApproval(approvalId, { approved, reason })).toEqual({ ok: true })
   expect(await decision.promise).toMatchObject({ approved })
   const native: CherryUIMessage = {
     id: 'native-write',
@@ -1502,7 +1512,7 @@ it.each([false, true])('retains approval=%s through native results, persistence 
   await f.project([native])
   const expected = approved
     ? { ...call, state: 'output-error', errorText: 'Disk full', approval: { id: approvalId, approved } }
-    : { ...call, state: 'output-denied', approval: { id: approvalId, approved } }
+    : { ...call, state: 'output-denied', approval: { id: approvalId, approved, reason } }
   await vi.waitFor(() => expect(f.views.at(-1)?.parts).toEqual([expected]))
   await f.emit({ type: 'turn-complete' })
   const result: StreamDoneResult = { status: 'success', finalMessage: (await f.done).finalMessage }

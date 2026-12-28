@@ -32,7 +32,7 @@ export function OverviewPluginIcon({ pluginId, icon, svgIcon }: PluginIconDescri
 }
 
 export function useAgentOverviewSlots(
-  renderSection: (title: string, body: ReactNode, count: number | undefined, icon: ReactNode, id: string) => ReactNode,
+  renderSection: (title: string, body: ReactNode, count: ReactNode, icon: ReactNode, id: string) => ReactNode,
   registry = uiPluginRegistry
 ) {
   const scope = useAgentSessionScope()

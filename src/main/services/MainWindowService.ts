@@ -20,7 +20,7 @@ import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { openRequestPath } from '@main/services/file'
-import { fitMainWindowBounds, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
+import { expandMainWindowBoundsToMinimum, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
 import { openTabInMainWindow, resetMainRendererTabAttachDelivery } from '@main/services/mainWindowNavigation'
 import {
   AgentDevPreviewRequestPolicy,
@@ -195,10 +195,12 @@ export class MainWindowService extends BaseService {
     const mainWindow = this.requireMainWindow()
     const bounds = mainWindow.getBounds()
     const { workArea } = screen.getDisplayMatching(bounds)
-    mainWindow.setMinimumSize(Math.min(width, workArea.width), Math.min(height, workArea.height))
+    const effectiveMinWidth = Math.min(width, workArea.width)
+    const effectiveMinHeight = Math.min(height, workArea.height)
+    mainWindow.setMinimumSize(effectiveMinWidth, effectiveMinHeight)
     if (mainWindow.isMaximized() || mainWindow.isFullScreen() || mainWindow.isMinimized()) return
 
-    const placed = fitMainWindowBounds(bounds, workArea, width, height)
+    const placed = expandMainWindowBoundsToMinimum(bounds, workArea, width, height)
     if (
       bounds.x !== placed.x ||
       bounds.y !== placed.y ||
@@ -531,11 +533,22 @@ export class MainWindowService extends BaseService {
   private setupWindowPresentation(main: BrowserWindow): void {
     const launch = this.initialLaunch
     this.initialLaunch = undefined
+    const contents = main.webContents
+    let throttlingEnabled = false
+    const enableBackgroundThrottling = () => {
+      if (throttlingEnabled || main.isDestroyed() || contents.isDestroyed()) return
+      throttlingEnabled = true
+      contents.setBackgroundThrottling(true)
+    }
+
     main.once('ready-to-show', () => {
-      main.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
+      contents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
     })
     if (!launch) {
-      main.once('ready-to-show', () => main.show())
+      main.once('ready-to-show', () => {
+        main.show()
+        enableBackgroundThrottling()
+      })
       return
     }
 
@@ -547,21 +560,30 @@ export class MainWindowService extends BaseService {
 
     const stop = () => {
       clearTimeout(logoTimer)
-      main.webContents.removeListener('did-fail-load', onLoadError)
-      main.webContents.removeListener('preload-error', onPreloadError)
-      this.pendingMainContent = undefined
-      main.off('closed', onClosed)
+      if (this.pendingMainContent?.window === main) {
+        this.pendingMainContent = undefined
+      }
+      // Electron destroys BrowserWindow before emitting 'closed', so webContents getter throws.
+      if (!main.isDestroyed()) {
+        if (!contents.isDestroyed()) {
+          contents.removeListener('did-fail-load', onLoadError)
+          contents.removeListener('preload-error', onPreloadError)
+        }
+        main.off('closed', onClosed)
+      }
     }
     const onClosed = () => {
       stop()
       application.dismissStartupPanel()
     }
     const show = () => {
-      if (presentation !== 'hidden') return
+      if (presentation !== 'hidden' || main.isDestroyed()) return
       presentation = 'main'
       main.show()
     }
     const update = () => {
+      // Initial paint finished (including hidden tray launches), so Chromium can now throttle when occluded.
+      if (drawable && content === 'painted') enableBackgroundThrottling()
       if (!requested || presentation === 'error') return
       if (content === 'failed') {
         presentation = 'error'
@@ -602,8 +624,8 @@ export class MainWindowService extends BaseService {
         return true
       }
     }
-    main.webContents.on('did-fail-load', onLoadError)
-    main.webContents.on('preload-error', onPreloadError)
+    contents.on('did-fail-load', onLoadError)
+    contents.on('preload-error', onPreloadError)
     main.once('closed', onClosed)
     if (application.startupPanel) {
       // Tray launches keep Main hidden, so dismiss the completed upgrade panel before Dock sync.
@@ -648,19 +670,18 @@ export class MainWindowService extends BaseService {
       mainWindow.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
     })
 
-    // Repair Windows tray appearance on show/restore paths that bypass showMainWindow.
+    // Restore the taskbar entry when show or restore bypasses showMainWindow.
     if (isWin) {
-      const restoreOpacity = () => {
+      const restoreTaskbarEntry = () => {
         if (!mainWindow.isDestroyed()) {
           if (this.hiddenToTrayWindow === mainWindow) {
             this.hiddenToTrayWindow = null
           }
-          mainWindow.setOpacity(1)
           mainWindow.setSkipTaskbar(false)
         }
       }
-      mainWindow.on('restore', restoreOpacity)
-      mainWindow.on('show', restoreOpacity)
+      mainWindow.on('restore', restoreTaskbarEntry)
+      mainWindow.on('show', restoreTaskbarEntry)
     }
 
     // `will-resize` only fires on Win & Mac; Linux uses `resize` instead (which
@@ -873,6 +894,11 @@ export class MainWindowService extends BaseService {
     // No 'closed' handler — WM emits onWindowDestroyedByType which clears this.mainWindow.
   }
 
+  /**
+   * @quirk macos-second-instance-app-focus: Call app.focus({ steal: true }) after showing/focusing an existing macOS main window
+   * @why On macOS, restoring or focusing a BrowserWindow alone does not activate the application when another app is in front
+   * @revisit Permanent macOS AppKit activation behavior; keep unless Electron auto-activates on window.focus()
+   */
   public showMainWindow(initData?: MainWindowInitData) {
     // Lift any close-to-tray override so the Dock icon reappears as the user
     // brings the main window back. Idempotent when the app is not currently
@@ -895,9 +921,8 @@ export class MainWindowService extends BaseService {
         // Avoid applying the minimum at the wrong DPI during Windows tray recovery.
         mainWindow.setMinimumSize(0, 0)
       }
-      // Repair tray appearance before exposing the window; listeners cover out-of-band restores.
+      // Restore the taskbar entry before showing the main window.
       if (isWin) {
-        mainWindow.setOpacity(1)
         mainWindow.setSkipTaskbar(false)
       }
       if (isMinimized) {
@@ -982,7 +1007,7 @@ export class MainWindowService extends BaseService {
       return
     }
 
-    // isVisible() true for minimized; focus() can't restore it (opacity 0 on Windows) — treat as hidden.
+    // isVisible() true for minimized; focus() can't restore it — treat as hidden.
     if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
       if (mainWindow.isFocused()) {
         // Same pattern as the close handler when the user opted into tray-close:
@@ -1006,9 +1031,8 @@ export class MainWindowService extends BaseService {
   }
 
   private hideToTrayOnWindows(win: BrowserWindow) {
-    // Retain the minimize step used for Windows focus handoff (#14370).
-    // Hide afterward to remove native window visibility in tray mode.
-    win.setOpacity(0)
+    // Minimize for Windows focus handoff (#14370). Setting opacity adds
+    // WS_EX_LAYERED, which excludes the window from some native app detectors.
     win.setSkipTaskbar(true)
     win.minimize()
     win.hide()

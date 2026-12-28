@@ -363,8 +363,18 @@ export function useMessageSelectionController({
       })
       if (!confirmed || !isDeletePlanAllowed(ids)) return
 
+      // Resolve visual segment ids to their durable source ids up front,
+      // from the pre-delete message snapshot. Deleting the first segment
+      // refreshes history and can drop the run's id mappings from the
+      // adapter mid-loop; resolving lazily per iteration would forward a
+      // synthetic continuation id that Main cannot find.
+      const sourceIdByVisualId = new Map(
+        latestDeleteDataRef.current.messages.map((message) => [message.id, message.sourceMessageId ?? message.id])
+      )
+      const targetIds = [...new Set(ids.map((id) => sourceIdByVisualId.get(id) ?? id))]
+
       try {
-        for (const messageId of ids) {
+        for (const messageId of targetIds) {
           await deleteMessage(messageId, { selectedMessageIds: ids })
         }
         toast.success(t('message.delete.success'))
