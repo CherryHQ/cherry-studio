@@ -117,6 +117,7 @@ describe('PRESET_MCP_SERVERS', () => {
       'set_comment_rules',
       'remove_posting_slot',
       'delete_content_machine_search',
+      'dismiss_update_notice',
       'generate_ideas',
       'search_tweets'
     ]) {

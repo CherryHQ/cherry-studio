@@ -139,6 +139,7 @@ const supabirdManualApprovalTools = [
   'update_posting_slot',
   'remove_posting_slot',
   'complete_daily_task',
+  'dismiss_update_notice',
   'create_image_upload',
   'create_video_upload',
   'create_content_machine_search',
