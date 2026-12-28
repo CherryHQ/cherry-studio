@@ -16,6 +16,23 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
+import { ANTIGRAVITY_UUID_PATTERN, extractAntigravityJsonObject, extractSwarmAddedWorkers } from './subagent'
+
+function extractLeadingBoardTarget(text: string | undefined, channel?: string): string | undefined {
+  if (text) {
+    const match = /^@(#?[a-z0-9][a-z0-9_-]*)(?=[\s,:;!?.)\]]|$)/i.exec(text.trimStart())
+    if (match?.[1]) return `@${match[1]}`
+  }
+  return channel ? `#${channel}` : undefined
+}
+
+function extractSwarmOutputConversationId(output: unknown): string | undefined {
+  const parsed = extractAntigravityJsonObject(output)
+  if (!parsed) return undefined
+  const rawId = nonEmptyString(parsed.conversation_id) ?? nonEmptyString(parsed.conversationId)
+  return rawId && ANTIGRAVITY_UUID_PATTERN.test(rawId) ? rawId : undefined
+}
+
 function countTextLines(text: string): number {
   if (text.length === 0) return 0
   return text.replace(/\r\n/g, '\n').split('\n').length
@@ -67,6 +84,9 @@ export type AntigravityToolName =
   | 'schedule'
   | 'run_workflow'
   | 'swarm'
+  | 'post_message'
+  | 'read_board'
+  | 'swarm_wait'
 
 const ANTIGRAVITY_TOOL_NAMES = new Set<string>([
   'view_file',
@@ -95,7 +115,10 @@ const ANTIGRAVITY_TOOL_NAMES = new Set<string>([
   'update_focus',
   'schedule',
   'run_workflow',
-  'swarm'
+  'swarm',
+  'post_message',
+  'read_board',
+  'swarm_wait'
 ] satisfies AntigravityToolName[])
 
 export function projectAntigravityToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined {
@@ -455,8 +478,85 @@ export function projectAntigravityToolCall(tool: AcpToolCallState, output?: unkn
       }
     }
     case 'swarm': {
+      const action = nonEmptyString(args.action)
+      if (action === 'add') {
+        const workerName = nonEmptyString(args.name)
+        const tasks = asStringArray(args.tasks)
+        const rawN = asNumber(args.n)
+        const shardCount =
+          tasks && tasks.length > 1
+            ? tasks.length
+            : rawN !== undefined && Number.isInteger(rawN) && rawN > 1
+              ? rawN
+              : undefined
+        const description = workerName
+          ? shardCount
+            ? `${workerName} (×${shardCount})`
+            : workerName
+          : nonEmptyString(args.title) || tool.title || name
+        const prompt = asString(args.brief)
+        const addedWorkers = extractSwarmAddedWorkers(resolvedOutput)
+        const firstAdded = addedWorkers[0]
+        const model = nonEmptyString(args.model) ?? firstAdded?.modelDisplayName ?? firstAdded?.model
+        const sessionId = resolveAcpSubagentSessionId(tool, resolvedOutput) ?? firstAdded?.conversationId
+        return {
+          kind: 'subagent',
+          ...common,
+          ...(description && { description }),
+          ...(prompt !== undefined && { prompt }),
+          subagentType: 'swarm',
+          ...(model && { model }),
+          ...(sessionId && { sessionId }),
+          runInBackground: true,
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+      if (action === 'kill') {
+        const targetName = nonEmptyString(args.name)
+        const targetId =
+          resolveAcpSubagentSessionId(tool, resolvedOutput) ?? extractSwarmOutputConversationId(resolvedOutput)
+        return {
+          kind: 'subagent_control',
+          action: 'stop',
+          ...common,
+          ...(targetId && { targetIds: [targetId] }),
+          ...(targetName && { targetLabel: targetName }),
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+      if (action === 'status') {
+        return {
+          kind: 'subagent_control',
+          action: 'list',
+          ...common,
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+      if (action === 'title') {
+        const titleValue = nonEmptyString(args.title)
+        return {
+          kind: 'generic',
+          name,
+          title: titleValue || tool.title || name,
+          category: 'subagent',
+          ...(tool.status && { status: tool.status }),
+          ...(tool.turnEnded !== undefined && { turnEnded: tool.turnEnded }),
+          args: titleValue ? { title: titleValue } : args,
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
       const swarmTitle =
-        nonEmptyString(args.title) || [nonEmptyString(args.action), nonEmptyString(args.name)].filter(Boolean).join(' ')
+        action === 'model'
+          ? (() => {
+              const target = nonEmptyString(args.name) ?? 'coordinator'
+              const nextModel = nonEmptyString(args.model)
+              return nextModel ? `${target} → ${nextModel}` : `model ${target}`
+            })()
+          : action === 'models'
+            ? 'Swarm models'
+            : action === 'channel'
+              ? [nonEmptyString(args.op), nonEmptyString(args.channel)].filter(Boolean).join(' ') || 'Swarm channel'
+              : nonEmptyString(args.title) || [action, nonEmptyString(args.name)].filter(Boolean).join(' ')
       return {
         kind: 'generic',
         name,
@@ -465,6 +565,41 @@ export function projectAntigravityToolCall(tool: AcpToolCallState, output?: unkn
         ...(tool.status && { status: tool.status }),
         ...(tool.turnEnded !== undefined && { turnEnded: tool.turnEnded }),
         args,
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    case 'post_message': {
+      const text = asString(args.text)
+      const channel = nonEmptyString(args.channel)
+      const targetLabel = extractLeadingBoardTarget(text, channel)
+      return {
+        kind: 'subagent_control',
+        action: 'message',
+        ...common,
+        ...(targetLabel && { targetLabel }),
+        ...(text !== undefined && { message: text }),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    case 'swarm_wait': {
+      const since = asNumber(args.since)
+      return {
+        kind: 'subagent_control',
+        action: 'wait',
+        ...common,
+        ...(since !== undefined && { targetLabel: `#${since}` }),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    case 'read_board': {
+      const since = asNumber(args.since)
+      const channel = nonEmptyString(args.channel)
+      const boardLabel = channel ? `#${channel}` : since !== undefined ? `#${since}` : undefined
+      return {
+        kind: 'subagent_control',
+        action: 'list',
+        ...common,
+        ...(boardLabel && { title: boardLabel }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }

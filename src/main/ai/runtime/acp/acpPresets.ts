@@ -107,7 +107,7 @@ import type { CliConfigTarget } from '@shared/cliConfig'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
-import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
+import { createAntigravitySwarmWatcher, createAntigravityTranscriptWatcher } from './antigravitySubagent'
 import { createKimiSubagentWatcher, resolveKimiHome } from './kimiSubagent'
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
 import { createQwenSubagentWatcher, resolveQwenProjectsDir } from './qwenSubagent'
@@ -340,7 +340,8 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
               after
             )
           },
-          watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain'))
+          watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain')),
+          watchSwarm: createAntigravitySwarmWatcher(() => application.getPath('external.antigravity.brain'))
         })
       },
       subscriptionUsage: {

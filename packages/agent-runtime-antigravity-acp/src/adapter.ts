@@ -11,10 +11,26 @@ import {
 
 import { antigravityCli } from './cli'
 import { antigravityPermissions } from './permissions'
-import { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher } from './subagent'
+import {
+  ANTIGRAVITY_UUID_PATTERN,
+  AntigravitySubagentBridge,
+  type AntigravitySwarmBoardMessage,
+  type AntigravitySwarmEvent,
+  type AntigravitySwarmMemberSnapshot,
+  type AntigravitySwarmWatcher,
+  type AntigravityTranscriptWatcher
+} from './subagent'
 import { projectAntigravityToolCall } from './tools'
 
-export { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher }
+export {
+  ANTIGRAVITY_UUID_PATTERN,
+  AntigravitySubagentBridge,
+  type AntigravitySwarmBoardMessage,
+  type AntigravitySwarmEvent,
+  type AntigravitySwarmMemberSnapshot,
+  type AntigravitySwarmWatcher,
+  type AntigravityTranscriptWatcher
+}
 
 // ACP advertises built-in commands and Skills together without a type discriminator.
 const builtinCommands = new Set([
@@ -97,9 +113,26 @@ function isBackgroundCapableAntigravityTool(update: { readonly kind?: unknown; r
   return update.kind === 'execute' || update.name === 'run_command' || update.name === 'schedule'
 }
 
+function isWakeCapableAntigravityTool(update: { readonly title?: unknown; readonly name?: unknown }): boolean {
+  if (
+    update.name === 'swarm' ||
+    update.name === 'swarm_wait' ||
+    update.name === 'post_message' ||
+    update.name === 'read_board' ||
+    update.name === 'invoke_subagent'
+  ) {
+    return true
+  }
+  return (
+    typeof update.title === 'string' &&
+    /\b(?:swarm|swarm_wait|post_message|read_board|invoke_subagent)\b/i.test(update.title)
+  )
+}
+
 type TranscriptLineEvent =
   | { type: 'SYSTEM_MESSAGE'; finishedTaskIds: string[]; clearAll?: boolean }
   | { type: 'BACKGROUND_TASKS_CLEARED' }
+  | { type: 'SWARM_WAIT_PARKED' }
   | { type: 'PLANNER_RESPONSE'; done: boolean }
   | { type: 'BACKGROUND_TASK_STARTED'; taskId: string; description?: string; outputFile?: string }
 
@@ -146,6 +179,14 @@ function parseTranscriptWakeLine(line: string): TranscriptLineEvent | undefined 
       )
     ) {
       return { type: 'BACKGROUND_TASKS_CLEARED' }
+    }
+    if (
+      (record.status === undefined || record.status === 'DONE') &&
+      /^(?:Created At:[^\r\n]*\r?\n)?(?:Completed At:[^\r\n]*\r?\n)?(?:Duration:[^\r\n]*\r?\n)?Waiting for (?:any message|a message that calls on you)/m.test(
+        content
+      )
+    ) {
+      return { type: 'SWARM_WAIT_PARKED' }
     }
     if (record.status !== undefined && record.status !== 'RUNNING') return undefined
     const idMatch =
@@ -205,6 +246,7 @@ function readManageTaskKillId(rawInput: unknown): string | undefined {
 export interface AntigravityAdapterOptions {
   readCheckpoint?: AntigravityCheckpointReader
   watchTranscript?: AntigravityTranscriptWatcher
+  watchSwarm?: AntigravitySwarmWatcher
 }
 
 const messageCommands = new Set([
@@ -226,7 +268,7 @@ const messageCommands = new Set([
 export function createAntigravityAdapter(
   options?: AntigravityCheckpointReader | AntigravityAdapterOptions
 ): AcpHarnessAdapter & typeof antigravityPermissions {
-  const { readCheckpoint, watchTranscript } =
+  const { readCheckpoint, watchTranscript, watchSwarm } =
     typeof options === 'function' ? { readCheckpoint: options } : (options ?? {})
   return {
     ...antigravityPermissions,
@@ -234,7 +276,7 @@ export function createAntigravityAdapter(
     hostMutations: 'disabled',
     projectToolCall: projectAntigravityToolCall,
     bind({ agent, agentInfo, sessionId, emitUpdate, nativeTurn, backgroundTasks }) {
-      const subagents = new AntigravitySubagentBridge(sessionId, emitUpdate, watchTranscript)
+      const subagents = new AntigravitySubagentBridge(sessionId, emitUpdate, watchTranscript, watchSwarm)
       let advertisesCompact = false
       const seenIds = new Set<string>()
       const activeCommandTools = new Map<string, { title?: string; commandLine?: string }>()
@@ -302,7 +344,10 @@ export function createAntigravityAdapter(
                   activeBackgroundTasks.delete(taskId)
                 }
               }
-            } else if (parsed.type === 'PLANNER_RESPONSE' && parsed.done && sawWakeSystemMessage) {
+            } else if (
+              sawWakeSystemMessage &&
+              ((parsed.type === 'PLANNER_RESPONSE' && parsed.done) || parsed.type === 'SWARM_WAIT_PARKED')
+            ) {
               sawWakeSystemMessage = false
               nativeTurn?.({ state: 'finished', sessionId, id: '*' })
             }
@@ -390,6 +435,11 @@ export function createAntigravityAdapter(
                 commandLine: readCommandLine(update.rawInput) ?? prev?.commandLine
               })
             }
+            ensureWakeTranscriptWatcher()
+          } else if (
+            (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+            isWakeCapableAntigravityTool(update)
+          ) {
             ensureWakeTranscriptWatcher()
           } else if (
             update.sessionUpdate === 'tool_call_update' &&

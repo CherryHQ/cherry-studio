@@ -15,13 +15,14 @@ import {
 import {
   antigravityPreset,
   AntigravitySubagentBridge,
+  type AntigravitySwarmEvent,
   createAntigravityAdapter,
   readAntigravitySubscriptionUsage
 } from '@cherrystudio/agent-runtime-antigravity-acp'
 import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 
 import { readAntigravityCheckpoint } from '../antigravityCheckpoint'
-import { createAntigravityTranscriptWatcher } from '../antigravitySubagent'
+import { createAntigravitySwarmWatcher, createAntigravityTranscriptWatcher } from '../antigravitySubagent'
 
 const { describePermissionOption, permissionQuestion } = antigravityPreset.protocol
 
@@ -1216,5 +1217,472 @@ describe('antigravityProtocol', () => {
         new AbortController().signal
       )
     ).resolves.toEqual({ status: 'unavailable' })
+  })
+
+  it('streams swarm workers across add, idle wait, follow-up wakeup, board messages, and kill', async () => {
+    const brainDir = await mkdtemp(path.join(os.tmpdir(), 'agy-swarm-test-'))
+    const rootId = '11111111-1111-4111-8111-111111111111'
+    const workerOne = '22222222-2222-4222-8222-222222222222'
+    const workerTwo = '33333333-3333-4333-8333-333333333333'
+    const historicalKilled = '44444444-4444-4444-8444-444444444444'
+    const logPath = (id: string) => path.join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl')
+    const swarmDir = path.join(brainDir, rootId, '.system_generated', 'swarm')
+    const membersPath = path.join(swarmDir, 'members.json')
+    const boardPath = path.join(swarmDir, 'board.jsonl')
+
+    try {
+      await mkdir(path.dirname(logPath(rootId)), { recursive: true })
+      await mkdir(path.dirname(logPath(workerOne)), { recursive: true })
+      await mkdir(path.dirname(logPath(workerTwo)), { recursive: true })
+      await mkdir(path.dirname(logPath(historicalKilled)), { recursive: true })
+      await mkdir(swarmDir, { recursive: true })
+
+      await writeFile(
+        logPath(historicalKilled),
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          tool_calls: [{ name: 'read_file', args: { Path: '"/repo/historical.ts"' } }]
+        }) + '\n'
+      )
+
+      const notifications: AcpSessionNotification[] = []
+      const adapter = createAntigravityAdapter({
+        watchTranscript: createAntigravityTranscriptWatcher(brainDir, 15),
+        watchSwarm: createAntigravitySwarmWatcher(brainDir, 15)
+      })
+      const session = adapter.bind!({
+        agent: { request: vi.fn() },
+        agentCapabilities: undefined,
+        sessionId: rootId,
+        currentModel: () => undefined,
+        emitUpdate: (note) => notifications.push(note)
+      })
+
+      session.observeUpdate!({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-swarm-1',
+        title: 'swarm',
+        name: 'swarm',
+        rawInput: { action: 'add', name: 'impl-controls', brief: 'Implement controls', workspace: 'share' }
+      })
+      session.observeUpdate!({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-swarm-2',
+        title: 'swarm',
+        name: 'swarm',
+        rawInput: { action: 'add', name: 'impl-tasks', brief: 'Implement tasks', workspace: 'share' }
+      })
+
+      await writeFile(
+        membersPath,
+        JSON.stringify({
+          title: 'P0 Implementation',
+          members: {
+            coordinator: {
+              conversation_id: rootId,
+              role: 'coordinator',
+              phase: 'RUNNING',
+              wake_mode: 'mentions',
+              killed: false
+            },
+            old_worker: {
+              conversation_id: historicalKilled,
+              role: 'worker',
+              phase: 'KILLED',
+              wake_mode: 'working',
+              killed: true
+            },
+            'impl-controls': {
+              conversation_id: workerOne,
+              role: 'worker',
+              phase: 'RUNNING',
+              wake_mode: 'working',
+              killed: false,
+              model: 'gemini-4-neon-high',
+              workspace: '/worktrees/impl-controls'
+            },
+            'impl-tasks': {
+              conversation_id: workerTwo,
+              role: 'worker',
+              phase: 'RUNNING',
+              wake_mode: 'working',
+              killed: false,
+              model: 'gemini-4-neon-high',
+              workspace: '/worktrees/impl-tasks'
+            }
+          }
+        })
+      )
+
+      await writeFile(
+        boardPath,
+        [
+          JSON.stringify({ seq: 1, agent: 'coordinator', text: '@impl-controls Implement controls', kind: 'brief' }),
+          JSON.stringify({ seq: 2, agent: 'coordinator', text: '@impl-tasks Implement tasks', kind: 'brief' })
+        ].join('\n') + '\n'
+      )
+
+      await writeFile(
+        logPath(workerOne),
+        [
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            thinking: 'Auditing controls',
+            input_tokens: 900,
+            output_tokens: 100,
+            tool_calls: [{ name: 'read_file', args: { Path: '"/repo/controls.ts"' } }]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: 'export const ok = true' }),
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [
+              { name: 'post_message', args: { text: '"@coordinator [done] Controls ready"' } },
+              { name: 'swarm_wait', args: { since: '2', mentions_only: 'true' } }
+            ]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: '{"status":"posted","seq":3}' }),
+          JSON.stringify({
+            type: 'GENERIC',
+            content: 'Waiting for a message that calls on you by name, or on @all posted after #2.'
+          })
+        ].join('\n') + '\n'
+      )
+
+      await appendFile(
+        boardPath,
+        JSON.stringify({ seq: 3, agent: 'impl-controls', text: '@coordinator [done] Controls ready' }) + '\n'
+      )
+
+      await vi.waitFor(() => {
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === workerOne &&
+              n.update.state?.state === 'idle' &&
+              n.update.state.stopReason === 'end_turn'
+          )
+        ).toBe(true)
+      })
+
+      // Historical already-killed worker must not have its transcript replayed.
+      expect(notifications.some((n) => n.sessionId === historicalKilled)).toBe(false)
+
+      // Parent tool calls are linked to their respective swarm worker session IDs.
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc-swarm-1',
+          content: [{ type: 'session', sessionId: workerOne }]
+        }
+      })
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc-swarm-2',
+          content: [{ type: 'session', sessionId: workerTwo }]
+        }
+      })
+
+      // Worker report is emitted once (deduplicated across post_message and board.jsonl).
+      const controlReports = notifications.filter(
+        (n) =>
+          n.sessionId === rootId &&
+          n.update.sessionUpdate === 'session_message' &&
+          n.update.senderSessionId === workerOne &&
+          n.update.recipientSessionId === rootId
+      )
+      expect(controlReports).toHaveLength(1)
+
+      // Follow-up board wakeup resumes workerOne from idle back to running (watcher stayed alive).
+      await appendFile(
+        boardPath,
+        JSON.stringify({ seq: 4, agent: 'coordinator', text: '@impl-controls Please fix lint' }) + '\n'
+      )
+      await appendFile(
+        logPath(workerOne),
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          tool_calls: [{ name: 'run_command', args: { CommandLine: '"pnpm lint"' } }]
+        }) + '\n'
+      )
+
+      await vi.waitFor(() => {
+        const states = notifications
+          .filter(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === workerOne &&
+              n.update.state !== undefined
+          )
+          .map((n) => (n.update.sessionUpdate === 'subagent_update' ? n.update.state?.state : undefined))
+        expect(states).toEqual(['running', 'idle', 'running'])
+      })
+
+      // Killing a running worker transitions it to cancelled idle; killing an already-idle worker preserves end_turn.
+      await appendFile(
+        logPath(workerOne),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Lint fixed' }) + '\n'
+      )
+      await vi.waitFor(() => {
+        const states = notifications
+          .filter(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === workerOne &&
+              n.update.state !== undefined
+          )
+          .map((n) => (n.update.sessionUpdate === 'subagent_update' ? n.update.state?.state : undefined))
+        expect(states).toEqual(['running', 'idle', 'running', 'idle'])
+      })
+
+      await writeFile(
+        membersPath,
+        JSON.stringify({
+          title: 'P0 Implementation',
+          members: {
+            coordinator: {
+              conversation_id: rootId,
+              role: 'coordinator',
+              phase: 'RUNNING',
+              wake_mode: 'mentions',
+              killed: false
+            },
+            'impl-controls': {
+              conversation_id: workerOne,
+              role: 'worker',
+              phase: 'KILLED',
+              wake_mode: 'mentions',
+              killed: true
+            },
+            'impl-tasks': {
+              conversation_id: workerTwo,
+              role: 'worker',
+              phase: 'KILLED',
+              wake_mode: 'working',
+              killed: true
+            }
+          }
+        })
+      )
+
+      await vi.waitFor(() => {
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === workerTwo &&
+              n.update.state?.state === 'idle' &&
+              n.update.state.stopReason === 'cancelled'
+          )
+        ).toBe(true)
+      })
+
+      const workerOneCancelled = notifications.some(
+        (n) =>
+          n.sessionId === rootId &&
+          n.update.sessionUpdate === 'subagent_update' &&
+          n.update.sessionId === workerOne &&
+          n.update.state?.state === 'idle' &&
+          n.update.state.stopReason === 'cancelled'
+      )
+      expect(workerOneCancelled).toBe(false)
+
+      session.close!()
+    } finally {
+      await rm(brainDir, { recursive: true, force: true })
+    }
+  })
+
+  it('links sharded swarm add workers and rejects non-UUID paths in createAntigravitySwarmWatcher', () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const shardOne = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const shardTwo = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const notifications: AcpSessionNotification[] = []
+    let emitSwarm: ((event: AntigravitySwarmEvent) => void) | undefined
+
+    const watchSwarmMock = vi.fn((_sessionId: string, onEvent: (event: AntigravitySwarmEvent) => void) => {
+      emitSwarm = onEvent
+      return vi.fn()
+    })
+    const watchTranscriptMock = vi.fn(() => vi.fn())
+    const bridge = new AntigravitySubagentBridge(
+      rootId,
+      (note) => notifications.push(note),
+      watchTranscriptMock,
+      watchSwarmMock
+    )
+
+    bridge.observeUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-sharded',
+      title: 'swarm',
+      name: 'swarm',
+      rawInput: { action: 'add', name: 'slice', brief: 'Audit each slice', tasks: ['a', 'b'] }
+    })
+
+    emitSwarm?.({
+      kind: 'members',
+      title: 'Sharded Audit',
+      members: [
+        {
+          name: 'slice-1',
+          conversationId: shardOne,
+          role: 'worker',
+          phase: 'RUNNING',
+          wakeMode: 'working',
+          killed: false
+        },
+        {
+          name: 'slice-2',
+          conversationId: shardTwo,
+          role: 'worker',
+          phase: 'RUNNING',
+          wakeMode: 'working',
+          killed: false
+        }
+      ]
+    })
+
+    expect(notifications).toContainEqual({
+      sessionId: rootId,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tc-sharded',
+        content: [
+          { type: 'session', sessionId: shardOne },
+          { type: 'session', sessionId: shardTwo }
+        ]
+      }
+    })
+    bridge.close()
+
+    const badWatcher = createAntigravitySwarmWatcher('/tmp/unused', 15)
+    const onEvent = vi.fn()
+    const stop = badWatcher('../escape', onEvent)
+    stop()
+    expect(onEvent).not.toHaveBeenCalled()
+  })
+
+  it('arms wake transcript watcher on swarm calls and closes post-settle continuation when swarm_wait parks', async () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+    const notify = (update: object) => emit({ method: 'session/update', params: { sessionId: rootId, update } })
+    const prompts: Array<number | string> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue
+        const msg = JSON.parse(line) as { id?: number | string; method?: string }
+        if (msg.method === 'initialize' && msg.id != null) {
+          emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+        } else if (msg.method === 'session/new' && msg.id != null) {
+          emit({ id: msg.id, result: { sessionId: rootId } })
+        } else if (msg.method === 'session/prompt' && msg.id != null) {
+          prompts.push(msg.id)
+        }
+      }
+    })
+
+    const transcriptListeners: Array<(lines: readonly string[]) => void> = []
+    const watchMock = vi.fn((sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      if (sessionId === rootId) transcriptListeners.push(onLines)
+      return vi.fn()
+    })
+    const pushRootLines = (lines: readonly string[]) => {
+      for (const listener of transcriptListeners) listener(lines)
+    }
+
+    const nativeTurns: Array<{ state: string }> = []
+    const client = connectAcpStdio(stdin, stdout, {
+      clientInfo: { name: 'fixture', version: '0.0.0' },
+      backendId: runtimeId<'backend'>('antigravity-acp'),
+      closeAndJoin: async () => {
+        stdin.destroy()
+        stdout.destroy()
+      },
+      report: (error) => {
+        throw error
+      },
+      callbacks: {},
+      events: {
+        opened() {},
+        nativeTurn(event) {
+          nativeTurns.push({ state: event.state })
+          return true
+        },
+        content() {},
+        tool() {},
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      harness: createAntigravityAdapter({ watchTranscript: watchMock })
+    })
+
+    try {
+      const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+      const p1 = session.acp.runPrompt({
+        inputId: runtimeId<'input'>('t1'),
+        content: [{ type: 'text', text: '/swarm audit' }]
+      })
+      await vi.waitFor(() => expect(prompts).toHaveLength(1))
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'swarm-add-1',
+        name: 'swarm',
+        title: 'swarm',
+        rawInput: { action: 'add', name: 'auditor', brief: 'Audit repo' },
+        status: 'completed'
+      })
+      emit({ id: prompts[0], result: { stopReason: 'end_turn' } })
+      await p1
+      expect(watchMock).toHaveBeenCalled()
+
+      // Worker wakes coordinator post-settle, coordinator reads board and parks via swarm_wait.
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'read-board-1',
+        name: 'read_board',
+        title: 'read_board',
+        status: 'completed'
+      })
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'wait-1',
+        name: 'swarm_wait',
+        title: 'swarm_wait',
+        status: 'completed'
+      })
+      await vi.waitFor(() => expect(nativeTurns).toEqual([{ state: 'started' }]))
+
+      pushRootLines([
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          content:
+            '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T11:23:32Z sender=system priority=MESSAGE_PRIORITY_HIGH content=[swarm] new board message #7\n</SYSTEM_MESSAGE>'
+        }),
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'DONE',
+          content:
+            'Created At: 2026-12-28T19:23:42+08:00\nCompleted At: 2026-12-28T19:23:42+08:00\nWaiting for any message posted after #7.'
+        })
+      ])
+      expect(nativeTurns).toEqual([{ state: 'started' }, { state: 'finished' }])
+    } finally {
+      await client.shutdown()
+    }
   })
 })

@@ -67,13 +67,46 @@ function parseEntryArray(items: unknown[]): SubagentEntry[] | undefined {
   return parsed.length > 0 ? parsed : undefined
 }
 
+function parseJsonRecordFromText(output: unknown): Record<string, unknown> | undefined {
+  let rawText: string | undefined
+  if (typeof output === 'string') {
+    rawText = output
+  } else if (Array.isArray(output)) {
+    const parts = output
+      .map((item) => {
+        if (!isPlainRecord(item)) return undefined
+        if (item.type === 'text') return nonEmptyString(item.text)
+        if (item.type === 'content' && isPlainRecord(item.content) && item.content.type === 'text') {
+          return nonEmptyString(item.content.text)
+        }
+        return undefined
+      })
+      .filter((item): item is string => Boolean(item))
+    if (parts.length > 0) rawText = parts.join('\n')
+  }
+  if (!rawText) return undefined
+  const lineMatch = /(?:^|\r?\n)(\{[\s\S]*\})\s*$/.exec(rawText)
+  const candidate = lineMatch?.[1]
+  if (!candidate) return undefined
+  try {
+    const parsed: unknown = JSON.parse(candidate)
+    return isPlainRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function parseSubagentListEntries(output: unknown): SubagentEntry[] | undefined {
   const stateMap = parseAgentStateEntries(output)
   if (stateMap) return stateMap
-  if (Array.isArray(output)) return parseEntryArray(output)
-  if (!isPlainRecord(output)) return undefined
-  for (const key of ['subagents', 'agents', 'items']) {
-    const candidate = output[key]
+  if (Array.isArray(output)) {
+    const direct = parseEntryArray(output)
+    if (direct) return direct
+  }
+  const record = isPlainRecord(output) ? output : parseJsonRecordFromText(output)
+  if (!record) return undefined
+  for (const key of ['subagents', 'agents', 'members', 'items']) {
+    const candidate = record[key]
     if (Array.isArray(candidate)) {
       const parsed = parseEntryArray(candidate)
       if (parsed) return parsed

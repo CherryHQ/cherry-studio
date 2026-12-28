@@ -1776,6 +1776,42 @@ describe('AgentExecutionTimeline', () => {
       expect(screen.getByTestId('collapse-content-subagent_control:stop')).toHaveTextContent('Failed to stop child-1')
     })
 
+    it('renders subagent_control list entries from Antigravity swarm status JSON text output', async () => {
+      const user = userEvent.setup()
+      const statusText = [
+        'Created At: 2026-12-28T19:23:42+08:00',
+        'Completed At: 2026-12-28T19:23:42+08:00',
+        JSON.stringify({
+          title: 'P0 Implementation',
+          members: [
+            { name: 'impl-controls', role: 'worker', state: 'working', killed: false },
+            { name: 'impl-tasks', role: 'worker', state: 'waiting', killed: false }
+          ]
+        })
+      ].join('\n')
+      const listResponse = createToolResponse({
+        tool: { id: 'swarm', name: 'swarm', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'swarm',
+          action: 'list',
+          output: statusText
+        }
+      })
+
+      render(<AgentExecutionTimeline view={listResponse} />)
+      const headerBtn = screen.getByRole('button', { name: /List subagents/i })
+      expect(headerBtn).toHaveTextContent('2 subagents')
+      await user.click(headerBtn)
+
+      const content = screen.getByTestId('collapse-content-subagent_control:list')
+      expect(content).toHaveTextContent('impl-controls')
+      expect(content).toHaveTextContent('working')
+      expect(content).toHaveTextContent('impl-tasks')
+      expect(content).toHaveTextContent('waiting')
+    })
+
     it('renders claude:workflow through WorkflowTool', async () => {
       const user = userEvent.setup()
       const toolResponse = createToolResponse({

@@ -171,10 +171,134 @@ describe('ACP harness-specific tool projections', () => {
         antigravityPreset.protocol.projectToolCall?.({
           title: 'swarm',
           name: 'swarm',
-          rawInput: { action: 'add', name: 'worker-1', title: 'Audit workers' }
+          rawInput: {
+            action: 'add',
+            name: 'impl-controls',
+            brief: 'Implement runtime controls',
+            model: 'gemini-4-neon-high',
+            workspace: 'share'
+          },
+          rawOutput:
+            'Duration: 11s\n{"status":"added","name":"impl-controls","conversation_id":"2d48d069-83aa-4b06-b701-94674222832f","model_display_name":"Gemini Neon (High)"}'
         })
       )
-    ).toMatchObject({ kind: 'generic', name: 'swarm', title: 'Audit workers', category: 'subagent' })
+    ).toMatchObject({
+      kind: 'subagent',
+      description: 'impl-controls',
+      prompt: 'Implement runtime controls',
+      subagentType: 'swarm',
+      model: 'gemini-4-neon-high',
+      sessionId: '2d48d069-83aa-4b06-b701-94674222832f',
+      runInBackground: true
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'swarm',
+          name: 'swarm',
+          rawInput: { action: 'add', name: 'slice', brief: 'Audit slices', tasks: ['a', 'b'] }
+        })
+      )
+    ).toMatchObject({
+      kind: 'subagent',
+      description: 'slice (×2)',
+      prompt: 'Audit slices',
+      subagentType: 'swarm',
+      runInBackground: true
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'swarm',
+          name: 'swarm',
+          rawInput: { action: 'title', title: 'Audit workers' }
+        })
+      )
+    ).toMatchObject({
+      kind: 'generic',
+      name: 'swarm',
+      title: 'Audit workers',
+      category: 'subagent',
+      args: { title: 'Audit workers' }
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'swarm',
+          name: 'swarm',
+          rawInput: { action: 'status' }
+        })
+      )
+    ).toMatchObject({ kind: 'subagent_control', action: 'list' })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'swarm',
+          name: 'swarm',
+          rawInput: { action: 'kill', name: 'foundation' },
+          rawOutput: '{"status":"killed","name":"foundation","conversation_id":"59895b21-5e76-43ca-8085-63ec6e9cfb73"}'
+        })
+      )
+    ).toMatchObject({
+      kind: 'subagent_control',
+      action: 'stop',
+      targetLabel: 'foundation',
+      targetIds: ['59895b21-5e76-43ca-8085-63ec6e9cfb73']
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'swarm',
+          name: 'swarm',
+          rawInput: { action: 'model', name: 'impl-controls', model: 'claude-opus-5-5-high' }
+        })
+      )
+    ).toMatchObject({
+      kind: 'generic',
+      name: 'swarm',
+      title: 'impl-controls → claude-opus-5-5-high',
+      category: 'subagent'
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'post_message',
+          name: 'post_message',
+          rawInput: { text: '@impl-controls please rebase onto main' }
+        })
+      )
+    ).toMatchObject({
+      kind: 'subagent_control',
+      action: 'message',
+      targetLabel: '@impl-controls',
+      message: '@impl-controls please rebase onto main'
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'swarm_wait',
+          name: 'swarm_wait',
+          rawInput: { since: 12, mentions_only: true }
+        })
+      )
+    ).toMatchObject({ kind: 'subagent_control', action: 'wait', targetLabel: '#12' })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        antigravityPreset.protocol.projectToolCall?.({
+          title: 'read_board',
+          name: 'read_board',
+          rawInput: { since: 6 }
+        })
+      )
+    ).toMatchObject({ kind: 'subagent_control', action: 'list', title: '#6' })
 
     const qwenAdapter = createQwenAcpAdapter()
     expect(
