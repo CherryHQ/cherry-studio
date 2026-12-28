@@ -7443,8 +7443,6 @@
   "settings.redaction.hero.source_summary_redacted": "ตรวจสอบแล้ว {{checked}} คำขอ · ปกปิดข้อมูล {{redacted}} คำขอ · ตรงตามกฎเท่านั้น {{ruleOnly}} คำขอ",
   "settings.redaction.hero.sparkline_label": "แนวโน้มการปกปิดข้อมูลรายวัน",
   "settings.redaction.hero.stat_unrestored": "ยังไม่คืนค่า",
-  "settings.redaction.hero.subtitle": "ระบบจะปกปิดข้อมูลในทุกคำขอบนอุปกรณ์นี้ก่อนส่ง แล้วคืนค่าเดิมในคำตอบ",
-  "settings.redaction.hero.title": "ปกปิดข้อมูลจากผู้ให้บริการ",
   "settings.redaction.hero.today": "วันนี้",
   "settings.redaction.layers.local_model.desc": "โมเดล ONNX NER ในเครื่องที่เลือกติดตั้งได้ (ประมาณ 35 MB) ใช้บริบทเพื่อระบุชื่อ ที่อยู่ และข้อมูลรับรอง",
   "settings.redaction.layers.local_model.download_failed": "ดาวน์โหลดไม่สำเร็จ",

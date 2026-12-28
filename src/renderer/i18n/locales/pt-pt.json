@@ -7444,8 +7444,6 @@
   "settings.redaction.hero.source_summary_redacted": "Pedidos verificados {{checked}} · Com ocultação {{redacted}} · Apenas por regras {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Evolução diária da ocultação",
   "settings.redaction.hero.stat_unrestored": "Por repor",
-  "settings.redaction.hero.subtitle": "Os dados de cada pedido são ocultados neste dispositivo antes do envio e repostos nas respostas.",
-  "settings.redaction.hero.title": "Dados ocultos aos fornecedores",
   "settings.redaction.hero.today": "Hoje",
   "settings.redaction.layers.local_model.desc": "Modelo local ONNX NER opcional (~35 MB) para reconhecer nomes, endereços e credenciais com base no contexto.",
   "settings.redaction.layers.local_model.download_failed": "Falha na transferência",

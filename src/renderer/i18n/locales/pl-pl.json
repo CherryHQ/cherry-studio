@@ -7557,8 +7557,6 @@
   "settings.redaction.hero.source_summary_redacted": "Sprawdzono {{checked}} · Zamaskowano {{redacted}} · Tylko na podstawie reguł {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Dzienny trend maskowania",
   "settings.redaction.hero.stat_unrestored": "Nie przywrócono",
-  "settings.redaction.hero.subtitle": "Dane w każdym żądaniu są maskowane na urządzeniu przed wysłaniem i przywracane w odpowiedziach.",
-  "settings.redaction.hero.title": "Dane ukryte przed dostawcami",
   "settings.redaction.hero.today": "Dzisiaj",
   "settings.redaction.layers.local_model.desc": "Opcjonalny lokalny model ONNX NER (~35 MB) rozpoznaje imiona i nazwiska, adresy oraz dane logowania na podstawie kontekstu.",
   "settings.redaction.layers.local_model.download_failed": "Pobieranie nie powiodło się",

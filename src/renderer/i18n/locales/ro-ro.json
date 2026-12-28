@@ -7449,8 +7449,6 @@
   "settings.redaction.hero.source_summary_redacted": "Solicitări verificate {{checked}} · Cu date mascate {{redacted}} · Doar pe baza regulilor {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Evoluția zilnică a mascării",
   "settings.redaction.hero.stat_unrestored": "Nerestaurate",
-  "settings.redaction.hero.subtitle": "Datele din fiecare solicitare sunt mascate pe acest dispozitiv înainte de trimitere și restaurate în răspunsuri.",
-  "settings.redaction.hero.title": "Date ascunse furnizorilor",
   "settings.redaction.hero.today": "Astăzi",
   "settings.redaction.layers.local_model.desc": "Model local ONNX NER opțional (~35 MB) pentru identificarea numelor, adreselor și datelor de autentificare în funcție de context.",
   "settings.redaction.layers.local_model.download_failed": "Descărcare eșuată",
