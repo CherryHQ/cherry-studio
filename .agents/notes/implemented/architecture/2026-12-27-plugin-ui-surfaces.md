@@ -127,6 +127,8 @@ flowchart TD
 
 GitHub still ships built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omits that registration, installs the verified package and exercises one owner per contribution. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution. Changing the default requires parity beyond this trial.
 
+The [proposed host extension contract](../../proposed/architecture/2026-12-28-plugin-host-extensions.md) would replace the mapping from packaged declarations to slots, including the defaults and identities used for preferences. This decision continues to govern activation, scoped reads, action checks, isolated pages and accepted work.
+
 ## Consequences
 
 Compact slots update with no page mounted. Reopening a crashed page reads the current model and can lose unsaved page state. The draft stays with the host and retains its original commit. An isolated page does not isolate the server or grant it additional permissions.
