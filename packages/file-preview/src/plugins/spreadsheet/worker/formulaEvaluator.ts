@@ -9,11 +9,9 @@
  *   callbacks are wrapped as FormulaError('#ERROR!', ...) and thrown instead of returning #NAME?.
  *   Therefore unknown function -> unevaluated is covered by the fallback rule that any parse() throw is unevaluated;
  *   it does not depend on the thrown object's error code.
- * - The boundary between throwing and legitimate returned error codes matches the semantics in doc 03 section 2.
- *   #NAME? may come from either a returned value or a wrapped throw in the library; both are classified as
- *   unevaluated here, matching the documented result.
+ * - A workbook can also store #NAME? as a known cell value. Preserve it through references so IFERROR can handle it.
  */
-import type { ParserCellRef, ParserRangeRef } from 'fast-formula-parser'
+import type { FormulaErrorClass, ParserCellRef, ParserRangeRef } from 'fast-formula-parser'
 import FormulaParser from 'fast-formula-parser'
 
 import { CUSTOM_FORMULA_FUNCTIONS } from './formulaFunctions'
@@ -24,15 +22,17 @@ export interface FormulaCellRef {
   col: number
 }
 
+type FormulaValue = string | number | boolean | null | FormulaErrorClass
+
 export interface EvalContext {
   /** Returns the raw cell value. Formula cells return their evaluated result and trigger recursive evaluation. */
-  getCellValue(ref: FormulaCellRef): string | number | boolean | null
+  getCellValue(ref: FormulaCellRef): FormulaValue
 }
 
 export interface EvalOutcome {
   state: 'evaluated' | 'unevaluated'
-  /** Present when evaluated. Legal error results such as #DIV/0! are represented as strings. */
-  value?: string | number | boolean | null
+  /** Keep errors typed until the final display value so dependent formulas can inspect them. */
+  value?: FormulaValue
 }
 
 export interface FormulaEvaluator {
@@ -48,10 +48,14 @@ const MAX_RANGE_CELLS = 100_000
 /** In-loop deadline check interval for onRange, in cells. */
 const RANGE_DEADLINE_CHECK_INTERVAL = 1024
 
-/** Legitimate Excel error codes returned by parse() that mean unsupported/unresolvable, not a valid result. */
-const UNEVALUATED_ERROR_CODES = new Set(['#NAME?'])
+// The parser interns errors constructed with just a code. A message gives stored #NAME? its own identity.
+const STORED_NAME_ERROR = new FormulaParser.FormulaError('#NAME?', 'Stored workbook error')
 
 const UNEVALUATED_OUTCOME: EvalOutcome = { state: 'unevaluated' }
+
+export function workbookFormulaError(code: string): FormulaErrorClass {
+  return code === STORED_NAME_ERROR.error ? STORED_NAME_ERROR : new FormulaParser.FormulaError(code)
+}
 
 function makeKey(ref: FormulaCellRef): string {
   return `${ref.sheet}!${ref.row}:${ref.col}`
@@ -131,10 +135,10 @@ export function createFormulaEvaluator(ctx: EvalContext, budgetMs: number): Form
 
   function classifyParseResult(result: unknown): EvalOutcome {
     if (result instanceof FormulaParser.FormulaError) {
-      if (UNEVALUATED_ERROR_CODES.has(result.error)) {
+      if (result.error === STORED_NAME_ERROR.error && result !== STORED_NAME_ERROR) {
         return UNEVALUATED_OUTCOME
       }
-      return { state: 'evaluated', value: result.error }
+      return { state: 'evaluated', value: result }
     }
     return { state: 'evaluated', value: normalizeValue(result) }
   }

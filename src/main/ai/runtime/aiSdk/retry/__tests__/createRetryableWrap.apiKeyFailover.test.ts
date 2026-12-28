@@ -1,3 +1,4 @@
+import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { APICallError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
@@ -13,6 +14,17 @@ function makeApiError(statusCode: number): APICallError {
     requestBodyValues: {},
     statusCode,
     isRetryable: statusCode === 429 || statusCode >= 500
+  })
+}
+
+function makeRateLimited(headers: Record<string, string>): APICallError {
+  return new APICallError({
+    message: 'rate limited',
+    url: 'https://api.test/v1',
+    requestBodyValues: {},
+    statusCode: 429,
+    isRetryable: true,
+    responseHeaders: headers
   })
 }
 
@@ -221,6 +233,51 @@ describe('createRetryableWrap API key failover', () => {
     expect(attempts).toEqual(['key-1', 'key-2', 'fallback-model'])
   })
 
+  it.each([
+    { first: 400, second: 503, maxAttempts: 1, expected: [8192, 4096] },
+    { first: 503, second: 400, maxAttempts: 3, expected: [8192, 8192, 4096] }
+  ])(
+    'shares replacement-key retries between budget and transient failures ($first then $second)',
+    async ({ first, second, maxAttempts, expected }) => {
+      const budgets: number[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        budgets.push(JSON.parse(String(init?.body)).max_tokens)
+        const status = [first, second][budgets.length - 1]
+        if (status) {
+          const message = status === 400 ? 'max_tokens must be at most 4096' : 'temporary failure'
+          return Response.json({ error: { message } }, { status, headers: { 'retry-after': '0.001' } })
+        }
+        return Response.json({
+          id: 'answer',
+          created: 0,
+          model: 'gpt-4o',
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'ok' },
+              finish_reason: 'stop'
+            }
+          ]
+        })
+      }
+      const primary = createOpenAI({
+        apiKey: 'primary',
+        fetch: async () => Response.json({ error: { message: 'invalid key' } }, { status: 401 })
+      }).chat('gpt-4o')
+      const replacement = createOpenAI({ apiKey: 'replacement', fetch: providerFetch }).chat('gpt-4o')
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(replacement)],
+        retryPolicy: { ...policy(true), maxAttempts },
+        requestRepairRetries: maxAttempts,
+        fallbacks: []
+      })!
+      const result = wrap(primary).doGenerate({ prompt: [], maxOutputTokens: 8192 })
+      if (maxAttempts === 1) await expect(result).rejects.toThrow()
+      else await expect(result).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+      expect(budgets).toEqual(expected)
+    }
+  )
+
   it('retries a replacement key for transient errors before cross-model fallback', async () => {
     vi.useFakeTimers()
     try {
@@ -232,7 +289,7 @@ describe('createRetryableWrap API key failover', () => {
           attempts.push('key-2')
           throw makeApiError(503)
         })
-        .mockImplementationOnce(async () => {
+        .mockImplementation(async () => {
           attempts.push('key-2')
           return okResult
         })
@@ -247,11 +304,13 @@ describe('createRetryableWrap API key failover', () => {
         throw makeApiError(401)
       })
 
-      const pending = wrap!(makeFakeLanguageModel('same-model', primaryGenerate)).doGenerate({ prompt: [] })
+      const model = wrap!(makeFakeLanguageModel('same-model', primaryGenerate))
+      const pending = model.doGenerate({ prompt: [] })
       await vi.advanceTimersByTimeAsync(2_000)
       await pending
 
-      expect(attempts).toEqual(['key-1', 'key-2', 'key-2'])
+      await model.doGenerate({ prompt: [] })
+      expect(attempts).toEqual(['key-1', 'key-2', 'key-2', 'key-2'])
       expect(onRetryEvent).toHaveBeenCalledTimes(3)
       expect(onRetryEvent).toHaveBeenNthCalledWith(
         1,
@@ -389,5 +448,503 @@ describe('createRetryableWrap API key failover', () => {
       { type: 'error', error: streamError }
     ])
     expect(fallbackStream).not.toHaveBeenCalled()
+  })
+
+  it('waits the advertised Retry-After before reusing the last rate-limited key', async () => {
+    vi.useFakeTimers()
+    try {
+      const started = Date.now()
+      const attempts: string[] = []
+      const record = (name: string) => attempts.push(`${name}@${Date.now() - started}`)
+      const primaryGenerate = vi.fn(async () => {
+        record('key-1')
+        throw makeRateLimited({ 'retry-after': '120' })
+      })
+      const secondKeyGenerate = vi
+        .fn<() => Promise<typeof okResult>>()
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          throw makeRateLimited({ 'retry-after': '120' })
+        })
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          return okResult
+        })
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const pending = wrap(makeFakeLanguageModel('same-model', primaryGenerate)).doGenerate({ prompt: [] })
+
+      await vi.advanceTimersByTimeAsync(119_999)
+      expect(attempts).toEqual(['key-1@0', 'key-2@0'])
+
+      await vi.advanceTimersByTimeAsync(1)
+      const result = await pending
+
+      expect(attempts).toEqual(['key-1@0', 'key-2@0', 'key-2@120000'])
+      expect(result.content).toEqual(okResult.content)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['retry-after-ms', 1_500],
+    ['retry-after as an HTTP date', 3_000]
+  ])('honours %s from the last rate-limited key', async (header, expectedDelayMs) => {
+    vi.useFakeTimers({ now: new Date('2026-12-13T00:00:00.000Z') })
+    try {
+      const started = Date.now()
+      const attempts: string[] = []
+      const record = (name: string) => attempts.push(`${name}@${Date.now() - started}`)
+      const headers = (): Record<string, string> =>
+        header === 'retry-after-ms'
+          ? { 'retry-after-ms': String(expectedDelayMs) }
+          : { 'retry-after': new Date(Date.now() + expectedDelayMs).toUTCString() }
+      const primaryGenerate = vi.fn(async () => {
+        record('key-1')
+        throw makeRateLimited(headers())
+      })
+      const secondKeyGenerate = vi
+        .fn<() => Promise<unknown>>()
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          throw makeRateLimited(headers())
+        })
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          return okResult
+        })
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const pending = wrap(makeFakeLanguageModel('same-model', primaryGenerate)).doGenerate({ prompt: [] })
+
+      await vi.advanceTimersByTimeAsync(expectedDelayMs - 1)
+      expect(attempts).toEqual(['key-1@0', 'key-2@0'])
+
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+
+      expect(attempts).toEqual(['key-1@0', 'key-2@0', `key-2@${expectedDelayMs}`])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not wait when every key fails without a Retry-After hint', async () => {
+    const primaryGenerate = vi.fn().mockRejectedValue(makeApiError(429))
+    const secondKeyGenerate = vi.fn().mockRejectedValue(makeApiError(429))
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+      fallbacks: [],
+      retryPolicy: policy(false)
+    })!
+
+    await expect(
+      wrap(makeFakeLanguageModel('same-model', primaryGenerate)).doGenerate({ prompt: [] })
+    ).rejects.toMatchObject({
+      errors: [expect.anything(), expect.anything()]
+    })
+    expect(primaryGenerate).toHaveBeenCalledTimes(1)
+    expect(secondKeyGenerate).toHaveBeenCalledTimes(1)
+  })
+
+  function makeQuotaRateLimited(headers: Record<string, string>) {
+    return new APICallError({
+      message: 'quota exhausted',
+      url: 'https://api.test/v1',
+      requestBodyValues: {},
+      statusCode: 429,
+      isRetryable: false,
+      responseHeaders: headers
+    })
+  }
+
+  async function settledOutcome<T>(pending: PromiseLike<T>) {
+    let outcome: { status: 'fulfilled'; value: T } | { status: 'rejected'; reason: unknown } | undefined
+    pending.then(
+      (value) => {
+        outcome = { status: 'fulfilled', value }
+      },
+      (reason) => {
+        outcome = { status: 'rejected', reason }
+      }
+    )
+    for (let index = 0; index < 20 && outcome === undefined; index += 1) {
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    return outcome
+  }
+
+  it.each([
+    ['retry-after over five minutes', { 'retry-after': '300.001' }],
+    ['retry-after-ms over five minutes', { 'retry-after-ms': '300001' }],
+    ['malformed retry-after numeric prefix', { 'retry-after': '120seconds' }],
+    ['malformed retry-after list', { 'retry-after': '1, 120' }],
+    ['malformed retry-after-ms suffix', { 'retry-after-ms': '1500ms' }],
+    ['malformed retry-after-ms with a valid fallback', { 'retry-after-ms': '1500ms', 'retry-after': '1' }],
+    ['conflicting hints where milliseconds exceed the cap', { 'retry-after-ms': '600000', 'retry-after': '1' }]
+  ])('fails fast on %s from the last rate-limited key', async (_label, headers) => {
+    vi.useFakeTimers()
+    try {
+      const secondKeyGenerate = vi.fn().mockRejectedValue(makeRateLimited(headers))
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const outcome = await settledOutcome(
+        wrap(makeFakeLanguageModel('same-model', vi.fn().mockRejectedValue(makeApiError(401)))).doGenerate({
+          prompt: []
+        })
+      )
+
+      expect(outcome).toMatchObject({ status: 'rejected' })
+      expect(secondKeyGenerate).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fails fast when an HTTP-date hint exceeds five minutes', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-13T00:00:00.000Z') })
+    try {
+      const secondKeyGenerate = vi
+        .fn()
+        .mockRejectedValue(makeRateLimited({ 'retry-after': new Date(Date.now() + 301_000).toUTCString() }))
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const outcome = await settledOutcome(
+        wrap(makeFakeLanguageModel('same-model', vi.fn().mockRejectedValue(makeApiError(401)))).doGenerate({
+          prompt: []
+        })
+      )
+
+      expect(outcome).toMatchObject({ status: 'rejected' })
+      expect(secondKeyGenerate).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('accepts a Retry-After exactly at the five-minute cap', async () => {
+    vi.useFakeTimers()
+    try {
+      const started = Date.now()
+      const attempts: string[] = []
+      const record = (name: string) => attempts.push(`${name}@${Date.now() - started}`)
+      const secondKeyGenerate = vi
+        .fn<() => Promise<typeof okResult>>()
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          throw makeRateLimited({ 'retry-after': '300' })
+        })
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          return okResult
+        })
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const pending = wrap(
+        makeFakeLanguageModel(
+          'same-model',
+          vi.fn(async () => {
+            record('key-1')
+            throw makeApiError(401)
+          })
+        )
+      ).doGenerate({ prompt: [] })
+
+      await vi.advanceTimersByTimeAsync(299_999)
+      expect(attempts).toEqual(['key-1@0', 'key-2@0'])
+
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(attempts).toEqual(['key-1@0', 'key-2@0', 'key-2@300000'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['retry-after-ms', 300_000, () => ({ 'retry-after-ms': '300000' })],
+    ['retry-after as an HTTP date', 300_000, () => ({ 'retry-after': new Date(Date.now() + 300_000).toUTCString() })]
+  ])('accepts %s exactly at the five-minute cap', async (_label, expectedDelayMs, headers) => {
+    vi.useFakeTimers({ now: new Date('2026-12-13T00:00:00.000Z') })
+    try {
+      const started = Date.now()
+      const attempts: string[] = []
+      const record = (name: string) => attempts.push(`${name}@${Date.now() - started}`)
+      const secondKeyGenerate = vi
+        .fn<() => Promise<typeof okResult>>()
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          throw makeRateLimited(headers())
+        })
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          return okResult
+        })
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const pending = wrap(
+        makeFakeLanguageModel(
+          'same-model',
+          vi.fn(async () => {
+            record('key-1')
+            throw makeApiError(401)
+          })
+        )
+      ).doGenerate({ prompt: [] })
+
+      await vi.advanceTimersByTimeAsync(expectedDelayMs - 1)
+      expect(attempts).toEqual(['key-1@0', 'key-2@0'])
+
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(attempts).toEqual(['key-1@0', 'key-2@0', `key-2@${expectedDelayMs}`])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('prefers retry-after-ms over a conflicting retry-after value', async () => {
+    vi.useFakeTimers()
+    try {
+      const started = Date.now()
+      const attempts: string[] = []
+      const record = (name: string) => attempts.push(`${name}@${Date.now() - started}`)
+      const secondKeyGenerate = vi
+        .fn<() => Promise<typeof okResult>>()
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          throw makeRateLimited({ 'retry-after-ms': '1500', 'retry-after': '600' })
+        })
+        .mockImplementationOnce(async () => {
+          record('key-2')
+          return okResult
+        })
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const pending = wrap(
+        makeFakeLanguageModel(
+          'same-model',
+          vi.fn(async () => {
+            record('key-1')
+            throw makeApiError(401)
+          })
+        )
+      ).doGenerate({ prompt: [] })
+
+      await vi.advanceTimersByTimeAsync(1499)
+      expect(attempts).toEqual(['key-1@0', 'key-2@0'])
+
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(attempts).toEqual(['key-1@0', 'key-2@0', 'key-2@1500'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not wait again for a cached exhausted key on a later tool step', async () => {
+    vi.useFakeTimers()
+    try {
+      const attempts: string[] = []
+      const secondKeyGenerate = vi.fn(async () => {
+        attempts.push('key-2')
+        throw makeRateLimited({ 'retry-after': '120' })
+      })
+      const fallbackGenerate = vi
+        .fn<() => Promise<typeof okResult | typeof toolCallResult>>()
+        .mockImplementationOnce(async () => {
+          attempts.push('fallback')
+          return toolCallResult
+        })
+        .mockImplementationOnce(async () => {
+          attempts.push('fallback')
+          return okResult
+        })
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [fallbackOf(makeFakeLanguageModel('fallback-model', fallbackGenerate))],
+        retryPolicy: policy(true)
+      })!
+      const primaryGenerate = vi.fn(async () => {
+        attempts.push('key-1')
+        throw makeApiError(401)
+      })
+      const wrapped = wrap(makeFakeLanguageModel('same-model', primaryGenerate))
+
+      const first = wrapped.doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(120_000)
+      await expect(first).resolves.toMatchObject({ content: toolCallResult.content })
+      expect(attempts).toEqual(['key-1', 'key-2', 'key-2', 'fallback'])
+
+      const outcome = await settledOutcome(wrapped.doGenerate({ prompt: [] }))
+      expect(outcome).toMatchObject({ status: 'fulfilled', value: { content: okResult.content } })
+      expect(attempts).toEqual(['key-1', 'key-2', 'key-2', 'fallback', 'fallback'])
+      expect(secondKeyGenerate).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the replacement key transient budget when spending the delayed attempt', async () => {
+    vi.useFakeTimers()
+    try {
+      const attempts: string[] = []
+      const secondKeyGenerate = vi
+        .fn<() => Promise<typeof okResult>>()
+        .mockImplementationOnce(async () => {
+          attempts.push('key-2')
+          throw makeApiError(503)
+        })
+        .mockImplementationOnce(async () => {
+          attempts.push('key-2')
+          throw makeRateLimited({ 'retry-after': '120' })
+        })
+        .mockImplementationOnce(async () => {
+          attempts.push('key-2')
+          throw makeApiError(503)
+        })
+        .mockImplementation(async () => {
+          attempts.push('key-2')
+          return okResult
+        })
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: { ...policy(true), maxAttempts: 1 }
+      })!
+      const primaryGenerate = vi.fn(async () => {
+        attempts.push('key-1')
+        throw makeApiError(401)
+      })
+      const outcome = wrap(makeFakeLanguageModel('same-model', primaryGenerate))
+        .doGenerate({ prompt: [] })
+        .then(
+          (value) => ({ status: 'fulfilled' as const, value }),
+          (error) => ({ status: 'rejected' as const, error })
+        )
+
+      await vi.advanceTimersByTimeAsync(122_000)
+      const result = await outcome
+
+      expect(result.status).toBe('rejected')
+      expect(attempts).toEqual(['key-1', 'key-2', 'key-2', 'key-2'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps repaired request options when spending the delayed attempt on a replacement key', async () => {
+    const budgets: number[] = []
+    const replacementFetch: typeof fetch = async (_url, init) => {
+      budgets.push(JSON.parse(String(init?.body)).max_tokens)
+      const status = [400, 429, 503][budgets.length - 1]
+      if (status === 400) {
+        return Response.json({ error: { message: 'max_tokens must be at most 4096' } }, { status })
+      }
+      if (status === 429) {
+        return Response.json({ error: { message: 'rate limited' } }, { status, headers: { 'retry-after': '0.01' } })
+      }
+      if (status === 503) {
+        return Response.json(
+          { error: { message: 'temporary failure' } },
+          { status, headers: { 'retry-after': '0.001' } }
+        )
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'gpt-4o',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const primary = createOpenAI({
+      apiKey: 'primary',
+      fetch: async () => Response.json({ error: { message: 'invalid key' } }, { status: 401 })
+    }).chat('gpt-4o')
+    const replacement = createOpenAI({ apiKey: 'replacement', fetch: replacementFetch }).chat('gpt-4o')
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [fallbackOf(replacement)],
+      retryPolicy: { ...policy(true), maxAttempts: 1 },
+      requestRepairRetries: 1,
+      fallbacks: []
+    })!
+
+    await expect(wrap(primary).doGenerate({ prompt: [], maxOutputTokens: 8192 })).rejects.toThrow()
+    expect(budgets).toEqual([8192, 4096, 4096])
+  })
+
+  it('does not wait to reuse a key after an explicitly non-retryable 429', async () => {
+    vi.useFakeTimers()
+    try {
+      const secondKeyGenerate = vi.fn().mockRejectedValue(makeQuotaRateLimited({ 'retry-after': '120' }))
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const outcome = await settledOutcome(
+        wrap(makeFakeLanguageModel('same-model', vi.fn().mockRejectedValue(makeApiError(401)))).doGenerate({
+          prompt: []
+        })
+      )
+
+      expect(outcome).toMatchObject({
+        status: 'rejected',
+        reason: {
+          errors: [expect.anything(), expect.objectContaining({ statusCode: 429, isRetryable: false })]
+        }
+      })
+      expect(secondKeyGenerate).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still rotates away from a non-retryable 429 to another key without waiting', async () => {
+    vi.useFakeTimers()
+    try {
+      const secondKeyGenerate = vi.fn().mockResolvedValue(okResult)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const outcome = await settledOutcome(
+        wrap(
+          makeFakeLanguageModel('same-model', vi.fn().mockRejectedValue(makeQuotaRateLimited({ 'retry-after': '120' })))
+        ).doGenerate({ prompt: [] })
+      )
+
+      expect(outcome).toMatchObject({ status: 'fulfilled', value: { content: okResult.content } })
+      expect(secondKeyGenerate).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

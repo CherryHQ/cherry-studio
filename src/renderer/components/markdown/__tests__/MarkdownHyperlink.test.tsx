@@ -1,4 +1,4 @@
-import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,15 +26,19 @@ describe('Hyperlink context menu', () => {
 
   it('opens a website preview through its conversation while preserving modified clicks', async () => {
     vi.useRealTimers()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup()
-    const href = 'https://example.com/a%20b'
+    const href = 'https://example.com/wiki/C%23'
     render(
       <Link href={href} openExternalUrl={openExternalUrl}>
         Website
       </Link>
     )
     await user.hover(screen.getByRole('link', { name: 'Website' }))
-    const preview = await screen.findByRole('link', { name: /Website preview/ })
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    const preview = screen.getByRole('link', { name: /Website preview/ })
+    expect(preview).toHaveAttribute('href', href)
+    expect(preview).toHaveTextContent('https://example.com/wiki/C#')
     for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) {
       const event = createEvent.click(preview, { [modifier]: true })
       fireEvent(preview, event)
@@ -59,11 +63,13 @@ describe('Hyperlink context menu', () => {
   })
 
   it.each([
-    ['https://example.com/a%20b', 'https://example.com/a b'],
-    ['https://example.com/%broken', 'https://example.com/%broken']
+    'https://example.com/a%20b',
+    'https://example.com/search?q=C%2B%2B&team=R%26D',
+    'https://example.com/projects/team%2Fapp',
+    'https://example.com/%broken'
   ])(
-    'loads metadata only after hovering, preserving URL decoding and malformed escapes: %s',
-    async (href, expected) => {
+    'loads metadata only after hovering without rewriting encoded delimiters or malformed escapes: %s',
+    async (href) => {
       metadataHook.mockReturnValue({ metadata: {}, isLoading: true, parseMetadata })
       render(
         <Hyperlink href={href}>
@@ -75,13 +81,14 @@ describe('Hyperlink context menu', () => {
       await act(() => vi.advanceTimersByTimeAsync(499))
       expect(parseMetadata).not.toHaveBeenCalled()
       await act(() => vi.advanceTimersByTimeAsync(1))
-      expect(metadataHook).toHaveBeenCalledWith(expected, expect.any(Array))
+      expect(metadataHook).toHaveBeenCalledWith(href, expect.any(Array))
       expect(parseMetadata).toHaveBeenCalledOnce()
     }
   )
 
   it('restores keyboard preview after tabbing away without reopening on menu focus restoration', async () => {
     vi.useRealTimers()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup()
     render(
       <>
@@ -93,18 +100,20 @@ describe('Hyperlink context menu', () => {
     )
     const link = screen.getByRole('link', { name: 'Website' })
     await user.tab()
-    await waitFor(() => expect(screen.getByText('Website preview')).toBeVisible())
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(screen.getByText('Website preview')).toBeVisible()
     fireEvent.contextMenu(link)
     // Model the menu taking focus and returning it on Escape.
     act(() => link.blur())
     act(() => link.focus())
-    await act(() => new Promise((resolve) => setTimeout(resolve, 600)))
+    await act(() => vi.advanceTimersByTimeAsync(600))
     expect(screen.queryByText('Website preview')).not.toBeInTheDocument()
     await user.tab()
     expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus()
     await user.tab({ shift: true })
     expect(link).toHaveFocus()
-    await waitFor(() => expect(screen.getByText('Website preview')).toBeVisible())
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(screen.getByText('Website preview')).toBeVisible()
   })
 
   it.each([100, 600])('suppresses pending and visible previews after right-click at %i ms', async (delay) => {

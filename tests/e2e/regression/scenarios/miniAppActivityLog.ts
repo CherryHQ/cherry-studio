@@ -53,7 +53,7 @@ export async function miniAppActivityLog(app: RegressionApp, page: Page, testInf
   const tile = page.getByRole('main').getByRole('button', { name, exact: true })
   const detail = page.getByRole('dialog', { name, exact: true })
   const openDetail = async () => {
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await tile.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'View details', exact: true }).click()
     await expect(detail).toBeVisible()

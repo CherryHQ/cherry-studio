@@ -6,7 +6,7 @@ import type { Editor } from '@tiptap/core'
 import { AllSelection, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { Folder } from 'lucide-react'
-import { type HTMLAttributes, type ReactNode, useEffect } from 'react'
+import { type HTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUI from '@cherrystudio/ui'
@@ -14,6 +14,7 @@ import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { serializeComposerDocument } from '../composerDraft'
+import { insertComposerTokenAtCursor } from '../composerInputAdapter'
 import { createComposerEditorPreset } from '../composerPreset'
 import { COMPOSER_TOKEN_NODE_NAME } from '../ComposerTokenNode'
 import { createPromptVariableContent, selectPromptVariableToken } from '../promptVariables'
@@ -21,9 +22,11 @@ import { PromptVariableToken } from '../PromptVariableToken'
 import {
   ACTIVE_COMPOSER_INPUT_TOKEN_KINDS,
   type ComposerDraftToken,
+  createComposerSkillCommandToken,
   type PromptVariableComposerInputToken
 } from '../tokens'
 import { composerInputTokenComponentByKind, ComposerToken, FileComposerToken } from '../tokenView'
+import { buildComposerQueuedPayload } from '../variants/shared/composerQueuedPayload'
 
 const ipcRequestMock = vi.hoisted(() => vi.fn())
 const imagePreviewShowMock = vi.hoisted(() => vi.fn())
@@ -101,22 +104,23 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       align: _align,
       side: _side,
       sideOffset: _sideOffset,
+      collisionPadding: _collisionPadding,
       onOpenAutoFocus,
       onCloseAutoFocus,
+      onEscapeKeyDown: _onEscapeKeyDown,
       ...props
     }: HTMLAttributes<HTMLDivElement> & {
       align?: string
       side?: string
       sideOffset?: number
+      collisionPadding?: number
       onOpenAutoFocus?: (event: { preventDefault: () => void }) => void
       onCloseAutoFocus?: (event: { preventDefault: () => void }) => void
+      onEscapeKeyDown?: () => void
     } & { ref?: { current: HTMLDivElement | null } }) => {
       const { open, triggerRef } = React.use(PopoverContext)
       const contentRef = React.useRef<HTMLDivElement | null>(null)
       const previousOpenRef = React.useRef(open)
-      void _align
-      void _side
-      void _sideOffset
 
       React.useEffect(() => {
         if (!open) return
@@ -166,9 +170,17 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </div>
       )
     },
+    PopoverAnchor: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Textarea: {
+      Input: ({
+        ref,
+        ...props
+      }: TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: React.Ref<HTMLTextAreaElement> }) => (
+        <textarea ref={ref} {...props} />
+      )
+    },
     PopoverTrigger: ({ children, asChild: _asChild }: { children: ReactNode; asChild?: boolean }) => {
       const { triggerRef } = React.use(PopoverContext)
-      void _asChild
 
       if (!React.isValidElement(children)) return children
 
@@ -200,21 +212,13 @@ const readPastedTextMock = vi.fn()
 beforeEach(() => {
   MockCacheUtils.resetMocks()
   ipcRequestMock.mockReset()
-  ipcRequestMock.mockResolvedValue(undefined)
+  ipcRequestMock.mockImplementation(async (route: string, input: { path: string }) =>
+    route === 'file.read_text' ? readPastedTextMock(input.path) : undefined
+  )
   imagePreviewShowMock.mockReset()
   imagePreviewShowMock.mockResolvedValue(undefined)
   readPastedTextMock.mockReset()
   readPastedTextMock.mockResolvedValue('第一段粘贴文本\n第二段粘贴文本')
-  Object.defineProperty(window, 'api', {
-    value: {
-      ...window.api,
-      fs: {
-        ...window.api?.fs,
-        readText: readPastedTextMock
-      }
-    },
-    configurable: true
-  })
 })
 
 const promptVariableToken: PromptVariableComposerInputToken = {
@@ -630,6 +634,26 @@ describe('ComposerToken', () => {
     })
   })
 
+  it.each([
+    [39_321_576, '37 MiB (39,321,576 B)'],
+    [39_321_577, '37 MiB (39,321,577 B)'],
+    [40_000_000, '38 MiB (40,000,000 B)']
+  ])('shows the exact WAV size at %i bytes for comparison with the audio limit', (size, expected) => {
+    const file = createFileMetadata({
+      name: 'clip.wav',
+      origin_name: 'clip.wav',
+      path: '/tmp/clip.wav',
+      size,
+      ext: '.wav',
+      type: FILE_TYPE.AUDIO
+    })
+    const { container } = render(
+      <ComposerToken token={{ id: 'file:audio', kind: 'file', label: 'clip.wav', payload: file }} />
+    )
+
+    expectTokenPathTooltip(container, file.path, expected)
+  })
+
   it('renders text and code file tokens with code variant metadata', () => {
     const { container } = render(
       <ComposerToken
@@ -649,7 +673,7 @@ describe('ComposerToken', () => {
       />
     )
 
-    expectTokenPathTooltip(container, '/tmp/config.schema.ts', '3.0 KB')
+    expectTokenPathTooltip(container, '/tmp/config.schema.ts', '3.0 KiB (3,072 B)')
   })
 
   it('shows pasted text preview with a right-aligned restore action', async () => {
@@ -1056,20 +1080,34 @@ describe('ComposerToken', () => {
     expect(screen.queryByTestId('composer-token-tooltip')).toBeNull()
   })
 
-  it('unwraps prompt text before showing a quote tooltip fallback', () => {
-    render(
-      <ComposerToken
-        token={{
-          id: 'quote:1',
-          kind: 'quote',
-          label: 'Quote',
-          promptText: '<blockquote>\n\nSelected message text\n</blockquote>'
-        }}
-      />
-    )
+  it('wraps quoted text inline in both editable and read-only tokens while unwrapping it for the tooltip fallback', () => {
+    const token = {
+      id: 'quote:1',
+      kind: 'quote' as const,
+      label: 'Quote',
+      promptText: '<blockquote>\n\nSelected message text\n</blockquote>'
+    }
+    const { container, rerender } = render(<ComposerToken token={token} />)
 
+    // Regression: quote chips previously used inline-flex + truncate, keeping long quotes on one
+    // overflowing line instead of wrapping inline across lines.
+    const expectWrappingQuoteChip = () => {
+      const chip = container.querySelector('[data-composer-token-kind="quote"]')
+      const preview = container.querySelector('[data-composer-token-preview="quote"]')
+      expect(chip).toHaveClass('inline')
+      expect(chip).not.toHaveClass('inline-flex')
+      expect(preview).toHaveTextContent('Selected message text')
+      expect(preview).toHaveClass('wrap-anywhere', 'whitespace-normal')
+      expect(preview).not.toHaveClass('truncate')
+    }
+
+    expectWrappingQuoteChip()
+    expect(container).not.toHaveTextContent('Quote')
     expect(screen.getByTestId('composer-token-tooltip-content')).toHaveTextContent('Selected message text')
     expect(screen.getByTestId('composer-token-tooltip-content')).not.toHaveTextContent('<blockquote>')
+
+    rerender(<ComposerToken token={token} readOnly />)
+    expectWrappingQuoteChip()
   })
 
   it('renders skill tokens without a popover and exposes inline remove on the icon', () => {
@@ -1393,7 +1431,7 @@ describe('ComposerToken', () => {
       editor!.commands.keyboardShortcut('Backspace')
     })
 
-    expect(serializeComposerDocument(editor!).text).toBe(' Reply')
+    expect(serializeComposerDocument(editor!).text).toBe('Reply')
   })
 
   it('keeps normal token Backspace behavior on the shared insertion path', async () => {
@@ -1427,7 +1465,7 @@ describe('ComposerToken', () => {
       editor!.commands.keyboardShortcut('Backspace')
     })
 
-    expect(serializeComposerDocument(editor!).text).toBe(' Reply')
+    expect(serializeComposerDocument(editor!).text).toBe('Reply')
   })
 
   it('removes a file token from the default node view action', async () => {
@@ -1512,6 +1550,84 @@ describe('ComposerToken', () => {
     })
 
     expect(serializeComposerDocument(editor!).text).toBe('<blockquote>\n\nSelected message text\n</blockquote>')
+  })
+
+  it('previews a reply token and reopens its draft to edit in place', async () => {
+    const replyToken: ComposerDraftToken = {
+      id: 'reply:1',
+      kind: 'reply',
+      label: 'Reply',
+      description: 'Selected message text',
+      sourceMessageId: 'source-message',
+      promptText: '<blockquote>\n\nSelected message text\n</blockquote>\nFirst reply'
+    }
+    let editor: Editor | null = null
+    const { container } = render(<ComposerEditorHarness text="" onEditor={(nextEditor) => (editor = nextEditor)} />)
+
+    await waitFor(() => expect(editor).not.toBeNull())
+
+    act(() => {
+      editor!.chain().focus().insertComposerToken(replyToken).run()
+    })
+
+    const chip = container.querySelector('[data-composer-token-kind="reply"]') as HTMLElement
+    const previewText = chip.querySelector('[data-composer-token-preview="reply"]')
+    expect(chip).not.toHaveTextContent('Reply')
+    expect(chip).not.toHaveTextContent('Selected message text')
+    // Regression: reply chips and their PopoverAnchor wrapper previously used inline-flex + truncate,
+    // preventing long reply text from wrapping across lines inside the composer.
+    expect(chip).toHaveClass('inline')
+    expect(chip).not.toHaveClass('inline-flex')
+    expect(chip.closest('[data-composer-token-node]')?.querySelector('.inline-flex[class*="max-w-full"]')).toBeNull()
+    expect(chip.querySelector('[data-composer-token-preview="quote"]')).toBeNull()
+    expect(previewText).toHaveTextContent('First reply')
+    expect(previewText).toHaveClass('wrap-anywhere', 'whitespace-normal')
+    expect(previewText).not.toHaveClass('truncate')
+    expect(screen.getByTestId('composer-token-tooltip')).toHaveAttribute(
+      'data-content-class-name',
+      expect.stringContaining('bg-popover')
+    )
+    const preview = screen.getByTestId('composer-token-tooltip-content')
+    expect(preview).toHaveTextContent('Selected message text')
+    expect(preview).toHaveTextContent('First reply')
+
+    fireEvent.click(chip)
+    const input = await screen.findByRole('textbox', { name: 'chat.message.reply' })
+    expect(input).toHaveValue('First reply')
+
+    fireEvent.change(input, { target: { value: 'Updated reply' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() =>
+      expect(serializeComposerDocument(editor!).text).toBe(
+        '<blockquote>\n\nSelected message text\n</blockquote>\nUpdated reply'
+      )
+    )
+    expect(screen.queryByRole('textbox', { name: 'chat.message.reply' })).not.toBeInTheDocument()
+  })
+
+  it('wraps reply preview text inline in read-only messages', () => {
+    const { container } = render(
+      <ComposerToken
+        readOnly
+        token={{
+          id: 'reply:readonly',
+          kind: 'reply',
+          label: 'Reply',
+          description: 'Selected message text',
+          sourceMessageId: 'source-message',
+          promptText: '<blockquote>\n\nSelected message text\n</blockquote>\nA long read-only reply'
+        }}
+      />
+    )
+
+    const chip = container.querySelector('[data-composer-token-kind="reply"]')
+    const preview = container.querySelector('[data-composer-token-preview="reply"]')
+    expect(chip).toHaveClass('inline')
+    expect(chip).not.toHaveClass('inline-flex')
+    expect(preview).toHaveTextContent('A long read-only reply')
+    expect(preview).toHaveClass('wrap-anywhere', 'whitespace-normal')
+    expect(preview).not.toHaveClass('truncate')
   })
 
   it('removes a quote token with Backspace when the cursor is after the token', async () => {
@@ -1614,4 +1730,389 @@ describe('ComposerToken', () => {
       expect(editor!.state.selection.empty).toBe(true)
     }
   )
+
+  it('locates a line-comment reference token on click, Enter, and Space when callback is provided', () => {
+    const onLocateFileRange = vi.fn()
+    const lineCommentToken = {
+      id: 'line-comment:/workspace/demo.md:1',
+      kind: 'reference',
+      icon: 'comment',
+      label: 'demo.md · L4–8',
+      description: 'Tighten this paragraph',
+      promptText: '`/workspace/demo.md:4-8`\n```\nline 4\n```\nTighten this paragraph'
+    } as const
+
+    const { rerender } = render(
+      <ComposerToken token={lineCommentToken} readOnly onLocateFileRange={onLocateFileRange} />
+    )
+    const chip = screen.getByRole('link', { name: 'demo.md · L4–8' })
+
+    fireEvent.click(chip)
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    fireEvent.keyDown(chip, { key: ' ' })
+    expect(onLocateFileRange).toHaveBeenCalledTimes(3)
+    expect(onLocateFileRange).toHaveBeenLastCalledWith('/workspace/demo.md', { line: 4, endLine: 8 })
+
+    rerender(<ComposerToken token={lineCommentToken} readOnly />)
+    expect(screen.queryByRole('link', { name: 'demo.md · L4–8' })).toBeNull()
+
+    rerender(
+      <ComposerToken
+        token={{ ...lineCommentToken, id: 'excerpt-comment:/workspace/demo.md:1', promptText: '`/workspace/demo.md`' }}
+        readOnly
+        onLocateFileRange={onLocateFileRange}
+      />
+    )
+    expect(screen.queryByRole('link', { name: 'demo.md · L4–8' })).toBeNull()
+  })
+
+  it.each([
+    { before: '', after: '', insertSeparator: true, expected: '' },
+    { before: '', after: '', insertSeparator: false, expected: '' },
+    { before: 'hello ', after: 'world', insertSeparator: true, expected: 'hello world' },
+    { before: 'hello', after: 'world', insertSeparator: true, expected: 'hello world' },
+    { before: 'hello', after: '', insertSeparator: true, expected: 'hello' }
+  ])(
+    'cleans token separator space safely (before=$before, after=$after, sep=$insertSeparator)',
+    async ({ before, after, insertSeparator, expected }) => {
+      const createRange = document.createRange.bind(document)
+      const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+        const rect = new DOMRect(0, 0, 100, 20)
+        return Object.assign(createRange(), {
+          getBoundingClientRect: () => rect,
+          getClientRects: () => Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) })
+        })
+      })
+      const fileToken: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'notes.txt' }
+      let editor: Editor | null = null
+      try {
+        const { container } = render(
+          <ComposerEditorHarness text={before + after} onEditor={(nextEditor) => (editor = nextEditor)} />
+        )
+        await waitFor(() => expect(editor).not.toBeNull())
+        act(() => {
+          editor!
+            .chain()
+            .focus()
+            .setTextSelection(1 + before.length)
+            .run()
+          insertComposerTokenAtCursor(editor!, fileToken, { insertSeparator })
+        })
+        await waitFor(() => expect(container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+        fireEvent.click(container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+        await waitFor(() => expect(serializeComposerDocument(editor!).tokens).toEqual([]))
+        expect(serializeComposerDocument(editor!).text).toBe(expected)
+      } finally {
+        rangeSpy.mockRestore()
+      }
+    }
+  )
+
+  const mockEditorRangeRects = () => {
+    const createRange = document.createRange.bind(document)
+    const scrollSpy = vi.spyOn(window, 'scrollBy').mockImplementation(() => undefined)
+    const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const rect = new DOMRect(0, 0, 100, 20)
+      return Object.assign(createRange(), {
+        getBoundingClientRect: () => rect,
+        getClientRects: () => Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) })
+      })
+    })
+    return {
+      mockRestore: () => {
+        rangeSpy.mockRestore()
+        scrollSpy.mockRestore()
+      }
+    }
+  }
+
+  const fillPromptVariable = async (label: string, value: string) => {
+    fireEvent.mouseDown(screen.getByText(label))
+    const input =
+      screen.queryByLabelText<HTMLTextAreaElement>(`\${${label}}`) ??
+      (await screen.findByLabelText<HTMLTextAreaElement>(`\${${label}}`))
+    fireEvent.change(input, { target: { value } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+
+  const findTokenPositionById = (editor: Editor, tokenId: string): number => {
+    let found = -1
+    editor.state.doc.descendants((node, position) => {
+      if (node.type.name === COMPOSER_TOKEN_NODE_NAME && node.attrs.id === tokenId) found = position
+    })
+    return found
+  }
+
+  it.each(['button', 'backspace'] as const)(
+    'preserves the word boundary between a filled prompt variable and following text when removing a file via %s',
+    async (method) => {
+      const rangeSpy = mockEditorRangeRects()
+      const fileToken: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'notes.txt' }
+      let editor: Editor | null = null
+      try {
+        const { container } = render(
+          <ComposerEditorHarness text="${city}" onEditor={(nextEditor) => (editor = nextEditor)} />
+        )
+        await waitFor(() => expect(editor).not.toBeNull())
+
+        await fillPromptVariable('city', 'Paris')
+        await waitFor(() => expect(serializeComposerDocument(editor!).text).toBe('Paris'))
+
+        act(() => {
+          insertComposerTokenAtCursor(editor!, fileToken)
+          editor!.chain().focus().insertContent('weather').run()
+        })
+        expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+
+        if (method === 'button') {
+          await waitFor(() => expect(container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+          fireEvent.click(container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+        } else {
+          const filePosition = findTokenPositionById(editor!, fileToken.id)
+          expect(filePosition).toBeGreaterThanOrEqual(0)
+          act(() => {
+            editor!
+              .chain()
+              .focus()
+              .setTextSelection(filePosition + 1)
+              .run()
+            editor!.commands.keyboardShortcut('Backspace')
+          })
+        }
+
+        await waitFor(() =>
+          expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileToken.id)).toBe(false)
+        )
+        const draft = serializeComposerDocument(editor!)
+        expect(draft.text).toBe('Paris weather')
+        expect(
+          buildComposerQueuedPayload(draft, { files: [], fileTokenId: (file) => `file:${file.fileTokenSourceId}` })
+            ?.text
+        ).toBe('Paris weather')
+      } finally {
+        rangeSpy.mockRestore()
+      }
+    }
+  )
+
+  it('preserves the word boundary before a filled prompt variable on the right when removing a file', async () => {
+    const rangeSpy = mockEditorRangeRects()
+    const fileToken: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'notes.txt' }
+    let editor: Editor | null = null
+    try {
+      const { container } = render(
+        <ComposerEditorHarness text="weather${city}" onEditor={(nextEditor) => (editor = nextEditor)} />
+      )
+      await waitFor(() => expect(editor).not.toBeNull())
+
+      await fillPromptVariable('city', 'Paris')
+      await waitFor(() => expect(serializeComposerDocument(editor!).text).toBe('weatherParis'))
+
+      act(() => {
+        editor!
+          .chain()
+          .focus()
+          .setTextSelection(1 + 'weather'.length)
+          .run()
+        insertComposerTokenAtCursor(editor!, fileToken)
+      })
+      expect(serializeComposerDocument(editor!).text).toBe('weather Paris')
+
+      await waitFor(() => expect(container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+      fireEvent.click(container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+
+      await waitFor(() =>
+        expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileToken.id)).toBe(false)
+      )
+      expect(serializeComposerDocument(editor!).text).toBe('weather Paris')
+    } finally {
+      rangeSpy.mockRestore()
+    }
+  })
+
+  it('preserves the word boundary between text-bearing tokens on both sides when removing a file', async () => {
+    const rangeSpy = mockEditorRangeRects()
+    const fileToken: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'notes.txt' }
+    try {
+      let editor: Editor | null = null
+      const variablesView = render(
+        <ComposerEditorHarness text="${city}${topic}" onEditor={(nextEditor) => (editor = nextEditor)} />
+      )
+      await waitFor(() => expect(editor).not.toBeNull())
+
+      await fillPromptVariable('city', 'Paris')
+      await fillPromptVariable('topic', 'weather')
+      await waitFor(() => expect(serializeComposerDocument(editor!).text).toBe('Parisweather'))
+
+      const cityPos = findTokenPositionById(editor!, 'prompt-variable:0:city')
+      act(() => {
+        editor!
+          .chain()
+          .focus()
+          .setTextSelection(cityPos + 1)
+          .run()
+        insertComposerTokenAtCursor(editor!, fileToken)
+      })
+      expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+
+      await waitFor(() =>
+        expect(variablesView.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument()
+      )
+      fireEvent.click(variablesView.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+      await waitFor(() =>
+        expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileToken.id)).toBe(false)
+      )
+      expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+      variablesView.unmount()
+
+      editor = null
+      const skillToken = createComposerSkillCommandToken('/review')
+      const skillView = render(
+        <ComposerEditorHarness text="${topic}" onEditor={(nextEditor) => (editor = nextEditor)} />
+      )
+      await waitFor(() => expect(editor).not.toBeNull())
+
+      await fillPromptVariable('topic', 'notes')
+      await waitFor(() => expect(serializeComposerDocument(editor!).text).toBe('notes'))
+
+      act(() => {
+        editor!.chain().focus().setTextSelection(1).insertComposerToken(skillToken).run()
+        insertComposerTokenAtCursor(editor!, fileToken)
+      })
+      expect(serializeComposerDocument(editor!).text).toBe('/review notes')
+
+      await waitFor(() => expect(skillView.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2))
+      const removeButtons = skillView.container.querySelectorAll('[data-composer-token-remove]')
+      fireEvent.click(removeButtons[1])
+      await waitFor(() =>
+        expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileToken.id)).toBe(false)
+      )
+      expect(serializeComposerDocument(editor!).text).toBe('/review notes')
+      skillView.unmount()
+    } finally {
+      rangeSpy.mockRestore()
+    }
+  })
+
+  it('swallows the separator space when the preceding text-bearing token already ends in whitespace', async () => {
+    const rangeSpy = mockEditorRangeRects()
+    const fileToken: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'notes.txt' }
+    try {
+      let editor: Editor | null = null
+      const variableView = render(
+        <ComposerEditorHarness text="${city}" onEditor={(nextEditor) => (editor = nextEditor)} />
+      )
+      await waitFor(() => expect(editor).not.toBeNull())
+
+      await fillPromptVariable('city', 'Paris ')
+      await waitFor(() => expect(serializeComposerDocument(editor!).text).toBe('Paris '))
+
+      act(() => {
+        insertComposerTokenAtCursor(editor!, fileToken)
+        editor!.chain().focus().insertContent('weather').run()
+      })
+      expect(serializeComposerDocument(editor!).text).toBe('Paris  weather')
+
+      await waitFor(() =>
+        expect(variableView.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument()
+      )
+      fireEvent.click(variableView.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+      await waitFor(() =>
+        expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileToken.id)).toBe(false)
+      )
+      expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+      variableView.unmount()
+
+      editor = null
+      const quoteToken: ComposerDraftToken = {
+        id: 'quote:restored',
+        kind: 'quote',
+        label: 'Quote',
+        description: 'Selected',
+        promptText: '<blockquote>\n\nSelected\n</blockquote>',
+        payload: { restoredTextSuffix: ' ' }
+      }
+      const quoteView = render(<ComposerEditorHarness text="" onEditor={(nextEditor) => (editor = nextEditor)} />)
+      await waitFor(() => expect(editor).not.toBeNull())
+
+      act(() => {
+        editor!.chain().focus().insertComposerToken(quoteToken).run()
+        insertComposerTokenAtCursor(editor!, fileToken)
+        editor!.chain().focus().insertContent('weather').run()
+      })
+      expect(serializeComposerDocument(editor!).text).toBe('<blockquote>\n\nSelected\n</blockquote>  weather')
+
+      await waitFor(() => expect(quoteView.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2))
+      const removeButtons = quoteView.container.querySelectorAll('[data-composer-token-remove]')
+      fireEvent.click(removeButtons[1])
+      await waitFor(() =>
+        expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileToken.id)).toBe(false)
+      )
+      expect(serializeComposerDocument(editor!).text).toBe('<blockquote>\n\nSelected\n</blockquote> weather')
+      quoteView.unmount()
+    } finally {
+      rangeSpy.mockRestore()
+    }
+  })
+
+  it('penetrates zero-text tokens on either side when preserving word boundaries', async () => {
+    const rangeSpy = mockEditorRangeRects()
+    const fileOne: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'one.txt' }
+    const fileTwo: ComposerDraftToken = { id: 'file:2', kind: 'file', label: 'two.txt' }
+    try {
+      let editor: Editor | null = null
+      const leftView = render(<ComposerEditorHarness text="${city}" onEditor={(nextEditor) => (editor = nextEditor)} />)
+      await waitFor(() => expect(editor).not.toBeNull())
+
+      await fillPromptVariable('city', 'Paris')
+      await waitFor(() => expect(serializeComposerDocument(editor!).text).toBe('Paris'))
+
+      act(() => {
+        insertComposerTokenAtCursor(editor!, fileOne, { insertSeparator: false })
+        insertComposerTokenAtCursor(editor!, fileTwo)
+        editor!.chain().focus().insertContent('weather').run()
+      })
+      expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+
+      await waitFor(() => expect(leftView.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2))
+      fireEvent.click(leftView.container.querySelectorAll('[data-composer-token-remove]')[1])
+      await waitFor(() =>
+        expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileTwo.id)).toBe(false)
+      )
+      expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+      leftView.unmount()
+
+      editor = null
+      const rightView = render(
+        <ComposerEditorHarness text="${city}${topic}" onEditor={(nextEditor) => (editor = nextEditor)} />
+      )
+      await waitFor(() => expect(editor).not.toBeNull())
+
+      await fillPromptVariable('city', 'Paris')
+      await fillPromptVariable('topic', 'weather')
+      await waitFor(() => expect(serializeComposerDocument(editor!).text).toBe('Parisweather'))
+
+      const cityPos = findTokenPositionById(editor!, 'prompt-variable:0:city')
+      act(() => {
+        editor!
+          .chain()
+          .focus()
+          .setTextSelection(cityPos + 1)
+          .run()
+        insertComposerTokenAtCursor(editor!, fileOne)
+        insertComposerTokenAtCursor(editor!, fileTwo, { insertSeparator: false })
+      })
+      expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+
+      await waitFor(() => expect(rightView.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2))
+      fireEvent.click(rightView.container.querySelectorAll('[data-composer-token-remove]')[0])
+      await waitFor(() =>
+        expect(serializeComposerDocument(editor!).tokens.some((token) => token.id === fileOne.id)).toBe(false)
+      )
+      expect(serializeComposerDocument(editor!).text).toBe('Paris weather')
+      rightView.unmount()
+    } finally {
+      rangeSpy.mockRestore()
+    }
+  })
 })

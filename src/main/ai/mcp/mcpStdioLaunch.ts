@@ -1,5 +1,5 @@
-import { application } from '@application'
 import type { LoggerService } from '@logger'
+import { mcpPackageService } from '@main/ai/mcp/McpPackageService'
 import { getShellEnv } from '@main/utils/shellEnv'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -14,6 +14,30 @@ export interface ResolvedStdioLaunch {
   readonly launch: LaunchCommand
   readonly loginShellEnv: Record<string, string>
   readonly serverEnv: Record<string, string>
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    void promise.catch(() => {})
+    return Promise.reject(signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
 }
 
 /** Resolves the exact command inputs shared by dry-runs and real stdio transports. */
@@ -36,9 +60,7 @@ export async function resolveStdioLaunch({
   const serverEnv: Record<string, string> = { ...server.env }
 
   if (server.dxtPath) {
-    const packages = application.get('McpPackageService')
-    if (!packages.isReady) throw new Error('MCP package service is not ready')
-    const resolvedConfig = packages.getResolvedMcpConfig(server.dxtPath)
+    const resolvedConfig = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
     if (resolvedConfig) {
       command = resolvedConfig.command
       launchArgs = resolvedConfig.args
@@ -49,7 +71,10 @@ export async function resolveStdioLaunch({
     }
   }
 
-  const loginShellEnv = await getShellEnv(signal)
+  // Join the shared startup login-shell capture (and its process.env fallback) rather than spawning
+  // a separate unshared shell per signalled connection, while still allowing this caller to abort its wait.
+  signal?.throwIfAborted()
+  const loginShellEnv = await awaitWithSignal(getShellEnv(), signal)
   const launch = await resolveLaunchCommand({
     command,
     args: launchArgs,

@@ -15,18 +15,23 @@
 
 import * as z from 'zod'
 
-import { application } from '@application'
 import { loggerService } from '@logger'
 import { citeId, newCitePrefix } from '@main/ai/utils/citationIds'
-import { isPermanentWebSearchConfigError, type WebSearchConfigErrorCode } from '@main/services/webSearch'
+import {
+  isPermanentWebSearchConfigError,
+  type WebSearchConfigErrorCode,
+  webSearchService
+} from '@main/services/webSearch'
 import { isAbortError } from '@main/utils/error'
 import type { WebSearchOutput } from '@shared/ai/builtinTools'
 import type { WebSearchResponse } from '@shared/data/types/webSearch'
 
 const logger = loggerService.withContext('WebLookup')
 
+export const WEB_SEARCH_TITLE = 'Search the web'
 export const WEB_SEARCH_DESCRIPTION = `Search the web for current or uncertain facts. Retry in the likely source language; cite with [cite:id].`
 
+export const WEB_FETCH_TITLE = 'Fetch web pages'
 export const WEB_FETCH_DESCRIPTION = `Fetch readable text from known URLs. Use after web_search when snippets are insufficient; cite with [cite:id].`
 
 /**
@@ -168,17 +173,26 @@ export function webLookupModelOutput(
 
 function mapResponse(response: WebSearchResponse): WebSearchOutput {
   const prefix = newCitePrefix()
-  return response.results.map((result, index) => ({
-    id: citeId(prefix, index),
-    title: result.title,
-    url: result.url,
-    content: result.content
-  }))
+  return response.results.map((result, index) => {
+    // Partial batches lose positional alignment. Record the request slot without copying a signed URL.
+    const sourceUrlIndex =
+      response.capability === 'fetchUrls' && result.sourceInput !== result.url
+        ? response.inputs.indexOf(result.sourceInput)
+        : -1
+    return {
+      id: citeId(prefix, index),
+      ...(response.providerId && !response.providerIds?.length && { webProviderId: response.providerId }),
+      ...(sourceUrlIndex >= 0 && { sourceUrlIndex }),
+      title: result.title,
+      url: result.url,
+      content: result.content
+    }
+  })
 }
 
 export async function searchWeb(query: string, signal?: AbortSignal): Promise<WebLookupResult> {
   try {
-    const response = await application.get('WebSearchService').searchKeywords({ keywords: [query] }, { signal })
+    const response = await webSearchService.searchKeywords({ keywords: [query] }, { signal })
     return mapResponse(response)
   } catch (error) {
     // A cancellation isn't a provider failure — rethrow so it propagates instead of looking like a
@@ -191,7 +205,7 @@ export async function searchWeb(query: string, signal?: AbortSignal): Promise<We
 
 export async function fetchWeb(urls: string[], signal?: AbortSignal): Promise<WebLookupResult> {
   try {
-    const response = await application.get('WebSearchService').fetchUrls({ urls }, { signal })
+    const response = await webSearchService.fetchUrls({ urls }, { signal })
     return mapResponse(response)
   } catch (error) {
     // A cancellation isn't a provider failure — rethrow so it propagates instead of looking like a

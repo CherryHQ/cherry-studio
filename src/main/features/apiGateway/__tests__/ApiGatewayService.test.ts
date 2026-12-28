@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
@@ -102,6 +103,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: { isInternalRequest: (headers: Headers) => captured.gatewayService?.isInternalRequest(headers) },
     AgentSessionRuntimeService: { getActiveUsageContext: mockGetActiveUsageContext },
     RemoteAccessService: {
+      getRelayEndpoint: vi.fn(() => null),
       updateDirectEndpoint: vi.fn(),
       closeIngress: vi.fn(),
       createInvitation: vi.fn(async () => ({
@@ -170,7 +172,7 @@ async function startInternalGateway(service: ApiGatewayService, sessionId?: stri
   return pending
 }
 
-const CHAT_SCOPE = { path: '/v1/chat/completions', model: 'openai:gpt-4o' }
+const CHAT_SCOPE = { paths: ['/v1/chat/completions'], model: 'openai:gpt-4o' }
 
 describe('internal request budget', () => {
   it('allows a small request alongside a large one and queues a second large request', async () => {
@@ -296,7 +298,7 @@ describe('ApiGatewayService internal gateway', () => {
     for (const result of results) {
       expect(result.status).toBe('rejected')
       if (result.status === 'rejected') {
-        expect(result.reason.message).toContain('internal API Gateway')
+        expect(result.reason.message).toContain('internal Unified Gateway')
         expect(result.reason.message).toContain('::1, requested TCP port 49152')
         expect(result.reason.message).toContain('Retry the request')
         expect(result.reason.cause).toBe(original)
@@ -364,6 +366,22 @@ describe('ApiGatewayService internal gateway', () => {
     expect(service.isInternalRequest(headers(first.apiKey))).toBe(false)
     expect(service.getCredentialScope(headers(first.apiKey))).toBeUndefined()
     expect(service.isInternalRequest(headers(second.apiKey))).toBe(true)
+  })
+
+  it('changes only the model of a live credential and cannot update a revoked credential', async () => {
+    const service = new ApiGatewayService()
+    await startInternalGateway(service)
+    const scope = { ...CHAT_SCOPE, agentSessionId: 'session-1' }
+    const first = await service.createScopedCredential(scope)
+    const second = await service.createScopedCredential({ ...scope, agentSessionId: 'session-2' })
+    const headers = new Headers({ authorization: `Bearer ${first.apiKey}` })
+    const model = 'cherryai-subscription:qwen3.8-flash'
+    expect(first.setModel(model)).toBe(true)
+    expect(service.getCredentialScope(headers)).toEqual({ ...scope, model })
+    expect(service.getCredentialScope(new Headers({ 'x-api-key': second.apiKey }))?.model).toBe(scope.model)
+    first.dispose()
+    expect(first.setModel(scope.model)).toBe(false)
+    expect(service.getCredentialScope(headers)).toBeUndefined()
   })
 
   // A delayed summary request must retain its initiator when the active turn changes.
@@ -442,6 +460,56 @@ describe('ApiGatewayService internal gateway', () => {
     expect(mockGetActiveUsageContext).toHaveBeenCalledWith('session-1', 'native-response')
     expect(service.getAgentSessionId(new Headers({ ...sessionHeaders, 'x-api-key': scoped.apiKey }))).toBeUndefined()
     expect(service.getAgentSessionId(new Headers({ ...sessionHeaders, 'x-api-key': 'existing-key' }))).toBeUndefined()
+  })
+
+  it('binds scoped gateway requests to the active turn instead of an unemitted adapter response id', async () => {
+    const service = new ApiGatewayService()
+    const internal = await startInternalGateway(service, 'session-1')
+    const boundScoped = await service.createScopedCredential({ ...CHAT_SCOPE, agentSessionId: 'session-1' })
+
+    expect(
+      service.resolveAgentSessionUsage(new Headers({ 'x-api-key': boundScoped.apiKey }), 'adapter-response-id')
+    ).toEqual({
+      agentSessionId: 'session-1',
+      source: { type: 'agent', id: 'agent-1', name: 'Original Agent', icon: '🧠' }
+    })
+    expect(mockGetActiveUsageContext).toHaveBeenLastCalledWith('session-1', undefined)
+
+    const sessionHeaders = service.getAgentSessionUsageHeaders('session-1')
+    service.resolveAgentSessionUsage(
+      new Headers({ ...sessionHeaders, 'x-api-key': internal.apiKey }),
+      'native-response-id'
+    )
+    expect(mockGetActiveUsageContext).toHaveBeenLastCalledWith('session-1', 'native-response-id')
+    boundScoped.dispose()
+  })
+
+  it('isolates sessions using the same model and leaves public-key requests unassociated', async () => {
+    const service = new ApiGatewayService()
+    await startInternalGateway(service)
+    const first = await service.createScopedCredential({ ...CHAT_SCOPE, agentSessionId: 'session-1' })
+    const second = await service.createScopedCredential({ ...CHAT_SCOPE, agentSessionId: 'session-2' })
+    mockGetActiveUsageContext.mockImplementation((sessionId: string) => ({
+      agentSessionId: sessionId,
+      assistantMessageId: 'reply-for-' + sessionId,
+      source: null
+    }))
+
+    const usage = (apiKey: string) => service.resolveAgentSessionUsage(new Headers({ 'x-api-key': apiKey }))
+    expect(usage(first.apiKey)).toMatchObject({
+      agentSessionId: 'session-1',
+      assistantMessageId: 'reply-for-session-1'
+    })
+    expect(usage(second.apiKey)).toMatchObject({
+      agentSessionId: 'session-2',
+      assistantMessageId: 'reply-for-session-2'
+    })
+    expect(usage('existing-key')).toBeUndefined()
+    first.dispose()
+    expect(usage(first.apiKey)).toBeUndefined()
+    expect(usage('existing-key')).toBeUndefined()
+    expect(usage(second.apiKey)).toMatchObject({ agentSessionId: 'session-2' })
+    second.dispose()
   })
 })
 
@@ -804,7 +872,7 @@ describe('ApiGatewayService independent LAN access', () => {
     const service = new ApiGatewayService()
     await service._doInit()
 
-    await expect(service.setLanEnabled(true)).rejects.toThrow('Start the API Gateway')
+    await expect(service.setLanEnabled(true)).rejects.toThrow('Start the Unified Gateway')
 
     expect(service.getCurrentConfig()).toMatchObject({ enabled: false, host: '127.0.0.1' })
     expect(service.isActivated).toBe(false)
@@ -861,6 +929,20 @@ describe('ApiGatewayService independent LAN access', () => {
 })
 
 describe('ApiGatewayService running-state publication', () => {
+  it('publishes the bound endpoint when the preference changes during startup and clears it on stop', async () => {
+    const service = new ApiGatewayService()
+    await service._doInit()
+    const started = service.start()
+    await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1))
+    captured.portPreference = 24444
+    startResolvers[0]()
+    await started
+    expect(mockSetShared).toHaveBeenCalledWith('feature.api_gateway.endpoint', { host: '127.0.0.1', port: 23333 })
+    await service.stop()
+    expect(mockSetShared).toHaveBeenLastCalledWith('feature.api_gateway.lan_running', false)
+    expect(mockSetShared).toHaveBeenCalledWith('feature.api_gateway.endpoint', null)
+  })
+
   it('returns stopped when stop() deactivates the server immediately', async () => {
     const service = new ApiGatewayService()
     await service._doInit()
@@ -874,4 +956,13 @@ describe('ApiGatewayService running-state publication', () => {
     expect(service.isActivated).toBe(false)
     expect(mockStop).toHaveBeenCalledTimes(1)
   })
+})
+
+it('creates a Relay-only invitation without starting the local gateway or LAN listener', async () => {
+  const service = new ApiGatewayService()
+  const remote = application.get('RemoteAccessService')
+  const relay = { origin: 'https://relay.example.com', targetId: 'a'.repeat(64) }
+  vi.mocked(remote.getRelayEndpoint).mockReturnValueOnce(relay)
+  await expect(service.createRemoteInvitation()).resolves.toMatchObject({ relay, endpoints: [], addresses: [] })
+  expect(mockStart).not.toHaveBeenCalled()
 })

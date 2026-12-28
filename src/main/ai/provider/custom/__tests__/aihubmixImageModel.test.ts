@@ -114,6 +114,75 @@ describe('AihubmixImageModel', () => {
       })
       expect(result.images).toEqual(['IMG'])
     })
+
+    it.each(['gemini-nano-banana-3', 'nano-banana-pro-preview'])(
+      'routes Nano Banana alias %s through generateContent',
+      async (modelId) => {
+        const fetchMock = vi
+          .fn()
+          .mockResolvedValue(
+            okJson({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AAA' } }] } }] })
+          )
+        vi.stubGlobal('fetch', fetchMock)
+
+        await make(modelId).doGenerate(callOptions({ aspectRatio: '1:1' }))
+
+        const [url, init] = fetchMock.mock.calls[0]
+        expect(url).toBe(`https://aihubmix.com/gemini/v1beta/models/${modelId}:generateContent`)
+        expect(JSON.parse(init.body as string).generationConfig.imageConfig).toEqual({ aspectRatio: '1:1' })
+      }
+    )
+
+    it('forwards Nano Banana 3 8K, background and svg output into imageConfig', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          okJson({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AAA' } }] } }] })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      await make('gemini-nano-banana-3').doGenerate(
+        callOptions({
+          aspectRatio: '16:9',
+          providerOptions: {
+            aihubmix: { imageResolution: '8K', background: 'opaque', outputFormat: 'svg' },
+            openai: { background: 'opaque', outputFormat: 'svg' }
+          }
+        })
+      )
+
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body as string)
+      expect(body.generationConfig.responseModalities).toEqual(['TEXT', 'IMAGE'])
+      expect(body.generationConfig.imageConfig).toEqual({
+        aspectRatio: '16:9',
+        imageSize: '8K',
+        background: 'OPAQUE',
+        task: 'SVG_LAYERING'
+      })
+    })
+
+    it('omits the prompt and aspectRatio for a Nano Banana 3 UPSCALE task', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          okJson({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AAA' } }] } }] })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      await make('gemini-nano-banana-3').doGenerate(
+        callOptions({
+          aspectRatio: '1:1',
+          files: [{ type: 'file', mediaType: 'image/png', data: 'QkFTRQ==' }],
+          providerOptions: { google: { imageConfig: { aspectRatio: '1:1', task: 'UPSCALE' } }, aihubmix: {} }
+        })
+      )
+
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body as string)
+      expect(body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'QkFTRQ==' } }] }
+      ])
+      expect(body.generationConfig.imageConfig).toEqual({ task: 'UPSCALE' })
+    })
   })
 
   describe('Ideogram V_3', () => {

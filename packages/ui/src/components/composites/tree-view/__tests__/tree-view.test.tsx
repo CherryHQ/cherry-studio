@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -35,6 +35,8 @@ const renderRow: RenderRowFn<Node> = ({
   depth,
   isExpanded,
   isSelected,
+  isDragOver,
+  dragPosition,
   toggleExpanded,
   selectNode,
   dragHandleProps
@@ -43,6 +45,8 @@ const renderRow: RenderRowFn<Node> = ({
     key={node.id}
     {...dragHandleProps}
     data-testid={`row-${node.id}`}
+    data-drag-over={String(isDragOver)}
+    data-drag-position={dragPosition ?? ''}
     data-depth={depth}
     data-expanded={isExpanded}
     data-selected={isSelected}
@@ -146,6 +150,67 @@ describe('TreeView', () => {
   it('enables drag handle when onMove is provided', () => {
     render(<TreeView data={data} adapter={adapter} renderRow={renderRow} onMove={() => {}} />)
     expect(screen.getByTestId('row-root')).toHaveAttribute('draggable', 'true')
+  })
+
+  it('hides descendant drop indicators while keeping legal targets and delivering rejected drops', () => {
+    const grandchild = { id: 'grandchild', name: 'Grandchild', children: [{ id: 'deep', name: 'deep.md' }] }
+    const child = { id: 'child', name: 'Child', children: [grandchild] }
+    const roots = [
+      { id: 'parent', name: 'Parent', children: [child] },
+      { id: 'sibling', name: 'Sibling', children: [{ id: 'other', name: 'other.md' }] }
+    ]
+    const onMove = vi.fn()
+    render(
+      <TreeView
+        data={roots}
+        adapter={adapter}
+        renderRow={renderRow}
+        defaultExpandedIds={new Set(['parent', 'child', 'grandchild', 'sibling'])}
+        onMove={onMove}
+      />
+    )
+
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: vi.fn(),
+      setDragImage: vi.fn(),
+      effectAllowed: '',
+      dropEffect: ''
+    }
+    const parent = screen.getByText('Parent')
+    const childRow = screen.getByText('Child')
+    function hover(row: HTMLElement, clientY: number, position: string | null) {
+      row.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100)
+      const event = createEvent.dragOver(row, { dataTransfer })
+      Object.defineProperty(event, 'clientY', { value: clientY })
+      fireEvent(row, event)
+      expect(row).toHaveAttribute('data-drag-over', String(position !== null))
+      expect(row).toHaveAttribute('data-drag-position', position ?? '')
+    }
+
+    fireEvent.dragStart(parent, { dataTransfer })
+    for (const row of [childRow, screen.getByText('Grandchild'), screen.getByText('deep.md')]) {
+      for (const y of [29, 50, 71]) hover(row, y, null)
+      fireEvent.dragLeave(row, { dataTransfer })
+    }
+    const sibling = screen.getByText('Sibling')
+    hover(sibling, 29, 'before')
+    hover(sibling, 50, 'inside')
+    hover(sibling, 71, 'after')
+    fireEvent.dragLeave(sibling, { dataTransfer })
+    const other = screen.getByText('other.md')
+    hover(other, 29, 'before')
+    hover(other, 50, 'after')
+    fireEvent.dragLeave(other, { dataTransfer })
+
+    hover(childRow, 29, null)
+    fireEvent.drop(childRow, { dataTransfer })
+    fireEvent.dragEnd(parent, { dataTransfer })
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('parent', 'child', 'before')
+
+    fireEvent.dragStart(childRow, { dataTransfer })
+    hover(parent, 50, 'inside')
+    fireEvent.dragEnd(childRow, { dataTransfer })
   })
 
   it('invokes renderList slot with flat metadata', () => {

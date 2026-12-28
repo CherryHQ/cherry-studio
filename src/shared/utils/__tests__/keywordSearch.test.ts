@@ -9,8 +9,8 @@ function buildSingleKeywordRegex(term: string, matchMode: KeywordMatchMode) {
 
 describe('keywordSearch', () => {
   describe('splitKeywordsToTerms', () => {
-    it('splits by whitespace and lowercases', () => {
-      expect(splitKeywordsToTerms('  Foo\tBAR \n baz  ')).toEqual(['foo', 'bar', 'baz'])
+    it('preserves the spelling of search terms when splitting by whitespace', () => {
+      expect(splitKeywordsToTerms('  Foo\tİstanbul \n baz  ')).toEqual(['Foo', 'İstanbul', 'baz'])
     })
 
     it('returns empty array for empty input', () => {
@@ -94,6 +94,12 @@ describe('keywordSearch', () => {
       const regex = buildSingleKeywordRegex('ana', matchMode)
       expect(regex.test('mañana')).toBe(false)
       expect(regex.test('ana')).toBe(true)
+    })
+
+    it('does not split a decomposed accented letter in whole-word mode', () => {
+      const regex = buildSingleKeywordRegex('cafe', matchMode)
+      expect(regex.test('cafe\u0301')).toBe(false)
+      expect(regex.test('cafe.')).toBe(true)
     })
 
     it('CJK terms degrade to substring in whole-word mode', () => {

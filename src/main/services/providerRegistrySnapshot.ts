@@ -9,7 +9,10 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 /** Persist one complete remote-safe model snapshot and activate it atomically. */
 export async function writeProviderRegistrySnapshot(
-  files: Record<RemoteRegistryFileName, string>,
+  files: Record<Exclude<RemoteRegistryFileName, 'local-models.json' | 'local-runtimes.json'>, string> & {
+    'local-models.json'?: string
+    'local-runtimes.json'?: string
+  },
   manifestBody: string
 ): Promise<void> {
   const directory = 'feature.provider_registry.override' as const

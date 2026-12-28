@@ -2,7 +2,7 @@ import type { ComponentPropsWithoutRef } from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
-import { SkeletonSpan } from './GenericTools'
+import { SkeletonSpan, ToolText } from './GenericTools'
 
 /**
  * Format argument value for display in table
@@ -43,7 +43,9 @@ export function ToolArgsTable({
           {entries.map(([key, value]) => (
             <tr key={key}>
               <ArgKey>{key}</ArgKey>
-              <ArgValue>{formatArgValue(value)}</ArgValue>
+              <ArgValue>
+                <ToolText text={formatArgValue(value)} live={isStreaming || undefined} />
+              </ArgValue>
             </tr>
           ))}
           {isStreaming && (

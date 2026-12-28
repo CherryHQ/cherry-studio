@@ -1,8 +1,15 @@
-import { Bot, Check, Filter, Plus } from 'lucide-react'
+import { Bot, Filter, Plus } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmojiIcon, MenuItem, MenuList, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+  EmojiIcon
+} from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import {
@@ -164,8 +171,8 @@ export function AssistantConversationPickerDialog({
     { value: 'catalog', label: t('assistants.presets.title') }
   ]
   const toolbar = (
-    <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-      <PopoverTrigger asChild>
+    <DropdownMenu open={filterOpen} onOpenChange={setFilterOpen}>
+      <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label={t('selector.assistant.filter')}
@@ -178,24 +185,21 @@ export function AssistantConversationPickerDialog({
             )}
           />
         </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-fit min-w-32 rounded-xl p-1.5">
-        <MenuList className="gap-1">
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-32">
+        <DropdownMenuRadioGroup
+          value={activeTab ?? 'all'}
+          onValueChange={(value) => {
+            setActiveTab(value === 'all' ? null : (value as AssistantPickerTab))
+          }}>
           {filterOptions.map((option) => (
-            <MenuItem
-              key={option.value ?? 'all'}
-              label={option.label}
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className={cn('size-3.5', activeTab === option.value ? 'opacity-100' : 'opacity-0')} />}
-              onClick={() => {
-                setActiveTab(option.value)
-                setFilterOpen(false)
-              }}
-            />
+            <DropdownMenuRadioItem key={option.value ?? 'all'} value={option.value ?? 'all'}>
+              {option.label}
+            </DropdownMenuRadioItem>
           ))}
-        </MenuList>
-      </PopoverContent>
-    </Popover>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 
   return (

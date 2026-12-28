@@ -1,31 +1,19 @@
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, InfoTooltip, InputNumber, Tooltip } from '@cherrystudio/ui'
+import { Button, HelpTooltip, InputNumber, Tooltip } from '@cherrystudio/ui'
 import ResetIcon from '@renderer/components/icons/ResetIcon'
-import {
-  SettingDivider,
-  SettingGroup,
-  SettingRow,
-  SettingRowTitle,
-  SettingTitle
-} from '@renderer/components/SettingsPrimitives'
-import { useTheme } from '@renderer/hooks/useTheme'
+import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useWebSearchSettings } from '@renderer/hooks/useWebSearch'
+import { settingsControlClasses, settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
+import { cn } from '@renderer/utils/style'
 
 import { useWebSearchPersist } from '../hooks/useWebSearchPersist'
 import { CompressionSettings } from './CompressionSettings'
 
-const settingRowClassName = 'min-h-8 items-center justify-between gap-3'
-const settingLabelClassName = 'min-w-0 flex-1'
 const DEFAULT_MAX_RESULTS = 5
 
-interface Props {
-  variant?: 'card' | 'plain'
-}
-
-const BasicSettings: FC<Props> = ({ variant = 'card' }) => {
-  const { theme } = useTheme()
+const BasicSettings: FC = () => {
   const { t } = useTranslation()
   const { maxResults, compressionConfig, setMaxResults } = useWebSearchSettings()
   const isMaxResultsDefault = maxResults === DEFAULT_MAX_RESULTS
@@ -46,54 +34,42 @@ const BasicSettings: FC<Props> = ({ variant = 'card' }) => {
   }
 
   return (
-    <SettingGroup theme={theme} variant={variant} style={{ paddingBottom: 8 }}>
-      {variant === 'card' ? (
-        <>
-          <SettingTitle>{t('settings.general.label')}</SettingTitle>
-          <SettingDivider />
-        </>
-      ) : null}
-      {variant === 'plain' ? <SettingDivider className="mt-0 border-border-subtle" /> : null}
-      <div className="flex flex-col">
-        <SettingRow className={settingRowClassName}>
-          <SettingRowTitle className={settingLabelClassName}>
-            {t('settings.tool.websearch.search_max_result.label')}
-            {maxResults > 20 && compressionConfig?.method === 'none' && (
-              <InfoTooltip
-                content={t('settings.tool.websearch.search_max_result.tooltip')}
-                iconProps={{ size: 16, color: 'var(--muted-foreground)', className: 'ml-1 cursor-pointer' }}
-              />
-            )}
-          </SettingRowTitle>
-          <div className="flex shrink-0 items-center justify-end gap-2">
-            {!isMaxResultsDefault && (
-              <Tooltip content={t('common.reset')}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground hover:text-foreground"
-                  aria-label={t('common.reset')}
-                  onClick={resetMaxResults}>
-                  <ResetIcon size={14} />
-                </Button>
-              </Tooltip>
-            )}
-            <InputNumber
-              aria-label={t('settings.tool.websearch.search_max_result.label')}
-              min={1}
-              max={100}
-              step={1}
-              value={maxResults}
-              className="h-8 w-20 text-center text-sm"
-              onBlur={commitMaxResults}
-            />
-          </div>
-        </SettingRow>
-        <SettingDivider className="border-border-subtle" />
-        <CompressionSettings />
-      </div>
-    </SettingGroup>
+    <>
+      <SettingRow>
+        <SettingRowTitle>
+          {t('settings.tool.websearch.search_max_result.label')}
+          {maxResults > 20 && compressionConfig?.method === 'none' && (
+            <HelpTooltip content={t('settings.tool.websearch.search_max_result.tooltip')} />
+          )}
+        </SettingRowTitle>
+        <div className="ml-auto flex max-w-full items-center justify-end gap-2">
+          {!isMaxResultsDefault && (
+            <Tooltip content={t('common.reset')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-8 text-muted-foreground hover:text-foreground"
+                aria-label={t('common.reset')}
+                onClick={resetMaxResults}>
+                <ResetIcon size={14} />
+              </Button>
+            </Tooltip>
+          )}
+          <InputNumber
+            aria-label={t('settings.tool.websearch.search_max_result.label')}
+            min={1}
+            max={100}
+            step={1}
+            value={maxResults}
+            className={cn(settingsControlClasses.compact, 'h-8 text-right text-sm')}
+            onBlur={commitMaxResults}
+          />
+        </div>
+      </SettingRow>
+      <SettingDivider className={settingsFlatDividerClassName} />
+      <CompressionSettings />
+    </>
   )
 }
 
