@@ -850,7 +850,8 @@ export function createBuiltInSessionDiffSource(
               readWorkspaceFile('.git/info/exclude').catch(() => null)
             ])
             ctx.signal?.throwIfAborted()
-            const rules = [rootGitignore, infoExclude].filter((text): text is string => Boolean(text?.trim()))
+            // Match gitignore(5) precedence: repo `.gitignore` overrides `.git/info/exclude` (last rule wins in `ignore`).
+            const rules = [infoExclude, rootGitignore].filter((text): text is string => Boolean(text?.trim()))
             if (rules.length === 0) return new Set<string>()
             const matcher = ignore()
             for (const ruleSet of rules) matcher.add(ruleSet)

@@ -1110,14 +1110,18 @@ describe('buildAgentSessionTurnDiffModel', () => {
         emptyMessage: 'Empty'
       },
       {
-        readWorkspaceFile: async (p) => (p === '.gitignore' ? '.context/\n*.tmp\n' : null)
+        readWorkspaceFile: async (p) => {
+          if (p === '.gitignore') return '.context/\n*.tmp\n!keep.log\n'
+          if (p === '.git/info/exclude') return '*.log\n'
+          return null
+        }
       }
     )
 
     const ignored = await source.classifyIgnoredPaths!(
       { scope: { sessionId: 's1', workspaceId: 'w1', workspacePath: '/ws', isStreaming: false } },
-      ['.context/cherry-electron-dev/inspect.mjs', 'notes.tmp', 'src/app.ts']
+      ['.context/cherry-electron-dev/inspect.mjs', 'notes.tmp', 'keep.log', 'drop.log', 'src/app.ts']
     )
-    expect([...ignored].sort()).toEqual(['.context/cherry-electron-dev/inspect.mjs', 'notes.tmp'])
+    expect([...ignored].sort()).toEqual(['.context/cherry-electron-dev/inspect.mjs', 'drop.log', 'notes.tmp'])
   })
 })

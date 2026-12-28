@@ -522,6 +522,9 @@ function SessionDiffReviewPanel({
       if (!owner || !sessionStorageKey) return
       const digest = file.contentDigest
       if (!digest) return
+      if (reviewed) {
+        setPinnedTarget((prev) => (prev?.scopeKey === owner.key && prev.path === file.path ? null : prev))
+      }
       setSessionReviewMap((prev) =>
         updateSessionReviewRecord(prev, sessionStorageKey, (current) =>
           toggleFileReviewedInRecord(current, owner.key, file.path, digest, reviewed)
@@ -1108,6 +1111,7 @@ function SessionDiffReviewPanel({
     (file: DiffFileSummary) => {
       userInteractedRef.current = true
       consumePendingTargetRequest()
+      setPinnedTarget(null)
       selectedFilePathRef.current = file.path
       pendingScrollPathRef.current = file.path
       setSelectedFilePath(file.path)
@@ -1396,27 +1400,39 @@ function SessionDiffReviewPanel({
         </DropdownMenuLabel>
         <DropdownMenuCheckboxItem
           checked={settings.hideTests}
-          onCheckedChange={(checked) => void setSettings({ hideTests: checked === true })}
+          onCheckedChange={(checked) => {
+            setPinnedTarget(null)
+            void setSettings({ hideTests: checked === true })
+          }}
           onSelect={(event) => event.preventDefault()}>
           {t('agent.diff.filters.hide_tests')}
         </DropdownMenuCheckboxItem>
         {canHideIgnored ? (
           <DropdownMenuCheckboxItem
             checked={settings.hideIgnored}
-            onCheckedChange={(checked) => void setSettings({ hideIgnored: checked === true })}
+            onCheckedChange={(checked) => {
+              setPinnedTarget(null)
+              void setSettings({ hideIgnored: checked === true })
+            }}
             onSelect={(event) => event.preventDefault()}>
             {t('agent.diff.filters.hide_ignored')}
           </DropdownMenuCheckboxItem>
         ) : null}
         <DropdownMenuCheckboxItem
           checked={settings.hideGenerated}
-          onCheckedChange={(checked) => void setSettings({ hideGenerated: checked === true })}
+          onCheckedChange={(checked) => {
+            setPinnedTarget(null)
+            void setSettings({ hideGenerated: checked === true })
+          }}
           onSelect={(event) => event.preventDefault()}>
           {t('agent.diff.filters.hide_generated')}
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem
           checked={settings.hideReviewed}
-          onCheckedChange={(checked) => void setSettings({ hideReviewed: checked === true })}
+          onCheckedChange={(checked) => {
+            setPinnedTarget(null)
+            void setSettings({ hideReviewed: checked === true })
+          }}
           onSelect={(event) => event.preventDefault()}>
           {t('agent.diff.filters.hide_reviewed')}
         </DropdownMenuCheckboxItem>

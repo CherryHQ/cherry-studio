@@ -978,7 +978,7 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(subDir, 'ignored.txt'), 'not root ignored\n')
     await writeFile(path.join(subDir, 'debug.log'), 'ignored by glob\n')
 
-    const ignored = await provider.checkIgnored(subDir, ['ignored.txt', 'debug.log'])
+    const ignored = await provider.checkIgnored?.(subDir, ['ignored.txt', 'debug.log'])
     expect(ignored).toEqual(['debug.log'])
   })
 

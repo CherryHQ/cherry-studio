@@ -1863,6 +1863,16 @@ describe('DiffReviewPanel', () => {
       expect(sectionFor('src/beta.ts')).toBeDefined()
       expect(screen.getByTestId('file-tree-search-input')).toHaveValue('')
     })
+
+    // Once the user marks the targeted file reviewed, enables Hide reviewed, or selects another file, the pin clears.
+    const user = userEvent.setup()
+    await user.click(within(sectionFor('src/beta.ts')!).getByRole('checkbox', { name: 'agent.diff.reviewed' }))
+    await user.click(screen.getByTestId('diff-filter-menu-trigger'))
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'agent.diff.filters.hide_reviewed' }))
+    await waitFor(() => {
+      expect(sectionFor('src/beta.ts')).toBeUndefined()
+      expect(sectionFor('src/alpha.ts')).toBeDefined()
+    })
   })
 
   it('keeps offscreen dehydrated sections dehydrated across wordWrap layout changes', async () => {
