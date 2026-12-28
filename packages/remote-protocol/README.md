@@ -247,12 +247,14 @@ Content pages are read under the current Agent grant and checked against the com
 
 ## Cross-session attention and catalog sync
 
-`connection.hello.agentAttentionVersion: 1` advertises cross-session attention discovery and
-incremental catalog sync under the existing Agent grant through `agent.attention.list`,
-`agent.catalog.sync`, and optional `sessionSchema.pendingInteractionCount`. This v1 extension
-is strictly pull-based: `agentNotificationSchema` remains closed (`agent.events` and
-`resetRequired`) and hosts emit zero unsolicited catalog or attention notifications.
-Connection-wide push notifications are deferred to protocol v2 (#26918).
+Cross-session attention discovery and incremental catalog sync extend the existing Agent grant
+through `agent.attention.list`, `agent.catalog.sync`, and optional
+`sessionSchema.pendingInteractionCount`. No new `connection.hello` capability flag is added:
+these methods and any future attention/catalog subscriptions are opt-in, and older hosts return
+JSON-RPC `METHOD_NOT_FOUND` for unsupported methods. This v1 extension is strictly pull-based:
+`agentNotificationSchema` remains closed (`agent.events` and `resetRequired`) and hosts emit
+zero unsolicited catalog or attention notifications. Connection-wide push notifications are
+deferred to protocol v2 (#26918).
 
 `agent.attention.list` accepts optional `agentId`, `kinds` (`interaction` and/or `execution`),
 and standard page parameters. It returns `catalogEpoch`, `catalogRevision`, `attentionRevision`,
@@ -273,5 +275,6 @@ overflow returns `truncated: true` so clients perform a full refresh.
 count without bumping `historyRevision` when approval state changes. Approvals with `'message'`
 presentation present in both the live registry and persisted SQLite parts are deduplicated by
 approval ID so each counts and appears once; desktop-only `'application'`-presentation approvals
-are excluded. Because `agentAttentionVersion` and `pendingInteractionCount` are optional, v1
-clients and hosts without the capability retain existing per-session flows unchanged.
+are excluded. Because `pendingInteractionCount` is optional and older hosts return JSON-RPC
+`METHOD_NOT_FOUND` for `agent.attention.list` and `agent.catalog.sync`, v1 clients and hosts
+without these methods retain existing per-session flows unchanged.

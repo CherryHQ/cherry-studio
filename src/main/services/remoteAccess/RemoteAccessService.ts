@@ -41,7 +41,6 @@ import { type OfficialRelayRoute, type RelayAdmissionFailure } from './relayAdmi
 import { maintainRelayConnection } from './relayConnection'
 import { deriveRelayHostKey } from './relayHostKey'
 import { RemoteAdvertisement } from './RemoteAdvertisement'
-import { RemoteCatalogTracker } from './RemoteCatalogTracker'
 import { RemoteConnection } from './RemoteConnection'
 import { RemotePairing } from './RemotePairing'
 import { RemoteTokens, sameAuthorization } from './RemoteTokens'
@@ -161,7 +160,6 @@ export class RemoteAccessService extends BaseService {
   private readonly pairing = new RemotePairing()
   private readonly tokens = new RemoteTokens()
   private readonly hub = new RemoteAgentHub()
-  private readonly catalogTracker = new RemoteCatalogTracker()
   private readonly connections = new Map<MessageStream, ConnectionEntry>()
   private advertisementRefresh?: Disposable
   private sweepTimer?: Disposable
@@ -185,7 +183,7 @@ export class RemoteAccessService extends BaseService {
     }
     this.refreshRelay()
     remoteCommandService.interruptPending()
-    this.registerDisposable(attachSessionSyncBridge(this.hub, this.catalogTracker))
+    this.registerDisposable(attachSessionSyncBridge(this.hub))
     powerMonitor.on('resume', this.refreshAdvertisement)
     this.registerDisposable(() => powerMonitor.removeListener('resume', this.refreshAdvertisement))
     this.registerDisposable(() => {
@@ -711,8 +709,7 @@ export class RemoteAccessService extends BaseService {
       () => application.get('IpcApiService').broadcast('api_gateway.remote.pairing_changed', undefined),
       this.hub,
       () => this.getConnectionEndpoints(),
-      entry.p2pAllowed,
-      this.catalogTracker
+      entry.p2pAllowed
     )
     if (entry.p2pAllowed) this.registerP2pParent(stream, entry, remote)
     if (candidate) this.registerP2pCandidate(candidate, remote)

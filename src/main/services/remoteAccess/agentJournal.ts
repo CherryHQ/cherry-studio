@@ -57,6 +57,7 @@ import {
 } from './agentQueries'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+import { RemoteCatalogTracker } from './RemoteCatalogTracker'
 import { RemoteUploads } from './RemoteUploads'
 
 const logger = loggerService.withContext('RemoteAgentJournal')
@@ -1392,6 +1393,7 @@ class RemoteAgentListener implements StreamListener {
 /** Shared journals: one per session regardless of how many devices subscribe. */
 export class RemoteAgentHub {
   readonly uploads = new RemoteUploads()
+  readonly catalogTracker = new RemoteCatalogTracker()
   private readonly journals = new Map<string, SessionJournal>()
 
   publishSession(sessionId: string, messagesChanged = false): void {

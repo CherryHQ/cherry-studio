@@ -13,27 +13,30 @@ import type { RemoteCatalogTracker } from './RemoteCatalogTracker'
  * and the RemoteCatalogTracker. Each P0 slice wires its internal owner Event here so
  * RemoteAccessService stays slim and never hooks renderer IPC.
  */
-export function attachSessionSyncBridge(hub: RemoteAgentHub, catalogTracker?: RemoteCatalogTracker): Disposable {
+export function attachSessionSyncBridge(
+  hub: RemoteAgentHub,
+  catalogTracker: RemoteCatalogTracker = hub.catalogTracker
+): Disposable {
   const publishAttentionChange = (sessionId: string) => {
-    catalogTracker?.record({ domains: ['attention', 'sessions'], sessionIds: [sessionId] })
+    catalogTracker.record({ domains: ['attention', 'sessions'], sessionIds: [sessionId] })
     hub.publishSession(sessionId, false)
   }
 
   const disposables: Disposable[] = [
     agentSessionService.onSessionUpdated(({ sessionId, messagesChanged }) => {
       if (messagesChanged !== false) {
-        catalogTracker?.record({ domains: ['sessions', 'attention'], sessionIds: [sessionId] })
+        catalogTracker.record({ domains: ['sessions', 'attention'], sessionIds: [sessionId] })
       }
       hub.publishSession(sessionId, messagesChanged)
     }),
     agentSessionService.onCatalogChanged(({ kind, sessionIds }) => {
-      catalogTracker?.record({
+      catalogTracker.record({
         domains: kind === 'membership' ? ['sessions', 'attention'] : ['sessions'],
         sessionIds
       })
     }),
     agentService.onCatalogChanged(({ kind }) => {
-      catalogTracker?.record({
+      catalogTracker.record({
         domains: kind === 'membership' ? ['agents', 'sessions', 'attention'] : ['agents']
       })
     }),

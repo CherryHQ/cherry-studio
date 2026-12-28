@@ -54,7 +54,7 @@ import {
 } from './interactionProjection'
 import { readRemoteAgentAvatar } from './localAgentAvatars'
 import { isLocalNativeProviderId, verifyLocalNativeModel, type VerifiedLocalNativeModel } from './localAgentModels'
-import { RemoteCatalogTracker } from './RemoteCatalogTracker'
+import type { RemoteCatalogTracker } from './RemoteCatalogTracker'
 
 export type { AgentAccess } from './agentHandlerContext'
 
@@ -63,7 +63,7 @@ export function registerAgentMethods(
   access: AgentAccess,
   hub: RemoteAgentHub,
   subscriptions: AgentSubscriptions,
-  catalogTracker = new RemoteCatalogTracker()
+  catalogTracker: RemoteCatalogTracker = hub.catalogTracker
 ): () => void {
   const ctx = createAgentHandlerContext(access, hub, subscriptions)
   const presence = application.get('AttachmentPresenceService')

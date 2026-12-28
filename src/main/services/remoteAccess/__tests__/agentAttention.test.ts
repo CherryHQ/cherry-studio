@@ -30,7 +30,7 @@ import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { RemoteAgentHub } from '../agentJournal'
 import { sha256 } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
-import { RemoteCatalogTracker } from '../RemoteCatalogTracker'
+import type { RemoteCatalogTracker } from '../RemoteCatalogTracker'
 import { RemoteConnection } from '../RemoteConnection'
 import { RemotePairing } from '../RemotePairing'
 import { RemoteTokens } from '../RemoteTokens'
@@ -136,7 +136,6 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
   let agentId: string
   let workspaceId: string
   let sessionId: string
-  let hello: { agentAttentionVersion?: number }
 
   const call = async (method: string, params: unknown): Promise<any> => {
     const response = (await connection.rpc.receive(
@@ -176,8 +175,8 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
     }).id
 
     hub = new RemoteAgentHub()
-    catalogTracker = new RemoteCatalogTracker()
-    const bridge = attachSessionSyncBridge(hub, catalogTracker)
+    catalogTracker = hub.catalogTracker
+    const bridge = attachSessionSyncBridge(hub)
     disposeBridge = () => bridge.dispose()
 
     notifications = []
@@ -191,11 +190,10 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
       () => {},
       hub,
       async () => ({ desktopIdentity: 'desktop-1', endpoints: [], relay: null }),
-      false,
-      catalogTracker
+      false
     )
 
-    hello = await call('connection.hello', { protocolVersions: [1] })
+    await call('connection.hello', { protocolVersions: [1] })
     const invitation = pairing.create()
     const claim = await call('pairing.claim', {
       invitationId: invitation.invitationId,
@@ -219,9 +217,7 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
     vi.restoreAllMocks()
   })
 
-  it('advertises agentAttentionVersion: 1 in connection.hello and never sends unsolicited notifications', async () => {
-    expect(hello.agentAttentionVersion).toBe(1)
-
+  it('never sends unsolicited notifications on pull-based attention activity', async () => {
     let resolvedDecision: DispatchDecision | undefined
     toolApprovalRegistry.register({
       approvalId: 'unsolicited-check',

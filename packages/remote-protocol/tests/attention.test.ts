@@ -1,28 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  agentAuthorizationSchema,
-  agentMethods,
-  attentionItemSchema,
-  attentionMethods,
-  sessionSchema
-} from '../src/agent'
-import { connectionMethods } from '../src/index'
+import { agentMethods, attentionItemSchema, attentionMethods, sessionSchema } from '../src/agent'
 
 const time = '2026-12-28T12:00:00.000Z'
 const digest = 'a'.repeat(64)
 
 describe('Attention and catalog sync protocol contract', () => {
-  it('advertises optional positive integer agentAttentionVersion in connection.hello', () => {
-    const hello = connectionMethods(agentAuthorizationSchema)['connection.hello'].result
-    const legacy = { protocolVersion: 1, limits: {}, heartbeatMs: 20_000 }
-    expect(hello.parse(legacy)).not.toHaveProperty('agentAttentionVersion')
-    expect(hello.parse({ ...legacy, agentAttentionVersion: 1 }).agentAttentionVersion).toBe(1)
-    for (const agentAttentionVersion of [0, -1, 1.5, '1']) {
-      expect(hello.safeParse({ ...legacy, agentAttentionVersion }).success).toBe(false)
-    }
-  })
-
   it('adds optional nonnegative pendingInteractionCount to sessionSchema without breaking legacy payloads', () => {
     const base = {
       sessionId: 's1',

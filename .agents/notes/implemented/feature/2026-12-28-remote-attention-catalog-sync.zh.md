@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-在现有智能体授权下，将 `connection.hello.agentAttentionVersion: 1` 声明为严格拉取模式的 v1 扩展。由于 v1 的 `agentNotificationSchema` 是封闭联合类型（仅包含 `agent.events` 和 `resetRequired`），服务端在 v1 中不发送任何未经请求的目录或待办通知；连接级推送（`agent.catalog.changed`）推迟到协议 v2（#26918）。
+在现有智能体授权下，将跨会话待办发现与增量目录同步作为严格拉取模式的 v1 扩展加入，不新增 `connection.hello` 能力标志。旧版服务端在遇到新增方法时返回 JSON-RPC `METHOD_NOT_FOUND`，且 `sessionSchema.pendingInteractionCount` 为可选字段。由于 v1 的 `agentNotificationSchema` 是封闭联合类型（仅包含 `agent.events` 和 `resetRequired`），服务端在 v1 中不发送任何未经请求的目录或待办通知；连接级推送（`agent.catalog.changed`）推迟到协议 v2（#26918）。
 
 在 `packages/remote-protocol/src/agent/attention.ts` 中新增模块化协议定义，并在 `packages/remote-protocol/src/agent/resources.ts` 中为 `sessionSchema` 新增可选的 `pendingInteractionCount`：
 
@@ -25,13 +25,14 @@ Status: implemented
 
 ## Alternatives considered
 
+- 新增扁平的单功能 `connection.hello` 能力标志已被否决，以避免 hello 标志蔓延（遵循 [Remote Task API](2026-11-12-remote-task-api.md)），因为新增方法与按需订阅在旧版服务端上会通过 JSON-RPC `METHOD_NOT_FOUND` 自然降级，且 `pendingInteractionCount` 可通过可选字段是否存在自然降级。
 - 对每个会话循环调用 `listPersistedInteractions(sessionId)` 已被否决，因为在 `agent_session_message_part_approval_requested_idx` 已能以 O(待审批数) 回答跨会话查询的情况下，逐会话查询会造成 N+1 SQLite 扫描。
 - 向 v1 `agentNotificationSchema` 添加新的未请求通知已被否决，因为 v1 客户端校验封闭通知联合类型，遇到未知方法会报错；`RemoteCatalogTracker` 的状态机设计可直接复用于协议 v2（#26918）的推送通知。
 - 在 `agent.attention.list` 中为会话分配 `RemoteAgentHub` 日志实例已被否决，因为跨大量会话查询会耗尽 `MAX_JOURNALS`；使用只读的 `peekJournal` 可避免分配。
 
 ## 验证
 
-- AC1 — `packages/remote-protocol/src/connection.ts`、`packages/remote-protocol/src/agent/attention.ts`、`packages/remote-protocol/src/agent/resources.ts`、`packages/remote-protocol/src/agent/methods.ts`、`packages/remote-protocol/src/agent.ts`、`packages/remote-protocol/tests/attention.test.ts` 和 `src/main/services/remoteAccess/__tests__/agentAttention.test.ts` 声明 `agentAttentionVersion: 1`、暴露可选 `pendingInteractionCount`、校验 `agent.attention.list` 与 `agent.catalog.sync`、不发送任何未请求通知，并保持旧版 v1 载荷兼容。
+- AC1 — `packages/remote-protocol/src/agent/attention.ts`、`packages/remote-protocol/src/agent/resources.ts`、`packages/remote-protocol/src/agent/methods.ts`、`packages/remote-protocol/src/agent.ts`、`packages/remote-protocol/tests/attention.test.ts` 和 `src/main/services/remoteAccess/__tests__/agentAttention.test.ts` 在不新增 `connection.hello` 标志的前提下暴露可选 `pendingInteractionCount`、校验 `agent.attention.list` 与 `agent.catalog.sync`、不发送任何未请求通知，并保持旧版 v1 载荷兼容。
 - AC2 — `src/main/services/remoteAccess/agentAttentionQueries.ts`、`src/main/services/remoteAccess/agentAttentionHandlers.ts`、`src/main/services/remoteAccess/agentHandlers.ts`、`src/main/services/remoteAccess/agentJournal.ts` 和 `src/main/services/remoteAccess/__tests__/agentAttention.test.ts` 通过只读 `peekJournal` 列出未订阅的审批与前台活跃执行、支持在不分配日志的情况下直接调用 `agent.interactions.respond`，并执行 `agentId`/`kinds` 筛选和首页 `summary` 规则。
 - AC3 — `src/main/data/services/AgentSessionMessageService.ts`、`src/main/data/services/AgentSessionService.ts` 和 `src/main/data/services/__tests__/AgentSessionMessageService.test.ts` 通过 `agent_session_message_part_approval_requested_idx` 执行 `listPendingApprovalParts` 与批量 `listPendingApprovalIdsBySessionIds`（经 `EXPLAIN QUERY PLAN` 验证），同时强制执行会话类型、未删除会话、非空 `agentId` 和未删除智能体谓词。
 - AC4 — `src/main/ai/toolApproval/ToolApprovalRegistry.ts`、`src/main/ai/toolApproval/__tests__/ToolApprovalRegistry.test.ts`、`src/main/services/remoteAccess/agentAttentionQueries.ts`、`src/main/services/remoteAccess/agentQueries.ts` 和 `src/main/services/remoteAccess/__tests__/agentAttention.test.ts` 在内存与 SQLite 之间对 `'message'` 呈现类型审批去重、排除 `'application'` 审批，并在不递增 `historyRevision` 的情况下更新 `pendingInteractionCount`。
@@ -40,4 +41,4 @@ Status: implemented
 
 ## 后果
 
-在协议 v2（#26918）加入推送通知之前，v1 远程客户端仍需轮询 `agent.catalog.sync` 以发现后台变更。由于 `RemoteCatalogTracker` 驻留内存且上限为 256 条记录，桌面端重启会更换 `catalogEpoch`，超过 256 次修订的突发变更会置位 `truncated: true`，触发客户端全量刷新目录。移动端依赖 `@cherrystudio/remote-protocol`，其适配需随协议包 minor 发版同步推进。
+在协议 v2（#26918）加入推送通知之前，v1 远程客户端仍需轮询 `agent.catalog.sync` 以发现后台变更，并在连接旧版服务端时处理 JSON-RPC `METHOD_NOT_FOUND`。由于 `RemoteCatalogTracker` 驻留内存且上限为 256 条记录，桌面端重启会更换 `catalogEpoch`，超过 256 次修订的突发变更会置位 `truncated: true`，触发客户端全量刷新目录。移动端依赖 `@cherrystudio/remote-protocol`，其适配需随协议包 minor 发版同步推进。
