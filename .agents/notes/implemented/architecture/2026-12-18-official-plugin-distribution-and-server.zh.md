@@ -6,7 +6,7 @@ Status: implemented
 
 本文保留 12 月 18 日的分发与服务端决策。12 月 27 日退役外部 React 加载方案，共享宿主模块会使独立发布的界面依赖渲染进程导出。包校验通过不授予在窗口内执行界面代码的权限。[宿主扩展决策](2026-12-28-plugin-host-extensions.md)以手动安装和独立偏好替换 GitHub 最初的静态注册与跨所有者迁移。校验、用户确认与仓库归属规则继续适用。[外部插件界面](2026-12-27-plugin-ui-surfaces.md) 记录了独立包的试跑结果与适用范围。下文的迁移场景和验收目标不代表已经交付。
 
-[Git 官方包提案](../../proposed/architecture/2026-12-28-git-official-package.md)将取代 Git 的内置分发方式。仓库操作、工作树安全规则与现有宿主插槽契约继续适用。
+[Git 官方包决策](2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
 ## Problem
 
@@ -17,14 +17,14 @@ Status: implemented
 ## Decision
 ### 范围和身份
 
-Git 保持内置。GitHub 是首个可选安装候选，移除内置代码的前提是界面能力对齐。GitHub 承载源码评审、构建、Schema、发现、撤销与问题反馈。npm 分发带版本的安装包。安装和执行在本地完成，无需网站或预先登录 `gh`。
+Git 和 GitHub 都使用签名目录。GitHub 承载源码评审、构建、Schema、发现、撤销与问题反馈。npm 分发带版本的安装包。安装和执行在本地完成，无需网站或预先登录 `gh`。
 
 本提案将[模块边界](2026-12-02-plugin-module-boundaries.md)中的原生后端执行方式扩展到明确批准的第一方包，为该来源扩展[插件所有权](2026-12-16-plugin-ownership-and-lifecycle.md)契约，调整 [Git 与 GitHub](../feature/2026-12-03-git-github-plugins.md) 的分发与评审绑定，并把[智能体客户端](2026-12-17-agent-plugin-client.md)的输入组装移到 Harness 边界。普通导入的 UI 仍为声明式。第三方代码遵循[沙盒提案](2026-12-12-sandbox-plugin-process.md)。以下新增名称、版本和 URL 均为拟议值。
 
 | 身份 | 定义与查找 |
 | --- | --- |
 | `pluginId` | 从 `plugin.json` 的名称和版本生成后端、UI 和发布身份。工作区包名仅定位源码。导入、覆盖、恢复和升级都要保护 `builtin.*` 与 `cherry.*`。同名未知来源的数据和授权不得继承。 |
-| Git | 目标为 `plugins/vcs-git`、`@cherrystudio/plugin-vcs-git` 和 `builtin.vcs.git`。从 `plugins/vcs` 迁出是独立变更。按令牌、所属插件和 `providerId` 解析 `vcs.repository` 契约。Git 实现 ID 从插件 ID 派生，同一插件可提供多个实现。按所属插件与供应器 ID 解析 `worktree`。 |
+| Git | `plugins/vcs` 构建 `cherry.git`。按令牌、所属插件和 `providerId` 解析 `vcs.repository` 契约。Git 实现 ID 从插件 ID 派生，同一插件可提供多个实现。按所属插件与供应器 ID 解析 `worktree`。 |
 | MCP | 经 `plugin_component` 将 `(pluginId, componentKey)` 映射到稳定的 `serverId`。用 `serverKey` 区分生效连接配置、账号范围和兼容实现。无法确认兼容时使旧绑定失效。 |
 
 ### 所有权和持久化
@@ -207,7 +207,7 @@ GitHub 按账号、主机和仓库身份统一维护每个 PR 的观察结果。
 
 ### 迁移、约束与演进
 
-1. 确定契约并生成 Schema。分发前先在隔离配置的打包版验证加载。该构建排除两个静态启动入口、宿主别名与源码扫描中的 GitHub。试验期间稳定版保持不变。验证 SDK 身份、禁止内部导入的规则、样式、浮层、设置、翻译、命令、Issues、PR 收件箱、差异、顶栏、抽屉与右侧面板。
+1. 确定契约并生成 Schema。分发前先在隔离配置的打包版验证加载。该构建排除两个静态启动入口、宿主别名与源码扫描中的 Git 和 GitHub。试验期间稳定版保持不变。验证 SDK 身份、禁止内部导入的规则、样式、浮层、设置、翻译、命令、Issues、PR 收件箱、差异、顶栏、抽屉与右侧面板。
 2. 先验证本地生命周期，再验证 GitHub 发布、两个兼容版本、更新中断及应急撤销。契约评审后可并行开发结构化输入与只读托管工具。随后接入共享草稿与 Apps，再接入任务、订阅和归档。未支持的可选能力保持关闭。第二款插件应只需提供清单、端点和领域实现，无需在管理服务加分支或为 Harness 重复注册工具。
 3. 移除静态注册前核对发布历史。已知 `builtin.github` 安装保留禁用意图。下载和执行已验证的新包前征求确认。拒绝、冲突或离线启动时保留数据和重试入口。幂等迁移设置、实体引用和受保护的秘密，不迁移旧授权。由宿主映射保留 `CHERRY_HOME/repos` 和 Git 工作树。移除 `data/repos` 回退。禁止移动用户仓库或重复注册。
 

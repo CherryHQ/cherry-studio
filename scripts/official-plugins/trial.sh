@@ -24,10 +24,13 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git init -q --template= -b fix/label "$run/widgets"
 git -C "$run/widgets" config protocol.https.allow never
 git -C "$run/widgets" remote add origin https://github.com/trial/widgets.git
-git -C "$run/widgets" -c user.name=Trial -c user.email=trial@example.invalid commit -qm initial --allow-empty
+git -C "$run/widgets" config user.name Trial
+git -C "$run/widgets" config user.email trial@example.invalid
+git -C "$run/widgets" commit -qm initial --allow-empty
 git -C "$run/widgets" update-ref refs/remotes/origin/main HEAD
 git -C "$run/widgets" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-git -C "$run/widgets" -c user.name=Trial -c user.email=trial@example.invalid commit -qm change --allow-empty
+git -C "$run/widgets" commit -qm change --allow-empty
+git -C "$run/widgets" branch topic
 git -C "$run/widgets" update-ref refs/remotes/origin/fix/label HEAD
 git -C "$run/widgets" branch -q --set-upstream-to=origin/fix/label
 host="$run/PluginTrial.app"

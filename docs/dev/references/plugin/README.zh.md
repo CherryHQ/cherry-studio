@@ -98,7 +98,7 @@ bash scripts/official-plugins/trial.sh --verify
 
 `build:live` 回放开启 PR 状态后，用鼠标和键盘切换筛选，确认焦点保留，读取和选择次数不变。运行 `bash scripts/official-plugins/trial.sh --static` 可对照静态包。
 
-脚本检查超长 Git 日志、并行取消和登录变更，等待一次后台刷新，再验证设置、启动台、徽标、摘要、代码引用、智能体回合、创建 PR、离线重启和停用。截图位于输出的试跑目录下的 `captures/`。省略 `--verify` 可用输出的 `start` 命令手动启动。关闭后可删除 `.context/official-plugins/` 下对应的试跑目录。
+脚本检查超长 Git 日志、并行取消和登录变更，等待一次后台刷新，再验证设置、启动台、徽标、摘要、代码引用、智能体回合、创建 PR、离线重启和停用。重启后检查分支切换和差异，确认清除数据和卸载后工作树仍保留。截图位于输出的试跑目录下的 `captures/`。省略 `--verify` 可用输出的 `start` 命令手动启动。关闭后可删除 `.context/official-plugins/` 下对应的试跑目录。
 
 ## 不变量
 

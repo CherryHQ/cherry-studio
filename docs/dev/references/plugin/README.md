@@ -98,7 +98,7 @@ The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects 
 
 The `build:live` replay enables PR status, then checks mouse and keyboard filtering, focus and unchanged read and selection counts. Compare the static package with `bash scripts/official-plugins/trial.sh --static`.
 
-The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
+The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
 
 ## Invariants
 

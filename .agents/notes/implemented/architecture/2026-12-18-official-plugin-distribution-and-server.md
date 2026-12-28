@@ -6,7 +6,7 @@ English | [中文](2026-12-18-official-plugin-distribution-and-server.zh.md)
 
 This record retains the December 18 distribution and server decisions. On December 27 we retired the external React loader design. Sharing host modules would tie independently released UI to renderer exports. Package verification grants no right to execute UI code inside a window. The [host extension decision](2026-12-28-plugin-host-extensions.md) replaces the initial static GitHub bootstrap and cross-owner migration with manual installation and fresh preferences. Verification, consent and repository ownership still apply. [External plugin UI](2026-12-27-plugin-ui-surfaces.md) records the independent package trial and its limits. Migration scenarios and acceptance targets below do not establish delivery.
 
-The [official Git proposal](../../proposed/architecture/2026-12-28-git-official-package.md) would replace built-in Git distribution. Repository operations, worktree safety and the existing host slot contract remain in force.
+The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
 ## Problem
 
@@ -17,14 +17,14 @@ A user should be able to install GitHub, review a PR with a selected Agent, edit
 ## Decision
 ### Scope and identity
 
-Keep Git built in. GitHub is the first candidate for optional installation. Removing its bundled code depends on UI parity. GitHub hosts source review, builds, schemas, discovery, revocation and issue reports. npm distributes versioned packages. Installation and execution stay local and require neither a website nor a prior `gh` login.
+Both Git and GitHub use the signed catalog. GitHub hosts source review, builds, schemas, discovery, revocation and issue reports. npm distributes versioned packages. Installation and execution stay local and require neither a website nor a prior `gh` login.
 
 This proposal extends the native server execution model in [module boundaries](2026-12-02-plugin-module-boundaries.md) to explicitly approved first-party packages. It extends [plugin ownership](2026-12-16-plugin-ownership-and-lifecycle.md) for that source, changes the distribution and review binding in [Git and GitHub](../feature/2026-12-03-git-github-plugins.md), and moves input assembly from the [Agent client](2026-12-17-agent-plugin-client.md) to the Harness boundary. Ordinary imported UI stays declarative. Third-party code follows the [sandbox proposal](2026-12-12-sandbox-plugin-process.md). All new names, versions and URLs below are proposed.
 
 | Identity | Authority and lookup |
 | --- | --- |
 | `pluginId` | Generate Server, UI and release identities from `plugin.json` name and version. The workspace package name only locates source. Reserve `builtin.*` and `cherry.*` on every import, override, restore and upgrade path. Never inherit an unknown occupant's data or grants. |
-| Git | Target `plugins/vcs-git`, `@cherrystudio/plugin-vcs-git` and `builtin.vcs.git`. Treat the move from `plugins/vcs` as a separate migration. Resolve the `vcs.repository` contract by token, owner and `providerId`. Git's implementation ID derives from its plugin ID. One plugin may provide several implementations. Resolve `worktree` by owner and provisioner ID. |
+| Git | `plugins/vcs` builds `cherry.git`. Resolve `vcs.repository` by token, owner and `providerId`. The Git implementation ID derives from its plugin ID. One plugin may provide several implementations. Resolve `worktree` by owner and provisioner ID. |
 | MCP | Map `(pluginId, componentKey)` to a stable `serverId` through `plugin_component`. Use `serverKey` to distinguish effective connection configuration, account scope and compatible implementation. Invalidate on uncertainty. |
 
 ### Ownership and persistence
@@ -207,7 +207,7 @@ GitHub owns a single PR observation per account, host and repository identity. R
 
 ### Migration, enforcement and evolution
 
-1. Freeze contracts and generate schemas. Prove loading in a packaged, isolated profile before distribution. Exclude GitHub from both static bootstraps, host aliases and source scans in that build. Keep the stable build unchanged during trials. Test SDK identity, rules against internal imports, styling, portals, settings, translations, commands, Issues, PR inbox, diff, header, drawer and right panel.
+1. Freeze contracts and generate schemas. Prove loading in a packaged, isolated profile before distribution. Exclude Git and GitHub from both static bootstraps, host aliases and source scans in that build. Keep the stable build unchanged during trials. Test SDK identity, rules against internal imports, styling, portals, settings, translations, commands, Issues, PR inbox, diff, header, drawer and right panel.
 2. Exercise local lifecycle, then GitHub releases, two compatible versions, interrupted updates and emergency revocation. Develop structured input and a read-only hosted tool in parallel after contract review. Add shared drafts and Apps, then tasks, subscriptions and archive. Keep unsupported optional capabilities off. A second plugin should supply a manifest, endpoint and domain implementation without adding a manager switch or a Harness-specific tool duplicate.
 3. Before removing static registration, verify release history. For known `builtin.github` installations preserve disabled intent. Offer consent before downloading and executing the verified successor. Keep data and retry on refusal, conflicts or offline startup. Migrate settings, entity references and protected secrets idempotently, never old grants. Keep `CHERRY_HOME/repos` and Git's worktrees through host-owned path mapping. Remove the `data/repos` fallback. Never move user repositories. Reject duplicate registration.
 
