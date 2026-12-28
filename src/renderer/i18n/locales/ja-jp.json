@@ -6400,6 +6400,7 @@
   "settings.mcp.builtinServersDescriptions.fetch": "URLのウェブページコンテンツを取得するためのMCPサーバー",
   "settings.mcp.builtinServersDescriptions.filesystem": "Node.jsサーバーによるファイルシステム操作を実現するモデルコンテキストプロトコル（MCP）。アクセスを許可するフォルダーの設定が必要です",
   "settings.mcp.builtinServersDescriptions.flomo": "flomoに接続して、AIを通じてメモやアイデアを素早くキャプチャします。flomoアカウントの認可が必要です。",
+  "settings.mcp.builtinServersDescriptions.grades": "Grades.com アカウントでサインインすると、Google などのレビューサイトに投稿されたビジネスのレビューを検索し、返信の下書き作成、レビュー依頼の送信、レビューへの異議申し立ての管理ができます。",
   "settings.mcp.builtinServersDescriptions.hypepaper": "研究論文とそのベンチマーク結果、コードを検索します。HypePaper アカウントが必要です（ログインは無料）。ツールの呼び出しにはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.kling": "Kling AI のグローバル版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Kling AI の中国本土版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
