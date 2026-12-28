@@ -51,7 +51,8 @@ export const CLI_ICON_ARTWORK = {
   'qoder-global': { asset: 'general/qoder-cli' },
   kiro: { asset: 'general/kiro-cli', tile: true },
   trae: { asset: 'general/trae-cli' },
-  atomcode: { asset: 'general/atomcode-cli' }
+  atomcode: { asset: 'general/atomcode-cli' },
+  maki: { asset: 'general/maki-cli' }
 } as const satisfies Record<string, CliIconArtwork>
 
 export type CliIconAsset = (typeof CLI_ICON_ARTWORK)[keyof typeof CLI_ICON_ARTWORK]['asset']

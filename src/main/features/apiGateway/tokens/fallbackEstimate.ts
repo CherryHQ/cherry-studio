@@ -1,4 +1,5 @@
 import type { TextTokenizer } from '@main/ai/tokens/textTokenizer'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 /** Depth cap — a legitimately deep (~10k) JSON must not blow the stack or `JSON.stringify`. */
 const MAX_DEPTH = 8
@@ -29,7 +30,7 @@ export function boundedBodyTokens(body: unknown, tokenizer: TextTokenizer): numb
  * and must be estimated as text.
  */
 function isMediaPayload(value: string, key: string | undefined, parent: Record<string, unknown> | undefined): boolean {
-  if (value.startsWith('data:') && value.includes(';base64,')) return true
+  if (parseDataUrl(value)?.isBase64) return true
   if (key !== 'data' || !parent) return false
   return (
     parent.type === 'base64' ||

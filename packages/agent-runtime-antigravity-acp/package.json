@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-antigravity-acp",
-  "version": "0.1.1",
+  "version": "0.3.3",
   "description": "antigravity ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

@@ -51,4 +51,26 @@ describe('createGhCliRunner', () => {
     await runner.runGh(['--version'])
     expect(seenEnvs[2].GH_HOST).toBeUndefined()
   })
+
+  it('classifies SIGTERM-terminated execFile timeouts without the Node 26 timedOut flag', async () => {
+    mockedExecFile.mockImplementation((_file, _args, _options: any, cb: any) => {
+      cb(Object.assign(new Error('Command failed'), { code: null, signal: 'SIGTERM', killed: true }), '', '')
+      return {} as any
+    })
+
+    const runner = createGhCliRunner({
+      findExecutable: vi.fn(async () => null),
+      shellEnv: async () => ({}),
+      getSettings: async () => ({
+        ...DEFAULT_GITHUB_SETTINGS,
+        ghExecutablePath: process.execPath
+      })
+    })
+
+    await expect(runner.runGh(['api', 'user'])).rejects.toMatchObject({
+      name: 'CliCommandError',
+      timedOut: true,
+      message: expect.stringContaining('timed out')
+    })
+  })
 })

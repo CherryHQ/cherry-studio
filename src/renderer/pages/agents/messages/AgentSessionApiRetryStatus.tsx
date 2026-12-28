@@ -1,7 +1,8 @@
+import { RefreshCw } from 'lucide-react'
 import { memo, type ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BeatLoader } from 'react-spinners'
 
+import { PlaceholderShimmerText } from '@renderer/components/chat/messages/blocks/PlaceholderShimmerText'
 import { useAgentSessionApiRetry } from '@renderer/hooks/agent/useAgentSessionApiRetry'
 import type { AgentSessionApiRetryState } from '@shared/ai/agentSessionApiRetry'
 
@@ -38,18 +39,25 @@ const AgentSessionApiRetryStatus = ({ sessionId, fallback = null }: { sessionId:
         })
       : t('agent.session.api_retry.retrying', { attempt: retry.attempt, max: retry.maxRetries })
 
-  const tooltip = t('agent.session.api_retry.reason', {
+  const reason = t('agent.session.api_retry.reason', {
     error: retry.errorCategory,
     status: retry.errorStatus ?? '—'
   })
 
   return (
     <div
-      title={tooltip}
+      title={reason}
       data-testid="agent-session-api-retry"
-      className="flex min-h-7 flex-row items-center gap-1.5 py-0.5 text-[13px] leading-5 text-foreground-tertiary select-none">
-      <span>{label}</span>
-      <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
+      className="flex min-w-0 flex-col gap-0.5 py-0.5 text-muted-foreground select-none">
+      <div className="flex min-h-7 flex-row items-center gap-1.5 text-[13px] leading-5">
+        <RefreshCw aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
+        <PlaceholderShimmerText className="truncate">{label}</PlaceholderShimmerText>
+      </div>
+      <div
+        data-testid="agent-session-api-retry-reason"
+        className="truncate pl-5 text-xs leading-5 text-foreground-tertiary">
+        {reason}
+      </div>
     </div>
   )
 }

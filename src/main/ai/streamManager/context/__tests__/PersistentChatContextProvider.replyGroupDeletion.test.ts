@@ -110,6 +110,22 @@ describe('reply-group deletion and subsequent persistent context', () => {
     expect(row('other-anchor')?.stats).not.toHaveProperty('contextTokens')
   })
 
+  it.each([
+    ['u2', 'a2', 'other-anchor'],
+    ['a1', 'a2', 'other-anchor'],
+    ['other-reply', 'other-anchor', 'a2']
+  ])('invalidates only the affected branch after deleting the single message %s', (id, affected, untouched) => {
+    addOtherBranch()
+    dbh.db.update(messageTable).set({ siblingsGroupId: 0 }).where(eq(messageTable.id, 'a1')).run()
+    const before = row(untouched)
+
+    messageService.delete(id)
+
+    expect(row(affected)?.compactionSummary).toBeNull()
+    expect(row(affected)?.stats).not.toHaveProperty('contextTokens')
+    expect(row(untouched)).toEqual(before)
+  })
+
   it('invalidates an inactive deleted group without touching the active branch', () => {
     addOtherBranch(9)
     const activeBefore = row('a2')

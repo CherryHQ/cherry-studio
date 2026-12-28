@@ -20,7 +20,7 @@ import { KeyedMutex } from '@shared/utils/async'
 import { KnowledgeBaseAdminService } from './base/KnowledgeBaseAdminService'
 import type { OrphanBaseArtifactsInspection } from './base/orphanBaseArtifacts'
 import { FileProcessingWaitManager } from './ingestion/FileProcessingWaitManager'
-import { KnowledgeIngestionService } from './ingestion/KnowledgeIngestionService'
+import { KnowledgeIngestionService, type KnowledgeReindexOptions } from './ingestion/KnowledgeIngestionService'
 import type {
   KnowledgeConceptContent,
   KnowledgeConceptGrep,
@@ -149,8 +149,8 @@ export class KnowledgeService extends BaseService {
     await this.ingestionService.deleteItems(baseId, itemIds)
   }
 
-  async reindexItems(baseId: string, itemIds: string[]): Promise<void> {
-    await this.ingestionService.reindexItems(baseId, itemIds)
+  async reindexItems(baseId: string, itemIds: string[], options?: KnowledgeReindexOptions): Promise<void> {
+    await this.ingestionService.reindexItems(baseId, itemIds, options)
   }
 
   /** Configure an embedding model on a BM25-only base and backfill embeddings in place (see KnowledgeIngestionService.enableEmbeddingModel). */
