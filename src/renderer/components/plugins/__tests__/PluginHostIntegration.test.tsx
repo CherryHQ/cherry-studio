@@ -1673,6 +1673,52 @@ describe('Renderer plugin host bridges', () => {
     expect(registry.getPluginIcon('fixture.icon-settings')).toBeUndefined()
   })
 
+  it('opens Git help and revokes window actions when the published controls retire', async () => {
+    const registry = new UiPluginRegistry()
+    const { id } = versionControlPlugin
+    const open = vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
+    const warn = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') return []
+      if (route === 'plugin.ui_manifest') return versionControlPublication
+      if (route === 'plugin.rpc.call') return { ok: true, data: { available: false } }
+      return undefined
+    })
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <div />
+      </CherryPluginUiHostProvider>
+    )
+    const activation = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
+    try {
+      await act(async () => registry.sync(versionControlPlugin, true, () => import('../surfaceModule')))
+      const Card = registry.getSettingsPage(id)!.contribution.component!
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registry}>
+          <PluginScopeProvider pluginId={id}>
+            <Card pluginId={id} />
+          </PluginScopeProvider>
+        </CherryPluginUiHostProvider>
+      )
+      Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+      const help = i18n.t('settings.status.install_docs', { ns: getPluginI18nNamespace(id) })
+      fireEvent.click(screen.getByRole('button', { name: help }))
+      await waitFor(() => expect(open).toHaveBeenCalledWith('https://git-scm.com/downloads'))
+      const actions = registry.getApi(id)!.window
+      actions.notify({ level: 'warn', title: 'Branch in use' })
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ title: 'Branch in use' }))
+      await act(async () =>
+        registry.sync({ ...versionControlPlugin, installState: 'installed-disabled', runtimeState: 'dormant' })
+      )
+      expect(() => actions.notify({ level: 'warn', title: 'Late result' })).toThrow()
+      expect(warn).toHaveBeenCalledOnce()
+    } finally {
+      if (activation) Object.defineProperty(navigator, 'userActivation', activation)
+      else Reflect.deleteProperty(navigator, 'userActivation')
+      view.unmount()
+    }
+  })
+
   it('activates only the published version controls, then retires them with the owner', async () => {
     const registry = new UiPluginRegistry()
     const { id } = versionControlPlugin

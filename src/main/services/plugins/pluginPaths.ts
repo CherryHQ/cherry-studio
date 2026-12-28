@@ -1,5 +1,3 @@
-import path from 'node:path'
-
 import { application } from '@application'
 import type { ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 
@@ -14,7 +12,7 @@ export function pluginPaths(pluginId: string): ServerPluginContext['paths'] {
       ...storage,
       userAssets: application.getPath('feature.plugins.user_assets.worktrees'),
       repositories: application.getPath('feature.plugins.user_assets.repos'),
-      legacyWorktrees: path.join(application.getPath('feature.plugins.data', 'builtin.vcs'), 'worktrees')
+      legacyWorktrees: application.getPath('feature.plugins.legacy_worktrees')
     }
   }
   return {

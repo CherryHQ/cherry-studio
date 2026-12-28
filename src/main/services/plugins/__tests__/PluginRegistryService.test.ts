@@ -859,7 +859,7 @@ describe('PluginRegistryService', () => {
     expect(paths.get('cherry.git')).toMatchObject({
       userAssets: application.getPath('feature.plugins.user_assets.worktrees'),
       repositories: application.getPath('feature.plugins.user_assets.repos'),
-      legacyWorktrees: path.join(application.getPath('feature.plugins.data', 'builtin.vcs'), 'worktrees'),
+      legacyWorktrees: application.getPath('feature.plugins.legacy_worktrees'),
       data: application.getPath('feature.plugins.data', 'cherry.git')
     })
     expect(paths.get('cherry.github')?.userAssets).toBe(paths.get('cherry.git')?.repositories)

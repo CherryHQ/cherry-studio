@@ -60,7 +60,7 @@ sources:
 
 ## 宿主如何加载插件
 
-Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都要求 SDK `^1.3.0`。只安装 GitHub 也能读取远程拉取请求。要使用本地分支、变更、工作树和审查差异，请启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)在归属明确时将原内置插件的工作树记录交给 `cherry.git`，保留路径和会话。用户自行决定是否安装、启用 Git，启用后需重新配置。
+Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都要求 SDK `^1.3.0`。只安装 GitHub 也能读取远程拉取请求。要使用本地分支、变更、工作树和审查差异，请启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)在归属明确时将原内置插件的工作树记录交给 `cherry.git`，保留路径和会话。[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会对待回滚的记录做同样的归属检查，并在 Git 激活时重试。用户自行决定是否安装、启用 Git，启用后需重新配置。
 
 打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
 

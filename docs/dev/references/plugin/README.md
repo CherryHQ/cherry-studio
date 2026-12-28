@@ -60,7 +60,7 @@ Declare plugin-specific libraries in the plugin manifest. Use the [Plugin SDK](.
 
 ## What the host loads
 
-Git and GitHub install independently from the [signed catalog](publishing.md). Both packages require SDK `^1.3.0`. GitHub can read remote pull requests without Git. Enable Git for local branches, changes, worktrees and review diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns existing built-in worktree records to `cherry.git` when ownership is unambiguous. It preserves paths and sessions. Users choose whether to install and enable Git, then configure it again.
+Git and GitHub install independently from the [signed catalog](publishing.md). Both packages require SDK `^1.3.0`. GitHub can read remote pull requests without Git. Enable Git for local branches, changes, worktrees and review diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns existing built-in worktree records to `cherry.git` when ownership is unambiguous. It preserves paths and sessions. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) applies the same ownership checks to pending rollbacks and retries when Git activates. Users choose whether to install and enable Git, then configure it again.
 
 Open **Plugins → Install Plugin → Official**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the catalog and lists compatible releases. Select **Download** to fetch and verify a package. Review permissions, then select **Install**. Cancelling discards the preview. The server first runs when you turn on the plugin in **Plugins**.
 

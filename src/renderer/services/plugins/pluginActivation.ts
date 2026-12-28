@@ -215,6 +215,8 @@ export function activateUiPlugin(
       })
     } else {
       if (mod.views) {
+        // Only host-created surfaces carry views. Their native controls use the owner's revocable window API.
+        api = activatePluginApi(pluginId, generation, store, windowOverrides)
         const { views } = mod
         store.addCleanup(() => views.dispose())
         cacheClearListeners.add(() => views.reset())
