@@ -311,6 +311,19 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'HypePaper',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.famulor,
+    reference: 'https://docs.famulor.io/mcp/overview',
+    type: 'streamableHttp',
+    baseUrl: 'https://app.famulor.io/mcp',
+    // Famulor exposes several hundred tools, including outbound calls, messages, campaign launches,
+    // billing changes and deletions, so every tool asks for approval by default.
+    toolSettings: { 'mcp__CherryFamulor__*': { autoApprove: false } },
+    isActive: false,
+    provider: 'Famulor',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
 
