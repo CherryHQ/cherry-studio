@@ -7334,8 +7334,6 @@
   "settings.redaction.hero.source_summary_redacted": "Richieste controllate {{checked}} · Con mascheramento {{redacted}} · Solo regole {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Andamento giornaliero del mascheramento",
   "settings.redaction.hero.stat_unrestored": "Non ripristinati",
-  "settings.redaction.hero.subtitle": "I dati di ogni richiesta vengono mascherati sul dispositivo prima dell’invio e ripristinati nelle risposte.",
-  "settings.redaction.hero.title": "Dati nascosti ai fornitori",
   "settings.redaction.hero.today": "Oggi",
   "settings.redaction.layers.local_model.badge": "Coming in Wave 3",
   "settings.redaction.layers.local_model.desc": "Optional local ONNX NER model (~35 MB) for context-aware names, addresses, and credentials.",

@@ -56,9 +56,11 @@ export function OverviewHeroCard({
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
             <ShieldCheck className={cn('size-4', enabled ? 'text-primary' : 'text-muted-foreground')} />
-            <h3 className="text-sm font-medium">{t('settings.redaction.hero.title')}</h3>
+            <h3 className="text-sm font-medium">{t('settings.redaction.title')}</h3>
           </div>
-          <p className="text-xs text-muted-foreground">{t('settings.redaction.hero.subtitle')}</p>
+          <p className="text-xs text-muted-foreground">
+            {enabled ? t('settings.redaction.description') : t('settings.redaction.status.paused')}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">

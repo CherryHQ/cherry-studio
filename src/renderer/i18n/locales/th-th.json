@@ -7333,8 +7333,6 @@
   "settings.redaction.hero.source_summary_redacted": "ตรวจสอบแล้ว {{checked}} คำขอ · ปกปิดข้อมูล {{redacted}} คำขอ · ตรงตามกฎเท่านั้น {{ruleOnly}} คำขอ",
   "settings.redaction.hero.sparkline_label": "แนวโน้มการปกปิดข้อมูลรายวัน",
   "settings.redaction.hero.stat_unrestored": "ยังไม่คืนค่า",
-  "settings.redaction.hero.subtitle": "ระบบจะปกปิดข้อมูลในทุกคำขอบนอุปกรณ์นี้ก่อนส่ง แล้วคืนค่าเดิมในคำตอบ",
-  "settings.redaction.hero.title": "ปกปิดข้อมูลจากผู้ให้บริการ",
   "settings.redaction.hero.today": "วันนี้",
   "settings.redaction.layers.local_model.badge": "Coming in Wave 3",
   "settings.redaction.layers.local_model.desc": "Optional local ONNX NER model (~35 MB) for context-aware names, addresses, and credentials.",

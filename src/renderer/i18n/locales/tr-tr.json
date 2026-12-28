@@ -7333,8 +7333,6 @@
   "settings.redaction.hero.source_summary_redacted": "{{checked}} istek denetlendi · {{redacted}} istek maskelendi · {{ruleOnly}} istek yalnızca kurallarla eşleşti",
   "settings.redaction.hero.sparkline_label": "Günlük maskeleme eğilimi",
   "settings.redaction.hero.stat_unrestored": "Geri yüklenmeyen",
-  "settings.redaction.hero.subtitle": "Her istekteki veriler gönderilmeden önce bu cihazda maskelenir ve yanıtlarda eski hâline getirilir.",
-  "settings.redaction.hero.title": "Sağlayıcılardan gizlenen veriler",
   "settings.redaction.hero.today": "Bugün",
   "settings.redaction.layers.local_model.badge": "Coming in Wave 3",
   "settings.redaction.layers.local_model.desc": "Optional local ONNX NER model (~35 MB) for context-aware names, addresses, and credentials.",

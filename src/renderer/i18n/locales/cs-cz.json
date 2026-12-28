@@ -7339,8 +7339,6 @@
   "settings.redaction.hero.source_summary_redacted": "Zkontrolováno {{checked}} · Maskováno {{redacted}} · Pouze podle pravidel {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Denní vývoj maskování",
   "settings.redaction.hero.stat_unrestored": "Neobnoveno",
-  "settings.redaction.hero.subtitle": "Každý požadavek se před odesláním maskuje v tomto zařízení. V odpovědích se původní údaje obnoví.",
-  "settings.redaction.hero.title": "Údaje skryté před poskytovateli",
   "settings.redaction.hero.today": "Dnes",
   "settings.redaction.layers.local_model.badge": "Coming in Wave 3",
   "settings.redaction.layers.local_model.desc": "Optional local ONNX NER model (~35 MB) for context-aware names, addresses, and credentials.",
