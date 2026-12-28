@@ -43,6 +43,10 @@ export interface AgentMcpServer {
   connector?: McpConnector
   id?: string
   name: string
+  /** Human-readable server name for namespace descriptions when `name` is an opaque ID. */
+  displayName?: string
+  /** Optional server description surfaced alongside pending/ready namespaces. */
+  description?: string
   /** Serves this server over `transport`; closing the transport ends it. */
   connect(transport: Transport): Promise<unknown>
 }
@@ -154,6 +158,8 @@ export function buildAgentMcpServers(
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,
+        displayName: legacyServer.name,
+        ...(legacyServer.description ? { description: legacyServer.description } : {}),
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(
           () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' }),
@@ -400,17 +406,88 @@ function resolveSourceChannelSafely(sessionId: string, agentId: string): LinkedC
   }
 }
 
+export const DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS = 200
+export const MAX_AGENT_MCP_WARM_TIMEOUT_MS = 10_000
+
+export interface WarmAgentMcpCatalogsOptions {
+  /** Maximum time in ms to wait for cold/slow MCP catalogs before returning pending server IDs (0..10_000). */
+  timeoutMs: number
+}
+
+export interface WarmAgentMcpCatalogsResult {
+  /** Resolved MCP server IDs whose warm did not settle before `timeoutMs`. */
+  pendingServerIds: ReadonlySet<string>
+  /** Single-flighted per-server warm promises that keep running past `timeoutMs`. */
+  warmPromises: ReadonlyMap<string, Promise<void>>
+  /** True when every resolvable server settled within `timeoutMs`. */
+  completedInTime: boolean
+}
+
 /**
- * Warm configured catalogs before a runtime snapshots their tool schemas. Single-flighted and
- * cache-respecting, so a warm cache costs nothing and a dead server waits out its retry backoff.
+ * Warm configured catalogs with a mandatory latency cap before a runtime snapshots tool schemas.
+ * Single-flighted and cache-respecting: warm caches return immediately, while slow or unreachable
+ * servers continue in the background and are reported in `pendingServerIds` instead of stalling startup.
  */
-export async function warmAgentMcpToolCatalogs(mcpIds: readonly string[]): Promise<void> {
+export async function warmAgentMcpToolCatalogs(
+  mcpIds: readonly string[],
+  options: WarmAgentMcpCatalogsOptions
+): Promise<WarmAgentMcpCatalogsResult> {
+  const { timeoutMs } = options
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_AGENT_MCP_WARM_TIMEOUT_MS) {
+    throw new RangeError(
+      `warmAgentMcpToolCatalogs timeoutMs must be between 0 and ${MAX_AGENT_MCP_WARM_TIMEOUT_MS}ms (received ${String(timeoutMs)})`
+    )
+  }
+
   const catalog = application.get('McpCatalogService')
-  await Promise.allSettled(
-    mcpIds.flatMap((idOrName) => {
-      const server = mcpServerService.findByIdOrName(idOrName)
-      if (!server) logger.warn('Skipping unresolvable MCP server referenced by agent', { idOrName })
-      return server ? [catalog.warmToolsCache(server.id)] : []
-    })
-  )
+  const warmPromises = new Map<string, Promise<void>>()
+  const settled = new Set<string>()
+
+  for (const idOrName of mcpIds) {
+    const server = mcpServerService.findByIdOrName(idOrName)
+    if (!server) {
+      logger.warn('Skipping unresolvable MCP server referenced by agent', { idOrName })
+      continue
+    }
+    if (server.isActive === false || warmPromises.has(server.id)) continue
+    const warm = Promise.resolve()
+      .then(() => catalog.warmToolsCache(server.id))
+      .then(
+        () => {
+          settled.add(server.id)
+        },
+        (error) => {
+          settled.add(server.id)
+          logger.warn('Failed to warm MCP tools cache', { serverId: server.id, error })
+        }
+      )
+    warmPromises.set(server.id, warm)
+  }
+
+  if (warmPromises.size === 0) {
+    return { pendingServerIds: new Set(), warmPromises, completedInTime: true }
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.all(warmPromises.values()),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+        timer.unref?.()
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+
+  const pendingServerIds = new Set<string>()
+  for (const serverId of warmPromises.keys()) {
+    if (!settled.has(serverId)) pendingServerIds.add(serverId)
+  }
+  return {
+    pendingServerIds,
+    warmPromises,
+    completedInTime: pendingServerIds.size === 0
+  }
 }

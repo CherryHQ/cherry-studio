@@ -20,6 +20,11 @@ export function resolvePiDisabledTools(
   return disabled
 }
 
+/** Namespace identifier matching Pi's `mcp__<server>__<tool>` tool prefix. */
+export function buildPiMcpNamespace(serverId: string): string {
+  return `mcp__${serverId}`.replace(/[^A-Za-z0-9_]/g, '_')
+}
+
 /** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
 export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): string {
   const name = `mcp__${serverName}__${toolName}`.replace(/[^A-Za-z0-9_]/g, '_')

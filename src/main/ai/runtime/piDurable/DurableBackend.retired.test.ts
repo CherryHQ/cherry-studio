@@ -1185,4 +1185,33 @@ describe('DurableBackend retired resource reclamation', () => {
     }
     expect(sibling.connection.contextId).toBeTruthy()
   })
+
+  it('propagates live desktop cherry.mcp updates to backend registry and stops syncing after retirement', async () => {
+    const { primary, owner } = await openSiblingPair()
+    const root = primary.connection['access']!.root
+    const mcpExt = root.desktop.registry
+      .snapshot()
+      .installed()
+      .find((extension) => extension.name.endsWith('/cherry.mcp'))!
+    expect(mcpExt).toBeDefined()
+
+    const updated = defineExtension({
+      ...mcpExt,
+      namespaces: [{ name: 'mcp__late', description: 'Late server' }]
+    })
+    root.desktop.registry.install(updated)
+    expect(owner['registry'].snapshot().extension(mcpExt.name)).toBe(updated)
+
+    await primary.connection.close()
+    connections.splice(connections.indexOf(primary.connection), 1)
+    await owner.retireRoot(root)
+    expect(owner['registry'].snapshot().extension(mcpExt.name)).toBeUndefined()
+
+    const stale = defineExtension({
+      ...mcpExt,
+      namespaces: [{ name: 'mcp__stale', description: 'Stale after retirement' }]
+    })
+    root.desktop.registry.install(stale)
+    expect(owner['registry'].snapshot().extension(mcpExt.name)).toBeUndefined()
+  })
 })

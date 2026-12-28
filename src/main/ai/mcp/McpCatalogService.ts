@@ -226,7 +226,14 @@ export class McpCatalogService extends BaseService {
     return server ? tools.filter((tool) => mcpToolService.resolveExternal(server, tool).enabled) : tools
   }
 
-  /** Fill an empty snapshot; list_changed keeps a populated one fresh, and failed reads back off. */
+  /**
+   * Fill an empty snapshot; list_changed keeps a populated one fresh, and failed reads back off.
+   *
+   * WARNING: Awaiting this method directly can block up to `MCP_CONNECT_TIMEOUT_FLOOR_MS` (3 min)
+   * when an upstream server is cold or unreachable. Session/turn startup paths under `src/main/ai/`
+   * must use `warmAgentMcpToolCatalogs(mcpIds, { timeoutMs })` and handle pending servers lazily
+   * (enforced by Oxlint rule `mcp-warm/no-direct-warm-tools-cache`).
+   */
   public async warmToolsCache(serverId: string): Promise<void> {
     const cached = application.get('CacheService').getShared(mcpToolsCacheKey(serverId)) as McpTool[] | undefined
     if (cached !== undefined && cached.length > 0) return

@@ -573,4 +573,111 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await plain.close()
     }
   })
+
+  // Catches unbounded MCP warming stalling desktop start, missing hot-sync, or spurious reconcile rebuilds.
+  it('mounts a slow external MCP server as pending without stalling startup and hot-syncs without rebuilding', async () => {
+    const server = mcpServerService.create({ name: 'Slow Docs', isActive: true })
+    const warm = Promise.withResolvers<void>()
+    const cacheListeners = new Set<(event: { serverId: string }) => void>()
+    let instructions: { serverId: string; serverName: string; text: string; truncated: boolean } | undefined
+
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: (serverId: string) => catalogTools.filter((tool) => tool.serverId === serverId),
+      warmToolsCache: () => warm.promise,
+      onToolsCacheUpdated: (listener: (event: { serverId: string }) => void) => {
+        cacheListeners.add(listener)
+        return { dispose: () => cacheListeners.delete(listener) }
+      }
+    })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => instructions,
+      onCatalogChanged: () => ({ dispose() {} }),
+      onResourceUpdated: () => ({ dispose() {} })
+    })
+
+    const agent = agentService.createAgentWithId('lazy-mcp-agent', {
+      type: 'pi-durable',
+      name: 'Lazy MCP agent',
+      model: MODEL,
+      mcps: [server.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+
+    const started = Date.now()
+    const desktop = await prepareDurableDesktop(input, { contextId: 'ctx-lazy', namespace: 'ns-lazy' })
+    try {
+      expect(Date.now() - started).toBeLessThan(3_000)
+      expect(desktop.mcp.getPendingNamespaces()).toEqual([
+        expect.objectContaining({ name: `mcp__${server.id.replace(/[^A-Za-z0-9_]/g, '_')}`, pending: true })
+      ])
+
+      const toolSearch = desktop.registry
+        .snapshot()
+        .installed()
+        .flatMap((ext) => ext.tools ?? [])
+        .find((tool) => tool.name === 'tool_search')!
+      const searchResult = await toolSearch.execute(
+        { query: 'docs' },
+        { agent: async () => ({ deferred: [] }) } as never,
+        BACKGROUND_CONTEXT
+      )
+      expect('kind' in searchResult).toBe(false)
+      if (!('kind' in searchResult)) {
+        expect(JSON.stringify(searchResult.output)).toContain('Still connecting')
+        expect(JSON.stringify(searchResult.output)).toContain('Slow Docs')
+      }
+
+      const lateTool: McpTool = {
+        id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: 'read_doc' }),
+        name: 'read_doc',
+        serverId: server.id,
+        serverName: server.name,
+        type: 'mcp',
+        description: 'Read a doc',
+        inputSchema: { type: 'object', properties: {} }
+      }
+      catalogTools = [lateTool]
+      for (const listener of cacheListeners) listener({ serverId: server.id })
+      warm.resolve()
+
+      const piToolName = buildPiMcpToolName(server.id, 'read_doc')
+      await expect
+        .poll(
+          () =>
+            desktop.registry
+              .snapshot()
+              .extension('ns-lazy/cherry.mcp')
+              ?.tools?.some((t) => t.name === piToolName),
+          { timeout: 5_000 }
+        )
+        .toBe(true)
+      expect(desktop.mcp.getPendingNamespaces()).toEqual([])
+      expect(desktop.mcp.metadata.get(piToolName)).toMatchObject({ serverId: server.id, name: 'read_doc' })
+      expect(await authorize(desktop.approval, piToolName)).toBe('granted')
+
+      // Hot-synced tools must not cause a spurious desktop rebuild on reconcile.
+      const reconciled = await desktop.reconcile(input, false)
+      expect(reconciled.signature).toBe(desktop.snapshot.signature)
+
+      // Server instructions baked into the system prompt still require a rebuild.
+      instructions = {
+        serverId: server.id,
+        serverName: server.name,
+        text: 'Always quote doc IDs.',
+        truncated: false
+      }
+      const withInstructions = await desktop.reconcile(input, false)
+      expect(withInstructions.signature).not.toBe(desktop.snapshot.signature)
+    } finally {
+      warm.resolve()
+      await desktop.close()
+    }
+  })
 })

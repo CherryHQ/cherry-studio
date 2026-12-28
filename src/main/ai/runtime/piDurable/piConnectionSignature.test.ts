@@ -69,6 +69,7 @@ vi.mock('@main/ai/skills/SkillService', () => ({
   }
 }))
 const { capturePiConnectionSnapshot } = await import('./piConnectionSignature')
+const { MAX_AGENT_MCP_WARM_TIMEOUT_MS, warmAgentMcpToolCatalogs } = await import('../agentMcpServers')
 
 const agent = {
   id: 'agent-1',
@@ -543,4 +544,27 @@ describe('capturePiConnectionSnapshot', () => {
     const after = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(after.signature).toBe(before.signature)
   })
+
+  it('bounds catalog warming and reports still-connecting servers as pending', async () => {
+    const hung = Promise.withResolvers<void>()
+    mocks.warmToolsCache.mockImplementationOnce(() => hung.promise)
+    const started = Date.now()
+    try {
+      const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', undefined, {
+        timeoutMs: 25
+      })
+      expect(Date.now() - started).toBeLessThan(2_000)
+      expect([...(snapshot.pendingMcpServerIds ?? [])]).toEqual(['mcp-1'])
+      expect(snapshot.mcpWarmPromises?.has('mcp-1')).toBe(true)
+    } finally {
+      hung.resolve()
+    }
+  })
+
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, MAX_AGENT_MCP_WARM_TIMEOUT_MS + 1])(
+    'rejects invalid warmAgentMcpToolCatalogs timeoutMs (%s)',
+    async (timeoutMs) => {
+      await expect(warmAgentMcpToolCatalogs(['mcp-1'], { timeoutMs })).rejects.toThrow(RangeError)
+    }
+  )
 })

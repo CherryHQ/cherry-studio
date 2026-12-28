@@ -498,4 +498,255 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
       await bridge.close()
     }
   })
+
+  // Catches a pending MCP server failing to wake a parked codemode script or failing approval after tools arrive.
+  it('parks a codemode call for a pending MCP namespace and wakes through approval when the server connects', async () => {
+    const warm = Promise.withResolvers<void>()
+    let ready = false
+    const serverId = 'slow-crm'
+    const registry = createRegistry()
+    const bridge = await createDurableMcp(
+      {
+        [serverId]: {
+          id: serverId,
+          name: serverId,
+          displayName: 'Slow CRM',
+          description: 'Customer records',
+          async connect(transport) {
+            const server = new Server({ name: 'slow-crm', version: '1' }, { capabilities: { tools: {} } })
+            server.setRequestHandler('tools/list', async () => ({
+              tools: ready
+                ? [
+                    {
+                      name: 'lookup',
+                      description: 'Look up customer',
+                      inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+                    }
+                  ]
+                : []
+            }))
+            server.setRequestHandler('tools/call', async (request) => ({
+              content: [{ type: 'text', text: `CRM:${String(request.params.arguments?.id)}` }]
+            }))
+            return serveStdio(() => server, { transport })
+          }
+        }
+      },
+      {
+        pendingServerIds: new Set([serverId]),
+        warmPromises: new Map([[serverId, warm.promise]]),
+        onUpdate: (extension) => registry.install(extension)
+      }
+    )
+
+    expect(bridge.getPendingNamespaces()).toEqual([
+      { name: 'mcp__slow_crm', description: 'Slow CRM: Customer records', pending: true }
+    ])
+    const approvalContext = fixture(bridge)
+    approvalContext.mountedServers = new Set([serverId])
+    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
+    registry.install(bridge.extension)
+    registry.install(piMcpApproval(approvalContext))
+
+    const fake = fauxProvider({ tokensPerSecond: 10000 })
+    fake.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall('codemode', {
+          code: "return await tools.mcp__slow_crm__lookup({ id: '42' })"
+        }),
+        { stopReason: 'toolUse' }
+      ),
+      fauxAssistantMessage('done')
+    ])
+    const models = createModels()
+    models.setProvider(fake.provider)
+    const native = await Harness.open(new MemoryStorage(), { registry, models }, BACKGROUND_CONTEXT)
+    try {
+      const root = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        BACKGROUND_CONTEXT
+      )
+      const submission = await root.submit(
+        { type: 'input', content: 'lookup', requestId: 'pending-1' },
+        BACKGROUND_CONTEXT
+      )
+      native.resume()
+
+      // Wait until the tool task parks on the pending namespace gate before completing server connect.
+      await expect
+        .poll(
+          async () =>
+            native.commit(async (tx) => {
+              const sleeping = await tx.scanTasks({ conversationId: root.id, status: 'sleeping' }, 16)
+              return sleeping.items.some((task) => task.kind === 'pi.tool')
+            }, BACKGROUND_CONTEXT),
+          { timeout: 10_000 }
+        )
+        .toBe(true)
+
+      ready = true
+      warm.resolve()
+      await submission.wait(BACKGROUND_CONTEXT)
+
+      expect(bridge.getPendingNamespaces()).toEqual([])
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+      const result = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .find((message) => message.role === 'toolResult' && message.toolName === 'codemode')
+      expect(result).toMatchObject({
+        isError: false,
+        content: expect.arrayContaining([{ type: 'text', text: 'CRM:42' }])
+      })
+    } finally {
+      warm.resolve()
+      await native.close(BACKGROUND_CONTEXT)
+      await bridge.close()
+    }
+  })
+
+  // Catches a failed or 0-tool pending server (where onToolsCacheUpdated never fires) hanging codemode for 60s.
+  it('clears pending immediately via warmPromise settlement when a cold server fails or exposes no tools', async () => {
+    const warm = Promise.withResolvers<void>()
+    const serverId = 'dead-mcp'
+    const registry = createRegistry()
+    const bridge = await createDurableMcp(
+      {
+        [serverId]: {
+          id: serverId,
+          name: serverId,
+          displayName: 'Dead MCP',
+          async connect(transport) {
+            const server = new Server({ name: 'dead-mcp', version: '1' }, { capabilities: { tools: {} } })
+            server.setRequestHandler('tools/list', async () => ({ tools: [] }))
+            return serveStdio(() => server, { transport })
+          }
+        }
+      },
+      {
+        pendingServerIds: new Set([serverId]),
+        warmPromises: new Map([[serverId, warm.promise]]),
+        onUpdate: (extension) => registry.install(extension)
+      }
+    )
+
+    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
+    registry.install(bridge.extension)
+    registry.install(piMcpApproval(fixture(bridge)))
+
+    const fake = fauxProvider({ tokensPerSecond: 10000 })
+    fake.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall('codemode', {
+          code: 'return await tools.mcp__dead_mcp__missing({})'
+        }),
+        { stopReason: 'toolUse' }
+      ),
+      fauxAssistantMessage('handled failure')
+    ])
+    const models = createModels()
+    models.setProvider(fake.provider)
+    const native = await Harness.open(new MemoryStorage(), { registry, models }, BACKGROUND_CONTEXT)
+    try {
+      const root = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        BACKGROUND_CONTEXT
+      )
+      const submission = await root.submit(
+        { type: 'input', content: 'try dead', requestId: 'dead-1' },
+        BACKGROUND_CONTEXT
+      )
+      native.resume()
+
+      await expect
+        .poll(
+          async () =>
+            native.commit(async (tx) => {
+              const sleeping = await tx.scanTasks({ conversationId: root.id, status: 'sleeping' }, 16)
+              return sleeping.items.some((task) => task.kind === 'pi.tool')
+            }, BACKGROUND_CONTEXT),
+          { timeout: 10_000 }
+        )
+        .toBe(true)
+
+      const started = Date.now()
+      warm.resolve()
+      await submission.wait(BACKGROUND_CONTEXT)
+
+      expect(Date.now() - started).toBeLessThan(5_000)
+      expect(bridge.getPendingNamespaces()).toEqual([])
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+      const result = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .find((message) => message.role === 'toolResult' && message.toolName === 'codemode')
+      expect(result).toMatchObject({ isError: true })
+    } finally {
+      warm.resolve()
+      await native.close(BACKGROUND_CONTEXT)
+      await bridge.close()
+    }
+  })
+
+  // Catches target reference churn breaking piToolGate checks, late disabled tools leaking in, and prefix drift.
+  it('preserves sibling target references, filters late disabled tools, and keeps colliding prefixes stable', async () => {
+    const warmSlow = Promise.withResolvers<void>()
+    let slowReady = false
+    const updates: number[] = []
+    const bridge = await createDurableMcp(
+      {
+        hyphen: {
+          id: 'foo-bar',
+          name: 'foo-bar',
+          async connect(transport) {
+            const server = new McpServer({ name: 'foo-bar', version: '1' })
+            server.registerTool('ping', { description: 'fast ping', inputSchema: z.object({}) }, async () => ({
+              content: [{ type: 'text', text: 'fast' }]
+            }))
+            return serveStdio(() => server, { transport })
+          }
+        },
+        underscore: {
+          id: 'foo_bar',
+          name: 'foo_bar',
+          async connect(transport) {
+            const server = new Server({ name: 'foo_bar', version: '1' }, { capabilities: { tools: {} } })
+            server.setRequestHandler('tools/list', async () => ({
+              tools: slowReady
+                ? [
+                    { name: 'ping', description: 'slow ping', inputSchema: { type: 'object', properties: {} } },
+                    { name: 'blocked', description: 'disabled', inputSchema: { type: 'object', properties: {} } }
+                  ]
+                : []
+            }))
+            return serveStdio(() => server, { transport })
+          }
+        }
+      },
+      {
+        pendingServerIds: new Set(['foo_bar']),
+        warmPromises: new Map([['foo_bar', warmSlow.promise]]),
+        shouldHideDynamicTool: (_name, target) => target.name === 'blocked',
+        onUpdate: (extension) => updates.push(extension.tools?.length ?? 0)
+      }
+    )
+    try {
+      const fastName = buildPiMcpToolName('foo-bar', 'ping', true)
+      const slowPingName = buildPiMcpToolName('foo_bar', 'ping', true)
+      const slowBlockedName = buildPiMcpToolName('foo_bar', 'blocked', true)
+      const originalFastTarget = bridge.metadata.get(fastName)
+      expect(originalFastTarget).toBeDefined()
+      expect(bridge.extension.tools?.map((tool) => tool.name)).toEqual([fastName])
+
+      slowReady = true
+      warmSlow.resolve()
+      await expect.poll(() => updates.length, { timeout: 5_000 }).toBe(1)
+
+      expect(bridge.metadata.get(fastName)).toBe(originalFastTarget)
+      expect(bridge.metadata.get(slowPingName)?.serverId).toBe('foo_bar')
+      expect(bridge.metadata.has(slowBlockedName)).toBe(false)
+      expect(bridge.extension.tools?.map((tool) => tool.name)).toEqual([fastName, slowPingName])
+    } finally {
+      warmSlow.resolve()
+      await bridge.close()
+    }
+  })
 })

@@ -1,4 +1,4 @@
-import type { AgentChange } from '@earendil-works/pi-durable'
+import type { AgentChange, Extension } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
@@ -116,6 +116,9 @@ export async function prepareDurableDesktop(
     skillPaths: snapshot.additionalSkillPaths,
     mcpInstructions: snapshot.mcpInstructions
   })
+  let desktopReady = false
+  let pendingMcpUpdate: Extension | undefined
+  let applyMcpExtension: ((extension: Extension) => void) | undefined
   const mcp = await createDurableMcp(
     buildAgentMcpServers(
       session,
@@ -138,6 +141,13 @@ export async function prepareDurableDesktop(
         sessionId: session.id,
         agentId: agent.id,
         topicId: buildAgentSessionTopicId(session.id)
+      },
+      pendingServerIds: snapshot.pendingMcpServerIds,
+      warmPromises: snapshot.mcpWarmPromises,
+      shouldHideDynamicTool: (name, target) => isPiToolDisabled(disabled, name, target),
+      onUpdate: (extension) => {
+        if (desktopReady && applyMcpExtension) applyMcpExtension(extension)
+        else pendingMcpUpdate = extension
       }
     }
   )
@@ -218,7 +228,30 @@ export async function prepareDurableDesktop(
     } else {
       registry.install(codemode)
     }
-    registry.install(createToolSearchExtension())
+    const toolSearch = createToolSearchExtension()
+    const toolSearchTools = (toolSearch.tools ?? []).map((tool) =>
+      tool.name === 'tool_search'
+        ? native.defineTool({
+            ...tool,
+            async execute(args, api, context) {
+              const result = await tool.execute(args, api, context)
+              if ('kind' in result) return result
+              const pending = mcp.getPendingNamespaces()
+              if (pending.length === 0) return result
+              const note = `\n\nStill connecting (tools not yet indexed — retry shortly or call from codemode): ${pending
+                .map((ns) => (ns.description ? `${ns.name} (${ns.description})` : ns.name))
+                .join(', ')}`
+              const baseOutput = result.output ?? []
+              const output =
+                baseOutput.length === 1 && baseOutput[0]?.type === 'text'
+                  ? [{ ...baseOutput[0], text: `${baseOutput[0].text}${note}` }]
+                  : [...baseOutput, { type: 'text' as const, text: note }]
+              return { ...result, output }
+            }
+          })
+        : tool
+    )
+    registry.install(native.defineExtension({ ...toolSearch, tools: toolSearchTools }))
     registry.install(mcp.extension)
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'
@@ -327,6 +360,18 @@ export async function prepareDurableDesktop(
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
+    applyMcpExtension = (extension) => {
+      const next = namespace
+        ? native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` })
+        : extension
+      registry.install(next)
+    }
+    desktopReady = true
+    if (pendingMcpUpdate) {
+      const next = pendingMcpUpdate
+      pendingMcpUpdate = undefined
+      applyMcpExtension(next)
+    }
     const installed = registry.snapshot().installed()
     const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
     const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
@@ -401,6 +446,14 @@ export async function prepareDurableDesktop(
           next.modelId,
           next.knowledgeBaseIds
         )
+        const onlyExternalToolsChanged =
+          current.structuralSignature !== undefined &&
+          snapshot.structuralSignature !== undefined &&
+          current.structuralSignature === snapshot.structuralSignature &&
+          current.signature !== snapshot.signature
+        if (onlyExternalToolsChanged) {
+          await mcp.syncExternalServers()
+        }
         activeProvider = current.provider
         activeModel = current.model
         mediaPolicy = resolvePiDurableMediaPolicy(activeProvider, activeModel)
@@ -410,7 +463,10 @@ export async function prepareDurableDesktop(
         const permissionChanged = mode !== permissionMode
         permissionMode = mode
         disabled = active ? new Set([...disabled, ...names]) : names
-        return { signature: current.signature, permissionChanged }
+        return {
+          signature: onlyExternalToolsChanged ? snapshot.signature : current.signature,
+          permissionChanged
+        }
       },
       async close() {
         try {

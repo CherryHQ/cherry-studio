@@ -33,7 +33,17 @@ only the root gets it, since a child answers its parent. For an Agent with a san
 overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox when it is available; see the
 [Shell sandbox](../../../../../docs/dev/references/ai/tool-approval.md#shell-sandbox) reference.
 `durableMcp.ts` connects Cherry-selected MCP servers through
-linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
+linked transports in parallel. External MCP catalog warming in `piConnectionSignature.ts` is bounded via
+`warmAgentMcpToolCatalogs(..., { timeoutMs })` (default 200 ms; 10 s for legacy `legacy-dsh:` rules) so slow
+or unreachable servers never stall desktop startup; servers still warming mount as `ToolNamespace.pending`
+namespaces and continue connecting in the background. `durableMcp.ts` subscribes to
+`McpCatalogService.onToolsCacheUpdated` and each pending server's warm promise settlement, updating
+`cherry.mcp` live (preserving sibling target references for `piToolGate` and filtering late-arriving
+disabled tools) while `DurableBackend` forwards live desktop registry updates into the shared Harness
+registry via incremental `syncRegistry` diffing. Parked codemode calls wake as soon as a pending server
+connects or settles empty/failed, `tool_search` notes still-connecting namespaces, and `desktop.reconcile`
+absorbs hot-synced external tool updates without rebuilding unless structural inputs (such as server
+instructions or server config) change. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. The server's explicit read-only annotation controls native replay eligibility.
 Both MCP paths require a matching check from the Main gate. A restart that resumes directly at

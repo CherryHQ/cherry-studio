@@ -221,3 +221,11 @@ Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SD
 - `session-readiness/no-raw-readiness-cache` rejects direct `AGENT_SESSION_READINESS_CACHE_KEY` access in production Renderer modules outside `useAgentSessionReadiness.ts`.
 
 Run `pnpm test:scripts scripts/lint/__tests__/session-readiness-boundary.test.ts` to verify the rule fixtures.
+
+## MCP catalog warming boundary
+
+`mcp-warm-boundary.mjs` prevents AI runtime and tool-resolution paths from awaiting `McpCatalogService.warmToolsCache()` directly (upstream MCP connect timeout floor is 180 s):
+
+- `mcp-warm/no-direct-warm-tools-cache` rejects `.warmToolsCache(...)` calls across production `src/main/ai/**` modules outside `McpCatalogService.ts` and the audited bounded warmers (`agentMcpServers.ts`, `claudeCode/mcpCatalog.ts`, `resolveAssistantMcpTools.ts`). Use `warmAgentMcpToolCatalogs(mcpIds, { timeoutMs })` and handle pending servers lazily.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-warm-boundary.test.ts` to verify the rule fixtures.
