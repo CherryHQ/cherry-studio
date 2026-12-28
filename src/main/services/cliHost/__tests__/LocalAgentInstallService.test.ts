@@ -213,7 +213,7 @@ describe('local agent system installation', () => {
       state.manager,
       `#!/usr/bin/env node
 const fs = require('fs'); const root = process.env.INSTALL_ROOT;
-if (process.argv[2] === 'tool' && process.argv[3] === 'dir') { process.stdout.write(process.env.INSTALL_TARGET); }
+if (process.argv[2] === 'tool' && process.argv[3] === 'dir') { fs.appendFileSync(root + '/probes', 'tool dir\\n'); process.stdout.write(process.env.INSTALL_TARGET); }
 else if (process.argv[2] === 'view') {
   const spec = process.argv[3];
   const registry = process.env.NPM_CONFIG_REGISTRY || process.env.INSTALL_REGISTRY;
@@ -221,7 +221,7 @@ else if (process.argv[2] === 'view') {
   if (process.env.FAIL_MIRROR && process.env.NPM_CONFIG_REGISTRY) process.exit(1);
   if (process.env.VIEW_ERROR) { process.stderr.write(process.env.VIEW_ERROR); process.exit(1); }
   const version = spec.slice(spec.lastIndexOf('@') + 1);
-  process.stdout.write(JSON.stringify(version === 'latest' ? process.env.VIEW_LATEST : version));
+  process.stdout.write(process.env.VIEW_MATCHES || JSON.stringify(version === 'latest' ? process.env.VIEW_LATEST : version));
 }
 else if (process.argv[2] === 'config') { process.stdout.write(process.env.INSTALL_REGISTRY); }
 else if (process.argv[2] === 'root' || process.argv[2] === 'prefix') { process.stdout.write(process.env.INSTALL_TARGET); }
@@ -609,6 +609,33 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
       detail: expect.stringContaining('@openai/codex@1.2.3')
     })
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+  })
+
+  it('installs a CLI version range that matches several npm releases', async () => {
+    state.name = 'codex'
+    state.env.VIEW_MATCHES = JSON.stringify(['0.153.0', '0.153.1', '0.153.4'])
+    expect(await new LocalAgentInstallService().installCli({ name: 'codex', targetVersion: '0.153' })).toMatchObject({
+      ok: true,
+      reused: false
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '@openai/codex@0.153']])
+  })
+
+  it('checks a current uv agent against PyPI without probing its installation owner', async () => {
+    state.name = 'vibe-acp'
+    await writeRunnableStub(path.join(state.root, 'vibe-acp'), '#!/usr/bin/env node\nconsole.log("2.1.0")\n')
+    vi.mocked(fetch).mockResolvedValue(Response.json({ info: { version: '2.1.0' } }))
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('mistral-vibe', true)).toEqual({
+      current: '2.1.0',
+      latest: '2.1.0',
+      canUpgrade: false
+    })
+    expect(fetch).toHaveBeenCalledWith('https://pypi.org/pypi/mistral-vibe/json', expect.anything())
+    expect(fs.existsSync(path.join(state.root, 'probes'))).toBe(false)
+    vi.mocked(fetch).mockResolvedValue(Response.json({ info: { version: '2.2.0' } }))
+    expect(await service.getVersion('mistral-vibe', true)).toMatchObject({ current: '2.1.0', latest: '2.2.0' })
+    expect(fs.existsSync(path.join(state.root, 'probes'))).toBe(true)
   })
 
   it('checks the configured npm registry before offering and installing an update', async () => {

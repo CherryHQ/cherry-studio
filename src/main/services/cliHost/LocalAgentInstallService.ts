@@ -3,7 +3,7 @@ import { access, lstat, realpath, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
-import { valid, gt } from 'semver'
+import { gt, rsort, valid } from 'semver'
 
 import { application } from '@application'
 import type { CliInstallPlan } from '@cherrystudio/agent-runtime/cli'
@@ -768,11 +768,13 @@ export class LocalAgentInstallService extends BaseService {
     try {
       const env = mergeInstallProxyEnv(await getRawShellEnv(this.abort.signal))
       const recipe = await this.recipe(target, undefined, getRegistry)
-      // Resolve ownership first so a sibling npm installation uses its own registry and credentials.
-      const plan = await this.resolveUpgradePlan(target, recipe, detected.path, undefined, env).catch((error) => {
-        logger.debug('Agent package ownership lookup unavailable', { presetId, error })
-        return undefined
-      })
+      const resolvePlan = (version?: string) =>
+        this.resolveUpgradePlan(target, recipe, detected.path, version, env).catch((error) => {
+          logger.debug('Agent package ownership lookup unavailable', { presetId, error })
+          return undefined
+        })
+      // Resolve npm ownership first so a sibling npm installation uses its own registry and credentials.
+      let plan = recipe?.manager === 'npm' ? await resolvePlan() : undefined
       let available: string | undefined
       if (
         recipe?.manager === 'binary' &&
@@ -799,6 +801,7 @@ export class LocalAgentInstallService extends BaseService {
       }
       const newer = !!available && !!valid(current) && gt(available, current)
       if (!newer) return { current, latest: available, canUpgrade: false }
+      if (recipe?.manager !== 'npm') plan = await resolvePlan(available)
       if (plan) return { current, latest: available, canUpgrade: true }
       const upgradeHint = await detectHomebrewUpgradeCommand(detected.path).catch(() => undefined)
       return {
@@ -813,7 +816,7 @@ export class LocalAgentInstallService extends BaseService {
     }
   }
 
-  private async npmVersion(command: string, spec: string, env: Record<string, string>) {
+  private async npmVersions(command: string, spec: string, env: Record<string, string>) {
     const output = await this.run(command, ['view', spec, 'version', '--json', '--global'], env, 10_000).catch(
       (error) => {
         // npm view can report a missing version without identifying the package.
@@ -823,15 +826,19 @@ export class LocalAgentInstallService extends BaseService {
         throw error
       }
     )
-    const version = valid(JSON.parse(output))
-    if (!version) throw new Error(`Invalid npm version for ${spec}`)
-    return version
+    // npm prints one version for an exact match and an array when a range matches several.
+    const parsed: unknown = output.trim() ? JSON.parse(output) : []
+    const versions = (Array.isArray(parsed) ? parsed : [parsed]).filter(
+      (version): version is string => typeof version === 'string' && !!valid(version)
+    )
+    if (!versions.length) throw new Error(`Invalid npm version for ${spec}`)
+    return versions
   }
 
   private async latestNpmVersion(command: string, name: string, env: Record<string, string>) {
     for (const source of await this.installEnvironments('npm', command, env)) {
       try {
-        return await this.npmVersion(command, `${name}@latest`, source)
+        return rsort(await this.npmVersions(command, `${name}@latest`, source))[0]
       } catch (error) {
         this.abort.signal.throwIfAborted()
         if (source === env) throw error
@@ -1434,7 +1441,7 @@ export class LocalAgentInstallService extends BaseService {
     const environments = await this.installEnvironments(recipe.manager, command, env)
     for (const [index, installEnv] of environments.entries()) {
       try {
-        if (recipe.manager === 'npm' && targetVersion) await this.npmVersion(command, recipe.package, installEnv)
+        if (recipe.manager === 'npm' && targetVersion) await this.npmVersions(command, recipe.package, installEnv)
         await this.run(command, recipe.args, installEnv, installEnv === env ? 15 * 60_000 : 3 * 60_000)
         break
       } catch (error) {
@@ -1486,7 +1493,7 @@ export class LocalAgentInstallService extends BaseService {
         : await this.jsMirrorEnvironments(env)
     for (const [index, upgradeEnv] of environments.entries()) {
       try {
-        if (plan.manager === 'npm') await this.npmVersion(plan.command, plan.package, upgradeEnv)
+        if (plan.manager === 'npm') await this.npmVersions(plan.command, plan.package, upgradeEnv)
         await this.run(plan.command, plan.args, upgradeEnv, upgradeEnv === env ? 15 * 60_000 : 3 * 60_000)
         break
       } catch (error) {
