@@ -148,36 +148,30 @@ export class McpCatalogService extends BaseService {
     }))
   }
 
-  private async listToolsImpl(server: McpServer, cacheMode: CacheMode): Promise<McpTool[]> {
-    try {
-      const tools = await application.get('McpRuntimeService').listTools(server.id, cacheMode)
-      return this.projectTools(server, tools)
-    } catch (error: unknown) {
-      logger.error('Failed to list tools', error as Error, { serverId: server.id, serverName: server.name })
-      throw error
-    }
-  }
-
-  private async listToolsForServer(server: McpServer, options: ListToolsOptions = {}): Promise<McpTool[]> {
+  private async listToolsForServer(
+    server: McpServer,
+    options: ListToolsOptions = {}
+  ): Promise<{ tools: McpTool[]; superseded: boolean }> {
+    const runtime = this.runtimeService()
     if (!server.isActive) {
       this.writeToolsCache(server.id, [])
-      this.runtimeService().setServerStatus(server.id, 'disabled')
-      return []
+      runtime.setServerStatus(server.id, 'disabled')
+      return { tools: [], superseded: true }
     }
 
-    const listFunc = (server: McpServer) => this.listToolsImpl(server, options.cacheMode ?? 'use')
+    const lifecycle = runtime.captureServerLifecycle(server)
     const revision = this.projectionRevisions.get(server.id)
-
+    const listFunc = async (server: McpServer) =>
+      this.projectTools(server, await runtime.listTools(server.id, options.cacheMode ?? 'use'))
     try {
       const tools = await withSpanFunc(`${server.name}.ListTool`, 'MCP', listFunc, [server])
-      if (this.projectionRevisions.get(server.id) !== revision) return this.listTools(server.id, options)
+      if (runtime.isServerLifecycleSuperseded(lifecycle)) return { tools: [], superseded: true }
+      if (this.projectionRevisions.get(server.id) !== revision)
+        return { tools: this.listTools(server.id, options), superseded: false }
       this.writeToolsCache(server.id, tools)
-      this.runtimeService().setServerStatus(server.id, 'connected')
-      return options.includeDisabled ? tools : this.filterEnabledTools(server, tools)
+      runtime.setServerStatus(server.id, 'connected')
+      return { tools: options.includeDisabled ? tools : this.filterEnabledTools(server, tools), superseded: false }
     } catch (error) {
-      // Disabling the server mid-attempt aborts the connection work behind it, so the
-      // interrupted attempt must land on the state the user just chose instead of a
-      // startup failure they would have to dismiss.
       let current: McpServer | undefined
       try {
         current = this.getServerById(server.id)
@@ -186,12 +180,14 @@ export class McpCatalogService extends BaseService {
       }
       if (current && !current.isActive) {
         this.writeToolsCache(server.id, [])
-        this.runtimeService().setServerStatus(server.id, 'disabled')
-        return []
+        runtime.setServerStatus(server.id, 'disabled')
+        return { tools: [], superseded: true }
       }
+      if (runtime.isServerLifecycleSuperseded(lifecycle)) return { tools: [], superseded: true }
+      logger.error('Failed to list tools', error as Error, { serverId: server.id, serverName: server.name })
       if (this.projectionRevisions.get(server.id) !== revision) throw error
       this.writeToolsCache(server.id, [], FAILED_TOOLS_RETRY_MS)
-      this.runtimeService().setServerStatus(server.id, 'error', error)
+      runtime.setServerStatus(server.id, 'error', error)
       throw error
     }
   }
@@ -274,11 +270,20 @@ export class McpCatalogService extends BaseService {
   }
 
   public async refreshTools(serverId: string): Promise<void> {
-    await this.getCurrentTools(serverId, { includeDisabled: true, cacheMode: 'refresh' })
+    await this.refreshToolsWithStatus(serverId)
+  }
+
+  public async refreshToolsWithStatus(serverId: string): Promise<{ superseded: boolean }> {
+    const { superseded } = await this.listToolsForServer(this.getServerById(serverId), {
+      includeDisabled: true,
+      cacheMode: 'refresh'
+    })
+    return { superseded }
   }
 
   public async getCurrentTools(serverId: string, options: ListToolsOptions = {}): Promise<McpTool[]> {
-    return this.listToolsForServer(this.getServerById(serverId), options)
+    const { tools } = await this.listToolsForServer(this.getServerById(serverId), options)
+    return tools
   }
 
   private async prewarmActiveServerTools(): Promise<void> {

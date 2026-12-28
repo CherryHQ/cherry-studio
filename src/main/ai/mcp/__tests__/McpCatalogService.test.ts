@@ -35,7 +35,9 @@ const cacheService = {
 }
 
 const runtimeService = {
-  getServerKey: vi.fn((server: { id: string }) => `server:${server.id}`),
+  captureServerLifecycle: (server: { id: string; baseUrl?: string }) => server,
+  isServerLifecycleSuperseded: (snapshot: { id: string; baseUrl?: string }) =>
+    getById(snapshot.id)?.baseUrl !== snapshot.baseUrl,
   listTools,
   listToolsWithContext,
   setServerStatus: vi.fn(),
@@ -101,10 +103,40 @@ describe('McpCatalogService', () => {
     cacheStore.clear()
     cacheExpirations.clear()
     Object.values(cacheService).forEach((mock) => mock.mockClear())
-    runtimeService.getServerKey.mockClear()
     runtimeService.listTools.mockClear()
     runtimeService.setServerStatus.mockClear()
     runtimeService.onToolListChanged.mockClear()
+  })
+
+  it.each(['resolve', 'reject'] as const)(
+    'ignores a stale tools %s before restart clears the cache',
+    async (outcome) => {
+      const service = new McpCatalogService()
+      getById.mockReturnValue(server({ baseUrl: 'https://old.example' }))
+      const pending = Promise.withResolvers<ReturnType<typeof sdkTool>[]>()
+      listTools.mockReturnValue(pending.promise)
+      const refresh = service.refreshToolsWithStatus('server-1')
+      getById.mockReturnValue(server({ baseUrl: 'https://new.example' }))
+      if (outcome === 'resolve') pending.resolve([sdkTool('old')])
+      else pending.reject(new Error('closed'))
+      await expect(refresh).resolves.toEqual({ superseded: true })
+      expect(cacheService.setShared).not.toHaveBeenCalled()
+      expect(cacheService.set).not.toHaveBeenCalled()
+      expect(runtimeService.setServerStatus).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rejects both real failures when concurrent refreshes advance the projection', async () => {
+    getById.mockReturnValue(server())
+    const service = new McpCatalogService()
+    const failure = new DOMException('This operation was aborted', 'AbortError')
+    listTools.mockRejectedValue(failure)
+    await expect(
+      Promise.allSettled([service.refreshTools('server-1'), service.refreshTools('server-1')])
+    ).resolves.toEqual([
+      { status: 'rejected', reason: failure },
+      { status: 'rejected', reason: failure }
+    ])
   })
 
   it('refreshTools fetches live and writes the raw catalog to the shared cache', async () => {

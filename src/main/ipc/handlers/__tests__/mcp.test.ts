@@ -13,7 +13,7 @@ const runtime = {
   removeServer: vi.fn(),
   getEffectivePackageLaunchConfig: vi.fn()
 }
-const catalog = { refreshTools: vi.fn() }
+const catalog = { refreshToolsWithStatus: vi.fn() }
 const ctx = { senderId: 'w1' }
 
 beforeEach(() => {
@@ -27,8 +27,9 @@ beforeEach(() => {
 
 describe('mcpHandlers', () => {
   it('refresh_tools triggers passive background discovery without interactive OAuth', async () => {
-    await mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx)
-    expect(catalog.refreshTools).toHaveBeenCalledWith('s')
+    catalog.refreshToolsWithStatus.mockResolvedValue({ superseded: true })
+    await expect(mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx)).resolves.toEqual({ superseded: true })
+    expect(catalog.refreshToolsWithStatus).toHaveBeenCalledWith('s')
   })
 
   it('authorize delegates explicitly to McpRuntimeService.authorizeServer with sender windowId', async () => {
