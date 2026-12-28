@@ -1,9 +1,10 @@
-/** Read-only DataApi schemas for privacy redaction overview, request logs, and aggregated values. */
+/** Read-only DataApi schemas for privacy redaction settings, overview, request logs, and aggregated values. */
 
 import * as z from 'zod'
 
 import {
   type RedactionAuditRecord,
+  type RedactionEntries,
   RedactionLayerSchema,
   type RedactionDistinctValueItem,
   type RedactionOverviewStats,
@@ -33,6 +34,7 @@ export interface RedactionRequestDetailResponse {
 }
 
 export interface RedactionAuditSchemas {
+  '/redaction/entries': { GET: { response: RedactionEntries } }
   '/redaction/overview': {
     GET: {
       query?: RedactionOverviewQuery
