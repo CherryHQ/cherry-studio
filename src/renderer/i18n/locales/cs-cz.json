@@ -6415,6 +6415,7 @@
   "settings.mcp.builtinServersDescriptions.python": "Spouští kód Pythonu v zabezpečeném sandboxu. Spouští Python pomocí Pyodide a podporuje většinu standardních knihoven a balíčků pro vědecké výpočty",
   "settings.mcp.builtinServersDescriptions.qveris": "Připojení k QVeris pro objevování, kontrolu a volání schopností AI agentů. Přihlaste se přes OAuth v prohlížeči, nebo nakonfigurujte QVERIS_API_KEY jako záložní API klíč.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "Implementace serveru MCP, která poskytuje nástroje pro dynamické a reflexivní řešení problémů pomocí strukturovaných procesů myšlení",
+  "settings.mcp.builtinServersDescriptions.supabird": "Pište, plánujte a zveřejňujte příspěvky a odpovědi. Placená aplikace se zkouškou zdarma; některé akce za kredity.",
   "settings.mcp.command": "Příkaz",
   "settings.mcp.copyLogs": "Kopírovat protokoly",
   "settings.mcp.customRegistryPlaceholder": "Zadejte URL privátního registru, např.: https://npm.company.com",

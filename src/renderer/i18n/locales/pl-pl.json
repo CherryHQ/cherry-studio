@@ -6512,6 +6512,7 @@
   "settings.mcp.builtinServersDescriptions.python": "Wykonuj kod Python w bezpiecznym środowisku piaskownicy. Uruchamiaj kod Python z Pyodide, z obsługą większości bibliotek standardowych i pakietów obliczeń naukowych",
   "settings.mcp.builtinServersDescriptions.qveris": "Połącz się z QVeris, aby odkrywać, sprawdzać i wywoływać możliwości agentów AI. Zaloguj się przez OAuth w przeglądarce lub skonfiguruj QVERIS_API_KEY jako zapasowy klucz API.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "Implementacja serwera MCP dostarczająca narzędzia do dynamicznego i refleksyjnego rozwiązywania problemów poprzez ustrukturyzowane procesy myślowe",
+  "settings.mcp.builtinServersDescriptions.supabird": "Twórz, planuj i publikuj posty oraz odpowiedzi. Płatna aplikacja z okresem próbnym; część działań za kredyty.",
   "settings.mcp.command": "Polecenie",
   "settings.mcp.copyLogs": "Kopiuj logi",
   "settings.mcp.customRegistryPlaceholder": "Wprowadź adres URL prywatnego rejestru, np.: https://npm.company.com",
