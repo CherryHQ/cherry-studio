@@ -13,6 +13,16 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { loggerService } from '@logger'
 import { unavailableNativeContext } from '@main/ai/runtime/types'
 
+import {
+  DurableStoreIdentityMismatchError,
+  DurableStoreMigrationRequiredError,
+  inspectDurableStoreSchema,
+  migrateDurableStoreIfNeeded,
+  type DurableStoreMigrationPolicy
+} from './durableStoreMigration'
+
+export { DurableStoreMigrationRequiredError, type DurableStoreMigrationPolicy }
+
 const PRODUCT_CONTEXT_KIND = 'cherry.product-context'
 const DURABLE_STORAGE_ERROR_I18N_KEY = 'durable_storage_failed'
 const DURABLE_DATABASE_ERROR_I18N_KEY = 'durable_database_failed'
@@ -20,17 +30,6 @@ const DURABLE_SQLITE_ERROR_I18N_KEY = 'durable_sqlite_failed'
 // SQLite primary codes for PERM, BUSY, LOCKED, READONLY, IOERR, FULL and CANTOPEN.
 const SQLITE_ACCESS_CODES = new Set([3, 5, 6, 8, 10, 13, 14])
 const DEFAULT_BUSY_TIMEOUT_MS = 5_000
-const REQUIRED_DURABLE_TABLES = [
-  'durable_schema',
-  'durable_metadata',
-  'record_ids',
-  'conversations',
-  'entries',
-  'tasks',
-  'submissions',
-  'documents',
-  'document_revisions'
-] as const
 const STORE_DEFECT_MESSAGE_RE =
   /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match|Document .* (?:is missing a required base|crosses a stored version boundary without a base)|Fork source document .* (?:cannot be read|does not match the copied record)|unresolvable path:|unsafe path segment:/i
 const logger = loggerService.withContext('durableNativeContext')
@@ -231,7 +230,20 @@ export async function createDurableBackend(backendId: string) {
   return contexts.durableStore(store.id)
 }
 
-export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro' | 'rw' = 'rw'): Promise<Storage> {
+export interface OpenDurableStorageOptions {
+  /**
+   * Controls whether an owned legacy SQLite store (`1 <= version < CURRENT_SQLITE_SCHEMA_VERSION`)
+   * may be migrated via `durableStoreMigration.ts` before opening. Pass `'forbid'` for strict
+   * zero-write probes such as closed-store compaction.
+   */
+  readonly migration?: DurableStoreMigrationPolicy
+}
+
+export async function openDurableStorage(
+  store: AgentDurableStoreRow,
+  mode: 'ro' | 'rw' = 'rw',
+  options?: OpenDurableStorageOptions
+): Promise<Storage> {
   const {
     SqliteStorage,
     CURRENT_SQLITE_SCHEMA_VERSION,
@@ -242,97 +254,47 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
     nativeContext
   } = await loadDurableStorage()
   const path = durablePath(store)
-  const uri = pathToFileURL(path)
-  uri.searchParams.set('mode', mode)
+  const openRawDb = () => {
+    if (mode === 'ro') return openNodeSqliteDatabase(path, { mode: 'read-only' })
+    const uri = pathToFileURL(path)
+    uri.searchParams.set('mode', 'rw')
+    return Promise.resolve(new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS })))
+  }
   let storage: Storage
-  let identityMismatch = false
   try {
-    const db =
-      mode === 'ro'
-        ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
-        : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
-    let schemaVersion: unknown
+    let db = await openRawDb()
+    let inspection: Awaited<ReturnType<typeof inspectDurableStoreSchema>>
     try {
-      const tables = new Set(
-        (await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name)
-      )
-      for (const table of REQUIRED_DURABLE_TABLES) {
-        if (!tables.has(table)) throw new Error(`no such table: ${table}`)
-      }
-      schemaVersion = (await db.get<{ version: unknown }>('SELECT version FROM durable_schema WHERE singleton = 1'))
-        ?.version
+      inspection = await inspectDurableStoreSchema(db, CURRENT_SQLITE_SCHEMA_VERSION)
     } catch (error) {
       await db.close().catch(() => undefined)
       throw error
     }
-    const needsMigration =
-      typeof schemaVersion === 'number' &&
-      Number.isInteger(schemaVersion) &&
-      schemaVersion >= 1 &&
-      schemaVersion < CURRENT_SQLITE_SCHEMA_VERSION
-    if (needsMigration) {
-      // Verify backend ownership before committing schema migration writes so swapped legacy DBs stay untouched.
-      const kind = backendDocument.definition.kind
-      let legacyMatches = false
-      try {
-        const markerRow = await db.get<{ id: number }>(
-          `SELECT id FROM documents
-           WHERE (kind = ? OR kind = ?) AND scope_kind = 'session' AND owner_id = 0
-             AND family = 0 AND (key_value = '' OR key_value = '""') AND retired_at IS NULL
-           ORDER BY created_at DESC LIMIT 1`,
-          kind,
-          JSON.stringify(kind)
-        )
-        if (markerRow) {
-          const base = await db.get<{ seq: number; version: number; content: string }>(
-            `SELECT seq, version, content FROM document_revisions
-             WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1`,
-            markerRow.id
-          )
-          if (base?.version === 1) {
-            let value: unknown = JSON.parse(base.content)
-            const tail = await db.all<{ kind: string; version: number; content: string }>(
-              `SELECT kind, version, content FROM document_revisions
-               WHERE document_id = ? AND seq > ? ORDER BY seq`,
-              markerRow.id,
-              base.seq
-            )
-            let validChain = true
-            for (const revision of tail) {
-              if (revision.kind !== 'delta' || revision.version !== base.version) {
-                validChain = false
-                break
-              }
-              value = applyDelta(value, JSON.parse(revision.content))
-            }
-            legacyMatches = validChain && isDocumentValue(value) && value.backendId === store.id
-          }
+    if (inspection.status === 'migratable') {
+      await db.close().catch(() => undefined)
+      await migrateDurableStoreIfNeeded({
+        path,
+        expectedBackendId: store.id,
+        inspection,
+        policy: options?.migration ?? 'allow',
+        deps: {
+          SqliteStorage,
+          currentSchemaVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+          NodeSqliteDatabase,
+          openNodeSqliteDatabase,
+          applyDelta,
+          backendKind: backendDocument.definition.kind,
+          nativeContext,
+          busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS
         }
-      } catch {
-        legacyMatches = false
-      }
-      if (!legacyMatches) {
-        await db.close().catch(() => undefined)
-        identityMismatch = true
-        throw new Error('Native backend identity does not match')
-      }
-      if (mode === 'ro') {
-        await db.close().catch(() => undefined)
-        const rwUri = pathToFileURL(path)
-        rwUri.searchParams.set('mode', 'rw')
-        const migrated = await SqliteStorage.open(
-          new NodeSqliteDatabase(new DatabaseSync(rwUri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
-        )
-        await migrated.close(nativeContext)
-        storage = await SqliteStorage.openExisting(await openNodeSqliteDatabase(path, { mode: 'read-only' }))
-      } else {
-        storage = await SqliteStorage.open(db)
-      }
-    } else {
-      storage = await SqliteStorage.openExisting(db)
+      })
+      db = await openRawDb()
     }
+    storage = await SqliteStorage.openExisting(db)
   } catch (cause) {
-    if (identityMismatch) throw cause
+    if (cause instanceof DurableStoreIdentityMismatchError || cause instanceof DurableStoreMigrationRequiredError) {
+      throw cause
+    }
     throw durableStorageError(`Could not open the work session database at "${path}"`, cause)
   }
   try {

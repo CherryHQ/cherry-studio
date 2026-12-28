@@ -195,6 +195,16 @@ Successful foreground completion carries a backend/conversation/entry checkpoint
 
 Native fork creation and its new product-context identity commit together. The operation journal records that identity before native preparation; replay reconciles it instead of duplicating the fork. Product session, messages and bindings publish atomically afterward. Failed publication leaves an identifiable inert native orphan because the SDK has no public conversation deletion API. Neither rollback nor source deletion removes shared native ancestry. Edit and resend keeps the existing sibling-message branches. Noninitial edits publish the native fork's context identity, input and checkpoint mapping atomically; first-input edits reserve a fresh empty backend/context. Recovery uses the prepared context identity because numeric native IDs may repeat across stores. File rewind and `vcc_recall` remain unavailable.
 
+### Native SQLite schema migration contract
+
+`src/main/ai/agentSession/durableStoreMigration.ts` is the sole owner of Pi Durable native SQLite schema upgrades (`MIN_MIGRATABLE_DURABLE_SCHEMA_VERSION` through `EXPECTED_DURABLE_SQLITE_SCHEMA_VERSION`, currently v3). Every upgrade follows five invariants enforced by `durableStoreMigration.test.ts`:
+
+1. **Strict `openExisting` boundary**: `SqliteStorage.openExisting` never creates tables or runs migrations; only `migrateDurableStoreIfNeeded` invokes `SqliteStorage.open` on existing stores.
+2. **Ownership before writes**: legacy stores (`1 <= version < current`) must pass read-only `cherry.runtime-backend` v1 marker verification before any write handle opens, so swapped or unmarked legacy files remain byte-identical.
+3. **Per-store serialization**: concurrent opens of the same legacy store path queue on one in-process migration chain so boot recovery, lookups, and session opens do not race on `SQLITE_BUSY`.
+4. **Explicit zero-write opt-out & fail-closed future versions**: strict read-only probes (such as `compactDurableStore.ts`) pass `{ migration: 'forbid' }` and receive `DurableStoreMigrationRequiredError` without touching disk; stores with `version > current` fail closed without writes.
+5. **Upgrade gate**: when `@earendil-works/pi-durable` bumps `CURRENT_SQLITE_SCHEMA_VERSION`, `durableStoreMigration.test.ts` fails until `EXPECTED_DURABLE_SQLITE_SCHEMA_VERSION`, the `compact.js` patch fingerprint, `verifyLegacyBackendOwnership`, and a frozen legacy-version migration test are updated together.
+
 ### Closed-store compaction
 
 After a noninitial edit commits, the driver tries to compact the shared store. The periodic orphan sweep retries claimed stores after reclaiming unclaimed files. Rollback leaves native data alone. A pending assistant with an explicit edit reservation uses that context on dispatch.
