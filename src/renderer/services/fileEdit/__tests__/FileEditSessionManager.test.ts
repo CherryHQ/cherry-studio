@@ -7,7 +7,7 @@ import { ipcApi } from '@renderer/ipc'
 import { ContentHashSchema } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import { fileEditRequestSchemas, type FileEditRead } from '@shared/ipc/schemas/fileEdit'
+import { FILE_EDIT_MAX_SIZE_BYTES, fileEditRequestSchemas, type FileEditRead } from '@shared/ipc/schemas/fileEdit'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { FileEditSessionManager } from '../FileEditSessionManager'
@@ -639,6 +639,78 @@ describe('file editing lifetime', () => {
     mockFileObservationService.get(handle).invalidate()
     await Promise.resolve()
     expect(readsAfterOversize).toBe(1)
+    vi.mocked(ipcApi.request).mockImplementation(original)
+  })
+
+  it('keeps an active session writable after saving past 8 MiB across focus revalidation and mutation settlement', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    let readsAfterSave = 0
+    let diskSize = disk.baseline.version.size
+    let saveCounter = 0
+
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+      const input = args[0]
+      if (route === 'file.edit.write' && input && typeof input === 'object' && 'data' in input) {
+        const text = new TextDecoder().decode(input.data as Uint8Array)
+        saveCounter++
+        // Simulate Main persisting a payload larger than FILE_EDIT_MAX_SIZE_BYTES without allocating 8 MiB strings.
+        diskSize = text.startsWith('oversized') ? FILE_EDIT_MAX_SIZE_BYTES + saveCounter : text.length
+        const baseline = { version: { mtime: 200 + saveCounter, size: diskSize }, contentHash: hash(text) }
+        disk = { data: input.data as Uint8Array, baseline }
+        writes.push(text)
+        return { baseline, metadataRecoveryPending: false }
+      }
+      if (route === 'file.edit.read') {
+        readsAfterSave++
+        if (diskSize > FILE_EDIT_MAX_SIZE_BYTES) {
+          throw new IpcError(fileErrorCodes.EDIT_UNSUPPORTED, 'File cannot be edited', { reason: 'size' })
+        }
+        return disk
+      }
+      return original(route, ...args)
+    })
+
+    // 1. Grow open session past 8 MiB and save.
+    expect(lease.acceptEdit('oversized-v1')).toBe(true)
+    await lease.flush()
+    expect(lease.getSnapshot()).toMatchObject({
+      target: 'ready',
+      savedSizeBytes: FILE_EDIT_MAX_SIZE_BYTES + 1,
+      isDirty: false
+    })
+
+    // 2. Focus / watcher invalidation must NOT retire the self-grown session or spam file.edit.read.
+    mockFileObservationService.get(handle).invalidate()
+    await vi.runAllTimersAsync()
+    expect(readsAfterSave).toBe(0)
+    expect(lease.getSnapshot()).toMatchObject({ target: 'ready', freshness: 'unknown' })
+    expect(lease.getSnapshot().readError).toBeUndefined()
+    expect(lease.writable).toBe(true)
+
+    // 3. Editor stays writable and can persist a second oversized edit.
+    expect(lease.acceptEdit('oversized-v2')).toBe(true)
+    await lease.flush()
+    expect(writes).toEqual(['oversized-v1', 'oversized-v2'])
+    expect(lease.getSnapshot().target).toBe('ready')
+
+    // 4. Non-displaced mutation settlement checks the target and keeps the self-grown oversized session ready.
+    const prepared = await manager.prepareMutation()
+    await prepared.finish()
+    expect(readsAfterSave).toBe(1)
+    expect(lease.getSnapshot()).toMatchObject({ target: 'ready', freshness: 'unknown' })
+    expect(lease.getSnapshot().readError).toBeUndefined()
+    expect(lease.writable).toBe(true)
+
+    // 5. Shrinking back under 8 MiB resumes normal observation reads.
+    expect(lease.acceptEdit('small')).toBe(true)
+    await lease.flush()
+    mockFileObservationService.get(handle).invalidate()
+    await vi.waitFor(() => expect(readsAfterSave).toBe(2))
+    await vi.waitFor(() => expect(lease.getSnapshot().freshness).toBe('known'))
+    expect(lease.getSnapshot()).toMatchObject({ target: 'ready', savedSizeBytes: 5 })
+
+    lease.release()
     vi.mocked(ipcApi.request).mockImplementation(original)
   })
 })
