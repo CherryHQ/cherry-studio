@@ -242,6 +242,31 @@ export const createMockCacheService = (
       return true
     }),
 
+    deleteSharedByPrefix: vi.fn((prefix: string, _options?: { broadcast?: boolean }): number => {
+      let deleted = 0
+      for (const key of [...sharedCache.keys()]) {
+        if (key.startsWith(prefix)) {
+          sharedCache.delete(key)
+          notifySubscribers(key)
+          deleted += 1
+        }
+      }
+      return deleted
+    }),
+
+    countSharedByPrefix: vi.fn((prefix: string): number => {
+      let count = 0
+      for (const [key, entry] of sharedCache.entries()) {
+        if (!key.startsWith(prefix)) continue
+        if (isExpired(entry)) {
+          sharedCache.delete(key)
+          continue
+        }
+        count += 1
+      }
+      return count
+    }),
+
     hasSharedTTL: vi.fn(<K extends SharedCacheKey>(key: K): boolean => {
       const entry = sharedCache.get(key)
       return entry?.expireAt !== undefined
@@ -469,6 +494,14 @@ export const MockCacheService = {
 
     deleteShared<K extends SharedCacheKey>(key: K): boolean {
       return mockCacheService.deleteShared(key)
+    }
+
+    deleteSharedByPrefix(prefix: string, options?: { broadcast?: boolean }): number {
+      return mockCacheService.deleteSharedByPrefix(prefix, options)
+    }
+
+    countSharedByPrefix(prefix: string): number {
+      return mockCacheService.countSharedByPrefix(prefix)
     }
 
     hasSharedTTL<K extends SharedCacheKey>(key: K): boolean {

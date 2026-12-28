@@ -10,6 +10,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
+import { startAimockServer } from '@test-helpers/ai/aimockServer'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
@@ -25,9 +26,10 @@ import {
 } from 'ai'
 import { net, session } from 'electron'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 
+import type * as AiCoreModule from '@cherrystudio/ai-core'
 import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -201,10 +203,14 @@ vi.mock('../provider/listModels', async (importOriginal) => {
     listModels: (...args: unknown[]) => mockListModelsFromProvider(...args)
   }
 })
-vi.mock('@main/utils/downloadAsBase64', () => ({
-  downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
-  downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
-}))
+vi.mock('@main/utils/downloadAsBase64', async (importOriginal) => {
+  const actual = await importOriginal<typeof ImageDownloadModule>()
+  return {
+    ...actual,
+    downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
+    downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
+  }
+})
 
 vi.mock('@main/data/services/MessageService', () => ({
   messageService: {
@@ -1628,6 +1634,68 @@ describe('AiService', () => {
       mockGenerateImage.mockReset()
     })
 
+    it.each([
+      { editFirst: false, generationHost: 'generate', editHost: 'edit' },
+      { editFirst: true, generationHost: 'generate', editHost: 'edit' },
+      { editFirst: false, generationHost: 'generate', editHost: 'chat' },
+      { editFirst: true, generationHost: 'chat', editHost: 'edit' }
+    ])(
+      'routes a dual-purpose model to $generationHost and $editHost (edit first: $editFirst)',
+      async ({ editFirst, generationHost, editHost }) => {
+        const server = await startAimockServer({
+          wireTap: () => Response.json({ data: [{ b64_json: base64 }] })
+        })
+        onTestFinished(() => server.close())
+        const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+        mockGenerateImage.mockImplementation(core.generateImage)
+        const { customFetch } = await import('../utils/customFetch')
+        const transport = await vi.importActual<typeof CustomFetchModule>('../utils/customFetch')
+        vi.mocked(customFetch).mockImplementation(transport.customFetch)
+        onTestFinished(() => {
+          vi.mocked(customFetch).mockReset()
+        })
+        mockNetFetch.mockImplementation(globalThis.fetch)
+        const generation = ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+        const edit = ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+        const uniqueModelId = 'test-provider::test-model'
+        mockProviderGetByProviderId.mockReturnValue(
+          makeProvider({
+            id: 'test-provider',
+            defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+            endpointConfigs: {
+              [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: `${server.url}/chat/v1` },
+              ...(generationHost !== 'chat' && { [generation]: { baseUrl: `${server.url}/generate/v1` } }),
+              ...(editHost !== 'chat' && { [edit]: { baseUrl: `${server.url}/edit/v1` } })
+            }
+          })
+        )
+        mockModelGetByKey.mockReturnValue(
+          makeModel({
+            id: uniqueModelId,
+            providerId: 'test-provider',
+            apiModelId: 'test-model',
+            capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+            endpointTypes: editFirst ? [edit, generation] : [generation, edit]
+          })
+        )
+        const service = createService()
+        const request = { uniqueModelId, prompt: 'draw a cat', paramValues: {}, cleanupPolicy: 'manual' } as const
+        await expect(service.generateImage(request)).resolves.toEqual({ files: [fileEntry] })
+        await expect(
+          service.generateImage({ ...request, inputImages: [`data:image/png;base64,${base64}`] })
+        ).resolves.toEqual({ files: [fileEntry] })
+
+        expect(server.wireRequests).toMatchObject([
+          {
+            method: 'POST',
+            path: `/${generationHost}/v1/images/generations`,
+            body: { model: 'test-model', prompt: 'draw a cat' }
+          },
+          { method: 'POST', path: `/${editHost}/v1/images/edits` }
+        ])
+      }
+    )
+
     function generate(
       item: { url: string; b64_json?: string },
       options: { baseURL?: string; signal?: AbortSignal; responseBody?: unknown; maxRetries?: number } = {}
@@ -1817,6 +1885,76 @@ describe('AiService', () => {
         data: `data:image/png;base64,${base64}`,
         cleanupPolicy: 'delete_when_unreferenced'
       })
+    })
+
+    it('retries HTTP 404 generated image downloads without re-requesting image generation', async () => {
+      vi.useFakeTimers()
+      try {
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload
+          .mockReturnValueOnce({ status: 404 })
+          .mockReturnValueOnce({ status: 404 })
+          .mockReturnValueOnce(imageResponse)
+
+        const pending = generate({ url: cdnUrl })
+        await vi.advanceTimersByTimeAsync(10_000)
+
+        await expect(pending).resolves.toEqual({ files: [fileEntry] })
+        expect(mockNetFetch).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledTimes(3)
+        expect(createInternalEntry).toHaveBeenCalledWith({
+          source: 'base64',
+          data: `data:image/png;base64,${base64}`,
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('surfaces HTTP 404 after exhausting generated image download retries', async () => {
+      vi.useFakeTimers()
+      try {
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload.mockReturnValue({ status: 404 })
+
+        const pending = generate({ url: cdnUrl })
+        const rejection = expect(pending).rejects.toMatchObject({
+          message: expect.stringMatching(/mfile\.z\.ai, HTTP 404/)
+        })
+        await vi.advanceTimersByTimeAsync(20_000)
+
+        await rejection
+        expect(mockNetFetch).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledTimes(6)
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('cancels a pending 404 image download retry when the request is aborted', async () => {
+      vi.useFakeTimers()
+      try {
+        const controller = new AbortController()
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload.mockReturnValueOnce({ status: 404 }).mockReturnValueOnce(imageResponse)
+
+        const pending = generate({ url: cdnUrl }, { signal: controller.signal })
+        const rejection = expect(pending).rejects.toHaveProperty(
+          'message',
+          expect.not.stringContaining(t('paintings.image_download_failed'))
+        )
+        await vi.advanceTimersByTimeAsync(0)
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+
+        controller.abort()
+        await rejection
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 

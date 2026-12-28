@@ -6692,6 +6692,8 @@
   "settings.models.add.purpose.image_edit.label": "Chỉnh sửa hình ảnh",
   "settings.models.add.purpose.image_generation.description": "Tạo hình ảnh từ một lời nhắc",
   "settings.models.add.purpose.image_generation.label": "Tạo hình ảnh",
+  "settings.models.add.purpose.image_generation_and_edit.description": "Tạo ảnh từ lời nhắc hoặc chỉnh sửa ảnh đầu vào",
+  "settings.models.add.purpose.image_generation_and_edit.label": "Tạo và chỉnh sửa hình ảnh",
   "settings.models.add.purpose.label": "Mục đích của mô hình",
   "settings.models.add.quick_presets": "Giá trị đặt sẵn nhanh",
   "settings.models.add.supported_text_delta.label": "Hỗ trợ xuất văn bản tăng dần",

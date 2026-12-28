@@ -4,9 +4,13 @@ sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
   - packages/plugin-sdk/src/ui/scope.ts
+  - packages/plugin-sdk/src/ui/query.ts
+  - packages/plugin-sdk/src/server/cache.ts
   - packages/ui/src/components/primitives/portal-container.tsx
   - src/main/services/plugins/registerBuiltinPlugins.ts
+  - src/main/services/plugins/pluginPersistCache.ts
   - src/renderer/services/plugins/registerBuiltinUiPlugins.ts
+  - src/renderer/services/plugins/pluginUiQuery.ts
   - src/main/features/plugins/PluginManagerService.ts
   - src/main/features/plugins/package/community.ts
   - scripts/official-plugins/package.ts
@@ -36,7 +40,7 @@ sources:
 
 宿主提供的这三个 peer 都应设为必需。两个插件的组件都挂载在宿主的 React 树中。如果插件另带一份 SDK，就会创建独立的[插件作用域](../../../../packages/plugin-sdk/src/ui/scope.ts)，导致 `usePluginRpcClient` 等 Hook 无法读取宿主提供的上下文。同理，另带一份 UI 库也会让组件无法读取宿主的 [Portal 上下文](../../../../packages/ui/src/components/primitives/portal-container.tsx)。即使服务端入口可以脱离 UI 运行，UI 入口仍然需要这些依赖。
 
-插件直接导入的库都要在自己的清单中声明，即使应用已经使用了该库。例如，分支选择器自行管理 SWR 缓存和虚拟列表，无需通过 [Plugin SDK](../../../../packages/plugin-sdk/README.md) 暴露这两个库。
+插件局部的 UI 或领域库（例如虚拟列表或图标库）即使应用已经使用，也应在插件自身清单中直接声明。相对地，跨插槽查询缓存、语义事件同步以及受生命周期屏障保护的存储（`usePluginQuery`、`usePluginEvent`、`useSharedCache`、`usePersistCache`、`ctx.cache`）属于宿主拥有的平台一致性原语，通过 [Plugin SDK](../../../../packages/plugin-sdk/README.md) 统一暴露，以便宿主集中强制执行 `(generation, cacheEpoch)` 屏障、清理缓存失效以及按插件分区的有界淘汰，让插件开发者只需关注业务逻辑。
 
 ## 宿主如何加载插件
 
@@ -52,6 +56,9 @@ sources:
 - `INV-PLUGIN-04` — 插件托管的 MCP 服务器从所属插件投影只读 `sourcePluginEnabled` 字段，在父插件禁用时禁用 UI 启用开关，并在出站 DTO 与服务写入前剥离该只读字段。（执行保障：`src/main/data/services/__tests__/McpServerService.test.ts`）
 - `INV-PLUGIN-05` — 社区与官方插件打包渠道保持严格隔离：`--community` 拒绝保留的 `cherry.*`、`builtin.*` 与 `@cherrystudio/*` 命名空间，官方校验拒绝社区压缩包，且两者均不执行包内代码。（执行保障：`scripts/official-plugins/community.test.ts`）
 - `INV-PLUGIN-06` — 社区目录锁定拒绝修改已锁定版本的字节，在下架时保留身份绑定而不触发紧急撤销，并将宿主侧社区预览限制为只读、不启用原生执行。（执行保障：`scripts/official-plugins/registry.test.ts`）
+- `INV-PLUGIN-07` — 宿主托管的插件 UI 缓存（`useSharedCache`、`usePersistCache`）按 `(pluginId, key)` 隔离状态，通过宿主 `CacheService` 保持 `useSharedCache` 挂载只读，在主进程 `persist-cache.json` 上执行精确 UTF-8 字节上限，并将写入置于宿主 `(generation, cacheEpoch)` 屏障保护之下。（执行保障：`src/renderer/components/plugins/__tests__/PluginCacheBridges.test.tsx`、`src/main/services/plugins/__tests__/pluginPersistCache.test.ts`）
+- `INV-PLUGIN-08` — 服务端 `ctx.cache` 在同一插件的所有单例命名空间之间共享单一带外宿主 `cacheEpoch`，维护 L1/L2 内存与持久化一致性，并在不向有界缓存表写入哨兵键的前提下拦截清理前或陈旧的在途提交。（执行保障：`packages/plugin-sdk/tests/unit/cache.test.ts`、`plugins/github/src/server/__tests__/githubAdapter.test.ts`）
+- `INV-PLUGIN-09` — 带 Schema 的插件事件（`defineEvents`）在每个边界只执行一次校验并附带 O(N) 结构化可克隆性检查，并驱动由宿主 SWR 运行时承载的 `usePluginQuery` 重新验证，同时具备按插件分区的有界 LRU 淘汰与屏障触发中止。（执行保障：`packages/plugin-sdk/tests/unit/events.test.ts`、`src/renderer/components/plugins/__tests__/PluginQuery.test.tsx`）
 
 ## 已废弃与反模式（Deprecated & Anti-patterns）
 

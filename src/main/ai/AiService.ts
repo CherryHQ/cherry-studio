@@ -49,7 +49,11 @@ import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
-import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
+import {
+  downloadImageAsBase64,
+  downloadPublicImageAsBase64,
+  GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS
+} from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
@@ -71,7 +75,13 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
-import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import {
+  ENDPOINT_TYPE,
+  type EndpointType,
+  type Model,
+  type UniqueModelId,
+  parseUniqueModelId
+} from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
@@ -105,7 +115,7 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
+import { resolveEffectiveEndpoint, resolveModalityEndpoint, resolveWireModelId } from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -1724,7 +1734,11 @@ export class AiService extends BaseService {
       )
     }
 
-    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
+    // The OpenAI-compatible SDK selects /images/edits when the prompt contains reference images.
+    const imageEndpoint = request.inputImages?.length
+      ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+      : ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request, imageEndpoint)
     const imageDownloadSettings =
       sdkConfig.providerId === 'openai-compatible'
         ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
@@ -1827,6 +1841,7 @@ export class AiService extends BaseService {
                       baseURL: imageDownloadSettings.baseURL,
                       apiKey: imageDownloadSettings.apiKey,
                       signal,
+                      retryOnNotFoundDelaysMs: GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS,
                       onHttpError: (host, status) => {
                         imageDownloadErrorDetails = `${host}, HTTP ${status}`
                       }
@@ -2045,7 +2060,7 @@ export class AiService extends BaseService {
 
     const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(
       request,
-      'embedding'
+      ENDPOINT_TYPE.OPENAI_EMBEDDINGS
     )
     const usageContext = createCaptureContext({
       provider,
@@ -2360,13 +2375,12 @@ export class AiService extends BaseService {
   // ── Shared agent parameter resolution ──
 
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
-  private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {
+  private async resolveTransportFor(request: AsInProcess<AiRequest>, endpointType?: EndpointType) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    const resolveEndpoint = modality === 'embedding' ? resolveEmbeddingEndpoint : resolveEffectiveEndpoint
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
       model,
-      resolveEndpoint(provider, model),
+      resolveModalityEndpoint(provider, model, endpointType),
       request.apiKeyOverride
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })

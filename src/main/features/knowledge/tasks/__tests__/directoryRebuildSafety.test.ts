@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { type KnowledgeItem, KnowledgeItemSchema } from '@shared/data/types/knowledge'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { assertDirectoryRebuildSafe } from '../utils/directoryRebuildSafety'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './jobHandlerTestUtils'
@@ -10,15 +11,18 @@ describe('directory rebuild safety', () => {
   it.each([createNoteItem(), createUrlItem(), createFileItem()])('protects independent $type content', (item) => {
     expect(() => assertDirectoryRebuildSafe(root, [item])).toThrow('independently added documents')
   })
-  it('allows only filesystem descendants, including nested directory rows', () => {
+  it('allows nested scan results and legacy item ID placeholders', () => {
     const file = createFileItem()
     file.data.source = '/imported-docs/nested/a.pdf'
+    file.data.relativePath = 'imported-docs/nested/a.pdf' as PosixRelativeFilePath
     const directory = createDirectoryItem('nested')
     directory.data.source = '/imported-docs/nested'
     directory.groupId = root.id
     file.groupId = directory.id
     expect(() => assertDirectoryRebuildSafe(root, [directory, file])).not.toThrow()
     expect(() => assertDirectoryRebuildSafe(root, [file, directory])).not.toThrow()
+    file.data.relativePath = file.id as PosixRelativeFilePath
+    expect(() => assertDirectoryRebuildSafe(root, [directory, file])).not.toThrow()
   })
   it('rejects a sibling sharing the folder name prefix', () => {
     const file = createFileItem()

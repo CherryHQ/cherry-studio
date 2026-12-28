@@ -6692,6 +6692,8 @@
   "settings.models.add.purpose.image_edit.label": "이미지 편집",
   "settings.models.add.purpose.image_generation.description": "프롬프트로 이미지 생성",
   "settings.models.add.purpose.image_generation.label": "이미지 생성",
+  "settings.models.add.purpose.image_generation_and_edit.description": "프롬프트로 이미지를 생성하거나 입력 이미지를 편집합니다",
+  "settings.models.add.purpose.image_generation_and_edit.label": "이미지 생성 및 편집",
   "settings.models.add.purpose.label": "모델 용도",
   "settings.models.add.quick_presets": "빠른 프리셋",
   "settings.models.add.supported_text_delta.label": "텍스트 점진적 출력 지원",

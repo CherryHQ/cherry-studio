@@ -92,7 +92,11 @@ import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
-import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
+import {
+  COMPOSER_TOKEN_NODE_NAME,
+  type ComposerTokenRenderer,
+  resolveComposerTokenDeletionEnd
+} from './ComposerTokenNode'
 import {
   ComposerToolFooterActionsSync,
   ComposerToolMenu,
@@ -476,7 +480,10 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
     })
     const token = draft.tokens[0]
     if (token && shouldRemove(token)) {
-      ranges.push({ from: position, to: position + node.nodeSize })
+      ranges.push({
+        from: position,
+        to: position + node.nodeSize
+      })
     }
   })
 
@@ -484,7 +491,7 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
 
   const transaction = editor.state.tr
   for (const range of ranges.reverse()) {
-    transaction.delete(range.from, range.to)
+    transaction.delete(range.from, resolveComposerTokenDeletionEnd(transaction.doc, range.from, range.to))
   }
   editor.view.dispatch(transaction)
 }
@@ -783,6 +790,7 @@ export default function ComposerSurfaceRuntime({
   const editorRef = useRef<Editor | null>(null)
   const textRef = useRef(text)
   const pendingLocalTextEchoRef = useRef<string | null>(null)
+  const draftResetRef = useRef(false)
   // The most recent full document serialization; served by getDraft() once the editor is gone.
   const lastSerializedDraftRef = useRef<ComposerSerializedDraft | null>(null)
   const inputListenersRef = useRef(new Set<(event?: QuickPanelInputEvent) => void>())
@@ -859,8 +867,13 @@ export default function ComposerSurfaceRuntime({
     if (panel.isVisible) panel.close('composer_override')
   }, [getQuickPanel, layerActive])
 
+  // A parent can replace the draft in its layout effect. Ignore that commit's stale text and tokens.
+  useLayoutEffect(() => {
+    draftResetRef.current = false
+  })
+
   useEffect(() => {
-    textRef.current = text
+    if (!draftResetRef.current) textRef.current = text
   }, [text])
 
   useEffect(() => {
@@ -1138,6 +1151,7 @@ export default function ComposerSurfaceRuntime({
       pendingLocalTextEchoRef.current = null
 
       if (options?.resetHistory) {
+        draftResetRef.current = true
         resetManualHeight()
         const panel = getQuickPanel()
         if (panel.isVisible) panel.close('external')
@@ -2198,7 +2212,7 @@ export default function ComposerSurfaceRuntime({
   }, [deferredIntent, editor, frameRef, initialTextSelection])
 
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return
+    if (!editor || editor.isDestroyed || draftResetRef.current) return
     const currentText = serializeComposerDocument(editor).text
     if (currentText === text) {
       pendingLocalTextEchoRef.current = null
@@ -2225,7 +2239,7 @@ export default function ComposerSurfaceRuntime({
   }, [editingHighlightKey, focusEditor])
 
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return
+    if (!editor || editor.isDestroyed || draftResetRef.current) return
     const draft = serializeComposerDocument(editor)
     const desiredTokenIds = getTokenIds(tokens)
     isSyncingTokensRef.current = true
