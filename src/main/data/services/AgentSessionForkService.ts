@@ -11,6 +11,7 @@ import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceE
 import type { DbOrTx } from '@data/db/types'
 import type { UniqueModelId } from '@shared/data/types/model'
 
+import { hashJsonValue } from './agentSessionContentHash'
 import { agentSessionContextService } from './AgentSessionContextService'
 import { agentSessionMessageService } from './AgentSessionMessageService'
 import { agentSessionPathIds } from './agentSessionMessageTree'
@@ -158,7 +159,8 @@ export class AgentSessionForkService {
       current.environment?.releasedAt !== source.environment?.releasedAt ||
       current.session.model !== source.session.model ||
       JSON.stringify(current.session.localModel ?? null) !== JSON.stringify(source.session.localModel ?? null) ||
-      JSON.stringify(current.messages) !== JSON.stringify(source.messages) ||
+      current.messages.length !== source.messages.length ||
+      hashJsonValue(current.messages) !== hashJsonValue(source.messages) ||
       JSON.stringify(current.contexts) !== JSON.stringify(source.contexts)
     )
       throw new AgentSessionForkSourceError('source_changed')

@@ -8,7 +8,7 @@ import {
   setupTestDatabase,
   seedSessionRoot
 } from '@test-helpers/db'
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, ne, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -5976,5 +5976,364 @@ describe('AgentSessionMessageService', () => {
         output: oversizedOutputA
       })
     })
+  })
+
+  describe('large session edit version and fork hash', () => {
+    const CHUNK_BYTES = 4 * 1024 * 1024
+    const ROWS_PER_KIND = 35
+    const TOTAL_ROWS = ROWS_PER_KIND * 2
+
+    function seedLargeDeferredSession(sessionId: string, prefix: string, includeUserId?: string) {
+      const quoteRaw = JSON.stringify({ content: '"'.repeat(CHUNK_BYTES) })
+      const newlineRaw = JSON.stringify({ content: '\n'.repeat(CHUNK_BYTES) })
+      const root = agentSessionMessageService.captureHead(sessionId)
+      const now = 1_700_000_000_000
+      let parentId = root
+      let lastId = ''
+
+      dbh.db.transaction((tx) => {
+        if (includeUserId) {
+          tx.insert(agentSessionMessageTable)
+            .values({
+              id: includeUserId,
+              sessionId,
+              parentId,
+              role: 'user',
+              status: 'success',
+              data: {},
+              createdAt: now,
+              updatedAt: now
+            })
+            .run()
+          tx.insert(agentSessionMessagePartTable)
+            .values({
+              id: `${prefix}-user-part`,
+              messageId: includeUserId,
+              sessionId,
+              seq: 0,
+              type: 'text',
+              payload: { type: 'text', text: 'Edit me' },
+              createdAt: now,
+              updatedAt: now
+            })
+            .run()
+          parentId = includeUserId
+        }
+
+        for (let i = 0; i < TOTAL_ROWS; i += 1) {
+          const messageId = `${prefix}-msg-${String(i).padStart(3, '0')}`
+          const partId = `${prefix}-part-${String(i).padStart(3, '0')}`
+          const toolCallId = `${prefix}-call-${String(i).padStart(3, '0')}`
+          const rawJson = i < ROWS_PER_KIND ? quoteRaw : newlineRaw
+
+          tx.insert(agentSessionMessageTable)
+            .values({
+              id: messageId,
+              sessionId,
+              parentId,
+              role: 'assistant',
+              status: 'success',
+              data: {},
+              createdAt: now + i + 1,
+              updatedAt: now + i + 1
+            })
+            .run()
+          tx.insert(agentSessionMessagePartTable)
+            .values({
+              id: partId,
+              messageId,
+              sessionId,
+              seq: 0,
+              type: 'dynamic-tool',
+              payload: {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId,
+                state: 'output-available',
+                input: {},
+                output: {
+                  $deferredToolResult: {
+                    topicId: `agent-session:${sessionId}`,
+                    messageId,
+                    toolCallId,
+                    partId,
+                    byteLength: Buffer.byteLength(rawJson, 'utf8'),
+                    lineCount: 1
+                  }
+                }
+              },
+              createdAt: now + i + 1,
+              updatedAt: now + i + 1
+            })
+            .run()
+          tx.run(
+            sql`INSERT INTO agent_session_tool_output (message_id, tool_call_id, part_id, session_id, output, created_at, updated_at)
+                VALUES (${messageId}, ${toolCallId}, ${partId}, ${sessionId}, ${rawJson}, ${now + i + 1}, ${now + i + 1})`
+          )
+          parentId = messageId
+          lastId = messageId
+        }
+
+        tx.update(agentSessionTable).set({ activeNodeId: lastId }).where(eq(agentSessionTable.id, sessionId)).run()
+      })
+
+      return { lastId, serializedLength: ROWS_PER_KIND * (quoteRaw.length + newlineRaw.length) }
+    }
+
+    it('reads edit snapshot and replaces edit branch when tool outputs exceed V8 string length limit', () => {
+      const { serializedLength } = seedLargeDeferredSession(SESSION_ID, 'large-edit', USER_MESSAGE_ID)
+      expect(serializedLength).toBeGreaterThan(536_870_888)
+
+      const decode = vi.spyOn(agentSessionToolOutputTable.output, 'mapFromDriverValue')
+      const first = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, USER_MESSAGE_ID)
+      const second = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, USER_MESSAGE_ID)
+
+      expect(decode).not.toHaveBeenCalled()
+      expect(first.user.id).toBe(USER_MESSAGE_ID)
+      expect(first.user.data.parts).toEqual([{ type: 'text', text: 'Edit me' }])
+      expect(first.version).toMatch(/^[a-f0-9]{64}$/)
+      expect(second.version).toBe(first.version)
+
+      expect(() =>
+        dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, first.plan))
+      ).not.toThrow()
+    }, 60_000)
+
+    it('changes edit version and rejects stale plan when target message or tool output rows change', () => {
+      const oversizedOutput = { content: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 128) }
+      const user = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: {
+          id: USER_MESSAGE_ID,
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Hi' }] }
+        }
+      })
+      const assistant = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId: 'sens-call',
+                state: 'output-available',
+                input: {},
+                output: oversizedOutput
+              }
+            ]
+          }
+        }
+      })
+
+      const initial = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, user.id)
+      const unchanged = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, user.id)
+      expect(unchanged.version).toBe(initial.version)
+
+      // Sub-case A: equal-length single-byte replacement in raw tool output JSON.
+      const originalRaw = dbh.db
+        .select({ raw: sql<string>`CAST(${agentSessionToolOutputTable.output} AS TEXT)` })
+        .from(agentSessionToolOutputTable)
+        .where(
+          and(
+            eq(agentSessionToolOutputTable.messageId, assistant.id),
+            eq(agentSessionToolOutputTable.toolCallId, 'sens-call')
+          )
+        )
+        .get()!.raw
+      const mutatedRaw = originalRaw.replace('x', 'y')
+      expect(mutatedRaw.length).toBe(originalRaw.length)
+      dbh.db.run(
+        sql`UPDATE agent_session_tool_output
+            SET output = ${mutatedRaw}
+            WHERE message_id = ${assistant.id} AND tool_call_id = 'sens-call'`
+      )
+
+      const afterReplace = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, user.id)
+      expect(afterReplace.version).not.toBe(initial.version)
+      expect(() =>
+        dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, initial.plan))
+      ).toThrow('history_changed')
+
+      // Sub-case B: inserting an extra tool output row on a path message.
+      dbh.db
+        .insert(agentSessionToolOutputTable)
+        .values({
+          messageId: assistant.id,
+          toolCallId: 'extra-call',
+          partId: 'extra-part',
+          sessionId: SESSION_ID,
+          output: { extra: true },
+          createdAt: 1000,
+          updatedAt: 1000
+        })
+        .run()
+
+      const afterInsert = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, user.id)
+      expect(afterInsert.version).not.toBe(afterReplace.version)
+      expect(() =>
+        dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, afterReplace.plan))
+      ).toThrow('history_changed')
+
+      // Sub-case C: deleting that extra tool output row restores the previous version.
+      dbh.db
+        .delete(agentSessionToolOutputTable)
+        .where(
+          and(
+            eq(agentSessionToolOutputTable.messageId, assistant.id),
+            eq(agentSessionToolOutputTable.toolCallId, 'extra-call')
+          )
+        )
+        .run()
+
+      const afterDelete = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, user.id)
+      expect(afterDelete.version).not.toBe(afterInsert.version)
+      expect(afterDelete.version).toBe(afterReplace.version)
+      expect(() =>
+        dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, afterInsert.plan))
+      ).toThrow('history_changed')
+
+      // Sub-case D: updating the target user message text.
+      agentSessionMessageService.updateSessionMessage(SESSION_ID, user.id, {
+        data: { parts: [{ type: 'text', text: 'Hi edited' }] }
+      })
+
+      const afterUserEdit = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, user.id)
+      expect(afterUserEdit.version).not.toBe(afterDelete.version)
+      expect(() =>
+        dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, afterDelete.plan))
+      ).toThrow('history_changed')
+    })
+
+    it('detects tool output changes beyond the 500-row SQLite IN-chunk boundary', () => {
+      const root = agentSessionMessageService.captureHead(SESSION_ID)
+      const userId = 'chunk-user-000'
+      const assistantIds = Array.from({ length: 505 }, (_, i) => `chunk-assistant-${String(i).padStart(3, '0')}`)
+      const lastId = assistantIds.at(-1)!
+      const lastPartId = 'chunk-last-part'
+
+      dbh.db.transaction((tx) => {
+        tx.insert(agentSessionMessageTable)
+          .values({ id: userId, sessionId: SESSION_ID, parentId: root, role: 'user', status: 'success', data: {} })
+          .run()
+        tx.insert(agentSessionMessagePartTable)
+          .values({
+            id: 'chunk-user-part',
+            messageId: userId,
+            sessionId: SESSION_ID,
+            seq: 0,
+            type: 'text',
+            payload: { type: 'text', text: 'Edit chunked' }
+          })
+          .run()
+        for (let start = 0; start < assistantIds.length; start += 500) {
+          tx.insert(agentSessionMessageTable)
+            .values(
+              assistantIds.slice(start, start + 500).map((id, offset) => ({
+                id,
+                sessionId: SESSION_ID,
+                parentId: assistantIds[start + offset - 1] ?? userId,
+                role: 'assistant',
+                status: 'success',
+                data: {}
+              }))
+            )
+            .run()
+        }
+        tx.insert(agentSessionMessagePartTable)
+          .values({
+            id: lastPartId,
+            messageId: lastId,
+            sessionId: SESSION_ID,
+            seq: 0,
+            type: 'dynamic-tool',
+            payload: {
+              type: 'dynamic-tool',
+              toolName: 'Read',
+              toolCallId: 'chunk-call',
+              state: 'output-available',
+              input: {},
+              output: {
+                $deferredToolResult: {
+                  topicId: `agent-session:${SESSION_ID}`,
+                  messageId: lastId,
+                  toolCallId: 'chunk-call',
+                  partId: lastPartId,
+                  byteLength: 16,
+                  lineCount: 1
+                }
+              }
+            }
+          })
+          .run()
+        tx.run(
+          sql`INSERT INTO agent_session_tool_output (message_id, tool_call_id, part_id, session_id, output, created_at, updated_at)
+              VALUES (${lastId}, 'chunk-call', ${lastPartId}, ${SESSION_ID}, '{"content":"aaaa"}', 1000, 1000)`
+        )
+        tx.update(agentSessionTable).set({ activeNodeId: lastId }).where(eq(agentSessionTable.id, SESSION_ID)).run()
+      })
+
+      const snapshot = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, userId)
+      dbh.db.run(
+        sql`UPDATE agent_session_tool_output
+            SET output = '{"content":"aaab"}'
+            WHERE message_id = ${lastId} AND tool_call_id = 'chunk-call'`
+      )
+      const mutated = agentSessionMessageService.readEditSnapshotTx(dbh.db, SESSION_ID, userId)
+      expect(mutated.version).not.toBe(snapshot.version)
+      expect(() =>
+        dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, snapshot.plan))
+      ).toThrow('history_changed')
+    })
+
+    it('commits a fork and rejects source changes when prefix tool outputs exceed V8 string length limit', async () => {
+      await seedAgent('fork-large-agent', 'Fork Large Agent')
+      await seedSession({ id: 'fork-large-source', agentId: 'fork-large-agent', name: 'Large Source', orderKey: 'z0' })
+      const { lastId, serializedLength } = seedLargeDeferredSession('fork-large-source', 'fork-large')
+      expect(serializedLength).toBeGreaterThan(536_870_888)
+
+      const source = agentSessionForkService.read('fork-large-source', lastId)
+      const copiedMessages = source.messages.map((row, index) => ({
+        ...row,
+        partIds: undefined,
+        id: `fork-large-copy-${String(index).padStart(3, '0')}`,
+        contextId: null
+      }))
+
+      commitData({
+        source,
+        messageId: lastId,
+        excludedIds: [],
+        messages: copiedMessages,
+        targetSessionId: 'fork-large-child',
+        createdAt: Date.now()
+      })
+      expect(agentSessionForkService.hasPublishedSession('fork-large-child')).toBe(true)
+
+      const mutatedQuoteRaw = JSON.stringify({ content: `x${'"'.repeat(CHUNK_BYTES - 1)}` })
+      dbh.db.run(
+        sql`UPDATE agent_session_tool_output
+            SET output = ${mutatedQuoteRaw}
+            WHERE message_id = 'fork-large-msg-000' AND tool_call_id = 'fork-large-call-000'`
+      )
+      expect(() =>
+        commitData({
+          source,
+          messageId: lastId,
+          excludedIds: [],
+          messages: copiedMessages.map((row, index) => ({
+            ...row,
+            id: `fork-large-copy-2-${String(index).padStart(3, '0')}`
+          })),
+          targetSessionId: 'fork-large-child-2',
+          createdAt: Date.now()
+        })
+      ).toThrow('source_changed')
+    }, 60_000)
   })
 })
