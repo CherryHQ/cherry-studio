@@ -679,3 +679,37 @@ it('renders 1-click mute during quiet hours on timeline entries with quietHoursO
   const mutedButton = await screen.findByRole('button', { name: en['personal_assistant.events.muted_in_quiet_hours'] })
   expect(mutedButton).toBeDisabled()
 })
+
+it('renders a clickable work continuation reference chip above sent user messages and opens work details on click', async () => {
+  const work: WorkCardData = {
+    workRef: 'work-checkout-2',
+    revision: 2,
+    title: 'Verify checkout-v2 shipping totals',
+    owner: 'Cherry Assistant',
+    status: 'completed',
+    createdAt: Date.parse('2026-12-28T10:00:00Z'),
+    artifacts: []
+  }
+  const sentContinueInput: AssistantEntry = {
+    id: 'user-continue-1',
+    kind: 'input',
+    text: '1',
+    createdAt: Date.parse('2026-12-28T10:05:00Z'),
+    attachments: [],
+    workRef: 'work-checkout-2',
+    revision: 2
+  }
+  const { user } = await renderPage({ entries: [sentContinueInput], work: [work] })
+
+  const log = await screen.findByRole('log')
+  const messageRow = (await within(log).findByText('1')).closest<HTMLElement>('[data-message-id="user-continue-1"]')
+  expect(messageRow).not.toBeNull()
+  const refChip = messageRow!.querySelector<HTMLButtonElement>('[data-ui="personal-assistant.work-reference"]')
+  expect(refChip).not.toBeNull()
+  expect(refChip).toHaveTextContent('Verify checkout-v2 shipping totals')
+  expect(refChip).toHaveTextContent(en['personal_assistant.work.revision'].replace('{{revision}}', '2'))
+
+  await user.click(refChip!)
+  const details = await screen.findByRole('complementary', { name: 'Verify checkout-v2 shipping totals' })
+  expect(details).toBeVisible()
+})

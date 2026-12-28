@@ -35,6 +35,8 @@ describe('buildCoordinatorReminder', () => {
     ])
     expect(output).toContain('dispatch_work')
     expect(output).toContain('reply')
+    expect(output).toContain('The user selected this work via Continue.')
+    expect(output).toContain('latest_reply')
     expect(buildCoordinatorReminder([result])).not.toContain('reply')
     expect(output).not.toContain(result.summary)
   })

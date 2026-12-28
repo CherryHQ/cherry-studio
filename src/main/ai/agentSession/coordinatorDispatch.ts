@@ -756,6 +756,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string, queryWorks
       }))
       if (results?.length) files.set(work.deliveryId, new Set(results.map((file) => file.file_entry_id)))
       const receipt = workId ? publications.workReceiptTx(db, work) : undefined
+      const latestReply = workId ? publications.latestWorkReplyTx(db, work) : undefined
       const progress =
         workId && assignment && !assignment.outcome && !privateSource ? latestProjectProgressTx(db, work) : undefined
       const assignmentStatus = assignment?.outcome ? 'consumed' : status === 'accepted' ? 'accepted' : 'delivering'
@@ -768,6 +769,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string, queryWorks
           ...(receipt && {
             receipt: { message_id: receipt.messageId, outcome: receipt.outcome, message: receipt.message, delivered }
           }),
+          ...(latestReply && { latest_reply: latestReply }),
           title: card?.title ?? (scope ? projectWorkTitleTx(db, work) : work.title),
           status: blocked ? 'blocked' : assignment ? assignmentStatus : status,
           outcome: blocked && (!assignment || outcome === 'success') ? null : outcome,

@@ -27,7 +27,7 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 
 import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
 import { coordinateProject } from '../coordinatorAssignments'
-import { cancelWork, dispatchWork, type WorkReceipt } from '../coordinatorDispatch'
+import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses, declareUserText } from '../coordinatorPublication'
 import { replyToParent } from '../coordinatorReply'
 import { createTrustedTurn, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
@@ -753,6 +753,36 @@ describe('Personal Assistant public conversation', () => {
     expect(publications.work(work.workRef).revision).toBe(2)
     expect(publications.conversation().entries.find((entry) => entry.id === published.messageId)?.attachments).toEqual([
       expect.objectContaining({ fileEntryId: file.id, name: 'report-v1.md' })
+    ])
+  })
+
+  it('exposes latest_reply for the selected work on list_work({ work_id }) without leaking unrelated later turns', async () => {
+    const start = input('shipping-check', 'Check checkout-v2 shipping totals')
+    const work = await dispatchWork(start, {
+      title: 'Check checkout-v2 shipping totals',
+      message: 'Compare shipping totals in sheets A and B'
+    })
+    const receipt = finish(work)
+    const feedback = host.receive(receipt.id)
+    await publishToUser(feedback, {
+      message: 'Found mismatch:\n1. Use sheet A (20)\n2. Use sheet B (35)\nReply 1 or 2 to continue.'
+    })
+    settle(feedback)
+
+    // An unrelated later turn happens in between.
+    const unrelated = input('unrelated', 'Check attachment')
+    await publishToUser(unrelated, { message: 'Attachment is unavailable.' })
+
+    // User clicks Continue on the earlier work and sends a short numbered reply "1".
+    const continued = input('continue-choice', '1', { workRef: work.workRef, expectedRevision: work.revision })
+    const listed = listWorkTargets(continued, work.workRef).visible
+    expect(listed.work).toEqual([
+      expect.objectContaining({
+        work_id: work.workRef,
+        revision: work.revision,
+        title: 'Check checkout-v2 shipping totals',
+        latest_reply: 'Found mismatch:\n1. Use sheet A (20)\n2. Use sheet B (35)\nReply 1 or 2 to continue.'
+      })
     ])
   })
 })

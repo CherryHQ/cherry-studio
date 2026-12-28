@@ -981,6 +981,22 @@ class AssistantPublicationService {
     return { messageId: receipt.id, outcome: receipt.outcome, message }
   }
 
+  latestWorkReplyTx(tx: DbOrTx, work: AssistantWorkRow): string | undefined {
+    const receiptId = receiptTx(tx, work)?.id
+    const match = declarationsTx(tx, work.ownerSessionId)
+      .filter(
+        (row) =>
+          (row.kind === 'answer' || row.kind === 'progress') &&
+          Boolean(row.text.trim()) &&
+          (row.workRef === work.workRef ||
+            (receiptId !== undefined && row.sourceId === receiptId) ||
+            Boolean(row.members?.includes(work.deliveryId)) ||
+            (row.sourceId === work.sourceId && !row.workRef))
+      )
+      .at(-1)
+    return match?.text.trim() || undefined
+  }
+
   destination(sessionId: string): AssistantDestination {
     const tx = application.get('DbService').getDb()
     try {

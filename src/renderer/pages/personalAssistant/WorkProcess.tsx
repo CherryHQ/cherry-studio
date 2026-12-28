@@ -27,6 +27,7 @@ import { isSubagentToolCall } from '@renderer/components/chat/messages/tools/too
 import type { OpenAgentToolFlowInput } from '@renderer/components/chat/messages/types'
 import { getMessageListPartId, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { ToolChangesContext } from '@renderer/hooks/agent/useToolChanges'
+import { cn } from '@renderer/utils/style'
 import type { WorkCardData, WorkProcessRun } from '@shared/data/api/schemas/personalAssistant'
 import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 import { isPlainRecord } from '@shared/utils/type'
@@ -111,25 +112,55 @@ function matchesPendingApproval(view: ToolCallView, pendingApprovals?: readonly 
   })
 }
 
+function TimelineStep({
+  active,
+  isFirst,
+  isLast,
+  children
+}: {
+  active: boolean
+  isFirst: boolean
+  isLast: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div data-timeline-step="" className="flex items-stretch gap-2.5 text-[13px] leading-5">
+      <div aria-hidden className="flex w-3.5 shrink-0 flex-col items-center">
+        <span
+          data-timeline-line="top"
+          className={cn('w-px shrink-0', active ? 'h-[3px]' : 'h-1.5', isFirst ? 'bg-transparent' : 'bg-border')}
+        />
+        {active ? (
+          <LoaderCircle className="size-3.5 shrink-0 text-warning motion-safe:animate-spin" />
+        ) : (
+          <span className="size-2 shrink-0 rounded-full border-[1.5px] border-muted-foreground/55 bg-background" />
+        )}
+        <span
+          data-timeline-line="bottom"
+          className={cn('w-px min-h-1.5 flex-1', isLast ? 'bg-transparent' : 'bg-border')}
+        />
+      </div>
+      <div className={cn('min-w-0 flex-1', !isLast && 'pb-1.5')}>{children}</div>
+    </div>
+  )
+}
+
 function ProcessToolStep({
   view,
   runRunning,
+  isFirst,
+  isLast,
   onOpenFlow
 }: {
   view: ToolCallView
   runRunning: boolean
+  isFirst: boolean
+  isLast: boolean
   onOpenFlow: (input: OpenAgentToolFlowInput) => void
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const active = runRunning && isToolCallActive(view)
-  const icon = active ? (
-    <LoaderCircle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning motion-safe:animate-spin" />
-  ) : (
-    <span aria-hidden className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
-      <span className="size-1.5 rounded-full bg-muted-foreground/45" />
-    </span>
-  )
 
   if (isSubagentToolCall(view)) {
     const description =
@@ -139,18 +170,17 @@ function ProcessToolStep({
       readInputString(view.input, ['description', 'prompt']) ||
       toolDisplayTitle(view.identity, t)
     return (
-      <div className="flex items-start gap-2.5 text-[13px] leading-5">
-        {icon}
+      <TimelineStep active={active} isFirst={isFirst} isLast={isLast}>
         <button
           type="button"
           onClick={() => onOpenFlow({ toolCallId: view.identity.toolCallId, title: description })}
-          className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-sm text-left text-foreground hover:underline">
+          className="flex w-full min-w-0 items-center justify-between gap-2 rounded-sm text-left text-foreground hover:underline">
           <span dir="auto" className="min-w-0 truncate">
             {description}
           </span>
           <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
-      </div>
+      </TimelineStep>
     )
   }
 
@@ -222,33 +252,30 @@ function ProcessToolStep({
   const expandable = Boolean(hasDeferred || detailText)
 
   return (
-    <div className="flex items-start gap-2.5 text-[13px] leading-5">
-      {icon}
-      <div className="min-w-0 flex-1">
-        {expandable ? (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
-            className="flex w-full min-w-0 items-center gap-1.5 rounded-sm text-left hover:underline">
-            {labelContent}
-          </button>
-        ) : (
-          <div className="flex min-w-0 items-center gap-1.5">{labelContent}</div>
-        )}
-        {expanded && hasDeferred ? (
-          <div className="mt-1.5 rounded-lg border border-border-subtle bg-muted/30 p-2.5">
-            <DeferredToolDetails resultRef={output.ref.$deferredToolResult} />
-          </div>
-        ) : expanded && detailText ? (
-          <ScrollArea className="mt-1.5 max-h-40 rounded-lg border border-border-subtle bg-muted/30">
-            <pre className="m-0 p-2.5 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground">
-              {detailText}
-            </pre>
-          </ScrollArea>
-        ) : null}
-      </div>
-    </div>
+    <TimelineStep active={active} isFirst={isFirst} isLast={isLast}>
+      {expandable ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="flex w-full min-w-0 items-center gap-1.5 rounded-sm text-left hover:underline">
+          {labelContent}
+        </button>
+      ) : (
+        <div className="flex min-w-0 items-center gap-1.5">{labelContent}</div>
+      )}
+      {expanded && hasDeferred ? (
+        <div className="mt-1.5 rounded-lg border border-border-subtle bg-muted/30 p-2.5">
+          <DeferredToolDetails resultRef={output.ref.$deferredToolResult} />
+        </div>
+      ) : expanded && detailText ? (
+        <ScrollArea className="mt-1.5 max-h-40 rounded-lg border border-border-subtle bg-muted/30">
+          <pre className="m-0 p-2.5 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground">
+            {detailText}
+          </pre>
+        </ScrollArea>
+      ) : null}
+    </TimelineStep>
   )
 }
 
@@ -313,55 +340,70 @@ function RunActivity({
   const changes = useSyncExternalStore(index.subscribe, index.getSnapshot)
   const visible = turns.filter(({ message, tools }) => tools.length > 0 || changes?.turnById.has(message.id))
   const checklistItems = [...tasks, ...otherTasks]
-  const hasAny = checklistItems.length > 0 || visible.length > 0
+  const totalSteps = checklistItems.length + visible.reduce((sum, turn) => sum + turn.tools.length, 0)
+  const turnDiffs = visible.flatMap(({ message }) => {
+    const diff = changes?.turnById.get(message.id)
+    return diff ? [{ message, diff }] : []
+  })
+  const hasAny = totalSteps > 0 || turnDiffs.length > 0
+  let stepCursor = checklistItems.length
 
   return (
     <ToolChangesContext value={index}>
       <MessageContentProvider messages={messages} partsByMessageId={rows} actions={{ openAgentToolFlow: onOpenFlow }}>
         {hasAny ? (
-          <div className="space-y-2.5 text-[13px] leading-5">
-            {checklistItems.map((item) => {
-              const active = item.status === 'in_progress'
-              return (
-                <div key={item.id} className="flex items-start gap-2.5">
-                  {active ? (
-                    <LoaderCircle
-                      aria-hidden
-                      className="mt-0.5 size-3.5 shrink-0 text-warning motion-safe:animate-spin"
-                    />
-                  ) : (
-                    <span aria-hidden className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
-                      <span className="size-1.5 rounded-full bg-muted-foreground/45" />
-                    </span>
-                  )}
-                  <span
-                    dir="auto"
-                    className={
-                      active
-                        ? 'min-w-0 text-muted-foreground [overflow-wrap:anywhere]'
-                        : 'min-w-0 text-foreground [overflow-wrap:anywhere]'
-                    }>
-                    {(active && item.activeText) || item.title}
-                  </span>
-                </div>
-              )
-            })}
-            {visible.map(({ message, tools }) => {
-              const diff = changes?.turnById.get(message.id)
-              return (
-                <MessagePartsScopeProvider key={message.id} messageId={message.id} parts={message.parts}>
-                  {tools.map((item) => (
-                    <ProcessToolStep
-                      key={item.id}
-                      view={item.view}
-                      runRunning={run.status === 'running'}
-                      onOpenFlow={onOpenFlow}
-                    />
-                  ))}
-                  {diff && <TurnChanges turn={diff} />}
-                </MessagePartsScopeProvider>
-              )
-            })}
+          <div>
+            {totalSteps > 0 ? (
+              <div className="flex flex-col text-[13px] leading-5">
+                {checklistItems.map((item, index) => {
+                  const active = item.status === 'in_progress'
+                  return (
+                    <TimelineStep key={item.id} active={active} isFirst={index === 0} isLast={index === totalSteps - 1}>
+                      <span
+                        dir="auto"
+                        className={
+                          active
+                            ? 'block min-w-0 text-muted-foreground [overflow-wrap:anywhere]'
+                            : 'block min-w-0 text-foreground [overflow-wrap:anywhere]'
+                        }>
+                        {(active && item.activeText) || item.title}
+                      </span>
+                    </TimelineStep>
+                  )
+                })}
+                {visible.map(({ message, tools }) => {
+                  if (!tools.length) return null
+                  const startIndex = stepCursor
+                  stepCursor += tools.length
+                  return (
+                    <MessagePartsScopeProvider key={message.id} messageId={message.id} parts={message.parts}>
+                      {tools.map((item, toolIndex) => {
+                        const absoluteIndex = startIndex + toolIndex
+                        return (
+                          <ProcessToolStep
+                            key={item.id}
+                            view={item.view}
+                            runRunning={run.status === 'running'}
+                            isFirst={absoluteIndex === 0}
+                            isLast={absoluteIndex === totalSteps - 1}
+                            onOpenFlow={onOpenFlow}
+                          />
+                        )
+                      })}
+                    </MessagePartsScopeProvider>
+                  )
+                })}
+              </div>
+            ) : null}
+            {turnDiffs.length > 0 ? (
+              <div className={cn(totalSteps > 0 && 'mt-2', 'space-y-1.5')}>
+                {turnDiffs.map(({ message, diff }) => (
+                  <MessagePartsScopeProvider key={message.id} messageId={message.id} parts={message.parts}>
+                    <TurnChanges turn={diff} />
+                  </MessagePartsScopeProvider>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : !pendingApprovals?.length ? (
           <p className="text-xs text-muted-foreground">{t('personal_assistant.work.no_activity')}</p>

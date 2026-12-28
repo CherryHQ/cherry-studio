@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit'
-import { ArrowUpRight, BellOff, FileSymlink } from 'lucide-react'
+import { ArrowUpRight, BellOff, CornerDownLeft, FileSymlink } from 'lucide-react'
 import { Fragment, memo, type Ref, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -174,6 +174,8 @@ const PublicMessage = memo(function PublicMessage({
   latest,
   aiDisclaimer,
   workspaceLabel,
+  referencedWork,
+  onPreviewWork,
   onPreviewBrief,
   ...scope
 }: PublicRow &
@@ -181,6 +183,8 @@ const PublicMessage = memo(function PublicMessage({
     latest: boolean
     aiDisclaimer?: string
     workspaceLabel?: string
+    referencedWork?: WorkCardData
+    onPreviewWork?: (workRef: string) => void
     onPreviewBrief?: (entry: AssistantEntry) => void
   }) {
   const { t } = useTranslation()
@@ -281,6 +285,39 @@ const PublicMessage = memo(function PublicMessage({
         className={cn('group/pa-message flex flex-col py-1.5', isUser ? 'items-end' : 'items-start')}>
         {isUser ? (
           <>
+            {first.workRef ? (
+              referencedWork && referencedWork.blocker !== 'unavailable' ? (
+                <button
+                  type="button"
+                  data-ui="personal-assistant.work-reference"
+                  onClick={() => onPreviewWork?.(first.workRef!)}
+                  className="mb-1 inline-flex max-w-[80%] items-center gap-1.5 rounded-lg border border-border-subtle bg-muted/40 px-2.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted/70 hover:text-foreground">
+                  <CornerDownLeft aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    {referencedWork.title || t('personal_assistant.work.placeholder')}
+                  </span>
+                  {first.revision ? (
+                    <span className="shrink-0 text-muted-foreground">
+                      · {t('personal_assistant.work.revision', { revision: first.revision })}
+                    </span>
+                  ) : null}
+                </button>
+              ) : (
+                <div
+                  data-ui="personal-assistant.work-reference"
+                  className="mb-1 inline-flex max-w-[80%] items-center gap-1.5 rounded-lg border border-border-subtle bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground">
+                  <CornerDownLeft aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    {referencedWork?.title || `#${first.workRef.slice(-8)}`}
+                  </span>
+                  {first.revision ? (
+                    <span className="shrink-0 text-muted-foreground">
+                      · {t('personal_assistant.work.revision', { revision: first.revision })}
+                    </span>
+                  ) : null}
+                </div>
+              )
+            ) : null}
             {first.attachments.length || first.workspaceFiles?.length ? (
               <div className="mb-1.5 flex max-w-[82%] flex-col items-end gap-1.5">
                 {first.attachments.length ? (
@@ -486,6 +523,7 @@ export default function CoordinatorTimeline({
   const { copyText, notifyError, notifySuccess, exportTableAsExcel } = useMessagePlatformActions()
   const { exportToNotes, exportMessageAsMarkdown, exportToWord } = useMessageExportActions({ exportToObsidian })
 
+  const workByRef = useMemo(() => new Map(conversation.work.map((item) => [item.workRef, item])), [conversation.work])
   const listItems = useMemo(
     () => (conversation.hasMore && onLoadEarlier ? [{ loadEarlier: true as const }, ...items] : items),
     [conversation.hasMore, items, onLoadEarlier]
@@ -510,13 +548,16 @@ export default function CoordinatorTimeline({
       )
     }
     if ('message' in item) {
-      const workspaceId = item.entries[0].workspaceId
+      const first = item.entries[0]
+      const workspaceId = first.workspaceId
       return (
         <PublicMessage
           {...item}
           latest={item === latest}
           aiDisclaimer={item === latest && edition === 'cn' ? t('chat.input.ai_disclaimer') : undefined}
           workspaceLabel={workspaceId ? workspaceLabels.get(workspaceId) : undefined}
+          referencedWork={first.workRef ? workByRef.get(first.workRef) : undefined}
+          onPreviewWork={onPreview}
           onPreviewBrief={onPreviewBrief}
           sessionId={sessionId}
           acquireLease={acquireMessageMountLease}

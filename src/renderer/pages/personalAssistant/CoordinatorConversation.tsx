@@ -133,10 +133,6 @@ export function CoordinatorConversation({
     return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt)
   }, [data?.entries, olderState?.entries])
   const hasMore = hasLoadedOlder ? olderState.hasMore : Boolean(data?.hasMore)
-  const conversation = useMemo(
-    () => (data ? { ...data, entries: mergedEntries, hasMore } : undefined),
-    [data, hasMore, mergedEntries]
-  )
   const handleLoadEarlier = useCallback(async () => {
     const targetSessionId = binding.mainSessionId
     const cursor = hasLoadedOlder ? olderState.nextBefore : data?.nextBefore
@@ -192,6 +188,10 @@ export function CoordinatorConversation({
   })
   useDataChange('/pa/works', () => void refetchWorks())
   const allWork = useMemo(() => worksData ?? data?.work ?? [], [worksData, data?.work])
+  const conversation = useMemo(
+    () => (data ? { ...data, entries: mergedEntries, work: allWork, hasMore } : undefined),
+    [allWork, data, hasMore, mergedEntries]
+  )
   const approvals = usePersonalAssistantApprovals()
   const empty = Boolean(
     data && !mergedEntries.length && !data.work.length && !approvals.pending?.length && !approvals.error

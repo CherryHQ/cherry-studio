@@ -57,7 +57,12 @@ export function buildCoordinatorReminder(facts: readonly CoordinatorFact[]): str
         if (!validId(fact.workId) || !validRevision(fact.revision)) break
         const work = `work_id="${fact.workId}" revision="${fact.revision}"`
         if (fact.kind === 'work') {
-          if (validId(fact.deliveryId)) lines.add(`  <work ${work} delivery_id="${fact.deliveryId}" />`)
+          if (validId(fact.deliveryId)) {
+            lines.add(`  <work ${work} delivery_id="${fact.deliveryId}" />`)
+            lines.add(
+              '  The user selected this work via Continue. Interpret short or numbered replies against this work rather than unrelated recent messages; call list_work with work_id first if its title, receipt or latest_reply is not obvious.'
+            )
+          }
         } else if (validId(fact.inputId) && validId(fact.assignmentId)) {
           lines.add(`  <assignment input_id="${fact.inputId}" assignment_id="${fact.assignmentId}" ${work} />`)
           lines.add(

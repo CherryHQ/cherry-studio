@@ -722,6 +722,12 @@ describe('PersonalAssistantComposer', () => {
         vi.advanceTimersByTime(300)
       })
       const status = screen.getByRole('status', { name: enUs['personal_assistant.working'] })
+      const floating = status.closest<HTMLElement>('[data-pa-thinking-floating]')
+      expect(floating).not.toBeNull()
+      expect(floating).toHaveClass('absolute', 'bottom-full', 'pointer-events-none')
+      expect(floating).not.toHaveClass('w-full')
+      expect(floating).not.toHaveClass('bg-background')
+      expect(status).toHaveClass('inline-flex', 'bg-popover')
       expect(status).toHaveTextContent(longValid)
       expect(status.querySelector('[class*="14em"]')).toBeNull()
 

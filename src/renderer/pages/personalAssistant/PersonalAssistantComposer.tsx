@@ -50,11 +50,11 @@ function AssistantWait({ activity }: { activity?: string }) {
   if (!visible) return null
 
   return (
-    <div className="mb-1.5 flex w-full items-center bg-background py-0.5">
+    <div data-pa-thinking-floating="" className="pointer-events-none absolute bottom-full left-0 z-10 max-w-full pb-1">
       <div
         role="status"
         aria-label={working}
-        className="inline-flex min-h-7 max-w-full items-center gap-1.5 rounded-full bg-background px-2 py-0.5 text-[13px] leading-5 text-muted-foreground select-none">
+        className="inline-flex min-h-7 max-w-full items-center gap-1.5 rounded-full border border-border-subtle bg-popover px-3 py-1 text-xs leading-4 text-muted-foreground shadow-xs select-none">
         <Loader2 aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
         <span dir="auto" className="min-w-0 truncate">
           <PlaceholderShimmerText className="block truncate">{label || working}</PlaceholderShimmerText>
