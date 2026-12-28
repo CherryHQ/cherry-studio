@@ -543,6 +543,7 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     mocks.ipcRequest.mockResolvedValueOnce(preview)
     await user.click(screen.getByRole('button', { name: 'Download' }))
     expect(await screen.findByText('agent.context.provide')).toBeVisible()
+    expect(screen.getByText('Provide context to the agent')).toBeVisible()
     expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
     expect(screen.getByText(/stays disabled/)).toBeVisible()
     expect(onInstalled).not.toHaveBeenCalled()

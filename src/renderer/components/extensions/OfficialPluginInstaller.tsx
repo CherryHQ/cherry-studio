@@ -98,12 +98,15 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
             <p className="font-medium">{t('extensions.install.official.access')}</p>
             {preview.hostAccess.length ? (
               <ul className="mt-1 flex flex-col gap-1">
-                {preview.hostAccess.map((permission) => (
-                  <li key={permission} className="wrap-anywhere">
-                    {t('extensions.install.official.permissions.' + permission, { defaultValue: '' })}
-                    <code className="ml-2 text-xs text-muted-foreground">{permission}</code>
-                  </li>
-                ))}
+                {preview.hostAccess.map((permission) => {
+                  const labelKey = `extensions.install.official.permissions.${permission}`
+                  return (
+                    <li key={permission} className="wrap-anywhere">
+                      {t(labelKey, { defaultValue: '' })}
+                      <code className="ml-2 text-xs text-muted-foreground">{permission}</code>
+                    </li>
+                  )
+                })}
               </ul>
             ) : (
               t('common.none')
