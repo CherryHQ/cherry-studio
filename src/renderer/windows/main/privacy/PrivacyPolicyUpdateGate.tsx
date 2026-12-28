@@ -41,7 +41,7 @@ export function PrivacyPolicyUpdateGate() {
       <DialogContent
         showCloseButton={false}
         closeOnOverlayClick={false}
-        className="sm:max-w-[460px]"
+        className="sm:max-w-[400px]"
         onEscapeKeyDown={(event) => event.preventDefault()}
         onPointerDownOutside={(event) => event.preventDefault()}>
         <DialogHeader>
