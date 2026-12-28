@@ -19,7 +19,6 @@ import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -34,13 +33,8 @@ import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { persistToolOutputText } from '@main/ai/contextBuild/toolOutputStore'
-import {
-  liveCoordinatedAttachments,
-  readLiveCoordinatorMaterial,
-  readPaPlanSourceTx,
-  readPaWorkspaceFileTx
-} from '@main/ai/messages/coordinatorAttachments'
-import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
+import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
+import { readPaPlanSourceTx, readPaWorkspaceFileTx } from '@main/ai/messages/coordinatorAttachments'
 import { buildPiMcpToolName } from '@main/ai/runtime/piDurable/piMcpExtension'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AiStreamManager, MainDispatchRequest, StreamListener } from '@main/ai/streamManager'
@@ -758,58 +752,54 @@ describe('Personal Assistant command and approval boundaries', () => {
     agentSessionMessageService.linkReply(sessionId, [deliveryId], turn)
     expect(agentSessionMessageService.claimSessionDeliveryTx(dbh.db, sessionId, deliveryId, turn)).not.toBeNull()
     owner.setWorkerTurn(turn)
-    const scope = { sessionId, deliveryId, isCurrent: () => true }
-    const read = (path = chosen) =>
-      runWithCoordinatorToolScope(scope, () => readLiveCoordinatorMaterial(sessionId, path))
-    const attachments = () => runWithCoordinatorToolScope(scope, () => liveCoordinatedAttachments(sessionId))
     const workspacePath = join(root, 'selected')
-    return { workspaceId, workspacePath, chosen, other, foreign, assignment, origin, message, read, attachments, scope }
+    return { workspaceId, workspacePath, chosen, other, foreign, assignment, origin, message, sessionId, deliveryId }
   }
 
   async function pickerTools(uploadId?: string) {
     const work = await pickerWork('handoff', uploadId)
-    const { scope, workspacePath } = work
+    const { sessionId, workspacePath } = work
     const client = await connectMcpTestClient(() =>
-      createTestFileServer({ sessionId: scope.sessionId, workspacePath, workspaceType: 'user' })
+      createTestFileServer({ sessionId, workspacePath, workspaceType: 'user' })
     )
     onTestFinished(() => client.close())
-    const call = (name: string, args: Record<string, unknown>) =>
-      runWithCoordinatorToolScope(scope, () => client.callTool({ name, arguments: args }))
     return {
       ...work,
-      readTool: (filename: string) => call('read_file', { filename }),
-      saveTool: (filename: string, output_path: string) => call('save_attachment', { filename, output_path })
+      readTool: (filename: string) => client.callTool({ name: 'read_file', arguments: { filename } }),
+      saveTool: (filename: string, output_path: string) =>
+        client.callTool({ name: 'save_attachment', arguments: { filename, output_path } })
     }
   }
 
   it.each(['direct', 'handoff'])(
-    'delivers only the picker file to same-project %s work while its source is live',
+    'snapshots only the picker file as a managed attachment on same-project %s work and rejects revoked sources on new dispatches',
     async (route) => {
-      const { workspaceId, chosen, other, foreign, assignment, origin, message, read, attachments } =
+      const { workspaceId, chosen, other, assignment, origin, message, sessionId, workspacePath } =
         await pickerWork(route)
-      const files = await attachments()
-      expect(files).toMatchObject([{ displayName: 'report.txt', readCurrent: true }])
-      const rebind = (path: string) =>
-        dbh.db
-          .update(fileEntryTable)
-          .set({ externalPath: path })
-          .where(eq(fileEntryTable.id, files![0].fileEntryId))
-          .run()
-      rebind(other)
-      expect(await read(other)).toBeUndefined()
-      expect(await attachments()).toEqual([])
-      rebind(chosen)
-      expect(await read(other)).toBeUndefined()
-      expect(await read(foreign)).toBeUndefined()
+      const deliveredAttachments = listAgentSessionAttachments(sessionId)
+      expect(deliveredAttachments).toMatchObject([{ displayName: 'report.txt' }])
+      const [delivered] = deliveredAttachments
+      const stored = await files.getById(delivered.fileEntryId)
+      expect(stored.origin).toBe('internal')
+      const client = await connectMcpTestClient(() =>
+        createTestFileServer({ sessionId, workspacePath, workspaceType: 'user' })
+      )
+      onTestFinished(() => client.close())
+      // Once handed off, post-handoff edits or symlink replacement on the source file do not alter the delivered snapshot.
       await writeFile(chosen, 'updated')
-      expect((await read())?.data).toBe(Buffer.from('updated').toString('base64'))
+      expect((await client.callTool({ name: 'read_file', arguments: { filename: delivered.handle } })).content).toEqual(
+        [{ type: 'text', text: 'original' }]
+      )
       await rm(chosen)
       await symlink(other, chosen, 'file')
-      expect(await read()).toBeUndefined()
-      expect(await attachments()).toEqual([])
+      expect((await client.callTool({ name: 'read_file', arguments: { filename: delivered.handle } })).content).toEqual(
+        [{ type: 'text', text: 'original' }]
+      )
+      // A new dispatch referencing the symlinked or revoked source is still rejected at handoff time.
+      const nextInput = { message: 'Second pass', attachments: ['f1'] as const }
+      await expect(dispatchWork(origin, { ...nextInput, workspace_id: workspaceId })).rejects.toThrow()
       await rm(chosen)
       await writeFile(chosen, 'restored')
-      expect((await read())?.data).toBe(Buffer.from('restored').toString('base64'))
       if (assignment) {
         replaceAgentSessionMessagePartsTx(dbh.db, {
           sessionId: origin.sessionId,
@@ -823,45 +813,30 @@ describe('Personal Assistant command and approval boundaries', () => {
           expectedRevision: personalAssistantService.resolveProject(workspaceId).revision
         })
       }
-      expect(await read()).toBeUndefined()
-      expect(await attachments()).toEqual([])
+      await expect(dispatchWork(origin, { ...nextInput, workspace_id: workspaceId })).rejects.toThrow()
     }
   )
 
-  it('reads and saves current picker bytes through the tools without reopening the external entry', async () => {
-    const { chosen, workspacePath, attachments, readTool, saveTool } = await pickerTools()
-    const [picked] = (await attachments())!
-    const entries = () => dbh.db.select({ id: fileEntryTable.id }).from(fileEntryTable).orderBy(fileEntryTable.id).all()
-    const before = entries()
-    const readEntry = files.read.bind(files)
-    const copyEntry = files.withTempCopy.bind(files)
-    vi.spyOn(files, 'read').mockImplementation((id, options) => {
-      if (id === picked.fileEntryId) throw new Error('Reopened external picker entry')
-      return readEntry(id, options)
-    })
-    vi.spyOn(files, 'withTempCopy').mockImplementation((id, finish) => {
-      if (id === picked.fileEntryId) throw new Error('Copied from external picker entry')
-      return copyEntry(id, finish)
-    })
-    await writeFile(chosen, 'read this version')
+  it('reads and saves the handed-off picker snapshot natively without reopening the source workspace file', async () => {
+    const { chosen, workspacePath, sessionId, readTool, saveTool } = await pickerTools()
+    const [picked] = listAgentSessionAttachments(sessionId)
+    await writeFile(chosen, 'changed after handoff')
     const result = await readTool(picked.handle)
-    await writeFile(chosen, 'save this version')
     const saved = await saveTool(picked.handle, 'saved.txt')
-    expect.soft(result.content).toEqual([{ type: 'text', text: 'read this version' }])
+    expect.soft(result.content).toEqual([{ type: 'text', text: 'original' }])
     expect(saved.isError).toBeFalsy()
-    expect(await readFile(join(workspacePath, 'saved.txt'), 'utf8')).toBe('save this version')
-    expect(entries()).toEqual(before)
-    await writeFile(chosen, 'do not overwrite')
+    expect(await readFile(join(workspacePath, 'saved.txt'), 'utf8')).toBe('original')
+    // No-clobber still prevents overwriting an existing workspace file.
     expect((await saveTool(picked.handle, 'saved.txt')).isError).toBe(true)
-    expect(await readFile(join(workspacePath, 'saved.txt'), 'utf8')).toBe('save this version')
-    expect(entries()).toEqual(before)
+    expect(await readFile(join(workspacePath, 'saved.txt'), 'utf8')).toBe('original')
+    // Removing the upstream source after handoff does not break the target session's already-delivered snapshot.
     await rm(chosen)
-    expect((await readTool(picked.handle)).isError).toBe(true)
-    expect((await saveTool(picked.handle, 'missing.txt')).isError).toBe(true)
-    await expect(readFile(join(workspacePath, 'missing.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await readTool(picked.handle)).content).toEqual([{ type: 'text', text: 'original' }])
+    expect((await saveTool(picked.handle, 'after-rm.txt')).isError).toBeFalsy()
+    expect(await readFile(join(workspacePath, 'after-rm.txt'), 'utf8')).toBe('original')
   })
 
-  it('keeps a forwarded upload readable after only the picker file is removed', async () => {
+  it('keeps handed-off uploads and picker snapshots readable on the target session after upstream source edits', async () => {
     const upload = await createFile({
       source: 'bytes',
       data: new TextEncoder().encode('uploaded text'),
@@ -870,8 +845,10 @@ describe('Personal Assistant command and approval boundaries', () => {
       cleanupPolicy,
       purpose
     })
-    const { origin, attachments, readTool, saveTool, workspacePath } = await pickerTools(upload.id)
-    const [uploaded, picked] = (await attachments())!
+    const { origin, sessionId, readTool, saveTool, workspacePath } = await pickerTools(upload.id)
+    const delivered = listAgentSessionAttachments(sessionId)
+    const uploaded = delivered.find((item) => item.fileEntryId === upload.id)!
+    const picked = delivered.find((item) => item.fileEntryId !== upload.id)!
     expect(uploaded.fileEntryId).toBe(upload.id)
     expect((await readTool(uploaded.handle)).content).toEqual([{ type: 'text', text: 'uploaded text' }])
     const source = agentSessionMessageService.getSessionMessage(origin.sessionId, origin.sourceRef)
@@ -880,9 +857,9 @@ describe('Personal Assistant command and approval boundaries', () => {
       origin.sourceRef,
       source.data.parts!.filter((part) => part.type !== 'file' || readCherryMeta(part)?.fileEntryId === upload.id)
     )
-    expect((await readTool(picked.handle)).isError).toBe(true)
-    expect((await saveTool(picked.handle, 'revoked.txt')).isError).toBe(true)
-    await expect(readFile(join(workspacePath, 'revoked.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await readTool(picked.handle)).content).toEqual([{ type: 'text', text: 'original' }])
+    expect((await saveTool(picked.handle, 'kept.txt')).isError).toBeFalsy()
+    expect(await readFile(join(workspacePath, 'kept.txt'), 'utf8')).toBe('original')
     expect((await readTool(uploaded.handle)).content).toEqual([{ type: 'text', text: 'uploaded text' }])
   })
 

@@ -139,11 +139,7 @@ function readRecentPlanRunsTx(tx: DbOrTx, taskId: string): PlanRunReceipt[] {
       outcome = 'failed'
     } else if (row.workRef) {
       outcome = 'dispatched_work'
-    } else if (
-      row.report === 'relayed' ||
-      row.localPublicationId !== null ||
-      (row.requestedDelivery !== null && 'text' in row.requestedDelivery)
-    ) {
+    } else if (row.report === 'relayed' || row.localPublicationId !== null) {
       outcome = 'notified'
     } else {
       outcome = 'no_change'
@@ -262,7 +258,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     input.instruction,
     attachments,
     input.timezone,
-    trigger,
+    input.onceDelaySeconds !== undefined ? { kind: 'once', delaySeconds: input.onceDelaySeconds } : trigger,
     input.observeOnCreate,
     input.hasDependencies,
     input.deadline,
@@ -304,7 +300,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
 
     // A retry checks the original selection above. Only a new plan binds the current work revision.
     if (input.ownerWorkRevision !== undefined && input.ownerWorkRevision !== ownerWorkRevision) conflict()
-    const sources = [...new Set(attachments)].map((ref) =>
+    const sources = [...new Set(attachments ?? [])].map((ref) =>
       readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref, owners.workspaceId)
     )
     const target = planTargetTx(tx, origin, input, owners)
@@ -332,6 +328,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
       condition: input.condition,
       instruction: input.instruction,
       timezone: input.timezone,
+      ...(input.onceDelaySeconds !== undefined && { onceDelaySeconds: input.onceDelaySeconds }),
       sources,
       observeOnCreate: input.observeOnCreate ?? false,
       hasDependencies: input.hasDependencies,

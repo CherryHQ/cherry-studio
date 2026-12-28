@@ -77,18 +77,25 @@ export function createPaScheduleDeliveryTools(
         name,
         description:
           'Record the decision for this scheduled run. A requested notice is eligible for the plan’s existing local outlet after the run succeeds. Use notify for every always plan. Only conditional plans accept no-change or unable.',
-        parameters: Type.Union([
-          Type.Object(
-            {
-              outcome: Type.Literal('notify'),
-              message: Type.String({ minLength: 1, maxLength: 16_000 }),
-              attachments: Type.Optional(Type.Array(Type.String({ format: 'uuid' }), { maxItems: 32 }))
-            },
-            { additionalProperties: false }
-          ),
-          Type.Object({ outcome: Type.Literal('no-change') }, { additionalProperties: false }),
-          Type.Object({ outcome: Type.Literal('unable') }, { additionalProperties: false })
-        ]),
+        parameters: Type.Object(
+          {
+            outcome: Type.Union([Type.Literal('notify'), Type.Literal('no-change'), Type.Literal('unable')]),
+            message: Type.Optional(
+              Type.String({
+                minLength: 1,
+                maxLength: 16_000,
+                description: 'User-facing notification message. Required when outcome="notify"; omit otherwise.'
+              })
+            ),
+            attachments: Type.Optional(
+              Type.Array(Type.String({ format: 'uuid' }), {
+                maxItems: 32,
+                description: 'Optional reported file entry UUIDs when outcome="notify"; omit otherwise.'
+              })
+            )
+          },
+          { additionalProperties: false }
+        ),
         callers: ['model'],
         replay: 'unsafe',
         async execute(args, api, context) {
@@ -116,8 +123,20 @@ export function createPaScheduleDeliveryTools(
           )
             throw new Error(UNAVAILABLE)
           if (args.outcome === 'notify') {
+            if (!args.message?.trim()) {
+              return {
+                output: [{ type: 'text', text: 'Provide a non-empty message when outcome="notify".' }],
+                isError: true
+              }
+            }
             await requestPlanDelivery(trusted, { message: args.message, attachments: args.attachments })
           } else {
+            if (args.message !== undefined || args.attachments !== undefined) {
+              return {
+                output: [{ type: 'text', text: 'Omit message and attachments unless outcome="notify".' }],
+                isError: true
+              }
+            }
             recordPlanCheckDecision(trusted, args.outcome)
           }
           return { output: [{ type: 'text', text: 'Decision recorded for this scheduled run.' }] }

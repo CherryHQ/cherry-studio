@@ -27,6 +27,7 @@ import {
   coordinatorToolRuntimeName,
   createDurableCoordinatorTools
 } from '@main/ai/runtime/piDurable/durableCoordinatorTools'
+import { createPaScheduleDeliveryTools } from '@main/ai/runtime/piDurable/paScheduleDeliveryTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { WindowType } from '@main/core/window/types'
@@ -1069,5 +1070,141 @@ describe('PA schedule contracts', () => {
     await expect(invoke('cron', { action: 'list' })).resolves.toEqual(denied)
     interactive = true
     await expect(invoke('cron', { action: 'list' })).resolves.toBeUndefined()
+  })
+
+  it('supports delay_seconds, ISO at (offset and local timezone), defaults, and deterministic replay on cron add', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const baseMs = Date.parse('2026-12-28T15:00:00.000Z')
+    vi.setSystemTime(baseMs)
+    try {
+      const origin = seedCoordinatorTurn(fixture.db).next('delay-remind', '2 分钟后提醒我蓝杉回执 67')
+      // Minimal reminder payload omitting owner, awareness, delivery, and timezone.
+      const minimal = {
+        execution: 'remind',
+        instruction: '蓝杉回执 67',
+        trigger: { kind: 'once', delay_seconds: 120 }
+      }
+      const first = await create(origin, minimal)
+      expect(first.isError, first.output).toBeFalsy()
+      const firstBody = JSON.parse(first.output) as {
+        plan_id: string
+        owner: string
+        awareness: string
+        delivery: string
+        instruction: string
+        trigger: { kind: 'once'; at: number }
+      }
+      expect(firstBody).toMatchObject({
+        owner: 'global',
+        awareness: 'lookup',
+        delivery: 'always',
+        instruction: '蓝杉回执 67',
+        trigger: { kind: 'once', at: baseMs + 120_000 }
+      })
+
+      // Advancing clock before replaying the same delay_seconds request returns the identical plan deterministically.
+      vi.setSystemTime(baseMs + 5_000)
+      const replayed = await create(origin, minimal)
+      expect(replayed.isError, replayed.output).toBeFalsy()
+      expect(JSON.parse(replayed.output)).toMatchObject({
+        plan_id: firstBody.plan_id,
+        trigger: { kind: 'once', at: baseMs + 120_000 }
+      })
+
+      // A different delay_seconds on the same item conflicts cleanly.
+      const conflicted = await create(origin, { ...minimal, trigger: { kind: 'once', delay_seconds: 180 } })
+      expect(conflicted.isError).toBe(true)
+
+      // ISO-8601 with explicit offset and local ISO resolved via timezone both convert to exact epoch ms.
+      const isoOffset = await create(origin, {
+        item: 2,
+        execution: 'remind',
+        instruction: '早会',
+        timezone: 'Asia/Shanghai',
+        trigger: { kind: 'once', at: '2026-12-30T09:00:00+08:00' }
+      })
+      expect(isoOffset.isError, isoOffset.output).toBeFalsy()
+      expect(JSON.parse(isoOffset.output).trigger).toEqual({
+        kind: 'once',
+        at: Date.parse('2026-12-30T01:00:00.000Z')
+      })
+
+      const isoLocal = await create(origin, {
+        item: 3,
+        execution: 'remind',
+        instruction: '午会',
+        timezone: 'Asia/Shanghai',
+        trigger: { kind: 'once', at: '2026-12-30T13:30:00' }
+      })
+      expect(isoLocal.isError, isoLocal.output).toBeFalsy()
+      expect(JSON.parse(isoLocal.output).trigger).toEqual({
+        kind: 'once',
+        at: Date.parse('2026-12-30T05:30:00.000Z')
+      })
+
+      // Providing both delay_seconds and at, or date-only without time, is rejected.
+      expect(
+        (
+          await create(origin, {
+            item: 4,
+            execution: 'remind',
+            instruction: '无效',
+            trigger: { kind: 'once', delay_seconds: 60, at: baseMs + 60_000 }
+          })
+        ).isError
+      ).toBe(true)
+      expect(
+        (
+          await create(origin, {
+            item: 5,
+            execution: 'remind',
+            instruction: '无效日期',
+            timezone: 'Asia/Shanghai',
+            trigger: { kind: 'once', at: '2026-12-30' }
+          })
+        ).isError
+      ).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('exposes a plain top-level object JSON schema on schedule_request_delivery', () => {
+    const tools: Array<{ name: string; parameters: Record<string, unknown> }> = []
+    createPaScheduleDeliveryTools(
+      {
+        defineTool: (def: { name: string; parameters: Record<string, unknown> }) => {
+          tools.push(def)
+          return def
+        },
+        defineExtension: (ext: unknown) => ext,
+        hook: () => ({}),
+        ToolTask: {}
+      } as never,
+      {
+        agentId: 'pa',
+        sessionId: 'sess',
+        contextId: 'ctx',
+        getNativeRootThreadId: () => 'root',
+        readSubmission: vi.fn()
+      },
+      {
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
+        getPermissionMode: () => 'default',
+        isDisabled: () => false
+      },
+      'global'
+    )
+    expect(tools).toHaveLength(1)
+    expect(tools[0].parameters).toMatchObject({
+      type: 'object',
+      additionalProperties: false,
+      required: ['outcome']
+    })
+    expect(Object.keys(tools[0].parameters.properties as Record<string, unknown>).sort()).toEqual([
+      'attachments',
+      'message',
+      'outcome'
+    ])
   })
 })

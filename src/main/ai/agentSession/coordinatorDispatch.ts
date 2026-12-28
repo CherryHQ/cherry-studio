@@ -31,6 +31,7 @@ import {
   coordinatorMaterialPayload,
   describeSelectedMaterials,
   prepareMaterials,
+  releasePreparedMaterials,
   resolveMaterialSelections,
   scheduledDispatchAttachmentLabels
 } from '@main/ai/messages/coordinatorAttachments'
@@ -333,180 +334,184 @@ export async function dispatchWork(
   else if (!input.workRef && input.target_agent_id)
     assertAgentModel(db.getDb(), agentService.getAgent(input.target_agent_id))
   const materials = await prepareMaterials(origin, selection)
-  signal?.throwIfAborted()
-  const defaults =
-    !input.workRef &&
-    !input.target_session_id &&
-    !input.target_agent_id &&
-    !agentService.findBuiltinAgentByRoleTx(db.getDb(), BUILTIN_AGENT_ROLE.ASSISTANT)
-      ? loadBuiltinAgentEnsureInput(BUILTIN_AGENT_ROLE.ASSISTANT)
-      : undefined
-
-  const reservedId = uuidv4()
-  const approved = approvedIdentity ?? (input.new_worktree ? describeDispatchWork(origin, input).identity : undefined)
-  const accept = (prepared?: ProvisionedForkEnvironment) =>
-    db.withWriteTx((tx) => {
-      signal?.throwIfAborted()
-      assertAvailable(origin)
-      scopedInput(tx, origin, input)
-      const replay = existing(tx)
-      if (replay) return { row: replay }
-      const parent = projectHandoffTx(tx, origin)
-      if (approved && describeDispatchWork(origin, input).identity !== approved) conflict()
-      assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
-      const previous = input.workRef
-        ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
+  try {
+    signal?.throwIfAborted()
+    const defaults =
+      !input.workRef &&
+      !input.target_session_id &&
+      !input.target_agent_id &&
+      !agentService.findBuiltinAgentByRoleTx(db.getDb(), BUILTIN_AGENT_ROLE.ASSISTANT)
+        ? loadBuiltinAgentEnsureInput(BUILTIN_AGENT_ROLE.ASSISTANT)
         : undefined
-      const existingId = input.transfer ? input.target_session_id : (previous?.sessionId ?? input.target_session_id)
-      const sessionId = existingId ?? reservedId
-      if (!!prepared !== !!input.new_worktree) conflict()
-      const created =
-        prepared && input.workspace_id
-          ? agentWorkspaceEnvironmentService.createTx(tx, {
-              workspaceId: input.workspace_id,
-              pluginId: prepared.pluginId,
-              provisionerId: prepared.provisionerId,
-              path: prepared.path,
-              name: prepared.name,
-              provisionerStateJson: prepared.provisionerStateJson
-            })
+
+    const reservedId = uuidv4()
+    const approved = approvedIdentity ?? (input.new_worktree ? describeDispatchWork(origin, input).identity : undefined)
+    const accept = (prepared?: ProvisionedForkEnvironment) =>
+      db.withWriteTx((tx) => {
+        signal?.throwIfAborted()
+        assertAvailable(origin)
+        scopedInput(tx, origin, input)
+        const replay = existing(tx)
+        if (replay) return { row: replay }
+        const parent = projectHandoffTx(tx, origin)
+        if (approved && describeDispatchWork(origin, input).identity !== approved) conflict()
+        assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
+        const previous = input.workRef
+          ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
           : undefined
-      if (existingId && application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(existingId))
-        conflict()
-      const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
-      if (!existingId) {
-        const agentId =
-          input.target_agent_id ??
-          seeded?.agent.id ??
-          agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)?.id
-        if (!agentId) throw DataApiErrorFactory.notFound('Agent')
-        // A fresh profile can have a seeded Assistant with no model. Keep the fallback local to this worker.
-        const turnModel = messages.getSessionMessage(origin.sessionId, origin.turnRef).modelId
-        const fallbackModel =
-          !input.target_agent_id && !agentService.getAgent(agentId)?.model
-            ? isUniqueModelId(turnModel)
-              ? turnModel
-              : getCoordinatorModelTx(tx)
+        const existingId = input.transfer ? input.target_session_id : (previous?.sessionId ?? input.target_session_id)
+        const sessionId = existingId ?? reservedId
+        if (!!prepared !== !!input.new_worktree) conflict()
+        const created =
+          prepared && input.workspace_id
+            ? agentWorkspaceEnvironmentService.createTx(tx, {
+                workspaceId: input.workspace_id,
+                pluginId: prepared.pluginId,
+                provisionerId: prepared.provisionerId,
+                path: prepared.path,
+                name: prepared.name,
+                provisionerStateJson: prepared.provisionerStateJson
+              })
             : undefined
-        sessions.createTx(
-          tx,
-          sessionId,
-          {
-            agentId,
-            // The sender's card title can mention other work in the same request.
-            name: selection.message.slice(0, 140),
-            ...(fallbackModel && { model: fallbackModel }),
-            workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
-          },
-          { type: 'conversation', purpose: 'worker' },
-          Date.now(),
-          null,
-          null,
-          created?.id ?? input.environment ?? null
-        )
-        if (created && prepared?.entityWrites?.length)
-          pluginStorageService.applyEntityWriteIntentsTx(
+        if (existingId && application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(existingId))
+          conflict()
+        const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
+        if (!existingId) {
+          const agentId =
+            input.target_agent_id ??
+            seeded?.agent.id ??
+            agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)?.id
+          if (!agentId) throw DataApiErrorFactory.notFound('Agent')
+          // A fresh profile can have a seeded Assistant with no model. Keep the fallback local to this worker.
+          const turnModel = messages.getSessionMessage(origin.sessionId, origin.turnRef).modelId
+          const fallbackModel =
+            !input.target_agent_id && !agentService.getAgent(agentId)?.model
+              ? isUniqueModelId(turnModel)
+                ? turnModel
+                : getCoordinatorModelTx(tx)
+              : undefined
+          sessions.createTx(
             tx,
+            sessionId,
             {
-              'created-session': sessionId,
-              'created-workspace': input.workspace_id,
-              'created-environment': created.id
+              agentId,
+              // The sender's card title can mention other work in the same request.
+              name: selection.message.slice(0, 140),
+              ...(fallbackModel && { model: fallbackModel }),
+              workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
             },
-            prepared.entityWrites.map((intent) => ({ pluginId: created.pluginId, intent }))
+            { type: 'conversation', purpose: 'worker' },
+            Date.now(),
+            null,
+            null,
+            created?.id ?? input.environment ?? null
           )
-      }
-      const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : previous)
-      if (
-        input.transfer &&
-        (!previous ||
-          previous.sessionId === sessionId ||
-          previous.workspaceId !== target.workspaceId ||
-          readAssignmentTx(tx, previous.deliveryId))
-      )
-        conflict()
-      if (
-        (existingId &&
-          (!previous || input.transfer) &&
-          (target.purpose !== 'ordinary' ||
-            !selectionIdentity ||
-            selectionIdentity.agentId !== target.agentId ||
-            selectionIdentity.workspaceId !== target.workspaceId ||
-            selectionIdentity.environmentId !== target.environmentId ||
-            selectionIdentity.anchorId !== target.anchorId)) ||
-        (input.target_session_id && input.target_session_id !== sessionId) ||
-        (input.target_agent_id && input.target_agent_id !== target.agentId) ||
-        (input.workspace_id && target.workspaceId !== input.workspace_id) ||
-        (input.environment && input.environment !== target.environmentId) ||
-        !runtimeDriverRegistry.getAgentSessionDriver(target.agentType)
-      )
-        conflict()
-
-      if (target.purpose === 'ordinary' || (!existingId && input.target_agent_id)) assertSessionModel(tx, target)
-      agentWorkspaceService.assertNotDeleting(target.workspaceId)
-      assertProjectWorkAllowedTx(tx, target.workspaceId)
-      if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
-      const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)
-      const checkoutIdentity = target.environmentId
-        ? agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, target.environmentId, target.workspaceId)
-        : undefined
-      if (selectionIdentity && selectionIdentity.checkoutIdentity !== checkoutIdentity) conflict()
-      if (prior && !input.transfer && prior.envelope.checkoutIdentity !== checkoutIdentity) conflict()
-      const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
-      const request = messages.acceptCoordinatorDeliveryTx(tx, {
-        senderAgentId: origin.agentId,
-        senderSessionId: origin.sessionId,
-        senderMessageId: origin.turnRef,
-        receiverSessionId: sessionId,
-        receiverPurpose: target.purpose,
-        checkoutIdentity,
-        parentId: anchor,
-        ...coordinatorMaterialPayload(materials)
-      })
-      const row = works.recordTx(tx, {
-        deliveryId: request.id,
-        workRef: previous?.workRef ?? randomBytes(12).toString('base64url'),
-        revision: (previous?.revision ?? 0) + 1,
-        ownerSessionId: origin.sessionId,
-        sourceId: origin.sourceRef,
-        fingerprint,
-        title,
-        sessionId,
-        agentId: target.agentId,
-        workspaceId: target.workspaceId,
-        environmentId: target.environmentId,
-        parentDeliveryId: parent?.deliveryId
-      })
-      bindMaterialsTx(tx, request.id, materials)
-      return { row, request, seeded }
-    })
-
-  const workspaceId = input.workspace_id
-  const result =
-    input.new_worktree && workspaceId
-      ? await checkoutAdmissions.runExclusive(
-          digest([origin.sessionId, origin.sourceRef, fingerprint]),
-          async (): Promise<ReturnType<typeof accept>> => {
-            signal?.throwIfAborted()
-            assertAvailable(origin)
-            const replay = existing(db.getDb())
-            if (replay) return { row: replay }
-            if (describeDispatchWork(origin, input).identity !== approved) conflict()
-            return application
-              .get('AgentSessionRuntimeService')
-              .withDispatchWorktree(origin.sessionId, workspaceId, reservedId, accept, signal)
-          }
+          if (created && prepared?.entityWrites?.length)
+            pluginStorageService.applyEntityWriteIntentsTx(
+              tx,
+              {
+                'created-session': sessionId,
+                'created-workspace': input.workspace_id,
+                'created-environment': created.id
+              },
+              prepared.entityWrites.map((intent) => ({ pluginId: created.pluginId, intent }))
+            )
+        }
+        const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : previous)
+        if (
+          input.transfer &&
+          (!previous ||
+            previous.sessionId === sessionId ||
+            previous.workspaceId !== target.workspaceId ||
+            readAssignmentTx(tx, previous.deliveryId))
         )
-      : accept()
-  if (result.request) {
-    if (input.new_worktree)
-      application
-        .get('IpcApiService')
-        .broadcast('agent.workspace.environment.changed', { workspaceId: result.row.workspaceId })
-    if (result.seeded?.created || result.seeded?.restored) agentService.emitAgentCreated(result.seeded.agent)
-    messages.publishDeliveryChanges([result.request])
-    publishCoordinatorDelivery('input', result.request)
+          conflict()
+        if (
+          (existingId &&
+            (!previous || input.transfer) &&
+            (target.purpose !== 'ordinary' ||
+              !selectionIdentity ||
+              selectionIdentity.agentId !== target.agentId ||
+              selectionIdentity.workspaceId !== target.workspaceId ||
+              selectionIdentity.environmentId !== target.environmentId ||
+              selectionIdentity.anchorId !== target.anchorId)) ||
+          (input.target_session_id && input.target_session_id !== sessionId) ||
+          (input.target_agent_id && input.target_agent_id !== target.agentId) ||
+          (input.workspace_id && target.workspaceId !== input.workspace_id) ||
+          (input.environment && input.environment !== target.environmentId) ||
+          !runtimeDriverRegistry.getAgentSessionDriver(target.agentType)
+        )
+          conflict()
+
+        if (target.purpose === 'ordinary' || (!existingId && input.target_agent_id)) assertSessionModel(tx, target)
+        agentWorkspaceService.assertNotDeleting(target.workspaceId)
+        assertProjectWorkAllowedTx(tx, target.workspaceId)
+        if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
+        const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)
+        const checkoutIdentity = target.environmentId
+          ? agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, target.environmentId, target.workspaceId)
+          : undefined
+        if (selectionIdentity && selectionIdentity.checkoutIdentity !== checkoutIdentity) conflict()
+        if (prior && !input.transfer && prior.envelope.checkoutIdentity !== checkoutIdentity) conflict()
+        const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
+        const request = messages.acceptCoordinatorDeliveryTx(tx, {
+          senderAgentId: origin.agentId,
+          senderSessionId: origin.sessionId,
+          senderMessageId: origin.turnRef,
+          receiverSessionId: sessionId,
+          receiverPurpose: target.purpose,
+          checkoutIdentity,
+          parentId: anchor,
+          ...coordinatorMaterialPayload(materials)
+        })
+        const row = works.recordTx(tx, {
+          deliveryId: request.id,
+          workRef: previous?.workRef ?? randomBytes(12).toString('base64url'),
+          revision: (previous?.revision ?? 0) + 1,
+          ownerSessionId: origin.sessionId,
+          sourceId: origin.sourceRef,
+          fingerprint,
+          title,
+          sessionId,
+          agentId: target.agentId,
+          workspaceId: target.workspaceId,
+          environmentId: target.environmentId,
+          parentDeliveryId: parent?.deliveryId
+        })
+        bindMaterialsTx(tx, request.id, materials)
+        return { row, request, seeded }
+      })
+
+    const workspaceId = input.workspace_id
+    const result =
+      input.new_worktree && workspaceId
+        ? await checkoutAdmissions.runExclusive(
+            digest([origin.sessionId, origin.sourceRef, fingerprint]),
+            async (): Promise<ReturnType<typeof accept>> => {
+              signal?.throwIfAborted()
+              assertAvailable(origin)
+              const replay = existing(db.getDb())
+              if (replay) return { row: replay }
+              if (describeDispatchWork(origin, input).identity !== approved) conflict()
+              return application
+                .get('AgentSessionRuntimeService')
+                .withDispatchWorktree(origin.sessionId, workspaceId, reservedId, accept, signal)
+            }
+          )
+        : accept()
+    if (result.request) {
+      if (input.new_worktree)
+        application
+          .get('IpcApiService')
+          .broadcast('agent.workspace.environment.changed', { workspaceId: result.row.workspaceId })
+      if (result.seeded?.created || result.seeded?.restored) agentService.emitAgentCreated(result.seeded.agent)
+      messages.publishDeliveryChanges([result.request])
+      publishCoordinatorDelivery('input', result.request)
+    }
+    return workReceipt(result.row)
+  } finally {
+    await releasePreparedMaterials(materials)
   }
-  return workReceipt(result.row)
 }
 
 /** Stop only the original delivery while holding its recipient's topic lock. */

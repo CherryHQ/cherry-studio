@@ -3,12 +3,7 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { loggerService } from '@logger'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import type { FileAttachmentRef } from '@main/ai/messages/attachmentTypes'
-import {
-  liveCoordinatedAttachments,
-  liveCoordinatorDeliveryId,
-  withLiveCoordinatorAttachmentSnapshot
-} from '@main/ai/messages/coordinatorAttachments'
-import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
+import { liveCoordinatedAttachments } from '@main/ai/messages/coordinatorAttachments'
 import {
   READ_FILE_TITLE,
   READ_FILE_DESCRIPTION,
@@ -24,7 +19,6 @@ import {
 import {
   SAVE_ATTACHMENT_DESCRIPTION,
   SAVE_ATTACHMENT_TOOL_NAME,
-  resolveAttachment,
   saveAttachmentInputSchema,
   saveAttachmentToWorkspace
 } from '@main/ai/tools/saveAttachment'
@@ -75,31 +69,35 @@ async function runTool(
 }
 
 export function registerAssistantFileTools(server: McpServer, context: AssistantFileToolContext): void {
-  // A coordinator without a live input must never fall back to its conversation history.
-  const coordinated = () =>
-    Boolean(
-      context.coordinator ||
-      getLiveCoordinatorToolScope(context.sessionId) ||
-      liveCoordinatorDeliveryId(context.sessionId)
-    )
+  // Coordinator roots keep scoped access; target worker/ordinary sessions read their own attachments natively.
+  const managed = Boolean(context.coordinator)
 
   server.registerTool(
     READ_FILE_TOOL_NAME,
     { title: READ_FILE_TITLE, description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
     async (input, ctx) => {
-      const managed = coordinated()
       return runTool(
         READ_FILE_TOOL_NAME,
         ctx.mcpReq.signal,
         async () => {
           const signal = ctx.mcpReq.signal
+          if (!managed) {
+            const result = await readFile(
+              input,
+              { attachments: listAgentSessionAttachments(context.sessionId) },
+              signal
+            )
+            const output = readFileModelOutput(result)
+            if (output.type !== 'text') throw new Error('read_file returned an unexpected output type')
+            return output.value
+          }
           const live = await liveCoordinatedAttachments(context.sessionId, {
             reference: input.filename,
             access: 'read'
           })
-          let attachments = live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId))
+          let attachments: FileAttachmentRef[] = live ?? []
           const selected = live?.find(({ handle }) => handle === input.filename)
-          if (managed && !selected) {
+          if (!selected) {
             // readFile only opens exact handles. A name match supplies its retry suggestion.
             const hints = await liveCoordinatedAttachments(context.sessionId, {
               reference: input.filename,
@@ -109,11 +107,7 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
             if (!hints?.length || hints[0].handle === input.filename) throw new Error('Attachment is unavailable')
             attachments = hints
           }
-          const result = selected?.readCurrent
-            ? await withLiveCoordinatorAttachmentSnapshot(context.sessionId, selected, signal, (snapshot) =>
-                readFile(input, { attachments: [snapshot] }, signal)
-              )
-            : await readFile(input, { attachments }, signal)
+          const result = await readFile(input, { attachments }, signal)
           if (selected?.upload) await selected.upload.assertCurrent()
           else if (selected) {
             const current = await liveCoordinatedAttachments(context.sessionId, {
@@ -136,31 +130,32 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
     SAVE_ATTACHMENT_TOOL_NAME,
     { title: 'Save attachment', description: SAVE_ATTACHMENT_DESCRIPTION, inputSchema: saveAttachmentInputSchema },
     async (input, ctx) => {
-      const managed = coordinated()
       return runTool(
         SAVE_ATTACHMENT_TOOL_NAME,
         ctx.mcpReq.signal,
         async () => {
           const signal = ctx.mcpReq.signal
+          if (!managed) {
+            return saveAttachmentToWorkspace(
+              context.workspacePath,
+              input,
+              listAgentSessionAttachments(context.sessionId),
+              signal
+            )
+          }
           const live = await liveCoordinatedAttachments(context.sessionId, {
             reference: input.filename,
             allowDisplayName: 'resolve',
             access: 'save'
           })
-          const selected = live && resolveAttachment(live, input.filename)
           const assertSource = async ({ fileEntryId, handle }: FileAttachmentRef) => {
             const current = await liveCoordinatedAttachments(context.sessionId, { reference: handle, access: 'save' })
             if (!current?.some((ref) => ref.fileEntryId === fileEntryId)) throw new Error('Attachment is unavailable')
           }
-          if (selected?.readCurrent) {
-            return withLiveCoordinatorAttachmentSnapshot(context.sessionId, selected, signal, (snapshot) =>
-              saveAttachmentToWorkspace(context.workspacePath, input, [snapshot], signal, () => assertSource(selected))
-            )
-          }
           return saveAttachmentToWorkspace(
             context.workspacePath,
             input,
-            live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId)),
+            live ?? [],
             signal,
             ...(live ? [assertSource] : [])
           )

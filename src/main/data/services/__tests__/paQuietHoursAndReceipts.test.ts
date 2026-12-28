@@ -1497,5 +1497,66 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
         suppressedCount: 1
       })
     })
+
+    it('does not mark a pending scheduled reminder as notified before local publication commits', () => {
+      const owner = seedCoordinatorTurn(dbh.db)
+      const origin = owner.next('pending-receipt', 'Remind me in 2 minutes')
+      const now = Date.now()
+      const plan: PaPlan = {
+        revision: 1,
+        operationKey: 'pending-reminder-op',
+        intentDigest: 'pending-reminder-digest',
+        originSessionId: owner.sessionId,
+        originSourceRef: origin.sourceRef,
+        targetAuthoritySessionId: owner.sessionId,
+        owner: 'global',
+        ownerSessionId: owner.sessionId,
+        reportSessionId: owner.sessionId,
+        execution: 'remind',
+        awareness: 'lookup',
+        delivery: 'always',
+        instruction: '蓝杉回执 67',
+        sources: [],
+        timezone: 'Asia/Shanghai',
+        observeOnCreate: false
+      }
+      const schedule = schedules.create({
+        type: 'agent.task',
+        trigger: { kind: 'once', at: now + 120_000 },
+        jobInputTemplate: {},
+        metadata: { paPlan: plan },
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+      const runId = uuidv7()
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id: runId,
+          taskId: schedule.id,
+          agentId: owner.agentId,
+          planRevision: 1,
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: now + 120_000,
+          finishedAt: now + 120_000,
+          report: 'pending',
+          localPublicationId: null,
+          requestedDelivery: { kind: 'reminder', text: '蓝杉回执 67', attachments: [] }
+        })
+        .run()
+
+      // Before publication commits (report='pending' and localPublicationId=null), outcome must not claim 'notified'.
+      const beforeCommit = toPlanCard(dbh.db, schedule, plan)
+      expect(beforeCommit.recentRuns?.[0]?.outcome).toBe('no_change')
+
+      // Once local publication commits (report='relayed' / localPublicationId set), outcome becomes 'notified'.
+      dbh.db
+        .update(agentTaskRunTable)
+        .set({ report: 'relayed', localPublicationId: uuidv7() })
+        .where(eq(agentTaskRunTable.id, runId))
+        .run()
+      const afterCommit = toPlanCard(dbh.db, schedule, plan)
+      expect(afterCommit.recentRuns?.[0]?.outcome).toBe('notified')
+    })
   })
 })

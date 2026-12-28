@@ -161,7 +161,7 @@ export async function createDurableMcp(
       if (declaration) declarationTools.add(name)
       const attachment = builtinFiles && (tool.name === READ_FILE_TOOL_NAME || tool.name === SAVE_ATTACHMENT_TOOL_NAME)
       const document = builtinFiles && tool.name === TO_MARKDOWN_TOOL_NAME
-      if (report || attachment || document) deliveryTools.add(name)
+      if (report || (options?.coordinator?.coordinatorRoot && (attachment || document))) deliveryTools.add(name)
       const target = Object.freeze({
         title: mcpToolTitle(tool),
         ...(server.connector && { connector: server.connector }),

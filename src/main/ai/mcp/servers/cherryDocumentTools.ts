@@ -11,11 +11,7 @@ import { resolveLocalFile, resolveWorkspaceFile } from '@main/ai/channels'
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import { isAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
-import {
-  liveCoordinatedAttachments,
-  liveCoordinatorDeliveryId,
-  readLiveCoordinatorMaterial
-} from '@main/ai/messages/coordinatorAttachments'
+import { liveCoordinatedAttachments, readLiveCoordinatorMaterial } from '@main/ai/messages/coordinatorAttachments'
 import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
@@ -65,12 +61,7 @@ function loadAnydocModule(): Promise<AnydocModule> {
 async function isAuthorizedOutsideWorkspace(context: CherryDocumentContext, requestedPath: string): Promise<boolean> {
   const agentDataRoot = await realpath(AbsoluteFilePathSchema.parse(context.agentDataPath)).catch(() => null)
   if (agentDataRoot && isSameOrInside(requestedPath, agentDataRoot)) return true
-  if (
-    context.coordinator ||
-    getLiveCoordinatorToolScope(context.sessionId) ||
-    liveCoordinatorDeliveryId(context.sessionId)
-  )
-    return false
+  if (context.coordinator) return false
 
   const fileManager = application.get('FileManager')
   for (const attachment of listAgentSessionAttachments(context.sessionId)) {
@@ -90,7 +81,13 @@ async function resolveDocumentSource(
   sourcePath: string,
   coordinated: boolean
 ): Promise<{ source: FileAttachment; selectedPath?: string; handle?: string; assertUpload?: () => Promise<void> }> {
-  if (coordinated && isAssistantFileAttachmentHandle(sourcePath)) {
+  if (isAssistantFileAttachmentHandle(sourcePath)) {
+    if (!coordinated) {
+      const selected = listAgentSessionAttachments(context.sessionId).find(({ handle }) => handle === sourcePath)
+      if (!selected) throw new Error(`No attached file named "${sourcePath}"`)
+      const physicalPath = application.get('FileManager').getPhysicalPath(selected.fileEntryId)
+      return { source: await resolveLocalFile(context.workspacePath, physicalPath) }
+    }
     const attachments = await liveCoordinatedAttachments(context.sessionId, { reference: sourcePath, access: 'read' })
     const selected = attachments?.find(({ handle }) => handle === sourcePath)
     if (!selected) throw new Error('Attachment is unavailable')
@@ -105,8 +102,10 @@ async function resolveDocumentSource(
     return { source: await resolveWorkspaceFile(context.workspacePath, sourcePath) }
   } catch (workspaceError) {
     const absolutePath = path.resolve(context.workspacePath, sourcePath)
-    const selected = await readLiveCoordinatorMaterial(context.sessionId, absolutePath)
-    if (selected) return { source: selected, selectedPath: absolutePath }
+    if (coordinated) {
+      const selected = await readLiveCoordinatorMaterial(context.sessionId, absolutePath)
+      if (selected) return { source: selected, selectedPath: absolutePath }
+    }
     const requestedPath = await realpath(AbsoluteFilePathSchema.parse(absolutePath)).catch(() => null)
     if (requestedPath && (await isAuthorizedOutsideWorkspace(context, requestedPath))) {
       return { source: await resolveLocalFile(context.workspacePath, sourcePath) }
@@ -205,8 +204,8 @@ export function registerDocumentTools(
     { title: 'Convert to Markdown', description: TO_MARKDOWN_DESCRIPTION, inputSchema: toMarkdownInputSchema },
     async ({ path: sourcePath }, ctx) => {
       const signal = ctx.mcpReq.signal
-      const scope = getLiveCoordinatorToolScope(context.sessionId)
-      const coordinated = Boolean(context.coordinator || scope || liveCoordinatorDeliveryId(context.sessionId))
+      const coordinated = Boolean(context.coordinator)
+      const scope = coordinated ? getLiveCoordinatorToolScope(context.sessionId) : undefined
       try {
         const { source, selectedPath, handle, assertUpload } = await resolveDocumentSource(
           context,

@@ -14,6 +14,7 @@ import {
   coordinatorMaterialPayload,
   describeSelectedMaterials,
   prepareMaterials,
+  releasePreparedMaterials,
   resolveMaterialSelections
 } from '@main/ai/messages/coordinatorAttachments'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -169,61 +170,65 @@ export async function coordinateProject(
   if (accepted) return workReceipt(accepted)
   const initial = entry.check(db.getDb()).record
   const materials = await prepareMaterials(origin, entry.selection)
-  signal?.throwIfAborted()
-  assertAvailable(origin)
-  const duplicate = entry.existing(db.getDb())
-  if (duplicate) return workReceipt(duplicate)
-  if (approvedIdentity && describeProjectAssignment(origin, input).identity !== approvedIdentity) conflict()
-  const result = db.withWriteTx((tx) => {
+  try {
+    signal?.throwIfAborted()
     assertAvailable(origin)
-    const replay = entry.existing(tx)
-    if (replay) return { row: replay }
-    const { prior, record: current } = entry.check(tx)
-    // Another first use may have provisioned the empty project while materials were prepared.
-    if (initial && current?.revision !== initial.revision) conflict()
-    if (!initial && current && (current.revision !== 1 || current.instructions)) conflict()
-    const { binding, notifyCreated } = pa.ensureProjectCoordinatorTx(tx, input.project)
-    const { agentId, mainSessionId } = binding
-    const record = readProjectTx(tx, input.project)
-    if (record.mainSessionId !== mainSessionId || record.agentId !== agentId || record.scope.binding !== 'bound')
-      conflict()
-    if (application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(mainSessionId)) conflict()
-    if (input.attachments?.length) assertMaterialReader(mainSessionId, agentId)
-    const request = messages.acceptCoordinatorNoticeTx(tx, {
-      senderAgentId: origin.agentId,
-      senderSessionId: origin.sessionId,
-      senderMessageId: origin.turnRef,
-      receiverSessionId: mainSessionId,
-      ...coordinatorMaterialPayload(materials)
-    })
-    const row = works.recordTx(tx, {
-      deliveryId: request.id,
-      workRef: prior?.workRef ?? randomBytes(12).toString('base64url'),
-      revision: (prior?.revision ?? 0) + 1,
-      ownerSessionId: origin.sessionId,
-      sourceId: origin.sourceRef,
-      fingerprint: entry.fingerprint,
-      title: entry.title,
-      sessionId: mainSessionId,
-      agentId,
-      workspaceId: record.workspaceId
-    })
-    tx.insert(assignments)
-      .values({
-        deliveryId: request.id,
-        acceptance: entry.acceptance,
-        projectRevision: record.revision,
-        replyAnchor: origin.turnRef,
-        deadlineAt: Date.now() + REVIEW_AFTER_MS
+    const duplicate = entry.existing(db.getDb())
+    if (duplicate) return workReceipt(duplicate)
+    if (approvedIdentity && describeProjectAssignment(origin, input).identity !== approvedIdentity) conflict()
+    const result = db.withWriteTx((tx) => {
+      assertAvailable(origin)
+      const replay = entry.existing(tx)
+      if (replay) return { row: replay }
+      const { prior, record: current } = entry.check(tx)
+      // Another first use may have provisioned the empty project while materials were prepared.
+      if (initial && current?.revision !== initial.revision) conflict()
+      if (!initial && current && (current.revision !== 1 || current.instructions)) conflict()
+      const { binding, notifyCreated } = pa.ensureProjectCoordinatorTx(tx, input.project)
+      const { agentId, mainSessionId } = binding
+      const record = readProjectTx(tx, input.project)
+      if (record.mainSessionId !== mainSessionId || record.agentId !== agentId || record.scope.binding !== 'bound')
+        conflict()
+      if (application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(mainSessionId)) conflict()
+      if (input.attachments?.length) assertMaterialReader(mainSessionId, agentId)
+      const request = messages.acceptCoordinatorNoticeTx(tx, {
+        senderAgentId: origin.agentId,
+        senderSessionId: origin.sessionId,
+        senderMessageId: origin.turnRef,
+        receiverSessionId: mainSessionId,
+        ...coordinatorMaterialPayload(materials)
       })
-      .run()
-    bindMaterialsTx(tx, request.id, materials)
-    return { row, request, notifyCreated }
-  })
-  if (result.request) {
-    result.notifyCreated()
-    messages.publishDeliveryChanges([result.request])
-    publishCoordinatorDelivery('input', result.request)
+      const row = works.recordTx(tx, {
+        deliveryId: request.id,
+        workRef: prior?.workRef ?? randomBytes(12).toString('base64url'),
+        revision: (prior?.revision ?? 0) + 1,
+        ownerSessionId: origin.sessionId,
+        sourceId: origin.sourceRef,
+        fingerprint: entry.fingerprint,
+        title: entry.title,
+        sessionId: mainSessionId,
+        agentId,
+        workspaceId: record.workspaceId
+      })
+      tx.insert(assignments)
+        .values({
+          deliveryId: request.id,
+          acceptance: entry.acceptance,
+          projectRevision: record.revision,
+          replyAnchor: origin.turnRef,
+          deadlineAt: Date.now() + REVIEW_AFTER_MS
+        })
+        .run()
+      bindMaterialsTx(tx, request.id, materials)
+      return { row, request, notifyCreated }
+    })
+    if (result.request) {
+      result.notifyCreated()
+      messages.publishDeliveryChanges([result.request])
+      publishCoordinatorDelivery('input', result.request)
+    }
+    return workReceipt(result.row)
+  } finally {
+    await releasePreparedMaterials(materials)
   }
-  return workReceipt(result.row)
 }

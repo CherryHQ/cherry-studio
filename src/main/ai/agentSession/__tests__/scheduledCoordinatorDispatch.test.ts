@@ -36,7 +36,6 @@ import { flushScheduledPublications } from '@main/ai/agents/paScheduleSettlement
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
 import { coordinatorToolRuntimeName } from '@main/ai/runtime/piDurable/durableCoordinatorTools'
-import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { BaseService } from '@main/core/lifecycle'
@@ -303,23 +302,27 @@ describe('scheduled coordinator work delivery', () => {
     const client = await connectMcpTestClient(() =>
       createTestFileServer({ sessionId, workspacePath: workspace.path, workspaceType: workspace.type })
     )
-    const save = (output_path: string) =>
-      runWithCoordinatorToolScope({ sessionId, deliveryId, isCurrent: () => true }, () =>
-        client.callTool({
-          name: 'save_attachment',
-          arguments: { filename: createAssistantFileAttachmentHandle(fileEntryId), output_path }
-        })
-      )
+    const save = (filename: string, output_path: string) =>
+      client.callTool({
+        name: 'save_attachment',
+        arguments: { filename, output_path }
+      })
     try {
-      expect((await save('received.csv')).isError).toBeFalsy()
+      const handle = createAssistantFileAttachmentHandle(fileEntryId)
+      expect((await save(handle, 'received.csv')).isError).toBeFalsy()
       expect(await readFile(join(workspace.path, 'received.csv'))).toEqual(Buffer.from('item,total\nselected,453\n'))
+      expect((await save(createAssistantFileAttachmentHandle('unhanded-file'), 'unhanded.csv')).isError).toBe(true)
+      await expect(readFile(join(workspace.path, 'unhanded.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+      // Once handed off to the worker session, removing the upstream ref does not revoke the worker's own attachment.
       const refs = agentSessionMessageFileRefTable
       fixture.db
         .delete(refs)
         .where(and(eq(refs.sourceId, uploadSourceId), eq(refs.fileEntryId, fileEntryId)))
         .run()
-      expect((await save('revoked.csv')).isError).toBe(true)
-      await expect(readFile(join(workspace.path, 'revoked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect((await save(handle, 'still-available.csv')).isError).toBeFalsy()
+      expect(await readFile(join(workspace.path, 'still-available.csv'))).toEqual(
+        Buffer.from('item,total\nselected,453\n')
+      )
     } finally {
       await client.close()
     }

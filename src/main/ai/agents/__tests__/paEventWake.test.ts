@@ -463,7 +463,7 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
       assistantPublicationService.authorizeDeclarationTx(db, binding.mainSessionId, delivery.id, { kind: 'progress' })
     ).toThrow(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
 
-    // Coordinator send_to_user rejects kind='answer' on event wake.
+    // Coordinator send_to_user rejects explicit kind='answer' on event wake.
     const tools = createCoordinatorTools()
     const sendToUser = tools.find((t) => t.name === 'send_to_user')!
     const rejected = await sendToUser.execute(
@@ -473,14 +473,14 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     )
     expect(rejected.isError).toBe(true)
 
-    // Coordinator send_to_user succeeds for kind='notice' and emits publishPaOutput.
+    // Omitting optional kind on an event wake defaults cleanly to kind='notice'.
     const outputs: Array<{ sessionId?: string }> = []
     const disposeOut = onPaOutput((ev) => outputs.push(ev))
     onTestFinished(() => disposeOut.dispose())
 
     const res = await sendToUser.execute(
       origin,
-      { message: 'Production alert: ops critical signal', kind: 'notice' },
+      { message: 'Production alert: ops critical signal' },
       new AbortController().signal
     )
     expect(res.isError).toBeFalsy()
@@ -563,14 +563,15 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     const catalogBody = JSON.parse(catalogRes.output) as { events: Array<{ name: string }> }
     expect(catalogBody.events.some((e) => e.name === 'test.pa_wake_signal')).toBe(true)
 
-    // 2) subscribe (defaults to readonly_notify and pins agentId/sessionId)
+    // 2) subscribe (defaults to readonly_notify, supports notify_during_quiet_hours, and pins agentId/sessionId)
     const subRes = await mcpEventsTool.execute(
       interactiveOrigin,
       {
         action: 'subscribe',
         server_id: CHERRY_INTERNAL_EVENTS_SERVER_ID,
         event_name: 'test.pa_wake_signal',
-        instruction: 'Brief me on high severity.'
+        instruction: 'Brief me on high severity.',
+        notify_during_quiet_hours: true
       },
       signal
     )
@@ -583,6 +584,8 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     expect(createdSub.agentId).toBe(binding.agentId)
     expect(createdSub.sessionId).toBe(binding.mainSessionId)
     expect(createdSub.permissionProfile).toBe('readonly_notify')
+    const { getPaEventSubscriptionState } = await import('@data/services/paQuietHours')
+    expect(getPaEventSubscriptionState(db, createdSub.id).notifyDuringQuietHours).toBe(true)
 
     // 3) list returns only PA's subscription, never other-agent's.
     const listRes = await mcpEventsTool.execute(interactiveOrigin, { action: 'list' }, signal)

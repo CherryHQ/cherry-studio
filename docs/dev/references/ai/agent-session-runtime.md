@@ -965,62 +965,47 @@ Invalid dispatch arguments or a label missing from the selected input
 return a tool error to the model. No work or approval card is
 created. A corrected call goes through the same delivery checks.
 
-In a user-initiated turn, a coordinator can use the exact handle of an
-earlier upload on the same visible conversation branch. Use `read_file`
-with `filename` or `to_markdown` with `path`. Main verifies the original
-user input and its live file reference before and after the read. A
+In a user-initiated or internal receipt turn, a coordinator can use the exact
+handle of an earlier upload on the same visible conversation branch. Use
+`read_file` with `filename` or `to_markdown` with `path`. Main verifies the
+original user input and its live file reference before and after the read. A
 historical read does not grant permission to save, forward or schedule
-that upload. A queued input, internal receipt or different branch cannot
-supply a historical upload.
+that upload. A different branch cannot supply a historical upload.
 
-If a work revision needs no new material, pass the original `delivery_id`
-and omit `attachments`. A selection outside the current input returns a
-correction before that item is admitted. The same correction applies to
-direct dispatch, approval preview and individual batch items. When a plan
-contains incompatible fields, the tool identifies the fields to correct.
-Inaccessible and unknown targets remain indistinguishable.
+When starting new work from an input that carries uploads, pass `attachments`
+explicitly (including `[]` to omit them). If a work revision needs no new
+material, pass the original `delivery_id` and omit `attachments`. A selection
+outside the current input returns a correction before that item is admitted.
+The same correction applies to direct dispatch, approval preview and individual
+batch items. When a plan contains incompatible fields, the tool identifies the
+fields to correct. Inaccessible and unknown targets remain indistinguishable.
 
-A managed Pi delivery uses attachment handles for `read_file`,
-`to_markdown` and `save_attachment`. The active root tool call must own the
-delivery. At each handoff, Main verifies the sender's selection and commits
-the recipient's file reference with the work. For managed uploads, subsequent
-reads use that reference, the file entry and the active delivery. They do not
-depend on retaining every upstream attachment reference. Missing or trashed
-files, removed target references and revoked work remain unavailable.
-
-A private worker or an ordinary session acting on a revision can read an
-earlier upload along the same unbroken chain of authorized revisions.
-An ordinary session requires the exact handle. Other work, unrelated
-conversation uploads and other branches stay out of scope. This access
-does not authorize saving a copy or publishing it. Scheduled work uses
-only its plan's sources.
-
-For `read_file`, pass the attachment handle as `filename`. If the caller
-uses a display name that uniquely identifies an authorized attachment in
-the current input, the reader suggests its handle without opening the file.
-An ambiguous name yields no suggestions. Historical uploads still require
-their exact handles. Main rechecks access after reading, then returns the
-reader's text or sanitized error. An invalid grant or failed workspace
-snapshot returns a generic error without exposing paths or internal IDs.
+For coordinator root turns, `read_file`, `to_markdown` and `save_attachment`
+remain bound to the active coordinator delivery. At each handoff, Main verifies
+the sender's selection, snapshots any external workspace or desktop-picker file
+into a retained internal `FileEntry` (`delete_when_unreferenced`, released on
+abort before commit), and commits the recipient's internal file reference on
+the target delivery message. Target private workers and ordinary sessions then
+read their handed-off attachments natively through `listAgentSessionAttachments`
+(`visibility: 'desktop'`, including the in-flight branch head during headless
+revisions) via direct tool calls or Pi `codemode`, without a separate PA
+shadow-grant gate. Missing or trashed files and removed target references remain
+unavailable.
 
 An upload retains its stored bytes. A project file selected in the desktop
-picker stays linked to its authorized path. A direct assignment or a handoff
-through the project coordinator can pass the selected file within that
-project. Main rechecks the source, project and file when reading it. A
-changed binding, escaping symlink, removed source or revoked grant prevents
-another authorized read. An invalid selection does not hide other files
-with valid grants. Main asks the selected session driver for its current
-attachment capability at acceptance and again when the executor claims
-the input. Pi checks mounted readers and disabled tools at both points.
+picker is verified against its authorized project root, symlink boundaries, and
+live binding at handoff time before its snapshot is committed; a changed
+binding, escaping symlink, or removed source fails handoff without exposing
+paths or internal IDs. An invalid selection does not hide other files with valid
+grants. Main asks the selected session driver for its current attachment
+capability at acceptance and again when the executor claims the input. Both the
+Pi Durable and Claude Code drivers check mounted attachment readers and disabled
+tools at both points. The 100 MB limit for document conversion applies to
+`to_markdown` on the coordinator path.
 
-Main streams a verified snapshot of a live workspace attachment into a
-temporary internal entry for `read_file` and `save_attachment`. It releases
-the entry after the call. The next call reads the source again. The 100 MB
-limit for document conversion applies to `to_markdown` only on this path.
-
-Saving a copy rechecks the grant during publication. A saved copy follows
-the access rules of the destination workspace. Sessions using other
-worktrees may see different files.
+Saving a copy on a coordinator turn rechecks the grant during publication. A
+saved copy follows the access rules of the destination workspace. Sessions using
+other worktrees may see different files.
 
 During an assignment, the project coordinator can use `report_artifacts`
 to stage its own workspace files privately. Each snapshot stays with the

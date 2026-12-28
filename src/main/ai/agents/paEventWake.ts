@@ -14,7 +14,8 @@ import type { ProjectedMcpEventRecord } from '@data/services/McpAutomationReadSe
 import {
   deletePaEventSubscriptionState,
   notifyPaEventSubscriptionsChanged,
-  recordPaEventSubscriptionReceipt
+  recordPaEventSubscriptionReceipt,
+  setPaEventSubscriptionNotifyDuringQuietHours
 } from '@data/services/paQuietHours'
 import { type CoordinatorBinding, personalAssistantService } from '@data/services/PersonalAssistantService'
 import { publishCoordinatorDelivery } from '@main/ai/agentSession/coordinatorEvents'
@@ -268,6 +269,7 @@ export interface SubscribeCoordinatorEventInput {
   debounce_ms?: number
   arguments?: Record<string, unknown>
   permission_profile?: McpEventPermissionProfile
+  notify_during_quiet_hours?: boolean
 }
 
 export async function subscribeCoordinatorEvent(origin: TrustedTurn, input: SubscribeCoordinatorEventInput) {
@@ -303,7 +305,15 @@ export async function subscribeCoordinatorEvent(origin: TrustedTurn, input: Subs
       reuseSession: true,
       permissionProfile: profile
     })
-    notifyPaEventSubscriptionsChanged(subscription.id)
+    if (input.notify_during_quiet_hours !== undefined) {
+      setPaEventSubscriptionNotifyDuringQuietHours(
+        application.get('DbService'),
+        subscription.id,
+        input.notify_during_quiet_hours
+      )
+    } else {
+      notifyPaEventSubscriptionsChanged(subscription.id)
+    }
     return { subscription }
   } catch (error) {
     if (error instanceof Error) throw new McpEventInputCorrection(error.message)

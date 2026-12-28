@@ -4,17 +4,20 @@ import path from 'node:path'
 
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context'
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai'
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { createRegistry, Harness } from '@earendil-works/pi-durable'
+import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-search'
 import { setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { piMcpApproval } from '@test-helpers/piMcpApproval'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionContextTable as contexts } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable as workspaces } from '@data/db/schemas/agentWorkspace'
@@ -36,14 +39,31 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { reconcileAssignments } from '@main/ai/agentSession/coordinatorAssignmentRecovery'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { declareCoordinatorArtifacts, declareCoordinatorView } from '@main/ai/agentSession/coordinatorDeliverables'
+import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { listParentAssignments, replyToParent } from '@main/ai/agentSession/coordinatorReply'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
+import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle'
 import { FileManager } from '@main/services/file/FileManager'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { withCherryMeta } from '@shared/data/types/uiParts'
 
 import { createDurableMcp } from './durableMcp'
 import { PiMessageMetadata } from './PiMessageMetadata'
+
+vi.mock('@main/ai/messages/attachmentWorker?nodeWorker', async () => {
+  const { Worker } = await import('node:worker_threads')
+  return {
+    default: (options: ConstructorParameters<typeof Worker>[1]) =>
+      new Worker('./src/main/ai/messages/attachmentWorker.ts', {
+        ...options,
+        execArgv: ['--require', 'tsx/cjs'],
+        env: { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.node.json' }
+      })
+  }
+})
 
 describe('Coordinator declarations', () => {
   const db = setupTestDatabase()
@@ -411,5 +431,151 @@ describe('Coordinator declarations', () => {
     })
     const replay = await declareCoordinatorArtifacts(receipt, { artifacts: [file] }, signal)
     expect(replay.pa?.id).toBe(declared.pa!.id)
+  })
+
+  it('allows a worker session to read handed-off attachments via native codemode (read_file and to_markdown)', async () => {
+    runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+    const model = seedCoordinatorTargetModel(db.db)
+    db.db
+      .insert(agentTable)
+      .values({
+        id: 'worker-assistant',
+        type: 'pi-durable',
+        name: 'Cherry Assistant',
+        instructions: '',
+        model,
+        configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT },
+        orderKey: 'b1'
+      })
+      .run()
+    const origin = request()
+    const uploaded = await files.createInternalEntry({
+      source: 'bytes',
+      data: Buffer.from('item,shipping,total\nB,120,1000\n', 'utf8'),
+      name: 'checkout-v2',
+      ext: 'csv',
+      cleanupPolicy: 'manual'
+    })
+    replaceAgentSessionMessagePartsTx(db.db, {
+      sessionId: origin.sessionId,
+      messageId: origin.sourceRef,
+      timestampMs: Date.now(),
+      parts: [
+        { type: 'text', text: 'Verify checkout-v2.csv' },
+        withCherryMeta(
+          { type: 'file', url: files.getUrl(uploaded.id), mediaType: 'text/csv', filename: 'checkout-v2.csv' },
+          { fileEntryId: uploaded.id }
+        )
+      ]
+    })
+    db.db.insert(refs).values({ sourceId: origin.sourceRef, fileEntryId: uploaded.id, role: 'attachment' }).run()
+    const handle = createAssistantFileAttachmentHandle(uploaded.id)
+    const work = await dispatchWork(origin, {
+      title: 'Check checkout-v2',
+      message: 'Read checkout-v2.csv',
+      attachments: [handle]
+    })
+    const workerSession = agentSessionService.getById(work.sessionId)
+    const workerAgent = agentService.getAgent(workerSession.agentId!)!
+    const workerDir = path.join(root, 'worker-workspace')
+    await mkdir(workerDir, { recursive: true })
+    if (workerSession.workspaceId) {
+      db.db.update(workspaces).set({ path: workerDir }).where(eq(workspaces.id, workerSession.workspaceId)).run()
+    }
+
+    const replyId = crypto.randomUUID()
+    messages.saveMessage({
+      sessionId: work.sessionId,
+      parentId: work.deliveryId,
+      message: { id: replyId, role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    messages.linkReply(work.sessionId, [work.deliveryId], replyId)
+    expect(messages.claimSessionDeliveryTx(db.db, work.sessionId, work.deliveryId, replyId)).not.toBeNull()
+
+    const storage = new MemoryStorage()
+    let nativeRoot: string | undefined
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getInteractionState: () => ({ currentTurn: 'headless' as const }),
+      getLiveAssistantMessageId: (id: string) => (id === work.sessionId ? replyId : undefined)
+    })
+    const servers = buildAgentMcpServers(
+      agentSessionService.getById(work.sessionId),
+      workerAgent,
+      new Set(['files']),
+      undefined,
+      null,
+      workerDir,
+      [],
+      { sourceChannel: null, channels: [], allowAnyOwnedChannel: false }
+    )
+    const policy = {
+      getInteractionState: () => ({ currentTurn: 'headless' as const, userResponse: 'unavailable' as const }),
+      getPermissionMode: () => 'auto' as const,
+      isDisabled: () => false
+    }
+    const bridge = await createDurableMcp(servers, {
+      coordinator: {
+        coordinatorRoot: false,
+        root: {
+          sessionId: work.sessionId,
+          agentId: workerAgent.id,
+          contextId: crypto.randomUUID(),
+          getNativeRootThreadId: () => nativeRoot,
+          readSubmission: (id, context) => storage.submission(id, context)
+        },
+        policy
+      }
+    })
+    const registry = createRegistry()
+    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
+    registry.install(createToolSearchExtension())
+    registry.install(bridge.extension)
+    registry.install(
+      piMcpApproval({
+        ...policy,
+        sessionId: work.sessionId,
+        workspacePath: workerDir,
+        agentDataPath: workerDir,
+        additionalReadOnlyRoots: [],
+        mcp: bridge.metadata,
+        mountedServers: new Set(Object.keys(servers)),
+        isBuiltinMcpTool: (name) => bridge.metadata.get(name)?.serverName === 'files'
+      })
+    )
+    const provider = fauxProvider({ tokensPerSecond: 1000000 })
+    const script = [
+      `const raw = await tools.mcp__files__read_file({ filename: ${JSON.stringify(handle)} })`,
+      `const md = await tools.mcp__files__to_markdown({ path: ${JSON.stringify(handle)} })`,
+      `console.log(JSON.stringify({ raw, md }))`
+    ].join('\n')
+    provider.setResponses([
+      fauxAssistantMessage([fauxToolCall('codemode', { code: script })], { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Verified.')
+    ])
+    const models = createModels()
+    models.setProvider(provider.provider)
+    const native = await Harness.open(storage, { registry, models }, ctx)
+    try {
+      const conversation = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        ctx
+      )
+      nativeRoot = String(conversation.id)
+      const submission = await conversation.submit({ type: 'input', content: 'run', requestId: work.deliveryId }, ctx)
+      native.resume()
+      await submission.wait(ctx)
+      const entries = await conversation.entries({ order: 'ascending' }, 100, undefined, ctx)
+      const results = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .filter((message) => message.role === 'toolResult')
+      const codemodeResult = results.find((message) => message.toolName === 'codemode')
+      const text = codemodeResult?.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n') ?? ''
+      expect(codemodeResult?.isError, text).toBe(false)
+      expect(text).toContain('B,120,1000')
+      expect(text).toContain('.md')
+    } finally {
+      await native.close(ctx)
+      await bridge.close()
+    }
   })
 })

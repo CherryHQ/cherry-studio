@@ -57,6 +57,7 @@ import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/p
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { DataApiErrorFactory, isDataApiNotFoundError } from '@shared/data/api/errors'
+import { CronTriggerSchema, IntervalTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
 import type { PaQuietHours } from '@shared/data/api/schemas/paSettings'
 
@@ -138,7 +139,11 @@ const planHints = new Map<PropertyKey, string>([
   ['awareness', 'Set awareness=wake for hasDependencies or deadline.'],
   ['execution', 'Conditional delivery requires execution=work or coordinate.'],
   ['observeOnCreate', 'Omit observeOnCreate for reminders.'],
-  ['timezone', 'Use a valid timezone and match trigger.timezone if set.']
+  ['timezone', 'Use a valid timezone and match trigger.timezone if set.'],
+  [
+    'trigger',
+    'For once triggers, pass either delay_seconds (positive integer) or at (epoch ms or ISO-8601 datetime with time), never both.'
+  ]
 ])
 
 type MaterialRequest = { delivery_id?: string; transfer?: boolean }
@@ -191,7 +196,7 @@ const workVersion = {
 }
 const attachmentReference = z.string().regex(/^(?:file_[a-f0-9]{16}|f[1-9][0-9]*)$/)
 const attachmentHint =
-  'Select only needed references from the current input or list_work materials. Use file_ handles or local positions such as f2.'
+  'Pass needed file_ handles (or local positions such as f1) from the current request, or [] when this assignment needs no attached files.'
 const dispatch = z.strictObject({
   input_id,
   message: z
@@ -201,7 +206,7 @@ const dispatch = z.strictObject({
     .describe(
       'Instructions for this deliverable, formulated from the current request. Include the context this recipient needs.'
     ),
-  attachments: z.array(attachmentReference).min(1).optional().describe(attachmentHint),
+  attachments: z.array(attachmentReference).max(32).optional().describe(attachmentHint),
   title: z.string().trim().min(1).max(140).describe('Short user-visible title for the work.'),
   delivery_id: id
     .optional()
@@ -280,6 +285,21 @@ function resolveProject(targets: WorkTargets, args: z.output<typeof projectReque
   }
 }
 
+function assertExplicitAttachmentChoice(
+  targets: WorkTargets,
+  inputs: ReadonlyArray<{ delivery_id?: string; attachments?: readonly string[] }>
+) {
+  if (
+    targets.visible.materials.length > 0 &&
+    inputs.every((item) => !item.delivery_id) &&
+    inputs.every((item) => item.attachments === undefined)
+  ) {
+    throw new DispatchInputCorrection(
+      `Current request includes attachments (${targets.visible.materials.join(', ')}). Pass attachments: [...] on the items that need them, or attachments: [] to dispatch without attachments.`
+    )
+  }
+}
+
 function delegationTool<S extends typeof dispatch | typeof projectRequest, Input>(
   name: string,
   description: string,
@@ -293,9 +313,15 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
     input_id,
     items: z.array(member).min(1).max(MAX_WORK_ITEMS)
   })
+  const modelMember = member.extend({
+    attachments: z.array(attachmentReference).max(32).describe(attachmentHint)
+  })
   // Keep the provider schema a plain object. Main validates the two mutually exclusive forms.
   const parameters = schema.partial().extend({
-    items: batch.shape.items
+    items: z
+      .array(modelMember)
+      .min(1)
+      .max(MAX_WORK_ITEMS)
       .optional()
       .describe('Submit independent assignments in order. Only input_id may be shared.')
   })
@@ -354,10 +380,12 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       if (!('items' in args)) {
         const targets = listWorkTargets(origin)
         const input = parse(args)
+        assertExplicitAttachmentChoice(targets, [input])
         return preview(origin, resolve(targets, input), input)
       }
       // The batch schema disallows checkouts. Each recipient is verified immediately before admission.
-      parseBatch(args)
+      const inputs = parseBatch(args)
+      assertExplicitAttachmentChoice(listWorkTargets(origin), inputs)
       return { preview: { kind: 'internal-batch' } }
     },
     async execute(origin, args, signal, approvedIdentity) {
@@ -365,15 +393,17 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       const many = 'items' in args
       try {
         const inputs = many ? parseBatch(args) : [parse(args)]
+        const initialTargets = listWorkTargets(origin)
+        assertExplicitAttachmentChoice(initialTargets, inputs)
         const items: (
           | { item: number; accepted: true; work_id: string; revision: number; session_id: string; delivery_id: string }
           | { title: string; accepted: false; error: string }
         )[] = []
-        for (const input of inputs) {
+        for (const [index, input] of inputs.entries()) {
           signal.throwIfAborted()
           try {
             // A prior item may have created this project's coordinator or the default worker.
-            const target = resolve(listWorkTargets(origin), input)
+            const target = resolve(index === 0 ? initialTargets : listWorkTargets(origin), input)
             const identity =
               many || (!approvedIdentity && args.new_worktree === true)
                 ? preview(origin, target, input).identity
@@ -406,10 +436,45 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
 }
 
 const scheduleFields = PlanInputSchema.shape
+const modelOnceTriggerSchema = z.strictObject({
+  kind: z.literal('once'),
+  delay_seconds: z
+    .int()
+    .positive()
+    .max(86_400 * 365)
+    .optional()
+    .describe(
+      'Relative delay from now in seconds (e.g. 120 for "in 2 minutes"). Use this directly for relative delays instead of running shell commands to check the clock.'
+    ),
+  at: z
+    .union([z.number().int().min(0), z.string().trim().min(1).max(64)])
+    .optional()
+    .describe(
+      'Exact firing time as Unix epoch milliseconds or an ISO-8601 datetime string (e.g. "2026-12-29T09:00:00+08:00"). Provide either delay_seconds or at, not both.'
+    )
+})
+const modelTimeTriggerSchema = z.discriminatedUnion('kind', [
+  CronTriggerSchema,
+  IntervalTriggerSchema,
+  modelOnceTriggerSchema
+])
+const modelPlanEditPatchSchema = z
+  .strictObject({
+    ...omit(PlanEditPatchSchema.shape, ['trigger']),
+    trigger: modelTimeTriggerSchema.optional()
+  })
+  .superRefine((patch, ctx) => {
+    if (Object.values(patch).every((value) => value === undefined))
+      ctx.addIssue({ code: 'custom', message: 'Provide at least one change.' })
+  })
 const createSchedule = z.strictObject({
   input_id,
   item: scheduleFields.item,
-  owner: scheduleFields.owner,
+  owner: scheduleFields.owner
+    .optional()
+    .describe(
+      'Defaults to "project" when in a selected project, "work" when owner_work_id is set, otherwise "global".'
+    ),
   workspace_id: id
     .optional()
     .describe('For owner=project, use a workspace ID from list_work, including an ordinary workspace on first use.'),
@@ -431,19 +496,25 @@ const createSchedule = z.strictObject({
     .describe(
       'For a project-owned coordinate plan, omit target to use the project coordinator. To use global Personal Assistant within the same project, provide a coordinator target without its workspace_id field.'
     ),
-  awareness: scheduleFields.awareness.describe(
-    'Owner status only. Use lookup for on-demand status, next_turn for the next relevant input, or wake to recheck pending work immediately. Select coordinate for decisions.'
-  ),
-  delivery: scheduleFields.delivery,
+  awareness: scheduleFields.awareness
+    .optional()
+    .describe(
+      'Owner status only (defaults to "lookup", or "wake" when hasDependencies/deadline is set). Use lookup for on-demand status, next_turn for the next relevant input, or wake to recheck pending work immediately. Select coordinate for decisions.'
+    ),
+  delivery: scheduleFields.delivery
+    .optional()
+    .describe('Defaults to "always" (or "conditional" when condition is provided).'),
   instruction: scheduleFields.instruction.describe(
-    'Write the reminder or the task to run. Preserve the user’s constraints and any wording they explicitly requested.'
+    'For execution="remind", this text is shown verbatim to the user with no model rewrite — write ONLY the clean user-facing reminder text (e.g. "蓝杉回执 67"), never scheduling, one-shot, or channel meta-instructions. For execution="work" or "coordinate", write the task prompt and constraints for the executor.'
   ),
   condition: scheduleFields.condition.describe(
     'For conditional delivery, specify exactly when to notify the user. Keep their thresholds and exceptions.'
   ),
   attachments: z.array(attachmentReference).max(32).optional().describe(attachmentHint),
-  timezone: scheduleFields.timezone,
-  trigger: scheduleFields.trigger,
+  timezone: scheduleFields.timezone
+    .optional()
+    .describe('IANA timezone (defaults to trigger.timezone or the host local timezone).'),
+  trigger: modelTimeTriggerSchema,
   observeOnCreate: scheduleFields.observeOnCreate.describe(
     'Optionally inspect selected attachments in a private read-only turn at creation. This does not change the schedule or notify the user.'
   ),
@@ -461,7 +532,7 @@ const scheduleRuns = z.strictObject({
 const scheduleCommand = z.discriminatedUnion('action', [
   createSchedule.extend({ action: z.literal('add') }),
   z.strictObject({ action: z.literal('list'), input_id }),
-  scheduleIdentity.extend({ action: z.literal('update'), patch: PlanEditPatchSchema }),
+  scheduleIdentity.extend({ action: z.literal('update'), patch: modelPlanEditPatchSchema }),
   scheduleIdentity.extend({ action: PlanChangeActionSchema.exclude(['edit']) }),
   scheduleRuns
 ])
@@ -472,7 +543,7 @@ const scheduleParameters = z.strictObject({
   ...createSchedule.partial().shape,
   ...scheduleIdentity.partial().shape,
   run_id: scheduleRuns.shape.run_id,
-  patch: PlanEditPatchSchema.optional()
+  patch: modelPlanEditPatchSchema.optional()
 })
 
 function createCoordinatorCron(projectRoot: boolean) {
@@ -480,7 +551,7 @@ function createCoordinatorCron(projectRoot: boolean) {
     CRON_TOOL_NAME,
     projectRoot
       ? 'Look up recent runs for plans managed by this project. Filter by plan_id or run_id.'
-      : 'Manage Personal Assistant plans on explicit request. For add, provide owner, execution, awareness, delivery, instruction, timezone and trigger. Resolve targets with list_work. For changes, pass plan_id and the listed revision as expected_revision. Only update requires a nonempty patch. Use run to start once and runs to check status by plan_id or run_id.',
+      : 'Manage Personal Assistant plans on explicit request. For add, provide execution, instruction, and trigger (for relative once delays use trigger.delay_seconds directly; for execution="remind" write only the user-facing reminder text in instruction). owner, awareness, delivery, and timezone default cleanly when omitted. Resolve targets with list_work. For changes, pass plan_id and the listed revision as expected_revision. Only update requires a nonempty patch. Use run to start once and runs to check status by plan_id or run_id.',
     projectRoot ? scheduleRuns : scheduleCommand,
     (origin, input) => {
       switch (input.action) {
@@ -513,15 +584,28 @@ const mcpEventsSubscribe = z.strictObject({
   server_id: id.describe('MCP server ID publishing the event (use action=catalog to discover).'),
   event_name: id.describe('Exact event name advertised by the server.'),
   instruction: z.string().trim().min(1).describe('What to check or report when matching events arrive.'),
-  lifecycle: z.enum(['once', 'ttl', 'manual', 'persistent']).optional(),
+  lifecycle: z
+    .enum(['once', 'ttl', 'manual', 'persistent'])
+    .optional()
+    .describe(
+      'Subscription lifetime: "persistent" (default), "once" (auto-removes after first match), "ttl" (requires ttl_seconds), or "manual".'
+    ),
   ttl_seconds: z
     .int()
     .positive()
     .max(86_400 * 30)
-    .optional(),
-  debounce_ms: z.int().min(200).max(10_000).optional(),
+    .optional()
+    .describe('Lifetime in seconds; required when lifecycle="ttl".'),
+  debounce_ms: z.int().min(200).max(10_000).optional().describe('Batching window in milliseconds (200–10000).'),
   arguments: z.record(z.string(), z.unknown()).optional(),
-  permission_profile: z.enum(['readonly_notify', 'elevated']).optional()
+  permission_profile: z
+    .enum(['readonly_notify', 'elevated'])
+    .optional()
+    .describe('"readonly_notify" (default, safe read-only wakeup) or "elevated" (interactive turn only).'),
+  notify_during_quiet_hours: z
+    .boolean()
+    .optional()
+    .describe('Set true only when the user asks for urgent notifications from this subscription during Quiet Hours.')
 })
 const mcpEventsUnsubscribe = z.strictObject({
   action: z.literal('unsubscribe'),
@@ -545,6 +629,7 @@ const mcpEventsParameters = z.strictObject({
   debounce_ms: mcpEventsSubscribe.shape.debounce_ms,
   arguments: mcpEventsSubscribe.shape.arguments,
   permission_profile: mcpEventsSubscribe.shape.permission_profile,
+  notify_during_quiet_hours: mcpEventsSubscribe.shape.notify_during_quiet_hours,
   subscription_id: mcpEventsUnsubscribe.shape.subscription_id.optional()
 })
 
@@ -645,7 +730,9 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
           .optional()
           .describe('Use list_work.assignments[].assignment_id when multiple assignments are open.'),
         message: z.string().trim().min(1),
-        final: z.boolean(),
+        final: z
+          .boolean()
+          .describe('Set true for the single concluding report (requires outcome); false for intermediate progress.'),
         needs_attention: z
           .boolean()
           .optional()
@@ -672,11 +759,16 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     tool(
       'send_to_user',
-      'Send user-visible text in Personal Assistant. For a result on the original user input, set covered_delivery_ids. For its own receipt use that receipt as input_id. Use answer for a response, progress for a durable update. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
+      'Send user-visible text in Personal Assistant. For a result on the original user input, set covered_delivery_ids. For its own receipt use that receipt as input_id. Use answer for a response, progress for a durable update, or notice for an MCP event wakeup notification. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
       z.strictObject({
         input_id,
         message: z.string().trim().min(1),
-        kind: z.enum(['answer', 'progress', 'notice']).optional(),
+        kind: z
+          .enum(['answer', 'progress', 'notice'])
+          .optional()
+          .describe(
+            'Use "answer" for a direct response, "progress" for a durable mid-task update, or "notice" for an MCP event wakeup notification.'
+          ),
         end_turn: endTurn,
         covered_delivery_ids: z
           .array(id)
@@ -690,7 +782,8 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
       }),
       async (origin, args) => {
         if (origin.isEventWake) {
-          if (args.kind !== 'notice')
+          const kind = args.kind ?? 'notice'
+          if (kind !== 'notice')
             throw new DispatchInputCorrection('Event wakeups must use kind="notice" in send_to_user.')
           if (args.work_id || args.expected_revision || args.covered_delivery_ids)
             throw new DispatchInputCorrection(
@@ -712,9 +805,13 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
               subscriptionState?.notifyDuringQuietHours === true &&
               allowQuietHoursOverride(`event-sub:${eventSubscriptionId}`, now)
             if (allowOverride && eventSubscriptionId) {
-              const declared = declareUserText(origin, args, {
-                quietHoursOverrideSubscriptionId: eventSubscriptionId
-              })
+              const declared = declareUserText(
+                origin,
+                { ...args, kind },
+                {
+                  quietHoursOverrideSubscriptionId: eventSubscriptionId
+                }
+              )
               recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now, origin.sourceRef)
               publishPaOutput(origin.sessionId)
               return declared
@@ -740,7 +837,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
             scheduleEventWakeQuietHoursFlush(origin.sessionId, quietHours)
             return { bufferedForMorningBrief: true }
           }
-          const declared = declareUserText(origin, args)
+          const declared = declareUserText(origin, { ...args, kind })
           if (eventSubscriptionId) {
             recordPaEventSubscriptionReceipt(dbService, eventSubscriptionId, 'notified', now, origin.sourceRef)
           }
