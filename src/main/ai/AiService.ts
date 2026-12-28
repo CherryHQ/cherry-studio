@@ -952,7 +952,10 @@ export class AiService extends BaseService {
             topicId: payload.topicId,
             providerId
           })
-          return { ok: false, reason: 'rejected' }
+          throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+            providerId,
+            modelId: targetModelId
+          })
         }
       }
     }

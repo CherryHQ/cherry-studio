@@ -9,8 +9,11 @@ import { projectToolCall } from '@renderer/components/chat/messages/tools/model/
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import PermissionRequestComposer, { type PermissionRequestComposerRequest } from '../PermissionRequestComposer'
 
@@ -1653,5 +1656,38 @@ describe('PermissionRequestComposer', () => {
     expect(preview).toHaveTextContent('/workspace/')
     expect(preview).toHaveTextContent('repo')
     expect(preview).toHaveTextContent("git commit -m 'hello world'")
+  })
+
+  it('shows provider disabled warning instead of generic sendFailed error when approval fails with PROVIDER_DISABLED', async () => {
+    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const onRespond = vi.fn().mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+        reason: aiStreamAdmissionReasons.PROVIDER_DISABLED,
+        providerId: 'openai',
+        modelId: 'openai::gpt-4o'
+      })
+    )
+
+    try {
+      render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
+      const allowButton = screen.getByRole('button', { name: 'Allow' })
+      fireEvent.click(allowButton)
+
+      await waitFor(() => {
+        expect(warningSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'error.provider_disabled',
+            description: 'gpt-4o',
+            action: expect.objectContaining({ label: 'toast.error.configure' })
+          })
+        )
+      })
+      expect(errorSpy).not.toHaveBeenCalled()
+      expect(allowButton).not.toBeDisabled()
+    } finally {
+      warningSpy.mockRestore()
+      errorSpy.mockRestore()
+    }
   })
 })

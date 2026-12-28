@@ -4148,14 +4148,20 @@ describe('AiService tool approval', () => {
     const apply = vi.spyOn(messageService, 'applyToolApprovalDecisions')
 
     const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
+    await expect(
+      handler(fakeEvent(), {
+        approvalId: 'mcp-approval-1',
+        approved: true,
+        topicId: 'topic-1',
+        anchorId: 'anchor-1'
+      })
+    ).rejects.toMatchObject({
+      reason: 'PROVIDER_DISABLED',
+      detail: {
+        providerId: 'cherryin',
+        modelId: 'cherryin::deepseek/deepseek-v4-flash'
+      }
     })
-
-    expect(result).toEqual({ ok: false, reason: 'rejected' })
     expect(apply).not.toHaveBeenCalled()
     expect(dispatch).not.toHaveBeenCalled()
   })

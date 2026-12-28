@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TabRouteActiveContext, TabRouteReadyContext } from '@renderer/hooks/tab'
 import { toast } from '@renderer/services/toast'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import AskUserQuestionComposer, {
   type AskUserQuestionComposerRequest,
@@ -957,5 +960,45 @@ describe('AskUserQuestionComposer', () => {
         })
       )
     )
+  })
+
+  it('shows provider disabled warning instead of generic sendFailed error when response fails with PROVIDER_DISABLED', async () => {
+    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const onRespond = vi.fn().mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+        reason: aiStreamAdmissionReasons.PROVIDER_DISABLED,
+        providerId: 'openai',
+        modelId: 'openai::gpt-4o'
+      })
+    )
+
+    const request = makeRequest([
+      {
+        question: 'Choose logger',
+        header: 'Logger',
+        options: [{ label: 'Winston' }],
+        multiSelect: false
+      }
+    ])
+
+    try {
+      render(<AskUserQuestionComposer request={request} onRespond={onRespond} />)
+      fireEvent.click(screen.getByRole('button', { name: /Winston/ }))
+
+      await waitFor(() => {
+        expect(warningSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'error.provider_disabled',
+            description: 'gpt-4o',
+            action: expect.objectContaining({ label: 'toast.error.configure' })
+          })
+        )
+      })
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      warningSpy.mockRestore()
+      errorSpy.mockRestore()
+    }
   })
 })

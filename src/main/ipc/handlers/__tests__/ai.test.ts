@@ -1031,6 +1031,31 @@ describe('aiHandlers — agent sessions & tasks', () => {
     expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload, undefined)
     expect(windowManager.getWindow).not.toHaveBeenCalled()
   })
+
+  it('respond_tool_approval surfaces PROVIDER_DISABLED admission rejections as structured IpcError', async () => {
+    const { AiStreamAdmissionError } = await import('@main/ai/streamManager')
+    aiService.respondToolApproval.mockRejectedValueOnce(
+      new AiStreamAdmissionError('PROVIDER_DISABLED', {
+        providerId: 'cherryin',
+        modelId: 'cherryin::deepseek/deepseek-v4-flash'
+      })
+    )
+
+    await expect(
+      aiHandlers['ai.tool.respond_approval'](
+        { approvalId: 'a1', approved: true, topicId: 't1', anchorId: 'm1' },
+        { senderId: 'w1' }
+      )
+    ).rejects.toMatchObject({
+      code: aiErrorCodes.AI_STREAM_ADMISSION_REJECTED,
+      message: 'PROVIDER_DISABLED',
+      data: {
+        reason: 'PROVIDER_DISABLED',
+        providerId: 'cherryin',
+        modelId: 'cherryin::deepseek/deepseek-v4-flash'
+      }
+    })
+  })
 })
 
 describe('aiHandlers — local agent enable-time notifications', () => {

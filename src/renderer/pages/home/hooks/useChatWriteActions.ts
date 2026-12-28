@@ -14,7 +14,7 @@ import type { Topic } from '@renderer/types/topic'
 import { resolveResendModelIds } from '@renderer/utils/chat/resendModelIds'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
-import type { AiStreamOpenResponse } from '@shared/ai/transport'
+import { aiStreamAdmissionReasons, type AiStreamOpenRequest, type AiStreamOpenResponse } from '@shared/ai/transport'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type {
   AssistantTurnOptions,
@@ -24,6 +24,7 @@ import type {
 } from '@shared/data/types/message'
 import { type UniqueModelId } from '@shared/data/types/model'
 import { createClearContextPart, hasClearContextPart } from '@shared/data/types/uiParts'
+import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 
 import type { useTopicMessagesCache } from './useTopicMessagesCache'
 
@@ -85,6 +86,7 @@ interface Params {
   startNewContextBlocked: boolean
   assistant?: Assistant
   composerModelId?: UniqueModelId
+  onStreamError?: (error: Error, fallbackModelId?: UniqueModelId) => void
 }
 
 interface Result {
@@ -108,7 +110,8 @@ export function useChatWriteActions(params: Params): Result {
     scrollToBottom,
     startNewContextBlocked,
     assistant,
-    composerModelId
+    composerModelId,
+    onStreamError
   } = params
   const {
     branchWithoutIds,
@@ -136,6 +139,21 @@ export function useChatWriteActions(params: Params): Result {
       }
     },
     [scrollToBottom]
+  )
+
+  const openStream = useCallback(
+    async (request: AiStreamOpenRequest, fallbackModelId?: UniqueModelId): Promise<AiStreamOpenResponse | null> => {
+      try {
+        return await ipcApi.request('ai.stream.open', request)
+      } catch (error) {
+        if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED && onStreamError) {
+          onStreamError(error instanceof Error ? error : new Error(String(error)), fallbackModelId)
+          return null
+        }
+        throw error
+      }
+    },
+    [onStreamError]
   )
 
   const handleStartNewContext = useCallback<ChatWriteActions['startNewContext']>(() => {
@@ -340,14 +358,18 @@ export function useChatWriteActions(params: Params): Result {
         (regenerateModelId === undefined || regenerateModelId === target.metadata?.modelId)
 
       if (canRetryInPlace) {
-        const ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId,
-          retryMessageId: target.id,
-          mentionedModelIds: [retryModelId],
-          ...turnOptionsRequestFields(turnOptions)
-        })
+        const ack = await openStream(
+          {
+            trigger: 'regenerate-message',
+            topicId: topic.id,
+            parentAnchorId,
+            retryMessageId: target.id,
+            mentionedModelIds: [retryModelId],
+            ...turnOptionsRequestFields(turnOptions)
+          },
+          retryModelId
+        )
+        if (!ack) return
         if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
         await seedReservedMessages(ack.reservedMessages ?? [], {
           activeExecutions: ack.activeExecutions,
@@ -358,14 +380,18 @@ export function useChatWriteActions(params: Params): Result {
 
       // Main decides atomically whether the chosen model can join a still-live reply group.
       if (target?.role === 'assistant' && parentAnchorId && effectiveRegenerateModelId) {
-        const ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId,
-          appendToLiveGroupMessageId: target.id,
-          mentionedModelIds: [effectiveRegenerateModelId],
-          ...turnOptionsRequestFields(turnOptions)
-        })
+        const ack = await openStream(
+          {
+            trigger: 'regenerate-message',
+            topicId: topic.id,
+            parentAnchorId,
+            appendToLiveGroupMessageId: target.id,
+            mentionedModelIds: [effectiveRegenerateModelId],
+            ...turnOptionsRequestFields(turnOptions)
+          },
+          effectiveRegenerateModelId
+        )
+        if (!ack) return
         if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
         await seedReservedMessages(ack.reservedMessages ?? [], {
           activeExecutions: ack.activeExecutions,
@@ -383,7 +409,7 @@ export function useChatWriteActions(params: Params): Result {
         }
       })
     },
-    [regenerate, capabilityBody, uiMessages, seedReservedMessages, topic.id, composerModelId]
+    [regenerate, capabilityBody, uiMessages, seedReservedMessages, topic.id, composerModelId, openStream]
   )
 
   const handleForkAndResend = useCallback<ChatWriteActions['forkAndResend']>(
@@ -417,14 +443,18 @@ export function useChatWriteActions(params: Params): Result {
       // outer ChatContent hasn't re-rendered with the refreshed SWR
       // data yet), so the anchor lookup would miss the new user. We
       // already know the anchor is the new user's own id.
-      const ack = await ipcApi.request('ai.stream.open', {
-        trigger: 'regenerate-message',
-        topicId: topic.id,
-        parentAnchorId: newMessage.id,
-        ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
-        ...turnOptionsRequestFields(effectiveTurnOptions)
-      })
+      const ack = await openStream(
+        {
+          trigger: 'regenerate-message',
+          topicId: topic.id,
+          parentAnchorId: newMessage.id,
+          ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
+          ...turnOptionsRequestFields(effectiveTurnOptions)
+        },
+        resendModelIds.length === 1 ? resendModelIds[0] : undefined
+      )
 
+      if (!ack) return
       if (ack.mode === 'blocked') {
         throw new Error(getStreamBlockedMessage(ack))
       }
@@ -437,6 +467,7 @@ export function useChatWriteActions(params: Params): Result {
     },
     [
       createSiblingTrigger,
+      openStream,
       seedReservedMessages,
       scrollToBottomIfTopicCurrent,
       refresh,
@@ -462,14 +493,18 @@ export function useChatWriteActions(params: Params): Result {
 
       const modelId = target?.role === 'assistant' ? (target.metadata?.modelId as UniqueModelId | undefined) : undefined
       const turnOptions = getInheritedTurnOptions(uiMessages, target)
-      const ack = await ipcApi.request('ai.stream.open', {
-        trigger: 'regenerate-message',
-        topicId: topic.id,
-        parentAnchorId,
-        ...(modelId && { mentionedModelIds: [modelId] }),
-        ...turnOptionsRequestFields(turnOptions)
-      })
+      const ack = await openStream(
+        {
+          trigger: 'regenerate-message',
+          topicId: topic.id,
+          parentAnchorId,
+          ...(modelId && { mentionedModelIds: [modelId] }),
+          ...turnOptionsRequestFields(turnOptions)
+        },
+        modelId
+      )
 
+      if (!ack) return
       if (ack.mode === 'blocked') {
         throw new Error(getStreamBlockedMessage(ack))
       }
@@ -480,7 +515,7 @@ export function useChatWriteActions(params: Params): Result {
       })
       scrollToBottomIfTopicCurrent(topic.id)
     },
-    [regenerateWithCapabilities, seedReservedMessages, scrollToBottomIfTopicCurrent, topic.id, uiMessages]
+    [openStream, regenerateWithCapabilities, seedReservedMessages, scrollToBottomIfTopicCurrent, topic.id, uiMessages]
   )
 
   const handleSetActiveNode = useCallback<ChatWriteActions['setActiveNode']>(

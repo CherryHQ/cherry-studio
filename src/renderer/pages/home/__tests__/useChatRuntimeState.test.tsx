@@ -27,7 +27,8 @@ const mocks = vi.hoisted(() => ({
   scrollToBottomOnSend: true,
   autoReadEnabled: true,
   toastWarning: vi.fn(),
-  openSettingsTab: vi.fn()
+  openSettingsTab: vi.fn(),
+  chatHistoryOnError: null as ((error: Error) => void) | null
 }))
 
 vi.mock('react-i18next', () => ({
@@ -104,11 +105,14 @@ vi.mock('@renderer/components/composer/useToolApprovalComposerOverrides', () => 
 }))
 
 vi.mock('@renderer/hooks/useChatWithHistory', () => ({
-  useChatWithHistory: () => ({
-    regenerate: vi.fn(),
-    stop: vi.fn(),
-    activeExecutions: mocks.activeExecutions
-  })
+  useChatWithHistory: (_topicId: string, _refresh: unknown, onError?: (error: Error) => void) => {
+    mocks.chatHistoryOnError = onError ?? null
+    return {
+      regenerate: vi.fn(),
+      stop: vi.fn(),
+      activeExecutions: mocks.activeExecutions
+    }
+  }
 }))
 
 vi.mock('@renderer/hooks/useConversationTurnController', () => ({
@@ -621,5 +625,27 @@ describe('useChatRuntimeState', () => {
     )
     mocks.toastWarning.mock.lastCall![0].action.onClick()
     expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=anthropic')
+  })
+
+  it('surfaces provider_disabled warning when user-message regenerate stream dispatch is rejected', () => {
+    render(<RuntimeHost topicId="topic-1" />)
+    const error = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, 'PROVIDER_DISABLED', {
+      reason: 'PROVIDER_DISABLED',
+      providerId: 'cherryin',
+      modelId: 'cherryin::deepseek/deepseek-v4-flash'
+    })
+
+    expect(mocks.chatHistoryOnError).toBeTypeOf('function')
+    mocks.chatHistoryOnError!(error)
+
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'error.provider_disabled',
+        description: 'deepseek/deepseek-v4-flash',
+        action: expect.objectContaining({ label: 'toast.error.configure' })
+      })
+    )
+    mocks.toastWarning.mock.lastCall![0].action.onClick()
+    expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=cherryin')
   })
 })

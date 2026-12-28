@@ -7,6 +7,7 @@ import { loggerService } from '@logger'
 import { parseAskUserQuestionOptionLabel } from '@renderer/components/chat/messages/tools/shared/askUserQuestionOption'
 import { AskUserQuestionRecommendedIcon } from '@renderer/components/chat/messages/tools/shared/AskUserQuestionRecommendedIcon'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
+import { notifyProviderDisabledError } from '@renderer/services/providerDisabledToast'
 import { toast } from '@renderer/services/toast'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
@@ -213,7 +214,9 @@ export default function AskUserQuestionComposer({
           messageId: request.messageId,
           toolCallId: request.toolCallId
         })
-        toast.error(t('agent.toolPermission.error.sendFailed'))
+        if (!notifyProviderDisabledError(error, t)) {
+          toast.error(t('agent.toolPermission.error.sendFailed'))
+        }
         setIsSubmitting(false)
       }
     },

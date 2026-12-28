@@ -22,7 +22,10 @@ vi.mock('@renderer/services/messageUiStateCache', () => ({
 }))
 
 import type { Topic } from '@renderer/types/topic'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { useChatWriteActions } from '../useChatWriteActions'
 
@@ -64,6 +67,7 @@ function renderActions(
   topic = { id: 't1' } as Topic
 ) {
   const scrollToBottom = vi.fn()
+  const onStreamError = vi.fn()
   const regenerate = vi.fn<Parameters<typeof useChatWriteActions>[0]['regenerate']>(async () => {})
   const seedReservedMessages = vi.fn(async () => {})
   const { result, rerender } = renderHook(
@@ -78,6 +82,7 @@ function renderActions(
         cache,
         seedReservedMessages,
         scrollToBottom,
+        onStreamError,
         startNewContextBlocked,
         composerModelId
       }),
@@ -99,6 +104,7 @@ function renderActions(
     }) => void,
     cache,
     scrollToBottom,
+    onStreamError,
     regenerate,
     seedReservedMessages
   }
@@ -1053,6 +1059,20 @@ describe.each([
 
     finalSeed.reject(error)
     await rejection
+    expect(scrollToBottom).not.toHaveBeenCalled()
+  })
+
+  it('routes PROVIDER_DISABLED stream open rejections to onStreamError without handing off', async () => {
+    const { invoke, onStreamError, scrollToBottom } = setup()
+    const error = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+      reason: aiStreamAdmissionReasons.PROVIDER_DISABLED,
+      providerId: 'openai',
+      modelId: 'openai::gpt-4o'
+    })
+    streamOpen.mockRejectedValueOnce(error)
+
+    await expect(invoke()).resolves.toBeUndefined()
+    expect(onStreamError).toHaveBeenCalledExactlyOnceWith(error, undefined)
     expect(scrollToBottom).not.toHaveBeenCalled()
   })
 })

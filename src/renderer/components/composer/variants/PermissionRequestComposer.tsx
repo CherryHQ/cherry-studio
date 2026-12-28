@@ -29,6 +29,7 @@ import type { MessageToolApprovalInput } from '@renderer/components/chat/message
 import CopyButton from '@renderer/components/CopyButton'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { ipcApi } from '@renderer/ipc'
+import { notifyProviderDisabledError } from '@renderer/services/providerDisabledToast'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
@@ -748,7 +749,9 @@ export default function PermissionRequestComposer({
           action,
           approvalId
         })
-        toast.error(t('agent.toolPermission.error.sendFailed'))
+        if (!notifyProviderDisabledError(error, t)) {
+          toast.error(t('agent.toolPermission.error.sendFailed'))
+        }
         setSubmittingApprovalId((current) => (current === approvalId ? null : current))
       }
     },

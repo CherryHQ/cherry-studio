@@ -22,8 +22,7 @@ import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
 import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import { toast } from '@renderer/services/toast'
+import { notifyProviderDisabledError } from '@renderer/services/providerDisabledToast'
 import { autoReadService } from '@renderer/services/voice'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ExecutionFinishEvent } from '@renderer/types/message'
@@ -32,16 +31,10 @@ import { createPartsByMessageId } from '@renderer/utils/message/exportView'
 import { mergeLiveReplies, mergeMessagesById } from '@renderer/utils/message/mergeMessagesById'
 import { activeReplyIds, replyParts } from '@renderer/utils/message/messagePartRows'
 import { isRenderableConversationMessage } from '@renderer/utils/message/messageProjection'
-import { type ActiveExecution, aiStreamAdmissionReasons, type ComposerChatTarget } from '@shared/ai/transport'
+import { type ActiveExecution, type ComposerChatTarget } from '@shared/ai/transport'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
-import {
-  isUniqueModelId,
-  parseUniqueModelId,
-  type ServiceTierSelection,
-  type UniqueModelId
-} from '@shared/data/types/model'
+import { type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
-import { aiStreamAdmissionDetail, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { type ReservedMessageSeedOptions, useChatWriteActions } from './hooks/useChatWriteActions'
@@ -132,12 +125,20 @@ export function useChatRuntimeState({
   const { t } = useTranslation()
   const [scrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
   const [autoReadEnabled] = usePreference('feature.voice.auto_read.enabled')
-  const { regenerate, stop, activeExecutions, projection } = useChatWithHistory(topic.id, refresh)
+  const errorToastsRef = useRef<ReturnType<typeof useConversationErrorToasts> | null>(null)
+  const handleStreamError = useCallback(
+    (error: Error, fallbackModelId?: UniqueModelId) => {
+      const targetModelId = fallbackModelId ?? composerModelId ?? assistant?.modelId ?? undefined
+      if (notifyProviderDisabledError(error, t, targetModelId)) return
+      void errorToastsRef.current?.report(error, targetModelId)
+    },
+    [assistant?.modelId, composerModelId, t]
+  )
+  const { regenerate, stop, activeExecutions, projection } = useChatWithHistory(topic.id, refresh, handleStreamError)
   const { status: streamStatus, isPending: isTopicStreamPending } = useTopicStreamStatus(topic.id)
   const isTopicAwaitingApproval = useTopicAwaitingApproval(topic.id)
   const messages = uiMessages
   const invalidateCache = useInvalidateCache()
-  const errorToastsRef = useRef<ReturnType<typeof useConversationErrorToasts> | null>(null)
   const messageListRuntimeRef = useRef<MessageListRuntime | null>(null)
   const bindMessageListRuntime = useCallback((runtime: MessageListRuntime) => {
     messageListRuntimeRef.current = runtime
@@ -374,27 +375,7 @@ export function useChatRuntimeState({
         input.options?.mentionedModels?.length === 1
           ? input.options.mentionedModels[0]
           : (composerModelId ?? assistant?.modelId ?? undefined)
-      if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
-        const detail = aiStreamAdmissionDetail(error)
-        const rejectedModelId = detail?.modelId ?? targetModelId
-        const selected =
-          rejectedModelId && isUniqueModelId(rejectedModelId) ? parseUniqueModelId(rejectedModelId) : undefined
-        const disabledProviderId = detail?.providerId ?? selected?.providerId
-        toast.warning({
-          title: t('error.provider_disabled'),
-          description: selected?.modelId,
-          action: {
-            label: t('toast.error.configure'),
-            onClick: () =>
-              openSettingsTab(
-                disabledProviderId
-                  ? `/settings/provider?id=${encodeURIComponent(disabledProviderId)}`
-                  : '/settings/provider'
-              )
-          }
-        })
-        return
-      }
+      if (notifyProviderDisabledError(error, t, targetModelId)) return
       void errorToastsRef.current?.report(error, targetModelId)
     }
   })
@@ -541,7 +522,8 @@ export function useChatRuntimeState({
     scrollToBottom,
     startNewContextBlocked: isHistoryLoading || isTurnBusy,
     assistant,
-    composerModelId
+    composerModelId,
+    onStreamError: handleStreamError
   })
   const errorToasts = useConversationErrorToasts(topic.id, {
     retry: retryFailedMessage,
