@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, or } from 'drizzle-orm'
+import { and, eq, inArray, ne, notInArray, or } from 'drizzle-orm'
 
 import { application } from '@application'
 import type { PluginEntityWriteIntent } from '@cherrystudio/plugin-sdk/server'
@@ -30,7 +30,7 @@ export interface ProvisionedForkEnvironment {
 }
 
 export class AgentSessionForkSourceError extends Error {
-  constructor(readonly reason: 'source_missing' | 'source_changed') {
+  constructor(readonly reason: 'source_missing' | 'source_changed' | 'tail_changed') {
     super(reason)
     this.name = 'AgentSessionForkSourceError'
   }
@@ -113,6 +113,34 @@ export class AgentSessionForkService {
       .transaction((tx) => this.readTx(tx, sourceSessionId, messageId, excludedIds))
   }
 
+  /** True when no message in `sessionId` belonging to `contextId` exists outside `includedMessageIds`. */
+  isExclusiveContextTailTx(
+    tx: DbOrTx,
+    sessionId: string,
+    contextId: string,
+    includedMessageIds: readonly string[]
+  ): boolean {
+    const contextMatch = or(
+      eq(agentSessionMessageTable.contextId, contextId),
+      eq(agentSessionMessageTable.inputContextId, contextId)
+    )
+    const outside = tx
+      .select({ id: agentSessionMessageTable.id })
+      .from(agentSessionMessageTable)
+      .where(
+        includedMessageIds.length > 0
+          ? and(
+              eq(agentSessionMessageTable.sessionId, sessionId),
+              contextMatch,
+              notInArray(agentSessionMessageTable.id, [...includedMessageIds])
+            )
+          : and(eq(agentSessionMessageTable.sessionId, sessionId), contextMatch)
+      )
+      .limit(1)
+      .get()
+    return outside === undefined
+  }
+
   hasPublishedSession(sessionId: string): boolean {
     return Boolean(
       application
@@ -142,6 +170,7 @@ export class AgentSessionForkService {
         }
       >
       checkpoints?: ReadonlyArray<{ contextId: string; messageId: string; checkpoint: unknown }>
+      strictContextTailIds?: readonly string[]
       taskRun?: AgentSessionTaskRunForkTarget
     }
   ): void {
@@ -162,6 +191,14 @@ export class AgentSessionForkService {
       JSON.stringify(current.contexts) !== JSON.stringify(source.contexts)
     )
       throw new AgentSessionForkSourceError('source_changed')
+    if (input.strictContextTailIds?.length) {
+      const includedIds = source.messages.map((row) => row.id)
+      for (const contextId of input.strictContextTailIds) {
+        if (!this.isExclusiveContextTailTx(tx, source.session.id, contextId, includedIds)) {
+          throw new AgentSessionForkSourceError('tail_changed')
+        }
+      }
+    }
     const { taskRun } = input
     const target = input.targetEnvironment === undefined ? source.environment : input.targetEnvironment
     const environment = !target

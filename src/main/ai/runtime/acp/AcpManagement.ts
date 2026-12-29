@@ -9,6 +9,7 @@ import {
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { localCliPresetById, type LocalAgentConfiguration, type LocalAgentModelCatalog } from '@shared/ai/localAgent'
 
+import { AgentSessionForkError } from '../fork'
 import { acpError } from './acpError'
 import { acpModelSelection, resolveAcpLaunch, resolveAcpModelLaunch } from './acpLaunch'
 import { acpPreset } from './acpPresets'
@@ -59,6 +60,15 @@ export class AcpManagement {
 
   logout(cwd: string) {
     return this.run(cwd, resolveAcpLaunch, (agent) => agent.logout())
+  }
+
+  forkSession(cwd: string, sessionId: string, signal?: AbortSignal): Promise<{ sessionId: string }> {
+    return this.run(cwd, resolveAcpLaunch, async (agent) => {
+      if (!agent.forkSession) throw new AgentSessionForkError('runtime_unsupported')
+      const result = await agent.forkSession(cwd, sessionId, signal)
+      this.closeSession = result.closeSession
+      return { sessionId: result.sessionId }
+    })
   }
 
   listModels(cwd: string): Promise<LocalAgentModelCatalog> {

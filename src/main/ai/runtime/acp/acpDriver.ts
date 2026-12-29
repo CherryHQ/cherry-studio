@@ -16,7 +16,9 @@ import {
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
 
+import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } from '../fork'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
+import { LocalAcpForkCheckpointSchema } from '../localFork'
 import type { LocalRuntimeConnectInput } from '../types'
 import {
   hasCachedAcpLaunchBypassOnly,
@@ -120,6 +122,48 @@ export function invalidatePresetCapabilities(presetId: string) {
 export async function closeWarmPools() {
   const { closeAllAcpWarmResources } = await import('./AcpConnection')
   await closeAllAcpWarmResources()
+}
+
+export async function fork(input: RuntimeForkInput, config: LocalAgentConfiguration): Promise<RuntimeForkResult> {
+  const checkpoint = LocalAcpForkCheckpointSchema.safeParse(input.checkpoint)
+  if (!checkpoint.success) throw new AgentSessionForkError('unsupported_checkpoint')
+  if (!input.isContextHead) throw new AgentSessionForkError('unsupported_checkpoint')
+  const checkpoints = input.checkpoints.map((item) => {
+    const parsed = LocalAcpForkCheckpointSchema.safeParse(item)
+    if (!parsed.success) throw new AgentSessionForkError('unsupported_checkpoint')
+    if (parsed.data.sessionId !== checkpoint.data.sessionId) throw new AgentSessionForkError('history_changed')
+    return parsed.data
+  })
+  const signal = AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
+  const scopeKey = acpCoordinatorScopeKey(config)
+  try {
+    const forked = await acpRuntimeCoordinator.withForegroundStartup(scopeKey, () =>
+      withManagement(config, (access) => access.forkSession(input.targetCwd, checkpoint.data.sessionId, signal), signal)
+    )
+    if (!forked.sessionId.trim() || forked.sessionId === checkpoint.data.sessionId) {
+      throw new AgentSessionForkError('history_corrupt')
+    }
+    return {
+      resumeToken: forked.sessionId,
+      checkpoints: checkpoints.map((item) =>
+        LocalAcpForkCheckpointSchema.parse({
+          ...item,
+          sessionId: forked.sessionId
+        })
+      ),
+      publish: [],
+      strictContextTail: true
+    }
+  } catch (error) {
+    if (input.signal.aborted) throw new AgentSessionForkError('cancelled')
+    if (error instanceof AgentSessionForkError) throw error
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+    const message = error instanceof Error ? error.message : String(error)
+    if (code === -32601) throw new AgentSessionForkError('runtime_unsupported', message)
+    if (code === -32002) throw new AgentSessionForkError('history_missing', message)
+    if (code === -32602) throw new AgentSessionForkError('unsupported_checkpoint', message)
+    throw new AgentSessionForkError('history_missing', message)
+  }
 }
 
 export function listModels(config: LocalAgentConfiguration) {

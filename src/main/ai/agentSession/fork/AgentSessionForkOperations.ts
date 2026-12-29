@@ -190,7 +190,7 @@ export class AgentSessionForkOperations {
       // otherwise the edit rebuilds a fresh native context from reference history.
       if (prefix.length > 0 && source.boundary) {
         const boundary = resolveForkBoundary(driver, source.boundary)
-        if (boundary.reason === null) {
+        if (boundary.reason === null && !driver?.isHeadOnlyForkCheckpoint?.(boundary.anchor.checkpoint)) {
           try {
             const row = source.boundary
             const { anchor } = boundary
@@ -216,6 +216,8 @@ export class AgentSessionForkOperations {
             const native = await boundary.fork({
               sourceSessionId: sessionId,
               sourceBackendId: groupBackendId,
+              sourceContextId: group.context.id,
+              isContextHead: false,
               checkpoint: anchor.checkpoint,
               checkpoints,
               targetSessionId: nativeSessionId,
@@ -457,12 +459,29 @@ export class AgentSessionForkOperations {
       const prepared: PreparedContext[] = []
       if (native && driver) {
         try {
+          const includedIds = source.messages.map((row) => row.id)
+          const db = application.get('DbService').getDb()
           for (const group of groups) {
             signal.throwIfAborted()
             if (group.context.runtimeKind !== driver.type) throw new AgentSessionForkError('unsupported_checkpoint')
             const row = group.rows.at(-1)!
             const boundary = resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor })
             if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
+            const headOnly = Boolean(driver.isHeadOnlyForkCheckpoint?.(boundary.anchor.checkpoint))
+            const isContextHead = agentSessionForkService.isExclusiveContextTailTx(
+              db,
+              sourceSessionId,
+              group.context.id,
+              includedIds
+            )
+            if (headOnly) {
+              const sourceBusy = Boolean(
+                application
+                  .getExisting?.('AgentSessionRuntimeService')
+                  ?.getSessionBusyState(sourceSessionId, { scope: 'foreground' }).busy
+              )
+              if (!isContextHead || sourceBusy) throw new AgentSessionForkError('unsupported_checkpoint')
+            }
             const artifactDirectory = path.join(resources.artifactDirectory, group.context.id)
             await mkdir(artifactDirectory)
             const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
@@ -471,6 +490,8 @@ export class AgentSessionForkOperations {
             const result = await boundary.fork({
               sourceSessionId,
               sourceBackendId: groupBackendId,
+              sourceContextId: group.context.id,
+              isContextHead,
               checkpoint: boundary.anchor.checkpoint,
               checkpoints,
               targetSessionId: targetContextId,
@@ -494,36 +515,48 @@ export class AgentSessionForkOperations {
         }
       }
       signal.throwIfAborted()
-      const cloned = cloneMessages(source.messages, resources.targetSessionId, prepared, messageId)
-      const messages = cloned.messages
-      const contexts = prepared.map(({ group, result }) => ({
-        id: result.contextId,
-        runtimeKind: group.context.runtimeKind,
-        durableStoreId: group.context.durableStoreId,
-        localProviderId: group.context.localProviderId,
-        runtimeMeta: group.context.runtimeMeta,
-        nativeThreadId: result.resumeToken
-      }))
+      const commitPrepared = (activePrepared: PreparedContext[]) => {
+        const cloned = cloneMessages(source.messages, resources.targetSessionId, activePrepared, messageId)
+        const contexts = activePrepared.map(({ group, result }) => ({
+          id: result.contextId,
+          runtimeKind: group.context.runtimeKind,
+          durableStoreId: group.context.durableStoreId,
+          localProviderId: group.context.localProviderId,
+          runtimeMeta: group.context.runtimeMeta,
+          nativeThreadId: result.resumeToken
+        }))
+        const strictContextTailIds = activePrepared
+          .filter(({ result }) => result.strictContextTail)
+          .map(({ group }) => group.context.id)
+        application.get('DbService').withWriteTx((tx) => {
+          agentSessionForkService.commitTx(tx, {
+            targetSessionId: resources.targetSessionId,
+            createdAt: resources.createdAt,
+            targetEnvironment,
+            source,
+            excludedIds,
+            messages: cloned.messages,
+            contexts,
+            checkpoints: cloned.checkpoints,
+            strictContextTailIds,
+            messageId,
+            taskRun
+          })
+        })
+      }
       await this.publish(
         resources,
         prepared.flatMap(({ result }) => result.publish),
         signal
       )
       signal.throwIfAborted()
-      application.get('DbService').withWriteTx((tx) => {
-        agentSessionForkService.commitTx(tx, {
-          targetSessionId: resources.targetSessionId,
-          createdAt: resources.createdAt,
-          targetEnvironment,
-          source,
-          excludedIds,
-          messages,
-          contexts,
-          checkpoints: cloned.checkpoints,
-          messageId,
-          taskRun
-        })
-      })
+      try {
+        commitPrepared(prepared)
+      } catch (error) {
+        if (!(error instanceof AgentSessionForkSourceError) || error.reason !== 'tail_changed') throw error
+        // A concurrent turn landed on a head-only native context during RPC; fall back to rebuild.
+        commitPrepared([])
+      }
       if (resources.provisionedEnvironment) {
         // After commit only the environment release lifecycle may dispose the directory.
         delete resources.provisionedEnvironment

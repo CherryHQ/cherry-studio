@@ -1,7 +1,11 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { CodeCliService } from '@main/services/cliHost'
+import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
   authenticateViaCli,
   type CliAuthCommandSpec,
@@ -34,8 +38,15 @@ import {
 import { buildAcpIdleSessionView } from './acp/acpPermissionPolicy'
 import { prepareAgentSessionWorkspaceDirectory } from './agentSessionWorkspace'
 import type { CliLaunchPolicy } from './cli/cliProgram'
+import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } from './fork'
 import { enrichLocalAgentModels } from './localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from './LocalAgentSessionRestoreError'
+import {
+  isHeadOnlyLocalForkCheckpoint,
+  LocalForkCheckpointSchema,
+  localForkNativeThreadId,
+  parseLocalForkCheckpoint
+} from './localFork'
 import type {
   AgentRuntimeConnectInput,
   AgentSessionRuntimeDriver,
@@ -67,6 +78,7 @@ interface LocalRuntimeAdapter {
     config: LocalAgentRuntime,
     cwd: string
   ): ReturnType<AgentSessionRuntimeDriver['connect']>
+  fork?(input: RuntimeForkInput, config: LocalAgentConfiguration): Promise<RuntimeForkResult>
   prewarm?(
     input: Pick<LocalRuntimeConnectInput, 'sessionId' | 'agentId' | 'localPermissionMode' | 'localTarget'>,
     config: LocalAgentRuntime,
@@ -167,6 +179,52 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   }
   readonly type = 'local'
   readonly capabilities = ['agent-session'] as const
+
+  isForkCheckpoint(
+    value: unknown,
+    binding?: Pick<AgentSessionContextRow, 'durableStoreId' | 'nativeThreadId'>
+  ): boolean {
+    const parsed = LocalForkCheckpointSchema.safeParse(value)
+    if (!parsed.success) return false
+    return !binding || localForkNativeThreadId(parsed.data) === binding.nativeThreadId
+  }
+
+  isHeadOnlyForkCheckpoint(value: unknown): boolean {
+    return isHeadOnlyLocalForkCheckpoint(value)
+  }
+
+  async fork(input: RuntimeForkInput): Promise<RuntimeForkResult> {
+    const checkpoint = parseLocalForkCheckpoint(input.checkpoint)
+    if (checkpoint.protocol === 'claude') {
+      const adapter = await localRuntimeAdapters.claude()
+      if (!adapter.fork) throw new AgentSessionForkError('runtime_unsupported')
+      return adapter.fork(input, { env: {} } as LocalAgentConfiguration)
+    }
+    let providerId: string | null = null
+    if (input.sourceContextId) {
+      try {
+        providerId = agentSessionContextService.context(input.sourceContextId).localProviderId ?? null
+      } catch {
+        providerId = null
+      }
+    }
+    if (!providerId) {
+      const session = agentSessionService.getById(input.sourceSessionId)
+      if (!session.agentId) throw new AgentSessionForkError('unsupported_checkpoint')
+      const binding = agentProviderService.getProjection(session.agentId)
+      if (!binding?.enabled) throw new AgentSessionForkError('unsupported_checkpoint')
+      providerId = binding.providerId
+    }
+    const provider = agentProviderService.getProviderConfiguration(providerId)
+    if (!provider) throw new AgentSessionForkError('unsupported_checkpoint')
+    const config: LocalAgentConfiguration = { ...resolveLocalAgentCredentials(provider), enabled: true }
+    if (getLocalAgentProtocol(config.presetId) !== checkpoint.protocol) {
+      throw new AgentSessionForkError('unsupported_checkpoint')
+    }
+    const adapter = await localRuntimeAdapters[checkpoint.protocol]()
+    if (!adapter.fork) throw new AgentSessionForkError('runtime_unsupported')
+    return adapter.fork(input, config)
+  }
   async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
     const { retryWarmWorkspaceCleanup } = await import('./acp/acpDriver')
     return retryWarmWorkspaceCleanup(usageId)

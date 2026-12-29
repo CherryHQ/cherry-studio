@@ -794,4 +794,42 @@ describe('LocalClaudeConnection', () => {
     linkTaskRunSession(sessionId, agentId)
     await expect(connection.reconcile({ headless: true })).resolves.toBe('rebuild')
   })
+
+  it('emits a validated local/claude forkAnchor on completed turns', async () => {
+    const { connection, sessionId, events, emitObservation } = await startLocalClaude()
+    const messageUuid = randomUUID()
+    const turn = {
+      message: agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hello' }] } }
+      })
+    }
+    await connection.send(turn)
+    await emitObservation({
+      controls: [
+        {
+          type: 'result',
+          terminal: true,
+          sessionId: 'claude-native-1',
+          messageUuid,
+          stopReason: 'end_turn'
+        }
+      ]
+    })
+    await vi.waitFor(() => expect(events.some((event) => event.type === 'turn-complete')).toBe(true))
+    const completed = events.find((event) => event.type === 'turn-complete')
+    expect(completed).toMatchObject({
+      type: 'turn-complete',
+      finishReason: 'stop',
+      forkAnchor: {
+        checkpoint: {
+          runtime: 'local',
+          protocol: 'claude',
+          runtimeSessionId: 'claude-native-1',
+          messageUuid,
+          configDir: expect.any(String)
+        }
+      }
+    })
+  })
 })

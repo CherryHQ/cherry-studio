@@ -535,6 +535,8 @@ export interface AgentSessionRuntimeDriver {
     value: unknown,
     binding?: Pick<AgentSessionContextRow, 'durableStoreId' | 'nativeThreadId'>
   ): boolean
+  /** True when the checkpoint can only fork the exclusive live tail of its native context. */
+  isHeadOnlyForkCheckpoint?(value: unknown): boolean
   /**
    * Per-driver session prerequisite check: throws if the session can't be
    * served (e.g. workspace path missing, credentials absent). Hosts call

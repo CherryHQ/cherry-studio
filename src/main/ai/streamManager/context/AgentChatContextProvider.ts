@@ -511,7 +511,15 @@ export class AgentChatContextProvider implements ChatContextProvider {
               nativeContextId
             )
           else if (validated.agentType === 'local')
-            reserved = reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
+            reserved = nativeEdit
+              ? reserveLocalBranchTx(
+                  tx,
+                  validated.sessionId,
+                  validated.agentId,
+                  validated.userMessageId,
+                  nativeSessionId
+                )
+              : reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
           if (reserved?.id) {
             agentSessionMessageService.stampMessageContextTx(
               tx,

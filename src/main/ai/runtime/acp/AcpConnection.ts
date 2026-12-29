@@ -69,6 +69,7 @@ import {
   type CanonicalToolCall,
   type ToolApprovalOption
 } from '@cherrystudio/agent-runtime/tools'
+import type { RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
 import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
@@ -116,6 +117,7 @@ import { desktopRuntimePool } from '../desktopRuntimePool'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
+import { LocalAcpForkCheckpointSchema } from '../localFork'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
@@ -2836,7 +2838,21 @@ export class AcpConnection extends LocalConnection {
       } else {
         if (event.usage)
           this.publishTurnUsage(event.usage, event.sessionId, this.localSessionInfo.activeModel?.id ?? null)
-        this.finish(event.error ? new Error(event.error) : undefined, event.cancelled ? 'cancelled' : 'stop')
+        const nativeCheckpoint =
+          !event.error && !event.cancelled && event.sessionId
+            ? LocalAcpForkCheckpointSchema.safeParse({
+                runtime: 'local',
+                protocol: 'acp',
+                sessionId: event.sessionId,
+                ...(this.config.presetId ? { presetId: this.config.presetId } : {})
+              })
+            : undefined
+        this.finish(
+          event.error ? new Error(event.error) : undefined,
+          event.cancelled ? 'cancelled' : 'stop',
+          true,
+          nativeCheckpoint?.success ? { checkpoint: nativeCheckpoint.data } : undefined
+        )
         this.events.push({ type: 'autonomous-turn-state', state: 'finished' })
       }
       return true
@@ -3419,6 +3435,15 @@ export class AcpConnection extends LocalConnection {
           }
         })
       }
+      const acpCheckpoint =
+        stopReason !== 'cancelled' && this.session?.thread.id
+          ? LocalAcpForkCheckpointSchema.safeParse({
+              runtime: 'local',
+              protocol: 'acp',
+              sessionId: this.session.thread.id,
+              ...(this.config.presetId ? { presetId: this.config.presetId } : {})
+            })
+          : undefined
       this.finish(
         undefined,
         stopReason === 'cancelled'
@@ -3430,7 +3455,8 @@ export class AcpConnection extends LocalConnection {
               : stopReason === 'end_turn'
                 ? 'stop'
                 : 'other',
-        this.commandReply?.opened ?? true
+        this.commandReply?.opened ?? true,
+        acpCheckpoint?.success ? { checkpoint: acpCheckpoint.data } : undefined
       )
     } catch (error) {
       const publish = this.commandReply?.opened ?? true
@@ -3494,7 +3520,12 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
-  protected override finish(error?: unknown, finishReason: FinishReason | 'cancelled' = 'stop', publish = true) {
+  protected override finish(
+    error?: unknown,
+    finishReason: FinishReason | 'cancelled' = 'stop',
+    publish = true,
+    forkAnchor?: RuntimeForkAnchor
+  ) {
     this.approvedWrites.length = 0
     this.closeAllSubagentFlowContents()
     if (this.active) {
@@ -3532,7 +3563,7 @@ export class AcpConnection extends LocalConnection {
         if (!terminal.exitStatus) terminal.detached = true
       }
     }
-    super.finish(acpError(error, this.process.stderr), finishReason, publish)
+    super.finish(acpError(error, this.process.stderr), finishReason, publish, forkAnchor)
     this.publishBackgroundTasks()
   }
   protected override dispose() {

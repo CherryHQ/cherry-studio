@@ -40,6 +40,7 @@ import {
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { LocalClaudeForkCheckpointSchema } from '../localFork'
 import type {
   AgentRuntimeCommand,
   AgentRuntimeEvent,
@@ -553,7 +554,10 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     }
   }
 
-  protected override completedTurn(control: Extract<ClaudeControl, { type: 'result' }>): AgentRuntimeEvent {
+  protected override completedTurn(
+    control: Extract<ClaudeControl, { type: 'result' }>,
+    event: Extract<AgentRuntimeEvent, { type: 'turn-complete' }>
+  ): AgentRuntimeEvent {
     if (this.input.headless && (control.permissionDenied || this.unattendedDenial)) {
       this.unattendedDenial = false
       return {
@@ -563,10 +567,22 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         })
       }
     }
+    const source = event.forkAnchor?.checkpoint
+    const checkpoint =
+      source && source.runtime === 'claude-code'
+        ? LocalClaudeForkCheckpointSchema.safeParse({
+            runtime: 'local',
+            protocol: 'claude',
+            runtimeSessionId: source.runtimeSessionId,
+            messageUuid: source.messageUuid,
+            configDir: source.configDir
+          })
+        : undefined
     return {
       type: 'turn-complete',
       finishReason:
-        control.stopReason === 'max_tokens' ? 'length' : control.stopReason === 'tool_use' ? 'tool-calls' : 'stop'
+        control.stopReason === 'max_tokens' ? 'length' : control.stopReason === 'tool_use' ? 'tool-calls' : 'stop',
+      ...(checkpoint?.success ? { forkAnchor: { checkpoint: checkpoint.data } } : {})
     }
   }
 

@@ -9,6 +9,7 @@ import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
+import type { RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -314,7 +315,12 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     }
     this.editPart({ type: 'append', part: this.contentPart.part, text: delta })
   }
-  protected finish(error?: unknown, finishReason: FinishReason | 'cancelled' = 'stop', publish = true) {
+  protected finish(
+    error?: unknown,
+    finishReason: FinishReason | 'cancelled' = 'stop',
+    publish = true,
+    forkAnchor?: RuntimeForkAnchor
+  ) {
     if (!this.active) return
     const admittedProductInput = this.turnHasProductInput
     this.active = false
@@ -337,7 +343,9 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     else {
       this.events.push({
         type: 'turn-complete',
-        ...(finishReason === 'cancelled' ? { status: 'paused' } : { finishReason })
+        ...(finishReason === 'cancelled'
+          ? { status: 'paused' }
+          : { finishReason, ...(forkAnchor ? { forkAnchor } : {}) })
       })
     }
   }

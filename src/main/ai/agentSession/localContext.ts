@@ -228,14 +228,29 @@ export function localContext(
   return result
 }
 
-/** Reserve a fresh local context for an edit that rebuilds its context from product history. */
-export function reserveLocalBranchTx(tx: DbOrTx, sessionId: string, agentId: string, anchorMessageId: string) {
+/** Reserve a fresh local context for an edit (native fork when `nativeSessionId` is supplied, else rebuild). */
+export function reserveLocalBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  agentId: string,
+  anchorMessageId: string,
+  nativeSessionId?: string
+) {
   const root = ensureAgentSessionRootTx(tx, sessionId)
   const existing = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local').branchContext?.row
   const providerId =
     agentProviderService.getBindingTx(tx, agentId)?.providerId ??
     (existing?.runtimeKind === 'local' ? existing.localProviderId : undefined)
   if (!providerId) return undefined
+  if (nativeSessionId) {
+    return contexts.reserveBranchTx(tx, {
+      sessionId,
+      runtimeKind: 'local',
+      localProviderId: providerId,
+      nativeThreadId: nativeSessionId,
+      status: 'pending'
+    })
+  }
   const cutoff = anchorMessageId && anchorMessageId !== root ? anchorMessageId : null
   return contexts.reserveBranchTx(tx, {
     sessionId,

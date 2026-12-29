@@ -3,6 +3,8 @@ import type { RuntimeForkCheckpoint } from '@data/services/agentSessionForkContr
 export interface RuntimeForkInput {
   sourceSessionId: string
   sourceBackendId?: string
+  sourceContextId?: string
+  isContextHead?: boolean
   checkpoint: RuntimeForkCheckpoint
   checkpoints: RuntimeForkCheckpoint[]
   targetSessionId: string
@@ -17,6 +19,7 @@ export interface RuntimeForkResult {
   resumeToken: string
   checkpoints: RuntimeForkCheckpoint[]
   publish: Array<{ source: string; target: string }>
+  strictContextTail?: boolean
 }
 
 export class AgentSessionForkError extends Error {
