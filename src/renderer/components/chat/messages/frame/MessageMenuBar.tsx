@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import { Info } from 'lucide-react'
 import type { FC } from 'react'
-import { memo, useCallback, useEffect, useMemo } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
@@ -91,6 +91,8 @@ const MessageMenuBar: FC<Props> = (props) => {
   const messageMountLease = useOptionalMessageMountLease()
   const menuConfig = messageUi.menuConfig ?? defaultMessageMenuConfig
   const [copied, setCopied] = useTemporaryValue(false, 2000)
+  const regeneratePending = useRef(false)
+  const [isRegenerating, setIsRegenerating] = useState(false)
   const translateLanguages = useMemo(() => messageUi.translationLanguages ?? [], [messageUi.translationLanguages])
   const isBubbleStyle = renderConfig.messageStyle === 'bubble'
 
@@ -141,6 +143,7 @@ const MessageMenuBar: FC<Props> = (props) => {
       isGrouped,
       isLastMessage,
       isProcessing,
+      isRegenerating,
       isTranslating,
       hasTranslationBlocks,
       isUserMessage,
@@ -164,6 +167,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     isGrouped,
     isLastMessage,
     isProcessing,
+    isRegenerating,
     isTranslating,
     isSelectedForContext,
     isUserMessage,
@@ -210,7 +214,21 @@ const MessageMenuBar: FC<Props> = (props) => {
   )
   const executeAction = useCallback(
     async (action: MessageMenuBarResolvedAction) => {
-      if (action.commandId) await commandService.execute(action.commandId, target, action.id)
+      if (!action.commandId) return
+      if (action.commandId !== 'message.regenerate') {
+        await commandService.execute(action.commandId, target, action.id)
+        return
+      }
+      // A second dispatch can arrive before React commits the disabled button.
+      if (regeneratePending.current) return
+      regeneratePending.current = true
+      setIsRegenerating(true)
+      try {
+        await commandService.execute(action.commandId, target, action.id)
+      } finally {
+        regeneratePending.current = false
+        setIsRegenerating(false)
+      }
     },
     [target]
   )
