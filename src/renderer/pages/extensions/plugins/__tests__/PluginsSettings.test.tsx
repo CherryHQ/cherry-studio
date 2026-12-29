@@ -209,6 +209,47 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.official.preview_update', expect.anything())
   })
 
+  it('refreshes schema values when an official update activates in another window', async () => {
+    const pluginId = 'cherry.github'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'GitHub',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    let version = '1.0.0'
+    const current = () => ({
+      id: pluginId,
+      version,
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      display: { displayName: 'GitHub' },
+      skills: [],
+      mcpServers: [],
+      official: { digest: 'f'.repeat(128), hostAccess: [], denied: [] }
+    })
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return current()
+      if (route === 'plugin.settings.get')
+        return { generation: 1, values: { mode: version === '1.0.0' ? 'original' : 'updated' } }
+      return undefined
+    }) as typeof ipcApi.request)
+    renderWithSWR(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    expect(await screen.findByDisplayValue('original')).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Check for updates' })).toBeVisible()
+    version = '1.1.0'
+    await act(async () => emitIpcEvent('plugin.state_changed', current()))
+    expect(await screen.findByDisplayValue('updated')).toBeVisible()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+  })
+
   it('keeps a pending update from another window when an older read of the same version finishes late', async () => {
     const pluginId = 'cherry.github'
     const current = {
@@ -942,12 +983,12 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       </Activity>
     )
     const view = render(tab(true))
-    const toggle = await screen.findByRole('switch', { name: '' })
+    const toggle = await screen.findByRole('switch', { name: 'Inject context' })
     expect(toggle).toBeChecked()
     view.rerender(tab(false))
     act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
     view.rerender(tab(true))
-    expect(screen.getByRole('switch', { name: '' })).toBe(toggle)
+    expect(screen.getByRole('switch', { name: 'Inject context' })).toBe(toggle)
     expect(toggle).toBeDisabled()
     await userEvent.click(toggle)
     expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())

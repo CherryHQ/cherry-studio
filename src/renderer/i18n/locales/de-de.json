@@ -6959,6 +6959,7 @@
   "settings.plugins.notFound": "Plugin nicht gefunden.",
   "settings.plugins.previewInstall": "Vorschau",
   "settings.plugins.resetField": "Auf Standard zurücksetzen",
+  "settings.plugins.settingsLoadFailed": "Die Plugin-Einstellungen konnten nicht geladen werden.",
   "settings.plugins.skillsCountBadge_one": "{{count}} Skill",
   "settings.plugins.skillsCountBadge_other": "{{count}} Skills",
   "settings.plugins.skillsSection": "Skills ({{count}})",

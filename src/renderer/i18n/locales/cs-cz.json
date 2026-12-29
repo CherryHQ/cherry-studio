@@ -6964,6 +6964,7 @@
   "settings.plugins.notFound": "Plugin nebyl nalezen.",
   "settings.plugins.previewInstall": "Náhled",
   "settings.plugins.resetField": "Obnovit výchozí",
+  "settings.plugins.settingsLoadFailed": "Nastavení pluginu se nepodařilo načíst.",
   "settings.plugins.skillsCountBadge_few": "{{count}} dovednosti",
   "settings.plugins.skillsCountBadge_one": "{{count}} dovednost",
   "settings.plugins.skillsCountBadge_other": "{{count}} dovedností",
