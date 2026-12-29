@@ -96,32 +96,34 @@ Assistant 在渠道会话里开放与 Support 相同的五个应用工具。现�
 
 - Assistant 在渠道里只得到这五个工具。Support 在渠道里还有 `read_file`、`save_attachment` 和 `move_to_trash`，因为只要挂载了任何一个应用工具，就会连带开启宿主文件工具。Assistant 不能因此得到它们，也不能得到创建或修改智能体的工具。
 - `diagnose` 和 `apply_setting` 仍然需要审批，渠道对话不会得到无人值守的授权。即使开启完全访问，诊断报告工具仍然被拒绝。
-- 用户文档要写明：开启完全访问或自动批准之后，哪些人能读到诊断内容，并建议给这类渠道设置允许名单。
+- 用户文档要写明：开启完全访问或自动批准之后，哪些人能读到诊断内容，并建议给这类渠道设置允许名单。文档还要说明，以前开启过的自动批准在这里同样生效。
 
 ### 新渠道的默认权限
 
-现在没有任何地方给渠道设默认权限。新渠道不保存自己的模式，对话时就使用智能体的模式（`ChannelMessageHandler.ts`）。Assistant 的模式是**智能批准**，所以渠道允许的任何人都可以让它执行命令策略允许的命令。
+现在没有任何地方给渠道设默认权限。新渠道不保存模式：`permissionMode` 为 null，对话时使用智能体的模式（`ChannelMessageHandler.ts`）。**继承智能体设置**保存的也是同一个 null，所以用户选过它的渠道，和没有人选过的渠道看起来一样。本 Spec 保留这种表示方式。Assistant 的模式是**智能批准**，所以渠道允许的任何人都可以让它执行命令策略允许的命令。
 
-以后，渠道绑定到 Cherry Assistant 时，如果没有自己的模式，就保存为**逐次确认**。`AgentChannelService` 在绑定的同时写入。有两条路径都要处理：智能体自己的页面创建的渠道一开始就已绑定，而“设置 › 渠道”先创建不带智能体的渠道，之后才绑定。这条规则只认 Assistant 角色，所以其他智能体的新渠道仍然不保存模式。
+以后，渠道绑定到 Cherry Assistant 时，如果没有已保存的模式，就保存为**逐次确认**。`AgentChannelService` 在绑定的同时写入。有两条路径都要处理：智能体自己的页面创建的渠道一开始就已绑定，而“设置 › 渠道”先创建不带智能体的渠道，之后才绑定。这条规则只认 Assistant 角色，所以其他智能体的新渠道仍然不保存模式。
 
-保存的值就能区分新渠道和已有渠道。已有渠道要么没有自己的模式，跟随智能体，要么是用户自己选过的模式。不需要标记、日期比较或迁移。
+默认值只在绑定的那一刻写入。已经绑定 Assistant 的渠道保持原样，无论是 null 还是已保存的模式，所以不需要标记、日期比较或迁移。
 
 | 情况 | 算作 | 权限模式 |
 | --- | --- | --- |
 | 从任一页面为 Assistant 新建的渠道 | 新建 | 逐次确认 |
 | 已经绑定 Assistant 的渠道，升级之后，或者编辑时没有换智能体 | 已有 | 不变 |
-| 从其他智能体改绑到 Assistant，或原来没有绑定智能体 | 新建 | 逐次确认。如果用户给这个渠道选过模式，就保留所选的模式。 |
+| 从其他智能体改绑到 Assistant，或原来没有绑定智能体 | 新建 | 保留已保存的模式。null 会变成逐次确认，即使用户选过继承智能体设置也一样。Assistant 的运行时不支持的模式也按 null 处理，例如 Pi Durable 上的计划模式，现在改绑时会把它重置为 null。 |
 | 从 Assistant 改绑到其他智能体 | 不受这条规则影响 | 与现在一样，保留已保存的模式。用过这个默认值的渠道会停在逐次确认，直到用户修改。 |
 | 复制的渠道 | 新建 | 现在没有复制功能。以后如果增加，必须走同一条创建路径。 |
 | 从备份恢复的渠道 | 已有 | 以备份里保存的为准。恢复会替换整个数据库。 |
 | Assistant 归档后被恢复或加回 | 已有 | 不变 |
 | Assistant 永久删除后重新创建 | 用户重新绑定渠道时算新建 | 与改绑相同。永久删除会让渠道失去智能体。 |
 
+改绑时不保留继承智能体设置，是有意这样设计的。用户当时选择跟随的是上一个智能体，不是 Assistant。如果保留这个选择，渠道就会在没有人决定的情况下，开始跟随 Assistant 的**智能批准**。改绑之后，用户可以重新选择它。
+
 渠道对话进行时没有人能批准，所以逐次确认会拒绝一切需要审批的操作。Assistant 默认使用 Pi Durable 运行时，在那里包括所有 Shell 命令、写文件，以及读取工作区和智能体自有文件以外的内容。它不影响五个应用工具，因为它们的审批是按工具设置的。`product_info` 和 `navigate` 仍然可以执行，知识库和联网搜索也是。需要执行命令或写文件的技能，在这样的渠道里要等用户放宽权限后才能使用。
 
 Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/CherryHQ/cherry-studio/pull/25621) 更换默认运行时之前创建的 Assistant，可能还在使用它。在那里，Claude Code 会直接执行一些只读命令，例如 `ls`、`git status` 和 `whoami`，不会询问；无人值守时，工作区内的文件编辑也会执行。对那里的所有智能体，逐次确认现在就是这样工作的。收紧它也会改变已有渠道，所以本 Spec 不做。
 
-用户可以在渠道的权限设置里改选其他模式，或选择**继承智能体设置**。保存之后，默认值不会再盖回来。渠道绑定 Assistant 期间，设置下方有一句说明：
+用户可以在渠道的权限设置里改选其他模式，或选择**继承智能体设置**。只要渠道还绑定着 Assistant，这个选择就一直有效；继承智能体设置保存为 null，默认值不会再盖回来。渠道绑定 Assistant 期间，设置下方有一句说明：
 
 > 选择“智能批准”或“完全访问”，或者继承到其中之一后，能给这个机器人发消息的人都可以让 Cherry Assistant 在这台电脑上执行命令。
 
@@ -208,7 +210,7 @@ Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/Cherr
 6. **头像。** 默认头像改为现有预设 `cherry-ip:cloud`（“云朵精灵”），使用默认的樱桃红。不需要新素材。Support 和聊天默认助手的头像不变。
 7. **没有智能体时的页面。** 没有可选的智能体、也没有打开的会话时，`AgentPage.tsx` 显示上文所述的空状态。**从市场添加**打开市场的智能体列表，Cherry Assistant 在那里置顶。**新建智能体**打开现有的创建对话框。有智能体可选时，选择页保持不变。
 8. **渠道里的应用工具。** 在 `builtinAgentCapabilities.ts` 里把这五个工具列为 Assistant 的渠道工具，并让宿主文件工具在渠道里保持不挂载。审批预设和防护规则都不变。
-9. **新渠道的默认值。** `AgentChannelService` 为 Assistant 创建渠道，或者把渠道的智能体改为 Assistant 时，如果渠道没有自己的模式，就填入逐次确认。绑定的智能体是 Assistant 时，`ChannelPermissionMode.tsx` 显示关于执行命令的那句说明。`agent.json` 里自带的模式和 `ChannelMessageHandler.ts` 里没有模式时的取值都保持不变。
+9. **新渠道的默认值。** `AgentChannelService` 为 Assistant 创建渠道，或者把渠道的智能体改为 Assistant 时，如果渠道的 `permissionMode` 为 null，就填入逐次确认。绑定的智能体是 Assistant 时，`ChannelPermissionMode.tsx` 显示关于执行命令的那句说明。`agent.json` 里自带的模式和 `ChannelMessageHandler.ts` 里没有模式时的取值都保持不变。
 10. **文案、文档和测试。** 见下文。
 
 ### 文案、文档和测试
@@ -224,7 +226,7 @@ Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/Cherr
 | 顺序 | 内容 | 验收标准 |
 | --- | --- | --- |
 | 1 | 主进程：不重建、加回、只允许一个使用中的行、入口选择。同时包含三个调用方的提示和中性文案，这样任何版本都不会出现未处理的错误或错误的名称。 | AC4（Assistant 部分）、AC5 至 AC9、AC15、AC16 |
-| 2 | 渠道：五个应用工具、新渠道的默认值，以及权限设置下方的说明。三者一起发布，这样默认值没到位之前，工具不会先开放。 | AC14、AC19 至 AC23 |
+| 2 | 渠道：五个应用工具、新渠道的默认值，以及权限设置下方的说明。三者一起发布，这样默认值没到位之前，工具不会先开放。 | AC14、AC19 至 AC24 |
 | 3 | 市场条目、新头像及其迁移 | AC10、AC13 |
 | 4 | 界面放开删除，以及没有智能体时的页面 | AC11、AC12、AC18 |
 | 5 | 新用户数据不再创建 Support，并补端到端测试和用户文档 | AC1 至 AC3、AC4（Support 部分）、AC17 |
@@ -239,7 +241,7 @@ Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/Cherr
 | [#19777](https://github.com/CherryHQ/cherry-studio/pull/19777) | 在任务列表里隐藏内置智能体。涉及同一批列表组件和反馈对话框。 |
 | [#26672](https://github.com/CherryHQ/cherry-studio/pull/26672) | 用初始化程序把两个智能体迁到另一个运行时。它不能创建新行。 |
 | [#27705](https://github.com/CherryHQ/cherry-studio/pull/27705)、[#27924](https://github.com/CherryHQ/cherry-studio/pull/27924) | 在能力表、多语言文案、`AgentService` 和初始化注册表上有文本冲突。 |
-| [#27417](https://github.com/CherryHQ/cherry-studio/pull/27417) | 改动渠道对话框和新渠道的保存方式。后合并的一方要确认，绑定时仍会使用默认值，用户选择的继承智能体设置也仍会保留。 |
+| [#27417](https://github.com/CherryHQ/cherry-studio/pull/27417) | 改动渠道对话框和新渠道的保存方式。后合并的一方要确认，绑定时仍会使用默认值；用户选中 Assistant 之后再选的继承智能体设置，也仍会保留。 |
 | [#18542](https://github.com/CherryHQ/cherry-studio/pull/18542) | 改动 `AgentChannelService` 和渠道表，很可能有文本冲突。 |
 | [#29683](https://github.com/CherryHQ/cherry-studio/pull/29683) | 提议的新用户开场依赖 Cherry Assistant，新用户数据里仍然有它。 |
 | [#29973](https://github.com/CherryHQ/cherry-studio/pull/29973) | 改动同一批核心文件。后合并的一方负责解决冲突，并确认“可删除”判断没有让 Personal Assistant 变得可以删除。 |
@@ -277,11 +279,12 @@ Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/Cherr
 - AC16 — 在所有语言里，两个智能体共用的提示都不写 Cherry Support。 (verification: renderer)
 - AC17 — 中英文用户文档都只介绍一个 Cherry Assistant，并说明如何删除和加回。文档还要写明，放宽渠道权限之后，哪些人能读到诊断内容、能执行命令。 (verification: docs gate)
 - AC18 — 没有任何智能体、也没有打开的会话时，工作页显示“还没有智能体”，并提供“从市场添加”和“新建智能体”。两者分别打开市场的智能体列表和现有的创建对话框，用任一方式添加智能体后，这个状态就会结束。智能体被删除后保留下来的会话仍然可以阅读。 (verification: Electron)
-- AC19 — 渠道绑定到 Assistant 时，如果没有自己的模式，就保存为逐次确认，创建时已绑定和之后才绑定都是如此。其他智能体的新渠道不保存模式。 (verification: unit)
-- AC20 — 升级之后，每个已有渠道都保持原来保存的模式，没有模式的也一样。编辑时没有换智能体、选择继承智能体设置、恢复备份，以及恢复已归档的 Assistant，都不会使用默认值。 (verification: unit)
-- AC21 — 渠道改绑到 Assistant 时，保留用户为它选过的模式，没选过就保存为逐次确认。改绑到其他智能体时，与现在一样保留已保存的模式。 (verification: unit)
+- AC19 — 渠道绑定到 Assistant 时，如果没有已保存的模式，就保存为逐次确认，创建时已绑定和之后才绑定都是如此。其他智能体的新渠道不保存模式。 (verification: unit)
+- AC20 — 升级之后，每个已有渠道都保持原来保存的模式，null 也一样。在已经绑定 Assistant 的渠道上选择继承智能体设置，会保存为 null，之后只要不换智能体，编辑时就一直是 null。恢复备份和恢复已归档的 Assistant，都不会使用默认值。 (verification: unit)
+- AC21 — 渠道改绑到 Assistant 时，保留已保存的模式。null 会变成逐次确认，用户为上一个智能体选过继承智能体设置，或者原来的模式不受 Assistant 的运行时支持时，也是如此。改绑到其他智能体时，与现在一样保留已保存的模式。 (verification: unit)
 - AC22 — 渠道使用逐次确认时，`product_info` 和 `navigate` 在两种运行时上都能执行。Pi Durable 上拒绝所有 Shell 命令，Claude Agent 运行时上拒绝所有需要审批的 Shell 命令。 (verification: unit)
 - AC23 — 渠道绑定 Assistant 期间，权限设置里有一句说明，写明谁能让它在这台电脑上执行命令。这句话随允许名单变化，绑定其他智能体时不显示。 (verification: renderer)
+- AC24 — 升级之前为 `diagnose` 或 `apply_setting` 保存的自动批准会保留，在 Assistant 的渠道里与在 Support 的渠道里一样生效。没有开启时，除非使用完全访问，这两个工具在渠道里都被拒绝。 (verification: unit)
 
 ## 风险
 

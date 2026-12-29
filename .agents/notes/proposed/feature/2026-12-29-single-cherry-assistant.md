@@ -96,32 +96,34 @@ These limits apply:
 
 - The Assistant gets exactly these five tools in channels. Support also gets `read_file`, `save_attachment` and `move_to_trash` there, because mounting any app tool turns on the host file tools. The Assistant must not gain them, nor the tools that create or update Agents.
 - `diagnose` and `apply_setting` keep requiring approval, and channel turns receive no unattended grant. The report tool stays denied even with Full Access.
-- The user documentation says who can read diagnostics once Full Access or Auto Approve is on, and recommends an allowlist for such channels.
+- The user documentation says who can read diagnostics once Full Access or Auto Approve is on, and recommends an allowlist for such channels. It also says that an earlier Auto Approve choice applies there.
 
 ### Default permission for new channels
 
-Nothing sets a default for a channel today. A new channel stores no mode of its own, and its turns then use the Agent's mode (`ChannelMessageHandler.ts`). For the Assistant that is **Approve for Me**, so anyone the channel admits can have it run commands the policy allows.
+Nothing sets a default for a channel today. A new channel stores no mode: `permissionMode` is null, and its turns use the Agent's mode (`ChannelMessageHandler.ts`). **Inherit from Agent** is saved as the same null, so a channel whose user picked it looks the same as one where nobody chose. This Spec keeps that representation. The Assistant's mode is **Approve for Me**, so anyone the channel admits can have it run commands the policy allows.
 
-A channel that becomes bound to Cherry Assistant without a mode of its own will store **Ask Before Acting**. `AgentChannelService` writes it together with the binding. Two paths need this: the Agent's own page creates a channel already bound, while Settings › Channels creates one without an Agent and binds it afterwards. The rule checks for the Assistant role, so new channels of other Agents still store no mode.
+A channel that becomes bound to Cherry Assistant without a stored mode will store **Ask Before Acting**. `AgentChannelService` writes it together with the binding. Two paths need this: the Agent's own page creates a channel already bound, while Settings › Channels creates one without an Agent and binds it afterwards. The rule checks for the Assistant role, so new channels of other Agents still store no mode.
 
-The stored value separates new channels from existing ones. An existing channel either has no mode and follows its Agent, or has the mode its user chose. No marker, date comparison or migration is needed.
+The default is written only at the moment of binding. Channels already bound to the Assistant keep what they have, either null or a stored mode, so no marker, date comparison or migration is needed.
 
 | Case | Counts as | Permission mode |
 | --- | --- | --- |
 | Channel created for the Assistant from either page | New | Ask Before Acting |
 | Channel already bound to the Assistant, after an upgrade or an edit that keeps the Agent | Existing | Unchanged |
-| Channel moved to the Assistant from another Agent, or from none | New | Ask Before Acting, unless the user had chosen a mode for that channel. A chosen mode is kept. |
+| Channel moved to the Assistant from another Agent, or from none | New | A stored mode is kept. Null becomes Ask Before Acting, even if the user had picked Inherit from Agent. So does a mode the Assistant's runtime cannot run, such as Plan Mode on Pi Durable, which a move resets to null today. |
 | Channel moved from the Assistant to another Agent | Outside this rule | Keeps its stored mode, as today. A channel that received this default stays at Ask Before Acting until the user changes it. |
 | Copied channel | New | There is no copy action today. A future one must use the same creation path. |
 | Channel restored from a backup | Existing | As stored in the backup. A restore replaces the whole database. |
 | Assistant archived and then restored or added back | Existing | Unchanged |
 | Assistant permanently deleted and created again | New, once the user binds the channel again | As for a moved channel. Permanent deletion leaves the channel without an Agent. |
 
+Not keeping Inherit from Agent across a move is deliberate. The user chose to follow the previous Agent, not the Assistant. If the choice survived, the channel would start following the Assistant's **Approve for Me** without anyone deciding that. The user can choose it again after the move.
+
 Nobody can approve during a channel turn, so Ask Before Acting denies whatever needs approval. On Pi Durable, the Assistant's default runtime, that covers every shell command, file writes, and reads outside the workspace and the Agent's own files. It does not affect the five app tools, whose approval is set per tool. `product_info` and `navigate` still run, and so do Knowledge Base and web search. Skills that need commands or write files do not work in such a channel until the user loosens it.
 
 The Claude Agent runtime is less strict. Assistants created before [#25621](https://github.com/CherryHQ/cherry-studio/pull/25621) changed the default may still use it. There, Claude Code runs some read-only commands such as `ls`, `git status` and `whoami` without asking, and file edits inside the workspace run in unattended turns. This is how Ask Before Acting already works there for every Agent. Tightening it would also change existing channels, so this Spec does not.
 
-The user can choose another mode, or **Inherit from Agent**, in the channel's permission setting. Saving that choice does not bring the default back. While the channel is bound to the Assistant, one line under the setting reads:
+The user can choose another mode, or **Inherit from Agent**, in the channel's permission setting. The choice then stays for as long as the channel is bound to the Assistant, and Inherit from Agent is saved as null without bringing the default back. While the channel is bound to the Assistant, one line under the setting reads:
 
 > If you choose Approve for Me or Full Access, or inherit either, anyone who can message this bot can have Cherry Assistant run commands on this computer.
 
@@ -208,7 +210,7 @@ Names below are provisional. Behavior is not.
 6. **Avatar.** The default becomes the existing preset `cherry-ip:cloud` ("Cloud Puff") in the default cherry color. No new artwork is needed. Support and the default Chat assistant keep their avatars.
 7. **Page without Agents.** When no Agent can be selected and no session is open, `AgentPage.tsx` shows the empty state described above. **Add from marketplace** opens the marketplace on its Agents, where Cherry Assistant is pinned. **New Agent** opens the existing creation dialog. The selection page stays as it is when there are Agents to choose from.
 8. **App tools in channels.** List the five tools as the Assistant's channel tools in `builtinAgentCapabilities.ts`, and keep the host file tools unmounted there. Approval presets and guard rules do not change.
-9. **Default for new channels.** `AgentChannelService` fills in Ask Before Acting when it creates a channel for the Assistant, or changes a channel's Agent to it, and the channel has no mode of its own. `ChannelPermissionMode.tsx` shows the line about commands when the bound Agent is the Assistant. The packaged mode in `agent.json` and the fallback in `ChannelMessageHandler.ts` stay as they are.
+9. **Default for new channels.** `AgentChannelService` fills in Ask Before Acting when it creates a channel for the Assistant, or changes a channel's Agent to it, and the channel's `permissionMode` is null. `ChannelPermissionMode.tsx` shows the line about commands when the bound Agent is the Assistant. The packaged mode in `agent.json` and the fallback in `ChannelMessageHandler.ts` stay as they are.
 10. **Copy, documentation and tests.** See below.
 
 ### Copy, documentation and tests
@@ -224,7 +226,7 @@ Names below are provisional. Behavior is not.
 | Order | Content | Criteria |
 | --- | --- | --- |
 | 1 | Main process: no revival, add back, one active row, entry selection. Includes the prompt in the three callers and the neutral copy, so that no release shows an unhandled error or the wrong name. | AC4 for the Assistant, AC5 to AC9, AC15, AC16 |
-| 2 | Channels: the five app tools, the default for new channels and the line under the permission setting. They ship together, so the tools never open before the default is in place. | AC14, AC19 to AC23 |
+| 2 | Channels: the five app tools, the default for new channels and the line under the permission setting. They ship together, so the tools never open before the default is in place. | AC14, AC19 to AC24 |
 | 3 | Marketplace entry, new avatar and its migration | AC10, AC13 |
 | 4 | Deletion in the UI and the page without Agents | AC11, AC12, AC18 |
 | 5 | New profiles stop receiving Support, with end-to-end tests and user documentation | AC1 to AC3, AC4 for Support, AC17 |
@@ -239,7 +241,7 @@ The way back ships before deletion. Support stops being seeded only after the As
 | [#19777](https://github.com/CherryHQ/cherry-studio/pull/19777) | Hides built-in Agents from task lists. Same list components and feedback dialog. |
 | [#26672](https://github.com/CherryHQ/cherry-studio/pull/26672) | Moves both Agents to another runtime with a seeder. It must not create rows. |
 | [#27705](https://github.com/CherryHQ/cherry-studio/pull/27705), [#27924](https://github.com/CherryHQ/cherry-studio/pull/27924) | Text conflicts in capabilities, locales, `AgentService` and the seeder registry. |
-| [#27417](https://github.com/CherryHQ/cherry-studio/pull/27417) | Changes the channel dialogs and how a new channel is saved. Whichever merges later confirms that binding still applies the default and that choosing Inherit from Agent is still kept. |
+| [#27417](https://github.com/CherryHQ/cherry-studio/pull/27417) | Changes the channel dialogs and how a new channel is saved. Whichever merges later confirms that binding still applies the default, and that Inherit from Agent is kept when it is chosen after the Assistant is selected. |
 | [#18542](https://github.com/CherryHQ/cherry-studio/pull/18542) | Changes `AgentChannelService` and the channel table. Text conflicts are likely. |
 | [#29683](https://github.com/CherryHQ/cherry-studio/pull/29683) | Proposes a new-user opening that relies on Cherry Assistant, which new profiles still receive. |
 | [#29973](https://github.com/CherryHQ/cherry-studio/pull/29973) | Changes the same core files. Whichever merges later resolves the conflicts and confirms that the deletable check does not open Personal Assistant for deletion. |
@@ -277,11 +279,12 @@ A downgrade is safe for data. An older version may recreate Support when feedbac
 - AC16 — In every locale, messages shared by both Agents do not name Cherry Support. (verification: renderer)
 - AC17 — The user documentation in both languages describes one Cherry Assistant, how to delete it and how to add it back. It also says who can read diagnostics and run commands in a channel once its permissions are loosened. (verification: docs gate)
 - AC18 — With no Agent left and no session open, the Work page shows "No agents yet" with Add from marketplace and New Agent. They open the marketplace's Agents and the existing creation dialog, and adding an Agent either way ends this state. A session kept from a deleted Agent stays readable. (verification: Electron)
-- AC19 — A channel bound to the Assistant without a mode of its own stores Ask Before Acting, whether it is created already bound or bound later. New channels of other Agents store no mode. (verification: unit)
-- AC20 — After an upgrade every existing channel keeps its stored mode, including none. An edit that keeps the Agent, choosing Inherit from Agent, restoring a backup and restoring an archived Assistant do not apply the default. (verification: unit)
-- AC21 — Moving a channel to the Assistant keeps a mode the user chose for it and otherwise stores Ask Before Acting. Moving it to another Agent keeps the stored mode, as today. (verification: unit)
+- AC19 — A channel bound to the Assistant without a stored mode stores Ask Before Acting, whether it is created already bound or bound later. New channels of other Agents store no mode. (verification: unit)
+- AC20 — After an upgrade every existing channel keeps its stored mode, including null. On a channel already bound to the Assistant, choosing Inherit from Agent stores null, and later edits that keep the Agent leave it null. Restoring a backup and restoring an archived Assistant do not apply the default. (verification: unit)
+- AC21 — Moving a channel to the Assistant keeps a stored mode. Null becomes Ask Before Acting, including when the user had picked Inherit from Agent for the previous Agent, and so does a mode the Assistant's runtime does not support. Moving it to another Agent keeps the stored mode, as today. (verification: unit)
 - AC22 — In a channel turn with Ask Before Acting, `product_info` and `navigate` run on both runtimes. Every shell command is denied on Pi Durable, and every one that asks for approval is denied on the Claude Agent runtime. (verification: unit)
 - AC23 — While a channel is bound to the Assistant, its permission setting shows one line saying who can have it run commands on this computer. The line follows the allowlist and does not appear for other Agents. (verification: renderer)
+- AC24 — An Auto Approve choice stored for `diagnose` or `apply_setting` before the upgrade is kept, and applies in the Assistant's channels as it does in Support's. Without it, both tools are denied there outside Full Access. (verification: unit)
 
 ## Risks
 
