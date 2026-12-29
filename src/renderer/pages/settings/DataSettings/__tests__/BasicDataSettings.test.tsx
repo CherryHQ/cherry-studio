@@ -1,15 +1,11 @@
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 
-import type * as ClearCachePopupModule from '../ClearCachePopup'
-
-const { clearCacheShowMock, indexedDbDatabasesMock, requestMock } = vi.hoisted(() => ({
-  clearCacheShowMock: vi.fn(),
-  indexedDbDatabasesMock: vi.fn(),
+const { requestMock } = vi.hoisted(() => ({
   requestMock: vi.fn()
 }))
 
@@ -37,10 +33,6 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
 
 vi.mock('../BackupPopup', () => ({ default: { show: vi.fn() } }))
 vi.mock('../RestorePopup', () => ({ default: { show: vi.fn() } }))
-vi.mock('../ClearCachePopup', async (importOriginal) => {
-  const actual = await importOriginal<typeof ClearCachePopupModule>()
-  return { ...actual, default: { show: clearCacheShowMock } }
-})
 
 import BasicDataSettings from '../BasicDataSettings'
 
@@ -53,59 +45,22 @@ async function renderSettings() {
 describe('BasicDataSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    indexedDbDatabasesMock.mockResolvedValue([])
-    vi.stubGlobal('indexedDB', { databases: indexedDbDatabasesMock })
-    localStorage.clear()
-    requestMock.mockImplementation((route: string) =>
-      Promise.resolve(
-        route === 'app.cache_cleanup.inspect'
-          ? {
-              results: [
-                {
-                  group: 'normal_cache',
-                  size: { bytes: 0, accuracy: 'estimated', completeness: 'complete' }
-                }
-              ]
-            }
-          : undefined
-      )
-    )
+    requestMock.mockResolvedValue(undefined)
   })
 
-  it('leaves backup and restore actions interactive', async () => {
-    await renderSettings()
+  it('leaves backup and restore actions interactive and omits clear cache', async () => {
+    render(<BasicDataSettings />)
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.get_info'))
 
     expect(screen.getByText('settings.data.backup.skip_file_data_title')).toBeInTheDocument()
+    expect(screen.queryByText('settings.data.clear_cache.title')).not.toBeInTheDocument()
+    expect(requestMock).not.toHaveBeenCalledWith('app.cache_cleanup.inspect', expect.anything())
 
     for (const name of ['settings.general.backup.button', 'settings.general.restore.button']) {
       const action = screen.getByRole('button', { name })
       expect(action).toBeEnabled()
       expect(action.closest('[inert]')).toBeNull()
     }
-  })
-
-  it('continues non-v1 cleanup when the legacy retry marker cannot be written', async () => {
-    await renderSettings()
-    fireEvent.click(screen.getByRole('button', { name: 'common.clear' }))
-    await waitFor(() => expect(clearCacheShowMock).toHaveBeenCalledOnce())
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
-      throw new DOMException('quota exceeded', 'QuotaExceededError')
-    })
-    requestMock.mockResolvedValueOnce({
-      results: [{ group: 'normal_cache', status: 'cleared' }]
-    })
-    const onClear = clearCacheShowMock.mock.calls[0][0].onClear as (
-      groups: Array<'normal_cache' | 'legacy_v1'>
-    ) => Promise<Array<'normal_cache' | 'legacy_v1'>>
-
-    let remaining: Array<'normal_cache' | 'legacy_v1'> | undefined
-    await act(async () => {
-      remaining = await onClear(['normal_cache', 'legacy_v1'])
-    })
-
-    expect(remaining).toEqual(['legacy_v1'])
-    expect(requestMock).toHaveBeenCalledWith('app.cache_cleanup.run', { groups: ['normal_cache'] })
-    expect(toast.warning).toHaveBeenCalledWith('settings.data.clear_cache.partial_success')
   })
 
   it('does not send IPC when the renderer confirmation is cancelled', async () => {

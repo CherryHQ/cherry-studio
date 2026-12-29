@@ -195,6 +195,19 @@ export async function measurePaths(
     }
   }
 
+  // A parent walk already measures every descendant that shares its exclusions.
+  for (const [key, target] of uniqueTargets) {
+    let parent = path.dirname(key)
+    while (parent !== path.dirname(parent)) {
+      const ancestor = uniqueTargets.get(parent)
+      if (ancestor && ancestor.excludedPaths === target.excludedPaths) {
+        uniqueTargets.delete(key)
+        break
+      }
+      parent = path.dirname(parent)
+    }
+  }
+
   const emptyExclusions: ReadonlySet<string> = new Set()
   const exclusionCache = new Map<ReadonlySet<string>, Promise<ReadonlySet<string>>>()
   const getCanonicalExclusions = (excludedPaths?: ReadonlySet<string>): Promise<ReadonlySet<string>> => {

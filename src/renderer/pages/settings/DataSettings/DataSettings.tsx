@@ -1,5 +1,5 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { BookOpen, CloudUpload, FileText, FolderCog, FolderInput, Import, Server } from 'lucide-react'
+import { BookOpen, CloudUpload, FileText, FolderCog, FolderInput, HardDrive, Import, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { type FC, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -12,6 +12,7 @@ import {
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
 import type { AppRouter } from '@renderer/types/router'
+import { cn } from '@renderer/utils/style'
 
 import { SettingsSubmenu, SettingsSubmenuItem } from '../SettingsSubmenu'
 import BasicDataSettings from './BasicDataSettings'
@@ -23,6 +24,7 @@ const dataRouteApi = getRouteApi('/settings/data')
 const ExportMenuOptions = lazy(() => import('./ExportMenuSettings'))
 const JoplinSettings = lazy(() => import('./JoplinSettings'))
 const LocalBackupSettings = lazy(() => import('./LocalBackupSettings'))
+const LocalStorageSettings = lazy(() => import('./LocalStorageSettings/LocalStorageSettings'))
 const MarkdownExportSettings = lazy(() => import('./MarkdownExportSettings'))
 const NotionSettings = lazy(() => import('./NotionSettings'))
 const NutstoreSettings = lazy(() => import('./NutstoreSettings'))
@@ -50,7 +52,9 @@ const DataSettings: FC = () => {
   const menu = panelParam ?? DEFAULT_DATA_PANEL
 
   const menuItems: DataMenuItem[] = [
+    { key: 'divider_data_management', isDivider: true, text: t('settings.data.divider.data_management') },
     { key: 'data', title: t('settings.data.data.title'), icon: <FolderCog size={16} /> },
+    { key: 'local_storage', title: t('settings.data.local_storage.title'), icon: <HardDrive size={16} /> },
     { key: 'divider_1', isDivider: true, text: t('settings.data.divider.cloud_storage') },
     { key: 'local_backup', title: t('settings.data.local.title'), icon: <FolderCog size={16} /> },
     { key: 'webdav', title: t('settings.data.webdav.title'), icon: <CloudUpload size={16} /> },
@@ -88,7 +92,7 @@ const DataSettings: FC = () => {
           item.isDivider ? (
             <div key={item.key}>
               {index > 0 && <MenuDivider className={settingsSubmenuDividerClassName} />}
-              <div className={settingsSubmenuSectionTitleClassName}>{item.text}</div>
+              <div className={cn(settingsSubmenuSectionTitleClassName, index === 0 && 'first:pt-2')}>{item.text}</div>
             </div>
           ) : (
             <SettingsSubmenuItem
@@ -113,6 +117,7 @@ const DataSettings: FC = () => {
             {menu === 'export_menu' && <ExportMenuOptions />}
             {menu === 'markdown_export' && <MarkdownExportSettings />}
             {menu === 'local_backup' && <LocalBackupSettings />}
+            {menu === 'local_storage' && <LocalStorageSettings />}
             {menu === 'notion' && <NotionSettings />}
             {menu === 'yuque' && <YuqueSettings />}
             {menu === 'joplin' && <JoplinSettings />}

@@ -32,6 +32,41 @@ const cacheCleanupGroupsInputSchema = z
     path: ['groups']
   })
 
+const localStorageCategoryKeySchema = z.enum([
+  'worktrees',
+  'repos',
+  'app_data',
+  'local_models',
+  'dependencies',
+  'cache_logs'
+])
+const localStorageCompletenessSchema = z.enum(['complete', 'partial'])
+const localStorageCategoryUsageSchema = z.object({
+  key: localStorageCategoryKeySchema,
+  bytes: z.number().int().nonnegative().nullable(),
+  completeness: localStorageCompletenessSchema
+})
+const localStorageOverviewSchema = z.object({
+  disk: z.object({
+    freeBytes: z.number().int().nonnegative().nullable()
+  }),
+  categories: z.array(localStorageCategoryUsageSchema),
+  totalBytes: z.number().int().nonnegative(),
+  completeness: localStorageCompletenessSchema,
+  paths: z.object({
+    appDataPath: z.string(),
+    worktreesRoot: z.string(),
+    reposRoot: z.string(),
+    homePath: z.string()
+  }),
+  cacheGroups: z.array(
+    z.object({
+      group: cacheCleanupGroupSchema,
+      size: cacheCleanupSizeSchema
+    })
+  )
+})
+
 export const appRequestSchemas = {
   'app.quit_confirmation.ack': defineRoute({
     input: z.object({ requestId: z.string().min(1) }),
@@ -92,6 +127,10 @@ export const appRequestSchemas = {
         })
       )
     })
+  }),
+  'app.local_storage.inspect_overview': defineRoute({
+    input: z.void(),
+    output: localStorageOverviewSchema
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
   // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.
