@@ -146,6 +146,19 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → OpenAI：** `https://api.router.dog/v1`
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `gpt-6.2-sol`、`claude-sonnet-5.6`、`deepseek-v4.1-flash` 等模型 ID。完整模型列表与价格可查看 [https://router.dog/pricing](https://router.dog/pricing)。
 
+## 使用 PopNow 作为自定义 AI 服务商
+
+[PopNow](https://popnow.ai/) 的 OpenAI 和 Anthropic 兼容对话接口共用一个密钥，按 Token 用美元计费。
+
+1. **创建密钥并充值。** 登录后在 [API 密钥控制台](https://popnow.ai/api/console/keys) 创建密钥。新账户的初始余额为 0 美元，请在首次对话前到 [API 账单页](https://popnow.ai/api/console/billing) 充值。
+2. **添加自定义服务商：**
+   * **提供商名称：** `PopNow`
+   * **API 密钥：** 填入您的 PopNow API 密钥。
+   * **端点设置 → OpenAI：** `https://api.popnow.ai/v1`
+   * **端点设置 → Anthropic：** `https://api.popnow.ai`（Cherry Studio 会自动拼接 `/v1/messages`）。
+3. **选择对话模型。** 点击“同步模型”。`/v1/models` 返回的列表也包含图像、视频和音频模型。对话时请选择以 `/chat` 结尾的模型 ID，也可以手动添加，例如 `anthropic/claude-sonnet-5.6/chat` 或 `google/gemini-3.8-flash/chat`。详见[对话模型与价格](https://popnow.ai/docs/chat)。
+4. **限制输出长度。** 在助手设置中启用“最大 Token 数”，短回复可以先设为 `1024`。PopNow 会按输入量和预计的最大输出量预留费用。未指定 `max_tokens` 时，会按模型的最大输出量预留。即使已充值，预留金额超过可用余额或密钥的消费限额时，仍会返回 HTTP 402。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
