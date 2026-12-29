@@ -281,7 +281,8 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq zsh
           fi
-      - run: pnpm exec vitest run --changed HEAD^1 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # Leave one of the runner's four cores free for timer and subprocess tests.
+      - run: pnpm exec vitest run --changed HEAD^1 --maxWorkers=3 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   main-test-shard:
     name: main-test (${{ matrix.shard }}/2)

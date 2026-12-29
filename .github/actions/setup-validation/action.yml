@@ -1,5 +1,5 @@
 name: Set up validation dependencies
-description: Install the pinned runtime and dependencies using the shared pnpm store cache
+description: Install the pinned runtime and dependencies using the shared pnpm store and workspace build cache
 inputs:
   save-cache:
     description: Allow this job to populate the cache
@@ -41,9 +41,41 @@ runs:
     - name: Install dependencies
       shell: bash
       env:
-        VALIDATION_SKIP_WORKSPACE_BUILD: ${{ inputs.build-workspace == 'false' }}
-      run: |
-        pnpm install --frozen-lockfile
-        if [[ "$VALIDATION_SKIP_WORKSPACE_BUILD" != true ]]; then
-          echo "VALIDATION_WORKSPACE_PREPARED=true" >> "$GITHUB_ENV"
-        fi
+        VALIDATION_SKIP_WORKSPACE_BUILD: "true"
+      run: pnpm install --frozen-lockfile
+    - name: Restore workspace build cache
+      id: workspace-build
+      if: inputs.build-workspace == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          packages/agent-runtime*/dist
+          packages/remote-protocol/dist
+          packages/gen-ui-protocol/dist
+          packages/remote-transport/dist
+          packages/sandbox/dist
+          native/system-speech/dist
+        key: validation-workspace-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'package.json', 'tsconfig*.json', 'patches/**', 'scripts/validation/postinstall.mjs', 'packages/agent-runtime*/**', '!packages/agent-runtime*/**/dist/**', '!packages/agent-runtime*/**/node_modules/**', 'packages/remote-protocol/**', 'packages/gen-ui-protocol/**', 'packages/remote-transport/**', 'packages/sandbox/**', 'native/system-speech/**') }}
+    - name: Build workspace exports
+      if: inputs.build-workspace == 'true' && steps.workspace-build.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VALIDATION_SKIP_WORKSPACE_BUILD: "false"
+      run: pnpm run postinstall
+    - name: Mark workspace exports prepared
+      if: inputs.build-workspace == 'true'
+      shell: bash
+      run: echo "VALIDATION_WORKSPACE_PREPARED=true" >> "$GITHUB_ENV"
+    - name: Save workspace build cache
+      if: inputs.build-workspace == 'true' && inputs.save-cache == 'true' && steps.workspace-build.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          packages/agent-runtime*/dist
+          packages/remote-protocol/dist
+          packages/gen-ui-protocol/dist
+          packages/remote-transport/dist
+          packages/sandbox/dist
+          native/system-speech/dist
+        key: ${{ steps.workspace-build.outputs.cache-primary-key }}

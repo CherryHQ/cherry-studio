@@ -38,9 +38,10 @@ from the plan. Test commands are one Vitest invocation with explicit
 projects; compilers run serially. Local Vitest defaults to two workers, overridable
 through the direct Vitest command or project wrappers' `--maxWorkers` option.
 
-Required workspace packages, including sandbox, are built before typechecks and tests. CI setup marks a
-successful workspace build with `VALIDATION_WORKSPACE_PREPARED=true`, so later groups
-reuse those exports in the same job. Unprepared local validation still builds them.
+Required workspace packages, including sandbox, are built before typechecks and tests. CI setup restores
+inputs-keyed build exports and rebuilds only on a cache miss, then marks a successful
+build with `VALIDATION_WORKSPACE_PREPARED=true` so later groups reuse those exports in
+the same job. Unprepared local validation still builds them.
 Do not run Electron development and Node tests concurrently in one
 worktree. Use isolated worktrees and dependency installations for concurrent agents.
 
@@ -53,7 +54,9 @@ cancelled, missing, or unexpectedly skipped jobs selected by the plan.
 
 PRs compare the checked-out merge commit with its first parent, so earlier commits
 remain covered. When the plan selects lint, affected Vitest tests run alongside the
-static checks. The PR diff's inserted and deleted lines determine the matrix size.
+static checks. Each selected PR test job uses three workers on the four-core Linux
+runner, leaving one core for timer and subprocess tests. The PR diff's inserted and
+deleted lines determine the matrix size.
 Changes below 500 lines use one shard, changes from 500 through 1,999 lines use two,
 and changes of 2,000 lines or more use three. `general-test` requires the matrix to
 succeed when selected. Pushes to `main`
