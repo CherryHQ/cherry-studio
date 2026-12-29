@@ -12,11 +12,12 @@ Status: implemented
 
 ## 决策
 
-`ChatComposer` 让恢复种子始终与其序列化的文本配对，与本就如此的 `AgentComposer` 一致：
+普通草稿所有权重构（#30358，见[输入框草稿所有权](../../implemented/architecture/2026-12-27-composer-draft-ownership.md)）使配对成为结构保证：
 
-- `handleTokensChange` 在每次编辑器更新时把实时输入类 token（`isComposerInputTokenKind`）存入 `draftTokens`。
-- 当界面自行同步芯片（知识库）时，`onTextChange` 采用界面为该文本提供的 token（`surfaceGetDraftRef`，以 `areComposerSerializedTokensEqual` 守卫），使受管同步后的文本不会跑在种子前面。
-- `draftTokens` 加入草稿缓存副作用的依赖数组，纯种子变化也能持久化。空种子时的 `resolveComposerRestoreTokens` 兜底予以保留，用于配对机制覆盖不到的恢复路径（消息编辑草稿、从缓存首次挂载）。
+- `ChatComposer` 从同一份缓存普通草稿快照（编辑消息时为临时草稿）派生 `text` 与 `draftTokens`，不再维护独立镜像状态。
+- 每一次编辑器文档变化——包括抑制了 `onTokensChange` 上报的受管知识库同步——都通过 `onDraftChange`/`handleDocumentChange` 发布一份连贯的 `{ text, tokens }` 序列化，由 `publishDraft` 同步写入快照，因此被前移的引用芯片会带着新偏移与最前面的知识库芯片并存。
+- `handleTokensChange` 因此只负责对账工具状态（并更新临时编辑草稿），不再拥有恢复种子。
+- 空种子时的 `resolveComposerRestoreTokens` 兜底予以保留，用于配对机制覆盖不到的恢复路径（消息编辑草稿、从缓存首次挂载）。
 
 ## 备选方案
 
@@ -27,10 +28,10 @@ Status: implemented
 
 ## 后果
 
-仅 token 变化（序列化文本不变）的编辑仍通过 revision 计数器持久化。文本同步副作用在序列化文本无变化时直接返回，因此种子更新不会触发编辑器重建。修复前已损坏的草稿会保留那句多余文本，直到用户清空输入框；重建不再产生新的损坏。
+仅 token 变化（序列化文本不变）的编辑与文本编辑走同一条同步快照写入。文本同步副作用在序列化文本无变化时直接返回，因此快照更新不会触发编辑器重建。修复前已损坏的草稿会保留那句多余文本，直到用户清空输入框；重建不再产生新的损坏。本 PR 早先的种子镜像实现已在 rebase 到 `main` 时被 #30358 取代；下方的回归测试在新路径上锁定该不变量。
 
 ## 验证
 
-- 回归 — `pnpm vitest run --project renderer src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`：274 个用例通过，包括 `keeps draftTokens paired with the text when the surface syncs a knowledge chip itself`（引用 + 知识库混合重建）与 `leaves draftTokens alone when the reported text is not the surface draft`。
-- `pnpm vitest run --project renderer src/renderer/components/composer/__tests__/ComposerSurface.test.tsx src/renderer/components/composer/variants/__tests__/agentDraftCache.test.ts src/renderer/components/composer/__tests__/composerDraft.test.ts`：234 个用例通过。
+- 回归 — `pnpm vitest run --project renderer src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`：通过，包括 `keeps the restore seed paired when the surface syncs a knowledge chip itself`（引用 + 知识库混合重建，且未触发 `onTokensChange` 上报）。
+- `pnpm vitest run --project renderer src/renderer/components/composer/__tests__/ComposerSurface.test.tsx src/renderer/components/composer/variants/__tests__/agentDraftCache.test.ts src/renderer/components/composer/__tests__/composerDraft.test.ts`：通过。
 - 相关源文件的 `oxlint` 与 `oxfmt --check`：干净。

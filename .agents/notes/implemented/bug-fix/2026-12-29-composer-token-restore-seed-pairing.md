@@ -12,11 +12,12 @@ Plain page switches no longer rebuild the editor since #29524 (`KeepAliveActivit
 
 ## Decision
 
-`ChatComposer` keeps the restore seed paired with the text it was serialized with, mirroring `AgentComposer`:
+The ordinary-draft refactor (#30358, see [composer draft ownership](../../implemented/architecture/2026-12-27-composer-draft-ownership.md)) makes the pairing structural:
 
-- `handleTokensChange` stores the live input-kind tokens (`isComposerInputTokenKind`) into `draftTokens` on every editor update.
-- `onTextChange` adopts the surface's own tokens for the reported text (`surfaceGetDraftRef`, guarded by `areComposerSerializedTokensEqual`) when the surface syncs a chip itself (knowledge bases), so managed-sync text never outruns the seed.
-- `draftTokens` is a draft-cache effect dependency, so seed-only changes persist. The empty-seed `resolveComposerRestoreTokens` fallback is retained for restores that predate the pairing (edited-message drafts, first mount from cache).
+- `ChatComposer` derives `text` and `draftTokens` from one cached ordinary-draft snapshot (or the temporary edit draft), never from separately mirrored state.
+- Every editor document change — including managed knowledge syncs that suppress `onTokensChange` — publishes one coherent `{ text, tokens }` serialization through `onDraftChange`/`handleDocumentChange`, and `publishDraft` writes that snapshot synchronously, so the moved quote keeps its new offset beside the prepended knowledge chip.
+- `handleTokensChange` therefore only reconciles tool-owned state (and updates temporary edit drafts); it no longer owns the restore seed.
+- The empty-seed `resolveComposerRestoreTokens` fallback is retained for restores that predate the pairing (edited-message drafts, first mount from cache).
 
 ## Alternatives considered
 
@@ -27,10 +28,10 @@ Plain page switches no longer rebuild the editor since #29524 (`KeepAliveActivit
 
 ## Consequences
 
-Token-only edits still persist through the revision counter. The text-sync effect early-returns when the serialized text is unchanged, so seed updates never rebuild the editor. Drafts corrupted before this fix keep their stray sentence until the input is cleared; new corruption no longer occurs on rebuild.
+Token-only edits publish through the same synchronous snapshot write as text edits. The text-sync effect early-returns when the serialized text is unchanged, so snapshot updates never rebuild the editor. Drafts corrupted before this fix keep their stray sentence until the input is cleared; new corruption no longer occurs on rebuild. This PR's earlier seed-mirroring implementation was superseded by #30358 during its rebase onto `main`; the regression test below pins the invariant on the new path.
 
 ## Verification
 
-- Regression — `pnpm vitest run --project renderer src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`: 274 passed, including `keeps draftTokens paired with the text when the surface syncs a knowledge chip itself` (mixed quote + knowledge rebuild) and `leaves draftTokens alone when the reported text is not the surface draft`.
-- `pnpm vitest run --project renderer src/renderer/components/composer/__tests__/ComposerSurface.test.tsx src/renderer/components/composer/variants/__tests__/agentDraftCache.test.ts src/renderer/components/composer/__tests__/composerDraft.test.ts`: 234 passed.
+- Regression — `pnpm vitest run --project renderer src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx`: passed, including `keeps the restore seed paired when the surface syncs a knowledge chip itself` (mixed quote + knowledge rebuild without an `onTokensChange` report).
+- `pnpm vitest run --project renderer src/renderer/components/composer/__tests__/ComposerSurface.test.tsx src/renderer/components/composer/variants/__tests__/agentDraftCache.test.ts src/renderer/components/composer/__tests__/composerDraft.test.ts`: passed.
 - `oxlint` and `oxfmt --check` on the touched source files: clean.
