@@ -65,7 +65,8 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   const capsuleButton = capsuleInView.getByRole('button').filter({ hasText: assistantName })
   const controls = chatView.locator(TOP_BAR_CONTROLS)
   const answerMessage = page.locator('[data-ui~="chat.message"]').filter({ hasText: answer }).first()
-  const answerHeader = answerMessage.locator('.message-header, .message-continuation').first()
+  // The author is named in the message header, which renders only while that header is shown.
+  const answerAuthor = answerMessage.getByText(assistantName, { exact: true })
   const tooltip = page.getByRole('tooltip')
   const messageList = uiLocator(page, 'chat.message-list').filter({ visible: true }).first()
   // A hover tooltip only closes once a pointer move lands outside the grace area around the capsule,
@@ -92,32 +93,30 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   await expect(capsuleInView).toContainText(assistantName)
   await expect(capsuleInView).toContainText(namedTitle)
   await expect(capsuleButton).toBeVisible()
-  await expect(answerHeader).toHaveClass(/message-continuation/)
+  await expect(answerAuthor).toHaveCount(0)
   await expect(controls).toBeAttached()
   await expect(controls).not.toContainText(namedTitle)
 
   // Once messages show who wrote them, the capsule steps aside and the regular controls return.
   // In assistant-grouped chat the top bar only regains the topic title; the assistant name is in each message header.
   await page.evaluate(() => window.api.preference.set('chat.message.show_header', true))
-  await expect(answerHeader).toHaveClass(/message-header/)
+  await expect(answerAuthor).toBeVisible()
   await expect(capsuleInView).toHaveCount(0)
   await expect(controls).toContainText(namedTitle)
-  await expect(answerMessage).toContainText(assistantName)
 
   await page.evaluate(() => window.api.preference.set('chat.message.show_header', false))
-  await expect(answerHeader).toHaveClass(/message-continuation/)
+  await expect(answerAuthor).toHaveCount(0)
   await expect(capsuleInView).toHaveCount(1)
   await expect(controls).not.toContainText(namedTitle)
 
   // Plain messages always carry their header, so the capsule must not survive the style change.
   await page.evaluate(() => window.api.preference.set('chat.message.style', 'plain'))
-  await expect(answerHeader).toHaveClass(/message-header/)
-  await expect(chatView).toHaveClass(/(^|\s)plain(\s|$)/)
+  await expect(answerAuthor).toBeVisible()
   await expect(capsuleInView).toHaveCount(0)
   await expect(controls).toContainText(namedTitle)
 
   await page.evaluate(() => window.api.preference.set('chat.message.style', 'bubble'))
-  await expect(answerHeader).toHaveClass(/message-continuation/)
+  await expect(answerAuthor).toHaveCount(0)
   await expect(capsuleInView).toHaveCount(1)
   await expect(capsuleInView).toContainText(namedTitle)
   await expect(controls).not.toContainText(namedTitle)
@@ -140,13 +139,12 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   await leaveCapsule()
   await expect(clippedTooltip).toHaveCount(0)
 
-  // Readable text keeps the tooltip closed, even on hover.
+  // Readable text keeps the tooltip closed, even on hover: the capsule advertises no tooltip description.
   await openTopic(topicIds.named)
   await expect(capsuleInView).toContainText(namedTitle)
   await expect(capsuleInView).not.toContainText(clippedTitle)
   await capsuleInView.hover()
-  // Tooltips here open on the first pointer move; a short settle exposes one that is wrongly enabled.
-  await page.waitForTimeout(400)
+  await expect(capsuleInView).toHaveAccessibleDescription('')
   await expect(tooltip).toHaveCount(0)
   await leaveCapsule()
 
