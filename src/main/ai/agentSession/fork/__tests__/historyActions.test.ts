@@ -105,7 +105,7 @@ it('offers native-backed boundaries and lets edit preparation use a predecessor 
       sessionId,
       page.items.map((row) => row.id)
     ).get(next.id)
-  ).toEqual({ fork: null, edit: null })
+  ).toEqual({ fork: null, edit: null, delete: null })
   const rows = messages.listSessionMessages(sessionId).items
   const actions = readHistoryActions(
     sessionId,
@@ -465,7 +465,10 @@ it('matches full run history across paginated pos-ordered pages and falls back o
       const expected = full.inspect(id)!
       expect(actions.get(id)).toEqual({
         fork: null,
-        edit: expected.role === 'user' ? null : 'invalid_target'
+        edit: expected.role === 'user' ? null : 'invalid_target',
+        // Checkpointed answers are stamped with the live durable context,
+        // so Main locks their deletion even without an input binding.
+        delete: expected.role === 'assistant' ? 'native_input_binding' : null
       })
     }
     cursor = page.nextCursor

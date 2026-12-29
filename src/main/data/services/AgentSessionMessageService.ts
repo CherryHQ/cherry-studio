@@ -50,6 +50,8 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import {
+  isReferenceHistoryRow,
+  isSettledAssistantReply,
   resolveAgentSessionRunHistory,
   type RunEditPlan,
   type RunHistoryRow
@@ -99,6 +101,7 @@ import {
   toFtsMatchQuery
 } from '@main/utils/trigramFtsQuery'
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
+import { type AgentSessionDeleteFailureReason } from '@shared/ai/agentSessionDelete'
 import {
   AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES,
   type AgentSessionDeliveryEnvelope,
@@ -1041,6 +1044,381 @@ export class AgentSessionMessageService {
     )
   }
 
+  /**
+   * A native binding only blocks deletion while its context is still live. After a
+   * detached archive is marked reclaimable the native thread is gone, so the product
+   * row can be removed and stays out of the replacement's next reference prompt.
+   *
+   * Once a replacement has delivered its reference handoff the admitted history is
+   * already inside the live native thread, so removing the product row no longer
+   * repairs the native context. Keep the lock for messages that handoff actually
+   * admitted (see `isHandoffLockedMessageTx`) and route recovery through
+   * fork-from-before; messages on branches the handoff never walked stay deletable.
+   */
+  private isContextBoundTx(tx: DbOrTx, contextId: string): boolean {
+    const row = tx
+      .select({ status: agentSessionContextTable.status })
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.id, contextId))
+      .get()
+    if (!row) return false
+    return row.status !== 'reclaimable'
+  }
+
+  /**
+   * A turn is in flight from DB-visible facts alone: a cross-session delivery
+   * still accepted/delivering, or the pending/streaming assistant row that
+   * dispatch persistence writes before admission reads reference history.
+   * The latter is what makes the ordinary interactive retry window visible
+   * to this guard — no delivery row exists on that path yet.
+   */
+  private hasInFlightTurnTx(tx: DbOrTx, sessionId: string): boolean {
+    const delivery = tx
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])
+        )
+      )
+      .limit(1)
+      .get()
+    if (delivery) return true
+    const pendingReply = tx
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'assistant'),
+          inArray(sessionMessagesTable.status, ['pending', 'streaming'])
+        )
+      )
+      .limit(1)
+      .get()
+    return Boolean(pendingReply)
+  }
+
+  /**
+   * Candidates a live replacement context's reference handoff has admitted
+   * (delivered) or is about to admit while a turn is in flight (pending).
+   * Admission mirrors the producer in `sessionHistory.ts`: only the
+   * cutoff's ancestry, only rows after its last `data-clear` boundary, and
+   * only reference-history rows not covered by a locally handled input.
+   * The walk is a recursive CTE over that ancestry — never a whole-session
+   * load — stops at the clear boundary, and stops once every remaining
+   * candidate has been found on the chain, so a page of recent candidates
+   * does not materialize ancestry older than its oldest candidate
+   * (a candidate whose locally handled input sits above that stop point
+   * therefore stays locked, the same conservative direction as budget
+   * trimming). Excluded siblings and pre-clear replies stay deletable.
+   * Budget trimming in the producer can only drop rows from the submitted
+   * slice; those stay locked here (conservative: refusing a delete is
+   * recoverable via fork, admitting a flagged reply into a native thread
+   * is not).
+   */
+  private handoffLockedCandidateIdsTx(tx: DbOrTx, sessionId: string, candidateIds: readonly string[]): Set<string> {
+    const locked = new Set<string>()
+    const remaining = new Set(candidateIds)
+    if (!remaining.size) return locked
+    const contexts = tx
+      .select({
+        handoffCutoffMessageId: agentSessionContextTable.handoffCutoffMessageId,
+        handoffStatus: agentSessionContextTable.handoffStatus
+      })
+      .from(agentSessionContextTable)
+      .where(
+        and(
+          eq(agentSessionContextTable.sessionId, sessionId),
+          ne(agentSessionContextTable.status, 'reclaimable'),
+          inArray(agentSessionContextTable.handoffStatus, ['delivered', 'pending']),
+          isNotNull(agentSessionContextTable.handoffCutoffMessageId)
+        )
+      )
+      .all()
+    if (!contexts.length) return locked
+    const inFlight =
+      contexts.some((context) => context.handoffStatus === 'pending') && this.hasInFlightTurnTx(tx, sessionId)
+    for (const context of contexts) {
+      if (!remaining.size) break
+      if (context.handoffStatus !== 'delivered' && !inFlight) continue
+      const cutoff = context.handoffCutoffMessageId
+      if (!cutoff) continue
+      const candidateIds = sql.join(
+        [...remaining].map((id) => sql`${id}`),
+        sql`, `
+      )
+      const rows = tx.all<{
+        id: string
+        parentId: string | null
+        role: string
+        status: string
+        deliveryStatus: string | null
+        locallyHandled: number
+        hasClear: number
+      }>(sql`
+        WITH RECURSIVE walk(id, parent_id, role, status, delivery_status, locally_handled, has_clear, found_count) AS (
+          SELECT m.id, m.parent_id, m.role, m.status, m.delivery_status,
+            coalesce(json_extract(m.data, '$.locallyHandled'), 0),
+            CASE WHEN EXISTS (
+              SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
+            ) THEN 1 ELSE 0 END,
+            CASE WHEN m.id IN (${candidateIds}) THEN 1 ELSE 0 END
+          FROM agent_session_message m
+          WHERE m.session_id = ${sessionId} AND m.id = ${cutoff}
+          UNION
+          SELECT m.id, m.parent_id, m.role, m.status, m.delivery_status,
+            coalesce(json_extract(m.data, '$.locallyHandled'), 0),
+            CASE WHEN EXISTS (
+              SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
+            ) THEN 1 ELSE 0 END,
+            w.found_count + CASE WHEN m.id IN (${candidateIds}) THEN 1 ELSE 0 END
+          FROM walk w
+          JOIN agent_session_message m ON m.id = w.parent_id
+          WHERE m.session_id = ${sessionId} AND w.has_clear = 0 AND m.role != 'root' AND w.found_count < ${remaining.size}
+        )
+        SELECT id, parent_id AS parentId, role, status, delivery_status AS deliveryStatus,
+          locally_handled AS locallyHandled, has_clear AS hasClear
+        FROM walk
+      `)
+      if (!rows.length) continue
+      const byId = new Map(rows.map((row) => [row.id, row]))
+      const ordered: typeof rows = []
+      const visited = new Set<string>()
+      let cursor: (typeof rows)[number] | undefined = byId.get(cutoff)
+      while (cursor && !visited.has(cursor.id)) {
+        visited.add(cursor.id)
+        ordered.push(cursor)
+        cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
+      }
+      ordered.reverse()
+      const clearIndex = ordered.findLastIndex((row) => row.hasClear === 1)
+      let locallyHandled = false
+      for (const row of ordered.slice(clearIndex + 1)) {
+        if (row.role === 'user') locallyHandled = row.locallyHandled === 1
+        if (locallyHandled || !remaining.has(row.id)) continue
+        if (!isReferenceHistoryRow(row)) continue
+        locked.add(row.id)
+        remaining.delete(row.id)
+      }
+    }
+    return locked
+  }
+
+  /**
+   * Whether deleting `messageId` would leave its content inside a live
+   * native thread: a delivered handoff already admitted it, or a pending
+   * handoff covers it while a turn is in flight (the replacement may have
+   * copied it into a prepared prompt that deleting the row cannot recall).
+   * An idle pending handoff does not lock: the next attempt re-reads
+   * reference history, so deletion before that read is the supported
+   * recovery path.
+   */
+  private isHandoffLockedMessageTx(tx: DbOrTx, sessionId: string, messageId: string): boolean {
+    return this.handoffLockedCandidateIdsTx(tx, sessionId, [messageId]).has(messageId)
+  }
+
+  private boundContextStatusesTx(tx: DbOrTx, contextIds: readonly string[]): Map<string, string | undefined> {
+    const statuses = new Map<string, string | undefined>()
+    if (!contextIds.length) return statuses
+    const unique = [...new Set(contextIds)]
+    for (let index = 0; index < unique.length; index += SQLITE_INARRAY_CHUNK) {
+      const rows = tx
+        .select({ id: agentSessionContextTable.id, status: agentSessionContextTable.status })
+        .from(agentSessionContextTable)
+        .where(inArray(agentSessionContextTable.id, unique.slice(index, index + SQLITE_INARRAY_CHUNK)))
+        .all()
+      for (const row of rows) statuses.set(row.id, row.status)
+    }
+    for (const id of unique) if (!statuses.has(id)) statuses.set(id, undefined)
+    return statuses
+  }
+
+  /**
+   * Main's deletion eligibility for a batch of history rows. Mirrors
+   * `deleteSessionMessageTx` so the renderer never offers Delete for a row Main
+   * would reject with a native-input lock. Returns null when deletion is allowed.
+   */
+  readDeleteFailures(
+    sessionId: string,
+    messageIds: readonly string[]
+  ): Map<string, AgentSessionDeleteFailureReason | null> {
+    const result = new Map<string, AgentSessionDeleteFailureReason | null>()
+    if (!messageIds.length) return result
+    const db = application.get('DbService').getDb()
+    const uniqueIds = [...new Set(messageIds)]
+    const rows = new Map<
+      string,
+      {
+        role: string
+        status: string
+        parentId: string | null
+        contextId: string | null
+        inputContextId: string | null
+        deliveryStatus: string | null
+        replyId: string | null
+        nativeInputId: string | null
+        pos: number | null
+        nativePlaced: number | null
+        locallyHandled: number | null
+      }
+    >()
+    for (let index = 0; index < uniqueIds.length; index += SQLITE_INARRAY_CHUNK) {
+      const batch = db
+        .select({
+          id: sessionMessagesTable.id,
+          role: sessionMessagesTable.role,
+          status: sessionMessagesTable.status,
+          parentId: sessionMessagesTable.parentId,
+          contextId: sessionMessagesTable.contextId,
+          inputContextId: sessionMessagesTable.inputContextId,
+          deliveryStatus: sessionMessagesTable.deliveryStatus,
+          replyId: sessionMessagesTable.replyId,
+          nativeInputId: sessionMessagesTable.nativeInputId,
+          pos: sessionMessagesTable.pos,
+          nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
+          locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`
+        })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, uniqueIds.slice(index, index + SQLITE_INARRAY_CHUNK))
+          )
+        )
+        .all()
+      for (const row of batch) rows.set(row.id, row)
+    }
+    const parentIds = [
+      ...new Set(
+        [...rows.values()]
+          .filter((row) => row.role === 'assistant' && row.parentId)
+          .map((row) => row.parentId as string)
+      )
+    ]
+    const parents = new Map<string, { inputContextId: string | null; nativeSessionId: string | null }>()
+    for (let index = 0; index < parentIds.length; index += SQLITE_INARRAY_CHUNK) {
+      const batch = db
+        .select({
+          id: sessionMessagesTable.id,
+          inputContextId: sessionMessagesTable.inputContextId,
+          nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`
+        })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, parentIds.slice(index, index + SQLITE_INARRAY_CHUNK))
+          )
+        )
+        .all()
+      for (const row of batch) parents.set(row.id, row)
+    }
+    const contextIds = [
+      ...[...rows.values()].flatMap((row) => [row.inputContextId, row.contextId]),
+      ...[...parents.values()].map((row) => row.inputContextId)
+    ].filter((id): id is string => Boolean(id))
+    const statuses = this.boundContextStatusesTx(db, contextIds)
+    // The write guard checks delivery anchors across sessions (the request row
+    // lives under the receiver session). Mirror it here so the history read
+    // never advertises Delete for a sender row Main would reject while the
+    // cross-session delivery is pending.
+    const pendingAnchors = new Set<string>()
+    const pending = db
+      .select({ anchor: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.deliveryReplyAnchor')` })
+      .from(sessionMessagesTable)
+      .where(inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES]))
+      .all()
+    for (const row of pending) if (row.anchor) pendingAnchors.add(row.anchor)
+    const handoffLocked = this.handoffLockedCandidateIdsTx(db, sessionId, uniqueIds)
+    for (const id of uniqueIds) {
+      const row = rows.get(id)
+      if (!row) {
+        result.set(id, null)
+        continue
+      }
+      if (row.role === 'root') {
+        result.set(id, 'conversation_root')
+        continue
+      }
+      if (
+        row.deliveryStatus &&
+        (AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES as readonly string[]).includes(row.deliveryStatus)
+      ) {
+        result.set(id, 'delivery_in_flight')
+        continue
+      }
+      // A live handoff admitted this row into a native thread (migrated rows
+      // have no surviving binding to consult, so this check is unconditional
+      // on the row's own or parent binding).
+      if (handoffLocked.has(id)) {
+        result.set(id, 'native_input_binding')
+        continue
+      }
+      // A settled reply whose own `contextId` points at a live context is
+      // inside that native thread even when neither it nor its parent
+      // carries an input binding: native Pi Durable forks restore
+      // `contextId` on copied rows without `inputContextId`, and ordinary
+      // local (Codex) turns record ownership the same way. Mirror the
+      // write guard in `deleteSessionMessageTx`.
+      if (
+        isSettledAssistantReply(row) &&
+        row.contextId &&
+        statuses.get(row.contextId) !== undefined &&
+        statuses.get(row.contextId) !== 'reclaimable'
+      ) {
+        result.set(id, 'native_input_binding')
+        continue
+      }
+      if (row.inputContextId) {
+        // Mirror the withdrawn-followup release in the write guard: a paused
+        // user row with no receipt, placement, delivery or reply may delete
+        // its binding in the delete transaction when release would succeed.
+        const withdrawn =
+          row.role === 'user' &&
+          row.status === 'paused' &&
+          row.deliveryStatus === null &&
+          row.replyId === null &&
+          !row.nativePlaced &&
+          !this.replyTo(sessionId, id, db)
+        if (withdrawn) {
+          if (row.nativeInputId !== null || row.pos !== null || row.locallyHandled === 1) {
+            result.set(id, 'native_input_binding')
+            continue
+          }
+        } else if (
+          statuses.get(row.inputContextId) !== undefined &&
+          statuses.get(row.inputContextId) !== 'reclaimable'
+        ) {
+          result.set(id, 'native_input_binding')
+          continue
+        }
+      }
+      if (pendingAnchors.has(id)) {
+        result.set(id, 'native_input_binding')
+        continue
+      }
+      if (row.role === 'assistant' && row.parentId) {
+        const parent = parents.get(row.parentId)
+        if (parent?.nativeSessionId || pendingAnchors.has(row.parentId)) {
+          result.set(id, 'native_input_binding')
+          continue
+        }
+        if (
+          parent?.inputContextId &&
+          statuses.get(parent.inputContextId) !== undefined &&
+          statuses.get(parent.inputContextId) !== 'reclaimable'
+        ) {
+          result.set(id, 'native_input_binding')
+          continue
+        }
+      }
+      result.set(id, null)
+    }
+    return result
+  }
+
   /** Records the reply Main opened for each input; a regenerated reply replaces the previous one. */
   linkReply(sessionId: string, inputIds: readonly string[], replyId: string): void {
     if (!inputIds.length) return
@@ -1605,7 +1983,8 @@ export class AgentSessionMessageService {
       .get()
     if (!source || (source.contextId && !this.releaseInputBindingTx(tx, sessionId, message.id, source.contextId)))
       throw DataApiErrorFactory.resourceLocked('Message', message.id, 'a changed or already resent input')
-    this.deleteSessionMessageTx(tx, sessionId, message.id)
+    // Withdrawal and binding release were just proved above in this tx.
+    this.deleteSessionMessageTx(tx, sessionId, message.id, { skipHandoffLock: true })
   }
 
   discardStagedFollowup(sessionId: string, messageId: string, contextId: string): void {
@@ -1625,8 +2004,10 @@ export class AgentSessionMessageService {
           )
         )
         .get()
+      // The runtime discarded this staged followup and its binding was just
+      // released above; it was never admitted into the native thread.
       if (staged && this.releaseInputBindingTx(tx, sessionId, messageId, contextId))
-        this.deleteSessionMessageTx(tx, sessionId, messageId)
+        this.deleteSessionMessageTx(tx, sessionId, messageId, { skipHandoffLock: true })
     })
   }
 
@@ -3987,12 +4368,14 @@ export class AgentSessionMessageService {
   deleteSessionMessageTx(
     tx: DbOrTx,
     sessionId: string,
-    messageId: string
+    messageId: string,
+    options?: { skipHandoffLock?: boolean }
   ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean } {
     const existing = tx
       .select({
         role: sessionMessagesTable.role,
         parentId: sessionMessagesTable.parentId,
+        contextId: sessionMessagesTable.contextId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
         status: sessionMessagesTable.status,
@@ -4020,22 +4403,88 @@ export class AgentSessionMessageService {
       )
       .limit(1)
       .get()
+    if (ownsPendingReply) {
+      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+    }
     // A paused user row records withdrawal before receipt. Keep uncertain submissions
-    // and legacy parent-only replies locked even when there is no timeline position.
-    if (existing?.inputContextId || ownsPendingReply) {
+    // and legacy parent-only replies locked even when there is no timeline position,
+    // but let a withdrawn row release its binding in this transaction. A live
+    // (non-reclaimable) binding otherwise locks; a reclaimable one falls through
+    // to the handoff check below.
+    if (existing?.inputContextId) {
       const withdrawn =
-        !ownsPendingReply &&
-        existing?.role === 'user' &&
+        existing.role === 'user' &&
         existing.status === 'paused' &&
         existing.deliveryStatus === null &&
         existing.replyId === null &&
         !existing.nativePlaced &&
         !this.replyTo(sessionId, messageId, tx)
-      if (
-        !withdrawn ||
-        !existing.inputContextId ||
-        !this.releaseInputBindingTx(tx, sessionId, messageId, existing.inputContextId)
-      ) {
+      if (withdrawn) {
+        if (!this.releaseInputBindingTx(tx, sessionId, messageId, existing.inputContextId)) {
+          throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+        }
+      } else if (this.isContextBoundTx(tx, existing.inputContextId)) {
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
+    }
+    // A settled reply owned by a live context through its own `contextId`
+    // is already inside that native thread, even with no input binding on
+    // the reply or its preceding input: native Pi Durable forks restore
+    // `contextId` on copied messages (`AgentSessionForkService.commitTx`
+    // stamps the child context back onto rows inserted without
+    // `inputContextId`), and ordinary local Codex turns stamp ownership
+    // the same way. Deleting the product row would leave the flagged
+    // reply in the live thread, so refuse while the context is live and
+    // allow it again once the context is reclaimable. Pending/streaming
+    // replies are not settled admissions and stay deletable here.
+    if (
+      existing &&
+      isSettledAssistantReply(existing) &&
+      existing.contextId &&
+      this.isContextBoundTx(tx, existing.contextId)
+    ) {
+      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+    }
+    // A replacement handoff that already admitted this row (or a pending one
+    // while a turn is in flight) puts its content inside a live native
+    // thread, so deleting the product row would leave the flagged content
+    // in place for the next native turn. This is unconditional on the row's
+    // own binding: migrated history has no surviving binding, yet a fresh
+    // context replays it through exactly this handoff. Internal cleanup
+    // callers that already proved withdrawal/discarding and released the
+    // binding in the same transaction pass `skipHandoffLock`.
+    if (existing && !options?.skipHandoffLock && this.isHandoffLockedMessageTx(tx, sessionId, messageId)) {
+      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+    }
+    // Agent recovery (#20174): deleting a settled assistant reply while its
+    // preceding input is still natively bound leaves the native thread intact.
+    // A warm send reuses the native follow-up handle and a cold send resumes
+    // the same thread, so the flagged content triggers the same rejection
+    // after the product row disappears. Fail fast and route recovery through
+    // a verified clean native checkpoint (fork-from-before) instead of
+    // presenting deletion as a retry fix.
+    if (existing?.role === 'assistant' && existing?.parentId) {
+      const parent = tx
+        .select({
+          inputContextId: sessionMessagesTable.inputContextId,
+          nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`
+        })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, existing.parentId)))
+        .get()
+      const parentBound = parent?.inputContextId ? this.isContextBoundTx(tx, parent.inputContextId) : false
+      const parentPendingAnchor = tx
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            sql`json_extract(${sessionMessagesTable.data}, '$.deliveryReplyAnchor') = ${existing.parentId}`,
+            inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])
+          )
+        )
+        .limit(1)
+        .get()
+      if (parentBound || parent?.nativeSessionId || parentPendingAnchor) {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
     }

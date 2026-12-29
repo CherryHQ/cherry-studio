@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-agent-poisoned-history-recovery.md
+2026-11-29-agent-poisoned-history-recovery.md: b6c59d4c7569d618d127c592009b1015833891ea
+2026-11-29-agent-poisoned-history-recovery.zh.md: 8758bd0fcfa9607648587f20f2115ab287a5929a

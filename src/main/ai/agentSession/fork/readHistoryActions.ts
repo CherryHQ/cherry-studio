@@ -1,5 +1,6 @@
 import { agentService } from '@data/services/AgentService'
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { isTaskRunForkReply } from '@data/services/agentSessionRunHistory'
 import { agentSessionService } from '@data/services/AgentSessionService'
 
@@ -13,8 +14,13 @@ export function readHistoryActions(
   if (messageIds.length === 0) return new Map()
   const session = knownSession ?? agentSessionService.getById(sessionId)
   const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+  const boundaries = agentSessionForkService.readHistoryBoundaries(sessionId, messageIds)
+  const deletes = agentSessionMessageService.readDeleteFailures(
+    sessionId,
+    boundaries.map((row) => row.id)
+  )
   return new Map(
-    agentSessionForkService.readHistoryBoundaries(sessionId, messageIds).map((row) => [
+    boundaries.map((row) => [
       row.id,
       {
         fork: agent
@@ -22,7 +28,8 @@ export function readHistoryActions(
           : row.role === 'user'
             ? 'not_turn_boundary'
             : 'unsupported_checkpoint',
-        edit: resolveEditAvailability(row.edit)
+        edit: resolveEditAvailability(row.edit),
+        delete: deletes.get(row.id) ?? null
       }
     ])
   )
