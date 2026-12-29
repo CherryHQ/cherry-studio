@@ -15,7 +15,7 @@ Vitest 与其他开发工具一样，仍运行在系统 Node 上。`tests/electr
 - 消息经 `seroval` 以 JSON 传输。Electron 的 V8 写出的结构化克隆格式比 Node 26 能读取的更新，因此 Vitest 的默认编码会失败。
 - worker 中的 `process.execPath` 指向系统 Node。如果环境中缺少 `ELECTRON_RUN_AS_NODE`，用 Electron 启动的子进程会作为应用打开并弹出错误对话框。
 - `scripts` 和 `docs-content-mapper` 测试的是开发工具，因此留在系统 Node 上。`remote-transport` 也留在系统 Node 上，因为它的测试模拟移动端，需要 Electron 加密模块不支持的 ChaCha20-Poly1305。
-- 在 Linux 上，`tests/electronPool/linuxSharpTests.json` 列出的 22 个文件通过 `main-sharp` 项目运行在系统 Node 上。`sharp` 自带的 glib 与 Electron 加载的 glib 冲突，解码图片会使 worker 崩溃（[#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)）。
+- 在 Linux 上，`tests/electronPool/linuxSharpTests.json` 列出的文件通过 `main-sharp` 项目运行在系统 Node 上。`sharp` 自带的 glib 与 Electron 加载的 glib 冲突，解码图片会使 worker 崩溃（[#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)）。
 
 ## 考虑过的替代方案
 

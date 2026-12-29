@@ -15,7 +15,7 @@ Vitest stays on the system Node, like the other development tools. The custom po
 - Messages travel as JSON through `seroval`. Electron's V8 writes a newer structured-clone format than Node 26 reads, so Vitest's default encoding fails.
 - `process.execPath` in a worker points at the system Node. Without `ELECTRON_RUN_AS_NODE` in its environment, a child process on Electron opens as an app and shows error dialogs.
 - `scripts` and `docs-content-mapper` stay on the system Node because they test development tools. `remote-transport` stays there because its tests stand in for the mobile client and need ChaCha20-Poly1305, which Electron's crypto lacks.
-- On Linux, the 22 files in `tests/electronPool/linuxSharpTests.json` run on the system Node in the `main-sharp` project. `sharp` bundles a glib that clashes with the one Electron loads, and decoding an image kills the worker ([#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)).
+- On Linux, the files listed in `tests/electronPool/linuxSharpTests.json` run on the system Node in the `main-sharp` project. `sharp` bundles a glib that clashes with the one Electron loads, and decoding an image kills the worker ([#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)).
 
 ## Alternatives considered
 
