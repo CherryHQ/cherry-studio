@@ -6,6 +6,7 @@ import { flattenedVerify } from 'jose'
 import semver from 'semver'
 import * as z from 'zod'
 
+import { mapWorkerSlots } from '../../../../../shared/utils/pluginWorkerSlots'
 import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
 import {
   approvals,
@@ -50,8 +51,7 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
     native: Object.keys(extension.native).sort(),
     workers: extension.workers && {
       protocol: extension.workers.protocol,
-      summary: extension.workers.summary?.id,
-      header: extension.workers.header?.id
+      ...mapWorkerSlots((slot) => extension.workers?.[slot]?.id)
     }
   }
   return createHash('sha256').update(JSON.stringify(access)).digest('hex')

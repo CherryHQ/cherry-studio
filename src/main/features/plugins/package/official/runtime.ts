@@ -6,6 +6,7 @@ import { application } from '@application'
 import * as server from '@cherrystudio/plugin-sdk/server'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import { workerSlots } from '@shared/utils/pluginWorkerSlots'
 
 import { officialAccess } from './access'
 import { catalog, namespace } from './contracts'
@@ -51,7 +52,7 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
   let workers: SurfaceWorkers | undefined
   if (extension.workers) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
-    for (const slot of ['summary', 'header'] as const) {
+    for (const slot of workerSlots) {
       const worker = extension.workers[slot]
       if (worker)
         workers[slot] = {
