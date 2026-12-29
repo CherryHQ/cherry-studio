@@ -1,14 +1,16 @@
 import { useNavigate } from '@tanstack/react-router'
 import { AlertTriangle, GitBranch, MessageSquare, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { localStorageSettingsSlot, type LocalStorageSettingsSlotContribution } from '@cherrystudio/plugin-sdk/ui'
 import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import { usePreference } from '@data/hooks/usePreference'
+import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginSchemaSettingsSection } from '@renderer/components/plugins/PluginSchemaSettingsSection'
 import { settingsControlClasses } from '@renderer/components/settingsLayoutStyles'
-import { SettingDivider, SettingGroup } from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingGroup, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { usePluginSchemaSettings } from '@renderer/hooks/plugins/usePluginSchemaSettings'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
@@ -18,13 +20,17 @@ import {
   usePluginNamespaceTranslation,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import { WORKTREE_AUTO_RELEASE_DAYS } from '@shared/types/localStorage'
 import type {
   LocalStorageManagedEnvironment,
   LocalStorageOrphanDirectory,
   LocalStorageOverview
 } from '@shared/types/localStorage'
 
+import { DataSettingsSelect } from '../DataSettingsSelect'
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
 import { formatBytes } from './storageDisplay'
 import {
@@ -36,6 +42,7 @@ import {
   useInventory
 } from './StorageInventory'
 
+const logger = loggerService.withContext('ManagedWorktrees')
 const loadEnvironments = () => ipcApi.request('app.local_storage.list_environments')
 function groupOf(env: LocalStorageManagedEnvironment | LocalStorageOrphanDirectory) {
   if (!('status' in env)) return 'orphan'
@@ -129,6 +136,67 @@ function StoragePluginSettings({
     onStorageCleared: refreshAll
   })
   return <PluginSchemaSettingsSection id={id} form={form} controlClassName={settingsControlClasses.text} />
+}
+
+function RetentionSetting() {
+  const { t } = useTranslation()
+  const [storedDays, setWorktreeAutoReleaseDays] = usePreference('data.local_storage.worktree_auto_release_days', {
+    optimistic: false
+  })
+  const worktreeAutoReleaseDays = WORKTREE_AUTO_RELEASE_DAYS.find((days) => days === storedDays) ?? 0
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  const [saving, setSaving] = useState(false)
+  const saveRetention = async (days: number) => {
+    if (saving || days === worktreeAutoReleaseDays) return
+    setSaving(true)
+    try {
+      if (days > 0 && (!worktreeAutoReleaseDays || days < worktreeAutoReleaseDays)) {
+        const approved = await popup.confirm({
+          title: t('settings.data.local_storage.auto_release.label'),
+          content: t('settings.data.local_storage.auto_release.confirm', { days }),
+          okText: t('common.confirm'),
+          cancelText: t('common.cancel'),
+          okButtonProps: { danger: true }
+        })
+        if (!approved || !mountedRef.current) return
+      }
+      await setWorktreeAutoReleaseDays(days)
+    } catch (error) {
+      logger.warn('Could not save worktree retention', error as Error)
+      toast.error(t('settings.data.local_storage.toast.action_failed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <SettingRow id="setting-data-local-storage-auto-release" className="scroll-mt-6">
+      <div className="min-w-0 flex-1 space-y-0.5 pr-4">
+        <SettingRowTitle>{t('settings.data.local_storage.auto_release.label')}</SettingRowTitle>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {t('settings.data.local_storage.auto_release.description')}
+        </p>
+      </div>
+      <DataSettingsSelect
+        label={t('settings.data.local_storage.auto_release.label')}
+        value={worktreeAutoReleaseDays}
+        disabled={saving}
+        onChange={(value) => void saveRetention(value)}
+        options={WORKTREE_AUTO_RELEASE_DAYS.map((days) => ({
+          value: days,
+          label:
+            days === 0
+              ? t('settings.data.local_storage.auto_release.off')
+              : t('settings.data.local_storage.auto_release.days', { days })
+        }))}
+      />
+    </SettingRow>
+  )
 }
 
 export function ManagedWorktrees({
@@ -342,6 +410,8 @@ export function ManagedWorktrees({
         className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}>
         <SettingDivider className={settingsFlatDividerClassName} />
 
+        <RetentionSetting />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <InventoryList
           {...{ state, onChange, refresh, tabs }}
           loaded={!!snapshot}

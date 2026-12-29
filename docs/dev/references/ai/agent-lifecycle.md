@@ -15,6 +15,13 @@ sources:
   - src/main/data/services/AgentWorkspaceEnvironmentService.ts
   - src/main/ai/agents/WorkspaceEnvironmentService.ts
   - src/main/ai/agents/workspaceStoragePaths.ts
+  - src/main/services/localStorage/environmentActivity.ts
+  - src/main/services/localStorage/environmentCleanup.ts
+  - src/main/services/localStorage/storageRemoval.ts
+  - src/main/services/localStorage/WorkspaceEnvironmentRetentionService.ts
+  - plugins/vcs/src/server/git.ts
+  - plugins/vcs/src/server/repositoryStorageProvider.ts
+  - plugins/vcs/src/server/workspaceStorageProvider.ts
   - plugins/vcs/src/server/worktreeProvisioner.ts
   - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/utils/file/pathIdentity.ts
@@ -310,8 +317,11 @@ provisioner's own opaque lifecycle/release `state` is stored on the host row in
 annotations live in `plugin_entity_state` on entity type
 `workspace_environment` (purged on `plugin.clear_data` or environment deletion).
 Plugins contribute an `AgentWorkspaceProvisioner` through
-`agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
-host never interprets the directory.
+`agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`).
+`AgentWorkspaceStorageProvider` and `AgentRepositoryStorageProvider` separately
+describe managed storage. An environment plugin can omit repository support.
+Main measures directory usage and checks references. The owning plugin
+interprets repository state and performs removal.
 
 `WorkspaceEnvironmentService` owns creation, binding, and release. Native renderer
 commands use `agent.workspace.environment.*` and receive progress through
@@ -322,8 +332,7 @@ window, matched by call ID. Disabling the caller cancels pending creation. Closi
 or pooling its window also cancels the request.
 
 - **Create** validates the provisioner options, runs `provision` outside any
-  transaction, then
-  inserts the `agent_workspace_environment` row with `provisioner_state_json`,
+  transaction, then inserts the `agent_workspace_environment` row with `provisioner_state_json`,
   creates or binds the Session (`workspaceId` stays on the logical workspace while
   `environmentId` points to the environment), and applies optional `entityWrites`
   (`created-environment`) through `applyEntityWriteIntentsTx` in one
@@ -345,14 +354,33 @@ or pooling its window also cancels the request.
   `agent_workspace` claims at or beneath the environment's canonical directory
   (evaluated outside `withWriteTx` with per-path permission isolation) and hold
   a workspace storage path reservation across async provider checks and
-  deletion. Ordinary provisioning calls `reserveDirectory` before taking ownership
-  of its destination. Another environment, retained files or a terminal inside
-  the target blocks removal. Git calls `assertCurrent` after preparing the
-  command and before starting the process. Release clears `provisioner_state_json` and sets `releasedAt` in
-  one transaction. With `keepFiles` the host only stops tracking the directory
-  and leaves it to the user, which also works while the provisioning plugin is
-  inactive. Otherwise the provisioner's `release` removes it; without `force`
-  the host refuses while `inspectRelease` reports risks.
+  deletion. The host supplies `reserveDirectory` for ordinary provisioning.
+  Git calls it before taking ownership of a destination. Older provisioners can
+  omit the call and do not receive that protection. Overlapping environments,
+  retained files and terminal use block removal. Git calls `assertCurrent` after
+  preparing the command and before starting the process.
+  Release clears `provisioner_state_json` and sets `releasedAt` in one transaction.
+  The host broadcasts `app.local_storage.changed` even when the parent has been
+  detached. With `keepFiles` it only stops tracking the directory. That works
+  even while the plugin is inactive. Otherwise the provisioner removes it.
+  Without `force` the host rejects risks reported by `inspectRelease`.
+- **Local Storage** serializes confirmed batch requests and scheduled cleanup
+  in `environmentCleanup`. Both call `WorkspaceEnvironmentService.release`
+  without optional actions such as branch deletion. A batch applies only to
+  confirmed environment IDs. The manual confirmation explains that ordinary
+  Git removal can delete ignored files. Empty orphan directories and unused
+  repositories have separate confirmations and ownership checks.
+- **Retention** defaults to off. The user can select 7, 14, 30 or 90 days.
+  `WorkspaceEnvironmentRetentionService` queues a job on an enabled preference
+  change and registers a 12-hour schedule with JobManager. An unexpected
+  query failure follows the job retry policy. A failure for one directory
+  does not prevent cleanup of other eligible directories.
+- **Unattended release** requires `supportsUnattendedRelease: true`. The host
+  checks directory activity and rechecks it after risk inspection. A recent
+  or unreadable entry blocks release. Git also verifies registration metadata
+  and protects ignored files. A change of policy, cancellation or shutdown
+  revokes pending permission up to command dispatch. Shutdown drains active
+  cleanup. A command already started cannot be undone.
 - **Purging Sessions** and deleting Agents or workspaces only detach references.
   The host records the detachment time in the same transaction as the change.
   The environment and directory remain available after the final reference is
@@ -360,7 +388,6 @@ or pooling its window also cancels the request.
   The permanent-delete dialog cannot release an environment or stop tracking it.
   Users manage detached environments in Local Storage. Removing the final path
   claim, including a workspace without sessions, starts a full retention period.
-  Automatic cleanup defaults to off.
 
 ## Backup and shutdown
 
