@@ -1765,6 +1765,7 @@
   "code_block.more": "Daha Fazla",
   "code_block.preview.invalid_json": "Geçersiz JSON yapılandırması",
   "code_block.run": "Çalıştır",
+  "code_block.run_in_terminal": "Terminalde çalıştır",
   "code_block.split.label": "Bölünmüş Görünüm",
   "code_block.split.restore": "Bölünmüş Görünümü Geri Yükle",
   "code_block.wrap.off": "Satır Kaydırmayı Kapat",

@@ -1765,6 +1765,7 @@
   "code_block.more": "Thêm",
   "code_block.preview.invalid_json": "Cấu hình JSON không hợp lệ",
   "code_block.run": "Chạy",
+  "code_block.run_in_terminal": "Chạy trong terminal",
   "code_block.split.label": "Chia đôi màn hình",
   "code_block.split.restore": "Khôi phục Chế độ chia đôi",
   "code_block.wrap.off": "Mở gói",

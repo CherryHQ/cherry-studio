@@ -1765,6 +1765,7 @@
   "code_block.more": "Mais",
   "code_block.preview.invalid_json": "Configuração JSON inválida",
   "code_block.run": "Executar código",
+  "code_block.run_in_terminal": "Executar no terminal",
   "code_block.split.label": "Dividir visualização",
   "code_block.split.restore": "Cancelar divisão de visualização",
   "code_block.wrap.off": "Desativar quebra de linha",

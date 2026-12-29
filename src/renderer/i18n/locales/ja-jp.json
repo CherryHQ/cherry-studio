@@ -1765,6 +1765,7 @@
   "code_block.more": "もっと",
   "code_block.preview.invalid_json": "JSON 設定の形式が無効です",
   "code_block.run": "コードを実行",
+  "code_block.run_in_terminal": "ターミナルで実行",
   "code_block.split.label": "分割視圖",
   "code_block.split.restore": "分割視圖を解除",
   "code_block.wrap.off": "改行解除",

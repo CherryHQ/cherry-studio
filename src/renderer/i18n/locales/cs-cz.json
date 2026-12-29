@@ -1768,6 +1768,7 @@
   "code_block.more": "Více",
   "code_block.preview.invalid_json": "Neplatná konfigurace JSON",
   "code_block.run": "Spustit",
+  "code_block.run_in_terminal": "Spustit v terminálu",
   "code_block.split.label": "Rozdělené zobrazení",
   "code_block.split.restore": "Obnovit rozdělené zobrazení",
   "code_block.wrap.off": "Zrušit zalamování",
