@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 
 import { application } from '@application'
 import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
@@ -127,6 +128,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
   let sharedCache: Map<string, unknown>
+  let deniedAccess: Record<string, string[]>
   let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
@@ -136,6 +138,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
     persistStore = {}
     sharedCache = new Map()
+    deniedAccess = {}
     volatileCache = new Map()
     catalogServiceOverride = null
     closeConnectionsSpy = vi.fn().mockResolvedValue(undefined)
@@ -195,6 +198,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => {
+            if (key === 'plugin.official.denied_access') return deniedAccess
             if (key === 'agent.skills.external_export.enabled') return false
 
             return undefined
@@ -325,6 +329,42 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(prepare).toHaveBeenCalledOnce()
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
   })
+
+  it.each([true, false])(
+    'checks the protected hook against the manifest (declared: %s) and current grants on every call',
+    async (declared) => {
+      const { id, client } = await officialFixture({
+        access: () => (declared ? [agentContextProviderHook.id] : []),
+        server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+        export default defineServerPlugin({id:'cherry.github',version:'1.0.0',hooks:[{id:agentContextProviderHook.id,onError:'pass'}],
+          setup(ctx) {
+            ctx.hooks.tap(agentContextProviderHook, async ({workspacePath})=>({id:'rep',content:workspacePath}))
+          }
+        })
+      `
+      })
+      manager.configureOfficialPlugins(client(), prepareOfficialServer)
+      await manager.refreshOfficialCatalog()
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      const collect = () => registry.collect(agentContextProviderHook, { workspacePath: tempRoot })
+      if (!declared) {
+        await expect(manager.setEnabled(id, true)).rejects.toThrow('declare')
+        expect(await collect()).toEqual([])
+        return
+      }
+      deniedAccess[id] = [agentContextProviderHook.id]
+      await manager.setEnabled(id, true)
+      expect(await collect()).toEqual([])
+      deniedAccess[id] = []
+      expect(await collect()).toEqual([{ id: 'rep', content: tempRoot }])
+      deniedAccess[id] = [agentContextProviderHook.id]
+      expect(await collect()).toEqual([])
+      await manager.setEnabled(id, false)
+    }
+  )
 
   it('requires both install consent and host approval of these exact Worker bytes on each activation', async () => {
     const worker = 'throw new Error("Main must never run the Worker")'

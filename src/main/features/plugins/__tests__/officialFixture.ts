@@ -16,7 +16,10 @@ import {
 } from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
-export async function officialFixture(entries?: { server: string; worker?: string }, extraId?: string) {
+export async function officialFixture(
+  entries?: { server: string | ((version: string) => string); worker?: string; access?: (version: string) => string[] },
+  extraId?: string
+) {
   const catalog = generateKeyPairSync('ed25519')
   const host = {
     platform: 'linux-x64',
@@ -42,14 +45,13 @@ export async function officialFixture(entries?: { server: string; worker?: strin
   const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
   if (extraId) targets.push({ name: extraId, version: '1.0.0' })
   for (const { name, version } of targets) {
+    const server = typeof entries?.server === 'function' ? entries.server(version) : entries?.server
+    if (entries?.access) manifest.extensions['com.cherryai.studio'].hostAccess = entries.access(version)
     const archive = packFixture(
       new Map([
         ...extra,
         ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
-        [
-          'com.cherryai.studio/server/index.mjs',
-          Buffer.from(entries?.server ?? 'throw new Error("unexpected execution")')
-        ]
+        ['com.cherryai.studio/server/index.mjs', Buffer.from(server ?? 'throw new Error("unexpected execution")')]
       ])
     )
     const sourceSha = 'b'.repeat(40)

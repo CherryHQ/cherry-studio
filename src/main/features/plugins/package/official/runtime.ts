@@ -7,6 +7,7 @@ import * as server from '@cherrystudio/plugin-sdk/server'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
+import { officialAccess } from './access'
 import { catalog, namespace } from './contracts'
 import { linkOfficialServer, serverHostModules } from './link'
 import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
@@ -46,8 +47,9 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
     if (name.startsWith(prefix) && name.endsWith('.html'))
       pages.set(name.slice(prefix.length, -5), new TextDecoder('utf-8', { fatal: true }).decode(bytes))
   }
+  const access = officialAccess(pluginId, extension.hostAccess)
   let workers: SurfaceWorkers | undefined
-  if (extension.workers && pkg.approval?.worker) {
+  if (extension.workers && pkg.approval?.worker && access.allows('ui.worker')) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
     for (const slot of ['summary', 'header'] as const) {
       const worker = extension.workers[slot]
@@ -58,5 +60,5 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
         }
     }
   }
-  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pages, workers)
+  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pages, workers, access)
 }
