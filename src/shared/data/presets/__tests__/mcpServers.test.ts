@@ -228,7 +228,7 @@ describe('PRESET_MCP_SERVERS', () => {
       enabled: true,
       approval: 'auto'
     })
-    expect(resolveMcpSourceToolAccess(installed, { name: 'get_free_3d_model' })).toEqual({
+    expect(resolveMcpSourceToolAccess(installed, { name: 'show_free_3d_model' })).toEqual({
       enabled: true,
       approval: 'auto'
     })
