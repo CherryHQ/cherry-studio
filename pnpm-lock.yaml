@@ -522,6 +522,9 @@ importers:
       '@aws-sdk/lib-storage':
         specifier: 3.998.0
         version: 3.998.0(@aws-sdk/client-s3@3.998.0)
+      '@babel/parser':
+        specifier: 7.29.7
+        version: 7.29.7
       '@babel/runtime':
         specifier: ^7.29.7
         version: 7.29.7
