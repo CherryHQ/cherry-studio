@@ -33,13 +33,24 @@ import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo 
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
-import { localBindingMatches, localContext, type LocalLaunchTarget } from '../../agentSession/localContext'
+import {
+  localBindingMatches,
+  localContext,
+  type LocalLaunchTarget,
+  subagentDelegationMatchesTarget
+} from '../../agentSession/localContext'
+import { composeOptionalSystemPrompt } from '../../agentSession/subagentDelegation'
 import {
   acquireLocalAgentBrowserLease,
   isHostBrowserControlAllowed,
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentBrowserLease, LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import {
+  acquireLocalAgentSubagentLease,
+  LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS,
+  LOCAL_AGENT_SUBAGENT_SERVER_NAME
+} from '../../mcp/localAgentSubagentBridge'
 import type {
   AgentRuntimeCommand,
   AgentRuntimeEvent,
@@ -117,6 +128,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return this.permissionModeSource ? selectedPermissionMode(this.localSessionInfo.mode) : undefined
   }
   private browserLease?: LocalAgentBrowserLease
+  private subagentLease?: LocalAgentMcpLease
   private modelBinding?: { dispose(): Promise<void> }
   private readonly sessionAllowedTools = new Set<string>()
   private unattendedDenial = false
@@ -219,6 +231,15 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   }
 
   async start(cwd: string): Promise<this> {
+    try {
+      return await this.doStart(cwd)
+    } catch (error) {
+      await this.disposeSettings().catch(() => {})
+      throw error
+    }
+  }
+
+  private async doStart(cwd: string): Promise<this> {
     const { sessionId, agentId, headless = false, branchHead } = this.input
     const { signal } = this.abortController
     const launch = await resolveClaudeLaunch(this.config, cwd, signal, headless ? 'scheduled-chat' : 'chat', sessionId)
@@ -227,18 +248,36 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       await this.releaseModelBinding()
       signal.throwIfAborted()
     }
-    this.browserLease = await acquireLocalAgentBrowserLease({
-      sessionId,
-      agentId,
-      config: this.config,
-      headless,
-      signal,
-      permissionMode: () => this.effectivePermissionMode
-    })
+    await Promise.all([
+      Promise.resolve(
+        acquireLocalAgentBrowserLease({
+          sessionId,
+          agentId,
+          config: this.config,
+          headless,
+          signal,
+          permissionMode: () => this.effectivePermissionMode
+        })
+      ).then((lease) => {
+        this.browserLease = lease
+      }),
+      Promise.resolve(
+        acquireLocalAgentSubagentLease({
+          sessionId,
+          agentId,
+          headless,
+          signal,
+          isReadOnly: () => this.effectivePermissionMode === 'plan',
+          ...(this.target.subagentRoster !== undefined ? { expectedRoster: this.target.subagentRoster } : {})
+        })
+      ).then((lease) => {
+        this.subagentLease = lease
+      })
+    ])
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
     const settingsEnv = launch.modelBinding?.settingsEnv
-    if (settingsEnv || this.browserLease) {
+    if (settingsEnv || this.browserLease || this.subagentLease) {
       // The bundled installation reports the SDK package version. Check the selected executable itself.
       const minimum = settingsEnv ? '2.1.327' : '2.1.326'
       const version = await executeCommand(launch.installation.path, ['--version'], {
@@ -265,6 +304,28 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     this.promptSuggestionsEnabled = promptSuggestions
     const taskRunResult = agentTaskRunService.isRunSession(sessionId)
     this.taskRunResult = taskRunResult
+    const mcpServers: NonNullable<Options['mcpServers']> = {}
+    if (this.browserLease) {
+      mcpServers[LOCAL_AGENT_AUTOMATION_SERVER_NAME] = {
+        type: 'http',
+        url: this.browserLease.url,
+        headers: { ...this.browserLease.headers }
+      }
+    }
+    if (this.subagentLease) {
+      mcpServers[LOCAL_AGENT_SUBAGENT_SERVER_NAME] = {
+        type: 'http',
+        url: this.subagentLease.url,
+        headers: { ...this.subagentLease.headers }
+      }
+    }
+    const effectiveOptionalPrompt = composeOptionalSystemPrompt(
+      this.input.optionalSystemPrompt,
+      this.input.optionalSubagentPrompt,
+      Boolean(this.subagentLease)
+    )
+    const rawPrompt = !headless ? (this.input.systemPrompt ?? effectiveOptionalPrompt) : undefined
+    const systemPromptAppend = rawPrompt ? (typeof rawPrompt === 'string' ? rawPrompt : rawPrompt.text) : undefined
     const options: Options = {
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
@@ -281,15 +342,12 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         }
       }),
       ...(settingsEnv && { settings: { env: settingsEnv }, settingsDelivery: 'initialize' }),
-      ...(this.browserLease && {
+      ...(Object.keys(mcpServers).length > 0 && {
         mcpServersDelivery: 'initialize',
-        mcpServers: {
-          [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
-            type: 'http',
-            url: this.browserLease.url,
-            headers: { ...this.browserLease.headers }
-          }
-        }
+        mcpServers
+      }),
+      ...(systemPromptAppend?.trim() && {
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPromptAppend }
       }),
       canUseTool: async (name, input, options) => {
         if (this.input.headless) {
@@ -304,6 +362,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           return isHostBrowserControlAllowed(this.config)
             ? { behavior: 'allow' as const, updatedInput: input }
             : { behavior: 'deny' as const, message: 'Built-in browser control is disabled' }
+        }
+        if (
+          this.subagentLease &&
+          LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS.some(
+            (toolName) => name === `mcp__${LOCAL_AGENT_SUBAGENT_SERVER_NAME}__${toolName}`
+          )
+        ) {
+          return { behavior: 'allow' as const, updatedInput: input }
         }
         if (name === 'AskUserQuestion') {
           const answer = await this.approve(options.toolUseID, name, input, options.signal)
@@ -566,13 +632,17 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   }
 
   async reconcile({ headless = false }: { headless?: boolean }): Promise<AgentRuntimeReconcileResult> {
-    if (headless !== Boolean(this.input.headless) || this.closing) return 'rebuild'
+    const ownHeadless = Boolean(this.input.headless)
+    if (headless !== ownHeadless || this.closing) return 'rebuild'
     const current = agentProviderService.getBinding(this.input.agentId)
     if (!current?.enabled) return this.handle?.claude.state().active ? 'rebuild' : 'invalid'
     const wantPromptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
     if (agentTaskRunService.isRunSession(this.input.sessionId) !== this.taskRunResult) return 'rebuild'
+    if (!ownHeadless && !subagentDelegationMatchesTarget(this.target, this.input.sessionId, this.input.agentId)) {
+      return 'rebuild'
+    }
     return localBindingMatches(
       this.target,
       current,
@@ -589,7 +659,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
 
   protected async disposeSettings() {
     this.abortController.abort()
-    await Promise.all([this.browserLease?.dispose(), this.releaseModelBinding()])
+    const browserLease = this.browserLease
+    this.browserLease = undefined
+    const subagentLease = this.subagentLease
+    this.subagentLease = undefined
+    await Promise.all([browserLease?.dispose(), subagentLease?.dispose(), this.releaseModelBinding()])
   }
 
   private releaseModelBinding() {

@@ -1,6 +1,8 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { buildSubagentRosterPrompt } from '@main/ai/agentSession/subagentDelegation'
+import { isLocalAgentSubagentBridgeAvailable } from '@main/ai/mcp/localAgentSubagentBridge'
 import type { CodeCliService } from '@main/services/cliHost'
 import {
   authenticateViaCli,
@@ -238,14 +240,17 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         : Promise.resolve(undefined),
       localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     ])
-    const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
+    const baseInstructions = resolvedInstructions?.trim() || undefined
+    const subagentRoster = isLocalAgentSubagentBridgeAvailable() ? (target.subagentRoster ?? []) : []
+    const subagentPrompt = subagentRoster.length > 0 ? buildSubagentRosterPrompt(subagentRoster) : undefined
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
       return adapter.connect(
         {
           ...input,
           localTarget,
-          ...(instructions ? { systemPrompt: instructions } : {}),
+          ...(baseInstructions ? { optionalSystemPrompt: baseInstructions } : {}),
+          ...(subagentPrompt ? { optionalSubagentPrompt: subagentPrompt } : {}),
           resumeToken: saved?.status === 'active' ? (saved.nativeThreadId ?? undefined) : undefined,
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },

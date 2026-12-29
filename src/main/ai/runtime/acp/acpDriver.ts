@@ -43,6 +43,8 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
       () =>
         live.start(cwd, input.resumeToken, bypass, input.localPermissionMode, {
           systemPrompt: input.systemPrompt,
+          optionalSystemPrompt: input.optionalSystemPrompt,
+          optionalSubagentPrompt: input.optionalSubagentPrompt,
           additionalDirectories: input.additionalDirectories,
           onConnectionStage: input.onConnectionStage
         }),
