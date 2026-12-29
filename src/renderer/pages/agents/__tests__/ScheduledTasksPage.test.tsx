@@ -624,7 +624,7 @@ it('preserves the history position on Back but re-centers each explicit View run
     page: 1
   })
   try {
-    renderTaskTab()
+    const tab = renderTaskTab()
     const other = await screen.findByText('Another report')
     expect(scroll).toHaveBeenCalledTimes(1)
     const history = screen.getByText('Original target')
@@ -643,6 +643,11 @@ it('preserves the history position on Back but re-centers each explicit View run
       expect(scroll).toHaveBeenCalledTimes(n)
       expect(scroll.mock.contexts.at(-1)).toContainElement(history)
     }
+    await user.click(other)
+    tab.navigate({ taskId: 'task', runId: 'older-run', focusId: 'notification' })
+    expect(history).toBeVisible()
+    expect(scroll).toHaveBeenCalledTimes(4)
+    expect(scroll.mock.contexts.at(-1)).toContainElement(history)
   } finally {
     Element.prototype.scrollIntoView = original
   }

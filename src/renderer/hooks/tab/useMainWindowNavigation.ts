@@ -4,6 +4,7 @@ import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import {
   EXTENSIONS_ROUTE_PREFIX,
   isExtensionsPath,
@@ -17,6 +18,11 @@ import { useTabs } from './useTabs'
 
 function redirectLegacyCodePath(path: string): string {
   return path.replace(/^\/app\/code(?=\?|$)/, '/settings/local-agents')
+}
+
+function scheduledTaskRoute(path: string) {
+  const route = parseAppRouteUrl(path)
+  return route?.pathname === '/app/scheduled-tasks' ? route : undefined
 }
 
 function useOpenSettingsRoute() {
@@ -105,6 +111,7 @@ function useMainRouteEventBridge(handleRoute: (path: string) => void) {
  *   re-attached (openTabInMainWindow rebuilt the window around it); same
  *   request-id dedupe, delivered to `attachTab`.
  *
+ * Run links reuse the matching scheduled task tab to keep its expanded history.
  * Settings and Notes requests reuse their existing tab, as do bare Knowledge, Chat and Agents
  * requests; everything else goes through `openTab`'s exact-URL dedupe.
  */
@@ -180,6 +187,24 @@ export function useMainWindowNavigation() {
   const handleRoute = useCallback(
     (requestedPath: string) => {
       const to = redirectLegacyExtensionsPath(redirectLegacyCodePath(requestedPath))
+      const route = scheduledTaskRoute(to)
+      const taskId = route?.searchParams.get('taskId')
+      const runId = route?.searchParams.get('runId')
+      if (route && taskId && runId) {
+        const matches = tabs.filter(
+          (tab) => tab.type === 'route' && scheduledTaskRoute(tab.url)?.searchParams.get('taskId') === taskId
+        )
+        const taskTab = matches.find((tab) => tab.id === activeTabId) ?? matches[0]
+        if (taskTab) {
+          // Identical URLs do not trigger navigation when the user clicks the same notification again.
+          if (scheduledTaskRoute(taskTab.url)?.searchParams.get('runId') === runId) {
+            route.searchParams.set('focusId', crypto.randomUUID())
+          }
+          updateTab(taskTab.id, { url: route.pathname + route.search + route.hash })
+          setActiveTab(taskTab.id)
+          return
+        }
+      }
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
       } else if (isExtensionsPath(to)) {

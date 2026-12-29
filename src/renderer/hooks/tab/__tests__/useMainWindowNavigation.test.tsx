@@ -141,6 +141,44 @@ describe('useMainWindowNavigation', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('notes-1')
   })
 
+  it('focuses a new run in the active tab for the same scheduled task', () => {
+    mocks.tabs = [
+      { id: 'other', type: 'route', url: '/app/scheduled-tasks?taskId=b', title: 'Tasks' },
+      { id: 'first', type: 'route', url: '/app/scheduled-tasks?taskId=a', title: 'Tasks' },
+      { id: 'expanded', type: 'route', url: '/app/scheduled-tasks?runId=old&taskId=a', title: 'Tasks' }
+    ]
+    mocks.activeTabId = 'expanded'
+    render(<MainWindowNavigationHarness />)
+    const to = '/app/scheduled-tasks?taskId=a&runId=next'
+    mocks.ipcListeners.get('navigation.open_route_requested')?.({ to })
+    expect(mocks.updateTab).toHaveBeenCalledWith('expanded', expect.objectContaining({ url: to }))
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('expanded')
+    expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it('requests fresh focus when the notification points to the current run', () => {
+    const to = '/app/scheduled-tasks?taskId=a&runId=current'
+    mocks.tabs = [{ id: 'task', type: 'route', url: to, title: 'Tasks' }]
+    render(<MainWindowNavigationHarness />)
+    mocks.ipcListeners.get('navigation.open_route_requested')?.({ to })
+    expect(mocks.updateTab).toHaveBeenCalledWith(
+      'task',
+      expect.objectContaining({
+        url: expect.stringMatching(/^\/app\/scheduled-tasks\?taskId=a&runId=current&focusId=.+/)
+      })
+    )
+    expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it('leaves a different scheduled task open when following a run notification', () => {
+    mocks.tabs = [{ id: 'other', type: 'route', url: '/app/scheduled-tasks?taskId=b', title: 'Tasks' }]
+    render(<MainWindowNavigationHarness />)
+    const to = '/app/scheduled-tasks?taskId=a&runId=next'
+    mocks.ipcListeners.get('navigation.open_route_requested')?.({ to })
+    expect(mocks.openTab).toHaveBeenCalledWith(to)
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+  })
+
   it.each(['/app/knowledge', '/app/chat', '/app/agents'])(
     'activates the open tab for a bare %s request instead of opening another',
     (path) => {

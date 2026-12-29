@@ -40,7 +40,7 @@ const routeApi = getRouteApi('/app/scheduled-tasks')
 
 export default function ScheduledTasksPage() {
   const { t } = useTranslation()
-  const { taskId, runId } = routeApi.useSearch<AppRouter>()
+  const { taskId, runId, focusId } = routeApi.useSearch<AppRouter>()
   const navigate = useNavigate()
   const navigateToWork = useNavigateToWork()
   const mode = taskId ? 'task' : 'recent'
@@ -131,12 +131,17 @@ export default function ScheduledTasksPage() {
     : undefined
   useMarkConversationRead('agent', isActiveTab ? conversation?.sessionId : undefined)
   // <Activity> re-runs effects when the tab returns, even without a route change.
-  const conversationRouteRef = useRef({ taskId, runId })
+  const [focusSequence, setFocusSequence] = useState(0)
+  const conversationRouteRef = useRef({ taskId, runId, focusId })
   useEffect(() => {
-    if (conversationRouteRef.current.taskId === taskId && conversationRouteRef.current.runId === runId) return
-    conversationRouteRef.current = { taskId, runId }
+    const previous = conversationRouteRef.current
+    if (previous.taskId === taskId && previous.runId === runId) {
+      if (previous.focusId === focusId) return
+      if (focusId) setFocusSequence((sequence) => sequence + 1)
+    }
+    conversationRouteRef.current = { taskId, runId, focusId }
     setConversation(null)
-  }, [taskId, runId])
+  }, [taskId, runId, focusId])
   const [paneOpen, setPaneOpen] = usePreference('topic.tab.show')
   const shell = useConversationShellPaneState({ persistedPaneOpen: paneOpen, setPersistedPaneOpen: setPaneOpen })
   useCommandHandler('app.sidebar.toggle', shell.toggleShellPane, { enabled: isActiveTab })
@@ -163,7 +168,6 @@ export default function ScheduledTasksPage() {
     setConversation(null)
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   }
-  const [focusSequence, setFocusSequence] = useState(0)
   const viewRun = useCallback(
     (id: string, targetRunId: string) => {
       if (taskId === id && runId === targetRunId) setFocusSequence((sequence) => sequence + 1)
