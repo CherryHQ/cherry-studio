@@ -191,8 +191,18 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  */
 export type PromptProgressPartData = { percent: number; etaMs: number } | null
 
+export type RuntimeStatusPhase = 'launching' | 'handshaking' | 'resuming' | 'rebuilding' | 'creating' | 'configuring'
+
+export type RuntimeStatusPartData = {
+  phase: RuntimeStatusPhase
+  startedAt: number
+  agentName?: string
+  restoreMode?: 'resume' | 'load'
+} | null
+
 export type CherryDataPartTypes = {
   'prompt-progress': PromptProgressPartData
+  'runtime-status': RuntimeStatusPartData
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
@@ -572,7 +582,8 @@ const STATIC_PART_HIDDEN = {
   'data-clear': true,
   'data-code': false,
   'data-retry': false,
-  'data-prompt-progress': true
+  'data-prompt-progress': true,
+  'data-runtime-status': true
 } as const satisfies Record<StaticMessagePartType, boolean>
 
 // Legacy persisted part type predating CherryDataPartTypes; kept hidden for backward compatibility.
