@@ -559,7 +559,7 @@ export class PluginManagerService extends BaseService {
         if (!stat.isFile() || stat.size > 256 * 1024) return null
         const raw = await fs.promises.readFile(file, 'utf8')
         const ui = JSON.parse(raw)?.extensions?.['com.cherryai.studio']?.ui
-        if (!ui || ui.id !== pluginId || ui.execution === 'trusted-worker') return null
+        if (!ui || ui.id !== pluginId) return null
         const manifest = parseServerPluginManifest(ui)
         const cached = this.verifiedUiPackages.get(pluginId)
         const previous = cached?.digest === current.digest && cached.raw === raw ? cached : undefined

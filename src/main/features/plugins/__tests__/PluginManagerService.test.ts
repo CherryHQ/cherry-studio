@@ -2129,7 +2129,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it.each(['declarative', 'trusted-worker', 'foreign-id'])(
+  it.each(['declarative', 'trusted-worker', 'foreign-id', 'reserved-setting'])(
     'limits installed UI metadata to the intact enabled package (%s)',
     async (kind) => {
       const source = path.join(tempRoot, 'external-ui')
@@ -2138,7 +2138,17 @@ describe('PluginManagerService (SQLite integration)', () => {
         id: kind === 'foreign-id' ? 'other' : 'acme-tools',
         engines: { cherry: 1 },
         execution: kind === 'trusted-worker' ? kind : 'declarative',
-        contributes: { panels: [{ id: 'news', title: 'News', view: { mode: 'declarative', entry: 'hello' } }] }
+        contributes:
+          kind === 'reserved-setting'
+            ? {
+                settings: {
+                  titleKey: 'settings',
+                  schema: [
+                    { key: 'allowCommandReplacement', type: 'boolean', labelKey: 'replace', defaultValue: false }
+                  ]
+                }
+              }
+            : { panels: [{ id: 'news', title: 'News', view: { mode: 'declarative', entry: 'hello' } }] }
       }
       writeFile(
         source,
