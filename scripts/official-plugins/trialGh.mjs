@@ -40,13 +40,14 @@ const issue = {
 }
 const base = 'a'.repeat(40)
 const head = (changed ? 'c' : 'b').repeat(40)
+const number = state === 'seventeen' ? 17 : 42
 const pullRequest = {
   ...common,
-  id: 'pr-42',
+  id: 'pr-' + number,
   commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] },
-  number: 42,
-  title: 'Restore the widget label',
-  url: 'https://github.com/trial/widgets/pull/42',
+  number,
+  title: state === 'seventeen' ? 'Change the widget icon' : 'Restore the widget label',
+  url: 'https://github.com/trial/widgets/pull/' + number,
   isDraft: false,
   headRepositoryOwner: repository.owner,
   headRefName: 'fix/label',
@@ -129,7 +130,7 @@ else if (state === 'cloning' && args.slice(0, 3).join(' ') === 'repo clone trial
     process.exitCode = 1
   } else if (query.includes('pullRequests(headRefName:') && args.includes('headRefName=fix/label')) {
     respond({ repository: { pullRequests: { nodes: state === 'create' ? [] : [current] } } })
-  } else if (query.includes('pullRequest(number:') && args.includes('number=42')) {
+  } else if (query.includes('pullRequest(number:') && args.includes('number=' + pullRequest.number)) {
     respond({ repository: { ...repository, pullRequest: { ...pullRequest, body: 'Render a label for each widget.' } } })
   } else if (query.includes('issue(number:') && args.includes('number=7')) {
     respond({ repository: { ...repository, issue: { ...issue, body: 'Show the label above the preview.' } } })

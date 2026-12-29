@@ -83,10 +83,24 @@ interface ActivationSession {
   disposed: boolean
 }
 
+interface RegistrationAccess {
+  allows(operation: string): boolean
+  hook(id: string): 'allowed' | 'denied' | 'undeclared'
+}
+
+function beginOperation(session: ActivationSession) {
+  const done = Promise.withResolvers<void>()
+  session.inFlightOperations.add(done.promise)
+  return () => {
+    session.inFlightOperations.delete(done.promise)
+    done.resolve()
+  }
+}
+
 interface PluginRecord {
+  access?: RegistrationAccess
   staged: boolean
   pages?: ReadonlyMap<string, string>
-  workers?: SurfaceWorkers
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -109,9 +123,13 @@ export class PluginRegistryService extends BaseService {
   private readonly plugins = new Map<string, PluginRecord>()
   private readonly _onDidActivate = new Emitter<string>()
   readonly onDidActivate = this._onDidActivate.event
-  private readonly hooks = new HookRegistry((id, generation) => {
+  private readonly hooks = new HookRegistry((id, generation, hookId) => {
     const record = this.plugins.get(id)
-    if (record?.runtimeState === 'active' && record.generation === generation)
+    if (
+      record?.runtimeState === 'active' &&
+      record.generation === generation &&
+      (!record.access || record.access.hook(hookId) === 'allowed')
+    )
       return record.activeSession?.lifetime.signal
     return undefined
   })
@@ -218,7 +236,8 @@ export class PluginRegistryService extends BaseService {
     generation: number,
     signal: AbortSignal,
     pages?: ReadonlyMap<string, string>,
-    workers?: SurfaceWorkers
+    workers?: SurfaceWorkers,
+    access?: RegistrationAccess
   ) {
     signal.throwIfAborted()
     const retry = this.retrySetupCleanup(mod.id)
@@ -229,8 +248,8 @@ export class PluginRegistryService extends BaseService {
     const record = this.reserve(mod)
     const id = mod.id
     record.staged = true
+    record.access = access
     record.pages = pages
-    record.workers = workers
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -263,6 +282,20 @@ export class PluginRegistryService extends BaseService {
       // The package can release its router while the manager commits the installation.
       assertReady()
       return {
+        switchState: (): 'busy' | 'restart' | 'live' => {
+          const session = record.activeSession
+          if (!session || record.runtimeState !== 'active' || this.plugins.get(id) !== record) return 'restart'
+          // Host domains can retain a raw provider outside a tracked operation.
+          for (const bucket of this.providers.values())
+            for (const entry of bucket.values()) if (entry.pluginId === id) return 'restart'
+          return session.inFlightOperations.size || session.surfaces?.hasPages ? 'busy' : 'live'
+        },
+        setWorkerApproval: (expiresAt: number) => {
+          const publication = record.activeSession?.surfaces
+          return (
+            !!workers && !!publication && publication.setWorkers(workers, access?.allows('ui.worker') ? expiresAt : 0)
+          )
+        },
         publish: () => {
           signal.throwIfAborted()
           assertReady()
@@ -486,8 +519,7 @@ export class PluginRegistryService extends BaseService {
       })
     }
 
-    const done = Promise.withResolvers<void>()
-    session.inFlightOperations.add(done.promise)
+    const end = beginOperation(session)
     const lifetime = session.lifetime.signal
     try {
       return await task({
@@ -497,8 +529,21 @@ export class PluginRegistryService extends BaseService {
         requestId: randomUUID()
       })
     } finally {
-      session.inFlightOperations.delete(done.promise)
-      done.resolve()
+      end()
+    }
+  }
+
+  private hostCallGuard(record: PluginRecord, session: ActivationSession) {
+    const { access } = record
+    if (!access) return
+    return (operation: string) => {
+      if (record.activeSession !== session || record.runtimeState !== 'active' || session.lifetime.signal.aborted)
+        throw new PluginError(PluginErrorCode.UNAVAILABLE, 'Inactive plugin', { outcome: 'not-dispatched' })
+      if (!access.allows(operation))
+        throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Host operation not granted', {
+          outcome: 'not-dispatched'
+        })
+      return beginOperation(session)
     }
   }
 
@@ -525,7 +570,7 @@ export class PluginRegistryService extends BaseService {
     }
     return {
       ok: true,
-      caller: { kind: 'plugin', pluginId, generation: session.generation },
+      caller: { kind: 'plugin', pluginId, generation: session.generation, begin: this.hostCallGuard(record, session) },
       lifetime: session.lifetime.signal
     }
   }
@@ -562,7 +607,12 @@ export class PluginRegistryService extends BaseService {
     }
     const record = this.plugins.get(req.pluginId)
     const session = record?.activeSession
-    if (!session || record.runtimeState !== 'active') {
+    if (
+      !session ||
+      record.runtimeState !== 'active' ||
+      (req.generation !== undefined && req.generation !== session.generation) ||
+      (caller && record.access && req.generation === undefined)
+    ) {
       return {
         ok: false,
         error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${req.pluginId}" is not active`, {
@@ -605,8 +655,9 @@ export class PluginRegistryService extends BaseService {
     }
     signal.addEventListener('abort', onAbort, { once: true })
     try {
+      const end = record.access && beginOperation(session)
       const result = await Promise.race([
-        invokePluginRpc(session.rpc.router, req.path, req.input, context),
+        invokePluginRpc(session.rpc.router, req.path, req.input, context).finally(end),
         cancelled.promise
       ])
       if (result && !signal.aborted && record.activeSession === session) return result
@@ -801,6 +852,7 @@ export class PluginRegistryService extends BaseService {
     return {
       pluginId,
       api: createServerPluginApi({
+        begin: this.hostCallGuard(record, session),
         pluginId,
         generation,
         lifetime: session.lifetime.signal,
@@ -891,12 +943,32 @@ export class PluginRegistryService extends BaseService {
         tap: (token, handler) => {
           if (isStale()) return toDisposable(() => {})
           const declaration = record.module.hooks?.find((hook) => hook.id === token.id)
-          if (!declaration)
+          const access = record.access
+          if (!declaration || access?.hook(token.id) === 'undeclared')
             throw new PluginError(
               PluginErrorCode.PERMISSION_DENIED,
               `Plugin "${pluginId}" did not declare hook "${token.id}"`
             )
-          const disposable = this.hooks.tap(pluginId, generation, token, handler, declaration.onError)
+          const guarded: typeof handler = async (input, call) => {
+            if (isStale() || session.lifetime.signal.aborted || access?.hook(token.id) !== 'allowed')
+              throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Hook not granted')
+            const end = beginOperation(session)
+            try {
+              const output = await handler(input, call)
+              if (access.hook(token.id) !== 'allowed')
+                throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Hook revoked')
+              return output
+            } finally {
+              end()
+            }
+          }
+          const disposable = this.hooks.tap(
+            pluginId,
+            generation,
+            token,
+            access ? guarded : handler,
+            declaration.onError
+          )
           return session.store.add(disposable)
         }
       },
@@ -906,14 +978,12 @@ export class PluginRegistryService extends BaseService {
             PluginErrorCode.PERMISSION_DENIED,
             'Surface registration requires private server preparation'
           )
-        const surfaces = new SurfacePublication(
-          provider,
-          record.pages,
-          () => {
-            application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
-          },
-          record.workers
-        )
+        const surfaces = new SurfacePublication(provider, record.pages, (documentsOnly?: boolean) => {
+          if (!record.staged)
+            application
+              .get('IpcApiService')
+              .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
+        })
         const windows = application.get('WindowManager')
         const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
         session.store.add(windows.onWindowDestroyed(release))

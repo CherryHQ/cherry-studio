@@ -166,6 +166,20 @@ async function resolveCliProgramWithLease(
   const useTerminalOnPath = purpose === 'terminal-account' && getEnvironmentValue(config.env, 'PATH') !== undefined
   const useInstalledTerminal = terminal && (definition?.terminalCli || definition?.terminalUsesInstalledCli)
   const override = useTerminalOnPath ? preset?.executable : useInstalledTerminal ? undefined : config.executableOverride
+  const dependencies = [
+    ...(!terminal && definition?.terminalCli ? [definition.terminalCli.executable] : []),
+    ...(policy?.hostBinary && !config.executableOverride ? [policy.hostBinary.executable] : [])
+  ]
+  const requiredRuntimeExecutable = definition?.requiredRuntime?.executable
+  // Batch executable, dependency, and runtime lookups into one BinaryManager query.
+  const batchedToolNames = Array.from(
+    new Set([
+      ...(!override && preset ? [preset.executable, ...(preset.aliases ?? [])] : []),
+      ...dependencies,
+      ...(requiredRuntimeExecutable ? [requiredRuntimeExecutable] : [])
+    ])
+  )
+  let allSnapshots: Awaited<ReturnType<ReturnType<typeof application.get<'BinaryManager'>>['getToolSnapshots']>> = {}
   if (override) {
     const executable = path.isAbsolute(override)
       ? override
@@ -179,10 +193,12 @@ async function resolveCliProgramWithLease(
       path: executable,
       source: (await isManagedBinaryPath(executable, [root])) ? 'mise' : 'system'
     }
+    if (batchedToolNames.length) {
+      allSnapshots = await application.get('BinaryManager').getToolSnapshots(batchedToolNames)
+    }
   } else if (preset) {
-    const names = [preset.executable, ...(preset.aliases ?? [])]
-    const snapshots = await application.get('BinaryManager').getToolSnapshots(names)
-    installation = await selectAvailableInstallation(preset, snapshots)
+    allSnapshots = await application.get('BinaryManager').getToolSnapshots(batchedToolNames)
+    installation = await selectAvailableInstallation(preset, allSnapshots)
     if (installation.source === 'none') installation = getClaudeSdkFallback(preset.executable) ?? installation
   }
   if (installation.source === 'none') {
@@ -190,13 +206,7 @@ async function resolveCliProgramWithLease(
   }
   const installed: InstalledBinary = installation
   const { path: executable, source } = installed
-  const dependencies = [
-    ...(!terminal && definition?.terminalCli ? [definition.terminalCli.executable] : []),
-    ...(policy?.hostBinary && !config.executableOverride ? [policy.hostBinary.executable] : [])
-  ]
-  const dependencySnapshots = dependencies.length
-    ? await application.get('BinaryManager').getToolSnapshots(dependencies)
-    : {}
+  const dependencySnapshots = allSnapshots
   // Discovery can promote the shared snapshot to the interactive shell environment.
   shellEnv = await getRawShellEnv(signal)
   lookupEnv = mergeEnvironment(shellEnv, preset?.env, config.env)
@@ -224,7 +234,11 @@ async function resolveCliProgramWithLease(
     }
   }
   if (definition?.requiredRuntime) {
-    const runtime = await resolveRequiredRuntime(definition.requiredRuntime, lookupEnv)
+    const runtime = await resolveRequiredRuntime(
+      definition.requiredRuntime,
+      lookupEnv,
+      allSnapshots[definition.requiredRuntime.executable]
+    )
     if (runtime)
       env =
         runtime.source === 'mise'

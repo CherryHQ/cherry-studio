@@ -19,6 +19,7 @@ export {
   stripTransientStatusParts
 } from './persistence/PersistenceBackend'
 export type {
+  ActiveAgentExecution,
   ActiveStream,
   AiStreamSource,
   AgentPartChange,

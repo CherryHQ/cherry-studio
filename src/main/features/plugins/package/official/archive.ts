@@ -5,6 +5,7 @@ import { parse as parseScript, tokTypes } from 'acorn'
 import { list } from 'tar'
 import * as z from 'zod'
 
+import { workerSlots } from '../../../../../shared/utils/pluginWorkerSlots'
 import { maxWorkerBytes, namespace, nativeEntries, workerEntries } from './contracts'
 import { parseCommunityManifest, parseOfficialManifest, type PluginTarget, readOfficialJson } from './manifest'
 
@@ -12,6 +13,9 @@ export const maxArchiveBytes = 32 * 1024 * 1024
 export const maxArchiveEntries = 4096
 
 const manifestPath = 'plugin.json'
+const modulePaths = new Set(
+  [...Object.values(nativeEntries), ...Object.values(workerEntries)].map((entry) => entry.slice(2))
+)
 const resource = /^(?:assets\/[\w-]+\.svg|locales\/[\w-]+\.json|apps\/[\w-]+\.html)$/
 const devices = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i
 
@@ -26,13 +30,8 @@ export function entryGuard() {
     const relative = path.slice(namespace.length + 1)
     const allowed =
       path === manifestPath ||
-      (path.startsWith(namespace + '/') &&
-        (nativeEntries.server === './' + path ||
-          nativeEntries.ui === './' + path ||
-          workerEntries.summary === './' + path ||
-          workerEntries.header === './' + path ||
-          relative === 'ui/styles.css' ||
-          resource.test(relative)))
+      modulePaths.has(path) ||
+      (path.startsWith(namespace + '/') && (relative === 'ui/styles.css' || resource.test(relative)))
     if (!allowed || path.length > 240 || devices.test(path.split('/').at(-1)!)) throw new Error('Invalid package path')
     const folded = path.toLowerCase()
     if (names.has(folded)) throw new Error('Duplicate package path')
@@ -56,7 +55,7 @@ export function validateFiles<M extends Manifest>(
   const { native } = manifest.extension
   const workers = 'workers' in manifest.extension ? manifest.extension.workers : undefined
   const entries = new Set(Object.values(native).flatMap((path) => (path ? [path.slice(2)] : [])))
-  for (const slot of ['summary', 'header'] as const) {
+  for (const slot of workerSlots) {
     const worker = workers?.[slot]
     if (!worker) continue
     const path = worker.entry.slice(2)

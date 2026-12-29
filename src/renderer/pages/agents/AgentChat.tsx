@@ -1030,7 +1030,7 @@ const AgentChatSessionCenter = ({
     if (!canActivateRuntime || !agentId || !workspacePath) return
     let active = true
     const activate = usesSessionLease
-      ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true })
+      ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true, prewarmOnly: true })
       : ipcApi.request('ai.agent.session.commands', { sessionId, refresh: true })
     void activate.catch((error) => {
       if (active) logger.warn('Failed to prepare active agent session', { sessionId, error })

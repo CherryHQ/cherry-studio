@@ -112,6 +112,8 @@ export interface ComposerQueuedAttachment {
   size: number
   type: FileType
   composerFileKind?: 'pasted-text'
+  /** Pre-published internal file part (e.g. from remote upload intake); reused verbatim at dispatch. */
+  prePublishedPart?: Extract<CherryMessagePart, { type: 'file' }>
 }
 
 export interface ComposerQueuedMessagePayload {

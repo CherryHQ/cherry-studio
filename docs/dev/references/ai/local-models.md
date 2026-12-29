@@ -231,8 +231,10 @@ Storage invalidates the previous receipt before replacing files. It atomically
 publishes `.runtime.json` after verifying every installed file. The receipt binds
 the artifact ID, version, platform, install directory and archive digest to each
 file's identity and SHA-256. A status check compares nonempty files against the
-recorded size, inode and timestamps. Startup rehashes files whose identity changed
-and refreshes their metadata only when their contents still match.
+recorded size, inode and modification time (ignoring `ctimeMs` while still accepting
+legacy 4-part receipts). Startup and one-shot post-startup recovery rehash files whose
+identity changed, refresh their metadata only when their contents still match, and
+refresh affected model statuses.
 
 The preflight credits validated chunks of each runtime archive and separately
 accounts for the extracted files, even when the archive is fully downloaded.

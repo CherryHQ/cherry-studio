@@ -41,7 +41,7 @@ export interface PiSessionOptions {
   placement?: PlacementRequest
   spawn?: SpawnStdio
   signal?: AbortSignal
-  mcpServers?: readonly { name: string; url: string; headers?: Readonly<Record<string, string>> }[]
+  mcpServers?: readonly { name: string; url: string; headers?: Readonly<Record<string, string>>; timeoutMs?: number }[]
   onEvent?: (event: Readonly<Record<string, unknown>>) => void
   report: (error: unknown) => void
 }

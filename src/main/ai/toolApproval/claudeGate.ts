@@ -424,6 +424,25 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
         return deny('Approval emitter not ready')
       }
       const parentToolCallId = agentId ? config.resolveParentToolCallId?.(agentId) : undefined
+      const providerMetadata = {
+        cherry: {
+          transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
+          toolName,
+          ...(parentToolCallId ? { parentToolCallId } : {}),
+          ...(commandPolicy
+            ? {
+                commandPolicy: {
+                  ...commandPolicy.evidence,
+                  reason:
+                    guard?.reason ??
+                    commandPolicy.reason ??
+                    opts.decisionReason ??
+                    t('command_approval.permission_required')
+                }
+              }
+            : {})
+        } satisfies CherryToolMeta
+      }
       return new Promise<PermissionResult>((resolve) => {
         const pending = toolApprovalRegistry.register({
           approvalId,
@@ -432,6 +451,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
           toolName,
           originalInput: input,
           presentation,
+          providerMetadata,
           signal: opts.signal,
           ...(claudeToolRequiresUserInteraction(toolName)
             ? {}
@@ -491,25 +511,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
           toolName,
           input,
           presentation,
-          providerMetadata: {
-            cherry: {
-              transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
-              toolName,
-              ...(parentToolCallId ? { parentToolCallId } : {}),
-              ...(commandPolicy
-                ? {
-                    commandPolicy: {
-                      ...commandPolicy.evidence,
-                      reason:
-                        guard?.reason ??
-                        commandPolicy.reason ??
-                        opts.decisionReason ??
-                        t('command_approval.permission_required')
-                    }
-                  }
-                : {})
-            } satisfies CherryToolMeta
-          }
+          providerMetadata
         })
       })
     }

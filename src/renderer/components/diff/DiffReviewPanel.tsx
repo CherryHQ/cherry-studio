@@ -110,11 +110,13 @@ export interface DiffReviewPanelProps {
 }
 
 interface DiffSourceEntry {
+  generation?: number
   pluginId?: string
   contribution: AgentDiffSourceContribution
 }
 
 interface LoadedScopeEntry {
+  generation?: number
   key: string
   pluginId?: string
   source: AgentDiffSourceContribution
@@ -168,7 +170,10 @@ function SessionDiffReviewPanel({
   const pluginI18nVersion = usePluginsI18nVersion(pluginIds)
 
   const createSourceContext = useCallback(
-    (pluginId: string | undefined, signal?: AbortSignal): AgentDiffSourceContext => {
+    (
+      { pluginId, generation }: Pick<DiffSourceEntry, 'pluginId' | 'generation'>,
+      signal?: AbortSignal
+    ): AgentDiffSourceContext => {
       if (!pluginId) {
         return { scope, signal }
       }
@@ -179,7 +184,7 @@ function SessionDiffReviewPanel({
         ...(invokeRpc
           ? {
               createRpcClient: <TContract extends AnyContractRouter>() =>
-                createPluginRpcClient<TContract>(pluginId, invokeRpc)
+                createPluginRpcClient<TContract>(pluginId, invokeRpc, generation)
             }
           : undefined),
         t: (key, vars) => translatePluginNamespaceKey(pluginId, key, vars)
@@ -190,14 +195,18 @@ function SessionDiffReviewPanel({
 
   const orderedSources = useMemo<DiffSourceEntry[]>(() => {
     const merged: DiffSourceEntry[] = [
-      ...pluginSources.map((entry) => ({ pluginId: entry.pluginId, contribution: entry.contribution })),
+      ...pluginSources.map((entry) => ({
+        pluginId: entry.pluginId,
+        generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+        contribution: entry.contribution
+      })),
       { contribution: builtInSource }
     ]
     return merged.sort((a, b) => {
       const orderDiff = (a.contribution.order ?? 0) - (b.contribution.order ?? 0)
       return orderDiff !== 0 ? orderDiff : a.contribution.id.localeCompare(b.contribution.id)
     })
-  }, [pluginSources, builtInSource])
+  }, [pluginSources, builtInSource, pluginHostBridge])
 
   const [previews] = useState(() => new DiffFileCache<DiffFileContent>())
   const [contexts] = useState(() => new DiffFileCache<DiffFileFullContents | null>())
@@ -313,7 +322,7 @@ function SessionDiffReviewPanel({
       const owner = ownerRef.current
       if (!owner) throw new Error('Diff source is not ready')
       const read = (readSignal: AbortSignal) =>
-        owner.source.loadFileDiff(createSourceContext(owner.pluginId, readSignal), owner.descriptor.id, file, { full })
+        owner.source.loadFileDiff(createSourceContext(owner, readSignal), owner.descriptor.id, file, { full })
       return !owner.pluginId && !full
         ? previews.load(`${owner.key}\0${file.path}`, contextVersion ?? file, read)
         : read(signal)
@@ -326,7 +335,7 @@ function SessionDiffReviewPanel({
       const owner = ownerRef.current
       const load = owner?.source.loadFileContents
       if (!owner || !load) return Promise.resolve(null)
-      const ctx = createSourceContext(owner.pluginId, signal)
+      const ctx = createSourceContext(owner, signal)
       const read = (readSignal: AbortSignal) => load({ ...ctx, signal: readSignal }, owner.descriptor.id, file)
       return contextVersion ? contexts.load(`${owner.key}\0${file.path}`, contextVersion, read) : read(signal)
     },
@@ -338,7 +347,7 @@ function SessionDiffReviewPanel({
       const owner = ownerRef.current
       const load = owner?.source.loadFileContents
       if (!owner || !load) return null
-      return load(createSourceContext(owner.pluginId), owner.descriptor.id, file)
+      return load(createSourceContext(owner), owner.descriptor.id, file)
     },
     [createSourceContext]
   )
@@ -394,10 +403,11 @@ function SessionDiffReviewPanel({
       setUnmatchedTargetScopeId(null)
     }
     const cache = lastScopesBySourceKeyRef.current
-    const sources = orderedSources.map(({ pluginId, contribution }) => ({
+    const sources = orderedSources.map(({ pluginId, contribution, generation }) => ({
       pluginId,
+      generation,
       contribution,
-      key: makeScopeKey(pluginId ?? '', contribution.id)
+      key: makeScopeKey(pluginId ?? '', contribution.id) + (generation ? '/' + generation : '')
     }))
     const pending = new Set(sources.map((source) => source.key))
     for (const [key, load] of scopeLoads) {
@@ -500,17 +510,20 @@ function SessionDiffReviewPanel({
       publish()
     }, SCOPE_SOURCE_TIMEOUT_MS)
 
-    async function loadSource({ key, pluginId, contribution }: (typeof sources)[number]) {
+    async function loadSource({ key, pluginId, generation, contribution }: (typeof sources)[number]) {
       let load = scopeLoads.get(key)
       if (load?.source !== contribution) {
         load?.controller.abort()
         const request = new AbortController()
         const result = (async () => {
           try {
-            const descriptors = await contribution.listScopes(createSourceContext(pluginId, request.signal))
+            const descriptors = await contribution.listScopes(
+              createSourceContext({ pluginId, generation }, request.signal)
+            )
             return descriptors.map((descriptor) => ({
               key: makeScopeKey(contribution.id, descriptor.id),
               pluginId,
+              generation,
               source: contribution,
               descriptor
             }))
@@ -571,7 +584,7 @@ function SessionDiffReviewPanel({
 
     const seq = ++filesSeqRef.current
     const controller = new AbortController()
-    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const ctx = createSourceContext(selectedScope, controller.signal)
 
     setFilesLoading(true)
     void (async () => {
