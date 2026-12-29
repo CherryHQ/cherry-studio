@@ -2210,7 +2210,10 @@ function rebuildMessageUsageProjectionTx(
     const nextStats = mergeMessageUsageProjection(row.stats, projection)
     const changed = !isDeepStrictEqual(row.stats, nextStats)
     if (changed) {
-      db.update(agentSessionMessageTable).set({ stats: nextStats }).where(eq(agentSessionMessageTable.id, ref.id)).run()
+      db.update(agentSessionMessageTable)
+        .set({ stats: nextStats, updatedAt: agentSessionMessageTable.updatedAt })
+        .where(eq(agentSessionMessageTable.id, ref.id))
+        .run()
     }
     return { changed, target: { ...ref, containerId: row.sessionId } }
   }

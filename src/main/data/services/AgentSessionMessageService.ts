@@ -174,6 +174,8 @@ import {
   readStoredAgentSessionPath,
   attachAgentSessionMessagePartsTx,
   ensureAgentSessionRootTx,
+  readAgentSessionHistoryRevisionMsTx,
+  touchAgentSessionHistoryRevisionTx,
   getAgentSessionHead,
   getVerifiedBranchEntry,
   hydrateAgentSessionMessageDataTx,
@@ -1901,6 +1903,7 @@ export class AgentSessionMessageService {
       this.assertActiveSession(tx, sessionId)
       const head = this.branchTip(sessionId, messageId, tx)
       tx.update(sessionTable).set({ activeNodeId: head }).where(eq(sessionTable.id, sessionId)).run()
+      touchAgentSessionHistoryRevisionTx(tx, sessionId)
       return head
     })
     this.branchSelected.fire({ sessionId, head })
@@ -2052,6 +2055,7 @@ export class AgentSessionMessageService {
       sessionId,
       rows.map((row) => row.id)
     )
+    const prevHistoryMs = readAgentSessionHistoryRevisionMsTx(tx, sessionId)
     tx.update(sessionTable)
       .set({ activeNodeId: plan.retainedHeadId ?? root })
       .where(eq(sessionTable.id, sessionId))
@@ -2062,7 +2066,10 @@ export class AgentSessionMessageService {
       sessionId,
       rows.map((row) => row.id)
     )
-    if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
+    if (rows.length) {
+      refreshImportedHistoryMessageCountTx(tx, sessionId)
+      touchAgentSessionHistoryRevisionTx(tx, sessionId, { minPreviousMs: prevHistoryMs })
+    }
     agentSessionContextService.markNativePrefixDivergedTx(tx, sessionId, [...truncatedContextIds])
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
@@ -3110,6 +3117,34 @@ export class AgentSessionMessageService {
     }
   }
 
+  /** Highest persisted message timestamp for one session, used as its transcript history revision. */
+  getHistoryRevisionTimestamp(sessionId: string): number | undefined {
+    return readAgentSessionHistoryRevisionMsTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  /** Batch lookup of persisted transcript history revision timestamps across sessions. */
+  getHistoryRevisionTimestamps(sessionIds: readonly string[]): Map<string, number> {
+    const uniqueIds = [...new Set(sessionIds)]
+    if (uniqueIds.length === 0) return new Map()
+    const db = application.get('DbService').getDb()
+    const result = new Map<string, number>()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = db
+        .select({
+          sessionId: sessionMessagesTable.sessionId,
+          maxUpdatedAt: sql<number | null>`max(${sessionMessagesTable.updatedAt})`
+        })
+        .from(sessionMessagesTable)
+        .where(inArray(sessionMessagesTable.sessionId, idChunk))
+        .groupBy(sessionMessagesTable.sessionId)
+        .all()
+      for (const row of rows) {
+        if (row.maxUpdatedAt !== null) result.set(row.sessionId, row.maxUpdatedAt)
+      }
+    }
+    return result
+  }
+
   /** Active-path message IDs and revisions updated strictly after `updatedAfterMs`, regardless of depth. */
   listUpdatedMessageRevisions(
     sessionId: string,
@@ -4051,6 +4086,7 @@ export class AgentSessionMessageService {
         .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.activeNodeId, messageId)))
         .run()
     }
+    const prevHistoryMs = readAgentSessionHistoryRevisionMsTx(tx, sessionId)
     const result = tx
       .delete(sessionMessagesTable)
       .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
@@ -4058,6 +4094,7 @@ export class AgentSessionMessageService {
     if (result.changes) {
       deleteMessageProvenanceTx(tx, sessionId, messageId)
       refreshImportedHistoryMessageCountTx(tx, sessionId)
+      touchAgentSessionHistoryRevisionTx(tx, sessionId, { minPreviousMs: prevHistoryMs })
     }
     return {
       rowsAffected: result.changes,

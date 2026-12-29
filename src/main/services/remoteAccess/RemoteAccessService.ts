@@ -137,6 +137,7 @@ const transportLog: ChannelOptions['logger'] = {
 @DependsOn([
   'AiStreamManager',
   'AgentSessionRuntimeService',
+  'AgentLifecycleService',
   'FileManager',
   'FileIntakeService',
   'AttachmentPresenceService'

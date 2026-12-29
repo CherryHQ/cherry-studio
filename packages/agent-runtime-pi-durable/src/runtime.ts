@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
-import type { ImageContent } from '@earendil-works/pi-ai'
+import type { ImageContent, Message } from '@earendil-works/pi-ai'
+import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
@@ -167,7 +168,11 @@ export type PiDurableSessionOptions = ConversationCreateOptions
 export interface PiDurableInputDraft extends InputDraft {
   readonly images?: readonly ImageContent[]
 }
+type PiDurableCompact = (
+  instructions?: string
+) => Promise<OperationResult<{ compacted: boolean; summary?: string; firstKeptMessageId?: string }>>
 export interface PiDurableThreadHandle extends ThreadHandle {
+  readonly compact?: PiDurableCompact
   readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
     submitTurn(draft: PiDurableInputDraft): Promise<SubmitResult>
@@ -205,7 +210,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     seedReference(seedId: string, text: string): Promise<SeedReferenceResult>
     /** Admit model-only delta reference text at any point; idempotent per deltaId. */
     syncDelta(deltaId: string, text: string): Promise<void>
-    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
+    compact: PiDurableCompact
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
   }
@@ -242,6 +247,7 @@ interface Entry {
   followupsPaused(): boolean
   admission: Promise<void>
   contextEpoch: number
+  referenceRepairState?: { dirty: boolean; contextWindow: number }
   contextRead?: Promise<void>
   contextDirty?: boolean
   handles: number
@@ -260,6 +266,157 @@ function seedIdOf(record: { readonly data?: unknown }): string | undefined {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined
   const value = (data as { seedId?: unknown }).seedId
   return typeof value === 'string' ? value : undefined
+}
+
+const OVERSIZED_REFERENCE_TRIM_MARKER = '[Middle of oversized reference history omitted to fit model context window]'
+const MAX_REPAIRED_REFERENCE_TOKENS = 16_000
+
+function trimTextHeadTailToTokens(text: string, maxTokens: number, timestamp: number): string {
+  const tokenCount = (content: string) => estimateMessageTokens({ role: 'user', content, timestamp })
+  if (tokenCount(text) <= maxTokens) return text
+  let lo = 0
+  let hi = text.length
+  let best = OVERSIZED_REFERENCE_TRIM_MARKER
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    if (mid === 0) {
+      lo = 1
+      continue
+    }
+    const headChars = Math.max(1, Math.floor(mid * 0.35))
+    const tailChars = Math.max(1, mid - headChars)
+    const candidate =
+      mid >= text.length
+        ? text
+        : `${text.slice(0, headChars)}\n${OVERSIZED_REFERENCE_TRIM_MARKER}\n${text.slice(text.length - tailChars)}`
+    if (tokenCount(candidate) <= maxTokens) {
+      best = candidate
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return best
+}
+
+function messagePlainText(messages: readonly Message[] | undefined): { text: string; timestamp: number } | undefined {
+  if (!messages?.length) return undefined
+  const first = messages[0]
+  const timestamp = typeof first.timestamp === 'number' ? first.timestamp : Date.now()
+  const parts: string[] = []
+  for (const message of messages) {
+    if (typeof message.content === 'string') {
+      parts.push(message.content)
+    } else if (Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (block.type === 'text') parts.push(block.text)
+      }
+    }
+  }
+  return parts.length > 0 ? { text: parts.join('\n'), timestamp } : undefined
+}
+
+/**
+ * Self-heal legacy oversized `cherry.reference-context` entries (#27052 / #30257) that exceed half
+ * the active model window and block `/compact` from finding a cut point. Uses an append-only
+ * `ContextEdit` replacement (head + tail, omitting the middle) only when over threshold so healthy
+ * conversations keep their native prefix and KV cache untouched. Caches clean scans per entry so
+ * healthy high-occupancy conversations do not repeatedly scan SQLite pages on every turn.
+ */
+async function repairOversizedReferenceContext(entry: Entry): Promise<boolean> {
+  const usage = await entry.conversation.contextUsage(context)
+  if (!usage || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0) return false
+  const repairThreshold = Math.floor(usage.contextWindow * 0.5)
+  if (usage.tokens <= repairThreshold) return false
+  if (
+    entry.referenceRepairState &&
+    !entry.referenceRepairState.dirty &&
+    entry.referenceRepairState.contextWindow <= usage.contextWindow
+  ) {
+    return false
+  }
+
+  const targetTokens = Math.min(MAX_REPAIRED_REFERENCE_TOKENS, Math.max(2_000, Math.floor(usage.contextWindow * 0.2)))
+  const winningEdits = new Map<EntryId, { action: 'omit' } | { action: 'replace'; messages: readonly Message[] }>()
+  let activeMinId: EntryId | undefined
+  let cursor: Cursor | undefined
+  const toRepair: Array<{ id: EntryId; text: string; timestamp: number }> = []
+
+  scan: do {
+    const page = await entry.conversation.entries({ order: 'descending' }, 256, cursor, context)
+    for (const record of page.items) {
+      if (activeMinId !== undefined && record.id < activeMinId) break scan
+      if (activeMinId === undefined && record.head !== undefined) activeMinId = record.head
+      if (record.edits?.length) {
+        for (const edit of record.edits) {
+          if (!winningEdits.has(edit.target)) {
+            winningEdits.set(
+              edit.target,
+              edit.action === 'omit' ? { action: 'omit' } : { action: 'replace', messages: edit.messages }
+            )
+          }
+        }
+      }
+      if (record.kind !== 'cherry.reference-context') continue
+      const override = winningEdits.get(record.id)
+      if (override?.action === 'omit') continue
+      const effectiveMessages = override ? override.messages : record.model
+      if (!effectiveMessages?.length) continue
+      const entryTokens = effectiveMessages.reduce((sum, message) => sum + estimateMessageTokens(message), 0)
+      if (entryTokens <= repairThreshold) continue
+      const extracted = messagePlainText(effectiveMessages)
+      if (extracted) toRepair.push({ id: record.id, ...extracted })
+    }
+    cursor = page.next
+  } while (cursor)
+
+  if (toRepair.length === 0) {
+    entry.referenceRepairState = { dirty: false, contextWindow: usage.contextWindow }
+    return false
+  }
+  for (const item of toRepair) {
+    const trimmed = trimTextHeadTailToTokens(item.text, targetTokens, item.timestamp)
+    await entry.conversation.submit(
+      {
+        type: 'write',
+        requestId: `cherry.reference-context-trim:${item.id}:${targetTokens}`,
+        entry: {
+          kind: 'cherry.reference-context-repair',
+          edits: [
+            {
+              target: item.id,
+              action: 'replace',
+              messages: [{ role: 'user', content: trimmed, timestamp: item.timestamp }]
+            }
+          ],
+          data: { targetEntryId: item.id, originalChars: item.text.length, trimmedChars: trimmed.length }
+        }
+      },
+      context
+    )
+  }
+  entry.referenceRepairState = { dirty: false, contextWindow: usage.contextWindow }
+  return true
+}
+
+/**
+ * Map a native compaction's `head` (`firstKept` entry ID) back to the owning product user message ID
+ * so cross-runtime handoff never discards unsummarized turns retained after the cut point.
+ */
+async function resolveFirstKeptMessageId(conversation: Conversation, firstKept: EntryId): Promise<string | undefined> {
+  let cursor: Cursor | undefined
+  do {
+    const page = await conversation.entries({ maxEntryId: firstKept, order: 'descending' }, 64, cursor, context)
+    for (const record of page.items) {
+      if (record.kind === 'cherry.user-input') {
+        const cherryInputId = (record.data as { cherryInputId?: unknown } | undefined)?.cherryInputId
+        return typeof cherryInputId === 'string' && cherryInputId.trim().length > 0 ? cherryInputId : undefined
+      }
+      if (CompactionEntry.is(record)) return undefined
+    }
+    cursor = page.next
+  } while (cursor)
+  return undefined
 }
 
 /** The newest model-visible signal decides whether a seed is already present or must be refused. */
@@ -1005,6 +1162,9 @@ export async function createPiDurableRuntime(
               return { status: 'acknowledged', inputId: input.inputId, facts: state.facts }
             }
           }
+          if (!entry.managedChild && whenBusy === 'turn') {
+            await repairOversizedReferenceContext(entry).catch(report)
+          }
           const draft: SubmissionDraft = {
             type: 'input',
             content: input.images?.length
@@ -1087,6 +1247,10 @@ export async function createPiDurableRuntime(
     async function compact(instructions?: string): ReturnType<PiDurableThreadHandle['durable']['compact']> {
       if (unavailable()) return rejected('compact', 'closed')
       try {
+        const repaired = await repairOversizedReferenceContext(entry).catch((cause) => {
+          report(cause)
+          return false
+        })
         const task = await entry.conversation.compact(instructions, context)
         const result = await native.waitForTask(task, context)
         const outcome = result.state.outcome
@@ -1105,7 +1269,8 @@ export async function createPiDurableRuntime(
           entryId === undefined
             ? undefined
             : await committedStorage.entry(entry.conversation.id, entryId, context).catch(report)
-        const message = stored && CompactionEntry.is(stored.entry) ? stored.entry.model?.[0] : undefined
+        const compactionRecord = stored && CompactionEntry.is(stored.entry) ? stored.entry : undefined
+        const message = compactionRecord?.model?.[0]
         const text = message?.role === 'user' && Array.isArray(message.content) ? message.content[0] : undefined
         const summary =
           text?.type === 'text'
@@ -1113,7 +1278,18 @@ export async function createPiDurableRuntime(
                 text.text
               )?.[1]
             : undefined
-        return { status: 'confirmed', value: { compacted: entryId !== undefined, ...(summary && { summary }) } }
+        const firstKeptMessageId =
+          summary && compactionRecord?.head !== undefined
+            ? await resolveFirstKeptMessageId(entry.conversation, compactionRecord.head).catch(() => undefined)
+            : undefined
+        return {
+          status: 'confirmed',
+          value: {
+            compacted: entryId !== undefined || repaired,
+            ...(summary && { summary }),
+            ...(firstKeptMessageId && { firstKeptMessageId })
+          }
+        }
       } catch (cause) {
         report(cause)
         return {
@@ -1335,6 +1511,7 @@ export async function createPiDurableRuntime(
             },
             context
           )
+          entry.referenceRepairState = { dirty: true, contextWindow: 0 }
           return 'written'
         },
         async syncDelta(deltaId, text) {
@@ -1351,6 +1528,7 @@ export async function createPiDurableRuntime(
             },
             context
           )
+          entry.referenceRepairState = { dirty: true, contextWindow: 0 }
         },
         compact,
         executeCommand({ name, args, inputId }) {

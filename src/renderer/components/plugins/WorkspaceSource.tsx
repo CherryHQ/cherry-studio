@@ -88,6 +88,7 @@ export function WorkspaceSource({ pluginId, generation, labels, setup, disabled,
   useEffect(
     () =>
       ipcApi.on('plugin.surface.reset', (event) => {
+        if (event.documentsOnly) return
         if (event.pluginId !== pluginId || event.generation !== generation) return
         setList({ items: [] })
         select(undefined)

@@ -19,12 +19,14 @@ interface RegisteredHookEntry {
 export class HookRegistry {
   private readonly handlers = new Map<string, RegisteredHookEntry[]>()
 
-  constructor(private readonly activeSignal: (pluginId: string, generation: number) => AbortSignal | undefined) {}
+  constructor(
+    private readonly activeSignal: (pluginId: string, generation: number, hookId: string) => AbortSignal | undefined
+  ) {}
 
   private entries(id: string) {
     return (this.handlers.get(id) ?? []).flatMap((entry) => {
       const { pluginId, generation } = entry
-      const signal = this.activeSignal(pluginId, generation)
+      const signal = this.activeSignal(pluginId, generation, id)
       if (!signal) return []
       const context: CallContext = { pluginId, generation, signal, requestId: randomUUID() }
       return [{ ...entry, context }]

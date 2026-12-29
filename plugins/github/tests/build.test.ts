@@ -39,14 +39,14 @@ afterAll(() => {
   if (output) rmSync(output, { recursive: true, force: true })
 })
 
-it('ships one server and only isolated HTML for the GitHub pages', async () => {
+it('ships one server, its summary Worker and isolated GitHub pages from the checked-in manifest', async () => {
   const manifest = readFileSync('plugins/github/plugin.json')
   expect(readFileSync(join(output, 'plugin.json'))).toEqual(manifest)
   const { name, version, extensions } = JSON.parse(manifest.toString())
   const root = join(output, 'com.cherryai.studio')
   expect(Object.keys(extensions['com.cherryai.studio'].native)).toEqual(['server'])
-  expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide'])
-  expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server'])
+  expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide', 'ui.worker'])
+  expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server', 'workers'])
   const artwork = readdirSync(join(root, 'assets')).sort()
   expect(artwork).toEqual(['icon.svg', 'issues.svg', 'pr-review.svg'])
   expect(new Set(artwork.map((file) => readFileSync(join(root, 'assets', file), 'utf8'))).size).toBe(3)
@@ -63,6 +63,7 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   ).setup({ system: {}, paths: {}, storage: {}, registerRpcRouter: vi.fn(), registerSurfaces, hooks: { tap: vi.fn() } })
   expect(registerSurfaces).toHaveBeenCalledOnce()
   const { declaration } = registerSurfaces.mock.calls[0][0]
+  expect(declaration.summary.id).toBe(extensions['com.cherryai.studio'].workers.summary.id)
   expect(declaration.routes.map(({ id }: { id: string }) => id)).toEqual(['detail', 'inbox', 'issues', 'create'])
   for (const { id } of declaration.routes) {
     const page = readFileSync(join(root, 'apps', id + '.html'), 'utf8')
@@ -87,15 +88,9 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
 })
 
 it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
-  const folder = mkdtempSync(join(process.cwd(), '.plugin-test-'))
-  onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
-  execFileSync(process.execPath, ['--run', 'build:live'], {
-    cwd: 'plugins/github',
-    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: folder, NODE_ENV: 'production' }
-  })
-  const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
+  const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
   const { workers } = manifest.extensions['com.cherryai.studio']
-  const entry = pathToFileURL(join(folder, workers.summary.entry))
+  const entry = pathToFileURL(join(output, workers.summary.entry))
   // Supply the two Web Worker endpoints to the unmodified production bundle.
   function mount(mountId: string) {
     const bridge = `
@@ -231,7 +226,11 @@ it('restores a validated review only for the account that selected it in the ses
     target
   })
   const scope = { sessionId: 's', workspaceId: 'w', workspacePath: null, environmentId: null, locale: 'en-us' }
-  expect((await read(scope, signal)).actions).toMatchObject([action])
+  const snapshot = await read(scope, signal)
+  expect(snapshot.actions).toMatchObject([action])
+  expect(snapshot.viewProps.summary.items).toMatchObject([
+    { label: expect.stringContaining('Saved review'), openRef: snapshot.actions[0].ref }
+  ])
   expect(get).toHaveBeenCalledWith('session', 's', 'review', 'last')
   signIn('bob')
   expect((await read(scope, signal)).actions).toEqual([])

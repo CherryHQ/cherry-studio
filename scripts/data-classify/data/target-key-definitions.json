@@ -6,6 +6,13 @@
   },
   "definitions": [
     {
+      "targetKey": "plugin.official.denied_access",
+      "type": "Record<string, string[]>",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Host permissions turned off by the user for each official plugin"
+    },
+    {
       "targetKey": "feature.api_gateway.lan_http_enabled",
       "type": "boolean",
       "defaultValue": false,
