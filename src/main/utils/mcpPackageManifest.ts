@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 
 import { application } from '@application'
+import { mergeEnvironment } from '@main/utils/env'
 
 interface BaseMcpPackageManifest {
   name: string
@@ -109,7 +110,7 @@ export function validateArgs(args: string[]): string[] {
       throw new Error(`Invalid args: null byte detected in argument at index ${index}`)
     }
 
-    if ((arg.includes('/') || arg.includes('\\')) && /(?:^|[/\\])\.\.(?:[/\\]|$)/.test(arg)) {
+    if (/(?:^|[/\\])\.\.(?:[/\\]|$)/.test(arg)) {
       throw new Error(`Invalid args: path traversal detected in argument at index ${index}`)
     }
 
@@ -220,7 +221,7 @@ export function applyPlatformOverrides(
       nextArgs = override.args
     }
     if (override.env && typeof override.env === 'object') {
-      nextEnv = { ...nextEnv, ...(override.env as Record<string, string>) }
+      nextEnv = mergeEnvironment(nextEnv, override.env as Record<string, string>)
     }
   }
 

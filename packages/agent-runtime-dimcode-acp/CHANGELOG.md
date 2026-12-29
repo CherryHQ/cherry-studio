@@ -1,0 +1,7 @@
+# @cherrystudio/agent-runtime-dimcode-acp
+
+## 0.1.0
+
+### Minor Changes
+
+- [#29635](https://github.com/CherryHQ/cherry-studio/pull/29635) [`48403a5`](https://github.com/CherryHQ/cherry-studio/commit/48403a556999e7eed59dc37d2b661039247f91cc) Thanks [@DeJeune](https://github.com/DeJeune)! - Initial public release of the Cherry Studio agent runtime contracts and adapters.

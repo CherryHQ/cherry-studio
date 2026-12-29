@@ -16,6 +16,73 @@ const ACCEPTANCE_CRITERION = /^- (AC\d+) — \S.*\(verification: [^)]+\)$/u
 const VERIFICATION_ENTRY = /^- (AC\d+|Regression) — \S.*$/u
 const ACCEPTANCE_HEADING = '## Acceptance criteria'
 const VERIFICATION_HEADING = '## Verification'
+const ARCHITECTURE_SPEC_CUTOFF_DATE = '2026-12-26'
+
+const ARCHITECTURE_SPEC_SIGNATURES = new Set([
+  '## Current behavior and evidence',
+  '## Bounded context and domain model',
+  '## Ownership and boundaries',
+  '## Invariants',
+  '## Lifecycle, failure, and recovery',
+  '## Falsifiable assumptions and revisit conditions',
+  '## Compatibility and migration'
+])
+
+const ARCHITECTURE_SPEC_SLOTS: Record<string, readonly string[]> = {
+  proposed: [
+    '## Problem',
+    '## Current behavior and evidence',
+    '## Bounded context and domain model',
+    '## Ownership and boundaries',
+    '## Invariants',
+    '## Lifecycle, failure, and recovery',
+    '## Falsifiable assumptions and revisit conditions',
+    '## Alternatives considered',
+    '## Proposal',
+    '## Compatibility and migration',
+    '## Acceptance criteria',
+    '## Risks'
+  ],
+  implemented: [
+    '## Problem',
+    '## Current behavior and evidence',
+    '## Bounded context and domain model',
+    '## Ownership and boundaries',
+    '## Invariants',
+    '## Lifecycle, failure, and recovery',
+    '## Falsifiable assumptions and revisit conditions',
+    '## Alternatives considered',
+    '## Decision',
+    '## Compatibility and migration',
+    '## Consequences',
+    '## Verification'
+  ],
+  rejected: [
+    '## Problem',
+    '## Current behavior and evidence',
+    '## Bounded context and domain model',
+    '## Ownership and boundaries',
+    '## Invariants',
+    '## Lifecycle, failure, and recovery',
+    '## Falsifiable assumptions and revisit conditions',
+    '## Alternatives considered',
+    '## Proposal',
+    '## Compatibility and migration',
+    '## Rejection rationale'
+  ]
+}
+
+const ARCHITECTURE_SPEC_REQUIRED: Record<string, readonly string[]> = {
+  proposed: ARCHITECTURE_SPEC_SLOTS.proposed,
+  implemented: ARCHITECTURE_SPEC_SLOTS.implemented.filter(
+    (heading) => heading !== '## Current behavior and evidence' && heading !== '## Compatibility and migration'
+  ),
+  rejected: ARCHITECTURE_SPEC_SLOTS.rejected.filter(
+    (heading) => heading !== '## Current behavior and evidence' && heading !== '## Compatibility and migration'
+  )
+}
+
+export type AgentNoteSchema = 'standard' | 'architecture-spec'
 
 interface ParsedEntries {
   ids: string[]
@@ -26,7 +93,9 @@ interface ParsedEntries {
 }
 
 export interface ParsedAgentNote {
+  schema: AgentNoteSchema
   headings: string[]
+  nonEmptySections: Set<string>
   acceptanceCriteria: ParsedEntries
   verification: ParsedEntries
 }
@@ -113,11 +182,64 @@ const parseEntries = (content: string, nodes: RootContent[], kind: 'acceptance' 
 export const parseAgentNote = (content: string): ParsedAgentNote => {
   const tree = unified().use(remarkParse).parse(content)
   const { headings, sections } = parseSections(content, tree)
+  const nonEmptySections = new Set<string>()
+  for (const [heading, nodes] of sections) {
+    if (nodes.length > 0) nonEmptySections.add(heading)
+  }
+  const schema: AgentNoteSchema = headings.some((heading) => ARCHITECTURE_SPEC_SIGNATURES.has(heading))
+    ? 'architecture-spec'
+    : 'standard'
   return {
+    schema,
     headings,
+    nonEmptySections,
     acceptanceCriteria: parseEntries(content, sections.get(ACCEPTANCE_HEADING) ?? [], 'acceptance'),
     verification: parseEntries(content, sections.get(VERIFICATION_HEADING) ?? [], 'verification')
   }
+}
+
+const isMandatoryArchitectureSpec = (lifecycle: string, noteClass: string, filename: string): boolean => {
+  if (lifecycle !== 'proposed' || noteClass !== 'architecture') return false
+  const date = /^(\d{4}-\d{2}-\d{2})-/u.exec(filename)?.[1]
+  return Boolean(date && date >= ARCHITECTURE_SPEC_CUTOFF_DATE)
+}
+
+const checkArchitectureSpecSections = (lifecycle: string, parsed: ParsedAgentNote): string[] => {
+  const errors: string[] = []
+  const slots = ARCHITECTURE_SPEC_SLOTS[lifecycle] ?? []
+  const required = ARCHITECTURE_SPEC_REQUIRED[lifecycle] ?? []
+  const slotIndexByHeading = new Map(slots.map((heading, index) => [heading, index]))
+  const counts = new Map<string, number>()
+
+  for (const heading of parsed.headings) {
+    if (!slotIndexByHeading.has(heading)) continue
+    counts.set(heading, (counts.get(heading) ?? 0) + 1)
+  }
+
+  for (const heading of required) {
+    if (!counts.has(heading)) errors.push(`missing required section ${heading}`)
+  }
+
+  for (const heading of slots) {
+    const count = counts.get(heading) ?? 0
+    if (count > 1) errors.push(`duplicate section ${heading} is not allowed in an Architecture Spec`)
+    if (count > 0 && !parsed.nonEmptySections.has(heading)) errors.push(`section ${heading} must not be empty`)
+  }
+
+  let maxSlot = -1
+  let maxHeading = ''
+  for (const heading of parsed.headings) {
+    const slot = slotIndexByHeading.get(heading)
+    if (slot === undefined) continue
+    if (slot < maxSlot) {
+      errors.push(`section ${heading} must appear before ${maxHeading} in an Architecture Spec`)
+    } else if (slot > maxSlot) {
+      maxSlot = slot
+      maxHeading = heading
+    }
+  }
+
+  return errors
 }
 
 export const checkAgentNote = (relative: string, content: string): string[] => {
@@ -140,13 +262,22 @@ export const checkAgentNote = (relative: string, content: string): string[] => {
 
   const headings = parsed.headings
   if (headings[0] !== '## Problem') errors.push('the first section must be `## Problem`')
-  const required: Record<string, string[]> = {
-    proposed: ['## Proposal', '## Alternatives considered', '## Acceptance criteria', '## Risks'],
-    implemented: ['## Decision', '## Alternatives considered', '## Consequences', '## Verification'],
-    rejected: ['## Proposal', '## Rejection rationale', '## Alternatives considered']
-  }
-  for (const heading of required[lifecycle] ?? []) {
-    if (!headings.includes(heading)) errors.push(`missing required section ${heading}`)
+
+  const useArchitectureSpec =
+    parsed.schema === 'architecture-spec' ||
+    Boolean(lifecycle && noteClass && filename && isMandatoryArchitectureSpec(lifecycle, noteClass, filename))
+
+  if (useArchitectureSpec) {
+    errors.push(...checkArchitectureSpecSections(lifecycle ?? '', parsed))
+  } else {
+    const required: Record<string, string[]> = {
+      proposed: ['## Proposal', '## Alternatives considered', '## Acceptance criteria', '## Risks'],
+      implemented: ['## Decision', '## Alternatives considered', '## Consequences', '## Verification'],
+      rejected: ['## Proposal', '## Rejection rationale', '## Alternatives considered']
+    }
+    for (const heading of required[lifecycle] ?? []) {
+      if (!headings.includes(heading)) errors.push(`missing required section ${heading}`)
+    }
   }
   if (lifecycle === 'implemented') {
     for (const heading of headings.filter((value) => /^## (?:Proposal|Acceptance criteria|Risks)$/u.test(value))) {
@@ -177,7 +308,7 @@ export const checkAgentNotes = (repoRoot: string): string[] => {
   const notesRoot = path.join(repoRoot, '.agents/notes')
   const errors: string[] = []
   for (const entry of fs.readdirSync(notesRoot, { withFileTypes: true })) {
-    if (entry.isDirectory() && !LIFECYCLES.has(entry.name))
+    if (entry.isDirectory() && entry.name !== 'archived' && !LIFECYCLES.has(entry.name))
       errors.push(`.agents/notes/${entry.name}/: unsupported lifecycle`)
   }
   for (const lifecycle of [...LIFECYCLES].sort()) {

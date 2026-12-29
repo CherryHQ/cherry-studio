@@ -4,11 +4,18 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { parseAskUserQuestionOptionLabel } from '@renderer/components/chat/messages/tools/shared/askUserQuestionOption'
+import { AskUserQuestionRecommendedIcon } from '@renderer/components/chat/messages/tools/shared/AskUserQuestionRecommendedIcon'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
-import { elicitationChoices, elicitationContent, elicitationValidator } from '@shared/ai/elicitation'
+import {
+  elicitationChoices,
+  elicitationContent,
+  elicitationQuestionSlots,
+  elicitationValidator
+} from '@shared/ai/elicitation'
 import type { NativeQuestionReply, InterviewAction } from '@shared/ai/nativeInteraction'
 
 import type { ComposerOverride } from '../ComposerContext'
@@ -24,6 +31,7 @@ type AskUserQuestionComposerProps = {
   request: AskUserQuestionComposerRequest
   onRespond: (input: MessageToolApprovalInput) => void | Promise<void>
   className?: string
+  conversationShortcuts?: boolean
 }
 
 type AskUserQuestionComposerOverrideOptions = {
@@ -40,14 +48,23 @@ export function createAskUserQuestionComposerOverride({
   return {
     id: `ask-user-question:${request.approvalId}`,
     priority: 100,
-    render: ({ className }) => <AskUserQuestionComposer request={request} onRespond={onRespond} className={className} />
+    composerWidth: true,
+    render: ({ className }) => (
+      <AskUserQuestionComposer request={request} onRespond={onRespond} className={className} conversationShortcuts />
+    )
   }
 }
 
-export default function AskUserQuestionComposer({ request, onRespond, className }: AskUserQuestionComposerProps) {
+export default function AskUserQuestionComposer({
+  request,
+  onRespond,
+  className,
+  conversationShortcuts
+}: AskUserQuestionComposerProps) {
   const { t } = useTranslation()
   const questions = request.input.questions
   const form = request.input.elicitation?.schema
+  const slots = useMemo(() => (form ? elicitationQuestionSlots(form) : []), [form])
   const interviewActions = request.input.responseMode === 'native-request' ? request.input.interviewActions : undefined
   const validator = useMemo(() => (form ? elicitationValidator(form) : undefined), [form])
   const [invalidFields, setInvalidFields] = useState<string[]>([])
@@ -58,11 +75,15 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
     if (!form) return draft
     const selectedAnswers: AnswersByIndex = {}
     const customAnswers: Record<number, string> = {}
-    Object.values(form.properties).forEach((field, index) => {
-      if (field.default == null) return
-      if (elicitationChoices(field).length)
-        selectedAnswers[index] = Array.isArray(field.default) ? field.default : [String(field.default)]
-      else customAnswers[index] = String(field.default)
+    elicitationQuestionSlots(form).forEach(({ field, otherField }, index) => {
+      if (field.default != null) {
+        if (elicitationChoices(field).length)
+          selectedAnswers[index] = Array.isArray(field.default) ? field.default : [String(field.default)]
+        else customAnswers[index] = String(field.default)
+      }
+      if (otherField?.default != null && customAnswers[index] === undefined) {
+        customAnswers[index] = String(otherField.default)
+      }
     })
     return {
       ...draft,
@@ -109,9 +130,11 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
   }, [currentIndex, customAnswers, request.approvalId, selectedAnswers])
 
   const currentQuestion = questions[currentIndex]
-  const field = form ? Object.values(form.properties)[currentIndex] : undefined
+  const slot = slots[currentIndex]
+  const field = slot?.field
   const choicesOnly =
-    currentQuestion?.allowCustomAnswer === false || Boolean(form && (!field || elicitationChoices(field).length > 0))
+    currentQuestion?.allowCustomAnswer === false ||
+    Boolean(form && (!field || (elicitationChoices(field).length > 0 && !slot?.otherField)))
   const totalQuestions = questions.length
   const isFirstQuestion = currentIndex === 0
   const isLastQuestion = currentIndex === totalQuestions - 1
@@ -349,9 +372,12 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
       <DecisionDock
         maxHeight={panelMaxHeight}
+        conversationShortcuts={conversationShortcuts}
         onOptionShortcut={(index) => {
           const option = currentQuestion.options[index]
-          if (option) handleSelectOption(option.id ?? option.label)
+          if (!option || isSubmitting) return false
+          handleSelectOption(option.id ?? option.label)
+          return true
         }}
         title={
           <>
@@ -463,14 +489,6 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
             </Button>
           </div>
         }>
-        {request.input.elicitation && (
-          <div className="min-w-0 px-1 pb-2 text-sm">
-            <div className="text-xs text-muted-foreground">{request.input.elicitation.agentName}</div>
-            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {request.input.elicitation.message}
-            </div>
-          </div>
-        )}
         <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
           {currentQuestion.question}
           {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
@@ -486,6 +504,14 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
           <div className="mt-2 flex min-w-0 flex-col gap-0.5">
             {currentQuestion.options.map((option, optionIndex) => {
               const isSelected = selectedForCurrent.includes(option.id ?? option.label)
+              const rawLabel =
+                field?.type === 'boolean'
+                  ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
+                  : option.label
+              const { label: displayLabel, recommended: isRecommended } = parseAskUserQuestionOptionLabel(
+                rawLabel,
+                option.recommended
+              )
 
               return (
                 <Button
@@ -511,9 +537,8 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
-                      {field?.type === 'boolean'
-                        ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
-                        : option.label}
+                      {displayLabel}
+                      {isRecommended && <AskUserQuestionRecommendedIcon />}
                     </span>
                     {option.description && (
                       <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">

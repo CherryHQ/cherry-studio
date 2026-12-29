@@ -31,7 +31,7 @@ interface ModelListItemProps {
   savingKeyId?: string | null
   onToggleApiKey?: (keyId: string, enabled: boolean) => Promise<void>
   onEdit: (model: Model) => void
-  onDelete: (model: Model) => Promise<void>
+  onDelete?: (model: Model) => Promise<void>
   onViewAlternatives?: (model: Model) => void
   onOpenProviderDetails?: (provider: Provider) => void
 }
@@ -53,16 +53,14 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   onOpenProviderDetails
 }) => {
   const { t } = useTranslation()
-  const deleteTooltip = isDefaultModel
-    ? t('settings.models.manage.default_model_cannot_remove')
-    : t('settings.models.manage.remove_model')
+  const deleteTooltip = isDefaultModel ? t('settings.models.manage.default_model_cannot_remove') : undefined
 
   const handleEdit = useCallback(() => {
     onEdit(model)
   }, [model, onEdit])
 
   const handleDelete = useCallback(() => {
-    void onDelete(model).catch((error) => {
+    void onDelete?.(model).catch((error) => {
       toast.error(
         getModelOperationErrorMessage(error, {
           fallback: t('settings.models.manage.operation_failed'),
@@ -151,30 +149,30 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
               onOpenProviderDetails={provider ? () => onOpenProviderDetails?.(provider) : undefined}
             />
           ) : null}
-          <Tooltip content={t('common.settings')} placement="top">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className={modelListClasses.rowActionButton}
-              aria-label={t('common.settings')}
-              disabled={disabled}
-              onClick={handleEdit}>
-              <Bolt className="size-4" />
-            </Button>
-          </Tooltip>
-          <Tooltip content={deleteTooltip} placement="top">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className={`${modelListClasses.rowActionButton} ${modelListClasses.rowDangerActionButton}`}
-              aria-label={t('settings.models.manage.remove_model')}
-              disabled={disabled || isDefaultModel}
-              onClick={handleDelete}>
-              <Minus className="size-4" />
-            </Button>
-          </Tooltip>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={modelListClasses.rowActionButton}
+            aria-label={t('common.settings')}
+            disabled={disabled}
+            onClick={handleEdit}>
+            <Bolt className="size-4" />
+          </Button>
+          {onDelete && (
+            <Tooltip content={deleteTooltip} placement="top">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className={`${modelListClasses.rowActionButton} ${modelListClasses.rowDangerActionButton}`}
+                aria-label={t('settings.models.manage.remove_model')}
+                disabled={disabled || isDefaultModel}
+                onClick={handleDelete}>
+                <Minus className="size-4" />
+              </Button>
+            </Tooltip>
+          )}
         </div>
       </div>
     </ModelListRow>

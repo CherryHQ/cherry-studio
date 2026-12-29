@@ -1,13 +1,16 @@
-import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import { LabsSettings } from '../LabsSettings'
@@ -19,7 +22,7 @@ const { isMacTransparentWindowMock, navigateMock, locationMock } = vi.hoisted(()
   locationMock: { pathname: '/settings/provider' }
 }))
 
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) }, useIpcOn: vi.fn() }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof CherryUiModule>()),
@@ -72,7 +75,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string) =>
       ({
         'agent.settings.toolsMcp.mcp.tab': 'MCP',
-        'deviceConnections.title': '设备互联',
+        'deviceConnections.title': zhCN['deviceConnections.title'],
         'local_agents.beta_badge': 'Beta',
         'local_agents.beta_tooltip': zhCN['local_agents.beta_tooltip'],
         'local_agents.title': zhCN['local_agents.title'],
@@ -80,6 +83,7 @@ vi.mock('react-i18next', () => ({
         'settings.appearance.title': '外观',
         'settings.voice.title': '语音',
         'settings.channels.title': '频道',
+        'settings.data.trash.title': zhCN['settings.data.trash.title'],
         'settings.dependencies.title': zhCN['settings.dependencies.title'],
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
@@ -93,6 +97,7 @@ vi.mock('react-i18next', () => ({
         'settings.menuGroups.personal': '偏好',
         'settings.menuGroups.quickAccess': '快捷入口',
         'settings.model': '默认模型',
+        'settings.provider.title': zhCN['settings.provider.title'],
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
         'settings.genUi.title': '界面组件',
@@ -103,7 +108,7 @@ vi.mock('react-i18next', () => ({
         'settings.screenshot.title': '截图',
         'settings.shortcuts.title': '快捷键',
         'settings.skills.title': '技能',
-        'settings.system.title': '系统',
+        'settings.system.title': zhCN['settings.system.title'],
         'settings.tool.file_processing.features.image_to_text.title': 'OCR',
         'settings.tool.file_processing.features.document_to_markdown.title':
           zhCN['settings.tool.file_processing.features.document_to_markdown.title']
@@ -114,10 +119,124 @@ vi.mock('react-i18next', () => ({
 describe('SettingsPage', () => {
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
+    MockUseDataApiUtils.resetMocks()
+    MockUseDataApiUtils.mockQueryData('/providers', [])
+    const query = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = query(path, options)
+      return path === '/models' ? { ...result, data: [] } : result
+    })
     isMacTransparentWindowMock.mockReturnValue(false)
     navigateMock.mockReset()
     locationMock.pathname = '/settings/provider'
     vi.mocked(ipcApi.request).mockClear()
+  })
+
+  it('guides a new user to model setup and keeps the complete menu available on demand', () => {
+    const minimalPage = () => (
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+    locationMock.pathname = '/settings'
+    const { rerender } = render(minimalPage())
+    expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '系统' })).toBeVisible()
+
+    expect(screen.getByText('settings.minimal.connect_model_hint')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'settings.minimal.connect_model' }))
+    expect(navigateMock).toHaveBeenLastCalledWith({ to: '/settings/provider' })
+    locationMock.pathname = '/settings/provider'
+    rerender(minimalPage())
+    expect(screen.getByText('Internal settings')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+
+    locationMock.pathname = '/settings'
+    rerender(minimalPage())
+    fireEvent.click(screen.getByRole('button', { name: 'settings.minimal.all_settings' }))
+    expect(navigateMock).toHaveBeenLastCalledWith({ to: '/settings/search' })
+    locationMock.pathname = '/settings/search'
+    rerender(minimalPage())
+    expect(screen.getByPlaceholderText('settings.search.placeholder')).toBeVisible()
+
+    locationMock.pathname = '/settings/general'
+    rerender(minimalPage())
+    expect(screen.getByRole('button', { name: '本地模型' })).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('settings.search.placeholder')).not.toBeInTheDocument()
+  })
+
+  it('opens the archive directly from the minimal settings overview', () => {
+    locationMock.pathname = '/settings'
+    render(
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+
+    const system = screen.getByRole('region', { name: '系统' })
+    fireEvent.click(within(system).getByRole('button', { name: '归档' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/archive' })
+  })
+
+  it('locks both interface modes during a save and allows retry after a failure', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<void>()
+    const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined)
+    const preference = mockUsePreference.getMockImplementation()!
+    locationMock.pathname = '/settings'
+    await mockUsePreference.withImplementation(
+      (key, options) => (key === 'ui.mode' ? ['minimal', save] : preference(key, options)),
+      async () => {
+        render(
+          <MinimalModeContext value={{ enabled: true }}>
+            <SettingsPage />
+          </MinimalModeContext>
+        )
+        const efficiency = screen.getByRole('radio', { name: 'settings.labs.efficiency' })
+        const minimal = screen.getByRole('radio', { name: 'settings.labs.minimal' })
+        await user.click(efficiency)
+        expect(efficiency).toBeDisabled()
+        expect(minimal).toBeDisabled()
+        expect(minimal).toBeChecked()
+
+        await act(async () => pending.reject(new Error('Save failed')))
+        expect(toast.error).toHaveBeenCalledWith('settings.labs.save_error')
+        expect(minimal).toBeChecked()
+        expect(efficiency).toBeEnabled()
+        await user.click(efficiency)
+        expect(save).toHaveBeenCalledTimes(2)
+        expect(save).toHaveBeenLastCalledWith('efficiency')
+        expect(minimal).toBeEnabled()
+      }
+    )
+  })
+
+  it('leaves completion notifications in full settings', () => {
+    locationMock.pathname = '/settings'
+    MockUsePreferenceUtils.setPreferenceValue('app.notification.assistant.enabled', true)
+    render(
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+
+    expect(screen.queryByRole('switch', { name: 'settings.notification.assistant' })).not.toBeInTheDocument()
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.notification.assistant.enabled')).toBe(true)
+  })
+
+  it('keeps the full settings menu and existing detail in efficiency mode', () => {
+    render(
+      <MinimalModeContext value={{ enabled: false }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+
+    expect(screen.getByRole('button', { name: '本地模型' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '实验室' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
+    expect(screen.getByText('Internal settings')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'settings.minimal.connect_model' })).not.toBeInTheDocument()
+    expect(mockUseQuery).not.toHaveBeenCalledWith('/models', expect.anything())
   })
 
   it('keeps tabs separate by default and saves both choices in Labs', async () => {
@@ -207,12 +326,11 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
   })
 
-  it('exposes device connections as its own settings destination without developer mode', () => {
+  it('keeps phone remote as its own settings destination without developer mode', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', false)
     render(<SettingsPage />)
 
-    const deviceConnectionsItem = screen.getByRole('button', { name: '设备互联' })
-    fireEvent.click(deviceConnectionsItem)
+    fireEvent.click(screen.getByRole('button', { name: '手机遥控电脑' }))
 
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/device-connections' })
   })

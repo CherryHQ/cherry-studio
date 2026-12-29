@@ -9,6 +9,7 @@ import { useModels } from '@renderer/hooks/useModel'
 import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { isCherryInModelTarget } from '@renderer/utils/cherryInModelAvailability'
 import { cn } from '@renderer/utils/style'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -31,8 +32,18 @@ type HealthAwareModelListItemProps = Omit<React.ComponentProps<typeof ModelListI
 }
 
 const HealthAwareModelListItem: React.FC<HealthAwareModelListItemProps> = ({ failedModelIds, ...props }) => {
+  const { apiKeyEntries, savingKeyId, toggleApiKey } = useModelListHealthRun()
   const modelStatus = useModelHealthStatus(props.model.id)
-  return <ModelListItem {...props} modelStatus={modelStatus} failedModelIds={failedModelIds} />
+  return (
+    <ModelListItem
+      {...props}
+      modelStatus={modelStatus}
+      failedModelIds={failedModelIds}
+      apiKeyEntries={apiKeyEntries}
+      savingKeyId={savingKeyId}
+      onToggleApiKey={toggleApiKey}
+    />
+  )
 }
 
 interface ModelListSectionsProps {
@@ -46,8 +57,8 @@ interface ModelListSectionsProps {
   pendingModelIds: Set<string>
   defaultModelIds: Set<UniqueModelId>
   onEditModel: (model: Model) => void
-  onDeleteModel: (model: Model) => Promise<void>
-  onDeleteModels: (models: Model[]) => Promise<void>
+  onDeleteModel?: (model: Model) => Promise<void>
+  onDeleteModels?: (models: Model[]) => Promise<void>
   bulkActionDisabled?: boolean
   expansionCommand?: { expanded: boolean; version: number }
   onContinueApiSetup?: () => void
@@ -95,8 +106,7 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   onOpenProviderDetails
 }) => {
   const { t } = useTranslation()
-  const { apiKeyEntries, savingKeyId, toggleApiKey, completedModelStatuses, singleModelResult } =
-    useModelListHealthRun()
+  const { completedModelStatuses, singleModelResult } = useModelListHealthRun()
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({})
   // Full-catalog failure evidence for alternative suggestions. Alternatives rank
   // the entire provider catalog, so exclusions must too: a search that filters
@@ -262,16 +272,14 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
           )
         }
 
+        const Item = row.model.providerId === LOCAL_LLM_PROVIDER_ID ? ModelListItem : HealthAwareModelListItem
         return (
           <div
             className={cn(modelListClasses.virtualModelRow, row.isLastInGroup && modelListClasses.virtualModelRowLast)}>
-            <HealthAwareModelListItem
+            <Item
               provider={provider}
               model={row.model}
               failedModelIds={failedModelIds}
-              apiKeyEntries={apiKeyEntries}
-              savingKeyId={savingKeyId}
-              onToggleApiKey={toggleApiKey}
               onEdit={onEditModel}
               onDelete={onDeleteModel}
               disabled={disabled || pendingModelIds.has(row.model.id)}
