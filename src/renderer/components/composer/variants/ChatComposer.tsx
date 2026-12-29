@@ -1,4 +1,4 @@
-import { Eraser, ScanLine } from 'lucide-react'
+import { Ellipsis, Eraser, ScanLine } from 'lucide-react'
 import mime from 'mime'
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -114,6 +114,7 @@ import {
   type ChatComposerDraftCache,
   hasChatDraftContent,
   isSameChatDraftCache,
+  normalizeChatDraftCache,
   readChatDraftCache,
   registerChatDraftPresence,
   writeChatDraftCache
@@ -225,6 +226,7 @@ interface SavedComposerDraft {
   draftTokens: ComposerSerializedToken[]
   files: ComposerAttachment[]
   mentionedModels: Model[]
+  mentionedModelDraftIds: UniqueModelId[]
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
   mentionedModelSelectionWasPending: boolean
@@ -246,14 +248,26 @@ function ChatComposerContextUsage({ usage: propUsage }: { usage?: ChatContextUsa
   const { model } = useModelById(usage?.modelId)
   const [contextUsageFormat] = usePreference('chat.input.context_usage_format')
   const maxTokens = model?.contextWindow
-  if (!usage || !model || typeof maxTokens !== 'number' || !Number.isFinite(maxTokens) || maxTokens <= 0) return null
+  // Usage can briefly disappear between the live reply and history; keep room for the meter.
+  const renderSlot = (children?: React.ReactNode) => (
+    <span data-composer-context-usage="" className="mx-1.25 inline-grid size-5 shrink-0 place-items-center">
+      {children}
+    </span>
+  )
+  if (!usage || !model || typeof maxTokens !== 'number' || !Number.isFinite(maxTokens) || maxTokens <= 0) {
+    return renderSlot()
+  }
 
   if (usage.contextTokens === 'pending') {
     const hint = t('chat.input.context_usage_pending')
-    return (
+    return renderSlot(
       <NormalTooltip side="top" content={hint}>
-        <span role="status" tabIndex={0} aria-label={hint} className="mx-1.25 text-xs text-muted-foreground">
-          {t('agent.right_pane.info.context_usage')}…
+        <span
+          role="status"
+          tabIndex={0}
+          aria-label={hint}
+          className="inline-grid size-5 place-items-center rounded-full text-muted-foreground">
+          <Ellipsis className="size-4" aria-hidden />
         </span>
       </NormalTooltip>
     )
@@ -262,7 +276,7 @@ function ChatComposerContextUsage({ usage: propUsage }: { usage?: ChatContextUsa
   const percentage = (usage.contextTokens / maxTokens) * 100
   const label = t('agent.right_pane.info.context_usage')
 
-  return (
+  return renderSlot(
     <NormalTooltip
       side="top"
       sideOffset={8}
@@ -279,7 +293,7 @@ function ChatComposerContextUsage({ usage: propUsage }: { usage?: ChatContextUsa
           data={{ usedTokens: usage.contextTokens, maxTokens, percentage, modelName: model.name }}
         />
       }>
-      <ContextUsageMeter className="mx-1.25" label={label} percentage={percentage} />
+      <ContextUsageMeter label={label} percentage={percentage} />
     </NormalTooltip>
   )
 }
@@ -630,6 +644,7 @@ const ChatComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
+  const textRef = useLatest(text)
   const filesRef = useLatest(files)
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases)
   const mentionedModelsRef = useLatest(mentionedModels)
@@ -791,7 +806,7 @@ const ChatComposerInner = ({
     restoreMentionedModelSelection
   } = useChatMentionedModels({
     enabled: useMentionedModelSelector,
-    hasDraftInput: text.length > 0 || files.length > 0 || Boolean(draftTokens?.length),
+    hasDraftInput: text.trim().length > 0 || files.length > 0 || Boolean(draftTokens?.length),
     runtimeModel,
     runtimeModelPending,
     topicLastModel: lastUsedModel,
@@ -806,6 +821,8 @@ const ChatComposerInner = ({
   const mentionedModelSelectorValueRef = useLatest(mentionedModelSelectorValue)
   const mentionedModelMultiSelectModeRef = useLatest(mentionedModelMultiSelectMode)
   const runtimeModelRef = useLatest(runtimeModel)
+  const draftSelectionRef = useLatest(draftSelection)
+  const isMentionedModelDraftHydratedRef = useLatest(isMentionedModelDraftHydrated)
 
   useEffect(() => {
     if (isMentionedModelDraftHydrated || !useMentionedModelSelector) return
@@ -878,13 +895,13 @@ const ChatComposerInner = ({
     if (!historyPreview.draft) return
 
     const visibleDraft = actionsRef.current.getDraft()
-    const nextDraft: ChatComposerDraftCache = {
+    const nextDraft = normalizeChatDraftCache({
       text: visibleDraft.text,
       tokens: visibleDraft.tokens,
       files: filesRef.current,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       ...mentionedModelDraftRef.current
-    }
+    })
     writeChatDraftCache(draftCacheScopeKey, nextDraft)
     lastSyncedDraftRef.current = nextDraft
   }, [actionsRef, draftCacheScopeKey, exitInputHistoryPreview, filesRef, knowledgeBaseIdsRef])
@@ -1144,7 +1161,8 @@ const ChatComposerInner = ({
     }
   }, [draftCacheScopeKey, isPending])
 
-  const loading = isPending || isSending || awaitingApproval
+  const isTurnActive = isPending || awaitingApproval
+  const loading = isTurnActive || isSending
   const clearContextDisabled =
     loading ||
     Boolean(editingMessageForCurrentTopic) ||
@@ -1156,7 +1174,7 @@ const ChatComposerInner = ({
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
   // forkAndResend uses inherited models or the runtime default, regardless of the current selector.
-  const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
+  const { canAddImageFile, supportedExts, acceptsFile, openAIChatAudio } = useComposerFileCapabilities({
     models: isEditingUserMessage ? lockedMentionedModels : effectiveSubmittedModels,
     fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
@@ -1183,13 +1201,13 @@ const ChatComposerInner = ({
     if (editingMessage) return
     syncKnowledgeBaseIds()
     const draft = actionsRef.current.getDraft()
-    const nextDraft: ChatComposerDraftCache = {
+    const nextDraft = normalizeChatDraftCache({
       text: draft.text,
       tokens: draft.tokens,
       files,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       ...mentionedModelDraftRef.current
-    }
+    })
     if (lastSyncedDraftRef.current && isSameChatDraftCache(nextDraft, lastSyncedDraftRef.current)) return
     writeChatDraftCache(draftCacheScopeKey, nextDraft)
     lastSyncedDraftRef.current = nextDraft
@@ -1214,9 +1232,9 @@ const ChatComposerInner = ({
     const savedDraft = savedDraftBeforeEditingRef.current
     return (
       hasChatDraftContent({
-        text,
+        text: textRef.current,
         tokens: surfaceGetDraftRef.current().tokens,
-        files,
+        files: filesRef.current,
         knowledgeBaseIds: knowledgeBaseIdsRef.current,
         ...mentionedModelDraftRef.current
       }) ||
@@ -1225,7 +1243,7 @@ const ChatComposerInner = ({
         hasChatDraftContent({
           ...savedDraft,
           tokens: savedDraft.draftTokens,
-          mentionedModelIds: savedDraft.mentionedModels.map((model) => model.id),
+          mentionedModelIds: savedDraft.mentionedModelDraftIds,
           modelMultiSelectMode: savedDraft.mentionedModelMultiSelectMode
         })
       )
@@ -1241,16 +1259,15 @@ const ChatComposerInner = ({
     const savedDraft = savedDraftBeforeEditingRef.current
     if (editingMessage && !savedDraft) return
     const draft = savedDraft ? { text: savedDraft.text, tokens: savedDraft.draftTokens } : surfaceGetDraftRef.current()
-    const nextDraft: ChatComposerDraftCache = {
+    const nextDraft = normalizeChatDraftCache({
       text: draft.text,
       tokens: draft.tokens,
       files: savedDraft?.files ?? filesRef.current,
       knowledgeBaseIds: savedDraft?.knowledgeBaseIds ?? knowledgeBaseIdsRef.current,
-      mentionedModelIds:
-        savedDraft?.mentionedModels.map((model) => model.id) ?? mentionedModelDraftRef.current.mentionedModelIds,
+      mentionedModelIds: savedDraft?.mentionedModelDraftIds ?? mentionedModelDraftRef.current.mentionedModelIds,
       modelMultiSelectMode:
         savedDraft?.mentionedModelMultiSelectMode ?? mentionedModelDraftRef.current.modelMultiSelectMode
-    }
+    })
     if (lastSyncedDraftRef.current && isSameChatDraftCache(nextDraft, lastSyncedDraftRef.current)) return
     writeChatDraftCache(targetScopeKey, nextDraft)
     lastSyncedDraftRef.current = nextDraft
@@ -1384,11 +1401,23 @@ const ChatComposerInner = ({
       const historyPreview = exitInputHistoryPreview()
       const currentDraft = historyPreview.draft ?? actionsRef.current.getDraft()
       const currentTools = historyPreview.tools
+      const savedFiles = currentTools?.files ?? filesRef.current
+      const savedMentionedModels = currentTools?.mentionedModels ?? mentionedModelsRef.current
+      const savedHasDraftInput =
+        currentDraft.text.trim().length > 0 || currentDraft.tokens.length > 0 || savedFiles.length > 0
+      const savedMentionedModelDraftIds = !useMentionedModelSelector
+        ? savedMentionedModels.map((model) => model.id)
+        : !isMentionedModelDraftHydratedRef.current
+          ? [...mentionedModelDraftRef.current.mentionedModelIds]
+          : historyPreview.draft !== null && savedMentionedModels.length === 0 && !savedHasDraftInput
+            ? []
+            : draftSelectionRef.current.map((model) => model.id)
       savedDraftBeforeEditingRef.current = {
         text: currentDraft.text,
         draftTokens: currentDraft.tokens,
-        files: currentTools?.files ?? filesRef.current,
-        mentionedModels: currentTools?.mentionedModels ?? mentionedModelsRef.current,
+        files: savedFiles,
+        mentionedModels: savedMentionedModels,
+        mentionedModelDraftIds: savedMentionedModelDraftIds,
         mentionedModelSelectorValue: mentionedModelSelectorValueRef.current,
         mentionedModelMultiSelectMode: mentionedModelMultiSelectModeRef.current,
         mentionedModelSelectionWasPending: runtimeModelPending && mentionedModelSelectorValueRef.current.length === 0,
@@ -1403,12 +1432,15 @@ const ChatComposerInner = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `useEffectEvent` reads latest selectable knowledge bases; this effect is keyed by editingSessionId.
   }, [
     actionsRef,
+    draftSelectionRef,
     editingMessageForCurrentTopic,
     exitInputHistoryPreview,
     filesRef,
+    isMentionedModelDraftHydratedRef,
     knowledgeBaseIdsRef,
     mentionedModelsRef,
-    selectedKnowledgeBasesRef
+    selectedKnowledgeBasesRef,
+    useMentionedModelSelector
   ])
 
   useEffect(() => {
@@ -1739,10 +1771,10 @@ const ChatComposerInner = ({
       const rejected = attachments?.find((file) => !acceptsFile(file))
       if (!rejected) return true
       const video = videoExts.includes(rejected.ext.toLowerCase())
-      toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
       return false
     },
-    [acceptsFile, t]
+    [acceptsFile, openAIChatAudio, t]
   )
 
   const buildQueuedPayload = useCallback(
@@ -1868,11 +1900,17 @@ const ChatComposerInner = ({
     const submittedFileTokenIds = new Set(
       submittedDraft.tokens.filter((token) => token.kind === 'file').map((token) => token.id)
     )
+    const remainingFiles = cachedDraft.files.filter(
+      (file) => !submittedFileTokenIds.has(chatComposerTokenId.file(file))
+    )
+    const clearSingleModelDraft =
+      !cachedDraft.modelMultiSelectMode && tokens.length === 0 && remainingFiles.length === 0
     const clearedDraft: ChatComposerDraftCache = {
       ...cachedDraft,
       text: '',
       tokens,
-      files: cachedDraft.files.filter((file) => !submittedFileTokenIds.has(chatComposerTokenId.file(file)))
+      files: remainingFiles,
+      mentionedModelIds: clearSingleModelDraft ? [] : cachedDraft.mentionedModelIds
     }
     writeChatDraftCache(targetScopeKey, clearedDraft)
     if (activeDraftScopeKeyRef.current === targetScopeKey) {
@@ -1883,9 +1921,16 @@ const ChatComposerInner = ({
   const clearCurrentDraft = useCallback(() => {
     consumeFollowupEditRef.current()
     actionsRef.current.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false })
+    // Sync refs before clearPersistedDraftRevision notifies mounted draft-presence readers.
+    textRef.current = ''
+    filesRef.current = []
     setText('')
     setDraftTokens(undefined)
     setFiles([])
+    if (useMentionedModelSelector && !mentionedModelMultiSelectModeRef.current) {
+      setMentionedModels([])
+      mentionedModelDraftRef.current = { mentionedModelIds: [], modelMultiSelectMode: false }
+    }
     // Knowledge base selection belongs to the conversation scope, not the individual draft.
     // Clearing the composer must also drop the input-history nav state: a
     // recalled draft that gets sent/queued without further edits would otherwise
@@ -1894,7 +1939,17 @@ const ChatComposerInner = ({
     // from a stale index.
     resetHistoryIndex()
     inputHistoryToolsRef.current = null
-  }, [actionsRef, resetHistoryIndex, setFiles, setText])
+  }, [
+    actionsRef,
+    filesRef,
+    mentionedModelMultiSelectModeRef,
+    resetHistoryIndex,
+    setFiles,
+    setMentionedModels,
+    setText,
+    textRef,
+    useMentionedModelSelector
+  ])
 
   const isActiveQueueScope = useCallback(
     (targetScopeKey: string) => composerMountedRef.current && activeDraftScopeKeyRef.current === targetScopeKey,
@@ -2496,7 +2551,8 @@ const ChatComposerInner = ({
               ? t('common.loading')
               : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage))
           }
-          isLoading={loading}
+          // Submission can resolve before the stream status arrives; only an active turn is pausable.
+          isLoading={isTurnActive}
           onSendDraft={handleSendDraft}
           editingState={
             editingMessageForCurrentTopic

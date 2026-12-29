@@ -11,6 +11,17 @@ const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
 const COMPRESS_MODEL_PREFERENCE_KEY = 'chat.context_settings.compress.model_id' as const
 
+/** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate). */
+export function getUserDefaultModelIds(): Set<string> {
+  const preferenceService = application.get('PreferenceService')
+  const ids = [
+    preferenceService.get('chat.default_model_id'),
+    preferenceService.get('feature.quick_assistant.model_id'),
+    preferenceService.get('feature.translate.model_id')
+  ].filter((id): id is string => typeof id === 'string' && id.length > 0)
+  return new Set(ids)
+}
+
 /**
  * Sessions whose override points at one of `uniqueModelIds`. Read before the delete: `ON DELETE SET NULL`
  * clears `agent_session.model` silently, so mounted conversations must be told to refetch.

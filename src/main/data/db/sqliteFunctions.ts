@@ -39,7 +39,13 @@ export function registerSqliteFunctions(sqlite: Database.Database): void {
     const base = format(url, { unicode: true, search: false, fragment: false })
     return decodeUrlText(base + url.search.replaceAll('+', ' ') + url.hash).toLowerCase()
   })
-  sqlite.function('knowledge_item_name', { deterministic: true }, (type: string, data: string) =>
-    getKnowledgeItemDisplayTitle({ type, data: JSON.parse(data) } as KnowledgeItemTitleSource).toLowerCase()
-  )
+  sqlite.function('knowledge_item_name', { deterministic: true }, (type: string, data: string) => {
+    try {
+      const parsed: unknown = JSON.parse(data)
+      if (!parsed || typeof parsed !== 'object') return ''
+      return getKnowledgeItemDisplayTitle({ type, data: parsed } as KnowledgeItemTitleSource).toLowerCase()
+    } catch {
+      return ''
+    }
+  })
 }

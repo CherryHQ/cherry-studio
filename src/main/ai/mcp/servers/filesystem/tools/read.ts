@@ -2,9 +2,10 @@ import fs from 'fs/promises'
 import path from 'path'
 
 import type { CallToolResult } from '@modelcontextprotocol/server'
+import iconv from 'iconv-lite'
 import * as z from 'zod'
 
-import { isTextByContent } from '@main/utils/file'
+import { getTextFileEncoding } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
@@ -45,13 +46,13 @@ export async function handleReadTool(args: z.infer<typeof ReadToolSchema>, baseD
     throw error
   }
 
-  // Check if file is binary
-  if (!(await isTextByContent(AbsoluteFilePathSchema.parse(validPath)))) {
+  const encoding = await getTextFileEncoding(AbsoluteFilePathSchema.parse(validPath))
+  if (encoding === null) {
     throw new Error(`Cannot read binary file: ${filePath}`)
   }
 
-  // Read file content
-  const content = await fs.readFile(validPath, 'utf-8')
+  const content =
+    encoding === 'UTF-8' ? await fs.readFile(validPath, 'utf-8') : iconv.decode(await fs.readFile(validPath), encoding)
   const lines = content.split('\n')
 
   // Apply offset and limit

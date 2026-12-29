@@ -86,7 +86,8 @@ export interface GitHubRemoteInfo {
 export interface StackedActionInput {
   readonly workspacePath: string
   readonly sessionId?: string
-  readonly action: 'commit' | 'push' | 'commit_push' | 'commit_push_pr'
+  readonly action: 'commit' | 'push' | 'commit_push' | 'commit_push_pr' | 'create_pr'
+  readonly expectedRepo?: GitHubRemoteInfo
   readonly expectedBranch?: string
   readonly commitMessage?: string
   readonly prTitle?: string
@@ -128,12 +129,14 @@ export interface WorkspaceStatusQueryOptions {
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly force?: boolean
+  /** Authorize each actual remote before reading its PR. Such reads cannot share a cached workspace result. */
+  readonly authForHost?: (host: string) => Promise<GhAuthStatus>
 }
 
 export interface GitHubAdapter {
   /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
   getCacheIdentity(): string
-  getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
+  getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
   getWorkspaceStatus(
     workspacePath: string,
     options?: AbortSignal | WorkspaceStatusQueryOptions
@@ -193,7 +196,7 @@ export interface GitHubAdapter {
     commitOid?: string,
     signal?: AbortSignal,
     force?: boolean,
-    revision?: { readonly baseRefOid?: string; readonly headRefOid?: string }
+    revision?: { readonly baseRefOid?: string; readonly headRefOid?: string; readonly pinnedHost?: string }
   ): Promise<{ readonly diff: string; readonly truncated: boolean; readonly commitOid?: string }>
   submitRepoReview(
     owner: string,
@@ -333,7 +336,8 @@ export interface GitHubAdapter {
   preflightCloneRepo(
     owner: string,
     repo: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    host?: string
   ): Promise<
     { readonly status: 'ready'; readonly path: string } | { readonly status: 'clone'; readonly targetPath: string }
   >
@@ -341,7 +345,7 @@ export interface GitHubAdapter {
     owner: string,
     repo: string,
     signal?: AbortSignal,
-    options?: { readonly onProgress?: (update: CloneProgressUpdate) => void }
+    options?: { readonly host?: string; readonly onProgress?: (update: CloneProgressUpdate) => void }
   ): Promise<{ readonly path: string; readonly reused: boolean }>
   listAccountRepos(
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
@@ -2491,6 +2495,16 @@ interface DetectedRepoContext {
   readonly hasConflicts: boolean
 }
 
+function hasPublishedBranch(repo: DetectedRepoContext, remote: GitHubRemoteInfo): boolean {
+  if (!repo.branch || repo.ahead || repo.behind) return false
+  if (repo.headBranch !== repo.branch || repo.headOwner?.toLowerCase() !== remote.owner.toLowerCase()) return false
+  // Ahead and behind describe the tracking branch, which can differ from the push target.
+  const upstream = parseRemoteBranchRef(repo.upstream, repo.remotes)
+  if (!upstream || upstream.remoteBranch !== repo.branch) return false
+  const tracked = parseGitHubRemoteUrl(upstream.remoteEntry.url, remote.host)
+  return !!tracked && formatRepoSpec(tracked).toLowerCase() === formatRepoSpec(remote).toLowerCase()
+}
+
 interface ActionPushPlan {
   readonly remoteName: string
   readonly remoteBranch?: string
@@ -2994,7 +3008,7 @@ export function createGhCliGitHubAdapter(
   const requireVcs = (): VcsProvider => {
     const vcs = opts.getVcsProvider()
     if (!vcs) {
-      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin (builtin.vcs) is disabled or unavailable', {
+      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin is disabled or unavailable', {
         outcome: 'response-received'
       })
     }
@@ -3472,9 +3486,7 @@ export function createGhCliGitHubAdapter(
     workspacePath: string,
     configuredHost: string,
     ghExecutablePath: string,
-    opts?: {
-      readonly signal?: AbortSignal
-      readonly sessionId?: string
+    opts?: WorkspaceStatusQueryOptions & {
       readonly parentFlight?: { readonly seq: number; readonly invalidate: () => void }
     }
   ): Promise<WorkspaceGitHubStatus> {
@@ -3522,7 +3534,10 @@ export function createGhCliGitHubAdapter(
 
     const remote = repo.remote
     const host = remote.host
-    const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight)
+    const authenticate =
+      opts?.authForHost ??
+      ((host: string) => cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight))
+    const auth = await authenticate(host)
     let effectiveRemote = remote
     let effectiveAuth = auth
 
@@ -3559,10 +3574,7 @@ export function createGhCliGitHubAdapter(
           const sources = repo.provisionedPr ? [{ info: remote }] : repo.githubRemotes
           for (const entry of sources) {
             const candidateHost = normalizeGitHubHost(entry.info.host)
-            const candidateAuth =
-              candidateHost === normalizeGitHubHost(host)
-                ? auth
-                : await cachedReadAuthStatus(candidateHost, ghExecutablePath, signal, false, opts?.parentFlight)
+            const candidateAuth = candidateHost === normalizeGitHubHost(host) ? auth : await authenticate(candidateHost)
             if (!candidateAuth.installed || !candidateAuth.authenticated) continue
             try {
               const res = await cli.runGh(
@@ -3620,6 +3632,7 @@ export function createGhCliGitHubAdapter(
       owner: effectiveRemote.owner,
       repo: effectiveRemote.repo,
       branch: repo.branch,
+      publishedBranch: hasPublishedBranch(repo, effectiveRemote),
       defaultBranch: repo.defaultBranch,
       targetBranch: repo.targetBranch,
       isDefaultBranch: repo.isDefaultBranch,
@@ -3642,9 +3655,10 @@ export function createGhCliGitHubAdapter(
       return `epoch-${syncEpochBoundary()}:${cacheInvalidationSeq}`
     },
 
-    async getAuthStatus(signal, force) {
+    async getAuthStatus(signal, force, host) {
       const settings = await getSettings()
-      return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
+      if (host && !isAcceptedGitHubHost(host, settings.githubHost)) throw new Error('Unknown GitHub host')
+      return cachedReadAuthStatus(host ?? settings.githubHost, settings.ghExecutablePath, signal, force)
     },
 
     async getWorkspaceStatus(workspacePath, signalOrOpts) {
@@ -3660,6 +3674,11 @@ export function createGhCliGitHubAdapter(
         prDefaultMergeMethod: settings.prDefaultMergeMethod
       })
 
+      if (queryOpts.authForHost) {
+        return withSettingDefaults(
+          await computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, queryOpts)
+        )
+      }
       const status = await workspaceStatusCache.read(
         cacheKey,
         WORKSPACE_STATUS_CACHE_TTL_MS,
@@ -4025,6 +4044,28 @@ export function createGhCliGitHubAdapter(
         )
       }
 
+      if (input.action === 'create_pr') {
+        const expected = input.expectedRepo
+        if (
+          !expected ||
+          !repo.remote ||
+          !input.expectedBranch ||
+          input.featureBranch ||
+          !hasPublishedBranch(repo, repo.remote) ||
+          repo.isDefaultBranch ||
+          !input.baseBranch ||
+          input.baseBranch === repo.branch ||
+          input.baseBranch !== (repo.targetBranch || repo.defaultBranch)
+        ) {
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            'Refresh the published branch before creating the pull request',
+            { outcome: 'not-dispatched' }
+          )
+        }
+        assertExpectedRepo(repo.remote, expected)
+      }
+
       const willPush = input.action === 'push' || input.action === 'commit_push' || input.action === 'commit_push_pr'
       if (willPush && !repo.branch && !input.featureBranch) {
         throw new PluginError('GIT_DETACHED_HEAD', 'Cannot push from a detached HEAD', {
@@ -4071,7 +4112,7 @@ export function createGhCliGitHubAdapter(
         }
 
         let committed = false
-        if (input.action !== 'push' && repo.dirtyCount > 0) {
+        if (input.action !== 'push' && input.action !== 'create_pr' && repo.dirtyCount > 0) {
           const message = input.commitMessage?.trim() || input.prTitle?.trim() || 'chore: save changes'
           await vcs.stage(repo.root, [], { signal })
           await vcs.commit(repo.root, { message }, { signal })
@@ -4096,7 +4137,7 @@ export function createGhCliGitHubAdapter(
 
         let prUrl: string | undefined
         let prNumber: number | undefined
-        if (input.action === 'commit_push_pr') {
+        if (input.action === 'commit_push_pr' || input.action === 'create_pr') {
           const remote = repo.remote
           if (!remote) {
             throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
@@ -4106,19 +4147,21 @@ export function createGhCliGitHubAdapter(
           const host = normalizeGitHubHost(remote.host)
           const repoSpec = formatRepoSpec(remote)
           const headOwner =
-            pushPlan?.githubRemote?.owner ?? (createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
+            pushPlan?.githubRemote?.owner ??
+            (input.action === 'create_pr' || createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
           const headBranch = effectiveRemoteBranch
-          const explicitBase = input.baseBranch?.trim()
-          const normalizedInputBase = explicitBase
-            ? parseTargetBranchRef(
-                explicitBase,
-                null,
-                repo.remotes.map((remote) => remote.name)
-              ).branchName
-            : undefined
+          let normalizedInputBase = input.baseBranch?.trim()
+          // The page already approved a resolved branch name, including any literal refs/heads/ prefix.
+          if (input.action === 'commit_push_pr' && normalizedInputBase) {
+            normalizedInputBase = parseTargetBranchRef(
+              normalizedInputBase,
+              null,
+              repo.remotes.map((remote) => remote.name)
+            ).branchName
+          }
           const effectiveBaseBranch = normalizedInputBase || repo.targetBranch || repo.defaultBranch || undefined
 
-          // Reuse existing OPEN PR only when head owner/branch AND effective base branch match.
+          // A standalone creation must apply the approved form. Only commit-and-push can reuse an open PR.
           const existing = await resolvePullRequestByHead({
             cwd: repo.root,
             remote,
@@ -4129,6 +4172,13 @@ export function createGhCliGitHubAdapter(
             signal
           })
           if (existing) {
+            if (input.action === 'create_pr') {
+              throw new PluginError(
+                PluginErrorCode.CONFLICT,
+                `Pull request #${existing.summary.number} is already open for this branch. Refresh to view it.`,
+                { outcome: 'not-dispatched' }
+              )
+            }
             prUrl = existing.summary.url
             prNumber = existing.summary.number
           }
@@ -5079,8 +5129,10 @@ export function createGhCliGitHubAdapter(
       const host = settings.githubHost
       const pinnedHead = commitOid === undefined ? revision?.headRefOid : undefined
       const pinnedBase = commitOid === undefined ? revision?.baseRefOid : undefined
+      if (revision?.pinnedHost !== undefined && (!pinnedBase || !pinnedHead || revision.pinnedHost !== host))
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected a fixed comparison on the configured host')
       const cacheRevision = commitOid ?? (pinnedBase && pinnedHead ? `compare:${pinnedBase}...${pinnedHead}` : 'all')
-      const cacheKey = `${host}:${owner}/${repo}#${number}@${cacheRevision}`
+      const cacheKey = `${host}:${owner}/${repo}#${number}@${cacheRevision}${revision?.pinnedHost ? ':exact' : ''}`
 
       return prDiffCache.read(
         cacheKey,
@@ -5110,7 +5162,8 @@ export function createGhCliGitHubAdapter(
                 )
                 resolvedCommitOid = pinnedHead
               } catch (compareErr) {
-                if (loadSignal?.aborted || !(compareErr instanceof CliCommandError)) throw compareErr
+                if (revision?.pinnedHost || loadSignal?.aborted || !(compareErr instanceof CliCommandError))
+                  throw compareErr
                 prNodeCache.delete(`${host}:${owner}/${repo}#${number}`)
                 const liveNode = await resolvePullRequestNode(owner, repo, number, host, loadSignal)
                 resolvedCommitOid = liveNode.headRefOid || undefined
@@ -5127,10 +5180,14 @@ export function createGhCliGitHubAdapter(
                 timeoutMs: 30_000
               })
             }
-            const truncated = res.stdout.length > MAX_INBOX_DIFF_BYTES
+            // Each UTF-16 unit needs at most three UTF-8 bytes. Avoid allocating a buffer for small patches.
+            const limit =
+              res.stdout.length * 3 <= MAX_INBOX_DIFF_BYTES
+                ? res.stdout.length
+                : new TextEncoder().encodeInto(res.stdout, new Uint8Array(MAX_INBOX_DIFF_BYTES)).read
             return {
-              diff: truncated ? res.stdout.slice(0, MAX_INBOX_DIFF_BYTES) : res.stdout,
-              truncated,
+              diff: res.stdout.slice(0, limit),
+              truncated: limit < res.stdout.length,
               ...(resolvedCommitOid ? { commitOid: resolvedCommitOid } : {})
             }
           } catch (err) {
@@ -5702,7 +5759,7 @@ export function createGhCliGitHubAdapter(
       return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)
     },
 
-    async preflightCloneRepo(owner, repo, signal) {
+    async preflightCloneRepo(owner, repo, signal, host) {
       if (signal?.aborted) {
         throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
           outcome: 'not-dispatched'
@@ -5710,8 +5767,7 @@ export function createGhCliGitHubAdapter(
       }
       assertValidOwnerRepo(owner, repo)
       const reposRoot = resolveReposTargetRoot()
-      const settings = await getSettings()
-      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const targetHost = resolveNormalizedGitHubHost(host ?? (await getSettings()).githubHost)
       const targetDir = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
       await assertSafeCloneDestination(reposRoot, targetDir)
 
@@ -5806,14 +5862,13 @@ export function createGhCliGitHubAdapter(
     },
 
     async cloneRepo(owner, repo, signal, options) {
-      const preflight = await this.preflightCloneRepo(owner, repo, signal)
+      const targetHost = resolveNormalizedGitHubHost(options?.host ?? (await getSettings()).githubHost)
+      const preflight = await this.preflightCloneRepo(owner, repo, signal, targetHost)
       if (preflight.status === 'ready') {
         return { path: preflight.path, reused: true }
       }
       const targetDir = preflight.targetPath
       const reposRoot = resolveReposTargetRoot()
-      const settings = await getSettings()
-      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
       const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
       const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
       const lockKey = normalizeCloneDirKey(targetDir)

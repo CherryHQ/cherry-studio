@@ -22,7 +22,8 @@ import {
   defineServerPlugin,
   implement,
   oc,
-  type ServerPluginContext
+  type ServerPluginContext,
+  type SurfaceProvider
 } from '@cherrystudio/plugin-sdk/server'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -102,6 +103,157 @@ describe('PluginRegistryService', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  function mockSurfaceWindows() {
+    const destroyed = new Emitter<{ id: string }>()
+    const reset = new Emitter<{ id: string }>()
+    const pooled = new Emitter<{ id: string }>()
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.spyOn(application, 'get').mockImplementation((name) => {
+      if (name === 'WindowManager')
+        return {
+          getWindow: () => ({ isDestroyed: () => false }),
+          onWindowDestroyed: destroyed.event,
+          onWindowRendererReset: reset.event,
+          onWindowReleasedToPool: pooled.event
+        } as never
+      return baseGet(name)
+    })
+    return { reset, pooled }
+  }
+
+  it('rejects version controls without a router and disposes the incomplete activation', async () => {
+    mockSurfaceWindows()
+    const teardown = vi.fn()
+    const mod = defineServerPlugin({
+      id: 'cherry.example',
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: { versionControl: { version: 1, branch: { id: 'status' } } },
+          identity: async () => 'local',
+          read: async () => ({ actions: [] })
+        })
+        return teardown
+      }
+    })
+    await expect(service.preparePlugin(mod, 1, new AbortController().signal)).rejects.toThrow(
+      'Missing version control RPC router'
+    )
+    expect(teardown).toHaveBeenCalledOnce()
+  })
+
+  it('keeps staged version controls private when the router is released before publication', async () => {
+    mockSurfaceWindows()
+    const activated = vi.fn()
+    service.onDidActivate(activated)
+    let release: () => void
+    const mod = defineServerPlugin({
+      id: 'cherry.example',
+      setup(ctx) {
+        const contract = implement({ ping: pingContract.ping }).$context<CallContext>()
+        const router = ctx.registerRpcRouter(
+          contract.router({ ping: contract.ping.handler(async () => ({ reply: 'ready' })) })
+        )
+        release = () => router.dispose()
+        ctx.registerSurfaces({
+          declaration: { versionControl: { version: 1, branch: { id: 'status' } } },
+          identity: async () => 'local',
+          read: async () => ({ actions: [] })
+        })
+      }
+    })
+    const prepared = await service.preparePlugin(mod, 1, new AbortController().signal)
+    try {
+      release!()
+      expect(prepared.publish).toThrow('Missing version control RPC router')
+      expect(activated).not.toHaveBeenCalled()
+      expect(service.getSurfaces(mod.id, 1)).toBeUndefined()
+    } finally {
+      await prepared.dispose()
+    }
+  })
+
+  it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
+    const id = 'cherry.demo'
+    const { reset, pooled } = mockSurfaceWindows()
+    const document = {
+      summary: { elements: [{ type: 'Button' as const, id: 'first', props: { label: 'Open', actionRef: 'open' } }] },
+      actions: [{ ref: 'open', route: 'detail', target: { number: 42 } }]
+    }
+    const read = vi.fn<SurfaceProvider['read']>(async () => document)
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: {
+            summary: { id: 'list', labelKey: 'Rows' },
+            routes: [{ id: 'detail' }],
+            panel: { id: 'page', titleKey: 'Review' }
+          },
+          identity: async () => 'alice',
+          read
+        })
+      }
+    })
+    const signal = new AbortController().signal
+    const stage = await service.preparePlugin(mod, 4, signal, new Map([['detail', 'test']]))
+    const input = {
+      pluginId: id,
+      generation: 4,
+      instance: crypto.randomUUID(),
+      scope: { sessionId: 's', workspaceId: 'work', environmentId: null, workspacePath: null, locale: 'en-us' }
+    }
+    const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
+    await expect(load('primary')).rejects.toThrow()
+    expect(read).not.toHaveBeenCalled()
+    stage.publish()
+    await expect(load(null)).rejects.toThrow()
+    const view = await load('primary')
+    expect(view.refs).toEqual(['open'])
+    await expect(load('other')).rejects.toThrow()
+    const click = { pluginId: id, generation: 4, instance: input.instance, revision: view.revision, ref: 'open' }
+    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'other' })).rejects.toThrow()
+    const token = await pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })
+    const route = { kind: 'selection' as const, token, scope: input.scope }
+    const open = () => service.getSurfaces(id, 4)!.openPage('primary', route, signal)
+    await expect(open()).resolves.toMatchObject({ request: { target: { number: 42 } } })
+    const owner = { windowId: 'primary', instance: input.instance }
+    const resolve = () => service.getSurfaces(id, 4)!.resolve(owner, view.revision, 'open', signal)
+    await expect(resolve()).resolves.toMatchObject({ target: { number: 42 } })
+    const gate = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<AbortSignal>()
+    read.mockImplementationOnce(async (_scope, signal) => {
+      entered.resolve(signal)
+      await gate.promise
+      return document
+    })
+    const pending = load('primary')
+    const inFlight = await entered.promise
+    reset.fire({ id: 'other' })
+    expect(inFlight.aborted).toBe(false)
+    reset.fire({ id: 'primary' })
+    gate.resolve()
+    await expect(pending).rejects.toThrow()
+    expect(inFlight.aborted).toBe(true)
+    await expect(open()).rejects.toThrow()
+    await expect(resolve()).rejects.toThrow()
+    const reloaded = await load('primary')
+    pooled.fire({ id: 'primary' })
+    await expect(service.getSurfaces(id, 4)!.resolve(owner, reloaded.revision, 'open', signal)).rejects.toThrow()
+    await load('primary')
+    await stage.dispose()
+    await expect(load('primary')).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
+    const replacement = await service.preparePlugin(mod, 6, signal, new Map([['detail', 'test']]))
+    replacement.publish()
+    await expect(load('primary')).rejects.toThrow()
+    await expect(
+      pluginHandlers['plugin.surface.read']({ ...input, generation: 6 }, { senderId: 'primary' })
+    ).resolves.toMatchObject({ refs: ['open'] })
+    await replacement.dispose()
   })
 
   it('keeps trial hooks, providers and writes private and fences a retired registration', async () => {
@@ -589,6 +741,7 @@ describe('PluginRegistryService', () => {
           return {
             getWindow: () => ({ isDestroyed: () => false }),
             onWindowDestroyed: destroyed.event,
+            onWindowRendererReset: new Emitter<{ id: string }>().event,
             onWindowReleasedToPool: pooled.event
           } as never
         return baseGet(name)
@@ -692,6 +845,33 @@ describe('PluginRegistryService', () => {
       await expect(current).resolves.toMatchObject(cancelled)
       expect(fixture.calls()).toBe(2)
     })
+  })
+
+  it('keeps existing worktrees and repositories separate from ordinary plugin assets', async () => {
+    const paths = new Map<string, ServerPluginContext['paths']>()
+    const capture = (id: string) =>
+      defineServerPlugin({
+        id,
+        setup(ctx) {
+          paths.set(id, ctx.paths)
+        }
+      })
+    for (const id of ['cherry.git', 'cherry.github', 'cherry.other']) {
+      const prepared = await service.preparePlugin(capture(id), 1, new AbortController().signal)
+      await prepared.dispose()
+    }
+    expect(paths.get('cherry.git')).toMatchObject({
+      userAssets: application.getPath('feature.plugins.user_assets.worktrees'),
+      repositories: application.getPath('feature.plugins.user_assets.repos'),
+      legacyWorktrees: application.getPath('feature.plugins.legacy_worktrees'),
+      data: application.getPath('feature.plugins.data', 'cherry.git')
+    })
+    expect(paths.get('cherry.github')?.userAssets).toBe(paths.get('cherry.git')?.repositories)
+    expect(paths.get('cherry.other')?.userAssets).toBe(
+      application.getPath('feature.plugins.user_assets', 'cherry.other')
+    )
+    expect(paths.get('cherry.other')).not.toHaveProperty('repositories')
+    expect(paths.get('cherry.other')).not.toHaveProperty('legacyWorktrees')
   })
 
   it('separates cache, private data, and userAssets directories during clearPluginCache and clearPluginData', async () => {
@@ -1527,7 +1707,8 @@ describe('PluginRegistryService', () => {
 
   it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
     const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
-    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs', 'builtin.github']))
+    const ids = builtins.map((mod) => mod.id)
+    for (const id of ['builtin.vcs', 'builtin.github', 'cherry.git', 'cherry.github']) expect(ids).not.toContain(id)
 
     for (const mod of builtins) {
       const summary = await service.registerPlugin(mod)

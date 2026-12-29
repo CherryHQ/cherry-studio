@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
@@ -60,10 +62,60 @@ describe('nativeOutcomeTerminal', () => {
     expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
   })
 
-  it.each(['model_error', 'model-error'])('keeps unrecognized native %s failures reportable', (code) => {
+  it.each(['model_error', 'model-error'])('keeps a native 403 quota rejection local for %s', (code) => {
+    const message = '403: {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000"}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error.message).toBe(message)
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each(['model_error', 'model-error'])('keeps a native 402 quota rejection local for %s', (code) => {
+    const message =
+      '402: {"error":{"code":"INSUFFICIENT_TOKENS","message":"Баланс токенов исчерпан. Пополните баланс, чтобы продолжить."}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error.message).toBe(message)
+    expect(serializeError(terminal.error)).toMatchObject({ statusCode: 402 })
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each(['model_error', 'model-error'])('restores a retryable native HTTP 503 failure for %s', (code) => {
+    const message = '503: {"error":{"code":"source_temporarily_unavailable","message":"Source unavailable"}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'server', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+
+    const serialized = serializeError(terminal.error)
+    expect(serialized).toMatchObject({ statusCode: 503, isRetryable: true, providerErrorCategory: 'server' })
+    expect(toExecutionFailure(serialized)).toMatchObject({
+      retryable: true,
+      failure: {
+        reasonCode: 'provider_unavailable',
+        source: { layer: 'provider' },
+        context: { statusCode: 503 }
+      }
+    })
+  })
+
+  it.each([
+    ['model_error', 'Unexpected state while reading the response'],
+    ['model-error', 'Unexpected state while reading the response'],
+    ['model-error', '403: Forbidden'],
+    ['model_error', 'Failed to read local quota settings']
+  ])('keeps an unrecognized native %s failure reportable: %s', (code, message) => {
     const terminal = nativeOutcomeTerminal({
       outcome: 'failed',
-      error: { operation: 'input', code, message: 'Unexpected state while reading the response' }
+      error: { operation: 'input', code, message }
     })
     if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
     expect(shouldReportFailure(classifyAiSdkFailure(terminal.error))).toBe(true)

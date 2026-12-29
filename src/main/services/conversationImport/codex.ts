@@ -8,6 +8,7 @@ import { application } from '@application'
 import { formatCodexHistoryText, formatCodexTool, isCodexContextText } from '@data/services/importedCodexText'
 import { loggerService } from '@logger'
 import type { MessageData } from '@shared/data/types/message'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { CODEX_HISTORY_DB, databaseCandidates, readDatabaseSession } from './codexDatabase'
 import { discoverJsonl, readJsonl } from './files'
@@ -49,7 +50,7 @@ async function indexInput(file: string, signal: AbortSignal) {
       invalidLines.push(row.line)
     }
   }
-  return { titles, invalidLines, bytes: input?.bytes ?? 0, fingerprint: input?.fingerprint ?? 'absent' }
+  return { titles, invalidLines, bytes: input?.bytes ?? 0 }
 }
 
 async function* rolloutFiles(root: string, signal: AbortSignal) {
@@ -161,7 +162,7 @@ async function readCodexSession(
     title: ref.title ?? '',
     messages: [],
     branches: [],
-    sourceFingerprint: '',
+    sourceFingerprint: input.fingerprint,
     inputBytes: input.bytes,
     diagnostics: [],
     skippedRecords: 0,
@@ -177,10 +178,6 @@ async function readCodexSession(
   result.sourcePaths = dependencies
   result.inputBytes += index?.bytes ?? 0
   if (result.inputBytes > IMPORT_LIMITS.session) throw new Error('session_limit')
-  result.sourceFingerprint = createHash('sha256')
-    .update(input.fingerprint)
-    .update(index?.fingerprint ?? 'absent')
-    .digest('hex')
   const rows: { row: z.infer<typeof Row>; line: number }[] = []
   for (const entry of input.lines) {
     signal.throwIfAborted()
@@ -218,6 +215,11 @@ async function readCodexSession(
   if (meta.data.history_mode === 'paginated' && rows.some(({ row }, index) => row.ordinal !== index))
     diagnose('unsupported_history_order', undefined, 'error')
   result.title = index?.titles.get(result.originalSessionId) ?? ''
+  // The index is shared. Only this thread's title and index warnings affect its preview.
+  result.sourceFingerprint = createHash('sha256')
+    .update(input.fingerprint)
+    .update(JSON.stringify([result.title, index?.invalidLines ?? []]))
+    .digest('hex')
   for (const line of index?.invalidLines ?? [])
     result.diagnostics.push({ code: 'invalid_json', path: indexPath!, line, severity: 'warning' })
   let model: string | undefined
@@ -318,13 +320,13 @@ async function readCodexSession(
       continue
     }
     if (!result.title && role === 'user') {
-      result.title = parts
+      const title = parts
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
         .join(' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, 255)
+      result.title = title.slice(0, clampSurrogateBoundary(title, 255))
     }
     if (!parts.length) {
       result.skippedRecords++

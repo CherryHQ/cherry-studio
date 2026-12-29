@@ -12,7 +12,7 @@ Status: implemented
 
 ## Decision
 
-[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-platform.md)将这些所有权规则扩展到独立验证的原生包和托管 MCP 端点。普通包仍遵守静态导入限制。
+[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)将这些所有权规则扩展到独立验证的原生包和托管 MCP 端点。普通包仍遵守静态导入限制。
 
 ### Ownership — 谁是唯一写入者，谁只能读取？
 
@@ -49,7 +49,7 @@ Renderer calls
 
 保留现有[管理服务依赖](../../../../src/main/features/plugins/PluginManagerService.ts)。管理服务在依赖停机前先停止接收变更。管理服务在注册前就从启动清单保留内置插件 ID。启动和清空数据后，管理服务读取 Preference 决定激活哪些模块，并用这份偏好和 `getRuntime` 返回的运行快照组合目录。激活失败只影响运行状态，保留用户的启用意图。完成核对后再发布初始目录。注册表不反向调用管理服务查询安装策略。依赖提供方就绪的消费者应等待核对完成，或订阅激活事件并重试待清理任务。
 
-SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 IPC、持久化、授权和调度。具体 VCS 模块只经[后端](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts) 启动入口接入。第二个提供方复用同一令牌，无需宿主新增分支。
+SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 IPC、持久化、授权和调度。版本控制插件在[服务端](../../../../plugins/vcs/src/server/surfaces.ts)声明插槽，[宿主控件](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)绑定到发布者。其他提供方可复用同一契约。
 
 #### 接口证据与职责变更
 
@@ -61,7 +61,7 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 | 清单与 SDK | [管理服务](../../../../src/main/features/plugins/PluginManagerService.ts)的 `readUiManifest` 排除外部可执行清单。[IPC 路由](../../../../src/shared/ipc/schemas/plugin.ts)将返回值声明为 `z.unknown()`。[窗口宿主](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)收到数据后调用[清单解析器](../../../../src/renderer/services/plugins/pluginManifest.ts)重新解析。 | 保留文件和 IPC 两处边界校验。公开位置及执行模式须与宿主许可一致。分开验证可信夹具和外部安装包（I7）。 |
 | 窗口贡献 | [UI 注册表](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)按插件持有激活记录。[投影函数](../../../../src/renderer/services/plugins/uiContributions.ts)从同一批记录生成插槽、面板、主题、设置、语言资源和[命令索引](../../../../src/renderer/services/command/contributions.ts)。 | 只有窗口宿主可以替换已发布的贡献。菜单和快捷键只读同一版本的索引，索引不保存组件引用。最后一项失败时检查所有通知，不能只检查最终状态（I3）。 |
 
-**如何追踪一条命令。** 从[现有清单测试](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts)中的 `resource.context` 用例查看宿主实际接受的输入，再查看同文件的懒激活与卸载用例。前者检验菜单能否解析，后者检验命令和快捷键能否共享一次激活。两者都不能证明外部包能执行命令。内置双端插件的真实写法见 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)与 [VCS 前端](../../../../plugins/vcs/src/ui/index.ts)。
+**如何追踪一条命令。** 从[现有清单测试](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts)中的 `resource.context` 用例查看宿主实际接受的输入，再查看同文件的懒激活与卸载用例。前者检验菜单能否解析，后者检验命令和快捷键能否共享一次激活。两者都不能证明外部包能执行命令。跨进程协作的实现见 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)与 [宿主控件](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)。
 
 ### Invariants — 状态与实例变化时，哪些事实必须成立？
 
@@ -115,11 +115,11 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 
 ### Evolution — 接入第二、第三个插件要改哪些宿主代码？
 
-以现有 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)和 [UI](../../../../plugins/vcs/src/ui/index.ts) 为第一个实现。以下两个例子用于检验设计，均未交付。
+以现有 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)和[宿主控件](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) 为第一个实现。以下两个例子用于检验设计，均未交付。
 
 | 接入场景 | 插件作者改什么 | 宿主允许改什么 | 哪些改动说明设计失效 |
 | --- | --- | --- | --- |
-| 第二个插件，内置工作区提供方 | 用独立提供方 ID 实现[工作区提供方契约](../../../../packages/plugin-sdk/src/server/agent/index.ts)和回滚。需要选项时复用已有插槽。 | 声明包依赖并在[后端启动入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)加入模块。只有提供 UI 代码时才改 [UI 启动入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)。 | Fork 按提供方增加分支、Registry 增加专属表，或新增事务钩子。 |
+| 第二个插件，工作区提供方 | 用独立提供方 ID 实现[工作区提供方契约](../../../../packages/plugin-sdk/src/server/agent/index.ts)和回滚。需要选项时复用已有插槽。 | 通过[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)提供现有控件所需的信息。 | Fork 按提供方增加分支、Registry 增加专属表，或新增事务钩子。 |
 | 第三个插件，外部声明式面板 | 在包清单中使用已有面板位置，提供本地化文案和声明式视图。 | 不改宿主生产代码，走既有安装流程。 | 需要启动入口导入、可执行加载器、专属 IPC 路由或针对该插件的清理代码。 |
 
 新增特权操作等全新能力时，开放前要明确领域所有者、输入契约、授权规则和拒绝用例。给已有能力增加实现时，这些契约都应保持不变。

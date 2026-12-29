@@ -152,7 +152,7 @@ async function memorySearch(query: string, tagFilter: string, limit: number, ctx
     try {
       const fileStat = await handle.stat()
       if (!fileStat.isFile()) throw new Error(`Agent journal must be a regular file: ${journalPath}`)
-      fileContent = await handle.readFile('utf-8')
+      fileContent = new TextDecoder().decode(await handle.readFile())
     } finally {
       await handle.close()
     }
