@@ -111,6 +111,8 @@ overrides:
   ai: "6.0.185"
   # Keep fetch-socks on the dual-dispatcher undici 7 line shared by Electron 45 (Node 24) and Node 26.
   "fetch-socks>undici": "7.30.5"
+  # Unify every Radix primitive onto the single patched Presence build (eliminates 3 duplicate copies and unpatched 1.1.7 reflows).
+  "@radix-ui/react-presence": "1.1.11"
 
 patchedDependencies:
   # Cancel thumb RAF on unmount before the debounced scroll end can run.
@@ -172,7 +174,7 @@ patchedDependencies:
   "@earendil-works/pi-durable@1.12.0": patches/@earendil-works__pi-durable@1.12.0.patch
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
-  "@radix-ui/react-presence@1.1.5": patches/@radix-ui__react-presence@1.1.5.patch
+  # Defer mount animationName reads out of ref attach and layout effects to avoid forced style recalcs.
   "@radix-ui/react-presence@1.1.11": patches/@radix-ui__react-presence@1.1.11.patch
   # Mount the tabbable edge focus guards only for modal popovers (radix-ui/primitives#4294).
   # Remove when an upstream release includes radix-ui/primitives#4296 or an equivalent fix.
