@@ -18,8 +18,9 @@ import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteError
 import type { DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
-  clearDeletedCompressionModelPreferenceTx,
+  clearDeletedCompressionModelsTx,
   clearSessionsUsingLocalModelsTx,
+  type CompressionModelChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -984,7 +985,7 @@ class ProviderService {
     const defaultModelIds = getUserDefaultModelIds()
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
-    let clearedCompressModelPreference = false
+    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
     const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
@@ -1030,7 +1031,7 @@ class ProviderService {
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
         ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
       ]
-      clearedCompressModelPreference = clearDeletedCompressionModelPreferenceTx(tx, providerModelIds)
+      clearDeletedCompressionModelsTx(tx, providerModelIds, compressionChanges)
 
       // DB-only: drop the logo slot's ref (the file is preserved per the
       // file layer's policy). The FK cascade would also clear it on row delete;
@@ -1051,7 +1052,7 @@ class ProviderService {
     })
 
     if (deletedModelCount > 0) pinService.notifyPurged()
-    notifyModelsDeleted(providerModelIds, affectedSessionIds, { clearedCompressModelPreference })
+    notifyModelsDeleted(providerModelIds, affectedSessionIds, compressionChanges)
 
     logger.info('Deleted provider', { providerId })
   }
