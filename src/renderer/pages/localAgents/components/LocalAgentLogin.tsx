@@ -160,6 +160,7 @@ export function LocalAgentLogin({
     },
     opencode: { 'opencode-login': `OpenCode · ${t('local_agents.sign_in')}` },
     kilo: { 'kilo-login': `Kilo · ${t('local_agents.sign_in')}` },
+    mimocode: { 'mimocode-login': `MiMoCode · ${t('local_agents.sign_in')}` },
     hermes: { custom: t('local_agents.auth_runtime_credentials') }
   }
   const loginMethod = (id: string | undefined) =>

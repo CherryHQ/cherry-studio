@@ -389,6 +389,7 @@ describe('api', () => {
       'https://aiplatform.googleapis.com/?key=1',
       'https://aiplatform.googleapis.com#generateContent',
       'https://custom.googleapis.com/vertex',
+      'https://privateaiplatform.googleapis.com',
       'not a url',
       ''
     ])('treats %s as a user override', (host) => {

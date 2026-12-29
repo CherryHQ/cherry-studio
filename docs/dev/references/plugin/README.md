@@ -4,11 +4,13 @@ sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
   - plugins/github/vite.config.ts
-  - plugins/github/buildLive.mjs
+  - plugins/github/build.mjs
+  - plugins/github/plugin.json
   - plugins/github/src/server/official.ts
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
   - src/shared/utils/pluginSurfaces.ts
+  - src/shared/utils/pluginWorkerSlots.ts
   - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/src/ui/scope.ts
@@ -62,9 +64,7 @@ Declare plugin-specific libraries in the plugin manifest. Use the [Plugin SDK](.
 
 Git and GitHub install independently from the [signed catalog](publishing.md). Both packages require a desktop with the official installer and host SDK `^1.0.0`. GitHub can read remote pull requests without Git. Enable Git for local branches, changes, worktrees and review diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns existing built-in worktree records to `cherry.git` when ownership is unambiguous. It preserves paths and sessions. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) applies the same ownership checks to pending rollbacks and retries when Git activates. Users choose whether to install and enable Git, then configure it again.
 
-Open **Plugins → Install Plugin → Official**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the catalog and lists compatible releases. Select **Download** to fetch and verify a package. Review permissions, then select **Install**. Cancelling discards the preview. The server first runs when you turn on the plugin in **Plugins**.
-
-If the catalog is unavailable at startup, the host can resume an already enabled version from the last signed catalog even after it expires. The host rechecks the installed archive, known revocations and the minimum safe version. Installation, re-enabling and updates require a current catalog. An approved update waits for a later restart if the enabled version resumes offline with an expired catalog.
+Open **Plugins → Install Plugin → Official** for a first install or **Check for updates** in the plugin’s settings. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) lists compatible releases. Download and review permissions before confirming. New installations start disabled. See [update verification](publishing.md#verify-an-update) for pending updates, retries and offline recovery.
 
 The [GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into one server entry. The host supplies the SDK and GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries.
 
@@ -76,11 +76,13 @@ Detail pages load local HTML from `com.cherryai.studio/apps/` in isolated WebVie
 
 ### Interactive plugin slots
 
-For local filtering, return the server document and matching `viewProps.summary` or `viewProps.header` together. Write React TSX in a separate [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) entry. The [GitHub build](../../../../plugins/github/buildLive.mjs) bundles React, its matching `react-reconciler` and the adapter. Cherry renders controls. Local `onClick` affects one mount. Business buttons must match the slot document’s ID, label and `actionRef`. Cherry renders their content from that document.
+For local filtering, return the document with `viewProps.summary` or `viewProps.header`. The [GitHub build](../../../../plugins/github/build.mjs) bundles TSX, React, its matching `react-reconciler` and the [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot). Local `onClick` affects one mount. Cherry draws business buttons from the document and requires matching IDs, labels and `actionRef` values.
 
-Run `pnpm plugin:schemas <directory>` for one official schema covering static and interactive slots. Every official plugin declares `native.server`. To add a Worker, request `ui.worker` in `hostAccess` and set `workers.protocol` to `1`. Declare each slot’s contribution ID and standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
+`pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, request `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
-Beyond installation consent, trusted startup must approve the plugin ID and exact archive digest. Only the isolated trial does so today. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
+Validation checks the [protocol](../../../../src/shared/utils/pluginWorkerSlots.ts), paths and code without execution. Activation matches approved entries to slots and IDs registered by `setup(ctx)`. Fixed-route headers cannot use Workers.
+
+The host requires both the user’s `ui.worker` grant and a [signed approval](publishing.md) matching the catalog sequence, plugin ID, version and archive integrity. Withdrawing either stops the Worker and restores the static document. Refreshing the catalog can restore an approved Worker in an open window. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
 
 Limits are 512 KiB per entry, 65,536 UTF-16 code units per slot’s serialized props and 262,144 units plus 1,024 projected elements per frame. Each [renderer](../../../../src/renderer/services/SurfaceWorker.ts) allows eight concurrent mounts at 60 frames/second each. Badges and fixed shortcuts skip Workers. Missing approval, crashes, invalid frames or three-second timeouts preserve the server document. Failed reads disable actions. Collapsing a section stops its Worker.
 
@@ -96,7 +98,7 @@ bash scripts/official-plugins/trial.sh --verify
 
 The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects bundled Git or GitHub implementations. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) installs GitHub first, verifies remote reads with Git absent, then installs Git. For each plugin, it cancels a download preview, confirms installation and separately enables the disabled package. It uses a local repository, fixture `gh` and a loopback model. The approved command writes one fixture record across crash recovery and restart.
 
-The `build:live` replay enables PR status, then checks mouse and keyboard filtering, focus and unchanged read and selection counts. Compare the static package with `bash scripts/official-plugins/trial.sh --static`.
+Trial and release use the same `build` and [manifest](../../../../plugins/github/plugin.json). The replay checks keyboard and mouse filtering, focus and unchanged read and selection counts. `bash scripts/official-plugins/trial.sh --static` withholds Worker approval for that same package.
 
 The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
 

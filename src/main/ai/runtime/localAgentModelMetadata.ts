@@ -9,7 +9,9 @@ type CatalogModel = LocalAgentModelCatalog['models'][number]
 function findRegistryModel(model: CatalogModel, presetId?: string) {
   const lookup = (id: string) => providerRegistryService.findPresetModel(id)
   if (presetId === 'antigravity-acp' && model.id === 'gpt-oss-120b-medium') return lookup('gpt-oss-120b')
-  if (presetId !== 'kimi' || !model.id.startsWith('kimi-code/')) return lookup(model.id)
+  if (presetId !== 'kimi' || !model.id.startsWith('kimi-code/')) {
+    return lookup(model.id) ?? (model.resolvedModel ? lookup(model.resolvedModel) : null)
+  }
   const name = model.name.toLowerCase().trim()
   switch (model.id) {
     case 'kimi-code/kimi-for-coding':

@@ -1,5 +1,13 @@
 # @cherrystudio/agent-runtime-pi
 
+## 0.2.1
+
+### Patch Changes
+
+- [#30697](https://github.com/CherryHQ/cherry-studio/pull/30697) [`0f76336`](https://github.com/CherryHQ/cherry-studio/commit/0f76336e5873ed3f32169ef505e0fd01278fcb42) Thanks [@DeJeune](https://github.com/DeJeune)! - Add optional `retryFrom`/`retryAt` backoff timestamps to `Activity['modelRetry']` in `@cherrystudio/agent-runtime`, and update `@cherrystudio/agent-runtime-pi` to `@earendil-works/pi-coding-agent@1.12.0` with an explicit bounded default timeout (`60_000` ms, overridable via `timeoutMs`) for standalone HTTP MCP `tools/call` requests.
+- Updated dependencies [[`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088), [`6c07f73`](https://github.com/CherryHQ/cherry-studio/commit/6c07f7382530547222db07b4d3be6f2866fecfbe), [`0f76336`](https://github.com/CherryHQ/cherry-studio/commit/0f76336e5873ed3f32169ef505e0fd01278fcb42)]:
+  - @cherrystudio/agent-runtime@0.3.1
+
 ## 0.2.0
 
 ### Minor Changes

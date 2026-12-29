@@ -98,6 +98,7 @@ export abstract class ChannelAdapter extends EventEmitter {
    */
   notifyChatIds: string[] = []
 
+  private readonly inbound = new Map<string, Promise<void>>()
   private connectAbort: AbortController | null = null
   private _connected = false
 
@@ -157,6 +158,25 @@ export abstract class ChannelAdapter extends EventEmitter {
   protected markConnected(): void {
     this._connected = true
     this.emitStatusChange(true)
+  }
+
+  /** Reserve before async preparation. An idle chat can still dispatch synchronously. */
+  protected reserveInbound(chatId: string) {
+    const previous = this.inbound.get(chatId)
+    const { promise, resolve } = Promise.withResolvers<void>()
+    this.inbound.set(chatId, promise)
+    const release = () => {
+      if (this.inbound.get(chatId) === promise) this.inbound.delete(chatId)
+      resolve()
+    }
+    return {
+      previous,
+      // A skipped or failed message must not let later events overtake an earlier download.
+      [Symbol.dispose]() {
+        if (previous) void previous.then(release)
+        else release()
+      }
+    }
   }
 
   /** Emit a log event for this channel. */

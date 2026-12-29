@@ -9,7 +9,10 @@ export interface DiffReviewState {
   supportsFullContents: boolean
   diffStyle: 'unified' | 'split'
   overflow: 'scroll' | 'wrap'
+  autoCollapseReviewed: boolean
   refreshSeq: number
+  /** Incremented when layout changes invalidate cached offscreen placeholder heights. */
+  layoutVersion: number
 }
 
 export interface DiffReviewActions {
@@ -29,6 +32,7 @@ export interface DiffReviewActions {
     signal: AbortSignal
   ) => Promise<DiffFileFullContents | null>
   readFullContents: (file: DiffFileSummary) => Promise<DiffFileFullContents | null>
+  toggleReviewed: (file: DiffFileSummary, reviewed: boolean) => void
   refresh: () => void
   comment?: (filePath: string, comment: DiffLineComment) => void
   openFileInEditor?: (filePath: string) => void

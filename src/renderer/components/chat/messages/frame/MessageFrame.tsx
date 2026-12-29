@@ -281,9 +281,10 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       {isHorizontalMultiModelLayout ? (
         <ScrollArea
           data-ui="part:message-content"
+          orientation={isMultiSelectMode ? 'none' : 'vertical'}
           className={messageContentClassName}
           style={messageContentStyle}
-          viewportProps={{ tabIndex: 0, style: { overflowY: 'auto' } }}>
+          viewportProps={{ tabIndex: 0, style: isMultiSelectMode ? undefined : { overflowY: 'auto' } }}>
           {messageBody}
         </ScrollArea>
       ) : (

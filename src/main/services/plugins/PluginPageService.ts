@@ -128,6 +128,7 @@ export class PluginPageService extends BaseService {
     const slot = this.reserve(owner)
     const { partition, session: isolated } = slot
     try {
+      publication.trackPage(lifetime)
       await slot.closed
       await isolated.clearData()
       await denyGuestNetwork(isolated)
@@ -136,6 +137,7 @@ export class PluginPageService extends BaseService {
       if (owner.isDestroyed() || registry.getSurfaces(pluginId, generation) !== publication)
         throw new Error('Retired plugin page')
     } catch (error) {
+      controller.abort()
       slot.owner = undefined
       throw error
     }

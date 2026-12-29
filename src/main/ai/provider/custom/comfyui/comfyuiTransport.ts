@@ -5,6 +5,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { createPaintingGenerateError, PaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type {
   ImageGenerationSubmitInput,
@@ -115,7 +116,7 @@ async function describePromptError(response: Response, signal?: AbortSignal): Pr
   try {
     payload = JSON.parse(bodyText)
   } catch {
-    return bodyText.slice(0, 300) || fallback
+    return bodyText.slice(0, clampSurrogateBoundary(bodyText, 300)) || fallback
   }
   const parts: string[] = []
   if (payload?.error?.message) parts.push(payload.error.message)
