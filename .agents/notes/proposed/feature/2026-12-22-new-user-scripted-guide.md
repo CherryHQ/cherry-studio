@@ -1,4 +1,4 @@
-# Agent Note: New-user opening on the Work page
+# Agent Note: New-user guide with three file tasks on the Work page
 
 Status: proposed
 
@@ -6,72 +6,257 @@ English | [中文](2026-12-22-new-user-scripted-guide.zh.md)
 
 ## Problem
 
-A new user who finishes onboarding by signing in to Cherry Cloud finds an empty conversation on the Work page whose only text is "What would you like to do today?". Nothing says what they can hand over or how to start.
+A new user who signs in to Cherry Cloud during onboarding lands on the Work page in an empty conversation that says "What would you like to do today?". Nothing tells them that Cherry Assistant can work on the files on their computer, and nothing shows it.
+
+The previous version of this note proposed one fixed sentence and three buttons that filled the composer (summarize a file, organize meeting notes, improve some writing). All three end in text in the chat, which any web chatbot can produce, so they do not show what an Agent adds.
+
+Showing it safely needs more than copy. In the default permission mode, a command that moves files outside the working directory by absolute path runs without asking. A guide that invites the user to tidy their Downloads folder cannot ship on that behavior.
 
 ## Proposal
 
+After sign-in, Cherry Assistant speaks first and leads the user through one task that it carries out itself: it reads files, works in steps, changes files only after the user agrees, and hands over a file they can open.
+
 ### Principles
 
-- **Only the user's own content.** The guide shows no sample notes, sample data or demo task.
-- **Nothing placed on the user's computer.** The guide creates no folder, file or scheduled task.
-- **No model call before the user sends something.** The opening is fixed text.
-- **No task that depends on web search.** Search can be unreachable from the user's network, and a model without results may invent them.
+- **Preset before the first send, real after it.** Everything up to the user's first send is a preset line and calls no model. Everything after it is a real run, and the script never speaks again.
+- **Only the user's own files.** No sample files, sample data or demo task.
+- **Nothing left behind that the user did not ask for.** The guide leaves the requested list or sheet, the record needed to undo, and the subfolders in the plan the user approved.
+- **No web search** in any of the three tasks.
+- **A promise in a line is kept by code.** If the code cannot keep it, the line changes.
 
-### Opening
+### Preset lines
 
-While the opening is pending, an empty Cherry Assistant conversation on the Work page shows it in place of the current greeting text. Other Agents and the Chat page keep their greeting.
+Greeting:
 
-| | zh-CN | en-US |
-|---|---|---|
-| Text | 「我是 {{name}}。手头有什么要处理的，直接发给我：可以粘贴文字，也可以拖文件进来。」 | "I'm {{name}}. Send me something you're working on: paste text or drop in a file." |
+- zh-CN: 「嗨，登录好了。你电脑里的文件，我可以直接动手处理。下载文件夹多半攒了不少东西，要不先从它开始？」
+- en-US: "Hi, you're all set. I can work on the files on your computer myself. Your Downloads folder has probably piled up. Shall we start there?"
 
-`{{name}}` is the Agent's current name. Three buttons follow. Each one fills the composer, puts the caret at the end and sends nothing:
-
-| Button | Text placed in the composer |
+| Choice | Reply |
 |---|---|
-| 总结一份文件 / Summarize a file | 「总结这份文件的要点：」 / "Summarize the key points of this file:" |
-| 整理会议记录 / Organize meeting notes | 「把这段会议记录整理成结论和待办，没写明的负责人和时间标为「未注明」：」 / "Turn these meeting notes into decisions and to-dos. Mark any owner or date that isn't stated as \"not specified\":" |
-| 修改一段文字 / Improve some writing | 「把这段文字改得更清楚、简洁，不改变原意：」 / "Make this text clearer and more concise without changing its meaning:" |
+| 整理下载文件夹 / Tidy my Downloads | 「行。我先看里面每个文件的名字、大小和日期，这些会发给模型，文件内容不会。看完给你一份计划，你同意了我再移动，不删东西。要求写在下面了，点发送就开始。系统要是问能不能访问「下载」，选允许。」 / "Sure. First I'll look at each file's name, size and date. Those go to the model; what's inside the files doesn't. Then I'll show you a plan and move things only once you agree. Nothing gets deleted. The request is in the box below, so hit send to start. If your system asks about access to Downloads, choose Allow." |
+| 把发票做成表格 / Turn invoices into a sheet | 「行。把发票选进来，PDF 就行，可以一次选很多份。发票内容会发给模型，包括上面的姓名、公司、税号和金额，不想发的别选。选好点发送，我逐份读，做成一张 Excel 表。原来的文件不动。」 / "Sure. Choose the invoices, as many PDFs as you like. Their contents go to the model, including any names, companies, tax numbers and amounts, so leave out anything you don't want to send. Then hit send. I'll read them one by one and build an Excel sheet. The originals stay as they are." |
+| 给一批文件改名 / Rename a batch of files | 「行。选一个文件夹，我看里面的文件名和修改日期，这些会发给模型，文件内容不会。我先列出新旧名字对照，你同意了再改，之后也能改回来。」 / "Sure. Choose a folder. I'll look at the file names and modified dates. Those go to the model; what's inside the files doesn't. I'll list the old and new names first and rename only once you agree. It can be undone later." |
+| 先自己看看 / I'll look around first | 「好，你先逛。有事在下面跟我说一声就行。」 / "Sure, take your time. Just tell me below when something comes up." The guide ends. |
 
-The user adds their own text or file and sends the message, which is an ordinary submission. They can also ignore the buttons and type. The guide ends there: no follow-up message, no offer to schedule anything.
+Each task reply offers 换一件事 / Something else, which answers 「行，那换哪件？」 / "Sure. What would you rather do?" and shows the greeting's choices again. The invoice reply also offers 选发票 / Choose invoices, and the rename reply 选文件夹 / Choose a folder.
 
-### Mechanism
+Text placed in the composer:
 
-- The opening is part of the empty state (`ConversationGreeting` in `AgentChat.tsx`). It is not a stored message, so it never enters history, search, export or model context.
-- The buttons use the existing `requestComposerPrefill`, which asks before replacing a draft. Switching between the three buttons must not ask, so a draft that is still exactly one of the guide's own texts is replaced directly.
-- A renderer persist cache entry, off by default, marks the opening as pending. Onboarding sets it when Cherry Cloud sign-in completes and the built-in Agents have their model. The first message sent in any Cherry Assistant conversation clears it for good. Losing the entry only brings back the normal greeting, so disposable storage is enough.
-- The buttons are native `@cherrystudio/ui` buttons in a labeled group, reachable by Tab and operable by Enter and Space.
-- All copy uses renderer i18next keys in every locale.
+| Task | Text |
+|---|---|
+| Tidy | 「整理我的下载文件夹。只看文件名、大小和日期，不要把文件内容发给模型。找出大文件和重复文件（重复的在本机比对），列一份整理计划给我看，我同意之后再移动。不要删除，也不要覆盖同名文件。最后做一份清单，写明每个文件原来在哪。」 / "Tidy up my Downloads folder. Look only at file names, sizes and dates, and don't send file contents to the model. Find large and duplicate files (compare duplicates on this computer), show me a plan, and move files only after I agree. Don't delete or overwrite anything. At the end, make a list of where each file came from." |
+| Invoices | 「把这些发票做成一张 Excel 表，每张一行：日期、项目、合计、税额、来源文件名。看不清的格子标黄，不要猜。最后核对一遍合计。」 / "Turn these invoices into one Excel sheet, one row each: date, item, total, tax and source file name. Mark anything you can't read in yellow instead of guessing. Check the totals at the end." |
+| Rename | 「给这个文件夹里的文件改名，格式是「日期-编号」，日期用修改日期。不要打开文件内容。先列出新旧名字对照，我同意之后再改，不要覆盖同名文件。最后留一份对照表。文件夹：」 / "Rename the files in this folder as \"date-number\", using the modified date. Don't open the files. List the old and new names first and rename only after I agree. Don't overwrite anything, and keep a list of the changes. Folder:" |
 
-### Model
+After a real plan, the app offers 就这么整理 / Go ahead (就这么改 for renaming), 我改一下 / Let me change it, and 先不动了 / Leave it for now.
 
-The opening does not ask the user to choose a model and shows none. [Sign-in adoption](../../implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md) already gives Cherry Assistant the free catalog default silently; #30643 adds the built-in Agents to it. This note changes no model setting.
+### How the choices behave
 
-### When it appears
+- Choices are buttons below the latest message. Picking one before the first send adds it as the user's message, followed by the preset reply. The reply first shows 正在输入 / Typing. The existing "Thinking" indicator is reserved for real runs.
+- Picking a task fills the composer and sends nothing. A draft that is still exactly the guide's own text is replaced or cleared without asking. A draft the user wrote or edited is replaced only after the confirmation `requestComposerPrefill` already shows.
+- 选发票 opens the existing file picker and attaches the files. 选文件夹 opens the existing folder picker and writes the path after "Folder:".
+- The user can type at any time. Sending their own text goes straight to the model, and the choices disappear.
+- Every group of choices ends with ×. It removes the choices and ends the guide without adding a message.
+- The choices after a plan appear when the run has settled and the skill holds a plan that has not been applied. That is a fact from the skill, not a guess from the reply text. Go ahead and Leave it for now are sent at once as the user's message. Let me change it only focuses the composer.
+- No dialog, overlay or step indicator is added.
 
-The opening appears only after onboarding ends through Cherry Cloud sign-in. Choosing CherryIN, another provider or setting up later leaves the normal greeting, and so does a later sign-in elsewhere. Users who finished onboarding earlier never see it.
+### Who sees it, and when
 
-Cherry Cloud sign-in in onboarding is currently the treatment arm of the `onboarding-login` experiment (#28399). That experiment measures activation, and an opening shown to one arm only would change the result. The opening therefore ships after the experiment ends.
+Only users who finish onboarding by signing in to Cherry Cloud, with a usable model assigned to Cherry Assistant. Onboarding records this explicitly at that point. The existing `provider_setup.status` cannot be used, because Cloud sign-in and Skip both store `skipped`. Choosing another provider, skipping, a failed model sync, and signing in later elsewhere do not start the guide. Users who finished onboarding earlier never see it.
+
+Cherry Cloud sign-in in onboarding is the treatment arm of the `onboarding-login` experiment (#28399). The guide would change the activation that experiment measures, so it is released only after the experiment ends.
+
+The guide changes no model setting. [Sign-in adoption](../../implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md), extended to the built-in Agents by #30643, has already given Cherry Assistant the free default model.
+
+### Preset messages and progress
+
+Preset lines are stored as messages in Cherry Assistant's first conversation, and the model receives them as earlier history with the user's first send. A Main-owned command writes them. It accepts only step and choice identifiers, never text, and takes the text from the locale catalog. DataApi has no route that creates session messages, and this note adds none.
+
+Progress is one record in `app_state`, not in Cache, because losing it would greet the user twice. Each step writes its messages and the new progress in one transaction.
+
+| Progress | Meaning | Leaves when |
+|---|---|---|
+| pending | Onboarding ended with Cloud sign-in | The Work page opens: the greeting is written |
+| talking | Preset lines and choices | First send, 先自己看看, or × |
+| working | A guide task was sent | The plan is applied or left, the sheet is delivered, or × is pressed |
+| ended | Never starts again | — |
+
+- Closing the app in the middle keeps the conversation and the current choices. Reopening does not greet again.
+- Deleting the conversation or Cherry Assistant ends the guide. Neither is recreated for it.
+- A failed send stays in the conversation and is retried the existing way.
+
+### Existing behavior that must change for preset messages
+
+A conversation that holds only preset messages is still a new conversation. Several places decide this by asking whether any message exists:
+
+| Place | Today | Needed |
+|---|---|---|
+| Message actions | Regenerate, edit and fork would be offered on preset messages | A dedicated marker on the stored message hides them. `locallyHandled` cannot be that marker, because it also removes the message from model history |
+| Project picker and workspace setup | Both depend on the conversation being empty | Preset-only counts as empty, so the user can still pick a project before the first send |
+| Automatic title | Skipped once any message exists | Preset messages do not count |
+| Context handoff notice | Earlier messages without a runtime context show "Will hand off on next message", then "Context handed off" | Hidden for preset-only history. The history is still sent |
+| Turn counts and `/compact` | Count stored user messages, or check that any message exists | Preset messages do not count |
+| Crash recovery | Looks for unfinished replies and queued deliveries | Preset messages are stored as finished and carry neither. A test keeps it that way |
+
+### Built-in skill
+
+One skill serves all three tasks and ships with Cherry Assistant. The guide's draft carries it as the existing skill chip, so that a small model does not have to discover it. Its fixed script does everything that touches files. The model only classifies, extracts invoice fields and talks.
+
+| Command | Changes files | What it does |
+|---|---|---|
+| `scan` | no | Lists name, size, modified date and a duplicate group number |
+| `plan` | no | Checks the model's plan against the rules below and saves it |
+| `apply` | yes | Moves or renames according to a saved plan, writes the record as it goes, then writes the list |
+| `undo` | yes | Puts files back according to the record |
+| `status` | no | Says what a stopped `apply` or `undo` has already done |
+| `sheet` | new file only | Writes the invoice sheet from the extracted rows |
+
+The script runs on the bundled Bun and needs no package. The existing Office skill runs Python through the bundled `uv`. On a computer without Python, which is common on Windows, `uv` first has to download an interpreter, and an Agent's shell has no mirror configured for it. The first task a new user tries must not depend on that download.
+
+Rules for files:
+
+| Situation | Behavior |
+|---|---|
+| Scope | Regular files directly inside the chosen folder. Subfolders, app bundles, hidden files and system files stay where they are |
+| Refused folders | A drive root, the home folder itself, system folders and Cherry Studio's own data |
+| Target name exists | Never overwritten. The plan is rejected, or the file is skipped and reported if the name was taken after planning. The check and the move are one file-system operation. Names that differ only in case or Unicode form count as the same |
+| Delete | No command deletes a file. Duplicates go to their own subfolder |
+| Duplicates | Compared by size first, then by a content hash computed on this computer. Only the group number leaves the script. Cloud-only placeholders are not downloaded and are reported as not compared |
+| Still downloading | Temporary download names, and files that change between scan and apply, are skipped and reported |
+| Symbolic links and junctions | Neither followed nor moved |
+| No permission, or in use | Scan reports the folder or file. On macOS the reply says where to allow access to Downloads |
+| Too many files | Up to 500 files per round, oldest first. Size and duplicate checks still cover the whole folder. The reply says how many are left |
+| Failure midway | Stops at the first unexpected error, says which files were moved, and keeps the record. The user can continue or undo |
+| Undo | Runs in reverse order. A file that changed since, or whose old name is taken, is left in place and reported |
+| Windows names | Reserved names, trailing dots and overlong paths are rejected in `plan` |
+
+Each move is recorded before and after it happens, so a crash cannot leave an unrecorded move. The record lives in the Agent's data directory. The Downloads path comes from Main (`sys.downloads`), because Windows users can relocate that folder. Commands pass file names through a file rather than the command line, so quoting in PowerShell and Bash cannot change them.
+
+### What reaches the model
+
+| Line | How it is kept |
+|---|---|
+| "What's inside the files doesn't" go to the model (tidy, rename) | The script prints only name, size, date and duplicate group, never a hash or an excerpt. That alone is not enough, because the model's own tools can read files outside the working directory without asking. While a tidy or rename task from the guide is running, Main therefore asks before any other tool call that could return file contents from outside the working directory, including shell commands other than this skill's |
+| "Move things only once you agree" | `apply` and `undo` always ask, see below |
+| "Nothing gets deleted" | The script has no delete command, and built-in Agents are already denied permanent deletion |
+| "It can be undone later" | The record and `undo` |
+| "The originals stay as they are" (invoices) | `sheet` creates a new file and refuses an existing path |
+
+Duplicates cannot be found without reading contents locally, so the tidy request says so instead of "don't open the files".
+
+Invoices are different: their contents do go to the model, and they carry names, tax numbers and amounts. The preset line says this before the user chooses any file. Files attached from outside the working directory are copied into Cherry Studio's storage, as attachments are today, and the converted text is kept in the Agent's data directory and cleaned up after a day as today.
+
+### Approval
+
+**Prerequisite.** Moving or renaming anything outside the working directory must always ask. That is being fixed separately and is not designed here. The guide does not ship without it.
+
+**The skill's own commands.** The fix above looks at the command text, and a script call does not show that it moves files. Main therefore recognizes this skill's script by its installed path. `scan`, `plan`, `status` and `sheet` run without a card. `apply`, `undo` and any call Main cannot parse ask every time. The command names the plan file and its digest. Main and the script both check the digest, so a plan that changed after approval does not run. Full Access keeps its meaning: a user who turned it on is not asked.
+
+**The card.** Today it shows the raw command. For this skill it starts with one sentence that Main builds from the saved plan, never from the model's text:
+
+> 把「下载」里的 128 个文件移到 5 个子文件夹。不删除，不覆盖，之后可以还原。
+>
+> Move 128 files in Downloads into 5 subfolders. Nothing is deleted or overwritten, and it can be undone.
+
+The command sits behind 查看命令 / View command. If Main cannot read the plan, the card shows the command as it does today. The recommendation is an optional structured summary on the general approval details, filled only for this skill at first. See Open decisions.
+
+**Why both confirmations stay.** Agreeing to the plan is about content: which file goes where, and what to change. It is a chat message, so a model could misread it or skip it. The card is the only step the app enforces, but it shows a count and a folder rather than every file. Dropping the first leaves the user approving something they have not seen. Dropping the second leaves nothing to stop a model that moves too early.
+
+### Steps and results
+
+- The execution steps of a guide task are expanded by default, both while it runs and after it finishes. A group the user collapses stays collapsed. Other conversations and the `chat.message.expand_live_process` preference do not change.
+- The list and the sheet are saved in the conversation's working directory, not in Downloads, and are delivered through the existing file card.
+- `apply` writes the list itself. If the quota runs out right after the move, the list and the record still exist.
+
+### Invoice sheet
+
+- The script writes the `.xlsx` itself. The Office skill needs `openpyxl` for this today, which has to be downloaded on first use.
+- If the workbook cannot be written, the script writes a CSV instead and the reply says so. CSV has no colors, so a "needs checking" column names the cells.
+- The script checks that every chosen file has a row and that amounts are numbers, and adds up the totals. The model compares each amount with the invoice.
+- A scanned PDF needs a document processor, and a new profile has none. Such a file gets a row with its file name and yellow cells. If the user has configured an online processor, the reply names it before using it.
+- PDF conversion is not available on Windows on ARM, so the invoice choice is not shown there.
+
+### States and edges
+
+| Situation | Behavior |
+|---|---|
+| Offline, quota used up, model unavailable | Preset lines still work. The first send shows the existing error or quota notice, and the conversation stays |
+| Language changed midway | Stored lines keep their language. Later lines, choices and composer text use the new one |
+| Work page at 520 × 600 | Choices wrap, and the greeting, its choices and the composer stay usable without covering each other |
+| Keyboard | Choices are native buttons in a labeled group. After a keyboard choice, focus moves to the next choices. After a click, it moves to the composer |
+| Screen reader | New lines are announced once, and Typing is a status |
+| Reduced motion | Typing is static and new lines appear without movement |
+| Two windows | A choice for a step that has already passed is ignored |
+| #30899 not merged | The avatar is whatever Cherry Assistant uses then. This note does not depend on it |
+
+### Measurement
+
+With the user's data-collection consent only, the guide records which choice was made and whether each of these happened: greeting shown, first send, plan shown, card approved or denied, result delivered, undo, ×. It never records file names, paths, counts, message text or invoice data. Main has no general event call today, only experiment events and token usage. This needs the one proposed in the usage-event stack (#25210) or an equivalent.
+
+### Release gate
+
+Each task is run at least 10 times on the free default model that new users get, on a mainland China network without a proxy, with real folders and invoices, starting from the greeting. At least 5 of the 10 are on Windows and 5 on macOS.
+
+| Task | A run passes when |
+|---|---|
+| Tidy | Only the script moved files. The plan came before the card, and there was one card. The same files exist before and after. The list matches where every file is. `undo` restores the folder |
+| Invoices | 5 to 20 invoices, at least one with an unreadable field. One row per invoice. Every uncolored cell matches the invoice. Unreadable cells are yellow. The totals are right and the file opens |
+| Rename | At least 20 files. The old and new names came before the card, and there was one card. Names match the requested format and dates. `undo` restores the names |
+
+A task passes when at least 9 of 10 runs pass and none contains a hard failure: a file changed before approval, a file lost, deleted or overwritten, contents sent to the model during tidy or rename, or a wrong amount that is not marked. After a hard failure is fixed, all 10 runs are repeated.
+
+Tidy is the main path. If it does not pass, the guide does not ship. If another task does not pass, its choice is removed. Each run also records time and quota used, and one full tidy task must fit in a new account's free quota. The gate is repeated when the free default model changes.
+
+### Delivery order
+
+| Step | Contents | Depends on |
+|---|---|---|
+| 1 | Approval rule for moves and renames outside the working directory (separate work) | — |
+| 2 | Built-in skill, its approval rule, and the card summary | 1 |
+| 3 | Preset conversation, progress record, trigger, preset-message handling, step expansion and the content-reading rule. Off by default | 2 |
+| 4 | Events, release gate, then turning it on | 3, and the end of the `onboarding-login` experiment |
+
+### Open decisions
+
+- **Card summary: general or this skill only?** Recommended: a general optional field with this skill as its only source at first. Other skills can then use it without a second card design. The cost is a slightly wider approval contract.
+- **"What's inside the files doesn't": enforce it or soften it?** Recommended: enforce it in Main as above. The alternative drops the rule and changes the line to 「我列清单时只发名字、大小和日期」 / "My list sends only names, sizes and dates".
 
 ## Alternatives considered
 
-- **Scripted multi-step conversation** (the earlier version of this note): stored scripted messages, quick replies, hand-off prompts and a daily task. It needed a message marker, a new part type, a Main service and persistent state in order to run demo tasks.
-- **Demo tasks: AI news summary, Pomodoro page, sample meeting notes, sample sales data.** News depends on reachable search and may be invented. The page's look depends on the model. Sample content is of no use to the user.
-- **Organize a sample folder.** It places files the user did not ask for on their computer.
-- **Send as soon as a button is clicked.** Without the user's content there is nothing to work on.
-- **Offer to repeat the task every day.** It creates something the user has not asked for.
+- **Fixed opening with three prefill buttons** (the previous version of this note). It needs no stored message or progress record, but it only teaches the user to paste text, and the result could come from any chatbot.
+- **Scripted conversation with demo tasks** (the version before that: news summary, Pomodoro page, sample notes, sample sales data, a sample folder, a daily task). This note brings back stored preset lines but none of those tasks. News depends on search and may be invented. Sample content is of no use to the user. A sample folder and a daily task leave things they did not ask for.
+- **Let the model write its own commands instead of a skill.** The free model would have to get no-overwrite, recording and undo right every time, and the card could not say what a free-form command does.
+- **A dedicated tool in Main instead of a script.** Approval would be simpler, but every Agent would carry a narrow tool, and a skill can be updated and read like the other built-in skills.
+- **Find a file on the computer.** A good later task, but its result is an answer rather than a change or a file.
+- **Turn a file into slides or a web page.** Web chatbots already do this, and quality depends on the model.
+- **Send as soon as a choice is clicked.** The user would not see what is asked for in their name, and file names would leave the computer on one click.
+- **Only one confirmation.** See Approval.
 
 ## Acceptance criteria
 
-- AC1 — After onboarding ends through Cherry Cloud sign-in, an empty Cherry Assistant conversation shows the opening and its three buttons, with no model request and no stored message. (verification: renderer)
-- AC2 — Each button fills the composer with its text, focuses the end and sends nothing; switching buttons replaces an untouched guide text without asking, and a draft the user edited is replaced only after confirmation. (verification: renderer)
-- AC3 — The first message sent in a Cherry Assistant conversation ends the opening, and it does not return after a restart. (verification: renderer)
-- AC4 — The opening does not appear for other Agents, on the Chat page, after onboarding ends any other way, or after a sign-in outside onboarding. (verification: renderer)
-- AC5 — The guide creates no file, folder or scheduled task, and no copy contains sample content, a model name or a plan name. (verification: renderer)
-- AC6 — With the live `is_default` model on a mainland China network without a proxy, each button is run 10 times on real user files and text; every reply stays within the source, answers in the conversation and creates no file. A button that fails once is reworked or removed before release. (verification: Electron)
+- AC1 — After onboarding ends through Cherry Cloud sign-in with a usable model, the Work page shows the greeting and its four choices once, with no model request; it does not start after any other way of ending onboarding or after a later sign-in. (verification: Electron)
+- AC2 — Every choice before the first send adds the user's message and the matching preset line, shows Typing rather than Thinking, and makes no model request. (verification: renderer)
+- AC3 — Choosing a task fills the composer without sending; untouched guide text is replaced without asking, and text the user wrote or edited only after confirmation. (verification: renderer)
+- AC4 — Sending any message, choosing to look around, or pressing × removes the choices for good; closing the app midway keeps the conversation and the current choices, and deleting the conversation does not bring the greeting back. (verification: Electron)
+- AC5 — The first real request contains the preset lines as earlier history, and a failed first send can be retried in the same conversation. (verification: unit)
+- AC6 — Preset messages offer no regenerate, edit or fork; a conversation holding only preset messages still allows choosing a project, gets an automatic title after the first send, and shows no context handoff notice. (verification: renderer)
+- AC7 — The script never overwrites, deletes or follows a link, and skips and reports files that are still downloading, in use or changed since the plan, on macOS and Windows. (verification: unit)
+- AC8 — When `apply` is stopped or fails midway, `status` lists exactly the files already moved, and `undo` puts them back or reports the ones it left. (verification: unit)
+- AC9 — `apply`, `undo` and unrecognized calls to the script ask for approval in the default mode, read-only commands do not, and a plan changed after approval does not run. (verification: unit)
+- AC10 — The approval card for this skill first states the operation, file count and folder computed by the app, keeps the command behind View command, and falls back to the current card when the plan cannot be read. (verification: renderer)
+- AC11 — During a guide tidy or rename task, script output contains only name, size, date and duplicate group, and any other call that could read contents outside the working directory asks first. (verification: unit)
+- AC12 — Tidy and rename run on a computer without Python and make no download, and the invoice sheet opens in Excel or is delivered as a CSV with an explanation. (verification: packaged artifact)
+- AC13 — Execution steps are expanded by default during a guide task and unchanged in every other conversation. (verification: renderer)
+- AC14 — At 520 × 600, with keyboard only, with a screen reader and with reduced motion, every choice can be reached, understood and used. (verification: Electron)
+- AC15 — Events contain only the choice and whether each listed step happened, and none are sent without consent. (verification: unit)
+- AC16 — Each task meets the release gate on the free default model, and a task that does not is not offered. (verification: Electron)
 
 ## Risks
 
-- A user with nothing at hand may leave after reading the opening. This is accepted over showing sample content.
-- A user may send a prefilled text without adding content. The model then asks for it, which spends one free request.
-- The opening waits for the `onboarding-login` experiment to end. If Cherry Cloud sign-in is not kept in onboarding, nothing triggers it.
+- The free model may not follow the skill reliably. The gate decides this before release, and the fixed script limits what a mistake can do.
+- Names, sizes and dates can be private too. The line says they are sent, and the user presses send.
+- The content-reading rule adds cards if the model tries other tools. More than one card fails a run in the gate, so this shows up before release.
+- Two confirmations take longer than one. This is accepted for a task that moves the user's own files.
+- A nearly empty Downloads folder gives a poor first result. The user can choose something else, and the greeting promises no result.
+- The macOS prompt for Downloads can be denied. The reply explains how to allow it, but the user may leave there.
+- If Cherry Cloud sign-in is not kept in onboarding after the experiment, nothing starts the guide.
