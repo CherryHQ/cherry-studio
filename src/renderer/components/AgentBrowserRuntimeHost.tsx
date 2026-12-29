@@ -181,10 +181,13 @@ const AgentBrowserGuest = memo(function AgentBrowserGuest({
           onDidStopLoading={() => runtime.update(sessionId, { loading: false }, pageId)}
           onDidStartNavigation={(event) => {
             if (event.isMainFrame && !event.isInPlace)
-              runtime.update(sessionId, { title: '', favicon: undefined }, pageId)
+              runtime.update(sessionId, { title: '', favicon: undefined }, pageId, {
+                startedNavigationUrl: event.url
+              })
           }}
           onDidNavigate={(event) => {
-            if (!('isMainFrame' in event) || event.isMainFrame) runtime.update(sessionId, { url: event.url }, pageId)
+            if (!('isMainFrame' in event) || event.isMainFrame)
+              runtime.update(sessionId, { url: event.url }, pageId, { inPage: 'isMainFrame' in event })
           }}
           onPageTitleUpdated={(event) => runtime.update(sessionId, { title: event.title }, pageId)}
           onPageFaviconUpdated={(event) =>
@@ -198,6 +201,7 @@ const AgentBrowserGuest = memo(function AgentBrowserGuest({
             if (event.isMainFrame && event.errorCode !== -3)
               runtime.update(sessionId, { failed: true, ready: true, loading: false }, pageId)
           }}
+          onClose={() => runtime.closePage(sessionId, pageId)}
         />
       }
       overlay={

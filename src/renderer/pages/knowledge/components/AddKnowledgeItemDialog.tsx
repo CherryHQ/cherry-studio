@@ -4,10 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
+import { useReadNoteForExport } from '@renderer/hooks/useNote'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { getFileExtension, readTextFile } from '@renderer/utils/file'
+import { getFileExtension } from '@renderer/utils/file'
 import { formatKnowledgeCapacityError } from '@renderer/utils/knowledgeCapacityError'
 import {
   type KnowledgeFileItemData,
@@ -92,6 +93,7 @@ const notifySkippedFiles = (
 
 const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogProps) => {
   const { t } = useTranslation()
+  const readNote = useReadNoteForExport()
   const { selectedBaseId, pendingAddSource, pendingAddFiles, pendingAddDirectoryPaths } = useKnowledgePage()
   const source = useExitPresence(open ? (pendingAddSource ?? DEFAULT_SOURCE_TYPE) : null)
   const activeSource = source.value ?? DEFAULT_SOURCE_TYPE
@@ -200,7 +202,7 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
         selectedNotes.map(async (note) => {
           // Name the note in the failure so a read error (e.g. it was moved or
           // deleted while the dialog was open) points at the specific source.
-          const content = await readTextFile(note.externalPath).catch((cause) => {
+          const content = await readNote(note.externalPath).catch((cause) => {
             throw new Error(`${note.name}: ${cause instanceof Error ? cause.message : String(cause)}`)
           })
           return { type: 'note' as const, data: { source: note.name, content } }
@@ -209,7 +211,7 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
     }
 
     return []
-  }, [activeSource, noteDraft.content, noteDraft.title, noteMode, selectedNotes, parsedUrls.valid])
+  }, [activeSource, noteDraft.content, noteDraft.title, noteMode, selectedNotes, parsedUrls.valid, readNote])
 
   const submitWithStrategy = useCallback(
     async (

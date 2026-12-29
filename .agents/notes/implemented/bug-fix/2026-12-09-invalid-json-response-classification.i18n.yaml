@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-09-invalid-json-response-classification.md
+2026-12-09-invalid-json-response-classification.md: 1cef0f6896dc4ec5e98240052f7ca2402e2a1fd9
+2026-12-09-invalid-json-response-classification.zh.md: 672fadb2faca1a87495ef6be8dfb5a2306938f9c

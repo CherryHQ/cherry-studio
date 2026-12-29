@@ -163,6 +163,37 @@ describe('ComfyuiTransport', () => {
     expect(posts.map((post) => post.url)).toContain('http://localhost:8188/queue')
   })
 
+  it('keeps surrogate pairs intact when truncating a plain-text prompt rejection body', async () => {
+    const prefix = 'r'.repeat(299)
+    const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/object_info')) return respond(objectInfo)
+      if (url.includes('/userdata/')) return respond(workflow)
+      if (init?.method === 'POST' && url.includes('/prompt')) return new Response(`${prefix}🧪tail`, { status: 400 })
+      return respond({})
+    })
+    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
+
+    const error = await transport
+      .submit({
+        modelId: 'flow',
+        prompt: 'a cat',
+        n: 1,
+        size: undefined,
+        seed: 1,
+        files: [],
+        mask: undefined,
+        providerParams: {}
+      })
+      .catch((e) => e)
+
+    expect(error).toBeInstanceOf(PaintingGenerateError)
+    expect((error as PaintingGenerateError).code).toBe('REMOTE_ERROR')
+    const message = String((error as Error).message)
+    expect(message.isWellFormed()).toBe(true)
+    expect(message).toBe(prefix)
+  })
+
   it('names the prompt it submits and dequeues it when the answer never arrives', async () => {
     const posts: { url: string; body: Record<string, any> }[] = []
     const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

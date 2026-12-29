@@ -189,7 +189,7 @@ describe('MarketplaceTemplates description', () => {
     const user = userEvent.setup()
     const prompt = 'Plan products.\n\n  Review releases.'
     renderCard({ ...template, description, prompt })
-    await user.click(screen.getByRole('button', { name: copyName }))
+    await user.click(screen.getByRole('button', { name: 'marketplace.copy_instructions: Product manager' }))
     expect(await navigator.clipboard.readText()).toBe(prompt)
   })
 

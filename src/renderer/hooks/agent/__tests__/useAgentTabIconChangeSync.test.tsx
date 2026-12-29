@@ -265,4 +265,49 @@ describe('useAgentTabIconChangeSync', () => {
     expect(screen.getByLabelText('a')).toHaveTextContent('emoji:🐶')
     for (const id of ['missing', 'deleted', 'orphan']) expect(screen.getByLabelText(id)).toHaveTextContent('emoji:🐱')
   })
+
+  it('backfills dormant local agent tabs missing an icon on mount and preserves local icons on agent changes', async () => {
+    vi.mocked(dataApiService.get).mockImplementation(async (path) => {
+      if (path === '/agent-sessions/preset-session') return { agentId: 'preset-local' } as never
+      if (path === '/agent-sessions/custom-session') return { agentId: 'custom-local' } as never
+      if (path === '/agents/preset-local') {
+        return {
+          id: 'preset-local',
+          type: 'local',
+          localRuntime: { enabled: true, presetId: 'antigravity-acp' }
+        } as never
+      }
+      return {
+        id: 'custom-local',
+        type: 'local',
+        localRuntime: { enabled: true }
+      } as never
+    })
+    mount(
+      [
+        { id: 'preset', type: 'route', url: '/app/agents?sessionId=preset-session', title: 'Preset Local' },
+        { id: 'custom', type: 'route', url: '/app/agents?sessionId=custom-session', title: 'Custom Local' }
+      ],
+      [
+        {
+          id: 'pin-preset',
+          type: 'route',
+          url: '/app/agents?sessionId=preset-session',
+          title: 'Pinned Local',
+          isPinned: true
+        }
+      ]
+    )
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('preset')).toHaveTextContent('Preset Local|cli:antigravity-cli|dormant|normal')
+      expect(screen.getByLabelText('custom')).toHaveTextContent('Custom Local|cli:|dormant|normal')
+      expect(screen.getByLabelText('pin-preset')).toHaveTextContent('Pinned Local|cli:antigravity-cli|dormant|pinned')
+    })
+
+    await changed('preset-local')
+    expect(screen.getByLabelText('preset')).toHaveTextContent('Preset Local|cli:antigravity-cli|dormant|normal')
+    expect(screen.getByLabelText('custom')).toHaveTextContent('Custom Local|cli:|dormant|normal')
+    expect(screen.getByLabelText('pin-preset')).toHaveTextContent('Pinned Local|cli:antigravity-cli|dormant|pinned')
+  })
 })

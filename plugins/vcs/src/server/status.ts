@@ -38,7 +38,16 @@ export function parsePorcelainStatus(stdout: string): PorcelainEntry[] {
   return entries
 }
 
-export async function readPorcelainStatus(git: Git, cwd: string, signal?: AbortSignal): Promise<PorcelainEntry[]> {
-  const stdout = await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, signal })
+export async function readPorcelainStatus(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal,
+  timeoutMs?: number
+): Promise<PorcelainEntry[]> {
+  const stdout = await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], {
+    cwd,
+    signal,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {})
+  })
   return parsePorcelainStatus(stdout)
 }

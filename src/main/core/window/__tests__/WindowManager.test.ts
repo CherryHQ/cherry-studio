@@ -1275,6 +1275,24 @@ describe('WindowManager', () => {
   // ─── Events ────────────────────────────────────────────
 
   describe('events', () => {
+    it('retires the renderer on a crash or document replacement while keeping the window', () => {
+      const reset = vi.fn()
+      wm.onWindowRendererReset(reset)
+      const id = wm.open('default' as never)
+      const win = wm.getWindow(id) as unknown as MockBrowserWindow
+      const emit = (event: string, details = {}) => {
+        for (const [name, handler] of win.webContents.on.mock.calls) if (name === event) handler(details)
+      }
+      emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+      emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+      expect(reset).not.toHaveBeenCalled()
+      emit('render-process-gone')
+      expect(reset).toHaveBeenCalledWith(expect.objectContaining({ id }))
+      emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+      expect(reset).toHaveBeenCalledTimes(2)
+      expect(wm.getWindow(id)).toBe(win)
+    })
+
     it('fires onWindowCreated when a window is created', () => {
       const listener = vi.fn()
       wm.onWindowCreated(listener)

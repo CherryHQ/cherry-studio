@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, lte, notInArray, type SQL, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, lte, notInArray, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { type InsertJobFileRefRow, jobFileRefTable } from '@data/db/schemas/fileRelations'
@@ -17,6 +17,9 @@ import {
 } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('JobService')
+const SQLITE_INARRAY_CHUNK = 500
+// Literal IN list required so SQLite matches partial unique index `job_idempotency_key_partial_uq`.
+const TERMINAL_JOB_STATUSES_LITERAL = sql.raw(TERMINAL_JOB_STATUSES.map((status) => `'${status}'`).join(','))
 
 export interface JobListFilter {
   status?: JobStatus[]
@@ -391,7 +394,13 @@ export class JobService {
     const [row] = tx
       .select()
       .from(jobTable)
-      .where(and(eq(jobTable.idempotencyKey, key), inArray(jobTable.status, ACTIVE_JOB_STATUSES)))
+      .where(
+        and(
+          eq(jobTable.idempotencyKey, key),
+          isNotNull(jobTable.idempotencyKey),
+          sql`${jobTable.status} NOT IN (${TERMINAL_JOB_STATUSES_LITERAL})`
+        )
+      )
       .limit(1)
       .all()
     return row ? this.rowToSnapshot(row) : null
@@ -440,9 +449,9 @@ export class JobService {
       .where(
         and(
           eq(jobTable.queue, queue),
-          eq(jobTable.status, 'pending'),
-          eq(jobTable.cancelRequested, false),
-          lte(jobTable.scheduledAt, now)
+          // Literal status/cancel_requested + unary +scheduled_at match job_pending_dispatch_idx and avoid TEMP B-TREE sort.
+          sql`${jobTable.status} = 'pending' AND ${jobTable.cancelRequested} = 0`,
+          sql`+${jobTable.scheduledAt} <= ${now}`
         )
       )
       .orderBy(asc(jobTable.priority), asc(jobTable.scheduledAt))
@@ -556,6 +565,16 @@ export class JobService {
    */
   getStaleActive(): JobRow[] {
     return this.getDb().select().from(jobTable).where(inArray(jobTable.status, ACTIVE_JOB_STATUSES)).all()
+  }
+
+  /** Non-terminal job IDs only, avoiding JSON column reads when callers only need IDs. */
+  listActiveIds(): string[] {
+    return this.getDb()
+      .select({ id: jobTable.id })
+      .from(jobTable)
+      .where(inArray(jobTable.status, ACTIVE_JOB_STATUSES))
+      .all()
+      .map((row) => row.id)
   }
 
   /**
@@ -760,10 +779,10 @@ export class JobService {
   /**
    * Keep only the latest `keepPerSchedule` terminal jobs per schedule (jobs
    * without a schedule share one budget per type); delete the rest. Grouping
-   * per schedule is load-bearing: a chatty schedule (e.g. a default-on
-   * heartbeat ticking every 30 minutes) must not evict the run history of
-   * sibling schedules — `listRecentTerminalByScheduleId` circuit breakers and
-   * the run log both read that history. At Phase 1 scale (thousands of
+   * per schedule is load-bearing: a chatty schedule (e.g. one ticking every
+   * few minutes) must not evict the run history of sibling schedules —
+   * `listRecentTerminalByScheduleId` circuit breakers and the run log both
+   * read that history. At Phase 1 scale (thousands of
    * terminal rows total) this in-memory pass is cheaper than a
    * window-function SQL and portable across SQLite versions.
    */
@@ -793,8 +812,12 @@ export class JobService {
       if (c > keepPerSchedule) toDelete.push(row.id)
     }
     if (toDelete.length === 0) return 0
-    const result = tx.delete(jobTable).where(inArray(jobTable.id, toDelete)).run()
-    return result.changes
+    let deleted = 0
+    for (let i = 0; i < toDelete.length; i += SQLITE_INARRAY_CHUNK) {
+      const chunk = toDelete.slice(i, i + SQLITE_INARRAY_CHUNK)
+      deleted += tx.delete(jobTable).where(inArray(jobTable.id, chunk)).run().changes
+    }
+    return deleted
   }
 
   pruneTerminalKeepLatestPerSchedule(keepPerSchedule: number, retainedTypes: readonly string[] = []): number {

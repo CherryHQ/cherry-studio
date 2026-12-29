@@ -17,10 +17,11 @@ import {
   type GenericToolCall,
   isPlainRecord,
   nonEmptyString,
+  type ToolEditEntry,
   type ToolTodoItem
 } from '@cherrystudio/agent-runtime/tools'
 
-export interface PiTodoWriteInput {
+interface PiTodoWriteInput {
   todos: Array<{
     content: string
     status: 'pending' | 'in_progress' | 'completed'
@@ -29,7 +30,7 @@ export interface PiTodoWriteInput {
   }>
 }
 
-export interface PiSubagentInput {
+interface PiSubagentInput {
   description: string
   prompt: string
   fork?: boolean
@@ -37,25 +38,25 @@ export interface PiSubagentInput {
   model?: string
 }
 
-export interface PiMessageSubagentInput {
+interface PiMessageSubagentInput {
   id: string
   message: string
 }
 
-export interface PiStopSubagentInput {
+interface PiStopSubagentInput {
   id: string
 }
 
-export type PiGetGoalInput = Record<string, never>
+type PiGetGoalInput = Record<string, never>
 
-export interface PiCreateGoalInput {
+interface PiCreateGoalInput {
   objective: string
   max_goal_rounds?: number
   budget_tokens?: number
   budget_usd?: number
 }
 
-export interface PiUpdateGoalInput {
+interface PiUpdateGoalInput {
   goal_id: string
   revision: number
   action: 'edit' | 'pause' | 'resume' | 'complete' | 'blocked'
@@ -67,7 +68,7 @@ export interface PiUpdateGoalInput {
   evidence?: string
 }
 
-export interface PiVccRecallInput {
+interface PiVccRecallInput {
   query?: string
   range?: [number, number]
   expand?: number[]
@@ -76,22 +77,22 @@ export interface PiVccRecallInput {
   mode?: 'hybrid' | 'touched'
 }
 
-export interface PiToolSearchInput {
+interface PiToolSearchInput {
   query: string
   limit?: number
 }
 
-export interface PiExitPlanModeInput {
+interface PiExitPlanModeInput {
   plan?: string
 }
 
-export interface PiSkillInput {
+interface PiSkillInput {
   skill?: string
   name?: string
   args?: string
 }
 
-export interface PiBuiltinToolMap {
+interface PiBuiltinToolMap {
   read: { input: ReadToolInput; output: ReadToolDetails | string }
   write: { input: WriteToolInput; output: unknown }
   edit: { input: EditToolInput; output: EditToolDetails | string }
@@ -114,9 +115,9 @@ export interface PiBuiltinToolMap {
   tool_exec: { input: CodemodeToolInput & { description?: string }; output: CodemodeToolDetails | string }
 }
 
-export type PiBuiltinToolName = keyof PiBuiltinToolMap
+type PiBuiltinToolName = keyof PiBuiltinToolMap
 
-export type PiBuiltinToolCall = {
+type PiBuiltinToolCall = {
   [K in PiBuiltinToolName]: {
     name: K
     input: Partial<PiBuiltinToolMap[K]['input']>
@@ -147,7 +148,7 @@ const PI_BUILTIN_TOOL_NAMES = new Set<string>([
   'tool_exec'
 ] satisfies PiBuiltinToolName[])
 
-export function isPiBuiltinToolName(name: string): name is PiBuiltinToolName {
+function isPiBuiltinToolName(name: string): name is PiBuiltinToolName {
   return PI_BUILTIN_TOOL_NAMES.has(name)
 }
 
@@ -168,16 +169,6 @@ function normalizeTodoItems(raw: PiTodoWriteInput['todos'] | undefined): ToolTod
       }
     ]
   })
-}
-
-export function unwrapPiMcpToolResult(raw: unknown): unknown {
-  if (isPlainRecord(raw) && 'structuredContent' in raw && raw.structuredContent !== undefined) {
-    return raw.structuredContent
-  }
-  if (Array.isArray(raw)) {
-    return { content: raw }
-  }
-  return raw
 }
 
 type PiParsedDiffHunk = {
@@ -204,7 +195,76 @@ function buildPiDiffHunk(current: {
   }
 }
 
-function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
+const MAX_PARSED_PATCH_CHARS = 512 * 1024
+const MAX_PARSED_PATCH_LINE_CHARS = 16 * 1024
+const MAX_FALLBACK_EDIT_CHARS = 64 * 1024
+
+function hasOversizedLine(text: string, patch: boolean): boolean {
+  let start = 0
+  while (start < text.length) {
+    const newline = text.indexOf('\n', start)
+    const end = newline === -1 ? text.length : newline
+    const length = end - start - Number(text[end - 1] === '\r')
+    const first = text[start]
+    const marker = patch && (first === ' ' || first === '+' || first === '-') ? 1 : 0
+    if (length - marker > MAX_PARSED_PATCH_LINE_CHARS) return true
+    start = end + 1
+  }
+  return false
+}
+
+export function hasOversizedPatchLine(text: string): boolean {
+  return hasOversizedLine(text, true)
+}
+
+// Pi repairs a copy of the arguments. The committed call still contains the original input.
+function extractFallbackEdits(input: Record<string, unknown>, completed: boolean) {
+  let raw = input.edits
+  if (typeof raw === 'string') {
+    if (completed && raw.length > MAX_FALLBACK_EDIT_CHARS * 2) return { omitted: true } as const
+    try {
+      raw = JSON.parse(raw)
+    } catch {
+      raw = undefined
+    }
+  }
+  const entries: unknown[] = Array.isArray(raw) ? raw : isPlainRecord(raw) ? [raw] : []
+  const edits: ToolEditEntry[] = []
+  let remaining = MAX_FALLBACK_EDIT_CHARS
+  // Process top-level arguments last without copying or mutating the input array.
+  for (let i = 0; i <= entries.length; i++) {
+    const entry = i === entries.length ? input : entries[i]
+    if (!isPlainRecord(entry)) continue
+    const oldString = asString(entry.oldText ?? entry.old_string)
+    const newString = asString(entry.newText ?? entry.new_string)
+    remaining -= (oldString?.length ?? 0) + (newString?.length ?? 0)
+    if (
+      completed &&
+      (remaining < 0 || hasOversizedLine(oldString ?? '', false) || hasOversizedLine(newString ?? '', false))
+    ) {
+      return { omitted: true } as const
+    }
+    const replaceAll = asBoolean(entry.replaceAll ?? entry.replace_all)
+    const flags = replaceAll !== undefined ? { replaceAll } : {}
+    if (input.edits === undefined) {
+      const edit = {
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
+        ...flags
+      }
+      return { omitted: false, edit } as const
+    }
+    if (oldString !== undefined && newString !== undefined && (oldString || newString)) {
+      edits.push({ oldString, newString, ...flags })
+    }
+  }
+  return { omitted: false, edits } as const
+}
+
+function parsePiUnifiedPatch(patchText: string) {
+  let additions = 0
+  let deletions = 0
+  if (patchText.length > MAX_PARSED_PATCH_CHARS || hasOversizedPatchLine(patchText)) return null
   if (!PI_PATCH_HEADER_RE.test(patchText)) return null
   const lines = patchText.split(/\r?\n/)
   const hunks: PiParsedDiffHunk[] = []
@@ -254,9 +314,11 @@ function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
       continue
     }
     if (line.startsWith('-')) {
+      deletions++
       current.oldLines.push(line.slice(1))
       if (current.oldRemaining > 0) current.oldRemaining--
     } else if (line.startsWith('+')) {
+      additions++
       current.newLines.push(line.slice(1))
       if (current.newRemaining > 0) current.newRemaining--
     } else {
@@ -269,7 +331,7 @@ function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
   }
 
   if (current) hunks.push(buildPiDiffHunk(current))
-  return hunks.length > 0 ? hunks : null
+  return hunks.length > 0 ? { hunks, editStats: { additions, deletions } } : null
 }
 
 function genericFallback(
@@ -289,7 +351,7 @@ function genericFallback(
   }
 }
 
-export function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
+function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
   const { name, output } = call
 
   switch (call.name) {
@@ -325,13 +387,15 @@ export function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalTool
       const isErrorOutput = isPlainRecord(output) && output.isError === true
       if (!isErrorOutput && isPlainRecord(output)) {
         const details = isPlainRecord(output.details) ? output.details : output
-        const patch = asString(details.patch)
-        const parsedHunks = patch ? parsePiUnifiedPatch(patch) : null
-        if (parsedHunks && parsedHunks.length > 0) {
+        const patch = details.diffTruncated === true ? undefined : asString(details.patch)
+        const parsed = patch ? parsePiUnifiedPatch(patch) : null
+        if (parsed) {
+          const { hunks: parsedHunks, editStats } = parsed
           if (Array.isArray(call.input.edits) || parsedHunks.length > 1) {
             const inputEdits = Array.isArray(call.input.edits) ? call.input.edits : []
             return {
               kind: 'multi_edit',
+              editStats,
               rawName: call.name,
               ...(filePath && { filePath }),
               edits: parsedHunks.map((hunk, index) => {
@@ -353,6 +417,7 @@ export function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalTool
           const replaceAll = asBoolean(legacy.replaceAll ?? legacy.replace_all)
           return {
             kind: 'edit',
+            editStats,
             rawName: call.name,
             ...(filePath && { filePath }),
             oldString: only.oldString,
@@ -364,42 +429,19 @@ export function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalTool
           }
         }
       }
-      if (Array.isArray(call.input.edits)) {
-        const edits = call.input.edits.flatMap((entry) => {
-          if (!isPlainRecord(entry)) return []
-          const rawEntry: Record<string, unknown> = entry
-          const oldString = asString(rawEntry.oldText ?? rawEntry.old_string)
-          const newString = asString(rawEntry.newText ?? rawEntry.new_string)
-          if (oldString === undefined || newString === undefined) return []
-          return [
-            {
-              oldString,
-              newString,
-              ...(typeof rawEntry.replaceAll === 'boolean' && { replaceAll: rawEntry.replaceAll }),
-              ...(typeof rawEntry.replace_all === 'boolean' && { replaceAll: rawEntry.replace_all })
-            }
-          ]
-        })
-        return {
-          kind: 'multi_edit',
-          rawName: call.name,
-          ...(filePath && { filePath }),
-          edits,
-          ...(output !== undefined && { output })
-        }
-      }
-      const oldString = asString(legacy.oldText ?? legacy.old_string)
-      const newString = asString(legacy.newText ?? legacy.new_string)
-      const replaceAll = asBoolean(legacy.replaceAll ?? legacy.replace_all)
-      return {
-        kind: 'edit',
+      // Approval displays the proposed text. Only completed results need a bounded fallback.
+      const fallback = extractFallbackEdits(legacy, output !== undefined)
+      // Requested text may differ from the actual lines replaced by fuzzy matching.
+      const partial = fallback.omitted || (!isErrorOutput && output !== undefined)
+      const common = {
         rawName: call.name,
         ...(filePath && { filePath }),
-        ...(oldString !== undefined && { oldString }),
-        ...(newString !== undefined && { newString }),
-        ...(replaceAll !== undefined && { replaceAll }),
+        ...(partial && { partial: true }),
         ...(output !== undefined && { output })
       }
+      return legacy.edits !== undefined
+        ? { kind: 'multi_edit', ...common, edits: fallback.edits ?? [] }
+        : { kind: 'edit', ...common, ...fallback.edit }
     }
     case 'bash':
     case 'pwsh':

@@ -1,8 +1,9 @@
-import { ListCollapse } from 'lucide-react'
+import { Info } from 'lucide-react'
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
+import { OverviewDisclosureContext } from '@renderer/components/chat/agent/useOverviewDisclosure'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
@@ -11,19 +12,42 @@ import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSe
 export function AgentSessionDetailsProvider({
   sessionId,
   available,
+  showProjectGuide,
+  indicator = null,
   children
 }: {
   sessionId?: string
   available: boolean
+  showProjectGuide?: boolean
+  indicator?: 'warning' | 'active' | null
   children: ReactNode
 }) {
-  const [presentation, setPresentation] = useState({ sessionId, available, popupOpen: false })
+  const [presentation, setPresentation] = useState({
+    sessionId,
+    available,
+    overrides: {},
+    popupOpen: false
+  })
   const triggerRef = useRef<HTMLButtonElement>(null)
   const suppressCloseFocusRef = useRef(false)
   const sessionChanged = presentation.sessionId !== sessionId
   if (sessionChanged || presentation.available !== available) {
-    setPresentation({ sessionId, available, popupOpen: !sessionChanged && available && presentation.popupOpen })
+    setPresentation({
+      sessionId,
+      available,
+      overrides: sessionChanged ? {} : presentation.overrides,
+      popupOpen: !sessionChanged && available && presentation.popupOpen
+    })
   }
+  const disclosure = useMemo(
+    () => ({
+      overrides: presentation.overrides,
+      setExpanded(id: string, expanded: boolean) {
+        setPresentation((previous) => ({ ...previous, overrides: { ...previous.overrides, [id]: expanded } }))
+      }
+    }),
+    [presentation.overrides]
+  )
   const setOpen = useCallback((open: boolean) => {
     if (open) suppressCloseFocusRef.current = false
     setPresentation((previous) => (previous.popupOpen === open ? previous : { ...previous, popupOpen: open }))
@@ -40,18 +64,20 @@ export function AgentSessionDetailsProvider({
     () => ({
       available,
       popupOpen: available && presentation.popupOpen,
+      indicator,
+      showProjectGuide,
       triggerRef,
       suppressCloseFocusRef,
       setOpen,
       openDetails,
       dismissPopup
     }),
-    [presentation.popupOpen, available, setOpen, openDetails, dismissPopup]
+    [presentation.popupOpen, available, showProjectGuide, indicator, setOpen, openDetails, dismissPopup]
   )
   return (
     <AgentSessionDetailsContext value={state}>
       <Popover open={state.popupOpen} onOpenChange={setOpen}>
-        {children}
+        <OverviewDisclosureContext value={disclosure}>{children}</OverviewDisclosureContext>
       </Popover>
     </AgentSessionDetailsContext>
   )
@@ -69,7 +95,12 @@ export function AgentSessionDetailsToggle({
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
   const sessionMcpActivity = useOptionalSessionMcpActivity()
-  const effectiveIndicator = indicator ?? sessionMcpActivity?.indicator
+  const candidates = [indicator, state.indicator, sessionMcpActivity?.indicator]
+  const effectiveIndicator: 'warning' | 'active' | null = candidates.includes('warning')
+    ? 'warning'
+    : candidates.includes('active')
+      ? 'active'
+      : null
   if (!state.available) return null
   const label = t('agent.right_pane.tabs.details')
   const button = (
@@ -78,11 +109,12 @@ export function AgentSessionDetailsToggle({
       size="icon-sm"
       variant="ghost"
       aria-label={label}
+      data-onboarding-target={state.showProjectGuide ? 'agent-project-overview' : undefined}
       className={cn(
         'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
         buttonClassName
       )}>
-      <ListCollapse className="size-3.5" />
+      <Info className="size-3.5" />
       {effectiveIndicator && (
         <span
           aria-hidden="true"
@@ -94,13 +126,13 @@ export function AgentSessionDetailsToggle({
   )
   return (
     <>
-      <Tooltip content={label} placement="bottom" delay={800} asChild>
-        <PopoverTrigger asChild>{button}</PopoverTrigger>
-      </Tooltip>
+      <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={8}
         collisionPadding={12}
+        // Track the trigger per frame while open so pane-width animations do not hit Floating UI's 1s IO throttle.
+        updatePositionStrategy="always"
         aria-label={label}
         className="w-70 max-w-[calc(100vw_-_24px)] overflow-hidden p-0"
         onCloseAutoFocus={(event) => {

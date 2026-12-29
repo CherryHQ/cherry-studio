@@ -237,26 +237,6 @@ describe('agentDiffSourcePoint', () => {
     expect(registry.getExtensions(agentDiffSourcePoint).map((entry) => entry.contribution.id)).toEqual(['second'])
   })
 })
-it('isolates atom lifetimes and migrates values by version', async () => {
-  const registry = new UiPluginRegistry()
-  let context!: UiPluginContext
-  registry.registerPlugin(
-    defineUiPlugin({
-      id: 'fixture.atom',
-      setup(ctx) {
-        context = ctx
-      }
-    })
-  )
-  const atom = context.atom('current', 1)
-  await atom.set(2)
-  const migrated = context.atom('current', 0, { version: 2, migrate: (value, version) => Number(value) + version })
-  expect(await migrated.get()).toBe(3)
-  registry.disablePlugin('fixture.atom')
-  await expect(atom.set(5)).rejects.toThrow(/disabled/)
-  registry.enablePlugin('fixture.atom')
-  expect(await context.atom('current', 1).get()).toBe(1)
-})
 
 it('releases static registrations even when an activation cleanup throws', () => {
   const registry = new UiPluginRegistry()

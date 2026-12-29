@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.ui.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "WebWorker"],
+    "types": []
+  },
+  "include": ["src/worker/**/*.ts", "src/worker/**/*.tsx"]
+}

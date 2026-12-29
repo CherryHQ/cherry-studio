@@ -13,6 +13,7 @@ import {
 import {
   createUpdateTimestamps,
   orderKeyColumns,
+  safeJsonText,
   scopedOrderKeyIndex,
   uuidPrimaryKey,
   uuidPrimaryKeyOrdered
@@ -51,6 +52,8 @@ export const knowledgeBaseTable = sqliteTable(
   },
   (t) => [
     scopedOrderKeyIndex('knowledge_base', 'groupId')(t),
+    index('knowledge_base_embedding_model_idx').on(t.embeddingModelId),
+    index('knowledge_base_rerank_model_idx').on(t.rerankModelId),
     check('knowledge_base_chunk_strategy_check', sql`${t.chunkStrategy} IN ('structured', 'delimiter')`),
     check('knowledge_base_status_check', sql`${t.status} IN ('completed', 'failed')`),
     check(
@@ -95,7 +98,7 @@ export const knowledgeItemTable = sqliteTable(
 
     type: text().$type<KnowledgeItemType>().notNull(),
 
-    data: text({ mode: 'json' }).$type<KnowledgeItemData>().notNull(),
+    data: safeJsonText<KnowledgeItemData>().notNull(),
 
     status: text().$type<KnowledgeItemStatus>().notNull(),
     error: text(),
@@ -136,6 +139,11 @@ export const knowledgeItemTable = sqliteTable(
     index('knowledge_item_base_type_created_idx').on(t.baseId, t.type, t.createdAt),
     // Supports fetches of all children for a group owner inside a base.
     index('knowledge_item_base_group_created_idx').on(t.baseId, t.groupId, t.createdAt),
+    // Supports per-base status counts and boot-time recovery of non-completed items.
+    index('knowledge_item_base_status_idx').on(t.baseId, t.status),
+    index('knowledge_item_non_completed_status_idx')
+      .on(t.status, t.baseId, t.id)
+      .where(sql`${t.status} != 'completed'`),
     // Required target for the composite self-reference above.
     unique('knowledge_item_baseId_id_unique').on(t.baseId, t.id)
   ]

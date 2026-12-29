@@ -63,8 +63,12 @@ export function toExecutionFailure(
       500
     ) ?? 'Execution failed'
   const reasonCode = layer === 'host' ? 'internal' : (reasons[category] ?? 'unknown')
-  const providerId = safeText(error.providerId ?? modelId?.split('::')[0], 128)
-  const model = safeText(modelId ?? error.modelId, 128)
+  const executionProviderId = modelId?.split('::')[0]
+  const errorProviderId = typeof error.providerId === 'string' && error.providerId ? error.providerId : undefined
+  const errorModelId = typeof error.modelId === 'string' && error.modelId ? error.modelId : undefined
+  const providerMatchesExecution = !errorProviderId || !executionProviderId || errorProviderId === executionProviderId
+  const providerId = safeText(errorProviderId ?? executionProviderId, 128)
+  const model = safeText(errorModelId ?? (providerMatchesExecution ? modelId : undefined), 128)
   const value: ExecutionFailure = {
     message,
     retryable: error.isRetryable === true && !['auth', 'permission', 'quota', 'internal'].includes(reasonCode),

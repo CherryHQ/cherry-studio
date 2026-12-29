@@ -3,12 +3,15 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import tasks from '@cherrystudio/gen-ui-protocol/fixtures/tasks.json'
+import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import { ToolPartRenderer } from '../../frame/ToolPartRenderer'
 import { projectToolCall } from '../../model/projectToolCall'
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
+import { projectGenUiPartForCopy } from '../genUiToolParts'
 
 const list = vi.hoisted(() => ({
   sendMessage: undefined as ((text: string) => Promise<boolean>) | undefined,
@@ -77,6 +80,70 @@ beforeEach(async () => {
 })
 
 describe('render_ui in a message', () => {
+  it('replays and copies saved content offline without reviving a pasted Worker binding', async ({
+    onTestFinished
+  }) => {
+    const worker = vi.fn()
+    const previous = globalThis.Worker
+    vi.stubGlobal('Worker', worker)
+    onTestFinished(() => {
+      vi.stubGlobal('Worker', previous)
+    })
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'saved',
+      state: 'output-available',
+      output: {},
+      input: {
+        mountId: 'old-mount',
+        revision: 1,
+        frame: 2,
+        events: [{ id: 'open', eventId: 1 }],
+        elements: [
+          { type: 'Text', id: 'result', props: { text: 'Saved review' } },
+          { type: 'Button', id: 'open', props: { label: 'Open review', actionRef: 'old-mount/1/2/1' } }
+        ]
+      }
+    } as const
+    const original = JSON.stringify(part)
+    render(inMessage(projectToolCall(part)!))
+    expect(screen.getByText('Saved review')).toBeVisible()
+    const button = screen.getByRole('button', { name: 'Open review' })
+    expect(button).toBeDisabled()
+    await userEvent.setup().click(button)
+    const copy = projectGenUiPartForCopy(part)
+    expect(copy).toMatchObject({ type: 'text', text: expect.stringContaining('Saved review') })
+    expect(JSON.stringify(copy)).not.toContain('old-mount')
+    expect(JSON.stringify(part)).toBe(original)
+    expect(list.sendMessage).not.toHaveBeenCalled()
+    expect(worker).not.toHaveBeenCalled()
+  })
+
+  it('sorts and filters corrected chat rows locally and sends only the clicked message', async () => {
+    const user = userEvent.setup()
+    const input = {
+      elements: tasks.elements.map((node) =>
+        node.type === 'Button' ? { ...node, props: { label: node.props.label, message: node.props.label } } : node
+      )
+    }
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'good',
+      state: 'output-available',
+      input,
+      output: { rendered: true }
+    } as const
+    render(inMessage(projectToolCall(part)!))
+    await user.click(screen.getByRole('button', { name: 'Seconds' }))
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Test')
+    await user.click(screen.getByRole('radio', { name: 'Failed' }))
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Build')
+    expect(list.sendMessage).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Open build' }))
+    expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Open build')
+  })
+
   it('sends the filled Button message as the next user message', async () => {
     const user = userEvent.setup()
     render(<ToolPartRenderer view={genUiCall()} />)
@@ -133,6 +200,44 @@ describe('render_ui in a message', () => {
 
     render(inMessage(call, 'message-b'))
     expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('')
+  })
+
+  it.each([
+    {
+      type: 'Chart',
+      start: '{"type":"bar","height":"l',
+      chunks: ['g"', ',"title":"Revenue"', ',"categories":[', '"Q1"],"series":[{"name":"Sales","values":[42'],
+      end: ']}]}',
+      size: 'h-80',
+      name: 'Revenue'
+    },
+    {
+      type: 'Image',
+      start: '{"aspect":"square","size":"thumb',
+      chunks: ['nail"', ',"src":"https://exam', 'ple.org/map.png"'],
+      end: ',"alt":"Map"}',
+      size: 'size-16',
+      name: 'Map'
+    }
+  ])('replaces the generic skeleton as soon as the $type size arrives', ({ type, start, chunks, end, size, name }) => {
+    let partialInput = '{"elements":[{"id":"a","type":"' + type + '","props":' + start
+    const id = 'stream-' + type
+    const stream = () => (
+      <ToolPartRenderer view={genUiCall({ id, execution: { phase: 'streaming-input', partialInput } })} />
+    )
+    const { container, rerender } = render(stream())
+    const skeleton = () => container.querySelector('.h-24, [data-slot="skeleton"]')
+    expect(skeleton()).toHaveClass('h-24')
+    for (const chunk of chunks) {
+      partialInput += chunk
+      rerender(stream())
+      expect(skeleton()).toHaveClass(size)
+      expect(skeleton()).not.toHaveClass('h-24')
+    }
+    const input = JSON.parse(partialInput + end + '}]}')
+    rerender(<ToolPartRenderer view={genUiCall({ id, input })} />)
+    expect(screen.getByRole('img', { name })).toHaveClass(size)
+    expect(skeleton()).toBeNull()
   })
 
   describe('Image', () => {
@@ -277,6 +382,11 @@ describe('render_ui in a message', () => {
   })
 
   describe('failed render_ui responses', () => {
+    beforeEach(() => {
+      // These fixtures reuse both message and call ids. Start with a fresh disclosure for every case.
+      invalidateCachedMessageUiStates(['message-1'])
+    })
+
     const header = 'The UI was not rendered. Fix these issues and call render_ui again:'
     const image = (id: string, src: string) => ({ id, type: 'Image', props: { src, alt: 'City map' } })
     const local = image('map', 'out/map.png')
@@ -301,7 +411,11 @@ describe('render_ui in a message', () => {
         resultProviderMetadata
       }
       render(inMessage(projectToolCall(part as CherryMessagePart)!))
-      await user.click(screen.getByRole('button', { name: /render_ui/ }))
+      await user.click(
+        screen.getByRole('button', {
+          name: toolName?.startsWith('mcp__weather__') ? /weather : render_ui/ : /渲染交互界面/
+        })
+      )
       const heading = await screen.findByText('响应')
       expect(heading).toBeVisible()
       return heading.parentElement!
@@ -445,7 +559,7 @@ describe('render_ui in a message', () => {
     )
 
     expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^render_ui/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Render interactive UI/ })).toBeInTheDocument()
   })
 
   it('falls back to the ordinary tool card when the call failed', () => {
@@ -460,6 +574,6 @@ describe('render_ui in a message', () => {
     render(<ToolPartRenderer view={failed} />)
 
     expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /cherry-tools : render_ui/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cherry-tools : Render interactive UI/ })).toBeInTheDocument()
   })
 })

@@ -1274,14 +1274,15 @@ describe('AddKnowledgeItemDialog', () => {
     })
 
     it('resolves the conflict dialog with replace', async () => {
-      mockFileSelect.mockResolvedValueOnce([createSelectedFile('alpha.pdf')])
+      mockFileSelect.mockResolvedValueOnce([createSelectedFile(' alpha.pdf')])
       mockSubmitKnowledgeItems
-        .mockResolvedValueOnce({ status: 'conflicts', conflicts: [{ type: 'file', title: 'alpha.pdf' }] })
+        .mockResolvedValueOnce({ status: 'conflicts', conflicts: [{ type: 'file', title: ' alpha.pdf' }] })
         .mockResolvedValueOnce({ status: 'added' })
       const onOpenChange = vi.fn()
       render(<AddKnowledgeItemDialog open onOpenChange={onOpenChange} />)
 
       const replace = await screen.findByRole('button', { name: '替换' })
+      expect(screen.getByText('␣alpha.pdf')).toBeVisible()
       fireEvent.click(replace)
 
       await waitFor(() => {

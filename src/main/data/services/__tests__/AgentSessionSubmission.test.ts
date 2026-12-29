@@ -132,6 +132,61 @@ describe('message-owned native input bindings', () => {
     expect(messages.saveInputTimelinePosition(sessionId, id, contextId)).toBeUndefined()
   })
 
+  // The withdrawal is durable. A later Delete must work without a live runtime.
+  it('deletes a withdrawn follow-up and restores the previous conversation head', () => {
+    const id = uuid()
+    messages.saveMessage({
+      sessionId,
+      stageFollowup: true,
+      message: { id, role: 'user', data: { parts: [{ type: 'text', text: 'queued' }] } }
+    })
+    prepareNativeSubmission(sessionId, id, contextId)
+    expect(() => messages.deleteSessionMessage(sessionId, id)).toThrow('native input binding')
+    messages.markUserMessageUnsent(sessionId, id, contextId)
+    expect(messages.captureHead(sessionId)).toBe(id)
+    messages.deleteSessionMessage(sessionId, id)
+    expect(messages.hasSessionMessage(sessionId, id)).toBe(false)
+    expect(messages.captureHead(sessionId)).toBe(messageId)
+    expect(messages.hasContextInput(sessionId, contextId)).toBe(false)
+  })
+
+  it('restores the withdrawn binding if deletion rolls back', () => {
+    prepareNativeSubmission(sessionId, messageId, contextId)
+    messages.markUserMessageUnsent(sessionId, messageId, contextId)
+    expect(() =>
+      application.get('DbService').withWriteTx((tx) => {
+        messages.deleteSessionMessageTx(tx, sessionId, messageId)
+        throw new Error('rollback')
+      })
+    ).toThrow('rollback')
+    expect(messages.inputBinding(sessionId, messageId)?.contextId).toBe(contextId)
+    expect(messages.getSessionMessage(sessionId, messageId).status).toBe('paused')
+  })
+
+  it('protects a paused input with a legacy reply linked only by parent', () => {
+    prepareNativeSubmission(sessionId, messageId, contextId)
+    messages.markUserMessageUnsent(sessionId, messageId, contextId)
+    messages.saveMessage({
+      sessionId,
+      parentId: messageId,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    expect(() => messages.deleteSessionMessage(sessionId, messageId)).toThrow('native input binding')
+    expect(messages.inputBinding(sessionId, messageId)?.contextId).toBe(contextId)
+  })
+
+  it('keeps a native receipt locked even if a user row is paused', () => {
+    prepareNativeSubmission(sessionId, messageId, contextId)
+    messages.markUserMessageUnsent(sessionId, messageId, contextId)
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ nativeInputId: 'receipt' })
+      .where(eq(agentSessionMessageTable.id, messageId))
+      .run()
+    expect(() => messages.deleteSessionMessage(sessionId, messageId)).toThrow('native input binding')
+    expect(messages.inputBinding(sessionId, messageId)?.nativeInputId).toBe('receipt')
+  })
+
   it('holds legacy inputs still found in the native inbox and attaches them in placement order', () => {
     const ids = [uuid(), uuid()]
     for (const id of ids) {

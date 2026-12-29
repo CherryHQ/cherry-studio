@@ -83,6 +83,24 @@ describe('readClaudeTranscriptEvidence', () => {
     expect(events).toEqual([expect.objectContaining({ kind: 'api_error_message' })])
   })
 
+  it('keeps surrogate pairs intact when truncating long diagnostic text', async () => {
+    const text = `${'a'.repeat(999)}😀${'b'.repeat(100)}`
+    writeTranscript('-Users-me-workspace', SESSION, [
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: 't6',
+        isApiErrorMessage: true,
+        message: { model: '<synthetic>', content: [{ type: 'text', text }] }
+      })
+    ])
+
+    const events = await readClaudeTranscriptEvidence(root, SESSION, 50)
+
+    expect(events).toEqual([
+      { kind: 'api_error_message', at: 't6', model: '<synthetic>', text: `${'a'.repeat(999)}… [102 more chars]` }
+    ])
+  })
+
   it('returns undefined for a missing transcript or a token that is not a session id', async () => {
     expect(await readClaudeTranscriptEvidence(root, '11111111-2222-3333-4444-555555555555', 10)).toBeUndefined()
     expect(await readClaudeTranscriptEvidence(root, '../../etc/passwd', 10)).toBeUndefined()

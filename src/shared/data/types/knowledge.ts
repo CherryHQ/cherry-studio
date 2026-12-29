@@ -1,7 +1,13 @@
 import * as z from 'zod'
 
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { PosixRelativeFilePathSchema, resolvePosixRelativeSegments, sanitizeFilename } from '@shared/utils/file'
+import {
+  parsePosixPath,
+  parseWindowsPath,
+  PosixRelativeFilePathSchema,
+  resolvePosixRelativeSegments,
+  sanitizeFilename
+} from '@shared/utils/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { GroupIdSchema } from './group'
@@ -867,6 +873,13 @@ export function getKnowledgePathBasename(value: string): string {
   return name || normalized || value
 }
 
+function getKnowledgeFilesystemName({ relativePath, source = '' }: KnowledgeItemTitleSource['data']): string {
+  // Stored names are POSIX. Spaces and literal backslashes can distinguish two replacement targets.
+  const path = relativePath || source
+  const parsePath = relativePath || source.startsWith('/') ? parsePosixPath : parseWindowsPath
+  return parsePath(path).segments.at(-1) ?? getKnowledgePathBasename(path)
+}
+
 /** First non-empty, trimmed line of note content (the note's display title). */
 export function getKnowledgeNoteFirstLine(content: string): string {
   return (
@@ -934,9 +947,8 @@ export function getKnowledgeItemDisplayTitle(item: KnowledgeItemTitleSource): st
   const data = item.data
   switch (item.type) {
     case 'file':
-      return getKnowledgePathBasename(data.relativePath || data.source || '')
     case 'directory':
-      return getKnowledgePathBasename(data.relativePath || data.source || '')
+      return getKnowledgeFilesystemName(data)
     case 'note':
       return getKnowledgeNoteName(data)
     case 'url': {
@@ -965,7 +977,7 @@ export function getKnowledgeItemConflictKey(item: KnowledgeItemTitleSource): str
   switch (item.type) {
     case 'file':
     case 'directory':
-      return getKnowledgePathBasename(data.relativePath || data.source || '')
+      return getKnowledgeFilesystemName(data)
     case 'note': {
       const name = getKnowledgeNoteName(data)
       // An unnamed note has no real name to collide on — keep the empty key so detection skips it.

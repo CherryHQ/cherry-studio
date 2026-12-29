@@ -11,6 +11,20 @@ const check = (
 ) => checkCommand({ command, dialect: 'bash', cwd: '/workspace', builtinRole, permissionMode })
 
 describe('checkCommand', () => {
+  it.each(['cat ~/Documents/report.txt', 'ls "$HOME/Downloads"', 'cat ~/notes | head -n 1'])(
+    'allows read-only home access in Auto: %s',
+    async (command) => {
+      expect((await check(command, 'auto')).effect).toBe('allow')
+    }
+  )
+
+  it.each(['cat ~/notes > copy', 'ls ~/Downloads && touch marker', 'cat ~/notes | sudo tee copy'])(
+    'keeps approval when home access includes a write or another risk: %s',
+    async (command) => {
+      expect((await check(command, 'auto')).effect).toBe('ask')
+    }
+  )
+
   // Catch a non-auto mode inheriting auto's per-invocation prompt, or Full Access lifting a denial.
   it.each(['default', 'acceptEdits', 'plan', 'bypassPermissions'] as const)(
     'asks only in auto and keeps denials in %s',

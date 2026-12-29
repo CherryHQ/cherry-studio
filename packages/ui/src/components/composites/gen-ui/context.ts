@@ -1,6 +1,6 @@
 import { createContext, use } from 'react'
 
-import type { GenUiField } from '@cherrystudio/gen-ui-protocol'
+import type { GenUiFormState, GenUiSort } from '@cherrystudio/gen-ui-protocol'
 
 import type { GenUiImageComponent } from './image'
 
@@ -12,20 +12,26 @@ export interface GenUiContextValue {
   missingFieldHint?: string
   imageComponent?: GenUiImageComponent
   resolveImagePath?: (path: string) => string | undefined
-  fields: ReadonlyMap<string, GenUiField>
-  /** A field's current value; undefined until the user touches it. */
-  valueOf: (name: string) => unknown
+  /** Field values as shown and each Button's state. */
+  state: GenUiFormState
   setValue: (name: string, value: unknown) => void
-  send: (message: string) => void
+  send?: (message: string) => void
+  actions?: ReadonlyMap<string, () => void>
+  localFields: ReadonlySet<string>
+  selected: ReadonlyMap<string, string>
+  select: (id: string, tab: string) => void
+  sort: (id: string, sort: GenUiSort | undefined) => void
 }
 
 export const GenUiContext = createContext<GenUiContextValue>({
   interactive: false,
   streaming: false,
-  fields: new Map(),
-  valueOf: () => undefined,
+  state: { values: new Map(), buttons: new Map() },
   setValue: () => {},
-  send: () => {}
+  localFields: new Set(),
+  selected: new Map(),
+  select: () => {},
+  sort: () => {}
 })
 
 export function useGenUi(): GenUiContextValue {

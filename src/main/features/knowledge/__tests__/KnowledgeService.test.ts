@@ -18,6 +18,7 @@ import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
   type KnowledgeBase,
+  type KnowledgeItem,
   type KnowledgeItemOf
 } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -50,8 +51,11 @@ const {
   knowledgeItemGetDeletingRootGroupsMock,
   knowledgeItemFailInterruptedItemsMock,
   knowledgeItemClearIndexedRelativePathMock,
+  knowledgeItemCountActiveMock,
   knowledgeItemGetByIdMock,
+  knowledgeItemGetItemPathDataMock,
   knowledgeItemGetItemsByBaseIdMock,
+  knowledgeItemGetSubtreeItemStatusesMock,
   knowledgeItemGetOutermostSelectedItemIdsMock,
   knowledgeItemGetRootItemsByBaseIdMock,
   knowledgeItemGetSubtreeItemsMock,
@@ -65,6 +69,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock,
   fsLstatMock,
   fsStatMock,
+  deleteMaterialsMock,
   listMaterialUnitsMock,
   storeSearchMock,
   getMaterialByRelativePathMock,
@@ -95,8 +100,11 @@ const {
   knowledgeItemDeleteMock: vi.fn(),
   knowledgeItemGetDeletingRootGroupsMock: vi.fn(),
   knowledgeItemFailInterruptedItemsMock: vi.fn(),
+  knowledgeItemCountActiveMock: vi.fn(),
   knowledgeItemGetByIdMock: vi.fn(),
+  knowledgeItemGetItemPathDataMock: vi.fn(),
   knowledgeItemGetItemsByBaseIdMock: vi.fn(),
+  knowledgeItemGetSubtreeItemStatusesMock: vi.fn(),
   knowledgeItemGetOutermostSelectedItemIdsMock: vi.fn(),
   knowledgeItemGetRootItemsByBaseIdMock: vi.fn(),
   knowledgeItemGetSubtreeItemsMock: vi.fn(),
@@ -111,6 +119,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
   fsLstatMock: vi.fn(),
   fsStatMock: vi.fn(),
+  deleteMaterialsMock: vi.fn(),
   listMaterialUnitsMock: vi.fn(),
   storeSearchMock: vi.fn(),
   getMaterialByRelativePathMock: vi.fn(),
@@ -139,6 +148,7 @@ vi.mock('@application', async () => {
     },
     KnowledgeVectorStoreService: {
       getIndexStore: getIndexStoreMock,
+      getIndexStoreIfExists: getIndexStoreMock,
       deleteStore: deleteStoreMock
     },
     AiService: {
@@ -203,7 +213,10 @@ vi.mock('@data/services/KnowledgeItemService', () => ({
     delete: knowledgeItemDeleteMock,
     getDeletingRootGroups: knowledgeItemGetDeletingRootGroupsMock,
     failInterruptedItems: knowledgeItemFailInterruptedItemsMock,
+    countActiveItemsByBaseId: knowledgeItemCountActiveMock,
     getById: knowledgeItemGetByIdMock,
+    getItemPathDataByBaseId: knowledgeItemGetItemPathDataMock,
+    getSubtreeItemStatuses: knowledgeItemGetSubtreeItemStatusesMock,
     getSubtreeItems: knowledgeItemGetSubtreeItemsMock,
     getItemsByBaseId: knowledgeItemGetItemsByBaseIdMock,
     getOutermostSelectedItemIds: knowledgeItemGetOutermostSelectedItemIdsMock,
@@ -455,6 +468,23 @@ describe('KnowledgeService', () => {
       return createNoteItem(id, createdItemBaseIds.get(id) ?? 'kb-1')
     })
     knowledgeItemGetItemsByBaseIdMock.mockReturnValue([])
+    // Lightweight projections derive from the full-item stub so existing scenarios that
+    // arrange rows via `getItemsByBaseId` keep driving counts and reserved paths.
+    knowledgeItemCountActiveMock.mockImplementation(
+      (baseId: string) =>
+        knowledgeItemGetItemsByBaseIdMock(baseId, { includeDeleting: true }).filter(
+          (item: KnowledgeItem) => item.status !== 'completed' && item.status !== 'failed'
+        ).length
+    )
+    knowledgeItemGetItemPathDataMock.mockImplementation((baseId: string) =>
+      knowledgeItemGetItemsByBaseIdMock(baseId, { includeDeleting: true })
+    )
+    knowledgeItemGetSubtreeItemStatusesMock.mockImplementation((baseId: string, rootIds: string[]) =>
+      knowledgeItemGetSubtreeItemsMock(baseId, rootIds, { includeRoots: true }).map((item: KnowledgeItem) => ({
+        id: item.id,
+        status: item.status
+      }))
+    )
     knowledgeItemGetOutermostSelectedItemIdsMock.mockImplementation((_baseId: string, itemIds: string[]) => [
       ...new Set(itemIds)
     ])
@@ -480,11 +510,13 @@ describe('KnowledgeService', () => {
     getJobMock.mockResolvedValue(null)
     listMock.mockResolvedValue([])
     getIndexStoreMock.mockReturnValue({
+      deleteMaterials: deleteMaterialsMock,
       search: storeSearchMock,
       listMaterialUnits: listMaterialUnitsMock,
       getMaterialByRelativePath: getMaterialByRelativePathMock,
       readMaterialContent: readMaterialContentMock
     })
+    deleteMaterialsMock.mockResolvedValue(undefined)
     listMaterialUnitsMock.mockReturnValue([])
     storeSearchMock.mockResolvedValue([])
     getMaterialByRelativePathMock.mockResolvedValue(null)
@@ -789,7 +821,7 @@ describe('KnowledgeService', () => {
     expect(knowledgeBaseCreateMock).toHaveBeenCalledWith(expect.objectContaining({ threshold: 0.42 }))
   })
 
-  it('skips a root item whose source is gone and restores the rest (partial restore)', async () => {
+  it('skips roots missing a required copy and restores the rest (partial restore)', async () => {
     // M4: a failed base often holds an item whose source no longer exists — a v1-migrated directory
     // child has a virtual path with no raw/ file, and a deleted file has no material to copy. Because
     // addItems is atomic, one such item used to abort the whole restore. Restore now probes each root
@@ -802,10 +834,22 @@ describe('KnowledgeService', () => {
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
       createNoteItem('keep-note', 'source-kb'),
-      createFileItem('gone-file', 'source-kb', resolvePath('/docs/gone.pdf'))
+      createFileItem('gone-file', 'source-kb', resolvePath('/docs/gone.pdf')),
+      createFileItem(
+        'processed',
+        'source-kb',
+        resolvePath('/docs/report.pdf'),
+        'completed',
+        'report.md' as PosixRelativeFilePath
+      ),
+      {
+        ...createNoteItem('captured', 'source-kb'),
+        type: 'url',
+        data: { source: 'https://example.com', url: 'https://example.com', relativePath: 'page.md' }
+      }
     ])
-    // The file's material is gone; a note never probes the filesystem (always rebuildable).
-    probeKnowledgeFileMock.mockResolvedValue('missing')
+    // Only the processed Markdown survives. Restore also needs its PDF and the captured URL needs its snapshot.
+    probeKnowledgeFileMock.mockImplementation(async (_baseId, path) => (path === 'report.md' ? 'readable' : 'missing'))
 
     await expect(
       service.restoreBase({
@@ -814,11 +858,10 @@ describe('KnowledgeService', () => {
         embeddingModelId: 'provider::new',
         dimensions: 6
       })
-    ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 1 })
+    ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 3 })
 
-    // The note is restored into the new base; the missing-source file is skipped, not restored.
     expect(createdItemBaseIds.get('keep-note')).toBe('restored-kb')
-    expect(createdItemBaseIds.has(resolvePath('/docs/gone.pdf'))).toBe(false)
+    expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
   })
 
   it('keeps an unverifiable source during restore instead of skipping it (restore is not reindex)', async () => {
@@ -1525,7 +1568,7 @@ describe('KnowledgeService', () => {
   it('auto-renames against a file imported in an earlier addItems call, not just within one call', async () => {
     const service = new KnowledgeService()
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
-    // A prior import already stored notes.md; loadReservedKnowledgeFilePaths must surface
+    // A prior import already stored notes.md; the reserved-path projection must surface
     // the existing row's relativePath so a later import of the same name deduplicates
     // against it rather than colliding and failing the whole batch at assertTargetAvailable.
     knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
@@ -1572,7 +1615,7 @@ describe('KnowledgeService', () => {
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
     // The stored brief.pdf reserves both brief.pdf and its derived brief.md sibling. A later
     // brief.md import must dedupe against that derived reservation — guarding the sibling
-    // derivation in loadReservedKnowledgeFilePaths, not just the stored relativePath.
+    // derivation in reserved-path collection, not just the stored relativePath.
     knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
       createFileItem('file-existing', 'kb-1', resolvePath('/old/brief.pdf'))
     ])
@@ -1684,6 +1727,7 @@ describe('KnowledgeService', () => {
     ).ingestionService
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
+    expect(deleteMaterialsMock).toHaveBeenCalledWith(['file-1'])
     expect(knowledgeItemClearIndexedRelativePathMock).toHaveBeenCalledWith('file-1')
     // Nothing reserves source.md once the pin is gone, so its bytes must go too or a later
     // import of that name collides with an orphan.
@@ -1723,7 +1767,9 @@ describe('KnowledgeService', () => {
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
     // The processor rewrites source.md in place, so the pin still describes the refreshed file;
-    // clearing it here would strand the check handler's availability guard on a live artifact.
+    // clearing it here would strand the check handler's availability guard on a live artifact,
+    // and its stored vectors must remain available for reuse.
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(knowledgeItemClearIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1941,6 +1987,131 @@ describe('KnowledgeService', () => {
     // Only the empty rollback cleanup runs — the purge never deleted the old item.
     expect(deleteKnowledgeItemFilesBestEffortMock).toHaveBeenCalledTimes(1)
     expect(deleteKnowledgeItemFilesBestEffortMock).toHaveBeenCalledWith('kb-1', [], expect.anything())
+  })
+
+  it('admits a capacity-neutral replace at a full queue by projecting the conflicting slot as reclaimable', async () => {
+    const service = new KnowledgeService()
+    const existingFile = createFileItem('existing-1', 'kb-1', resolvePath('/docs/report.pdf'), 'processing')
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([existingFile])
+    knowledgeItemGetSubtreeItemStatusesMock.mockImplementation((_baseId: string, rootIds: string[]) =>
+      rootIds.map((id) => ({ id, status: 'processing' as const }))
+    )
+    knowledgeItemCountActiveMock.mockReturnValue(5000)
+    const existingJob = {
+      id: 'job-existing',
+      type: 'knowledge.index-documents',
+      input: { baseId: 'kb-1', itemId: 'existing-1' }
+    }
+    const fillerJobs = Array.from({ length: 4999 }, (_, index) => ({ id: `job-${index}` }))
+    // Fast path sees all 5,000 jobs including the existing file's; the cancel pass sees
+    // just that job; the locked check runs after cancellation, so the queue is back to
+    // 4,999 and the replacement (net zero) fits.
+    listMock
+      .mockResolvedValueOnce([...fillerJobs, existingJob])
+      .mockResolvedValueOnce([existingJob])
+      .mockResolvedValueOnce(fillerJobs)
+    cancelMock.mockResolvedValue({ outcome: 'cancelled' })
+    let subtreeCalls = 0
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId: string, rootIds: string[]) => {
+      subtreeCalls += 1
+      // First call resolves the cancel scope; the purge re-fetch returns nothing so the
+      // purge is a no-op in this unit scenario.
+      return subtreeCalls === 1 ? rootIds.map((id) => createNoteItem(id, 'kb-1', null, 'processing')) : []
+    })
+
+    await expect(
+      service.addItems(
+        'kb-1',
+        [
+          {
+            type: 'file' as const,
+            data: { source: resolvePath('/docs/report.pdf'), path: resolvePath('/docs/report.pdf') as AbsoluteFilePath }
+          }
+        ],
+        'replace'
+      )
+    ).resolves.toEqual({ status: 'added' })
+
+    expect(cancelMock).toHaveBeenCalledWith('job-existing', 'knowledge-add-replace')
+    expect(knowledgeItemCreateActiveMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('holds a capacity reservation across the replace cancel so a competing admission cannot take the replacement slots', async () => {
+    const service = new KnowledgeService()
+    const existingFile = createFileItem('existing-1', 'kb-1', resolvePath('/docs/report.pdf'), 'processing')
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([existingFile])
+    knowledgeItemGetSubtreeItemStatusesMock.mockImplementation((_baseId: string, rootIds: string[]) =>
+      rootIds.map((id) => ({ id, status: 'processing' as const }))
+    )
+    // Occupancy is queue-dominated: one active row (the file being replaced) plus 4,997
+    // queued reindexes on terminal rows and that file's own job = 4,998 active jobs.
+    knowledgeItemCountActiveMock.mockReturnValue(1)
+    const reindexJobs = Array.from({ length: 4997 }, (_, index) => ({
+      id: `reindex-${index}`,
+      type: 'knowledge.reindex-subtree',
+      input: { baseId: 'kb-1', rootItemIds: [`reindex-root-${index}`] }
+    }))
+    const existingJob = {
+      id: 'job-existing',
+      type: 'knowledge.index-documents',
+      input: { baseId: 'kb-1', itemId: 'existing-1' }
+    }
+    const fullQueue = [...reindexJobs, existingJob]
+    const cancelList = createDeferred<unknown[]>()
+    let listCalls = 0
+    listMock.mockImplementation(async () => {
+      listCalls += 1
+      if (listCalls === 2) {
+        // The replace cancel pass: held open so the competing admission runs mid-gap.
+        return cancelList.promise
+      }
+      if (listCalls === 4) {
+        // Replace locked check, after cancellation removed the existing job.
+        return reindexJobs
+      }
+      return fullQueue
+    })
+    cancelMock.mockResolvedValue({ outcome: 'cancelled' })
+    let subtreeCalls = 0
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId: string, rootIds: string[]) => {
+      subtreeCalls += 1
+      return subtreeCalls === 1 ? rootIds.map((id) => createNoteItem(id, 'kb-1', null, 'processing')) : []
+    })
+
+    const replacePromise = service.addItems(
+      'kb-1',
+      [
+        {
+          type: 'file' as const,
+          data: { source: resolvePath('/docs/report.pdf'), path: resolvePath('/docs/report.pdf') as AbsoluteFilePath }
+        },
+        {
+          type: 'file' as const,
+          data: { source: resolvePath('/docs/new.pdf'), path: resolvePath('/docs/new.pdf') as AbsoluteFilePath }
+        }
+      ],
+      'replace'
+    )
+    // The cancel list is reached only after the reservation is held.
+    await vi.waitFor(() => {
+      expect(listCalls).toBeGreaterThanOrEqual(2)
+    })
+
+    // Two competing notes: without the reservation (net +1) the queue reads 4,998 and
+    // both fit; with it the fast path reads 4,999 and rejects before creating anything.
+    await expect(
+      service.addItems('kb-1', [
+        { type: 'note', data: { source: 'competing-1', content: 'hello 1' } },
+        { type: 'note', data: { source: 'competing-2', content: 'hello 2' } }
+      ])
+    ).rejects.toThrow('slots remain')
+    expect(knowledgeItemCreateActiveMock).not.toHaveBeenCalled()
+
+    cancelList.resolve([existingJob])
+    await expect(replacePromise).resolves.toEqual({ status: 'added' })
+    expect(cancelMock).toHaveBeenCalledTimes(1)
+    expect(cancelMock).toHaveBeenCalledWith('job-existing', 'knowledge-add-replace')
+    expect(knowledgeItemCreateActiveMock).toHaveBeenCalledTimes(2)
   })
 
   it('admits a whole-base restore larger than the interactive capacity with rollback preserved', async () => {

@@ -14,7 +14,7 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { permissionModeCards } from '@renderer/utils/agent'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
 import { getAgentBuiltinTools } from '../components/builtinTools'
@@ -311,10 +311,10 @@ export function ResourceCreateResultView({
       ? t('library.config.dialogs.create.result.prompt_generated')
       : t('library.config.dialogs.create.result.prompt_filled')
   const permissionCard = permissionModeCards.find((card) => card.mode === values.permissionMode)
-  const caps = AGENT_RUNTIME_CAPABILITIES[values.agentType]
-  const builtinTools = getAgentBuiltinTools(values.agentType, values.knowledgeBaseIds.length > 0)
+  const builtinTools = getAgentBuiltinTools(values.agentType, values.knowledgeBaseIds.length > 0).filter(
+    (tool) => tool.kind !== 'group'
+  )
   const disabledTools = new Set(values.disabledTools)
-  const settings = values.agentSettings
   // Builtin skills are always enabled for a new Agent, whatever was picked.
   const skillIds = [
     ...skills.filter((skill) => skill.source === 'builtin').map((skill) => skill.id),
@@ -341,7 +341,9 @@ export function ResourceCreateResultView({
           <SummaryRow label={t('library.config.agent.section.tools.tab.tools')}>
             {isAgent
               ? t('library.config.dialogs.create.result.tools_enabled', {
-                  enabled: builtinTools.filter((tool) => !disabledTools.has(tool.id)).length,
+                  enabled: builtinTools.filter(
+                    (tool) => !disabledTools.has(tool.id) && !isAgentMcpToolDisabled(tool.id, disabledTools)
+                  ).length,
                   total: builtinTools.length
                 })
               : values.enableWebSearch
@@ -366,13 +368,6 @@ export function ResourceCreateResultView({
           {isAgent ? (
             <SummaryRow label={t('settings.channels.title')}>
               <ChannelsSummary agentId={created.id} />
-            </SummaryRow>
-          ) : null}
-          {isAgent && caps.heartbeat ? (
-            <SummaryRow label={t('library.config.agent.field.heartbeat_enabled.label')}>
-              {settings?.heartbeatEnabled
-                ? t('library.config.dialogs.create.result.heartbeat_every', { minutes: settings.heartbeatInterval })
-                : t('library.config.dialogs.create.result.heartbeat_off')}
             </SummaryRow>
           ) : null}
         </div>

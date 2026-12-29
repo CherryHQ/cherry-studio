@@ -40,7 +40,16 @@ function global:prompt {
     $global:__CherrySequence++
     $global:__CherryPendingPrompt = $global:__CherrySequence
     $cwd = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($PWD.ProviderPath))
-    [Console]::Write("$([char]27)]633;Cherry;$global:__CherryToken;$global:__CherrySequence;P;$result;$cwd$([char]7)")
+    $idle = ''
+    try {
+        $jobs = Microsoft.PowerShell.Core\Get-Job -ErrorAction Stop
+        # Event subscriptions such as our PSReadLine idle hook live for the entire session.
+        $active = $jobs | Where-Object {
+            $_ -isnot [System.Management.Automation.PSEventJob] -and $_.State -notin 'Completed', 'Failed', 'Stopped'
+        }
+        if (!$active) { $idle = ';no-jobs' }
+    } catch { }
+    [Console]::Write("$([char]27)]633;Cherry;$global:__CherryToken;$global:__CherrySequence;P;$result;$cwd$idle$([char]7)")
     if ($global:__CherryOriginalPrompt) { & $global:__CherryOriginalPrompt } else { "PS $PWD> " }
 }
 Import-Module PSReadLine -ErrorAction SilentlyContinue

@@ -92,7 +92,7 @@ const MessageGroup = ({
   const messageLength = messages.length
 
   // Hooks
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()
@@ -416,7 +416,7 @@ const MessageGroup = ({
           ])}>
           <MessageItem
             onSelectContext={onSelectContext}
-            isGroupContextMessage={isGrouped && message.id === groupContextMessageId}
+            isGroupContextMessage={isMultiModelGroup && message.id === groupContextMessageId}
             aiDisclaimer={message.id === selectedMessageId ? aiDisclaimer : undefined}
             {...messageProps}
           />
@@ -488,7 +488,12 @@ const MessageGroup = ({
           data-message-id={anchor.id}
           messageId={anchor.id}
           onElementChange={registerHistoricalElement}>
-          <MessageItem message={anchor} messageParts={historicalParts} aiDisclaimer={aiDisclaimer} hideMenuBar />
+          <MessageItem
+            message={anchor}
+            messageParts={historicalParts}
+            isLatestAssistantMessage={isLatestAssistantGroup}
+            aiDisclaimer={aiDisclaimer}
+          />
         </MessageWrapper>
       </GroupContainer>
     )
@@ -554,7 +559,7 @@ const GridContainer = ({
         : undefined
 
   const gridClassName = classNames(
-    '[&.multi-select-mode_.message-content-container]:overflow-y-hidden! [&.multi-select-mode_.message-content-container>[data-slot=scroll-area-viewport]]:overflow-y-hidden! grid w-full gap-4 overflow-y-visible [&.fold]:gap-2 [&.grid]:grid-rows-[auto] [&.multi-select-mode]:gap-2.5 [&.multi-select-mode_.MessageFooter]:hidden [&.multi-select-mode_.grid]:h-auto [&.multi-select-mode_.message-content-container]:pointer-events-none [&.multi-select-mode_.message-content-container]:max-h-[200px] [&.multi-select-mode_.message]:rounded-[10px] [&.multi-select-mode_.message]:border-[0.5px] [&.multi-select-mode_.message]:border-border [&.multi-select-mode_.message]:p-2.5',
+    '[&.multi-select-mode_.message-content-container]:overflow-y-hidden! grid w-full gap-4 overflow-y-visible [&.fold]:gap-2 [&.grid]:grid-rows-[auto] [&.multi-select-mode]:gap-2.5 [&.multi-select-mode_.MessageFooter]:hidden [&.multi-select-mode_.grid]:h-auto [&.multi-select-mode_.message-content-container]:pointer-events-none [&.multi-select-mode_.message-content-container]:max-h-[200px] [&.multi-select-mode_.message]:rounded-[10px] [&.multi-select-mode_.message]:border-[0.5px] [&.multi-select-mode_.message]:border-border [&.multi-select-mode_.message]:p-2.5',
     className
   )
 
@@ -590,7 +595,6 @@ const MessageWrapper = ({
   onElementChange,
   ...props
 }: Omit<ComponentProps<'div'>, 'ref'> & MessageWrapperProps) => {
-  void $isInPopover
   const isHorizontal = className?.includes('horizontal')
   const isGridCard = className?.includes('grid') && !className?.includes('in-popover')
   const setElementRef = useCallback(

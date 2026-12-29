@@ -39,7 +39,12 @@ import {
   needsProcessedArtifactReservation,
   reserveImportedFileRelativePath
 } from '../pathStorage'
-import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
+import {
+  type KnowledgeSourcePlan,
+  type KnowledgeSourcePlanOptions,
+  planKnowledgeItemSource
+} from '../pipeline/sources/sourcePlanning'
+import { deleteKnowledgeItemVectors } from '../pipeline/vectorstore/vectorCleanup'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
 import { assertReindexDirectorySafe, DirectoryRebuildBlockedError } from '../tasks/utils/directoryRebuildSafety'
@@ -109,6 +114,13 @@ export interface KnowledgeItemScheduler {
   ): Promise<void>
   scheduleIndexing(baseId: KnowledgeBaseId, itemId: KnowledgeItemId, parentJobId?: string | null): Promise<void>
 }
+
+export interface KnowledgeReindexOptions {
+  /** Embed again instead of reusing stored vectors, for when the provider returned bad ones. */
+  force?: boolean
+}
+
+export class KnowledgeReindexPendingError extends Error {}
 
 /** Write-side orchestration: admission checks, item creation, conflict handling, and job enqueueing for the add/delete/reindex flows. */
 export class KnowledgeIngestionService implements KnowledgeItemScheduler {
@@ -217,6 +229,26 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     return unqueued
   }
 
+  /** Count queued jobs touching any of `itemIds` (directly, or as a subtree root). */
+  private countActiveJobsTouchingItemIds(
+    activeJobs: Array<{ type: string; input: unknown }>,
+    itemIds: Set<string>
+  ): number {
+    let count = 0
+    for (const job of activeJobs) {
+      const narrowed = narrowKnowledgeJobInput({ type: job.type, input: job.input })
+      if (!narrowed) {
+        continue
+      }
+      if ('itemId' in narrowed.input && itemIds.has(narrowed.input.itemId)) {
+        count += 1
+      } else if ('rootItemIds' in narrowed.input && narrowed.input.rootItemIds.some((id) => itemIds.has(id))) {
+        count += 1
+      }
+    }
+    return count
+  }
+
   /**
    * Accept a batch: resolve conflicts, reserve `raw/` names, and create the rows under the base
    * lock, then resolve. Source bytes are copied afterwards by one `knowledge.copy-sources` job per
@@ -238,6 +270,31 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       return { status: 'added' }
     }
 
+    // Resolve conflicts before any capacity check: `detect` reports conflicts without
+    // admitting, and `replace` capacity is projected from the kept inputs minus the
+    // conflicting subtrees' reclaimable slots — checking the raw selection first would
+    // reject a capacity-neutral replacement at a full queue.
+    //
+    // rename (the default, and every internal caller — restore/migrator): keep all,
+    // auto-rename on collision. detect/replace first resolve same-name conflicts
+    // against the existing root items and earlier items in the same batch.
+    let itemsToAdd = inputs
+    let conflictingExistingRootIds: string[] = []
+    if (conflictStrategy !== 'rename') {
+      const existingRoots = knowledgeItemService.getRootItemsByBaseId(base.id)
+      const resolution = resolveKnowledgeAddConflicts(inputs, existingRoots)
+      if (conflictStrategy === 'detect') {
+        if (resolution.conflicts.length > 0) {
+          // Report and add nothing — the UI asks the user how to resolve.
+          return { status: 'conflicts', conflicts: resolution.conflicts }
+        }
+      } else {
+        // replace: incoming sources win; drop earlier same-name batch items (last wins).
+        itemsToAdd = resolution.keptInputs
+        conflictingExistingRootIds = resolution.conflictingExistingRootIds
+      }
+    }
+
     // Admission capacity guard: processing stays bounded via the per-base
     // JobManager queue (concurrency 5), but the queue itself is finite
     // (`KNOWLEDGE_ACTIVE_JOB_LIMIT`). Reject an over-capacity batch upfront with
@@ -246,20 +303,33 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // guard: its target base is brand new and the whole-base copy must stay
     // all-or-nothing with rollback — the dialog offers no way to split it and
     // the merge base admits it.
+    if (!options.copyInline && itemsToAdd.length > KNOWLEDGE_ACTIVE_JOB_LIMIT) {
+      throwKnowledgeCapacityError(
+        {
+          requested: itemsToAdd.length,
+          active: itemsToAdd.length,
+          remaining: KNOWLEDGE_ACTIVE_JOB_LIMIT - itemsToAdd.length,
+          limit: KNOWLEDGE_ACTIVE_JOB_LIMIT,
+          kind: 'batch_too_large'
+        },
+        `This import (${itemsToAdd.length} items) exceeds the processing capacity of ${KNOWLEDGE_ACTIVE_JOB_LIMIT} active jobs; split it into smaller batches`
+      )
+    }
+
+    // Replace frees the conflicting subtrees' slots before admitting the kept inputs, so
+    // both projections subtract them: active rows (for the reservation size below) and the
+    // queued jobs touching those subtrees (for the queue-based fast path).
+    const conflictingSubtreeStatuses =
+      conflictStrategy === 'replace' && conflictingExistingRootIds.length > 0 && !options.copyInline
+        ? knowledgeItemService.getSubtreeItemStatuses(base.id, conflictingExistingRootIds)
+        : []
+    const reclaimableActiveCount = conflictingSubtreeStatuses.filter(
+      (item) => item.status !== 'completed' && item.status !== 'failed'
+    ).length
+    const conflictingItemIds = new Set(conflictingSubtreeStatuses.map((item) => item.id))
+
     if (!options.copyInline) {
-      if (inputs.length > KNOWLEDGE_ACTIVE_JOB_LIMIT) {
-        throwKnowledgeCapacityError(
-          {
-            requested: inputs.length,
-            active: inputs.length,
-            remaining: KNOWLEDGE_ACTIVE_JOB_LIMIT - inputs.length,
-            limit: KNOWLEDGE_ACTIVE_JOB_LIMIT,
-            kind: 'batch_too_large'
-          },
-          `This import (${inputs.length} items) exceeds the processing capacity of ${KNOWLEDGE_ACTIVE_JOB_LIMIT} active jobs; split it into smaller batches`
-        )
-      }
-      let activeJobCount: number | undefined
+      let projectedActiveCount: number | undefined
       try {
         // Snapshot pending before the queue read: the off-lock scheduling loop
         // can enqueue and clear a reservation while `list` is in flight. The
@@ -275,8 +345,13 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         // their jobs (see pendingEnqueues): they are in the DB but not yet in
         // the queue, so the queue count alone would undercount. Reconcile by
         // visible job identity so a row enqueued mid-handoff is not counted
-        // in both the queue and the pending set.
-        activeJobCount = activeJobs.length + this.getUnqueuedPendingCount(pendingSnapshot, activeJobs)
+        // in both the queue and the pending set. Jobs on the conflicting
+        // subtrees are about to be cancelled, so they free their slots here.
+        const queuedActive =
+          activeJobs.length +
+          this.getUnqueuedPendingCount(pendingSnapshot, activeJobs) -
+          (conflictingItemIds.size > 0 ? this.countActiveJobsTouchingItemIds(activeJobs, conflictingItemIds) : 0)
+        projectedActiveCount = queuedActive
       } catch (error) {
         // A list failure must not block admission — fall through and let
         // scheduling surface per-file states instead.
@@ -284,202 +359,228 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           baseId
         })
       }
-      if (activeJobCount !== undefined) {
-        const remainingCapacity = KNOWLEDGE_ACTIVE_JOB_LIMIT - activeJobCount
-        if (inputs.length > remainingCapacity) {
+      if (projectedActiveCount !== undefined) {
+        const remainingCapacity = KNOWLEDGE_ACTIVE_JOB_LIMIT - projectedActiveCount
+        if (itemsToAdd.length > remainingCapacity) {
           throwKnowledgeCapacityError(
             {
-              requested: inputs.length,
-              active: activeJobCount,
+              requested: itemsToAdd.length,
+              active: projectedActiveCount,
               remaining: remainingCapacity,
               limit: KNOWLEDGE_ACTIVE_JOB_LIMIT,
               kind: 'no_slots'
             },
-            `This base has ${activeJobCount} jobs still processing; ${remainingCapacity} slots remain for ${inputs.length} new items. Wait for processing to finish or split the batch`
+            `This base has ${projectedActiveCount} jobs still processing; ${remainingCapacity} slots remain for ${itemsToAdd.length} new items. Wait for processing to finish or split the batch`
           )
         }
       }
     }
 
-    // rename (the default, and every internal caller — restore/migrator): keep all,
-    // auto-rename on collision. detect/replace first resolve same-name conflicts
-    // against the existing root items and earlier items in the same batch.
-    let itemsToAdd = inputs
-    if (conflictStrategy !== 'rename') {
-      const existingRoots = knowledgeItemService.getRootItemsByBaseId(base.id)
-      const resolution = resolveKnowledgeAddConflicts(inputs, existingRoots)
-      if (conflictStrategy === 'detect') {
-        if (resolution.conflicts.length > 0) {
-          // Report and add nothing — the UI asks the user how to resolve.
-          return { status: 'conflicts', conflicts: resolution.conflicts }
-        }
-      } else {
-        // replace: incoming sources win. Drop earlier same-name batch items (last
-        // wins) and cancel any in-flight job on the conflicting existing subtrees
-        // BEFORE taking the lock — cancel awaits handler settlement and the
-        // index/prepare handlers take this same base lock, so cancelling while
-        // holding it would deadlock.
-        itemsToAdd = resolution.keptInputs
-        if (resolution.conflictingExistingRootIds.length > 0) {
-          await cancelActiveKnowledgeJobs(base.id, 'knowledge-add-replace', {
-            rootItemIds: resolution.conflictingExistingRootIds,
-            onCancelTimeout: 'throw',
-            fileProcessingWaits: this.fileProcessingWaits
-          })
-        }
+    // Replace cancels in-flight jobs on the conflicting subtrees BEFORE taking the lock —
+    // cancel awaits handler settlement and the index/prepare handlers take this same base
+    // lock, so cancelling while holding it would deadlock. Cancellation is destructive (the
+    // settled jobs flip their items to `failed`), so hold a capacity reservation for the
+    // net new slots across the cancel->lock gap: competing admissions count it in their
+    // `queue + pending` check and cannot take the slots this replacement is about to claim,
+    // which would otherwise make the authoritative locked check reject an already-cancelled
+    // replacement. The reservation is released inside the lock, where competing locked
+    // checks are serialized behind this admission's own rows/reservations.
+    let capacityReservationIds: string[] = []
+    let capacityReservationHeld = false
+    const releaseCapacityReservation = (): void => {
+      if (!capacityReservationHeld) {
+        return
+      }
+      capacityReservationHeld = false
+      this.removePendingEnqueues(base.id, capacityReservationIds)
+    }
+    if (conflictStrategy === 'replace' && conflictingExistingRootIds.length > 0) {
+      if (!options.copyInline) {
+        const netNewSlots = Math.max(0, itemsToAdd.length - reclaimableActiveCount)
+        capacityReservationIds = Array.from(
+          { length: netNewSlots },
+          () => `capacity-reservation:${crypto.randomUUID()}`
+        )
+        this.addPendingEnqueues(base.id, capacityReservationIds)
+        capacityReservationHeld = capacityReservationIds.length > 0
+      }
+      try {
+        await cancelActiveKnowledgeJobs(base.id, 'knowledge-add-replace', {
+          rootItemIds: conflictingExistingRootIds,
+          onCancelTimeout: 'throw',
+          fileProcessingWaits: this.fileProcessingWaits
+        })
+      } catch (error) {
+        releaseCapacityReservation()
+        throw error
       }
     }
 
     const acceptedItems: Array<{ item: KnowledgeItem; pendingCopies: KnowledgeSourceCopy[] }> = []
     const copiedFileItems: Array<Pick<CreateKnowledgeItemDto, 'type' | 'data'>> = []
 
-    await this.knowledgeLockManager.runExclusive(base.id, async () => {
-      try {
-        // Re-resolve replace conflicts inside the lock: a concurrent admission
-        // in the cancel->lock gap may have added a colliding root. The same
-        // IDs drive both the capacity projection and the purge below, so a
-        // rejection preserves the old items (no purge yet) and an admission
-        // purges exactly what was reserved.
-        let replaceConflictingRootIds: string[] = []
-        if (conflictStrategy === 'replace') {
-          const currentRoots = knowledgeItemService.getRootItemsByBaseId(base.id)
-          replaceConflictingRootIds = resolveKnowledgeAddConflicts(itemsToAdd, currentRoots).conflictingExistingRootIds
-        }
-
-        // Authoritative capacity check inside the admission lock: the pre-lock
-        // JobManager list is a fast-path that races (two overlapping one-file
-        // imports can both observe the last slot), so reserve atomically here
-        // against the DB rows this lock serializes. Restore bypasses it (see above).
-        //
-        // Replace validates against the projected post-replacement state
-        // BEFORE purging: purging first would delete the existing item and
-        // then reject the replacement, losing data the merge base kept. The
-        // reclaimable count is the active rows inside the conflicting
-        // subtrees (a completed conflict frees no slot; an active one does).
-        //
-        // Queued reindex jobs are invisible to the DB check (their roots are
-        // still terminal until activation), so also take the live JobManager
-        // count plus unqueued reservations from prior admissions that created
-        // rows but have not yet enqueued their jobs (the scheduling loop runs
-        // off the lock). Admit against `max(db, queue + pending)`: `max` (not
-        // sum) avoids double-counting jobs whose rows are already active, and
-        // adding `pending` closes the post-lock scheduling window where a
-        // competing check would otherwise see a free slot and over-admit.
-        if (!options.copyInline) {
-          const activeItems = knowledgeItemService
-            .getItemsByBaseId(base.id, { includeDeleting: true })
-            .filter((item) => item.status !== 'completed' && item.status !== 'failed')
-          const existingActiveCount = activeItems.length
-          let reclaimableActiveCount = 0
-          if (replaceConflictingRootIds.length > 0) {
-            const conflictingSubtree = knowledgeItemService.getSubtreeItems(base.id, replaceConflictingRootIds, {
-              includeRoots: true
-            })
-            reclaimableActiveCount = conflictingSubtree.filter(
-              (item) => item.status !== 'completed' && item.status !== 'failed'
-            ).length
+    await this.knowledgeLockManager
+      .runExclusive(base.id, async () => {
+        // The cross-cancel reservation held competing admissions off these slots; release
+        // it now that this lock serializes competing checks behind the rows created below.
+        releaseCapacityReservation()
+        try {
+          // Re-resolve replace conflicts inside the lock: a concurrent admission
+          // in the cancel->lock gap may have added a colliding root. The same
+          // IDs drive both the capacity projection and the purge below, so a
+          // rejection preserves the old items (no purge yet) and an admission
+          // purges exactly what was reserved.
+          let replaceConflictingRootIds: string[] = []
+          if (conflictStrategy === 'replace') {
+            const currentRoots = knowledgeItemService.getRootItemsByBaseId(base.id)
+            replaceConflictingRootIds = resolveKnowledgeAddConflicts(
+              itemsToAdd,
+              currentRoots
+            ).conflictingExistingRootIds
           }
-          const dbEffectiveActive = existingActiveCount - reclaimableActiveCount
-          // The conflicting jobs were cancelled before the lock, so the live
-          // queue already excludes them — no second subtraction. A cancel
-          // settlement race can only over-count here, which fails safe (reject
-          // without purging) rather than over-admitting.
-          let effectiveActive = dbEffectiveActive
-          try {
-            // Snapshot pending before the queue read (see pre-lock fast-path):
-            // a competing admission can enqueue its last job and clear its
-            // reservation between the `list` return and the count, which would
-            // hide one active job from both the stale queue snapshot and the
-            // live pending map.
-            const pendingSnapshot = new Set(this.pendingEnqueues.get(base.id) ?? [])
-            const activeJobs = await application.get('JobManager').list({
-              queue: knowledgeQueueName(toKnowledgeBaseId(base.id)),
-              status: [...ACTIVE_JOB_STATUSES],
-              limit: KNOWLEDGE_ACTIVE_JOB_LIMIT
-            })
-            const unqueuedPending = this.getUnqueuedPendingCount(pendingSnapshot, activeJobs)
-            effectiveActive = Math.max(dbEffectiveActive, activeJobs.length + unqueuedPending)
-          } catch (error) {
-            logger.warn(
-              'Failed to check knowledge queue capacity inside admission lock; using DB rows only',
-              error as Error,
-              {
-                baseId: base.id
+
+          // Authoritative capacity check inside the admission lock: the pre-lock
+          // JobManager list is a fast-path that races (two overlapping one-file
+          // imports can both observe the last slot), so reserve atomically here
+          // against the DB rows this lock serializes. Restore bypasses it (see above).
+          //
+          // Replace validates against the projected post-replacement state
+          // BEFORE purging: purging first would delete the existing item and
+          // then reject the replacement, losing data the merge base kept. The
+          // reclaimable count is the active rows inside the conflicting
+          // subtrees (a completed conflict frees no slot; an active one does).
+          //
+          // Queued reindex jobs are invisible to the DB check (their roots are
+          // still terminal until activation), so also take the live JobManager
+          // count plus unqueued reservations from prior admissions that created
+          // rows but have not yet enqueued their jobs (the scheduling loop runs
+          // off the lock). Admit against `max(db, queue + pending)`: `max` (not
+          // sum) avoids double-counting jobs whose rows are already active, and
+          // adding `pending` closes the post-lock scheduling window where a
+          // competing check would otherwise see a free slot and over-admit.
+          if (!options.copyInline) {
+            // Lightweight SQL counts only: materializing and validating every item here (and
+            // again for path reservation below) would extend this serialized lock window on
+            // large bases, so the DB side is a `COUNT` plus a subtree status scan.
+            const existingActiveCount = knowledgeItemService.countActiveItemsByBaseId(base.id)
+            let lockedReclaimableActiveCount = 0
+            if (replaceConflictingRootIds.length > 0) {
+              lockedReclaimableActiveCount = knowledgeItemService
+                .getSubtreeItemStatuses(base.id, replaceConflictingRootIds)
+                .filter((item) => item.status !== 'completed' && item.status !== 'failed').length
+            }
+            const dbEffectiveActive = existingActiveCount - lockedReclaimableActiveCount
+            // The conflicting jobs were cancelled before the lock, so the live
+            // queue already excludes them — no second subtraction. A cancel
+            // settlement race can only over-count here, which fails safe (reject
+            // without purging) rather than over-admitting.
+            let effectiveActive = dbEffectiveActive
+            try {
+              // Snapshot pending before the queue read (see pre-lock fast-path):
+              // a competing admission can enqueue its last job and clear its
+              // reservation between the `list` return and the count, which would
+              // hide one active job from both the stale queue snapshot and the
+              // live pending map.
+              const pendingSnapshot = new Set(this.pendingEnqueues.get(base.id) ?? [])
+              const activeJobs = await application.get('JobManager').list({
+                queue: knowledgeQueueName(toKnowledgeBaseId(base.id)),
+                status: [...ACTIVE_JOB_STATUSES],
+                limit: KNOWLEDGE_ACTIVE_JOB_LIMIT
+              })
+              const unqueuedPending = this.getUnqueuedPendingCount(pendingSnapshot, activeJobs)
+              effectiveActive = Math.max(dbEffectiveActive, activeJobs.length + unqueuedPending)
+            } catch (error) {
+              logger.warn(
+                'Failed to check knowledge queue capacity inside admission lock; using DB rows only',
+                error as Error,
+                {
+                  baseId: base.id
+                }
+              )
+            }
+            if (effectiveActive + itemsToAdd.length > KNOWLEDGE_ACTIVE_JOB_LIMIT) {
+              const remainingCapacity = KNOWLEDGE_ACTIVE_JOB_LIMIT - effectiveActive
+              throwKnowledgeCapacityError(
+                {
+                  requested: itemsToAdd.length,
+                  active: effectiveActive,
+                  remaining: remainingCapacity,
+                  limit: KNOWLEDGE_ACTIVE_JOB_LIMIT,
+                  kind: 'no_slots'
+                },
+                `This base has ${effectiveActive} jobs still processing; ${remainingCapacity} slots remain for ${itemsToAdd.length} new items. Wait for processing to finish or split the batch`
+              )
+            }
+          }
+
+          if (conflictStrategy === 'replace') {
+            // Purge the conflicting existing items synchronously inside the lock and
+            // BEFORE reserving paths, so the freed name is claimed by the incoming
+            // source instead of being auto-renamed with a numeric suffix.
+            await this.purgeConflictingExistingItems(base, itemsToAdd, replaceConflictingRootIds)
+          }
+
+          // Reserve every existing on-disk path up front, then let each new file
+          // claim a collision-free name (auto-renaming with a numeric suffix)
+          // against the same growing set, so a same-named batch add no longer
+          // throws — earlier inputs are visible when deduping later ones. Path
+          // payloads come from a SQL projection, not a second full-item read.
+          const reservedPaths = collectKnowledgeReservedRelativePaths(
+            knowledgeItemService.getItemPathDataByBaseId(base.id),
+            {
+              fileProcessorId: base.fileProcessorId
+            }
+          )
+          for (const input of itemsToAdd) {
+            const { createInput, copies } = this.planRuntimeAddItemInput(base.fileProcessorId, input, reservedPaths)
+            if (options.copyInline) {
+              for (const copy of copies) {
+                await copyFileIntoKnowledgeBaseAt(base.id, copy.from, copy.relativePath)
               }
-            )
-          }
-          if (effectiveActive + itemsToAdd.length > KNOWLEDGE_ACTIVE_JOB_LIMIT) {
-            const remainingCapacity = KNOWLEDGE_ACTIVE_JOB_LIMIT - effectiveActive
-            throwKnowledgeCapacityError(
-              {
-                requested: itemsToAdd.length,
-                active: effectiveActive,
-                remaining: remainingCapacity,
-                limit: KNOWLEDGE_ACTIVE_JOB_LIMIT,
-                kind: 'no_slots'
-              },
-              `This base has ${effectiveActive} jobs still processing; ${remainingCapacity} slots remain for ${itemsToAdd.length} new items. Wait for processing to finish or split the batch`
-            )
-          }
-        }
-
-        if (conflictStrategy === 'replace') {
-          // Purge the conflicting existing items synchronously inside the lock and
-          // BEFORE reserving paths, so the freed name is claimed by the incoming
-          // source instead of being auto-renamed with a numeric suffix.
-          await this.purgeConflictingExistingItems(base, itemsToAdd, replaceConflictingRootIds)
-        }
-
-        // Reserve every existing on-disk path up front, then let each new file
-        // claim a collision-free name (auto-renaming with a numeric suffix)
-        // against the same growing set, so a same-named batch add no longer
-        // throws — earlier inputs are visible when deduping later ones.
-        const reservedPaths = this.loadReservedKnowledgeFilePaths(base.id, base.fileProcessorId)
-        for (const input of itemsToAdd) {
-          const { createInput, copies } = this.planRuntimeAddItemInput(base.fileProcessorId, input, reservedPaths)
-          if (options.copyInline) {
-            for (const copy of copies) {
-              await copyFileIntoKnowledgeBaseAt(base.id, copy.from, copy.relativePath)
+              // A url restore copies its snapshot to raw/{relativePath} under type 'url',
+              // so track it for rollback too — otherwise a mid-batch failure orphans the
+              // snapshot and a same-titled re-restore later hard-fails on the leftover file
+              // (the add-side twin of the delete-side leak fixed in deleteKnowledgeItemFiles).
+              if (copies.length > 0) {
+                copiedFileItems.push(createInput)
+              }
             }
-            // A url restore copies its snapshot to raw/{relativePath} under type 'url',
-            // so track it for rollback too — otherwise a mid-batch failure orphans the
-            // snapshot and a same-titled re-restore later hard-fails on the leftover file
-            // (the add-side twin of the delete-side leak fixed in deleteKnowledgeItemFiles).
-            if (copies.length > 0) {
-              copiedFileItems.push(createInput)
-            }
+            const pendingCopies = options.copyInline ? [] : copies
+            // Only files wait in `preparing`; a url only owes a copy when restored with a snapshot,
+            // which restore copies inline.
+            const createdItem = knowledgeItemService.createActive(base.id, createInput, {
+              awaitingCopy: createInput.type === 'file' && pendingCopies.length > 0
+            })
+            acceptedItems.push({ item: createdItem, pendingCopies })
           }
-          const pendingCopies = options.copyInline ? [] : copies
-          // Only files wait in `preparing`; a url only owes a copy when restored with a snapshot,
-          // which restore copies inline.
-          const createdItem = knowledgeItemService.createActive(base.id, createInput, {
-            awaitingCopy: createInput.type === 'file' && pendingCopies.length > 0
+          // Reserve the unqueued remainder for competing admissions: rows exist now
+          // but their jobs enqueue off the lock one at a time (see pendingEnqueues).
+          // Restore also reserves — its target is brand new, but a concurrent
+          // interactive add to the same new base must still see the unqueued rows.
+          this.addPendingEnqueues(
+            base.id,
+            acceptedItems.map(({ item }) => item.id)
+          )
+        } catch (error) {
+          this.rollbackAcceptedItems(
+            base.id,
+            acceptedItems.map(({ item }) => item),
+            error
+          )
+          // Best-effort cleanup so a failed delete (EACCES/EBUSY/...) cannot
+          // mask the original error that triggered the rollback.
+          await deleteKnowledgeItemFilesBestEffort(base.id, copiedFileItems, {
+            baseId: base.id,
+            addError: error instanceof Error ? error.message : String(error)
           })
-          acceptedItems.push({ item: createdItem, pendingCopies })
+          throw error
         }
-        // Reserve the unqueued remainder for competing admissions: rows exist now
-        // but their jobs enqueue off the lock one at a time (see pendingEnqueues).
-        // Restore also reserves — its target is brand new, but a concurrent
-        // interactive add to the same new base must still see the unqueued rows.
-        this.addPendingEnqueues(
-          base.id,
-          acceptedItems.map(({ item }) => item.id)
-        )
-      } catch (error) {
-        this.rollbackAcceptedItems(
-          base.id,
-          acceptedItems.map(({ item }) => item),
-          error
-        )
-        // Best-effort cleanup so a failed delete (EACCES/EBUSY/...) cannot
-        // mask the original error that triggered the rollback.
-        await deleteKnowledgeItemFilesBestEffort(base.id, copiedFileItems, {
-          baseId: base.id,
-          addError: error instanceof Error ? error.message : String(error)
-        })
+      })
+      .catch((error: unknown) => {
+        // Covers a lock-acquisition failure before the body could release the reservation.
+        releaseCapacityReservation()
         throw error
-      }
-    })
+      })
 
     const completedSchedulingItemIds = new Set<string>()
     try {
@@ -645,7 +746,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     )
   }
 
-  async reindexItems(baseId: string, itemIds: string[]): Promise<void> {
+  async reindexItems(baseId: string, itemIds: string[], options: KnowledgeReindexOptions = {}): Promise<void> {
     assertBaseCanRunRuntimeOperation(baseId, 'reindexItems')
     const rootItemIds = knowledgeItemService.getOutermostSelectedItemIds(baseId, itemIds)
     if (rootItemIds.length === 0) {
@@ -659,8 +760,12 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     const jobManager = application.get('JobManager')
     // Re-check statuses under the base lock: a backfill may have activated these items during the
     // source check, and it looks for this reindex's jobs under the same lock.
-    await this.knowledgeLockManager.runExclusive(baseId, () => {
+    await this.knowledgeLockManager.runExclusive(baseId, async () => {
       const subtreeItems = knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
+      // The per-root idempotency key would merge a forced reindex into a pending regular one and lose `force`.
+      if (options.force) {
+        await this.assertNoConflictingReindexPending(baseId, rootItemIds, subtreeItems)
+      }
       this.assertSubtreesSettled(subtreeItems)
       const roots = new Set(rootItemIds)
       let firstBlocked: DirectoryRebuildBlockedError | undefined
@@ -683,7 +788,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         cacheService.deleteShared(`knowledge.item.reindex_blocked.${rootItemId}`)
         jobManager.enqueue(
           'knowledge.reindex-subtree',
-          { baseId, rootItemIds: [rootItemId] },
+          { baseId, rootItemIds: [rootItemId], ...(options.force ? { force: true } : {}) },
           {
             idempotencyKey: knowledgeReindexSubtreeIdempotencyKey(knowledgeBaseId, [rootItemId]),
             queue: knowledgeQueueName(knowledgeBaseId)
@@ -745,6 +850,50 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     }
   }
 
+  /**
+   * Reject a forced reindex when an active reindex job overlaps any requested root's subtree or
+   * ancestor chain; unrelated items have independent per-root idempotency keys and do not collide.
+   */
+  private async assertNoConflictingReindexPending(
+    baseId: string,
+    rootItemIds: string[],
+    subtreeItems: KnowledgeItem[]
+  ): Promise<void> {
+    const activeReindexJobs = await application.get('JobManager').list({
+      queue: knowledgeQueueName(toKnowledgeBaseId(baseId)),
+      type: 'knowledge.reindex-subtree',
+      status: [...ACTIVE_JOB_STATUSES]
+    })
+    if (activeReindexJobs.length === 0) {
+      return
+    }
+
+    const relatedItemIds = new Set<string>(subtreeItems.map((item) => item.id))
+    const itemById = new Map(subtreeItems.map((item) => [item.id, item]))
+    for (const rootItemId of rootItemIds) {
+      let currentGroupId = itemById.get(rootItemId)?.groupId ?? null
+      while (currentGroupId && !relatedItemIds.has(currentGroupId)) {
+        relatedItemIds.add(currentGroupId)
+        currentGroupId = knowledgeItemService.getById(currentGroupId).groupId ?? null
+      }
+    }
+
+    const hasConflict = activeReindexJobs.some((job) => {
+      const narrowed = narrowKnowledgeJobInput(job)
+      if (!narrowed || narrowed.type !== 'knowledge.reindex-subtree') {
+        // Conservatively treat an unparseable reindex snapshot on this base as conflicting.
+        return true
+      }
+      return narrowed.input.rootItemIds.some((jobRootId) => relatedItemIds.has(jobRootId))
+    })
+
+    if (hasConflict) {
+      throw new KnowledgeReindexPendingError(
+        `Knowledge base '${baseId}' already has a reindex in progress for one or more selected items`
+      )
+    }
+  }
+
   /** Give each activated leaf its own indexing job; a leaf that cannot be scheduled fails on its own. */
   private async scheduleBackfillLeaves(baseId: string, leafItemIds: string[]): Promise<void> {
     for (const itemId of leafItemIds) {
@@ -773,41 +922,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     parentJobId: string | null = null,
     options: KnowledgeSourcePlanOptions = {}
   ): Promise<void> {
-    const base = knowledgeBaseService.getById(baseId)
-    const item = knowledgeItemService.getById(itemId)
-    if (item.baseId !== baseId) {
-      throw new Error(`Knowledge item '${itemId}' does not belong to base '${baseId}'`)
-    }
-    if (item.status === 'deleting') {
+    const resolved = await this.resolveSchedulePlan(baseId, itemId, options)
+    if (!resolved) {
       return
     }
-
-    const plan = planKnowledgeItemSource(base, item, options)
-    if (plan.kind === 'invalid') {
-      knowledgeItemService.updateStatus(itemId, 'failed', { error: plan.reason })
-      return
-    }
-
-    // A reindex just replaced this file's bytes. When the plan is not going to regenerate its
-    // processed artifact — the base's processor was removed, or the item arrived from a restore
-    // already carrying one — that artifact describes content the file no longer has, and indexing
-    // it would quietly rebuild search from the pre-refresh document. Unpin it (and reclaim its
-    // bytes, now that nothing reserves the path) so the index reads the refreshed file instead.
-    if (options.forceFileReprocess && plan.kind === 'index-documents' && item.type === 'file') {
-      const staleRelativePath = item.data.indexedRelativePath
-      if (staleRelativePath) {
-        knowledgeItemService.clearIndexedRelativePath(itemId)
-        await deleteKnowledgeItemFilesBestEffort(
-          baseId,
-          [{ type: 'file', data: { relativePath: staleRelativePath } }],
-          {
-            baseId,
-            itemId,
-            staleRelativePath
-          }
-        )
-      }
-    }
+    const { base, item, plan } = resolved
 
     const jobManager = application.get('JobManager')
     if (plan.kind === 'prepare-root') {
@@ -874,6 +993,58 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     }
 
     await this.scheduleIndexing(baseId, itemId, parentJobId)
+  }
+
+  private async resolveSchedulePlan(
+    baseId: KnowledgeBaseId,
+    itemId: KnowledgeItemId,
+    options: KnowledgeSourcePlanOptions
+  ): Promise<{ base: KnowledgeBase; item: KnowledgeItem; plan: KnowledgeSourcePlan } | null> {
+    const resolve = async (): Promise<{
+      base: KnowledgeBase
+      item: KnowledgeItem
+      plan: KnowledgeSourcePlan
+    } | null> => {
+      const base = knowledgeBaseService.getById(baseId)
+      const item = knowledgeItemService.getById(itemId)
+      if (item.baseId !== baseId) {
+        throw new Error(`Knowledge item '${itemId}' does not belong to base '${baseId}'`)
+      }
+      if (item.status === 'deleting') {
+        return null
+      }
+
+      const plan = planKnowledgeItemSource(base, item, options)
+      if (plan.kind === 'invalid') {
+        knowledgeItemService.updateStatus(itemId, 'failed', { error: plan.reason })
+        return null
+      }
+
+      // A reindex just replaced this file's bytes. When the plan will not regenerate its processed
+      // artifact, drop its index entry, unpin the path, and reclaim the bytes together under the
+      // base lock so `material.relative_path` cannot outlive the unpinned artifact.
+      if (options.forceFileReprocess && plan.kind === 'index-documents' && item.type === 'file') {
+        const staleRelativePath = item.data.indexedRelativePath
+        if (staleRelativePath) {
+          await deleteKnowledgeItemVectors(base, [itemId])
+          knowledgeItemService.clearIndexedRelativePath(itemId)
+          await deleteKnowledgeItemFilesBestEffort(
+            baseId,
+            [{ type: 'file', data: { relativePath: staleRelativePath } }],
+            {
+              baseId,
+              itemId,
+              staleRelativePath
+            }
+          )
+        }
+      }
+
+      return { base, item, plan }
+    }
+
+    // Reindex scheduling observes `base.fileProcessorId` alongside index cleanup and artifact unpinning.
+    return options.forceFileReprocess ? this.knowledgeLockManager.runExclusive(baseId, resolve) : resolve()
   }
 
   /** Enqueue the job that reads a settled file-processing task's result and hands the item on. */
@@ -987,8 +1158,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     const rootIdSet = new Set(rootItemIds)
     const roots = subtreeItems.filter((item) => rootIdSet.has(item.id))
 
-    // Reindex re-acquires from the real source and then deletes the subtree's vectors
-    // (reindexSubtreeJobHandler), so a root whose source is gone would lose its vectors with nothing
+    // Reindex re-acquires from the real source and then resets or replaces the subtree's index
+    // (reindexSubtreeJobHandler), so a root whose source is gone would leave search with nothing
     // to rebuild from — reject up front. Only the root's own source matters: a directory is rescanned
     // from data.source and its children recreated, a file leaf re-copies its own data.source, and
     // note/url re-acquire from the DB / network. A v1-migrated folder child reindexed on its own is a
@@ -1136,12 +1307,6 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     }
   }
 
-  private loadReservedKnowledgeFilePaths(baseId: string, fileProcessorId: string | null | undefined): Set<string> {
-    // A deleting row's pending cleanup still unlinks its paths, so a new item must not claim them.
-    const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
-    return collectKnowledgeReservedRelativePaths(items, { fileProcessorId })
-  }
-
   private assertKnowledgeRelativePathNotReserved(
     baseId: string,
     fileProcessorId: string | null | undefined,
@@ -1149,8 +1314,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     relativePath: string
   ): void {
     // A deleting row's pending cleanup still unlinks its paths, so the processed output must not claim them.
-    const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
-    const reserved = collectKnowledgeReservedRelativePaths(items, { fileProcessorId, excludeItemId: itemId })
+    // The path projection includes deleting rows, matching the previous full read.
+    const reserved = collectKnowledgeReservedRelativePaths(knowledgeItemService.getItemPathDataByBaseId(baseId), {
+      fileProcessorId,
+      excludeItemId: itemId
+    })
     if (reserved.has(relativePath)) {
       throw new Error(t('knowledge.file.already_exists', { path: relativePath }))
     }

@@ -19,17 +19,21 @@ import {
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
+import type { SurfaceViews } from '@renderer/services/SurfaceViews'
+import type { PluginExtension } from '@renderer/types/plugin'
 
-import { createAtomFactory } from './pluginAtom'
-import type { Extension, parseUiManifest } from './pluginManifest'
+import type { parseUiManifest } from './pluginManifest'
+import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
 
 export type Activate = (event: string) => Promise<{
   run(command: string, target: CommandTarget, args?: unknown, signal?: AbortSignal): Promise<void>
   dispose(): void
 }>
 type Manifest = ReturnType<typeof parseUiManifest>
-export type UiModule = UiPluginModule | (Manifest & { activate?: Activate })
-export interface SlotEntry extends Extension {
+export type UiModule =
+  | UiPluginModule
+  | (Manifest & { activate?: Activate; views?: SurfaceViews; usesWindowApi?: boolean })
+export interface SlotEntry extends PluginExtension {
   readonly pluginId: string
   readonly sequence: number
   readonly order: number
@@ -141,7 +145,13 @@ function workerActions(
   }
 }
 
-export function activateUiPlugin(mod: UiModule, nextSequence: () => number, changed: () => void) {
+export function activateUiPlugin(
+  mod: UiModule,
+  nextSequence: () => number,
+  changed: () => void,
+  generation: number,
+  windowOverrides?: RendererWindowCommandOverrides
+) {
   const pluginId = mod.id
   const store = new DisposableStore()
   const entries = new Set<Contribution>()
@@ -182,10 +192,12 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
     return add({ point, contribution, pluginId, id, order, sequence: nextSequence() })
   }
   try {
+    let api: UiPluginContext['api'] | undefined
     if ('setup' in mod) {
+      api = activatePluginApi(pluginId, generation, store, windowOverrides)
       mod.setup({
+        api,
         pluginId,
-        atom: createAtomFactory(pluginId, () => store.isDisposed),
         contribute,
         slots: { register: contribute },
         settings: { register: (settings) => add({ settings }) },
@@ -204,11 +216,17 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
         onDispose: (cleanup) => store.addCleanup(cleanup)
       })
     } else {
+      if (mod.views) {
+        if (mod.usesWindowApi) api = activatePluginApi(pluginId, generation, store, windowOverrides)
+        const { views } = mod
+        store.addCleanup(() => views.dispose())
+        cacheClearListeners.add(() => views.reset())
+      }
       for (const { point, contribution } of mod.extensions) contribute(point, contribution)
       if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))
     }
     published = true
-    return { entries, store, cacheClearListeners }
+    return { entries, store, cacheClearListeners, api, generation }
   } catch (error) {
     store.dispose()
     throw error

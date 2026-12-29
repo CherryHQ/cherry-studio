@@ -193,9 +193,17 @@ export const useDeleteTask = () => {
   const { t } = useTranslation()
   const invalidate = useInvalidateCache()
   const deleteTask = useCallback(
-    async (agentId: string, taskId: string, options?: { onDeleted?: () => void | Promise<void> }): Promise<boolean> => {
+    async (
+      agentId: string,
+      taskId: string,
+      options?: { onDeleted?: () => void | Promise<void>; deleteConversations?: boolean }
+    ): Promise<boolean> => {
       try {
-        await ipcApi.request('ai.agent.task.delete', { agentId, taskId })
+        await ipcApi.request('ai.agent.task.delete', {
+          agentId,
+          taskId,
+          deleteConversations: options?.deleteConversations
+        })
       } catch (error) {
         toast.error(formatErrorMessageWithPrefix(error, t('agent.tasks.error.deleteFailed', 'Failed to delete task')))
         return false

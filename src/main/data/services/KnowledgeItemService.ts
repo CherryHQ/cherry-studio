@@ -46,7 +46,7 @@ const KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES = [
 
 type KnowledgeItemRow = typeof knowledgeItemTable.$inferSelect
 type KnowledgeItemRowLike = Omit<KnowledgeItemRow, 'data'> & {
-  data: KnowledgeItemData | string
+  data: KnowledgeItemData | string | null
 }
 
 type FailedKnowledgeItemStatusUpdate = {
@@ -108,6 +108,21 @@ export type DeletingKnowledgeItemRootGroup = {
   rootItemIds: string[]
 }
 
+export type KnowledgeItemStatusRef = {
+  id: string
+  status: KnowledgeItemStatus
+}
+
+/** Minimal per-item path payload for reserved-path collection — no full item materialization. */
+export type KnowledgeItemPathData = {
+  id: string
+  type: KnowledgeItemType
+  data: {
+    relativePath?: string
+    indexedRelativePath?: string
+  }
+}
+
 function rowToKnowledgeItem(row: KnowledgeItemRowLike): KnowledgeItem {
   const data = typeof row.data === 'string' ? (JSON.parse(row.data) as KnowledgeItemData) : row.data
 
@@ -122,6 +137,20 @@ function rowToKnowledgeItem(row: KnowledgeItemRowLike): KnowledgeItem {
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
   })
+}
+
+function tryRowToKnowledgeItem(row: KnowledgeItemRowLike): KnowledgeItem | null {
+  try {
+    return rowToKnowledgeItem(row)
+  } catch (error) {
+    logger.warn('Skipping knowledge item row with unparseable or invalid data', {
+      id: row.id,
+      baseId: row.baseId,
+      type: row.type,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
 }
 
 function encodeKnowledgeItemListCursor(cursor: KnowledgeItemListCursor | SortedKnowledgeItemCursor): string {
@@ -182,7 +211,10 @@ export class KnowledgeItemService {
     const { limit, type, groupId, sortBy, includeDeleting } = query
     const sortOrder = query.sortOrder ?? (sortBy === 'updatedAt' ? 'desc' : 'asc')
 
-    const filterConditions: SQL[] = [eq(knowledgeItemTable.baseId, baseId)]
+    const filterConditions: SQL[] = [
+      eq(knowledgeItemTable.baseId, baseId),
+      sql`CASE WHEN json_valid(${knowledgeItemTable.data}) THEN json_type(${knowledgeItemTable.data}) = 'object' ELSE 0 END`
+    ]
     // The data-source panel opts in via `includeDeleting` to render `deleting`
     // rows as Cancelling while cleanup pends; every other caller keeps the
     // historical hide-deletes contract.
@@ -253,7 +285,10 @@ export class KnowledgeItemService {
     const pageRows = rows.slice(0, limit)
 
     return {
-      items: pageRows.map((row) => rowToKnowledgeItem(row.item)),
+      items: pageRows.flatMap((row) => {
+        const item = tryRowToKnowledgeItem(row.item)
+        return item ? [item] : []
+      }),
       total: count,
       nextCursor:
         rows.length > limit
@@ -301,6 +336,87 @@ export class KnowledgeItemService {
 
   getRootItemsByBaseId(baseId: string): KnowledgeItem[] {
     return this.getItemsByBaseId(baseId, { groupId: null })
+  }
+
+  /**
+   * Count items occupying an admission slot (`completed`/`failed` excluded, `deleting`
+   * included) without materializing and validating every row — admission capacity checks
+   * run under the per-base lock on potentially thousands of items.
+   */
+  countActiveItemsByBaseId(baseId: string): number {
+    knowledgeBaseService.getById(baseId)
+    const [row] = this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(knowledgeItemTable)
+      .where(
+        and(
+          eq(knowledgeItemTable.baseId, baseId),
+          ne(knowledgeItemTable.status, 'completed'),
+          ne(knowledgeItemTable.status, 'failed')
+        )
+      )
+      .all()
+    return row?.count ?? 0
+  }
+
+  /** Id + status for every item in the given subtrees (roots included), for capacity projection. */
+  getSubtreeItemStatuses(baseId: string, rootIds: string[]): KnowledgeItemStatusRef[] {
+    const uniqueRootIds = [...new Set(rootIds)]
+    if (uniqueRootIds.length === 0) {
+      return []
+    }
+    const roots = itemIdSubquery(uniqueRootIds)
+    return this.db.all<KnowledgeItemStatusRef>(sql`
+      WITH RECURSIVE subtree AS (
+        SELECT id
+        FROM knowledge_item
+        WHERE base_id = ${baseId}
+          AND id IN (${roots})
+
+        UNION ALL
+
+        SELECT child.id
+        FROM subtree parent
+        CROSS JOIN knowledge_item child ON child.base_id = ${baseId} AND child.group_id = parent.id
+      )
+      SELECT DISTINCT item.id AS id, item.status AS status
+      FROM subtree
+      CROSS JOIN knowledge_item item
+        ON item.id = subtree.id
+        AND item.base_id = ${baseId}
+    `)
+  }
+
+  /**
+   * Every item's reserved-path payload (type + relative/indexed paths) extracted in SQL,
+   * so path reservation neither materializes full items nor re-parses their `data` payloads.
+   * Rows with malformed or non-object `data` carry no paths and are skipped.
+   */
+  getItemPathDataByBaseId(baseId: string): KnowledgeItemPathData[] {
+    knowledgeBaseService.getById(baseId)
+    const rows = this.db.all<{
+      id: string
+      type: KnowledgeItemType
+      relativePath: unknown
+      indexedRelativePath: unknown
+    }>(sql`
+      SELECT
+        id,
+        type,
+        CASE WHEN json_valid(data) THEN json_extract(data, '$.relativePath') END AS "relativePath",
+        CASE WHEN json_valid(data) THEN json_extract(data, '$.indexedRelativePath') END AS "indexedRelativePath"
+      FROM knowledge_item
+      WHERE base_id = ${baseId}
+        AND CASE WHEN json_valid(data) THEN json_type(data) = 'object' ELSE 0 END
+    `)
+    return rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      data: {
+        ...(typeof row.relativePath === 'string' ? { relativePath: row.relativePath } : {}),
+        ...(typeof row.indexedRelativePath === 'string' ? { indexedRelativePath: row.indexedRelativePath } : {})
+      }
+    }))
   }
 
   getOutermostSelectedItemIds(baseId: string, itemIds: string[]): string[] {
@@ -361,7 +477,8 @@ export class KnowledgeItemService {
       LEFT JOIN knowledge_item parent
         ON parent.base_id = child.base_id
        AND parent.id = child.group_id
-      WHERE child.status = 'deleting'
+      WHERE child.status != 'completed'
+        AND child.status = 'deleting'
         AND (
           child.group_id IS NULL
           OR parent.id IS NULL
@@ -407,7 +524,12 @@ export class KnowledgeItemService {
     const updatedRows = db
       .update(knowledgeItemTable)
       .set({ status: 'failed', error: reason })
-      .where(inArray(knowledgeItemTable.status, [...KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES]))
+      .where(
+        and(
+          sql`${knowledgeItemTable.status} != 'completed'`,
+          inArray(knowledgeItemTable.status, [...KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES])
+        )
+      )
       .returning({ id: knowledgeItemTable.id })
       .all()
 
@@ -916,7 +1038,13 @@ export class KnowledgeItemService {
       visited.add(containerId)
 
       const [containerRow] = tx
-        .select()
+        .select({
+          id: knowledgeItemTable.id,
+          type: knowledgeItemTable.type,
+          status: knowledgeItemTable.status,
+          error: knowledgeItemTable.error,
+          groupId: knowledgeItemTable.groupId
+        })
         .from(knowledgeItemTable)
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
         .limit(1)
@@ -946,21 +1074,16 @@ export class KnowledgeItemService {
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.groupId, containerId)))
         .all()
 
-      if (Number(stats?.activeCount ?? 0) > 0) {
-        tx.update(knowledgeItemTable)
-          .set({ status: 'processing', error: null })
-          .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
-          .run()
+      const nextStatus: KnowledgeItemStatus =
+        Number(stats?.activeCount ?? 0) > 0
+          ? 'processing'
+          : Number(stats?.failedCount ?? 0) > 0
+            ? 'failed'
+            : 'completed'
+      const nextError = nextStatus === 'failed' ? CONTAINER_CHILD_FAILURE_ERROR : null
 
-        if (containerRow.groupId) {
-          queue.push(containerRow.groupId)
-        }
-        continue
-      }
-
-      const nextStatus: KnowledgeItemStatus = Number(stats?.failedCount ?? 0) > 0 ? 'failed' : 'completed'
       tx.update(knowledgeItemTable)
-        .set({ status: nextStatus, error: nextStatus === 'failed' ? CONTAINER_CHILD_FAILURE_ERROR : null })
+        .set({ status: nextStatus, error: nextError })
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
         .run()
 

@@ -88,7 +88,7 @@ export function useProviderModelPullReconcile(providerId: string) {
   const { trigger: reconcileModels, isLoading: isReconciling } = useMutation(
     'POST',
     '/providers/:providerId/models:reconcile',
-    { refresh: ['/models'] }
+    { refresh: ['/models', '/models/*'] }
   )
 
   const allModels = useMemo(() => uniqueById([...fetchedModels, ...models]), [fetchedModels, models])
@@ -249,7 +249,9 @@ export function useProviderModelPullReconcile(providerId: string) {
           count: uniqueIds.length,
           error
         })
-        toast.error(t('settings.models.manage.operation_failed'))
+        // Write failures propagate so the in-dialog bulk confirmation can stay open and offer a
+        // retry; row- and group-level removals catch this and toast the failure themselves.
+        throw error
       }
     },
     [deleteModels, providerId, t]

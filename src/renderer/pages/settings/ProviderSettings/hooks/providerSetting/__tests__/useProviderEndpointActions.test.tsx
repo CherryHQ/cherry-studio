@@ -181,18 +181,21 @@ describe('useProviderEndpointActions', () => {
     expect(patchProviderMock).toHaveBeenCalledTimes(1)
   })
 
-  it('skips autosave and restores the saved host on blur for a space in the hostname', async () => {
-    const { result } = renderHook(() => useDraftEndpointActions(provider))
-    act(() => result.current.setApiHost('https://example .com/v1'))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(150)
-      await result.current.commitApiHost()
-    })
+  it.each(['https://example .com/v1', 'https://exam\tple.test/v1', 'https:////exam\tple.test/v1'])(
+    'skips autosave and restores the saved host on blur for %j',
+    async (input) => {
+      const { result } = renderHook(() => useDraftEndpointActions(provider))
+      act(() => result.current.setApiHost(input))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150)
+        await result.current.commitApiHost()
+      })
 
-    expect(result.current.apiHost).toBe('https://api.openai.com')
-    expect(toast.error).toHaveBeenCalledWith('settings.provider.api_host_no_valid')
-    expect(patchProviderMock).not.toHaveBeenCalled()
-  })
+      expect(result.current.apiHost).toBe('https://api.openai.com')
+      expect(toast.error).toHaveBeenCalledWith('settings.provider.api_host_no_valid')
+      expect(patchProviderMock).not.toHaveBeenCalled()
+    }
+  )
 
   it('resets invalid hosts on blur without persisting or syncing', async () => {
     const { result } = renderHook(() =>
