@@ -600,7 +600,6 @@ export class FileEditSessionManager {
     const observedVersion = session.observation.getSnapshot().version
     const revision = session.snapshot.revision
     session.needsRevalidation = false
-    if (!checking && isOversizedSession(session)) return
     try {
       await session.observation.whenReady().catch(() => {})
       if (generation !== session.readGeneration) return
@@ -629,8 +628,8 @@ export class FileEditSessionManager {
       })
     } catch (error) {
       if (generation === session.readGeneration) {
-        if (checking && isOversizedSession(session) && isUnsupportedSizeError(error)) {
-          this.publish(session, { target: 'ready', readError: undefined, freshness: 'unknown' })
+        if (isOversizedSession(session) && isUnsupportedSizeError(error)) {
+          if (checking) this.publish(session, { target: 'ready', readError: undefined, freshness: 'unknown' })
           return
         }
         if (targetUnavailable(error)) this.retire(session, asError(error))

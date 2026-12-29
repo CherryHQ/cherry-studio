@@ -680,10 +680,11 @@ describe('file editing lifetime', () => {
       isDirty: false
     })
 
-    // 2. Focus / watcher invalidation must NOT retire the self-grown session or spam file.edit.read.
+    // 2. Focus / watcher invalidation revalidates the disk target and does NOT retire the self-grown session
+    // when Main rejects the read for size.
     mockFileObservationService.get(handle).invalidate()
+    await vi.waitFor(() => expect(readsAfterSave).toBe(1))
     await vi.runAllTimersAsync()
-    expect(readsAfterSave).toBe(0)
     expect(lease.getSnapshot()).toMatchObject({ target: 'ready', freshness: 'unknown' })
     expect(lease.getSnapshot().readError).toBeUndefined()
     expect(lease.writable).toBe(true)
@@ -697,20 +698,53 @@ describe('file editing lifetime', () => {
     // 4. Non-displaced mutation settlement checks the target and keeps the self-grown oversized session ready.
     const prepared = await manager.prepareMutation()
     await prepared.finish()
-    expect(readsAfterSave).toBe(1)
+    expect(readsAfterSave).toBe(2)
     expect(lease.getSnapshot()).toMatchObject({ target: 'ready', freshness: 'unknown' })
     expect(lease.getSnapshot().readError).toBeUndefined()
     expect(lease.writable).toBe(true)
 
-    // 5. Shrinking back under 8 MiB resumes normal observation reads.
-    expect(lease.acceptEdit('small')).toBe(true)
-    await lease.flush()
+    // 5. External modification that shrinks the file below 8 MiB is observed on invalidation (clean refresh).
+    disk = snapshot('external-small')
+    diskSize = disk.baseline.version.size
     mockFileObservationService.get(handle).invalidate()
-    await vi.waitFor(() => expect(readsAfterSave).toBe(2))
-    await vi.waitFor(() => expect(lease.getSnapshot().freshness).toBe('known'))
-    expect(lease.getSnapshot()).toMatchObject({ target: 'ready', savedSizeBytes: 5 })
+    await vi.waitFor(() => expect(lease.getSnapshot().draft).toBe('external-small'))
+    expect(lease.getSnapshot()).toMatchObject({
+      target: 'ready',
+      freshness: 'known',
+      savedSizeBytes: 'external-small'.length
+    })
+
+    // 6. Grow oversized again, keep a dirty draft, then externally shrink and modify -> conflict is detected.
+    expect(lease.acceptEdit('oversized-v3')).toBe(true)
+    await lease.flush()
+    lease.setAutoSave(false)
+    expect(lease.acceptEdit('oversized-v3-dirty')).toBe(true)
+    disk = snapshot('external-conflict')
+    diskSize = disk.baseline.version.size
+    mockFileObservationService.get(handle).invalidate()
+    await vi.waitFor(() => expect(lease.getSnapshot().conflict).toBe(true))
+    expect(lease.getSnapshot().draft).toBe('oversized-v3-dirty')
+
+    // 7. Re-growing oversized and then externally deleting the file retires the session.
+    const missingHandle = { kind: 'path', path: AbsoluteFilePathSchema.parse('/notes/B.md') } as const
+    const lease2 = await manager.acquire('notes', missingHandle)
+    expect(lease2.acceptEdit('oversized-del')).toBe(true)
+    await lease2.flush()
+    let missing = false
+    const withOversize = vi.mocked(ipcApi.request).getMockImplementation()!
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+      if (route === 'file.edit.read' && missing) {
+        throw new IpcError(fileErrorCodes.EDIT_MISSING, 'File not found')
+      }
+      return withOversize(route, ...args)
+    })
+    missing = true
+    mockFileObservationService.get(missingHandle).invalidate()
+    await vi.waitFor(() => expect(lease2.getSnapshot().target).toBe('retired'))
+    expect(lease2.getSnapshot().readError).toMatchObject({ code: fileErrorCodes.EDIT_MISSING })
 
     lease.release()
+    lease2.release()
     vi.mocked(ipcApi.request).mockImplementation(original)
   })
 })
