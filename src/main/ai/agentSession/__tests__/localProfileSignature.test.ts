@@ -5,6 +5,13 @@ import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 
 const mocks = vi.hoisted(() => ({
   agent: null as AgentEntity | null,
+  server: {
+    id: 'mcp-probe',
+    name: 'Stock',
+    type: 'stdio',
+    isActive: true,
+    toolSettings: { read: { autoApprove: false } }
+  },
   skills: [] as InstalledSkill[]
 }))
 
@@ -28,6 +35,12 @@ vi.mock('@data/services/AgentGlobalSkillService', () => ({
   agentGlobalSkillService: {
     list: vi.fn(() => mocks.skills),
     onGlobalEnabledChanged: vi.fn(() => () => {})
+  }
+}))
+
+vi.mock('@data/services/McpServerService', () => ({
+  mcpServerService: {
+    findByIdOrName: (id: string) => (id === mocks.server.id ? mocks.server : undefined)
   }
 }))
 
@@ -56,8 +69,10 @@ function makeSkill(id: string, folderName: string, isEnabled = true): InstalledS
   }
 }
 
-describe('computeLocalAgentProfileSignature builtin skill convergence', () => {
+describe('local Agent profile changes', () => {
   beforeEach(() => {
+    mocks.server.isActive = true
+    mocks.server.toolSettings.read.autoApprove = false
     mocks.agent = {
       id: 'local-agent-1',
       name: 'Custom Claude Profile',
@@ -86,6 +101,16 @@ describe('computeLocalAgentProfileSignature builtin skill convergence', () => {
       makeSkill('builtin-browser-id', 'cherry-browser', true),
       makeSkill('user-skill-id', 'cherry-probe-skill', true)
     ]
+  })
+
+  it('refreshes leases on MCP activation but keeps the connection for live approval changes', () => {
+    mocks.server.isActive = false
+    const inactive = computeLocalAgentProfileSignature('local-agent-1')
+    mocks.server.isActive = true
+    const active = computeLocalAgentProfileSignature('local-agent-1')
+    expect(active).not.toBe(inactive)
+    mocks.server.toolSettings.read.autoApprove = true
+    expect(computeLocalAgentProfileSignature('local-agent-1')).toBe(active)
   })
 
   it('converges driver launch signature and connection reconcile signature when unavailable builtin skills are seeded', async () => {

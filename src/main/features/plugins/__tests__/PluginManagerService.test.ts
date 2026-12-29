@@ -36,6 +36,7 @@ import { pluginInstallationService } from '@data/services/PluginInstallationServ
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
+import { resolveLocalLaunch } from '@main/ai/agentSession/localContext'
 import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { acquireLocalAgentCapabilityLeases } from '@main/ai/mcp/localAgentCapabilityBridge'
 import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
@@ -46,6 +47,7 @@ import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
 import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
 import { decisionToPermissionResult } from '@main/ai/runtime/claudeCode/ToolApprovalRegistry'
+import { LocalConnection } from '@main/ai/runtime/LocalConnection'
 import { createDurableMcp } from '@main/ai/runtime/piDurable/durableMcp'
 import { skillService } from '@main/ai/skills/SkillService'
 import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
@@ -1965,6 +1967,13 @@ describe('PluginManagerService (SQLite integration)', () => {
       })
     const client = new Client({ name: 'local-reviewer', version: '1' })
     try {
+      class Connection extends LocalConnection {
+        async send(): Promise<void> {}
+        protected async stop(): Promise<void> {}
+      }
+      const { config, target } = resolveLocalLaunch('local', agent.id)!
+      const connect = () => new Connection('local', agent.id, config, target)
+      const active = connect()
       const { leases } = await acquire('local')
       const lease = leases.find((item) => item.name.endsWith('review'))!
       expect(lease).toBeDefined()
@@ -1985,11 +1994,18 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect((await acquire('one')).leases.map((item) => item.name)).not.toContain(lease.name)
       const pending = client.callTool({ name, arguments: { number: 43 } })
       await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(2))
+      expect(await active.reconcile()).toBe('current')
       agentService.updateAgent(agent.id, { mcps: [] })
       agentService.updateAgent(agent.id, { mcps: [server.id] })
       toolApprovalRegistry.dispatch(present.mock.lastCall![1].approvalId, { approved: true })
       await expect(pending).rejects.toThrow()
       expect(await list()).toEqual([])
+      expect(await active.reconcile()).toBe('rebuild')
+      const restored = connect()
+      expect(await restored.reconcile()).toBe('current')
+      await manager.setEnabled(id, false)
+      await manager.setEnabled(id, true)
+      expect(await restored.reconcile()).toBe('rebuild')
     } finally {
       await client.close()
       await bridge._doStop()
