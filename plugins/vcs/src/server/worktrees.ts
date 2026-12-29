@@ -58,18 +58,21 @@ export async function listWorktrees(
   signal?: AbortSignal,
   timeoutMs?: number
 ): Promise<VcsWorktreeInfo[]> {
+  return readWorktrees((args) => git.run(args, { cwd: repoRoot, signal, timeoutMs }))
+}
+
+export async function readWorktrees(run: (args: readonly string[]) => Promise<string>): Promise<VcsWorktreeInfo[]> {
   const args = ['worktree', 'list', '--porcelain']
-  const options = { cwd: repoRoot, signal, timeoutMs }
   let records: RawWorktree[]
   try {
     // NUL records preserve newlines and trailing whitespace in worktree paths.
-    records = parseWorktreePorcelain(await git.run([...args, '-z'], options), '\0')
+    records = parseWorktreePorcelain(await run([...args, '-z']), '\0')
   } catch (error) {
     // Git before 2.36 lacks -z. Do not mask any other worktree failure.
     if (!(error instanceof GitCommandError && error.exitCode === 129 && error.stderr.includes("unknown switch `z'"))) {
       throw error
     }
-    records = parseWorktreePorcelain(await git.run(args, options), '\n')
+    records = parseWorktreePorcelain(await run(args), '\n')
   }
   return records.map((raw, index) => toWorktreeInfo(raw, index === 0))
 }

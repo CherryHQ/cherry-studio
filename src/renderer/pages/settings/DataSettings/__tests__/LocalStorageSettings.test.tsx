@@ -594,4 +594,28 @@ describe('LocalStorageSettings', () => {
       await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     }
   )
+
+  it('refreshes storage snapshot on app.local_storage.changed for detached releases', async () => {
+    const listeners = new Map<string, () => void>()
+    onMock.mockImplementation((event: string, cb: () => void) => {
+      listeners.set(event, cb)
+      return () => {
+        listeners.delete(event)
+      }
+    })
+
+    render(<SettingsRoute />)
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.local_storage.inspect_overview'))
+    const callsBefore = requestMock.mock.calls.filter(
+      ([route]) => route === 'app.local_storage.inspect_overview'
+    ).length
+
+    listeners.get('app.local_storage.changed')?.()
+    await waitFor(() => {
+      const callsAfter = requestMock.mock.calls.filter(
+        ([route]) => route === 'app.local_storage.inspect_overview'
+      ).length
+      expect(callsAfter).toBe(callsBefore + 1)
+    })
+  })
 })

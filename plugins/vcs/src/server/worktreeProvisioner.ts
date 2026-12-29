@@ -19,6 +19,7 @@ import type { WorktreeProjectDefaultBase, WorktreeProjectSettings } from './proj
 import { readRemoteFetchRefspecs, resolveTrackingRefForFetchSource } from './refs'
 import { currentHeadRef, readRepo } from './repo'
 import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
+import { readWorktrees } from './worktrees'
 
 // Reconstruct known Git diagnostics. Remote messages, paths, ref names and commit subjects can contain secrets.
 function reportGitOutput(stageKey: string, report: (progress: WorkspaceEnvironmentProgress) => void) {
@@ -446,7 +447,7 @@ export function createWorktreeProvisioner(deps: {
       }
     },
 
-    async provision({ workspaceId, parentPath, options, source, onProgress }, { signal }) {
+    async provision({ workspaceId, parentPath, options, source, reserveDirectory, onProgress }, { signal }) {
       onProgress({ stageKey: 'worktree.progress.preparing' })
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
@@ -600,11 +601,19 @@ export function createWorktreeProvisioner(deps: {
           ...(fetchRemoteUsed && fetchRefUsed ? { fetchRemote: fetchRemoteUsed, fetchRef: fetchRefUsed } : {}),
           managedRoot: canonicalWorktreesRoot
         }
-        try {
-          await assertSafeProvisionDestination()
+        await assertSafeProvisionDestination()
+        const journal = await source?.prepareDirectory(worktreePath, state)
+        if (!source) {
+          reserveDirectory?.(worktreePath)
           await mkdir(bucketDir, { recursive: true })
           await assertSafeProvisionDestination()
-          const journal = await source?.prepareDirectory(worktreePath, state)
+          // Only an exclusively created destination belongs to this attempt.
+          await mkdir(worktreePath)
+        }
+        await assertSafeProvisionDestination()
+        const owned = await lstat(worktreePath)
+        let adding = false
+        try {
           if (created) {
             // Zero old-oid fails atomically if another process creates `branch` first.
             await git.run(['update-ref', `refs/heads/${branch}`, baseCommitOid, '0'.repeat(baseCommitOid.length)], {
@@ -617,6 +626,7 @@ export function createWorktreeProvisioner(deps: {
             await journal?.checkpoint(state)
           }
           onProgress({ stageKey: 'worktree.progress.creating', logLine: 'git worktree add' })
+          adding = true
           await git.run(['worktree', 'add', worktreePath, branch], {
             skipHooks: true,
             cwd,
@@ -649,16 +659,25 @@ export function createWorktreeProvisioner(deps: {
         } catch (error) {
           // Fork cleanup belongs to the host, which can prove ownership even after a restart.
           if (source) throw error
-          if ((await isInside(canonicalWorktreesRoot, worktreePath)) && !(await isSymlink(bucketDir))) {
-            await git.run(['worktree', 'remove', '--force', worktreePath], { cwd, timeoutMs: 30_000 }).catch(() => {})
+          const current = await lstat(worktreePath).catch(() => undefined)
+          if (
+            current?.isDirectory() &&
+            current.dev === owned.dev &&
+            current.ino === owned.ino &&
+            (await isInside(canonicalWorktreesRoot, worktreePath)) &&
+            !(await isSymlink(bucketDir))
+          ) {
+            if (adding) {
+              await git.run(['worktree', 'remove', '--force', worktreePath], { cwd, timeoutMs: 30_000 }).catch(() => {})
+            }
             await rm(worktreePath, { recursive: true, force: true }).catch(() => {})
           }
-          await removeRegisteredWorktreeAdminDir(repo.commonDir, worktreePath).catch(() => {})
+          if (adding) await removeRegisteredWorktreeAdminDir(repo.commonDir, worktreePath, branch).catch(() => {})
           if (state.branchCreatedByCherry) {
-            const checkedOut = parseCheckedOutBranches(
-              await git.run(['worktree', 'list', '--porcelain'], { cwd, timeoutMs: 30_000 }).catch(() => '')
+            const checkedOut = await checkedOutBranches((args) => git.run(args, { cwd, timeoutMs: 30_000 })).catch(
+              () => undefined
             )
-            if (!checkedOut.has(branch)) {
+            if (checkedOut && !checkedOut.has(branch)) {
               await git
                 .run(['update-ref', '--no-deref', '-d', `refs/heads/${branch}`, baseCommitOid], {
                   cwd,
@@ -704,7 +723,7 @@ export function createWorktreeProvisioner(deps: {
       }
       // A deferred rollback cannot assume the branch still points at the commit we created.
       if (state.branchCreatedByCherry && state.createdBranchOid) {
-        const checkedOut = parseCheckedOutBranches(await runInRepo(state, ['worktree', 'list', '--porcelain']))
+        const checkedOut = await checkedOutBranches((args) => runInRepo(state, args))
         if (checkedOut.has(state.branch)) return
         const ref = `refs/heads/${state.branch}`
         try {
@@ -809,16 +828,21 @@ export function createWorktreeProvisioner(deps: {
       return { risks, options }
     },
 
-    async release({ path: worktreePath, state, force, options }) {
+    async release({ path: worktreePath, state, force, options, assertCurrent }, { signal }) {
       await assertInsideManagedRoot(worktreePath, state)
       const pathState = await inspectPathState(worktreePath)
       if (pathState === 'inaccessible') {
         throw new Error(`Worktree path is inaccessible; refusing to prune registration: ${worktreePath}`)
       }
       if (pathState === 'directory') {
-        await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
+        await runInRepo(
+          state,
+          ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath],
+          signal,
+          assertCurrent
+        )
       } else {
-        await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath)
+        await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath, undefined, assertCurrent)
       }
       if (await isDirectory(worktreePath)) {
         throw new Error(`Worktree directory still exists after release: ${worktreePath}`)
@@ -848,7 +872,12 @@ export function createWorktreeProvisioner(deps: {
             `${state.branch}@{upstream}`
           )
           try {
-            await runInRepo(state, ['branch', force || reachableFromRetained ? '-D' : '-d', state.branch])
+            await runInRepo(
+              state,
+              ['branch', force || reachableFromRetained ? '-D' : '-d', state.branch],
+              signal,
+              assertCurrent
+            )
           } catch (error) {
             logger.warn('Failed to delete the worktree branch', { branch: state.branch, error })
             throw new Error(`Worktree removed, but failed to delete branch "${state.branch}": ${errorMessage(error)}`, {
@@ -907,10 +936,15 @@ export function createWorktreeProvisioner(deps: {
     state: WorktreeState,
     target: 'repoRoot' | 'commonDir',
     args: readonly string[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    beforeSpawn?: () => void
   ): Promise<string> {
-    if (target === 'repoRoot') return git.run(args, { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
-    return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, signal, timeoutMs: 120_000 })
+    return git.run(target === 'repoRoot' ? args : ['--git-dir=' + state.commonDir, ...args], {
+      cwd: state[target],
+      signal,
+      timeoutMs: 120_000,
+      beforeSpawn
+    })
   }
 
   async function runInRepoTargetSucceeds(
@@ -929,10 +963,15 @@ export function createWorktreeProvisioner(deps: {
   }
 
   /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone or invalid. */
-  async function runInRepo(state: WorktreeState, args: readonly string[], signal?: AbortSignal): Promise<string> {
+  async function runInRepo(
+    state: WorktreeState,
+    args: readonly string[],
+    signal?: AbortSignal,
+    beforeSpawn?: () => void
+  ): Promise<string> {
     const target = await resolveRepoRunTarget(state, signal)
     if (!target) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
-    return runInRepoTarget(state, target, args, signal)
+    return runInRepoTarget(state, target, args, signal, beforeSpawn)
   }
 
   async function runInRepoSucceeds(
@@ -1031,7 +1070,7 @@ async function chooseBranch(
   opts?: { readonly forceNew?: boolean; readonly allowFallback?: boolean }
 ): Promise<{ branch: string; created: boolean }> {
   const [checkedOut, existingBranches] = await Promise.all([
-    git.run(['worktree', 'list', '--porcelain'], { cwd, signal }).then(parseCheckedOutBranches),
+    checkedOutBranches((args) => git.run(args, { cwd, signal })),
     listLocalBranches(git, cwd, signal)
   ])
   const exists = (branch: string) =>
@@ -1452,7 +1491,8 @@ async function findRegisteredWorktreeAdminDirs(
 async function removeRegisteredWorktreeAdminDir(
   commonDir: string,
   worktreePath: string,
-  expectedBranch?: string
+  expectedBranch?: string,
+  assertCurrent?: () => void
 ): Promise<void> {
   const matches = await findRegisteredWorktreeAdminDirs(commonDir, [worktreePath])
   if (matches.some((entry) => entry.isLocked)) {
@@ -1465,6 +1505,7 @@ async function removeRegisteredWorktreeAdminDir(
         throw new Error(`Worktree registration changed during rollback: ${worktreePath}`)
       }
     }
+    assertCurrent?.()
     await rm(match.adminDir, { recursive: true, force: true })
   }
 }
@@ -1481,14 +1522,8 @@ export function parseStatus(stdout: string): { changed: number } {
   return { changed }
 }
 
-function parseCheckedOutBranches(porcelain: string): Set<string> {
-  const branches = new Set<string>()
-  for (const line of porcelain.split('\n')) {
-    if (line.startsWith('branch refs/heads/')) {
-      branches.add(line.slice('branch refs/heads/'.length).replace(/\r$/, ''))
-    }
-  }
-  return branches
+async function checkedOutBranches(run: (args: readonly string[]) => Promise<string>) {
+  return new Set((await readWorktrees(run)).flatMap(({ head }) => (head.kind === 'branch' ? [head.name] : [])))
 }
 
 function slug(raw: string, fallback: string, maxLength: number): string {

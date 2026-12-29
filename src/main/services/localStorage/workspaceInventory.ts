@@ -44,7 +44,7 @@ export async function listEnvironments(): Promise<LocalStorageEnvironmentsSnapsh
     return paths.map((path) => ({ path }))
   })
   const orphanDirectories: LocalStorageOrphanDirectory[] = await mapInventory(
-    directories.filter((item) => !storageService.hasOverlappingReservation(item.path)),
+    directories.filter((item) => !storageService.hasRemovalConflict(item.path)),
     async (item) => ({
       ...item,
       name: path.basename(item.path),

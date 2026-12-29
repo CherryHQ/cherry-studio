@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -307,7 +316,12 @@ describe('WorkspaceEnvironmentService', () => {
 
     await service.release(envId, { keepFiles: false, force: true, options: { keep: false } })
     expect(provisioner.release).toHaveBeenCalledWith(
-      { path: '/tmp/env-parent-feature', state: { source: '/tmp/env-parent' }, force: true, options: { keep: false } },
+      expect.objectContaining({
+        path: '/tmp/env-parent-feature',
+        state: { source: '/tmp/env-parent' },
+        force: true,
+        options: { keep: false }
+      }),
       expect.anything()
     )
     expect(envRows()[0].releasedAt).not.toBeNull()
@@ -485,7 +499,12 @@ describe('WorkspaceEnvironmentService', () => {
 
     await service.release(envId, { keepFiles: false, force: false, options: {} })
     expect(provisioner.release).toHaveBeenCalledWith(
-      { path: '/tmp/env-parent-feature', state: { source: '/tmp/env-parent' }, force: false, options: {} },
+      expect.objectContaining({
+        path: '/tmp/env-parent-feature',
+        state: { source: '/tmp/env-parent' },
+        force: false,
+        options: {}
+      }),
       expect.anything()
     )
     expect(envRows()[0].releasedAt).not.toBeNull()
@@ -609,6 +628,26 @@ describe('WorkspaceEnvironmentService', () => {
     } finally {
       rmSync(envRoot, { recursive: true, force: true })
     }
+  })
+
+  it('rechecks references after asynchronous inspection before physical release', async () => {
+    const session = await create({ operationId: 'op-late-reference', options: { label: 'late' } })
+    const id = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    const sibling = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Reopened',
+      workspace: { type: 'user', workspaceId }
+    })
+    vi.mocked(provisioner.inspectRelease).mockImplementationOnce(async () => {
+      dbh.db.update(agentSessionTable).set({ environmentId: id }).where(eq(agentSessionTable.id, sibling.id)).run()
+      return { risks: [], options: [] }
+    })
+    await expect(service.release(id, { keepFiles: false, force: false, options: {} })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.IN_USE
+    })
+    expect(provisioner.release).not.toHaveBeenCalled()
+    expect(envRows().find((row) => row.id === id)?.releasedAt).toBeNull()
   })
 
   // Catches concurrent session binding, competing release, or nested workspace registration slipping in during async release.
@@ -968,6 +1007,45 @@ describe('WorkspaceEnvironmentService', () => {
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
     expect(broadcast).toHaveBeenCalledWith('agent.workspace.environment.changed', { workspaceId })
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'environment_released' })
+  })
+
+  it('reserves ordinary provisioning destinations and releases reservation after commit', async () => {
+    const releaseReservation = vi.fn()
+    const reserveSpy = vi
+      .spyOn(application.get('AgentWorkspaceStorageService'), 'reserveEnvironmentPath')
+      .mockReturnValue(releaseReservation)
+
+    const reservedPath = '/tmp/ordinary-provision-reserved'
+    vi.mocked(provisioner.provision).mockImplementationOnce(async ({ parentPath, reserveDirectory }) => {
+      reserveDirectory?.(reservedPath)
+      expect(reserveSpy).toHaveBeenCalledWith(reservedPath)
+      expect(releaseReservation).not.toHaveBeenCalled()
+      return { path: reservedPath, name: 'reserved', state: { source: parentPath } }
+    })
+
+    try {
+      await create({ operationId: 'op-ordinary-reserve', options: { label: 'reserve' } })
+      expect(releaseReservation).toHaveBeenCalledOnce()
+    } finally {
+      reserveSpy.mockRestore()
+    }
+  })
+
+  it('broadcasts app.local_storage.changed even when releasing a detached environment with null workspaceId', async () => {
+    const broadcast = vi.spyOn(application.get('IpcApiService'), 'broadcast')
+    const session = await create({ operationId: 'op-detached-release', options: { label: 'detach' } })
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    dbh.db
+      .update(agentWorkspaceEnvironmentTable)
+      .set({ workspaceId: null })
+      .where(eq(agentWorkspaceEnvironmentTable.id, session.environmentId!))
+      .run()
+
+    broadcast.mockClear()
+    await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
+    expect(broadcast).not.toHaveBeenCalledWith('agent.workspace.environment.changed', expect.anything())
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'environment_released' })
   })
 
   // Catches plugin disable mid-provision stranding reserved resources because system handles were fenced before compensation.
@@ -1127,5 +1205,98 @@ describe('WorkspaceEnvironmentService', () => {
       })
     ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
     expect(provisioner.provision).not.toHaveBeenCalled()
+  })
+
+  it('rejects relative reserveDirectory paths and blocks ancestor workspace registration during active child reservations', async () => {
+    vi.mocked(provisioner.provision).mockImplementationOnce(async ({ reserveDirectory }) => {
+      reserveDirectory?.('relative/worktree-dir')
+      return { path: '/tmp/never-reached', name: 'bad', state: { source: '/tmp/env-parent' } }
+    })
+
+    await expect(create({ operationId: 'op-relative-reserve', options: { label: 'bad' } })).rejects.toMatchObject({
+      code: IpcErrorCode.VALIDATION_FAILED
+    })
+
+    const parentDir = path.join('/tmp', `cherry-res-parent-${Date.now()}`)
+    const childDir = path.join(parentDir, 'nested-repo')
+    const release = agentWorkspaceStorageService.reserveEnvironmentPath(childDir)
+    try {
+      expect(() => agentWorkspaceStorageService.assertWorkspacePathRegistrable(parentDir)).toThrow(
+        /Workspace storage is in use/
+      )
+    } finally {
+      release()
+    }
+    expect(() => agentWorkspaceStorageService.assertWorkspacePathRegistrable(parentDir)).not.toThrow()
+  })
+
+  it.each(['nested', 'alias', 'kept', 'during inspection'])(
+    'refuses release across another environment claim (%s)',
+    async (scenario) => {
+      const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'workspace-claims-')))
+      try {
+        const parent = await create({ operationId: 'op-parent', options: { label: 'parent' } })
+        const other = await create({ operationId: 'op-other', options: { label: 'other' } })
+        const place = (id: string, directory: string) =>
+          dbh.db
+            .update(agentWorkspaceEnvironmentTable)
+            .set({ path: directory })
+            .where(eq(agentWorkspaceEnvironmentTable.id, id))
+            .run()
+        const nested = path.join(root, 'child')
+        mkdirSync(nested)
+        const alias = path.join(root, 'alias')
+        if (scenario === 'alias') symlinkSync(root, alias, 'junction')
+        writeFileSync(path.join(nested, 'draft'), 'unsaved')
+        dbh.db.delete(agentSessionTable).run()
+        const id = parent.environmentId!
+        place(id, root)
+        const claim = () => place(other.environmentId!, scenario === 'alias' ? alias : nested)
+        if (scenario === 'during inspection') {
+          vi.mocked(provisioner.inspectRelease).mockImplementationOnce(async () => {
+            claim()
+            return { risks: [], options: [] }
+          })
+        } else {
+          claim()
+          if (scenario === 'kept')
+            await service.release(other.environmentId!, { keepFiles: true, force: false, options: {} })
+          expect((await service.inspectRelease(id)).inUse).toBe(true)
+        }
+        await expect(
+          service.release(id, { keepFiles: false, force: scenario !== 'during inspection', options: {} })
+        ).rejects.toMatchObject({
+          code: WorkspaceEnvironmentErrorCode.IN_USE
+        })
+        expect(provisioner.release).not.toHaveBeenCalled()
+        expect(readFileSync(path.join(nested, 'draft'), 'utf8')).toBe('unsaved')
+        expect(envRows().find((row) => row.id === id)?.releasedAt).toBeNull()
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it('stops a pending release when a terminal enters the directory, then allows retry after exit', async () => {
+    const session = await create({ operationId: 'op-terminal', options: { label: 'terminal' } })
+    const id = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    const lease = await agentWorkspaceStorageService.acquireUsage({
+      sessionId: session.id,
+      cwd: tmpdir(),
+      owner: { kind: 'terminal', resourceId: crypto.randomUUID(), generation: crypto.randomUUID() }
+    })
+    vi.mocked(provisioner.inspectRelease).mockImplementationOnce(async () => {
+      agentWorkspaceStorageService.observeUsageCwd(lease, path.join(session.environment!.path, 'inside'))
+      return { risks: [], options: [] }
+    })
+    const remove = () => service.release(id, { keepFiles: false, force: false, options: {} })
+    await expect(remove()).rejects.toMatchObject({ code: WorkspaceEnvironmentErrorCode.IN_USE })
+    expect((await service.inspectRelease(id)).inUse).toBe(true)
+    await expect(remove()).rejects.toMatchObject({ code: WorkspaceEnvironmentErrorCode.IN_USE })
+    expect(provisioner.release).not.toHaveBeenCalled()
+    agentWorkspaceStorageService.releaseUsage(lease)
+    await remove()
+    expect(provisioner.release).toHaveBeenCalledTimes(1)
   })
 })

@@ -15,7 +15,7 @@ const {
   listAllActiveWithDetailsMock,
   inspectReleaseMock,
   describeEnvironmentLabelMock,
-  hasOverlappingReservationMock,
+  hasRemovalConflictMock,
   listStoragePaths,
   listStorageClaims
 } = vi.hoisted(() => ({
@@ -24,7 +24,7 @@ const {
   listAllActiveWithDetailsMock: vi.fn(),
   inspectReleaseMock: vi.fn(),
   describeEnvironmentLabelMock: vi.fn(),
-  hasOverlappingReservationMock: vi.fn(),
+  hasRemovalConflictMock: vi.fn(),
   listStoragePaths: vi.fn(),
   listStorageClaims: vi.fn()
 }))
@@ -69,7 +69,7 @@ describe('managed directory inventory', () => {
     getPathMock.mockImplementation((key: string) => (key.endsWith('.repos') ? reposRoot : worktreesRoot))
     appGetMock.mockImplementation((name: string) => {
       if (name === 'PluginRegistryService') return registry
-      if (name === 'AgentWorkspaceStorageService') return { hasOverlappingReservation: hasOverlappingReservationMock }
+      if (name === 'AgentWorkspaceStorageService') return { hasRemovalConflict: hasRemovalConflictMock }
       throw new Error(name)
     })
     providers.length = 1
@@ -79,7 +79,7 @@ describe('managed directory inventory', () => {
       activeEnvironmentsRoot: worktreesRoot
     })
     providerScanOrphansMock.mockResolvedValue([])
-    hasOverlappingReservationMock.mockReturnValue(false)
+    hasRemovalConflictMock.mockReturnValue(false)
     listStoragePaths.mockReturnValue([])
     listStorageClaims.mockReturnValue([])
     listAllActiveWithDetailsMock.mockReturnValue([])
@@ -115,7 +115,7 @@ describe('managed directory inventory', () => {
     ])
     describeEnvironmentLabelMock.mockResolvedValue('feat/from-plugin')
     providerScanOrphansMock.mockResolvedValue([orphanFree, orphanReserved])
-    hasOverlappingReservationMock.mockImplementation((p: string) => p === orphanReserved)
+    hasRemovalConflictMock.mockImplementation((p: string) => p === orphanReserved)
 
     const snapshot = await listEnvironments()
     expect(snapshot.environments[0].label).toBe('feat/from-plugin')
