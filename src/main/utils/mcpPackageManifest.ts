@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 
 import { application } from '@application'
+import { mergeEnvironment } from '@main/utils/env'
 
 interface BaseMcpPackageManifest {
   name: string
@@ -220,7 +221,7 @@ export function applyPlatformOverrides(
       nextArgs = override.args
     }
     if (override.env && typeof override.env === 'object') {
-      nextEnv = { ...nextEnv, ...(override.env as Record<string, string>) }
+      nextEnv = mergeEnvironment(nextEnv, override.env as Record<string, string>)
     }
   }
 

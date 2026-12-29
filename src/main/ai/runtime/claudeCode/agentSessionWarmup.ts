@@ -103,13 +103,13 @@ interface ClaudeCodeRouteFacts {
     haiku: string
   }
   /**
-   * Whether the primary model accepts dynamically-loaded tool declarations — the mechanism behind
+   * Whether all effective model slots accept dynamically-loaded tool declarations — the mechanism behind
    * the SDK's ToolSearch, which Cherry defaults to `ENABLE_TOOL_SEARCH=auto`
    * (settingsBuilder). False means `mergeRuntimeSettings` must force that env var to `false`
    * (deleting falls back to the CLI enabled default), or providers that reject the injected
    * blocks (Moonshot's Anthropic endpoint on non-K3 models) fail every turn with
-   * `400 Invalid request: tokenization failed`. Computed from the effective connection
-   * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
+   * `400 Invalid request: tokenization failed`. Computed in `deriveRouteFacts` after
+   * captured-connection and external-cli pinning.
    */
   toolSearchCompatible: boolean
   supportsDocuments: boolean
@@ -821,12 +821,10 @@ function deriveRouteFacts(
     precomputedRefs ?? resolveRouteModelRefs(primaryProvider, primaryModel, primaryModelId, planModel, smallModel)
   const { primary: primaryRef, opus: opusRef, sonnet: sonnetRef, haiku: haikuRef } = refs
 
-  // ToolSearch is gated on the *primary* model only: it is the only one that can emit ToolSearch
-  // calls, and every dynamically-loaded tool declaration lands in the shared conversation the
-  // primary model must parse. Sub-models are pinned to the primary whenever they differ from
-  // `agent.model` (see `pinSubModelsToPrimary`), so keying on the primary never misses a
-  // per-turn model override.
-  const toolSearchCompatible = supportsDynamicallyLoadedTools(primaryRef.apiModelId)
+  // The CLI shares one ToolSearch policy across all effective slots, including sub-agents.
+  const toolSearchCompatible = [primaryRef, opusRef, sonnetRef, haikuRef].every((ref) =>
+    supportsDynamicallyLoadedTools(ref.apiModelId)
+  )
 
   // Subscription login cannot serve another provider or authenticate against the internal gateway.
   // Pin incompatible background slots to the primary instead of exporting subscription credentials.

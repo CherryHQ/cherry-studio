@@ -2,16 +2,24 @@ import { application } from '@application'
 import type { ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 
 // User-owned checkouts predate plugin storage and must survive uninstall.
-function userAssets(pluginId: string) {
-  if (pluginId === 'builtin.vcs') return application.getPath('feature.plugins.user_assets.worktrees')
-  if (pluginId === 'cherry.github') return application.getPath('feature.plugins.user_assets.repos')
-  return application.getPath('feature.plugins.user_assets', pluginId)
-}
-
 export function pluginPaths(pluginId: string): ServerPluginContext['paths'] {
-  return {
+  const storage = {
     cache: application.getPath('feature.plugins.cache', pluginId),
-    data: application.getPath('feature.plugins.data', pluginId),
-    userAssets: userAssets(pluginId)
+    data: application.getPath('feature.plugins.data', pluginId)
+  }
+  if (pluginId === 'cherry.git') {
+    return {
+      ...storage,
+      userAssets: application.getPath('feature.plugins.user_assets.worktrees'),
+      repositories: application.getPath('feature.plugins.user_assets.repos'),
+      legacyWorktrees: application.getPath('feature.plugins.legacy_worktrees')
+    }
+  }
+  return {
+    ...storage,
+    userAssets:
+      pluginId === 'cherry.github'
+        ? application.getPath('feature.plugins.user_assets.repos')
+        : application.getPath('feature.plugins.user_assets', pluginId)
   }
 }

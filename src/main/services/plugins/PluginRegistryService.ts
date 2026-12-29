@@ -248,15 +248,24 @@ export class PluginRegistryService extends BaseService {
       const state = await this.activatePlugin(id)
       signal.throwIfAborted()
       if (state.runtimeState !== 'activating') throw new Error(state.lastError ?? 'Preparation interrupted')
+      const assertReady = () => {
+        const session = record.activeSession
+        if (
+          this.plugins.get(id) !== record ||
+          record.runtimeState !== 'activating' ||
+          record.generation !== generation ||
+          !session
+        )
+          throw new Error('Stale server registration')
+        if (session.surfaces?.declaration.versionControl && !session.rpc)
+          throw new Error('Missing version control RPC router')
+      }
+      // The package can release its router while the manager commits the installation.
+      assertReady()
       return {
         publish: () => {
           signal.throwIfAborted()
-          if (
-            this.plugins.get(id) !== record ||
-            record.runtimeState !== 'activating' ||
-            record.generation !== generation
-          )
-            throw new Error('Stale server registration')
+          assertReady()
           record.staged = false
           this.publishActivation(record)
         },

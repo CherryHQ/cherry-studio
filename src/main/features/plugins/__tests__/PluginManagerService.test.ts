@@ -334,7 +334,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
         export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
           ctx.registerSurfaces({
-            declaration: { summary: {id:'list',label:'List'}, routes:[{id:'detail',label:'Detail'}] },
+            declaration: { summary: {id:'list',labelKey:'List'}, routes:[{id:'detail'}] },
             identity: async () => 'account',
             read: async () => ({summary:{elements:[{type:'Text',id:'title',props:{text:'Fallback'}}]},
                                 viewProps:{summary:{items:[42]}}, actions:[]})

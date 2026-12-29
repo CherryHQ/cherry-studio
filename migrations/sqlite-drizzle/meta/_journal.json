@@ -480,8 +480,15 @@
     {
       "idx": 68,
       "version": "6",
-      "when": 1798315596756,
-      "tag": "0068_agent_tier_follow_primary",
+      "when": 1798450190143,
+      "tag": "0068_official_git_worktrees",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798509865111,
+      "tag": "0069_agent_tier_follow_primary",
       "breakpoints": true
     }
   ],

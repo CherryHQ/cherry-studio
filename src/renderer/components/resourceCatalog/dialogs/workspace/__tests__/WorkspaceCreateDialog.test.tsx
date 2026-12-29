@@ -1,3 +1,4 @@
+import { versionControlPlugin, versionControlPublication } from '@test-helpers/renderer/versionControl'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
@@ -24,7 +25,8 @@ it('preserves the Git URL and branch when switching project sources', async () =
   const user = userEvent.setup()
   const registry = new UiPluginRegistry()
   vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-    if (route === 'plugin.list') return [{ id: 'builtin.vcs', installState: 'installed-enabled' }]
+    if (route === 'plugin.list') return [versionControlPlugin]
+    if (route === 'plugin.ui_manifest') return versionControlPublication
     if (route === 'plugin.rpc.call') return { ok: true, data: { reposRoot: '/tmp/repos' } }
     if (route === 'ai.agent.workspace.get_create_defaults') {
       return { defaultProjectsDir: '/tmp/projects', gitAvailable: true }
@@ -33,7 +35,7 @@ it('preserves the Git URL and branch when switching project sources', async () =
   })
 
   const view = render(<CherryPluginUiHostProvider registry={registry}>{null}</CherryPluginUiHostProvider>)
-  await waitFor(() => expect(i18n.hasResourceBundle('en-US', 'plugin:builtin.vcs')).toBe(true))
+  await waitFor(() => expect(i18n.hasResourceBundle('en-US', 'plugin:test.version-control')).toBe(true))
   const dialog = (open: boolean) => (
     <CherryPluginUiHostProvider registry={registry}>
       <WorkspaceCreateDialog open={open} onOpenChange={vi.fn()} onCreated={vi.fn()} registry={registry} />
@@ -48,6 +50,12 @@ it('preserves the Git URL and branch when switching project sources', async () =
   const gitTab = await screen.findByRole('tab', { name: 'Git' })
   expect(screen.queryByLabelText(urlField.name)).not.toBeInTheDocument()
   await user.click(gitTab)
+  await waitFor(() =>
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'plugin.rpc.call',
+      expect.objectContaining({ pluginId: versionControlPlugin.id })
+    )
+  )
   await user.type(screen.getByRole('textbox', urlField), url)
   await user.type(screen.getByRole('textbox', branchField), branch)
 
@@ -95,7 +103,8 @@ it.each(['qa-release', 'qa-annotated', 'missing'])(
         : { ok: false, error: error.toJSON() }
     )
     const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, payload) => {
-      if (route === 'plugin.list') return [{ id: 'builtin.vcs', installState: 'installed-enabled' }]
+      if (route === 'plugin.list') return [versionControlPlugin]
+      if (route === 'plugin.ui_manifest') return versionControlPublication
       if (route === 'plugin.rpc.call') {
         const { path, input } = payload as { path: string[]; input: { branch: string } }
         if (path.join('.') === 'repo.preflightClone') return preflight(input)
@@ -106,7 +115,7 @@ it.each(['qa-release', 'qa-annotated', 'missing'])(
       throw new Error(`Unexpected IPC route: ${route}`)
     })
     const view = render(<CherryPluginUiHostProvider registry={registry}>{null}</CherryPluginUiHostProvider>)
-    await waitFor(() => expect(i18n.hasResourceBundle('zh-CN', 'plugin:builtin.vcs')).toBe(true))
+    await waitFor(() => expect(i18n.hasResourceBundle('zh-CN', 'plugin:test.version-control')).toBe(true))
     view.rerender(
       <CherryPluginUiHostProvider registry={registry}>
         <WorkspaceCreateDialog open onOpenChange={onOpenChange} onCreated={vi.fn()} registry={registry} />
