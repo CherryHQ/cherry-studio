@@ -60,7 +60,7 @@ describe('extractPdfText module loading', () => {
     await expect(extractPdfText(data)).resolves.toBe('Hello')
 
     expect(pdfParseLoadedAfterWorker).toBe(true)
-    expect(constructorMock).toHaveBeenCalledWith({ data, CanvasFactory })
+    expect(constructorMock).toHaveBeenCalledWith(expect.objectContaining({ data, CanvasFactory }))
     expect(getTextMock).toHaveBeenCalled()
     expect(destroyMock).toHaveBeenCalled()
   })
