@@ -19,6 +19,7 @@ export async function createAgent(request: CreateAgentCommand) {
   const agentId = presetId ? uuidv5(`cherry-local-agent:${presetId}`, uuidv5.URL) : uuidv4()
   const agentsDataRoot = application.getPath('feature.agents.data')
   if (request.type === 'local' && !isCustomLocal) {
+    await ensureAgentDataDirectory(agentsDataRoot, agentId, { createFiles: false })
     if (presetId && agentService.getLifecycleState(agentId) === 'trashed') agentService.restoreAgent(agentId)
     const existing = presetId ? agentService.getAgent(agentId) : null
     const reusableProviderId =
@@ -30,7 +31,6 @@ export async function createAgent(request: CreateAgentCommand) {
         ? { ...request.localRuntime, providerId: reusableProviderId }
         : request.localRuntime
     const prepared = runtimeInput && protectLocalAgentEnvironment(runtimeInput, existing?.id)
-    await ensureAgentDataDirectory(agentsDataRoot, agentId, { createFiles: false })
     if (!existing) return agentService.createAgentWithId(agentId, { ...data, localRuntime: prepared })
     const { encryptedEnv, account, ...localRuntime } = prepared ?? {}
     return agentService.updateAgent(
