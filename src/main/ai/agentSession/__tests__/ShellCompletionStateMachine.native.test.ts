@@ -290,6 +290,33 @@ describe.skipIf(process.platform === 'win32')(
       expect(tasks.nextShellWakeupRetryDelayMs(sessionId, 99_999)).toBeUndefined()
     })
 
+    it('leaves pending background wakes to idle continuation when active claims exclude wakeup-pending tasks', async () => {
+      const task = await startWakeupTask('exclude-pending', 'printf STAY_PENDING')
+      await waitFinal(task.ref.id)
+      expect(tasks.getShellWakeupState(sessionId, task.ref.id)).toBe('pending')
+
+      // An active-turn claim must not steal the pending wake: it continues as its own turn.
+      expect(
+        tasks.claimActiveShellCompletions(sessionId, owner.nativeThreadId, { excludeWakeupPending: true })
+      ).toBeUndefined()
+      expect(tasks.getShellWakeupState(sessionId, task.ref.id)).toBe('pending')
+
+      const idle = tasks.claimIdleShellWakeups(sessionId, owner)
+      expect(idle?.tasks.map((item) => item.executionId)).toEqual([task.ref.id])
+      expect(tasks.acknowledgeShellClaim(idle!.token)).toBe(true)
+      expect(tasks.getShellWakeupState(sessionId, task.ref.id)).toBe('acknowledged')
+
+      // A cancelled wake is still passively reportable in-turn even with the exclusion on.
+      const task2 = await startWakeupTask('exclude-passive', 'printf PASSIVE')
+      await waitFinal(task2.ref.id)
+      expect(tasks.cancelShellWakeups({ conversationId: sessionId, contextId: owner.contextId })).toBe(1)
+      const passive = tasks.claimActiveShellCompletions(sessionId, owner.nativeThreadId, {
+        excludeWakeupPending: true
+      })
+      expect(passive?.tasks.map((item) => item.executionId)).toEqual([task2.ref.id])
+      expect(tasks.acknowledgeShellClaim(passive!.token)).toBe(true)
+    })
+
     it('suppresses automatic wakeups on cancellation while preserving passive reporting, and permanently invalidates on closeConversation + reopen', async () => {
       const task1 = await startWakeupTask('cancel-1', 'printf PASSIVE_KEPT')
       await waitFinal(task1.ref.id)

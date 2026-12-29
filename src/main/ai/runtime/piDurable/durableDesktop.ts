@@ -319,7 +319,12 @@ export async function prepareDurableDesktop(
                 data && typeof data === 'object' && !Array.isArray(data) && typeof data.submissionId === 'string'
                   ? terminalTools.findIdleClaimBySubmission(data.submissionId)
                   : undefined
-              const active = terminalTools.claimActiveCompletions(String(api.conversationId))
+              // Pending background-wake completions are NOT claimed during an active turn: every
+              // background-task completion must start its own background-work turn (divider).
+              // Passive completions (no wakeup / cancelled / exhausted) still report in-turn.
+              const active = terminalTools.claimActiveCompletions(String(api.conversationId), {
+                excludeWakeupPending: true
+              })
               if (!idle && !active) return
               const onAbort = () => settle(api.taskId)
               context.abortSignal?.addEventListener('abort', onAbort, { once: true })

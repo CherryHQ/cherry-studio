@@ -255,7 +255,7 @@ export class AgentTaskNotificationService extends BaseService {
   claimActiveShellCompletions(
     conversationId: TerminalConversationId,
     thread: string,
-    options?: { maxBatchSize?: number }
+    options?: { maxBatchSize?: number; excludeWakeupPending?: boolean }
   ): ActiveShellCompletionClaim | undefined {
     const conversation = this.conversations.get(conversationId)
     if (!conversation) return undefined
@@ -279,6 +279,9 @@ export class AgentTaskNotificationService extends BaseService {
       const wakeup = execution.wakeup
       if (wakeup) {
         if (wakeup.state === 'pending') {
+          // Background-work wakes must land as their own turn (divider), never as an in-request
+          // notice: leave pending wakeups to the idle-continuation delivery path.
+          if (options?.excludeWakeupPending) continue
           const ownerState = conversation.wakeupOwners.get(wakeup.ownerKey)
           if (!ownerState || ownerState.inFlight || ownerState.retryBatch) continue
           const list = claimedByOwner.get(wakeup.ownerKey) ?? []

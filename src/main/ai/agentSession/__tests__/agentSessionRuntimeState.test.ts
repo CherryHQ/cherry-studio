@@ -8,6 +8,7 @@ import {
   getAgentSessionRuntimeReply,
   getAgentSessionRuntimeOccupancy,
   isAgentSessionRuntimeBusy,
+  isAgentSessionRuntimeIdleBehindQueuedTurns,
   transitionAgentSessionRuntime,
   willAgentSessionRuntimeContinue,
   type AgentSessionRuntimeStateEvent
@@ -386,5 +387,48 @@ describe('reply ownership and delivery', () => {
     m.open(second)
     m.completeLaunch()
     expect(willAgentSessionRuntimeContinue(m.state)).toBe(false)
+  })
+})
+
+describe('isAgentSessionRuntimeIdleBehindQueuedTurns', () => {
+  const queued = { id: 'queued' }
+  const base = () => ({ ...createAgentSessionRuntimeState<Turn, Turn>(), queue: [queued] })
+
+  it('accepts idle-plus-queue with an idle launch or a suppressed queued-turn launch', () => {
+    expect(isAgentSessionRuntimeIdleBehindQueuedTurns(base())).toBe(true)
+    expect(
+      isAgentSessionRuntimeIdleBehindQueuedTurns({
+        ...base(),
+        launch: { kind: 'suppressed', target: { kind: 'queued-turn' } }
+      })
+    ).toBe(true)
+  })
+
+  it('rejects no queue, a pending or running launch, and any live execution', () => {
+    expect(isAgentSessionRuntimeIdleBehindQueuedTurns(createAgentSessionRuntimeState<Turn, Turn>())).toBe(false)
+    expect(
+      isAgentSessionRuntimeIdleBehindQueuedTurns({
+        ...base(),
+        launch: { kind: 'scheduled', target: { kind: 'queued-turn' } }
+      })
+    ).toBe(false)
+    expect(
+      isAgentSessionRuntimeIdleBehindQueuedTurns({
+        ...base(),
+        launch: { kind: 'running', target: { kind: 'queued-turn' } }
+      })
+    ).toBe(false)
+    expect(
+      isAgentSessionRuntimeIdleBehindQueuedTurns({
+        ...base(),
+        launch: { kind: 'suppressed', target: { kind: 'reply', turn: first } }
+      })
+    ).toBe(false)
+    expect(
+      isAgentSessionRuntimeIdleBehindQueuedTurns({
+        ...createAgentSessionRuntimeState<Turn, Turn>(first),
+        queue: [queued]
+      })
+    ).toBe(false)
   })
 })

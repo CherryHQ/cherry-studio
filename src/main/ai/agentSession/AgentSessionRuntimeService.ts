@@ -245,6 +245,7 @@ import {
   isAgentSessionRuntimeAwaitingBackground,
   isAgentSessionRuntimeBusy,
   isAgentSessionRuntimeCompacting,
+  isAgentSessionRuntimeIdleBehindQueuedTurns,
   isAgentSessionRuntimeTransitioning,
   isAgentSessionRuntimeTurnAdmitted,
   isAgentSessionRuntimeTurnLive,
@@ -277,6 +278,8 @@ const logger = loggerService.withContext('AgentSessionRuntimeService')
 const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
+/** Re-check interval while a queued follow-up launch is parked behind a pending shell-task wake. */
+const PARKED_QUEUED_LAUNCH_CHECK_MS = 1_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
 const USER_STOP_REASONS: ReadonlySet<unknown> = new Set(['user-requested', 'remote-cancel'])
 type NativeInputState = Extract<AgentRuntimeEvent, { type: 'input-state' }>['input']
@@ -1419,11 +1422,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const validated = this.validateShellTaskOwner(owner)
     if (!validated.valid) return { status: 'invalid_owner' }
     const existingEntry = this.entries.get(owner.sessionId)
-    if (
-      existingEntry?.closing ||
-      existingEntry?.stopping ||
-      this.getSessionBusyState(owner.sessionId, { scope: 'foreground' }).busy
-    ) {
+    if (existingEntry?.closing || existingEntry?.stopping || this.isShellWakeBlocked(owner.sessionId)) {
       return { status: 'busy' }
     }
     let connection: AgentRuntimeConnection | undefined
@@ -1432,7 +1431,7 @@ export class AgentSessionRuntimeService extends BaseService {
       const savedReplyModel = rawReplyModel && isUniqueModelId(rawReplyModel) ? rawReplyModel : undefined
       connection = await this.ensureSessionConnection(owner.sessionId, validated.context, savedReplyModel)
     } catch (error) {
-      if (this.getSessionBusyState(owner.sessionId, { scope: 'foreground' }).busy) return { status: 'busy' }
+      if (this.isShellWakeBlocked(owner.sessionId)) return { status: 'busy' }
       return { status: 'failed', reason: error instanceof Error ? error.message : String(error) }
     }
     if (!connection?.submitShellTaskContinuation) return { status: 'failed', reason: 'runtime_unavailable' }
@@ -1451,7 +1450,7 @@ export class AgentSessionRuntimeService extends BaseService {
       entry.stopping ||
       this.isShuttingDown ||
       this.isWriteQuiesced ||
-      this.getSessionBusyState(owner.sessionId, { scope: 'foreground' }).busy
+      this.isShellWakeBlocked(owner.sessionId)
     ) {
       return { status: 'busy' }
     }
@@ -6331,6 +6330,16 @@ export class AgentSessionRuntimeService extends BaseService {
           resolve()
           return
         }
+        if (target.kind === 'queued-turn' && this.hasPendingShellWakeup(entry.sessionId)) {
+          // A pending background-task wake jumps ahead of queued user follow-ups: park the queued
+          // launch (launch-suppressed) and let the delivery idle work start the wake turn first.
+          this.applyRuntimeStateEvent(entry, { type: 'launch-suppressed', target })
+          this.scheduleParkedQueuedLaunchCheck(entry, target)
+          if (this.inFlightTurnStarts.get(entry) === launch) this.inFlightTurnStarts.delete(entry)
+          resolve()
+          this.kickShellWakeDelivery(entry.sessionId)
+          return
+        }
         this.applyRuntimeStateEvent(entry, { type: 'launch-started', target })
         const run = target.kind === 'queued-turn' ? this.startNextTurn(entry) : this.prepareReply(entry, target.turn)
         void run
@@ -6345,6 +6354,66 @@ export class AgentSessionRuntimeService extends BaseService {
       })
     })
     this.inFlightTurnStarts.set(entry, launch)
+  }
+
+  /** Whether the session still has a shell-task wake waiting to be delivered for this session. */
+  private hasPendingShellWakeup(sessionId: string): boolean {
+    try {
+      const tasks = application.get('AgentTaskNotificationService')
+      const conversationId = terminalConversationId.parse(sessionId)
+      return (
+        tasks.peekNextShellWakeupOwner(conversationId) !== undefined ||
+        tasks.nextShellWakeupRetryDelayMs(conversationId) !== undefined ||
+        tasks.listInFlightIdleShellClaims(conversationId).length > 0
+      )
+    } catch {
+      return false
+    }
+  }
+
+  private kickShellWakeDelivery(sessionId: string): void {
+    try {
+      application.get('AgentSessionDeliveryService').kick(sessionId)
+    } catch {
+      // Delivery service unavailable during teardown; the periodic sweep retries.
+    }
+  }
+
+  /** Poll while a queued follow-up launch is parked behind a pending shell-task wake: resume it
+   *  once no wake is pending (wake turn finished, or the wake was dropped/exhausted). */
+  private scheduleParkedQueuedLaunchCheck(
+    entry: AgentSessionRuntimeEntry,
+    target: AgentSessionRuntimeLaunchTarget<AgentSessionRun>
+  ): void {
+    const timer = setTimeout(() => {
+      if (!this.isCurrentEntry(entry) || entry.closing) return
+      const launch = entry.runtimeState.launch
+      if (launch.kind !== 'suppressed' || launch.target !== target) return
+      if (entry.runtimeState.execution.kind !== 'idle' || this.hasPendingShellWakeup(entry.sessionId)) {
+        this.scheduleParkedQueuedLaunchCheck(entry, target)
+        return
+      }
+      this.applyRuntimeStateEvent(entry, { type: 'launch-resumed' })
+    }, PARKED_QUEUED_LAUNCH_CHECK_MS)
+    timer.unref?.()
+  }
+
+  /** Idle apart from queued follow-ups parked behind a pending background-task wake. */
+  private isOnlyQueuedTurnsParked(sessionId: string): boolean {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping || entry.slashCommandRequestId) return false
+    if (this.forks.edits.has(sessionId) || this.workspaceChanges.has(sessionId)) return false
+    return isAgentSessionRuntimeIdleBehindQueuedTurns(entry.runtimeState)
+  }
+
+  private shellWakeBusy(sessionId: string): boolean {
+    if (this.isOnlyQueuedTurnsParked(sessionId)) return false
+    return this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy
+  }
+
+  /** Whether a shell-task wake must wait right now. Queued follow-ups parked behind the wake do not block it. */
+  isShellWakeBlocked(sessionId: string): boolean {
+    return this.shellWakeBusy(sessionId)
   }
 
   private async startNextTurn(entry: AgentSessionRuntimeEntry): Promise<void> {

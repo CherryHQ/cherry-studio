@@ -517,8 +517,11 @@ export class TerminalTools {
     this.notifications.acknowledgeShellCompletions(this.conversationId, thread, tasks)
   }
 
-  claimActiveCompletions(thread: string): ActiveShellCompletionClaim | undefined {
-    const claim = this.notifications.claimActiveShellCompletions(this.conversationId, thread)
+  claimActiveCompletions(
+    thread: string,
+    options?: { excludeWakeupPending?: boolean }
+  ): ActiveShellCompletionClaim | undefined {
+    const claim = this.notifications.claimActiveShellCompletions(this.conversationId, thread, options)
     if (claim) this.activeClaims.add(claim.token)
     return claim
   }

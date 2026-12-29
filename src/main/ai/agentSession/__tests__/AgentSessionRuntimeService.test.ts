@@ -2680,6 +2680,46 @@ describe('AgentSessionRuntimeService', () => {
       expect(entry.runtimeState.queue).toEqual([])
       void service.closeSession('session-1')
     })
+
+    it('parks a queued follow-up behind a pending shell wake and resumes it after the wake clears', async () => {
+      const tasks = defaultServiceInstances.AgentTaskNotificationService as unknown as {
+        peekNextShellWakeupOwner: ReturnType<typeof vi.fn>
+      }
+      const owner = {
+        sessionId: 'session-1',
+        contextId: 'ctx-1',
+        nativeThreadId: '1',
+        replyId: 'assistant-1'
+      }
+      tasks.peekNextShellWakeupOwner.mockReturnValue(owner)
+      try {
+        const service = new AgentSessionRuntimeService()
+        service.beginTurn(baseTurnInput)
+        service.enqueueUserMessage('session-1', userMessage('user-2'))
+        const entry = getEntry(service)
+        mocks.startRuntimeTurn.mockClear()
+
+        service.markTurnTerminal('session-1', 'success')
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        // The queued follow-up is parked: its launch is suppressed while the wake is pending.
+        expect(entry.runtimeState.launch).toEqual({ kind: 'suppressed', target: { kind: 'queued-turn' } })
+        expect(entry.runtimeState.queue.length).toBe(1)
+        expect(mocks.startRuntimeTurn).not.toHaveBeenCalled()
+
+        tasks.peekNextShellWakeupOwner.mockReturnValue(undefined)
+        await vi.waitFor(
+          () => {
+            expect(mocks.startRuntimeTurn).toHaveBeenCalledTimes(1)
+          },
+          { timeout: 4000 }
+        )
+        expect(entry.runtimeState.queue).toEqual([])
+        void service.closeSession('session-1')
+      } finally {
+        tasks.peekNextShellWakeupOwner.mockReturnValue(undefined)
+      }
+    })
   })
 
   it('keeps the active usage source frozen when the agent is edited or deleted mid-turn', () => {
