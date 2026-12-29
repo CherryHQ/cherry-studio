@@ -511,6 +511,7 @@
   "agent.session.local_model.processing": "입력 처리 중 · {{percent}}%",
   "agent.session.mark_active": "완료 표시 취소",
   "agent.session.mark_done": "완료로 표시",
+  "agent.session.message.delete_context_warning": "이 답변은 대화에서 삭제되지만 에이전트의 컨텍스트에는 남습니다. 에이전트가 이후 답변에서 이 내용을 참조할 수 있습니다.",
   "agent.session.new": "새 작업",
   "agent.session.openSubagent": "하위 에이전트 열기",
   "agent.session.pin.title": "작업 고정",

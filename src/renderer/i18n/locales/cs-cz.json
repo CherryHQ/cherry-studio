@@ -511,6 +511,7 @@
   "agent.session.local_model.processing": "Zpracování vstupu · {{percent}} %",
   "agent.session.mark_active": "Zrušit označení jako dokončené",
   "agent.session.mark_done": "Označit jako hotovou",
+  "agent.session.message.delete_context_warning": "Odpověď se odstraní z konverzace, ale zůstane v kontextu agenta. Agent na ni může v dalších odpovědích stále odkazovat.",
   "agent.session.new": "Nová úloha",
   "agent.session.openSubagent": "Otevřít podagenta",
   "agent.session.pin.title": "Připnout úlohu",

@@ -511,6 +511,7 @@
   "agent.session.local_model.processing": "Đang xử lý đầu vào · {{percent}}%",
   "agent.session.mark_active": "Bỏ đánh dấu hoàn thành",
   "agent.session.mark_done": "Đánh dấu hoàn thành",
+  "agent.session.message.delete_context_warning": "Câu trả lời sẽ bị xóa khỏi cuộc trò chuyện nhưng vẫn nằm trong ngữ cảnh của tác nhân. Tác nhân vẫn có thể tham chiếu đến nội dung này trong các câu trả lời sau.",
   "agent.session.new": "Nhiệm vụ mới",
   "agent.session.openSubagent": "Mở agent phụ",
   "agent.session.pin.title": "Ghim nhiệm vụ",

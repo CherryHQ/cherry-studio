@@ -511,6 +511,7 @@
   "agent.session.local_model.processing": "Επεξεργασία εισόδου · {{percent}}%",
   "agent.session.mark_active": "Κατάργηση επισήμανσης ως «Ολοκληρωμένο»",
   "agent.session.mark_done": "Επισήμανση ως «Ολοκληρωμένο»",
+  "agent.session.message.delete_context_warning": "Η απάντηση αφαιρείται από τη συνομιλία, αλλά παραμένει στο πλαίσιο του πράκτορα. Ο πράκτορας μπορεί ακόμα να αναφερθεί σε αυτή σε επόμενες απαντήσεις.",
   "agent.session.new": "Νέα εργασία",
   "agent.session.openSubagent": "Άνοιγμα υπο-πράκτορα",
   "agent.session.pin.title": "Σταθεροποίηση εργασίας",

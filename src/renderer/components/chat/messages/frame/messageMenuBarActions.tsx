@@ -697,11 +697,14 @@ const allowedCommand = indexMenuItems(items)
 
 export function resolveMessageInvocation(context: MessageMenuBarActionContext, id: string, args: unknown) {
   if (typeof args !== 'string' || allowedCommand(args, messageMenuState(context)) !== id) return
-  const { menuConfig, t } = context
+  const { actions, menuConfig, message, t } = context
+  const deleteDescription =
+    id === 'message.delete' ? actions.getDeleteMessageConfirmationDescription?.(message) : undefined
   const confirm =
-    id === 'message.delete' && menuConfig.confirmDeleteMessage
+    id === 'message.delete' && (menuConfig.confirmDeleteMessage || deleteDescription !== undefined)
       ? {
           title: t('message.message.delete.content'),
+          description: deleteDescription,
           confirmText: t('common.delete'),
           cancelText: t('common.cancel'),
           destructive: true

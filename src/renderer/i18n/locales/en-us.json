@@ -511,6 +511,7 @@
   "agent.session.local_model.processing": "Processing input · {{percent}}%",
   "agent.session.mark_active": "Mark as not done",
   "agent.session.mark_done": "Mark as done",
+  "agent.session.message.delete_context_warning": "This removes the reply from the conversation, but it stays in the agent’s context. The agent may still refer to it in later replies.",
   "agent.session.new": "New task",
   "agent.session.openSubagent": "Open subagent",
   "agent.session.pin.title": "Pin task",

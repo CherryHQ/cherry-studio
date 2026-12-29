@@ -511,6 +511,7 @@
   "agent.session.local_model.processing": "Elaborazione dell’input · {{percent}}%",
   "agent.session.mark_active": "Segna come non completata",
   "agent.session.mark_done": "Segna come completata",
+  "agent.session.message.delete_context_warning": "La risposta viene rimossa dalla conversazione, ma rimane nel contesto dell’agente. L’agente potrebbe ancora farvi riferimento nelle risposte successive.",
   "agent.session.new": "Nuova attività",
   "agent.session.openSubagent": "Apri subagente",
   "agent.session.pin.title": "Fissa attività",

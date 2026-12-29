@@ -511,6 +511,7 @@
   "agent.session.local_model.processing": "正在處理輸入 · {{percent}}%",
   "agent.session.mark_active": "取消完成標記",
   "agent.session.mark_done": "標記為已完成",
+  "agent.session.message.delete_context_warning": "這則回覆將從對話中刪除，但仍保留在智慧體的上下文中。智慧體後續仍可能參考這則回覆。",
   "agent.session.new": "新任務",
   "agent.session.openSubagent": "開啟子智能體",
   "agent.session.pin.title": "固定任務",
