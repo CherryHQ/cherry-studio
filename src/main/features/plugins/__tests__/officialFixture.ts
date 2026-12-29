@@ -29,7 +29,7 @@ export async function officialFixture(
   } as const
   const assets = new Map<string, Buffer>()
   const releases: Release[] = []
-  const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
+  const manifest = JSON.parse(readFileSync('scripts/official-plugins/github.example.json', 'utf8'))
   const extra = new Map<string, Buffer>()
   if (entries?.worker) {
     const extension = manifest.extensions['com.cherryai.studio']

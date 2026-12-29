@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-
 import {
   catalogSchema,
   communityExtensionSchema,
@@ -15,6 +12,7 @@ import {
   schemaBase
 } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+import github from './github.example.json'
 
 // A range operator needs a numeric or wildcard operand. The CLI still applies full semver validation.
 function engineRangeSyntax(community: boolean) {
@@ -78,16 +76,16 @@ export function generateSchemas(community = false): Map<string, string> {
       $id: `${schemaBase}/catalog.schema.json`,
       allOf: [{ type: 'object', properties: { releases: { type: 'array', items: syntax } } }]
     },
-    'examples/minimal.json': sample
+    'examples/minimal.json': sample,
+    // Immutable schema tags include this server-only example, independent of GitHub plugin releases.
+    'examples/github.json': {
+      ...github,
+      extensions: { [namespace]: { ...github.extensions[namespace], $schema: extensionId } }
+    }
   }
   const contents = Object.entries(files).map(([path, value]) => [path, JSON.stringify(value, null, 2) + '\n'] as const)
   const artifacts = new Map<string, string>(contents)
-  const github = readFileSync(resolve(__dirname, '../../plugins/github/plugin.json'))
-  parseOfficialManifest(github)
   parseOfficialManifest(artifacts.get('examples/minimal.json')!)
-  // The published example targets this schema snapshot. Released archives keep their original tag.
-  const example = JSON.parse(github.toString('utf8'))
-  example.extensions[namespace].$schema = extensionId
-  artifacts.set('examples/github.json', JSON.stringify(example, null, 2) + '\n')
+  parseOfficialManifest(artifacts.get('examples/github.json')!)
   return artifacts
 }
