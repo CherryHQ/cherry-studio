@@ -1424,12 +1424,19 @@ export class LocalAgentInstallService extends BaseService {
   ): Promise<LocalAgentInstallResult | undefined> {
     const command = await findExecutableInEnv(recipe.manager, { env })
     if (!command) return { ok: false, reason: 'missing_runtime', manager: recipe.manager }
-    if (await this.isManagedPath(command)) return { ok: false, reason: 'managed_runtime', manager: recipe.manager }
+    if (await this.isManagedPath(command))
+      return { ok: false, reason: 'managed_executable', manager: recipe.manager, detail: command }
     // Refuse redirects into Cherry's managed environment, including package-manager config.
-    const target = await this.run(command, recipe.manager === 'npm' ? ['prefix', '--global'] : ['tool', 'dir'], env)
-    const binTarget = recipe.manager === 'uv' ? await this.run(command, ['tool', 'dir', '--bin'], env) : target
-    if ((await this.isManagedPath(target.trim())) || (await this.isManagedPath(binTarget.trim())))
-      return { ok: false, reason: 'managed_runtime', manager: recipe.manager }
+    const target = (
+      await this.run(command, recipe.manager === 'npm' ? ['prefix', '--global'] : ['tool', 'dir'], env)
+    ).trim()
+    const binTarget = recipe.manager === 'uv' ? (await this.run(command, ['tool', 'dir', '--bin'], env)).trim() : target
+    const managedTarget = (await this.isManagedPath(target))
+      ? target
+      : (await this.isManagedPath(binTarget))
+        ? binTarget
+        : undefined
+    if (managedTarget) return { ok: false, reason: 'managed_runtime', manager: recipe.manager, detail: managedTarget }
     logger.info('Installing local agent in system environment', {
       manager: recipe.manager,
       package: recipe.package
@@ -1458,25 +1465,29 @@ export class LocalAgentInstallService extends BaseService {
     if (await this.isManagedPath(plan.command)) {
       return {
         ok: false,
-        reason: 'managed_runtime',
+        reason: 'managed_executable',
+        detail: plan.command,
         ...(plan.manager !== 'pnpm' ? { manager: plan.manager } : {})
       }
     }
     if (plan.manager === 'npm' || plan.manager === 'uv') {
-      const target = await this.run(
-        plan.command,
-        plan.manager === 'npm' ? ['prefix', '--global'] : ['tool', 'dir'],
-        env
-      )
-      const binTarget = plan.manager === 'uv' ? await this.run(plan.command, ['tool', 'dir', '--bin'], env) : target
-      if ((await this.isManagedPath(target.trim())) || (await this.isManagedPath(binTarget.trim())))
-        return { ok: false, reason: 'managed_runtime', manager: plan.manager }
+      const target = (
+        await this.run(plan.command, plan.manager === 'npm' ? ['prefix', '--global'] : ['tool', 'dir'], env)
+      ).trim()
+      const binTarget =
+        plan.manager === 'uv' ? (await this.run(plan.command, ['tool', 'dir', '--bin'], env)).trim() : target
+      const managedTarget = (await this.isManagedPath(target))
+        ? target
+        : (await this.isManagedPath(binTarget))
+          ? binTarget
+          : undefined
+      if (managedTarget) return { ok: false, reason: 'managed_runtime', manager: plan.manager, detail: managedTarget }
     } else if (plan.manager === 'pnpm') {
       const root = (await this.run(plan.command, ['root', '-g'], env)).trim()
-      if (await this.isManagedPath(root)) return { ok: false, reason: 'managed_runtime' }
+      if (await this.isManagedPath(root)) return { ok: false, reason: 'managed_runtime', detail: root }
     } else {
       const root = resolveBunGlobalRoot(env, application.getPath('sys.home'))
-      if (await this.isManagedPath(root)) return { ok: false, reason: 'managed_runtime', manager: 'bun' }
+      if (await this.isManagedPath(root)) return { ok: false, reason: 'managed_runtime', manager: 'bun', detail: root }
     }
     logger.info('Upgrading local agent in system environment', {
       manager: plan.manager,
