@@ -1,5 +1,7 @@
-import { shell } from 'electron'
+import { clipboard, shell } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
 
 const h = vi.hoisted(() => {
   const providerStore = new Map<string, { authConfig?: unknown; isEnabled?: boolean }>()
@@ -50,7 +52,11 @@ vi.mock('@main/core/lifecycle', () => ({
   ServicePhase: () => (target: unknown) => target,
   Phase: { WhenReady: 'whenReady' }
 }))
-vi.mock('electron', () => ({ shell: { openExternal: vi.fn() }, net: { fetch: vi.fn() } }))
+vi.mock('electron', () => ({
+  clipboard: { writeText: vi.fn() },
+  shell: { openExternal: vi.fn() },
+  net: { fetch: vi.fn() }
+}))
 vi.mock('../LoopbackCallbackTransport', () => ({
   LoopbackCallbackTransport: vi.fn(function LoopbackCallbackTransportMock() {
     return h.transportMock
@@ -93,6 +99,26 @@ class TestOAuthRuntimeService extends OAuthRuntimeService {
 
 function seedOAuth(id: string, authConfig: Record<string, unknown>): void {
   h.providerStore.set(id, { authConfig: { type: 'oauth', clientId: 'x', ...authConfig } })
+}
+
+const browserOpenFailed = (windowId: string, providerId = 'codex') => [
+  windowId,
+  'oauth.sign_in.browser_open_failed',
+  { providerId }
+]
+const ipcSend = vi.mocked(application.get('IpcApiService').send)
+
+/** Leaves the sign-in waiting for the browser until the returned function delivers the code. */
+function holdAuthorizationCode(): (code: string) => void {
+  let deliver!: (code: string) => void
+  h.transportMock.waitForAuthorizationCode.mockImplementationOnce(
+    (_state: string, signal: AbortSignal) =>
+      new Promise<string>((resolve, reject) => {
+        deliver = resolve
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+  )
+  return (code) => deliver(code)
 }
 
 const FUTURE = () => Date.now() + 1_000_000
@@ -531,6 +557,79 @@ describe('OAuthRuntimeService', () => {
 
     expect(await outcome).toBeInstanceOf(OAuthSignInCancelledError)
     expect(h.transportMock.close).toHaveBeenCalledOnce()
+  })
+
+  it('keeps waiting when the browser cannot be opened and tells every window observing the sign-in', async () => {
+    const deliverCode = holdAuthorizationCode()
+    vi.mocked(shell.openExternal).mockRejectedValueOnce(new Error('no default browser'))
+    h.clientMock.exchangeCode.mockResolvedValue({ access_token: 'at' })
+
+    const login = service.signIn('win-1', 'codex', 'owner')
+    const observer = service.joinActiveSignIn('win-2', 'codex', 'observer')
+    await vi.waitFor(() => expect(ipcSend.mock.calls).toEqual([browserOpenFailed('win-1'), browserOpenFailed('win-2')]))
+
+    // A window that starts observing after the failure still learns about it.
+    ipcSend.mockClear()
+    const late = service.joinActiveSignIn('win-3', 'codex', 'late')
+    expect(ipcSend.mock.calls).toEqual([browserOpenFailed('win-3')])
+
+    deliverCode('auth-code')
+    await expect(login).resolves.toEqual({ accountId: null })
+    await expect(observer).resolves.toEqual({ status: 'completed', account: { accountId: null } })
+    await expect(late).resolves.toEqual({ status: 'completed', account: { accountId: null } })
+    expect(h.providerStore.get('codex')?.authConfig).toMatchObject({ accessToken: 'at' })
+  })
+
+  it('copies the sign-in link and reopens the browser only for a window observing a waiting sign-in', async () => {
+    holdAuthorizationCode()
+    const outcome = service.signIn('win-1', 'codex', 'owner').catch((error: unknown) => error)
+    await vi.waitFor(() => expect(shell.openExternal).toHaveBeenCalledOnce())
+
+    await expect(service.copySignInLink('win-1', 'codex', 'owner')).resolves.toEqual({ outcome: 'copied' })
+    await expect(service.copySignInLink('win-2', 'codex', 'owner')).resolves.toEqual({ outcome: 'inactive' })
+    await expect(service.copySignInLink('win-1', 'codex', 'other-request')).resolves.toEqual({ outcome: 'inactive' })
+    await expect(service.copySignInLink(null, 'codex', 'owner')).rejects.toThrow(OAuthServiceError)
+    expect(vi.mocked(clipboard.writeText).mock.calls).toEqual([['https://auth/x']])
+
+    vi.mocked(shell.openExternal).mockRejectedValueOnce(new Error('no default browser'))
+    await expect(service.reopenSignInBrowser('win-1', 'codex', 'owner')).resolves.toEqual({ outcome: 'failed' })
+    expect(ipcSend.mock.calls).toEqual([browserOpenFailed('win-1')])
+    await expect(service.reopenSignInBrowser('win-1', 'codex', 'owner')).resolves.toEqual({ outcome: 'opened' })
+    await expect(service.reopenSignInBrowser('win-2', 'codex', 'owner')).resolves.toEqual({ outcome: 'inactive' })
+    expect(vi.mocked(shell.openExternal).mock.calls).toEqual([
+      ['https://auth/x'],
+      ['https://auth/x'],
+      ['https://auth/x']
+    ])
+
+    // Once the browser opened, a later observer is not told about the earlier failure.
+    ipcSend.mockClear()
+    const late = service.joinActiveSignIn('win-3', 'codex', 'late').catch((error: unknown) => error)
+    expect(ipcSend).not.toHaveBeenCalled()
+
+    await service.cancelSignIn('win-1', 'codex', 'owner')
+    expect(await outcome).toBeInstanceOf(OAuthSignInCancelledError)
+    expect(await late).toBeInstanceOf(OAuthSignInCancelledError)
+    await expect(service.copySignInLink('win-1', 'codex', 'owner')).resolves.toEqual({ outcome: 'inactive' })
+    await expect(service.reopenSignInBrowser('win-1', 'codex', 'owner')).resolves.toEqual({ outcome: 'inactive' })
+    expect(clipboard.writeText).toHaveBeenCalledOnce()
+    expect(shell.openExternal).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not report a browser failure that arrives after the sign-in has finished', async () => {
+    let failBrowser!: (error: Error) => void
+    vi.mocked(shell.openExternal).mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        failBrowser = reject
+      })
+    )
+    h.clientMock.exchangeCode.mockResolvedValue({ access_token: 'at' })
+    await service.signIn('win-1', 'codex', 'owner')
+
+    failBrowser(new Error('late failure'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(ipcSend).not.toHaveBeenCalled()
   })
 
   it('cancels while client discovery is pending and allows an immediate retry', async () => {

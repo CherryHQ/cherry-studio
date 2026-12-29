@@ -35,7 +35,7 @@ import { type MiniAppEventSchemas, miniAppRequestSchemas } from './miniApp'
 import { type NavigationEventSchemas, navigationRequestSchemas } from './navigation'
 import { type NotificationEventSchemas, notificationRequestSchemas } from './notification'
 import { nutstoreRequestSchemas } from './nutstore'
-import { oauthRequestSchemas } from './oauth'
+import { type OAuthEventSchemas, oauthRequestSchemas } from './oauth'
 import { openclawRequestSchemas } from './openclaw'
 import { ovmsRequestSchemas } from './ovms'
 import { pdfjsRequestSchemas } from './pdfjs'
@@ -158,6 +158,7 @@ export type IpcEventSchemas = AgentEventSchemas &
   MiniAppEventSchemas &
   NavigationEventSchemas &
   NotificationEventSchemas &
+  OAuthEventSchemas &
   PluginEventSchemas &
   QuickAssistantEventSchemas &
   ScreenshotEventSchemas &

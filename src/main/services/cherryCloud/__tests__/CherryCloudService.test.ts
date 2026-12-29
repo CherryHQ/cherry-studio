@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   appEdition: 'global' as 'cn' | 'global',
   appIsPackaged: false,
   broadcast: vi.fn(),
+  clipboardWriteText: vi.fn(),
   gatewayStart: vi.fn(),
   loopbackOpen: vi.fn(),
   loopbackReceiver: {
@@ -146,6 +147,7 @@ vi.mock('electron', () => ({
     }
   },
   net: { fetch: mocks.netFetch, isOnline: mocks.isOnline },
+  clipboard: { writeText: mocks.clipboardWriteText },
   shell: { openExternal: mocks.openExternal }
 }))
 
@@ -1985,6 +1987,79 @@ describe('CherryCloudService', () => {
     await expect(login).resolves.toMatchObject({ outcome: 'signed-in', status: { phase: 'signed-in' } })
     opened.resolve()
     expect((await service.getStatus()).phase).toBe('signed-in')
+  })
+
+  it('keeps the sign-in waiting when the browser cannot be opened, and a later callback still signs in', async () => {
+    mockAuthorizationFlow()
+    mockModelSync()
+    mocks.openExternal.mockRejectedValueOnce(new Error('no default browser'))
+    const service = await createService()
+
+    const login = service.startLogin()
+    await vi.waitFor(async () =>
+      expect(await service.getStatus()).toMatchObject({ phase: 'authorizing', browserOpenFailed: true })
+    )
+    expect(mocks.broadcast).toHaveBeenCalledWith(
+      'cherry_cloud.status_changed',
+      expect.objectContaining({ phase: 'authorizing', browserOpenFailed: true })
+    )
+
+    await loopbackCallback()(portalCallback())
+
+    await expect(login).resolves.toMatchObject({ outcome: 'signed-in', status: { phase: 'signed-in' } })
+    expect(await service.getStatus()).not.toHaveProperty('browserOpenFailed')
+  })
+
+  it('copies the sign-in link only while a sign-in is waiting for the browser', async () => {
+    const service = await createService()
+    await expect(service.copyLoginLink()).resolves.toEqual({ outcome: 'inactive' })
+
+    await startAuthorization(service)
+    await expect(service.copyLoginLink()).resolves.toEqual({ outcome: 'copied' })
+    expect(mocks.clipboardWriteText.mock.calls).toEqual([[portalStartUrl]])
+
+    await service.cancelLogin()
+    await expect(service.copyLoginLink()).resolves.toEqual({ outcome: 'inactive' })
+    expect(mocks.clipboardWriteText).toHaveBeenCalledOnce()
+  })
+
+  it('reopens the browser for a waiting sign-in until it opens or the sign-in ends', async () => {
+    mocks.openExternal.mockRejectedValueOnce(new Error('no default browser'))
+    const service = await createService()
+    const login = service.startLogin()
+    await vi.waitFor(async () => expect(await service.getStatus()).toMatchObject({ browserOpenFailed: true }))
+
+    mocks.openExternal.mockRejectedValueOnce(new Error('no default browser'))
+    await expect(service.reopenLoginBrowser()).resolves.toEqual({ outcome: 'failed' })
+    expect(await service.getStatus()).toMatchObject({ phase: 'authorizing', browserOpenFailed: true })
+
+    await expect(service.reopenLoginBrowser()).resolves.toEqual({ outcome: 'opened' })
+    expect(await service.getStatus()).toMatchObject({ phase: 'authorizing' })
+    expect(await service.getStatus()).not.toHaveProperty('browserOpenFailed')
+    expect(mocks.openExternal.mock.calls).toEqual([[portalStartUrl], [portalStartUrl], [portalStartUrl]])
+
+    await service.cancelLogin()
+    await expect(login).resolves.toMatchObject({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+    await expect(service.reopenLoginBrowser()).resolves.toEqual({ outcome: 'inactive' })
+    expect(mocks.openExternal).toHaveBeenCalledTimes(3)
+  })
+
+  it('still expires a sign-in whose browser could not be opened', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+      mocks.openExternal.mockRejectedValueOnce(new Error('no default browser'))
+      const service = await createService()
+      const login = service.startLogin()
+      await vi.waitFor(async () => expect(await service.getStatus()).toMatchObject({ browserOpenFailed: true }))
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+      await expect(login).resolves.toMatchObject({ outcome: 'expired', status: { phase: 'signed-out' } })
+      await expect(service.copyLoginLink()).resolves.toEqual({ outcome: 'inactive' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('coalesces concurrent login starts into one authorization and browser launch', async () => {

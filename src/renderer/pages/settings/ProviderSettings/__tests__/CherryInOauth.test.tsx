@@ -21,7 +21,8 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: (...args: any[]) => ipcApiRequestMock(...args)
-  }
+  },
+  useIpcOn: vi.fn()
 }))
 
 const DEFAULT_BALANCE = {
@@ -174,6 +175,7 @@ describe('CherryInOauth', () => {
     })
     ipcApiRequestMock.mockImplementation((route: string, input?: { providerId?: string }) => {
       if (route === 'oauth.has_token') return Promise.resolve(false)
+      if (route === 'oauth.sign_in.copy_link') return Promise.resolve({ outcome: 'copied' })
       if (route === 'oauth.cancel_sign_in' && input?.providerId === 'cherryin') {
         rejectSignIn(new IpcError(oauthErrorCodes.SIGN_IN_CANCELLED))
         return Promise.resolve(undefined)
@@ -196,6 +198,12 @@ describe('CherryInOauth', () => {
     })
 
     const requestId = oauthWithCherryInMock.mock.calls[0][1].requestId
+
+    // While the login waits, its link can be copied for another browser on this computer.
+    await user.click(screen.getByRole('button', { name: /浏览器没有打开|Browser didn't open/ }))
+    await user.click(screen.getByRole('button', { name: /复制登录链接|Copy sign-in link/ }))
+    expect(ipcApiRequestMock).toHaveBeenCalledWith('oauth.sign_in.copy_link', { providerId: 'cherryin', requestId })
+
     await user.click(cancelButton)
 
     await waitFor(() => expect(loginButton).toBeEnabled())
@@ -205,6 +213,7 @@ describe('CherryInOauth', () => {
       requestId
     })
     expect(toast.error).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /浏览器没有打开|Browser didn't open/ })).not.toBeInTheDocument()
   })
 
   it('restores the login action and reports an OAuth failure', async () => {

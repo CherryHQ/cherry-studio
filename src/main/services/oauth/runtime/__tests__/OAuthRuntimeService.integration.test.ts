@@ -139,12 +139,25 @@ describe('OAuth login with a real callback server and token store', () => {
     }
   )
 
-  it('keeps a later callback server alive when a failed browser launch reaches its old timeout', async () => {
+  it('completes the login through the callback server after the browser fails to open', async () => {
+    vi.mocked(shell.openExternal).mockRejectedValueOnce(new Error('Browser launch failed'))
+    const login = service.signIn('window-a', 'cherryin', 'owner')
+    void login.catch(() => {})
+
+    // The link the browser could not open still finishes the login from any browser on this machine.
+    await authorize()
+
+    await expect(login).resolves.toEqual({ accountId: null, apiKeys: 'private-key' })
+  })
+
+  it('keeps a later callback server alive when an abandoned login reaches its old timeout', async () => {
     const staleTimeout = new AbortController()
     vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(staleTimeout.signal)
-    const browserError = new Error('Browser launch failed')
-    vi.mocked(shell.openExternal).mockRejectedValueOnce(browserError)
-    await expect(service.signIn('window-a', 'cherryin', 'failed')).rejects.toHaveProperty('cause', browserError)
+    vi.mocked(shell.openExternal).mockRejectedValueOnce(new Error('Browser launch failed'))
+    const abandoned = service.signIn('window-a', 'cherryin', 'failed').catch((error: unknown) => error)
+    await vi.waitFor(() => expect(shell.openExternal).toHaveBeenCalledOnce())
+    await service.cancelSignIn('window-a', 'cherryin', 'failed')
+    expect(await abandoned).toBeInstanceOf(OAuthSignInCancelledError)
 
     const retry = service.signIn('window-a', 'cherryin', 'retry')
     void retry.catch(() => {})

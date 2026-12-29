@@ -17,6 +17,10 @@ export const oauthHandlers: IpcHandlersFor<typeof oauthRequestSchemas> = {
     mapOAuthSignInCancellation(runtime().joinActiveSignIn(ctx.senderId, providerId, requestId)),
   'oauth.cancel_sign_in': ({ providerId, requestId }, ctx) =>
     runtime().cancelSignIn(ctx.senderId, providerId, requestId),
+  'oauth.sign_in.copy_link': ({ providerId, requestId }, ctx) =>
+    runtime().copySignInLink(ctx.senderId, providerId, requestId),
+  'oauth.sign_in.reopen_browser': ({ providerId, requestId }, ctx) =>
+    runtime().reopenSignInBrowser(ctx.senderId, providerId, requestId),
   'oauth.has_token': ({ providerId }) => runtime().hasToken(providerId),
   'oauth.get_account': ({ providerId }) => runtime().getAccount(providerId),
   'oauth.logout': ({ providerId }) => runtime().logout(providerId),

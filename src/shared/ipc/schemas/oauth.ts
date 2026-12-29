@@ -19,6 +19,10 @@ import { defineRoute } from '../define'
  * `sign_in` and `get_account` return only the account id; OAuth tokens stay in
  * main. Providers without an account concept resolve `{ accountId: null }`.
  *
+ * The authorization link stays in main as well: `sign_in.copy_link` and
+ * `sign_in.reopen_browser` act on it for a window observing the sign-in, and
+ * resolve `inactive` once it is no longer waiting for the browser.
+ *
  * `check_external_login` covers the other login shape — providers whose
  * credential lives in an external CLI's store (`authMethods` includes
  * `'external-cli'`, e.g. Claude Code) rather than an app-held token. It is a
@@ -41,9 +45,22 @@ export const oauthRequestSchemas = {
   'oauth.sign_in': defineRoute({ input: signInObservationInput, output: oauthAccountSchema }),
   'oauth.sign_in.attach': defineRoute({ input: signInObservationInput, output: signInAttachResultSchema }),
   'oauth.cancel_sign_in': defineRoute({ input: signInObservationInput, output: z.void() }),
+  'oauth.sign_in.copy_link': defineRoute({
+    input: signInObservationInput,
+    output: z.object({ outcome: z.enum(['copied', 'inactive']) })
+  }),
+  'oauth.sign_in.reopen_browser': defineRoute({
+    input: signInObservationInput,
+    output: z.object({ outcome: z.enum(['opened', 'failed', 'inactive']) })
+  }),
   'oauth.has_token': defineRoute({ input: providerInput, output: z.boolean() }),
   'oauth.get_account': defineRoute({ input: providerInput, output: oauthAccountSchema }),
   'oauth.logout': defineRoute({ input: providerInput, output: z.void() }),
   'oauth.tokendance.authorize_api_key': defineRoute({ input: z.void(), output: z.string().min(1) }),
   'oauth.check_external_login': defineRoute({ input: providerInput, output: z.boolean() })
+}
+
+export type OAuthEventSchemas = {
+  /** Sent to the windows observing a sign-in whose system browser could not be opened. */
+  'oauth.sign_in.browser_open_failed': { providerId: string }
 }

@@ -19,6 +19,8 @@ const runtimeService = {
   ),
   joinActiveSignIn: vi.fn(() => Promise.resolve({ status: 'completed', account: { accountId: 'acc-1' } })),
   cancelSignIn: vi.fn(() => Promise.resolve()),
+  copySignInLink: vi.fn(() => Promise.resolve({ outcome: 'copied' })),
+  reopenSignInBrowser: vi.fn(() => Promise.resolve({ outcome: 'opened' })),
   hasToken: vi.fn(() => Promise.resolve(true)),
   getAccount: vi.fn(() => Promise.resolve({ accountId: 'acc-1' })),
   logout: vi.fn(() => Promise.resolve())
@@ -86,6 +88,17 @@ describe('oauthHandlers', () => {
   it('dispatches cancel_sign_in with the request id', async () => {
     await oauthHandlers['oauth.cancel_sign_in'](signInObservation, ctx)
     expect(runtimeService.cancelSignIn).toHaveBeenCalledWith('w1', 'codex', 'request-1')
+  })
+
+  it('scopes the sign-in link fallback to the calling window and its request id', async () => {
+    await expect(oauthHandlers['oauth.sign_in.copy_link'](signInObservation, ctx)).resolves.toEqual({
+      outcome: 'copied'
+    })
+    await expect(oauthHandlers['oauth.sign_in.reopen_browser'](signInObservation, ctx)).resolves.toEqual({
+      outcome: 'opened'
+    })
+    expect(runtimeService.copySignInLink).toHaveBeenCalledWith('w1', 'codex', 'request-1')
+    expect(runtimeService.reopenSignInBrowser).toHaveBeenCalledWith('w1', 'codex', 'request-1')
   })
 
   it('dispatches has_token to OAuthRuntimeService', async () => {

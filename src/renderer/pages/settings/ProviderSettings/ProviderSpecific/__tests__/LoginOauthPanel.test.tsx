@@ -1,5 +1,5 @@
 import { MockUseDataApiUtils, mockUseInvalidateCache } from '@test-mocks/renderer/useDataApi'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,8 +11,9 @@ import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
 import LoginOauthPanel from '../LoginOauthPanel'
 
-const { requestMock, tMock, invalidateProviderCacheMock, providerPatchMock } = vi.hoisted(() => ({
+const { requestMock, ipcListeners, tMock, invalidateProviderCacheMock, providerPatchMock } = vi.hoisted(() => ({
   requestMock: vi.fn(),
+  ipcListeners: new Map<string, (payload: unknown) => void>(),
   tMock: (key: string) => key,
   invalidateProviderCacheMock: vi.fn().mockResolvedValue(undefined),
   providerPatchMock: vi.fn().mockResolvedValue(undefined)
@@ -27,7 +28,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: tMock })
 }))
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: (...args: unknown[]) => requestMock(...args) }
+  ipcApi: { request: (...args: unknown[]) => requestMock(...args) },
+  useIpcOn: (event: string, listener: (payload: unknown) => void) => {
+    ipcListeners.set(event, listener)
+  }
 }))
 vi.mock('@cherrystudio/ui', () => ({
   Button: ({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) => (
@@ -217,5 +221,39 @@ describe('LoginOauthPanel', () => {
     await user.click(retryButton)
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('settings.provider.codex.sign_in_success'))
     expect(signInAttempt).toBe(2)
+  })
+
+  it('offers the sign-in link while waiting and reports a browser that could not be opened', async () => {
+    requestMock.mockImplementation((channel: string) => {
+      if (channel === 'oauth.has_token') return Promise.resolve(false)
+      if (channel === 'oauth.sign_in.attach') return Promise.resolve({ status: 'not-found' })
+      if (channel === 'oauth.sign_in') return new Promise(() => {})
+      if (channel === 'oauth.sign_in.copy_link') return Promise.resolve({ outcome: 'copied' })
+      if (channel === 'oauth.sign_in.reopen_browser') return Promise.resolve({ outcome: 'opened' })
+      throw new Error(`unexpected channel: ${channel}`)
+    })
+    const user = userEvent.setup()
+    render(<LoginOauthPanel providerId="codex" i18nNs="codex" />)
+    const signInButton = await screen.findByRole('button', { name: 'settings.provider.codex.sign_in_button' })
+    expect(screen.queryByRole('button', { name: 'auth.browser_fallback.toggle' })).not.toBeInTheDocument()
+
+    await user.click(signInButton)
+    await user.click(await screen.findByRole('button', { name: 'auth.browser_fallback.toggle' }))
+    await user.click(screen.getByRole('button', { name: 'auth.browser_fallback.copy_link' }))
+
+    // The link is addressed by the request this window registered; it never reaches the renderer.
+    const signIn = requestMock.mock.calls.find(([channel]) => channel === 'oauth.sign_in')?.[1]
+    expect(requestMock).toHaveBeenCalledWith('oauth.sign_in.copy_link', signIn)
+    expect(await screen.findByRole('button', { name: 'common.copied' })).toBeInTheDocument()
+
+    // Another provider's failure is not this panel's.
+    act(() => ipcListeners.get('oauth.sign_in.browser_open_failed')?.({ providerId: 'grok-cli' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    act(() => ipcListeners.get('oauth.sign_in.browser_open_failed')?.({ providerId: 'codex' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('auth.browser_fallback.open_failed_title')
+
+    await user.click(screen.getByRole('button', { name: 'auth.browser_fallback.reopen_browser' }))
+    expect(requestMock).toHaveBeenCalledWith('oauth.sign_in.reopen_browser', signIn)
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 })

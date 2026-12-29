@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
 import type {
   CherryCloudAccountPlans,
   CherryCloudAccountReceipt,
@@ -253,6 +254,26 @@ describe('UserAccountPanel', () => {
     expect(await screen.findByRole('menuitem', { name: '取消' })).toBeEnabled()
     expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(false)
+  })
+
+  it('copies the sign-in link from the menu while a sign-in waits for the browser', async () => {
+    vi.stubGlobal('__APP_EDITION__', 'cn')
+    session = { phase: 'signed-out', accountId: null, displayName: null }
+    const startLogin = request.getMockImplementation()!
+    request.mockImplementation(async (route, ...args) =>
+      route === 'cherry_cloud.login.copy_link' ? { ok: true, data: { outcome: 'copied' } } : startLogin(route, ...args)
+    )
+    const user = userEvent.setup()
+    renderAccount(<UserAccountPanel />)
+    const login = await screen.findByRole('menuitem', { name: '登录' })
+    await waitFor(() => expect(login).toBeEnabled())
+    expect(screen.queryByRole('menuitem', { name: '复制登录链接' })).not.toBeInTheDocument()
+
+    await user.click(login)
+    await user.click(await screen.findByRole('menuitem', { name: '复制登录链接' }))
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已复制'))
+    expect(request).toHaveBeenCalledWith('cherry_cloud.login.copy_link', undefined)
   })
 
   it('restores CN sign-in after the account signs out', async () => {

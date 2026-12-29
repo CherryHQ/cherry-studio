@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { AccountsPortalError, type CherryAccount } from '@cherryinternal/accounts-portal/client'
-import { app, net, shell } from 'electron'
+import { app, clipboard, net, shell } from 'electron'
 import { retry } from 'es-toolkit'
 import type { infer as Infer, ZodType } from 'zod'
 
@@ -146,6 +146,9 @@ type PendingAuthorization = {
   issuers: ReadonlySet<string>
   expiresAt: string
   operation: AuthorizationOperation
+  /** Stays in main: windows copy or reopen it through IPC and never read it. */
+  authorizationUrl: string
+  browserOpenFailed: boolean
 }
 type ProductSession = {
   apiOrigin: string
@@ -563,12 +566,20 @@ export class CherryCloudService extends BaseService {
       this.assertAuthorizationOperation(operation)
       const expiresAt = new Date(Date.now() + PORTAL_SIGN_IN_TTL_MS).toISOString()
       loopbackCallback.setExpiresAt(expiresAt)
-      pending = { authorizationId: randomUUID(), signIn, issuers: signInIssuers(started.url), expiresAt, operation }
+      pending = {
+        authorizationId: randomUUID(),
+        signIn,
+        issuers: signInIssuers(started.url),
+        expiresAt,
+        operation,
+        authorizationUrl: started.url,
+        browserOpenFailed: false
+      }
       this.cloudState = { ...this.cloudState, device, pending }
       this.schedulePendingExpiry(pending)
       this.emitStatus()
 
-      await shell.openExternal(started.url)
+      await this.openLoginBrowser(pending)
       this.assertLifecycleGeneration(lifecycleGeneration)
       if (!operation.completion.isResolved) this.assertAuthorizationOperation(operation)
     } catch (error) {
@@ -585,6 +596,42 @@ export class CherryCloudService extends BaseService {
     }
 
     return this.currentStatus()
+  }
+
+  /** A browser that will not open leaves the sign-in waiting: its link works in any browser on this machine. */
+  private async openLoginBrowser(pending: PendingAuthorization): Promise<boolean> {
+    const opened = await abortable(
+      shell.openExternal(pending.authorizationUrl),
+      AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
+    ).then(
+      () => true,
+      (error: unknown) => {
+        logger.warn('Cherry Cloud sign-in could not open the browser', {
+          reason: error instanceof Error ? error.name : typeof error
+        })
+        return false
+      }
+    )
+    if (this.cloudState.pending === pending && pending.browserOpenFailed === opened) {
+      pending.browserOpenFailed = !opened
+      this.emitStatus()
+    }
+    return opened
+  }
+
+  public async copyLoginLink(): Promise<{ outcome: 'copied' | 'inactive' }> {
+    await this.pruneExpiredState()
+    const pending = this.cloudState.pending
+    if (!pending) return { outcome: 'inactive' }
+    await clipboard.writeText(pending.authorizationUrl)
+    return { outcome: 'copied' }
+  }
+
+  public async reopenLoginBrowser(): Promise<{ outcome: 'opened' | 'failed' | 'inactive' }> {
+    await this.pruneExpiredState()
+    const pending = this.cloudState.pending
+    if (!pending) return { outcome: 'inactive' }
+    return { outcome: (await this.openLoginBrowser(pending)) ? 'opened' : 'failed' }
   }
 
   private async openLoopbackCallback(
@@ -885,7 +932,8 @@ export class CherryCloudService extends BaseService {
       return { ...scope, phase: 'signed-in', accountId, displayName }
     }
     if (this.cloudState.pending) {
-      return { ...scope, phase: 'authorizing', accountId: null, displayName: null }
+      const browserOpenFailed = this.cloudState.pending.browserOpenFailed ? { browserOpenFailed: true } : {}
+      return { ...scope, phase: 'authorizing', accountId: null, displayName: null, ...browserOpenFailed }
     }
     return { ...scope, phase: 'signed-out', accountId: null, displayName: null }
   }

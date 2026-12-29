@@ -43,8 +43,8 @@ re-read the table.
 Three pieces, all keyed by `providerId`:
 
 - **`OAuthRuntimeService`** — lifecycle service; the public surface
-  (`signIn` / `joinActiveSignIn` / `cancelSignIn` /
-  `getValidAccessToken` / `logout` / `hasToken` / `getAccount`). Entity-agnostic except for the token store, which
+  (`signIn` / `joinActiveSignIn` / `cancelSignIn` / `copySignInLink` /
+  `reopenSignInBrowser` / `getValidAccessToken` / `logout` / `hasToken` / `getAccount`). Entity-agnostic except for the token store, which
   it constructs internally today (`new ProviderAuthConfigOAuthTokenStore()`)
   rather than taking by injection — the `OAuthTokenStore` interface is the seam
   a future consumer would inject through (see "Extending").
@@ -58,6 +58,22 @@ Token storage sits behind the `OAuthTokenStore` interface
 (`OAuthTokenStore.ts`). Today only `ProviderAuthConfigOAuthTokenStore` exists.
 That interface is the seam that would let a non-provider consumer plug in a
 different backend — see "Extending" below.
+
+## Browser fallback
+
+Opening the system browser is best effort. When it fails, the sign-in keeps
+waiting for the loopback callback until it completes, is cancelled or times out.
+Every window that registered a request id for the sign-in receives
+`oauth.sign_in.browser_open_failed { providerId }`; a window that registers
+later (`oauth.sign_in.attach`, or a repeated `oauth.sign_in`) receives it again
+while the failure stands.
+
+The authorization URL stays in the main process and out of the logs.
+`oauth.sign_in.copy_link` writes it to the clipboard and
+`oauth.sign_in.reopen_browser` opens it again. Both require a request id the
+calling window registered and a sign-in that is still waiting for the browser;
+otherwise they answer `inactive`. The redirect is a loopback address, so the
+link completes the sign-in from any browser on the same computer.
 
 ## Adding a provider
 

@@ -342,6 +342,46 @@ describe('SubscriptionSettings', () => {
     expect(session.cancelLogin).toHaveBeenCalledTimes(1)
   })
 
+  it('lets a waiting sign-in copy its link, and only while it waits', async () => {
+    session.status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: 1 }
+    const { unmount } = renderSettings()
+    expect(screen.queryByRole('button', { name: 'auth.browser_fallback.toggle' })).not.toBeInTheDocument()
+    unmount()
+
+    session.status = { phase: 'authorizing', accountId: null, displayName: null, scopeId: 'out', revision: 2 }
+    requestMock.mockImplementation((route: string) =>
+      Promise.resolve(route === 'cherry_cloud.login.copy_link' ? { outcome: 'copied' } : undefined)
+    )
+    renderSettings()
+
+    await userEvent.click(screen.getByRole('button', { name: 'auth.browser_fallback.toggle' }))
+    await userEvent.click(screen.getByRole('button', { name: 'auth.browser_fallback.copy_link' }))
+
+    expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.copy_link')
+    expect(await screen.findByRole('button', { name: 'common.copied' })).toBeInTheDocument()
+  })
+
+  it('says the browser could not be opened and reopens it on request', async () => {
+    session.status = {
+      phase: 'authorizing',
+      accountId: null,
+      displayName: null,
+      scopeId: 'out',
+      revision: 1,
+      browserOpenFailed: true
+    }
+    requestMock.mockImplementation((route: string) =>
+      Promise.resolve(route === 'cherry_cloud.login.reopen_browser' ? { outcome: 'opened' } : undefined)
+    )
+    renderSettings()
+
+    expect(screen.getByRole('alert')).toHaveTextContent('auth.browser_fallback.open_failed_title')
+    await userEvent.click(screen.getByRole('button', { name: 'auth.browser_fallback.reopen_browser' }))
+
+    expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.reopen_browser')
+    expect(screen.getByRole('button', { name: 'common.cancel' })).toBeEnabled()
+  })
+
   it('words a paid subscription month as ending with the period rather than recovering', async () => {
     const plans = paidPlans('国内订阅')
     plans.entitlements[0].quota_pools = [
