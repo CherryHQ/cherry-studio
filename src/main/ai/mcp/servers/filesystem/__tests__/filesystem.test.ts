@@ -474,6 +474,28 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([false, true])('keeps newer content between matching lines (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-stale-')
+      const target = path.join(root, 'release.md')
+      const current = '## Plan\n- Build\n- Review\n## Owners\n'
+      await fs.writeFile(target, current)
+
+      for (const oldString of ['## Plan\n- Build\n## Owners', '## Plan\n- Build\n- Publish\n## Owners']) {
+        await expect(
+          editTool(
+            {
+              file_path: 'release.md',
+              old_string: oldString,
+              new_string: '## Plan\n- Done\n## Owners',
+              replace_all: replaceAll
+            },
+            root
+          )
+        ).rejects.toThrow('old_string not found')
+        expect(await fs.readFile(target, 'utf8')).toBe(current)
+      }
+    })
+
     it.each([
       ['repeated text at different depths', 'api:\n  retries: 3\nworker:\n  sync:\n    retries: 3\n', 'retries: 3'],
       ['different spacing on one line', 'Team  meeting and Team   meeting', 'Team meeting'],
