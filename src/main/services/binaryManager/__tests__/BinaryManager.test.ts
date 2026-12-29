@@ -3200,12 +3200,53 @@ describe('BinaryManager', () => {
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'core:node@20.0.0', 'npm:mytool@latest'])
     })
 
-    it('refuses managed installation of Code Mate CLIs except DSH repair', async () => {
-      // DSH is the managed-repair exception: the Code page Install button for
-      // deepseek-harness delegates to this managed path (#19313). Other Code
-      // Mate CLIs must still use the system installer.
+    it('refuses managed installation of Code Mate CLIs including DSH via installByName', async () => {
+      // Code CLIs install through the Code page's system installer, never
+      // through installByName — including DSH, whose only managed entry is
+      // the broken-tree repair operation below (#19313).
       await expect(makeService().installByName({ name: 'codex' })).rejects.toThrow('system installer')
+      await expect(makeService().installByName({ name: 'dsh' })).rejects.toThrow('system installer')
       expect(miseArgs()).toEqual([])
+    })
+
+    it('fails closed when DSH managed repair is requested for a non-broken install (#19313)', async () => {
+      // The repair operation re-checks the live application fact under the
+      // mutation mutex: a healthy, absent, or external DSH copy must never be
+      // repaired/shadowed through the managed path.
+      const service = makeService()
+      vi.spyOn(service as any, 'getToolSnapshots').mockResolvedValue({
+        dsh: {
+          name: 'dsh',
+          availability: { source: 'system', path: '/usr/local/bin/dsh' },
+          application: { status: 'absent' }
+        }
+      })
+      const applyDefinition = vi.spyOn(service as any, 'applyDefinition').mockResolvedValue(undefined)
+      await expect(service.repairBrokenManagedDsh()).rejects.toThrow('is not broken')
+      expect(applyDefinition).not.toHaveBeenCalled()
+    })
+
+    it('repairs a broken managed DSH install through the managed path (#19313)', async () => {
+      const service = makeService()
+      vi.spyOn(service as any, 'getToolSnapshots').mockResolvedValue({
+        dsh: {
+          name: 'dsh',
+          availability: { source: 'none' },
+          application: { status: 'broken', version: '0.1.1-rc.2' }
+        }
+      })
+      vi.spyOn(service as any, 'isPeerMissing').mockResolvedValue(true)
+      const applyDefinition = vi.spyOn(service as any, 'applyDefinition').mockResolvedValue(undefined)
+      await expect(service.repairBrokenManagedDsh()).resolves.toBeUndefined()
+      expect(applyDefinition).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'dsh' }),
+        undefined,
+        expect.anything(),
+        {
+          forceCleanReinstall: true,
+          cleanVersion: '0.1.1-rc.2'
+        }
+      )
     })
   })
 

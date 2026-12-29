@@ -219,8 +219,12 @@ export function readGenUi(
       for (const line of displayLines(element)) {
         if (!line) continue
         if (text) text += '\n'
-        text += line.slice(0, limit - text.length)
-        if (text.length >= limit) break fallback
+        const end = Math.min(line.length, limit - text.length)
+        const high = line.charCodeAt(end - 1)
+        const low = line.charCodeAt(end)
+        const boundary = high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? end - 1 : end
+        text += line.slice(0, boundary)
+        if (boundary < line.length || text.length >= limit) break fallback
       }
     }
     return text ? readGenUi({ elements: [{ id: '$text', type: 'Text', props: { text } }] }) : undefined

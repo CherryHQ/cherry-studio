@@ -1373,13 +1373,13 @@ else process.exit(1);
       }
       return base
     })
-    const installByName = vi.fn(async ({ name }: { name: string }) => {
-      expect(name).toBe('dsh')
+    const repairBrokenManagedDsh = vi.fn(async (targetVersion?: string) => {
+      expect(targetVersion).toBeUndefined()
       state.managed.dsh = '/managed/dsh'
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const result = await new LocalAgentInstallService().install('deepseek-harness')
-    expect(installByName).toHaveBeenCalledWith({ name: 'dsh' })
+    expect(repairBrokenManagedDsh).toHaveBeenCalledWith(undefined)
     expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
   })
@@ -1390,7 +1390,7 @@ else process.exit(1);
     // `dsh` on the user's shell PATH.
     state.name = 'dsh'
     const binaryManager = application.get('BinaryManager') as any
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       throw new Error('managed repair must not run for first-time installs')
     })
     const getToolSnapshots = vi.fn(async (names: string[]) => {
@@ -1405,9 +1405,9 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const result = await new LocalAgentInstallService().install('deepseek-harness')
-    expect(installByName).not.toHaveBeenCalled()
+    expect(repairBrokenManagedDsh).not.toHaveBeenCalled()
     expect(result).toMatchObject({ ok: true, reused: false })
     const calls = await installCalls()
     expect(calls).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
@@ -1420,7 +1420,7 @@ else process.exit(1);
     // PATH. The Code page Install action (install()) owns the managed repair.
     state.name = 'dsh'
     const binaryManager = application.get('BinaryManager') as any
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       throw new Error('managed repair must not run for global installCli requests')
     })
     const getToolSnapshots = vi.fn(async (names: string[]) => {
@@ -1435,9 +1435,9 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const result = await new LocalAgentInstallService().installCli({ name: 'dsh' })
-    expect(installByName).not.toHaveBeenCalled()
+    expect(repairBrokenManagedDsh).not.toHaveBeenCalled()
     expect(result).toMatchObject({ ok: true, reused: false })
     const calls = await installCalls()
     expect(calls).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
@@ -1459,7 +1459,7 @@ else process.exit(1);
     await writeFile(path.join(directory, 'bin.js'), 'installed')
     await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
     const binaryManager = application.get('BinaryManager') as any
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       throw new Error('managed repair must not run for system-owned upgrades')
     })
     const getToolSnapshots = vi.fn(async (names: string[]) => {
@@ -1478,9 +1478,9 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const result = await new LocalAgentInstallService().install('deepseek-harness', '0.2.1')
-    expect(installByName).not.toHaveBeenCalled()
+    expect(repairBrokenManagedDsh).not.toHaveBeenCalled()
     expect(result).toMatchObject({ ok: true, reused: false })
     const calls = await installCalls()
     expect(calls).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@0.2.1']])
@@ -1505,7 +1505,7 @@ else process.exit(1);
     await writeFile(path.join(directory, 'bin.js'), 'installed')
     await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
     const binaryManager = application.get('BinaryManager') as any
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       throw new Error('managed repair must not run for system-owned upgrades')
     })
     const getToolSnapshots = vi.fn(async (names: string[]) => {
@@ -1522,7 +1522,7 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const service = new LocalAgentInstallService()
     const installTimeouts: (number | undefined)[] = []
     const installEnvs: Record<string, string>[] = []
@@ -1535,7 +1535,7 @@ else process.exit(1);
       return run(...args)
     })
     const result = await service.install('deepseek-harness', '0.2.1')
-    expect(installByName).not.toHaveBeenCalled()
+    expect(repairBrokenManagedDsh).not.toHaveBeenCalled()
     expect(result).toMatchObject({ ok: true, reused: false })
     expect(installTimeouts).toEqual([30 * 60_000, 30 * 60_000])
     expect(installEnvs.map((env) => env.NPM_CONFIG_LEGACY_PEER_DEPS)).toEqual(['false', 'false'])
@@ -1549,7 +1549,7 @@ else process.exit(1);
     state.name = 'dsh'
     await writeRunnableStub(path.join(state.root, 'dsh'))
     const binaryManager = application.get('BinaryManager') as any
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       throw new Error('managed repair must not run when ownership is unknown')
     })
     const getToolSnapshots = vi.fn(async (names: string[]) => {
@@ -1566,13 +1566,13 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     // Fail the real `npm root --global` subprocess instead of mocking
     // resolveUpgradePlan: a swallowed probe failure must not be treated as
     // conclusive non-ownership that authorizes the managed repair.
     state.env.FAIL_ROOT = '1'
     const result = await new LocalAgentInstallService().install('deepseek-harness', '0.2.1')
-    expect(installByName).not.toHaveBeenCalled()
+    expect(repairBrokenManagedDsh).not.toHaveBeenCalled()
     expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
   })
 
@@ -1591,8 +1591,7 @@ else process.exit(1);
     await writeFile(path.join(directory, 'bin.js'), 'installed')
     await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
     const binaryManager = application.get('BinaryManager') as any
-    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
-      expect(name).toBe('dsh')
+    const repairBrokenManagedDsh = vi.fn(async (targetVersion?: string) => {
       expect(targetVersion).toBe('0.2.1')
       state.managed.dsh = '/managed/dsh'
     })
@@ -1610,11 +1609,11 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const service = new LocalAgentInstallService()
     vi.spyOn(service as any, 'resolveUpgradePlan').mockResolvedValue(undefined)
     const result = await service.install('deepseek-harness', '0.2.1')
-    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: '0.2.1' })
+    expect(repairBrokenManagedDsh).toHaveBeenCalledWith('0.2.1')
     expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
   })
 
@@ -1626,8 +1625,7 @@ else process.exit(1);
     const repairedVersion = '0.2.1'
     const binaryManager = application.get('BinaryManager') as any
     let repaired = false
-    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
-      expect(name).toBe('dsh')
+    const repairBrokenManagedDsh = vi.fn(async (targetVersion?: string) => {
       expect(targetVersion).toBe('latest')
       repaired = true
       state.managed.dsh = '/managed/dsh'
@@ -1652,9 +1650,9 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const result = await new LocalAgentInstallService().install('deepseek-harness', 'latest')
-    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: 'latest' })
+    expect(repairBrokenManagedDsh).toHaveBeenCalledWith('latest')
     expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
   })
 
@@ -1667,8 +1665,7 @@ else process.exit(1);
     const binaryManager = application.get('BinaryManager') as any
     let repaired = false
     let postRepairCalls = 0
-    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
-      expect(name).toBe('dsh')
+    const repairBrokenManagedDsh = vi.fn(async (targetVersion?: string) => {
       expect(targetVersion).toBe('latest')
       repaired = true
       state.managed.dsh = '/managed/dsh'
@@ -1706,9 +1703,9 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const result = await new LocalAgentInstallService().install('deepseek-harness', 'latest')
-    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: 'latest' })
+    expect(repairBrokenManagedDsh).toHaveBeenCalledWith('latest')
     expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
   })
 
@@ -1728,8 +1725,7 @@ else process.exit(1);
     await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
     const binaryManager = application.get('BinaryManager') as any
     let repaired = false
-    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
-      expect(name).toBe('dsh')
+    const repairBrokenManagedDsh = vi.fn(async (targetVersion?: string) => {
       expect(targetVersion).toBe('latest')
       repaired = true
       state.managed.dsh = '/managed/dsh'
@@ -1758,10 +1754,10 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const service = new LocalAgentInstallService()
     const result = await service.install('deepseek-harness', 'latest')
-    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: 'latest' })
+    expect(repairBrokenManagedDsh).toHaveBeenCalledWith('latest')
     expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
   })
 
@@ -1777,8 +1773,7 @@ else process.exit(1);
     })
     let repaired = false
     let postRepairSnapshots = 0
-    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
-      expect(name).toBe('dsh')
+    const repairBrokenManagedDsh = vi.fn(async (targetVersion?: string) => {
       expect(targetVersion).toBe('latest')
       repaired = true
       state.managed.dsh = '/managed/dsh'
@@ -1809,11 +1804,11 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const service = new LocalAgentInstallService()
     ;(service as any).onInit()
     const installing = service.install('deepseek-harness', 'latest')
-    await vi.waitFor(() => expect(installByName).toHaveBeenCalled())
+    await vi.waitFor(() => expect(repairBrokenManagedDsh).toHaveBeenCalled())
     // Wait until the verification lookup is pending (preflight, pre-repair
     // detection, post-repair discovery, then the version lookup).
     await vi.waitFor(() => {
@@ -1841,7 +1836,7 @@ else process.exit(1);
       releaseDiscovery = resolve
     })
     let repaired = false
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       state.managed.dsh = '/managed/dsh'
       repaired = true
     })
@@ -1860,11 +1855,11 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const service = new LocalAgentInstallService()
     ;(service as any).onInit()
     const installing = service.install('deepseek-harness')
-    await vi.waitFor(() => expect(installByName).toHaveBeenCalled())
+    await vi.waitFor(() => expect(repairBrokenManagedDsh).toHaveBeenCalled())
     // Wait until the post-repair follow-up is pending (a snapshot call after
     // the managed repair started).
     await vi.waitFor(() => {
@@ -1891,7 +1886,7 @@ else process.exit(1);
     const gate = new Promise<void>((resolve) => {
       releaseRepair = resolve
     })
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       await gate
       state.managed.dsh = '/managed/dsh'
     })
@@ -1905,12 +1900,12 @@ else process.exit(1);
       }
       return base
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const service = new LocalAgentInstallService()
     ;(service as any).onInit()
     const installing = service.install('deepseek-harness')
     // Let the delegated repair start, then abort as onStop does.
-    await vi.waitFor(() => expect(installByName).toHaveBeenCalled())
+    await vi.waitFor(() => expect(repairBrokenManagedDsh).toHaveBeenCalled())
     const stopping = (service as any).onStop()
     await expect(
       Promise.race([stopping, new Promise((_, reject) => setTimeout(() => reject(new Error('stop timed out')), 2000))])
@@ -1941,10 +1936,10 @@ else process.exit(1);
       }
       return base
     })
-    const installByName = vi.fn(async () => {
+    const repairBrokenManagedDsh = vi.fn(async () => {
       throw new Error('managed repair must not run after preflight abort')
     })
-    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, repairBrokenManagedDsh })
     const service = new LocalAgentInstallService()
     ;(service as any).onInit()
     const installing = service.install('deepseek-harness')
@@ -1962,7 +1957,7 @@ else process.exit(1);
       ])
     ).resolves.toMatchObject({ ok: false, reason: 'stopping' })
     releaseSnapshot()
-    expect(installByName).not.toHaveBeenCalled()
+    expect(repairBrokenManagedDsh).not.toHaveBeenCalled()
   })
 
   it('releases DSH preflight abort listeners after completed checks (#19313)', async () => {
@@ -2006,7 +2001,7 @@ else process.exit(1);
     const binaryManager = application.get('BinaryManager') as any
     MockApplicationUtils.setService('BinaryManager', {
       ...binaryManager,
-      installByName: vi.fn(async () => {
+      repairBrokenManagedDsh: vi.fn(async () => {
         throw new Error('managed repair unavailable for system-only')
       })
     })
@@ -2030,7 +2025,7 @@ else process.exit(1);
     const binaryManager = application.get('BinaryManager') as any
     MockApplicationUtils.setService('BinaryManager', {
       ...binaryManager,
-      installByName: vi.fn(async () => {
+      repairBrokenManagedDsh: vi.fn(async () => {
         throw new Error('managed repair unavailable for system-only')
       })
     })

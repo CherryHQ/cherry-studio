@@ -21,11 +21,11 @@ cat > plugins/second/emit.sh <<'BUILD'
 set -eu
 out=$CHERRY_PLUGIN_OUT_DIR
 echo "$out" >> runs
-mkdir -p "$out/com.cherryai.studio/ui"
+mkdir -p "$out/com.cherryai.studio/server"
 cp plugin.json "$out/plugin.json"
 if [[ -f changed ]]; then echo >> "$out/plugin.json"; fi
-echo 'export default {}' > "$out/com.cherryai.studio/ui/index.mjs"
-if [[ -f unstable ]]; then echo "// $out" >> "$out/com.cherryai.studio/ui/index.mjs"; fi
+echo 'export default {}' > "$out/com.cherryai.studio/server/index.mjs"
+if [[ -f unstable ]]; then echo "// $out" >> "$out/com.cherryai.studio/server/index.mjs"; fi
 BUILD
 
 reproduce() { node --import "$loader" "$root/scripts/official-plugins/reproduce.ts" "$1" "$2"; }

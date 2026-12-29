@@ -202,11 +202,10 @@ function normalizeAskUserQuestions(questions: AskUserQuestionInput['questions'] 
   return questions.flatMap((item) => {
     if (!isPlainRecord(item) || typeof item.question !== 'string' || !item.question.trim()) return []
     const options = Array.isArray(item.options)
-      ? item.options.flatMap((option) => {
+      ? item.options.flatMap((option: unknown) => {
           if (!isPlainRecord(option) || typeof option.label !== 'string' || !option.label.trim()) return []
-          const rawOption: Record<string, unknown> = option
           const recommended =
-            rawOption.recommended === true || rawOption.isRecommended === true || rawOption.is_recommended === true
+            option.recommended === true || option.isRecommended === true || option.is_recommended === true
           return [
             {
               label: option.label,

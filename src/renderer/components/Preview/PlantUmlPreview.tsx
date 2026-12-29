@@ -48,9 +48,8 @@ const PlantUmlPreview = ({
           setSvgs([])
         } else {
           const firstSvg = result.svgs[0]
-          if (!firstSvg || !firstSvg.trim()) {
+          if (!firstSvg) {
             setSvgs([])
-            onImageReadyChange?.(false)
             setError(t('error.render.block'))
           } else {
             setSvgs(result.svgs)

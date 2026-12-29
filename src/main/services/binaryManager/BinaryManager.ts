@@ -389,6 +389,7 @@ export class BinaryManager extends BaseService {
   private readonly activeMutations = new Map<
     string,
     | { action: 'installByName'; targetVersion?: string; promise: Promise<void> }
+    | { action: 'repairBrokenManagedDsh'; targetVersion?: string; promise: Promise<void> }
     | { action: 'addCustom'; definition: CustomToolDefinition; promise: Promise<void> }
     | { action: 'remove'; definitionOnly: boolean; promise: Promise<BinaryRemoveResult> }
   >()
@@ -573,21 +574,99 @@ export class BinaryManager extends BaseService {
     return found
   }
 
-  private async listMiseInstalls(signal?: AbortSignal): Promise<Record<string, MiseInstallEntry[]>> {
-    const { stdout } = await this.runMise(['ls', '--json'], { signal })
-    const parsed: unknown = JSON.parse(stdout)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('mise ls --json returned a non-object shape')
+  private activeMiseMutations = 0
+  private miseInstallsCache: {
+    miseBin: string
+    value: Record<string, MiseInstallEntry[]>
+    expiresAt: number
+  } | null = null
+  private miseInstallsInflight: {
+    miseBin: string
+    promise: Promise<Record<string, MiseInstallEntry[]>>
+  } | null = null
+
+  /** Clears the short-lived `mise ls --json` cache so manual re-detect reads fresh state. */
+  public invalidateMiseInstallsCache(): void {
+    this.miseInstallsCache = null
+    this.miseInstallsInflight = null
+  }
+
+  private async withMiseMutation<T>(fn: () => Promise<T>): Promise<T> {
+    this.activeMiseMutations++
+    this.bumpMutationRevision()
+    try {
+      return await fn()
+    } finally {
+      this.activeMiseMutations = Math.max(0, this.activeMiseMutations - 1)
+      this.bumpMutationRevision()
     }
-    for (const [spec, entries] of Object.entries(parsed)) {
-      if (!Array.isArray(entries)) throw new Error(`mise ls --json returned invalid entries for ${spec}`)
-      for (const entry of entries) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-          throw new Error(`mise ls --json returned an invalid install for ${spec}`)
+  }
+
+  private async listMiseInstalls(
+    signal?: AbortSignal,
+    options?: { allowCache?: boolean }
+  ): Promise<Record<string, MiseInstallEntry[]>> {
+    signal?.throwIfAborted()
+    const miseBin = this.miseBin ?? ''
+    const allowCache = options?.allowCache === true
+    if (
+      allowCache &&
+      this.activeMiseMutations === 0 &&
+      this.miseInstallsCache &&
+      this.miseInstallsCache.miseBin === miseBin &&
+      this.miseInstallsCache.expiresAt > Date.now()
+    ) {
+      return { ...this.miseInstallsCache.value }
+    }
+    const fetchFresh = async (): Promise<Record<string, MiseInstallEntry[]>> => {
+      const startRevision = this.mutationRevision
+      const { stdout } = await this.runMise(['ls', '--json'])
+      const parsed: unknown = JSON.parse(stdout)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('mise ls --json returned a non-object shape')
+      }
+      for (const [spec, entries] of Object.entries(parsed)) {
+        if (!Array.isArray(entries)) throw new Error(`mise ls --json returned invalid entries for ${spec}`)
+        for (const entry of entries) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new Error(`mise ls --json returned an invalid install for ${spec}`)
+          }
         }
       }
+      const value = parsed as Record<string, MiseInstallEntry[]>
+      // Never cache snapshots captured before or during a mise mutation.
+      if (this.activeMiseMutations === 0 && this.mutationRevision === startRevision) {
+        this.miseInstallsCache = { miseBin, value, expiresAt: Date.now() + 30_000 }
+      }
+      return value
     }
-    return parsed as Record<string, MiseInstallEntry[]>
+
+    if (!allowCache) {
+      return { ...(await fetchFresh()) }
+    }
+    if (!this.miseInstallsInflight || this.miseInstallsInflight.miseBin !== miseBin) {
+      const promise = fetchFresh().finally(() => {
+        if (this.miseInstallsInflight?.promise === promise) this.miseInstallsInflight = null
+      })
+      this.miseInstallsInflight = { miseBin, promise }
+    }
+    const shared = this.miseInstallsInflight.promise
+    if (!signal) return { ...(await shared) }
+    const result = await new Promise<Record<string, MiseInstallEntry[]>>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      shared.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        }
+      )
+    })
+    return { ...result }
   }
 
   /**
@@ -943,7 +1022,7 @@ export class BinaryManager extends BaseService {
     let queryFailed = false
     if (this.miseBin) {
       try {
-        Object.assign(installed, await this.listMiseInstalls(signal))
+        Object.assign(installed, await this.listMiseInstalls(signal, { allowCache: true }))
       } catch (err) {
         signal?.throwIfAborted()
         queryFailed = true
@@ -2242,6 +2321,8 @@ export class BinaryManager extends BaseService {
    */
   private bumpMutationRevision() {
     this.mutationRevision++
+    this.miseInstallsCache = null
+    this.miseInstallsInflight = null
     try {
       application.get('CacheService').deleteShared('feature.binary.latest_versions')
     } catch (err) {
@@ -2414,13 +2495,10 @@ export class BinaryManager extends BaseService {
    */
   installByName(request: BinaryInstallByNameRequest): Promise<void> {
     const { name, targetVersion } = request
-    // Code CLIs install through the Code page's system installer — except DSH.
-    // A truncated managed DSH install (missing dsh-scope) is repaired through
-    // this managed path with a 30-minute budget and peer-gated clean reinstall;
-    // the Code page Install button for deepseek-harness delegates here (#19313).
-    // Dependencies still hides Code CLIs, so this exception only serves that
-    // delegation and direct callers that target the managed DSH recipe.
-    if (CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name] && name !== 'dsh') {
+    // Code CLIs install through the Code page's system installer, never through
+    // this managed route — including DSH, whose only managed entry is the
+    // broken-tree repair below (#19313).
+    if (CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]) {
       return Promise.reject(new Error('Code Mate CLIs must use the system installer'))
     }
     if (targetVersion && !TOOL_KEY_RE.test(targetVersion)) {
@@ -2429,10 +2507,44 @@ export class BinaryManager extends BaseService {
     if (!this.resolveDefinition(name)) {
       return Promise.reject(new Error(`Unknown tool: ${name}`))
     }
+    return this.startNameInstall(name, targetVersion, 'installByName', false)
+  }
+
+  /**
+   * Repair a truncated managed DSH install (missing dsh-scope) through the
+   * managed path with its 30-minute budget and peer-gated clean reinstall.
+   * This is BinaryManager's own repair operation, not a system-install route:
+   * the live application fact re-checked under the mutation mutex must be
+   * `broken`, so first-time installs and healthy/external copies fail closed
+   * here and stay with the Code page's system installer (#19313).
+   * `LocalAgentInstallService` delegates only to this method — never to
+   * `installByName()` — and only after its own broken-snapshot preflight.
+   */
+  repairBrokenManagedDsh(targetVersion?: string): Promise<void> {
+    if (targetVersion && !TOOL_KEY_RE.test(targetVersion)) {
+      return Promise.reject(new Error(`Invalid tool version: ${targetVersion}`))
+    }
+    if (!this.resolveDefinition('dsh')) {
+      return Promise.reject(new Error('Unknown tool: dsh'))
+    }
+    return this.startNameInstall('dsh', targetVersion, 'repairBrokenManagedDsh', true)
+  }
+
+  private startNameInstall(
+    name: string,
+    targetVersion: string | undefined,
+    action: 'installByName' | 'repairBrokenManagedDsh',
+    requireBroken: boolean
+  ): Promise<void> {
     const active = this.activeMutations.get(name)
     if (active) {
       // Dedupe compares name (map key), action, and one-shot target.
-      if (active.action === 'installByName' && active.targetVersion === targetVersion) return active.promise
+      if (
+        active.action === action &&
+        (active.action === 'installByName' || active.action === 'repairBrokenManagedDsh') &&
+        active.targetVersion === targetVersion
+      )
+        return active.promise
       return Promise.reject(
         new Error(
           active.action === 'remove' ? `Tool ${name} is already removing` : `Tool ${name} is already installing`
@@ -2453,8 +2565,12 @@ export class BinaryManager extends BaseService {
     // Publish before queuing on the global mutex so every renderer can render the
     // operation while another tool holds mise's process-wide lock.
     this.setOperation(name, { status: 'installing' })
-    const promise = this.installByNameImpl(name, targetVersion)
-    this.activeMutations.set(name, { action: 'installByName', targetVersion, promise })
+    const promise = this.installByNameImpl(name, targetVersion, requireBroken)
+    if (action === 'installByName') {
+      this.activeMutations.set(name, { action, targetVersion, promise })
+    } else {
+      this.activeMutations.set(name, { action, targetVersion, promise })
+    }
     void promise
       .finally(() => {
         if (this.activeMutations.get(name)?.promise === promise) this.activeMutations.delete(name)
@@ -2463,7 +2579,11 @@ export class BinaryManager extends BaseService {
     return promise
   }
 
-  private async installByNameImpl(name: string, targetVersion: string | undefined): Promise<void> {
+  private async installByNameImpl(
+    name: string,
+    targetVersion: string | undefined,
+    requireBroken: boolean
+  ): Promise<void> {
     const outcome = await this.mutationMutex.runExclusive(
       async (): Promise<{ kind: 'done' } | { kind: 'reject' | 'failed'; error: string }> => {
         try {
@@ -2484,6 +2604,11 @@ export class BinaryManager extends BaseService {
             const reason = snapshot.application?.status === 'unknown' ? snapshot.application.reason : 'query_failed'
             return { kind: 'failed', error: `Cannot determine ${name} state: ${reason}` }
           }
+          // Managed repair is broken-only: re-checked here under the mutex so a
+          // stale caller preflight cannot authorize repairing (or shadowing) a
+          // healthy, absent, or external copy (#19313).
+          if (requireBroken && status !== 'broken')
+            return { kind: 'failed', error: `Tool ${name} is not broken; managed repair unavailable` }
           if (status === 'applied' && !targetVersion) return { kind: 'done' }
           // External copies must satisfy explicit targets without creating a managed shadow.
           if (status === 'absent' && (source === 'bundled' || source === 'system')) {
@@ -2509,9 +2634,6 @@ export class BinaryManager extends BaseService {
 
           // Name-only installs never persist the resolved version into Preference.
           const definitions = await this.appliedRuntimeDefinitions(this.getCustomDefinitions())
-          // Invalidate before invoking mise: a failed command may still have made a
-          // partial backend change, which must also stale any in-flight latest batch.
-          this.bumpMutationRevision()
           // A broken required-peer install (e.g. DSH missing dsh-scope) still
           // reports an active version, so a plain `mise use` would no-op.
           // Force a clean reinstall so Retry actually repairs the tree (#19313).
@@ -2529,7 +2651,10 @@ export class BinaryManager extends BaseService {
               })
             }
           }
-          await this.applyDefinition(definition, targetVersion, definitions, { forceCleanReinstall, cleanVersion })
+          // Invalidate before and after invoking mise so concurrent snapshots never outlive a mutation.
+          await this.withMiseMutation(() =>
+            this.applyDefinition(definition, targetVersion, definitions, { forceCleanReinstall, cleanVersion })
+          )
           return { kind: 'done' }
         } catch (err) {
           return { kind: 'failed', error: err instanceof Error ? err.message : String(err) }
@@ -2652,11 +2777,8 @@ export class BinaryManager extends BaseService {
           // resolved version.
           try {
             const definitions = await this.appliedRuntimeDefinitions(this.getCustomDefinitions())
-            // Persistence already invalidated earlier batches; bump again before
-            // backend work so a batch started after that write cannot survive a
-            // partial or successful mise mutation.
-            this.bumpMutationRevision()
-            await this.applyDefinition(definition, undefined, definitions)
+            // Invalidate before and after backend work so concurrent snapshots cannot survive a mutation.
+            await this.withMiseMutation(() => this.applyDefinition(definition, undefined, definitions))
             return { ok: true }
           } catch (err) {
             return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -3024,17 +3146,18 @@ export class BinaryManager extends BaseService {
       }
 
       try {
-        // Invalidate before destructive commands because a later failure can leave
-        // the backend partially changed.
-        this.bumpMutationRevision()
-        await this.runMise(['unuse', '-g', definition.tool])
-        await this.runMise(['uninstall', '--all', definition.tool])
-        const legacySpecs = await this.listLegacyInstalledSpecs(definition.tool)
-        for (const spec of legacySpecs) {
-          await this.runMise(['unuse', '-g', spec])
-          await this.runMise(['uninstall', '--all', spec])
-        }
-        await this.runMise(['reshim'])
+        // Invalidate before and after destructive commands because partial failures change backend state.
+        const legacySpecs = await this.withMiseMutation(async () => {
+          await this.runMise(['unuse', '-g', definition.tool])
+          await this.runMise(['uninstall', '--all', definition.tool])
+          const specs = await this.listLegacyInstalledSpecs(definition.tool)
+          for (const spec of specs) {
+            await this.runMise(['unuse', '-g', spec])
+            await this.runMise(['uninstall', '--all', spec])
+          }
+          await this.runMise(['reshim'])
+          return specs
+        })
         const specs = [definition.tool, ...legacySpecs]
         for (const spec of specs) {
           if (await this.isMiseToolAbsent(spec)) continue

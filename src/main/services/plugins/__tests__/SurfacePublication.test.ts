@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
 import type { SurfaceDeclaration, SurfaceProvider, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
-import { surfaceReading } from '@shared/utils/pluginSurfaces'
+import { surfaceDeclaration, surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfacePublication } from '../SurfacePublication'
 
@@ -30,9 +30,10 @@ function fixture(header?: SurfaceDeclaration['header']) {
   const provider: SurfaceProvider = {
     declaration: {
       header,
-      badge: { id: 'count', label: 'Checks' },
-      summary: { id: 'list', label: 'Summary' },
-      routes: [{ id: 'detail', label: 'Details' }]
+      badge: { id: 'count', labelKey: 'Checks' },
+      summary: { id: 'list', labelKey: 'Summary' },
+      routes: [{ id: 'detail' }],
+      panel: { id: 'page', titleKey: 'Details' }
     },
     identity: async () => identity,
     read
@@ -75,7 +76,7 @@ it('binds a composed header and summary to one revision without exposing the nav
   const result = { ...snapshot(40), header, summaryCount: 1, actions: snapshot(40, 52).actions }
   plain.read.mockResolvedValueOnce(result)
   await expect(plain.publication.read(windowA, scope, signal)).rejects.toThrow(/Undeclared/)
-  const { publication, read } = fixture({ id: 'shortcuts', label: 'Shortcuts' })
+  const { publication, read } = fixture({ id: 'shortcuts', labelKey: 'Shortcuts' })
   read.mockResolvedValueOnce(result)
   const reading = surfaceReading.parse(await publication.read(windowA, scope, signal))
   expect(reading).toMatchObject({ header, summaryCount: 1, refs: ['pr-40', 'pr-52'] })
@@ -154,13 +155,10 @@ it('refuses incomplete replacement groups and pauses actions while disconnected'
         ...provider,
         declaration: {
           ...provider.declaration,
-          routes: [
-            { id: 'detail', label: 'A' },
-            { id: 'detail', label: 'B' }
-          ]
+          routes: [{ id: 'detail' }, { id: 'detail' }]
         }
       })
-  ).toThrow()
+  ).toThrow(/Ambiguous or missing route/)
   const first = await publication.read(windowA, scope, signal)
   read.mockResolvedValueOnce({ ...snapshot(1), actions: [{ ref: 'pr-1', route: 'unknown', target: {} }] })
   await expect(publication.read(windowA, scope, signal)).rejects.toThrow()
@@ -315,7 +313,7 @@ it('keeps the last selection across locale changes even if an older request fini
 it('limits display props to the approved contribution and requires a matching fallback in the same reading', async () => {
   const { provider, read } = fixture()
   const pages = new Map([['detail', 'page']])
-  const declaration = { ...provider.declaration, header: { id: 'current', label: 'Current' } }
+  const declaration = { ...provider.declaration, header: { id: 'current', labelKey: 'Current' } }
   const workers = { protocol: 1 as const, digest: 'b'.repeat(128), header: { id: 'current', source: 'code' } }
   const publication = new SurfacePublication({ ...provider, declaration }, pages, undefined, workers)
   expect(() => new SurfacePublication(provider, pages, undefined, workers)).toThrow(/contribution/)
@@ -357,6 +355,13 @@ it('limits display props to the approved contribution and requires a matching fa
   }
 })
 
+it.each([
+  { summary: { id: 'log', label: 'Build log' }, routes: [{ id: 'detail', label: 'Detail' }] },
+  { routes: [{ id: 'detail', label: 'Detail', launchpad: true }] }
+])('rejects an implicit panel or launcher in a legacy declaration %j', (declaration) => {
+  expect(surfaceDeclaration.safeParse(declaration).success).toBe(false)
+})
+
 it('publishes standalone contributions without HTML and refuses navigation outside the declared package', async () => {
   const { provider } = fixture()
   for (const declaration of [
@@ -385,6 +390,7 @@ it('publishes standalone contributions without HTML and refuses navigation outsi
     new Map([['detail', '<p>Success</p>']])
   )
   expect(summary.declaration.panel).toBeUndefined()
+  expect(summary.declaration.launchpad).toEqual([])
   await expect(summary.read(windowA, scope, signal)).rejects.toThrow(/action/i)
 })
 
@@ -426,4 +432,19 @@ it('retires setup guidance with the account that requested it', async () => {
     }
   })
   await expect(publication.readStatus('en-us', signal)).rejects.toThrow()
+})
+
+it('admits a subset of owner-provided version controls and rejects ambiguous or unbound controls', () => {
+  const versionControl = { version: 1, branch: { id: 'current' }, diff: { id: 'example.changes', order: 3 } }
+  expect(surfaceDeclaration.parse({ versionControl }).versionControl).toEqual(versionControl)
+  const summary = { id: 'files', labelKey: 'changes' }
+  for (const invalid of [
+    { versionControl: { version: 1 } },
+    { versionControl: { ...versionControl, version: 2 } },
+    { versionControl: { ...versionControl, branch: { id: 'current', component: 'entry.js' } } },
+    { versionControl: { ...versionControl, options: { id: 'options' } } },
+    { versionControl: { ...versionControl, statusTitleKey: 'status' } },
+    { summary, versionControl: { ...versionControl, summary } }
+  ])
+    expect(surfaceDeclaration.safeParse(invalid).success).toBe(false)
 })

@@ -321,8 +321,21 @@ export class LocalAgentInstallService extends BaseService {
     // it must stay systemOnly. The managed DSH repair in performInstall is owned
     // by the Code page Install/Upgrade actions (install() with systemOnly false);
     // routing a global request through it would succeed via a managed mise copy
-    // (installByName) without installing DSH globally (#19313).
+    // (repairBrokenManagedDsh) without installing DSH globally (#19313).
     return this.installTarget({ id: cli.id, executable: name, cli }, targetVersion, true)
+  }
+
+  private affectedLocalPresetIds(target: InstallTarget): string[] {
+    const ids = new Set<string>()
+    const mapped = getLocalAgentPresetByCliTool(target.id)?.id
+    if (mapped) ids.add(mapped)
+    ids.add(target.id)
+    for (const preset of LOCAL_CLI_AGENT_PRESETS) {
+      if (preset.executable === target.executable || preset.terminalCli?.executable === target.executable) {
+        ids.add(preset.id)
+      }
+    }
+    return [...ids]
   }
 
   private bumpExecutableRevision(executable: string): void {
@@ -351,11 +364,22 @@ export class LocalAgentInstallService extends BaseService {
           this.bumpExecutableRevision(target.executable)
           return this.performInstall(target, targetVersion, systemOnly)
         })()
-    const operation = run.finally(() => {
-      this.operations.delete(target.executable)
-      this.bumpExecutableRevision(target.executable)
-      this.publishInstallingState()
-    })
+    const operation = run
+      .then((result) => {
+        if (result.ok) {
+          application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+          void application
+            .getExisting('AgentSessionRuntimeService')
+            ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(target))
+            ?.catch(() => {})
+        }
+        return result
+      })
+      .finally(() => {
+        this.operations.delete(target.executable)
+        this.bumpExecutableRevision(target.executable)
+        this.publishInstallingState()
+      })
     this.operations.set(target.executable, {
       presetId: target.id,
       version: targetVersion,
@@ -1163,6 +1187,11 @@ export class LocalAgentInstallService extends BaseService {
       }
     } finally {
       await refreshShellEnv()
+      application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+      void application
+        .getExisting('AgentSessionRuntimeService')
+        ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(preset))
+        ?.catch(() => {})
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
     }
   }
@@ -1602,9 +1631,11 @@ export class LocalAgentInstallService extends BaseService {
   ): Promise<LocalAgentInstallResult> {
     this.abort.signal.throwIfAborted()
     const abortSignal = this.abort.signal
-    const installPromise = application
-      .get('BinaryManager')
-      .installByName({ name: 'dsh', ...(targetVersion ? { targetVersion } : {}) })
+    // Delegate only to BinaryManager's broken-only repair operation — never to
+    // its general name-install route: system installs stay on this service's
+    // system path, and the repair itself re-verifies the broken fact under
+    // BinaryManager's mutation mutex (#19313).
+    const installPromise = application.get('BinaryManager').repairBrokenManagedDsh(targetVersion)
     // Avoid an unhandled rejection when the abort race wins but mise later
     // fails in the background.
     void installPromise.catch(() => undefined)
