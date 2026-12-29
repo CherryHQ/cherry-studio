@@ -30,9 +30,10 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { isBrowserMcpServer, isHostedMcpServer } from '@shared/utils/mcp'
 
 import { createMcpBridgeServer } from './createMcpBridgeServer'
+import { bindHostedMount } from './hostedMount'
 import { LOCAL_AGENT_AUTOMATION_SERVER_NAME } from './localAgentBrowserBridge'
 import type { LocalAgentMcpServerLease } from './LocalAgentMcpBridgeService'
 import { createExtensionsServer } from './servers/extensionsServer'
@@ -346,6 +347,9 @@ export async function acquireLocalAgentCapabilityLeases({
         resolvePolicyTool: (toolName) => resolveCatalogTools().get(toolName) ?? { name: toolName }
       }
       try {
+        const hosted = isHostedMcpServer(snapshot)
+        const mount = hosted ? bindHostedMount(snapshot, sessionId) : undefined
+        if (hosted && (mount?.scope.agentId !== agentId || mount.scope.workspacePath !== workingDirectory)) continue
         const lease = await bridge.issueServerLease({
           name: wireServerName,
           createServer: () => {
@@ -353,6 +357,7 @@ export async function acquireLocalAgentCapabilityLeases({
               // Stateless HTTP leases cannot deliver server->client list_changed notifications.
               listChanged: false,
               audience: 'model',
+              mount,
               interactionContext
             })
             server.use('tools/list', async (request, ctx, next) => {

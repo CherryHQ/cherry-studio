@@ -2,9 +2,10 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { setupTestDatabase } from '@test-helpers/db'
 import { callKeyOf } from '@test-helpers/piTestSupport'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 
@@ -32,6 +33,9 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
+import { createAgent } from '@main/ai/agents/createAgent'
+import { acquireLocalAgentCapabilityLeases } from '@main/ai/mcp/localAgentCapabilityBridge'
+import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
@@ -196,7 +200,10 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'ClaudeCodeSessionStateService') return { getToolPolicySnapshot }
       if (name === 'AgentSessionRuntimeService')
-        return { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+        return {
+          getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          getTurnTrustedNotifyChannels: () => undefined
+        }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') return runtime
@@ -1276,6 +1283,88 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(await read(fresh)).toMatchObject(expected('two'))
     } finally {
       await Promise.all(clients.map((client) => client.close()))
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('serves selected plugin tools over local Agent HTTP leases only for the owning session and mount', async () => {
+    const { id, server, a, catalog, fetch } = await hostedBridge()
+    fetch.mockRestore()
+    const base = await createAgent({
+      type: 'local',
+      name: 'Codex',
+      model: null,
+      localRuntime: { presetId: 'codex', enabled: true }
+    })
+    const agent = await createAgent({
+      type: 'local',
+      name: 'Local reviewer',
+      model: null,
+      localRuntime: { providerId: base.localRuntime!.providerId, presetId: 'codex', enabled: true },
+      configuration: { local_profile: true },
+      mcps: [server.id]
+    })
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'local',
+        name: 'Review',
+        agentId: agent.id,
+        workspaceId: 'two',
+        orderKey: 'local'
+      })
+      .run()
+    const name = 'get_pull_request'
+    mcpServerService.update(server.id, { toolSettings: { [name]: { enabled: true, autoApprove: false } } })
+    await catalog.refreshTools(server.id)
+    const bridge = new LocalAgentMcpBridgeService()
+    await bridge._doInit()
+    const present = vi.fn()
+    MockApplicationUtils.setService('LocalAgentMcpBridgeService', bridge)
+    MockApplicationUtils.setService('McpCatalogService', catalog)
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      ...application.get('AgentSessionRuntimeService'),
+      presentLocalToolApproval: present
+    })
+    const acquire = (sessionId: string) =>
+      acquireLocalAgentCapabilityLeases({
+        sessionId,
+        agentId: agent.id,
+        headless: false,
+        signal: new AbortController().signal,
+        includeSkillBridge: false
+      })
+    const client = new Client({ name: 'local-reviewer', version: '1' })
+    try {
+      const { leases } = await acquire('local')
+      const lease = leases.find((item) => item.name.endsWith('review'))!
+      expect(lease).toBeDefined()
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(lease.url), { requestInit: { headers: { ...lease.headers } } })
+      )
+      const list = async () => (await client.listTools({}, { cacheMode: 'refresh' })).tools.map((tool) => tool.name)
+      expect(await list()).toEqual([name])
+      const reading = client.callTool({ name, arguments: { number: 42 } })
+      await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(1))
+      const [sessionId, request] = present.mock.lastCall!
+      expect(sessionId).toBe('local')
+      toolApprovalRegistry.dispatch(request.approvalId, { approved: true })
+      expect(await reading).toMatchObject({
+        content: [{ type: 'text', text: [name, id, agent.id, 'local', path.join(tempRoot, 'two'), 42].join('|') }]
+      })
+      agentService.updateAgent(a, { mcps: [server.id] })
+      expect((await acquire('one')).leases.map((item) => item.name)).not.toContain(lease.name)
+      const pending = client.callTool({ name, arguments: { number: 43 } })
+      await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(2))
+      agentService.updateAgent(agent.id, { mcps: [] })
+      agentService.updateAgent(agent.id, { mcps: [server.id] })
+      toolApprovalRegistry.dispatch(present.mock.lastCall![1].approvalId, { approved: true })
+      await expect(pending).rejects.toThrow()
+      expect(await list()).toEqual([])
+    } finally {
+      await client.close()
+      await bridge._doStop()
+      MockApplicationUtils.resetServices()
       await manager.setEnabled(id, false)
     }
   })
