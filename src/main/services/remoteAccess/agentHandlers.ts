@@ -221,12 +221,17 @@ export function registerAgentMethods(
     'agent.executions.cancel': (params, auth) => {
       getSession(params.sessionId)
       return ctx.command(auth, 'agent.executions.cancel', params, params.sessionId, async () => {
-        await application
-          .get('AiStreamManager')
-          .abortAndDrain(buildAgentSessionTopicId(params.sessionId), 'remote-cancel', () => {
-            if (hub.journal(params.sessionId).activeExecutionId !== params.expectedExecutionId)
+        const topicId = buildAgentSessionTopicId(params.sessionId)
+        const manager = application.get('AiStreamManager')
+        await manager.abortAndDrain(topicId, 'remote-cancel', () => {
+          if (typeof manager.getActiveStreamRunId === 'function') {
+            if (manager.getActiveStreamRunId(topicId) !== params.expectedExecutionId)
               throw new RemoteRpcError('CONFLICT', 'Execution is not active')
-          })
+            return
+          }
+          if (hub.journal(params.sessionId).activeExecutionId !== params.expectedExecutionId)
+            throw new RemoteRpcError('CONFLICT', 'Execution is not active')
+        })
         return {
           status: 'applied',
           executionId: params.expectedExecutionId,

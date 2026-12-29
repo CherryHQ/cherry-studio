@@ -3781,6 +3781,7 @@ export class AgentSessionMessageService {
         ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
         : [])
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   getSessionMessage(
@@ -5335,6 +5336,7 @@ export class AgentSessionMessageService {
           : []),
         { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [persisted.message.id] }
       ])
+      agentSessionService.notifyCatalogChanged([persisted.sessionId], 'membership')
       if (input.scheduledRun) {
         agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
       }

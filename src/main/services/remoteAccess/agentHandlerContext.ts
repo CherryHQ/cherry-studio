@@ -135,8 +135,10 @@ export function createAgentHandlerContext(
     }
     for (const pending of toolApprovalRegistry.listPending({ excludePresentations: ['application'] })) {
       if (pending.sessionId !== sessionId || interactions.has(pending.approvalId)) continue
-      const executionId = journal.activeExecutionId ?? registryInteractionExecutionId(pending)
-      interactions.set(pending.approvalId, projectRegistryInteraction(pending, executionId, journal.pins, includeForm))
+      interactions.set(
+        pending.approvalId,
+        projectRegistryInteraction(pending, registryInteractionExecutionId(pending), journal.pins, includeForm)
+      )
     }
     return [...interactions.values()]
   }

@@ -56,9 +56,11 @@ export function attachSessionSyncBridge(
   const streamManager = application.get('AiStreamManager')
   if (streamManager.onTopicActivityChanged) {
     disposables.push(
-      streamManager.onTopicActivityChanged(({ topicId }) => {
+      streamManager.onTopicActivityChanged(({ topicId, active }) => {
         if (!isAgentSessionTopic(topicId) || extractAgentContextId(topicId) !== undefined) return
-        publishAttentionChange(extractAgentSessionId(topicId))
+        const sessionId = extractAgentSessionId(topicId)
+        if (active) hub.peekJournal(sessionId)?.poll()
+        publishAttentionChange(sessionId)
       })
     )
   }

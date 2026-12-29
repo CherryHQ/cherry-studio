@@ -165,8 +165,7 @@ export function listAttention(
       ).summary
       requestedAtMs = live?.requestedAt ?? persisted.createdAt
     } else {
-      const executionId = journal?.activeExecutionId ?? registryInteractionExecutionId(live!)
-      interaction = describeRegistryInteraction(live!, executionId).summary
+      interaction = describeRegistryInteraction(live!, registryInteractionExecutionId(live!)).summary
       requestedAtMs = live!.requestedAt
     }
 
@@ -201,7 +200,12 @@ export function listAttention(
     if (!sessionMeta) continue
     const journal = hub.peekJournal(active.sessionId)
     const pendingCount = pendingCountBySession.get(active.sessionId) ?? 0
-    const status = journal?.activeExecutionStatus ?? (active.awaitingApproval ? 'awaiting-approval' : 'running')
+    const status =
+      journal && journal.activeExecutionId === active.executionId
+        ? (journal.activeExecutionStatus ?? (active.awaitingApproval ? 'awaiting-approval' : 'running'))
+        : active.awaitingApproval
+          ? 'awaiting-approval'
+          : 'running'
     executionEntries.push({
       updatedAtMs: sessionMeta.updatedAt,
       item: {
@@ -210,7 +214,7 @@ export function listAttention(
         agentId: sessionMeta.agentId,
         sessionTitle: sessionMeta.name,
         updatedAt: new Date(sessionMeta.updatedAt).toISOString(),
-        executionId: journal?.activeExecutionId ?? active.executionId,
+        executionId: active.executionId,
         status,
         ...(pendingCount > 0 ? { pendingInteractionCount: pendingCount } : {})
       }

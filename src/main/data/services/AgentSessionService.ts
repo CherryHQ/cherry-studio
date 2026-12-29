@@ -309,6 +309,11 @@ export class AgentSessionService {
     }
   }
 
+  notifyCatalogChanged(sessionIds: readonly string[], kind: 'membership' | 'projection'): void {
+    const effects = agentSessionReadModelEffects(sessionIds, kind)
+    this.emitCatalogChanged(effects, kind)
+  }
+
   notifyModelUpdated(sessionId: string): void {
     this.notifyReadModelChange([sessionId], 'projection')
     this.sessionUpdated.fire({ sessionId })
@@ -669,13 +674,14 @@ export class AgentSessionService {
   setLocalModel(sessionId: string, localModel: LocalAgentModelSelection | null): void {
     const validated = localModel != null ? LocalAgentModelSelectionSchema.parse(localModel) : null
     const stored = validated && validated.kind !== 'native-default' ? validated : null
-    application
+    const result = application
       .get('DbService')
       .getDb()
       .update(sessionsTable)
       .set({ localModel: stored, updatedAt: Date.now() })
       .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
       .run()
+    if (result.changes > 0) this.notifyModelUpdated(sessionId)
   }
 
   getLocalModelTx(tx: Pick<DbOrTx, 'select'>, sessionId: string): LocalAgentModelSelection | undefined {

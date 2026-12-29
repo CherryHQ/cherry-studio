@@ -341,8 +341,15 @@ export class SessionJournal {
       }
       return
     }
-    if (this.listener?.current) return
-    const executionId = manager.getActiveStreamRunId?.(this.topicId) ?? randomUUID()
+    const liveRunId = manager.getActiveStreamRunId?.(this.topicId)
+    if (this.listener?.current) {
+      if (!liveRunId || this.listener.executionId === liveRunId) return
+      const staleExecutionId = this.listener.executionId
+      this.listener.dispose()
+      this.listener = undefined
+      this.abandonExecution(staleExecutionId, new Error('Superseded by successor execution'))
+    }
+    const executionId = liveRunId ?? randomUUID()
     const listener = new RemoteAgentListener(this, executionId)
     this.listener = listener
     let attached = false
@@ -903,14 +910,10 @@ export class SessionJournal {
   }
 
   onTerminal(listener: RemoteAgentListener, result: StreamDoneResult | StreamPausedResult | StreamErrorResult): void {
-    if (
-      !listener.current ||
-      result.isTopicDone === false ||
-      (this.execution && this.execution.executionId !== listener.executionId)
-    )
-      return
+    if (!listener.current || (this.execution && this.execution.executionId !== listener.executionId)) return
     const execution = this.ensureExecution(listener.executionId)
     listener.current = false
+    if (this.listener === listener) this.listener = undefined
     const saved =
       result.persistence?.status === 'saved' && 'historyRevision' in result.persistence.message
         ? result.persistence.message
@@ -1437,10 +1440,18 @@ export class RemoteAgentHub {
   }
 
   activeExecutionId(sessionId: string): string | undefined {
+    const topicId = buildAgentSessionTopicId(sessionId)
+    const manager = application.get('AiStreamManager')
     const journal = this.journals.get(sessionId)
-    if (journal) return journal.activeExecutionId
+    if (journal) {
+      journal.poll()
+      return journal.activeExecutionId
+    }
+    if (typeof manager.getActiveStreamRunId === 'function') {
+      return manager.getActiveStreamRunId(topicId)
+    }
     const busy =
-      application.get('AiStreamManager').hasLiveStream(buildAgentSessionTopicId(sessionId)) ||
+      manager.hasLiveStream(topicId) ||
       application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy
     return busy ? this.journal(sessionId).activeExecutionId : undefined
   }

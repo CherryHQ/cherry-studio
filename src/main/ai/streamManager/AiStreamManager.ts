@@ -1241,7 +1241,11 @@ export class AiStreamManager extends BaseService {
     const existing = this.activeStreams.get(input.topicId)
     const carriedListeners = existing
       ? [...existing.listeners.values()].filter(
-          (listener) => !listener.id.startsWith('persistence:') && !listener.id.startsWith('agent-runtime:')
+          (listener) =>
+            listener.isAlive() &&
+            !listener.id.startsWith('persistence:') &&
+            !listener.id.startsWith('agent-runtime:') &&
+            !listener.id.startsWith('remote:')
         )
       : []
 

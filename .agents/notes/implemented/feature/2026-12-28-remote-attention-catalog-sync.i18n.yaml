@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-28-remote-attention-catalog-sync.md
-2026-12-28-remote-attention-catalog-sync.md: 7443cde5c402cf4d7636031d9f169f94466ad015
-2026-12-28-remote-attention-catalog-sync.zh.md: e54605570380e160e66e32e35e0e8170fdec4872
+2026-12-28-remote-attention-catalog-sync.md: 9183637def16757cf911693f2e2b7ddbba34e6e4
+2026-12-28-remote-attention-catalog-sync.zh.md: 8a545bf85d49bb225223d38446628e003b9429be

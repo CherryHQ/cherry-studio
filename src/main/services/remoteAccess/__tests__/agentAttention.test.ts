@@ -4,6 +4,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { remoteLimits } from '@cherrystudio/remote-protocol'
 import {
   agentCheckpointPageSchema as legacyPageSchema,
   agentEventBatchSchema as legacyBatchSchema,
@@ -55,12 +56,16 @@ const fake = vi.hoisted(() => {
       activityListeners.clear()
       abortedTopics.length = 0
     },
-    fireTopicActivity(topicId: string, active: boolean, options?: { runId?: string; awaitingApproval?: boolean }) {
+    fireTopicActivity(
+      topicId: string,
+      active: boolean,
+      options?: { runId?: string; awaitingApproval?: boolean; replace?: boolean }
+    ) {
       const sessionId = topicId.startsWith('agent-session:') ? topicId.slice('agent-session:'.length) : undefined
       let runId: string | undefined
       if (sessionId && !sessionId.includes('/context/')) {
         if (active) {
-          const existing = activeStreams.get(sessionId)
+          const existing = options?.replace ? undefined : activeStreams.get(sessionId)
           runId = options?.runId ?? existing?.runId ?? randomUUID()
           activeStreams.set(sessionId, {
             runId,
@@ -747,6 +752,311 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
     })
     expect(fake.abortedTopics).toHaveLength(1)
     expect(fake.activeStreams.get(sessionId)?.runId).toBe(secondRunId)
+  })
+
+  it('hands off execution identity across chained queued follow-ups when a journal attached during A, and rejects cancelling A without aborting B', async () => {
+    const topicId = `agent-session:${sessionId}`
+    const runIdA = fake.fireTopicActivity(topicId, true)!
+    expect(runIdA).toBeDefined()
+
+    // Subscribe while execution A is live so a SessionJournal attaches a RemoteAgentListener for A.
+    const sub = await call('agent.sessions.subscribe', { sessionId })
+    await call('agent.subscriptions.activate', {
+      subscriptionId: sub.subscriptionId,
+      appliedCursor: sub.checkpoint.cursor
+    })
+    await tick()
+
+    const journal = hub.peekJournal(sessionId)!
+    expect(journal).toBeDefined()
+    expect(journal.activeExecutionId).toBe(runIdA)
+    const listenerA = fake.activeStreams.get(sessionId)?.listeners.find((l) => l.id === `remote:${runIdA}`)
+    expect(listenerA).toBeDefined()
+
+    // Turn A finishes cleanly while Desktop has a queued follow-up (`isTopicDone: false`):
+    // persist A's assistant message, deliver terminal `onDone` with `isTopicDone: false`, then
+    // start successor Turn B with a fresh UUID without cancelling A.
+    const msgAId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1f0aa'
+    const savedA = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: msgAId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Turn A done' }] }
+      }
+    })
+    const updatedSession = agentSessionService.getConversationById(sessionId)
+    await listenerA!.onDone({
+      status: 'success',
+      isTopicDone: false,
+      anchorMessageId: msgAId,
+      persistence: {
+        status: 'saved',
+        message: {
+          messageId: savedA.id,
+          messageRevision: String(Date.parse(savedA.updatedAt)),
+          historyRevision: String(Date.parse(updatedSession.updatedAt))
+        }
+      }
+    })
+    expect(listenerA!.isAlive()).toBe(false)
+    expect(journal.activeExecutionId).toBeUndefined()
+
+    fake.fireTopicActivity(topicId, false)
+    const runIdB = fake.fireTopicActivity(topicId, true, { replace: true })!
+    expect(runIdB).toBeDefined()
+    expect(runIdB).not.toBe(runIdA)
+
+    // SessionSyncBridge rebound the open journal to B on activity start.
+    expect(journal.activeExecutionId).toBe(runIdB)
+
+    // Attention and session reads must report B, never stale A.
+    const attention = await call('agent.attention.list', { kinds: ['execution'] })
+    expect(attention.items).toEqual([
+      expect.objectContaining({
+        kind: 'execution',
+        sessionId,
+        executionId: runIdB,
+        status: 'running'
+      })
+    ])
+    expect((await call('agent.sessions.get', { sessionId })).session.activeExecutionId).toBe(runIdB)
+
+    // Cancelling A must be rejected with CONFLICT while B remains active.
+    const cancelA = await call('agent.executions.cancel', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedExecutionId: runIdA
+    })
+    expect(cancelA).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'CONFLICT' }
+    })
+    expect(fake.abortedTopics).toEqual([])
+    expect(fake.activeStreams.get(sessionId)?.runId).toBe(runIdB)
+
+    // Even if a successor C replaces B directly without firing B's onDone first, attention and
+    // cancel must still use authoritative live runId C and retire stale listener B on poll.
+    const runIdC = randomUUID()
+    fake.activeStreams.set(sessionId, { runId: runIdC, awaitingApproval: false, listeners: [] })
+    const attentionC = await call('agent.attention.list', { kinds: ['execution'] })
+    expect(attentionC.items[0].executionId).toBe(runIdC)
+
+    const cancelB = await call('agent.executions.cancel', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedExecutionId: runIdB
+    })
+    expect(cancelB).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'CONFLICT' }
+    })
+    expect(fake.abortedTopics).toEqual([])
+
+    journal.poll()
+    expect(journal.activeExecutionId).toBe(runIdC)
+
+    // Cancelling the authoritative live execution C succeeds and aborts C.
+    const cancelC = await call('agent.executions.cancel', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedExecutionId: runIdC
+    })
+    expect(cancelC).toMatchObject({
+      status: 'applied',
+      executionId: runIdC,
+      result: { executionId: runIdC, disposition: 'cancelled' }
+    })
+    expect(fake.abortedTopics).toEqual([{ topicId, reason: 'remote-cancel', runId: runIdC }])
+  })
+
+  it('shortens agent.attention.list pages by UTF-8 byte budget for multibyte summaries without gaps, duplicates, or summary drift', async () => {
+    const total = 8
+    const expectedApprovalIds: string[] = []
+    for (let i = 0; i < total; i++) {
+      // 4,000 CJK chars = 12,000 UTF-8 bytes per item, so 8 items (~98 KB) must split across pages even at limit=20.
+      const multibyteSession = agentSessionService.create({
+        agentId,
+        name: `${String(i).padStart(2, '0')}-${'漢'.repeat(3997)}`,
+        workspace: { type: 'user', workspaceId }
+      })
+      const approvalId = `mb-ap-${String(i).padStart(2, '0')}`
+      expectedApprovalIds.unshift(approvalId)
+      toolApprovalRegistry.register({
+        approvalId,
+        sessionId: multibyteSession.id,
+        toolCallId: `mb-tc-${i}`,
+        toolName: 'bash',
+        originalInput: { command: `echo ${i}` },
+        requestedAt: 1_700_000_000_000 + i * 1000,
+        resolve: () => {}
+      })
+    }
+
+    const seenIds: string[] = []
+    let cursor: string | undefined
+    let pageCount = 0
+    do {
+      const requestId = randomUUID()
+      const rawResponse = (await connection.rpc.receive(
+        {
+          jsonrpc: '2.0',
+          id: requestId,
+          method: 'agent.attention.list',
+          params: { limit: 20, ...(cursor !== undefined ? { cursor } : {}) }
+        },
+        undefined
+      )) as { result?: any; error?: unknown }
+      expect(rawResponse.error).toBeUndefined()
+      const serializedBytes = Buffer.byteLength(JSON.stringify(rawResponse), 'utf8')
+      expect(serializedBytes).toBeLessThanOrEqual(remoteLimits.recordBytes)
+
+      const page = rawResponse.result
+      if (pageCount === 0) {
+        // Must have been shortened below requested limit=20 and total=8 by the byte budget.
+        expect(page.items.length).toBeGreaterThan(0)
+        expect(page.items.length).toBeLessThan(total)
+        expect(page.nextCursor).not.toBeNull()
+        expect(page.summary).toEqual({ pendingInteractionCount: total, activeExecutionCount: 0 })
+      } else {
+        expect(page).not.toHaveProperty('summary')
+      }
+
+      for (const item of page.items) {
+        seenIds.push(item.interaction.interactionId)
+      }
+      cursor = page.nextCursor ?? undefined
+      pageCount += 1
+    } while (cursor !== undefined && pageCount <= total)
+
+    expect(pageCount).toBeGreaterThan(1)
+    expect(seenIds).toEqual(expectedApprovalIds)
+    expect(new Set(seenIds).size).toBe(total)
+  })
+
+  it('invalidates cached attention counts on message deletion, delivery session creation, and local model updates, and keeps non-journal registry approvals answerable across foreground turn completion', async () => {
+    // 1. Persisted approval deleted via deleteSessionMessage invalidates catalog sync attention cache.
+    const msgId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1f0bb'
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: msgId,
+        role: 'assistant',
+        status: 'paused',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'bash',
+              toolCallId: 'tc-del-msg',
+              state: 'approval-requested',
+              input: { command: 'echo hi' },
+              approval: { id: 'ap-del-msg' }
+            }
+          ]
+        }
+      }
+    })
+    const beforeDelete = await call('agent.catalog.sync', {})
+    expect(beforeDelete.pendingInteractionCount).toBe(1)
+
+    agentSessionMessageService.deleteSessionMessage(sessionId, msgId)
+    const afterDelete = await call('agent.catalog.sync', {
+      catalogEpoch: beforeDelete.catalogEpoch,
+      sinceRevision: beforeDelete.catalogRevision
+    })
+    expect(afterDelete).toMatchObject({
+      changed: true,
+      domains: ['sessions', 'attention'],
+      changedSessionIds: [sessionId],
+      pendingInteractionCount: 0
+    })
+
+    // 2. Session created via createSessionWithDelivery advances catalog sync.
+    const delivered = agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: agentId,
+      senderSessionId: sessionId,
+      sessionName: 'Delegated Session',
+      workspace: { type: 'user', workspaceId },
+      content: 'Run delegated work'
+    })
+    const afterDeliveryCreate = await call('agent.catalog.sync', {
+      catalogEpoch: afterDelete.catalogEpoch,
+      sinceRevision: afterDelete.catalogRevision
+    })
+    expect(afterDeliveryCreate).toMatchObject({
+      changed: true,
+      domains: ['sessions', 'attention'],
+      changedSessionIds: [delivered.session.id]
+    })
+
+    // 3. Offline local model selection advances catalog sync and updates idleRevision.
+    const beforeLocalModel = (await call('agent.sessions.get', { sessionId })).session
+    await tick()
+    agentSessionService.setLocalModel(sessionId, { kind: 'native', modelId: 'claude-sonnet-4-5' })
+    const afterLocalModel = await call('agent.catalog.sync', {
+      catalogEpoch: afterDeliveryCreate.catalogEpoch,
+      sinceRevision: afterDeliveryCreate.catalogRevision
+    })
+    expect(afterLocalModel.changed).toBe(true)
+    expect(afterLocalModel.domains).toContain('sessions')
+    expect(afterLocalModel.changedSessionIds).toContain(sessionId)
+    const updatedAfterLocalModel = (await call('agent.sessions.get', { sessionId })).session
+    expect(updatedAfterLocalModel.idleRevision).not.toBe(beforeLocalModel.idleRevision)
+
+    // 4. Busy unsubscribed session listing does not allocate SessionJournals.
+    const busyRunId = fake.fireTopicActivity(`agent-session:${delivered.session.id}`, true)!
+    expect(hub.peekJournal(delivered.session.id)).toBeUndefined()
+    const sessionsPage = await call('agent.sessions.list', {})
+    expect(sessionsPage.items.find((s: { sessionId: string }) => s.sessionId === delivered.session.id)).toMatchObject({
+      activeExecutionId: busyRunId
+    })
+    expect(hub.peekJournal(delivered.session.id)).toBeUndefined()
+    fake.fireTopicActivity(`agent-session:${delivered.session.id}`, false)
+
+    // 5. Subagent/registry approval discovered while foreground turn A is open in a journal remains
+    // answerable after foreground turn A finishes.
+    const fgTopicId = `agent-session:${sessionId}`
+    const fgRunId = fake.fireTopicActivity(fgTopicId, true)!
+    const fgJournal = hub.journal(sessionId)
+    expect(fgJournal.activeExecutionId).toBe(fgRunId)
+    let subagentDecision: DispatchDecision | undefined
+    toolApprovalRegistry.register({
+      approvalId: 'subagent-stream-ap',
+      sessionId,
+      contextId: 'ctx-subagent-2',
+      toolCallId: 'tc-subagent-stream',
+      toolName: 'bash',
+      originalInput: { command: 'echo bg' },
+      presentation: 'stream',
+      resolve: (decision) => {
+        subagentDecision = decision
+      }
+    })
+    const discovered = await call('agent.attention.list', { kinds: ['interaction'] })
+    expect(discovered.items).toHaveLength(1)
+    const subagentItem = discovered.items[0].interaction
+
+    // Foreground turn finishes before user responds to subagent approval.
+    fake.fireTopicActivity(fgTopicId, false)
+    fgJournal.poll()
+    expect(fgJournal.activeExecutionId).toBeUndefined()
+
+    const respondReceipt = await call('agent.interactions.respond', {
+      commandId: randomUUID(),
+      sessionId,
+      interactionId: subagentItem.interactionId,
+      expectedRevision: subagentItem.revision,
+      expectedExecutionId: subagentItem.executionId,
+      inputDigest: subagentItem.inputDigest,
+      decision: 'approve'
+    })
+    expect(respondReceipt).toMatchObject({
+      status: 'applied',
+      result: { interactionId: 'subagent-stream-ap', decision: 'approve' }
+    })
+    expect(subagentDecision).toEqual({ approved: true })
   })
 
   it('does not mark an unsubscribed foreground execution awaiting-approval for unrelated subagent/background approvals', async () => {
