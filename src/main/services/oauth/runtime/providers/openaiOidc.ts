@@ -5,7 +5,8 @@ import { providerService } from '@data/services/ProviderService'
 import {
   OPENAI_OIDC_CALLBACK,
   OPENAI_OIDC_DEFAULT_SCOPE,
-  OPENAI_OIDC_PROVIDER_ID
+  OPENAI_OIDC_PROVIDER_ID,
+  openAiOidcConnectionKey
 } from '@shared/data/presets/openaiOidc'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
@@ -116,5 +117,9 @@ export const openAiOidcOAuthProvider = {
       scope
     })
   },
-  extractAccountId
+  extractAccountId,
+  connectionKey: () => {
+    const { endpointConfigs, settings } = providerService.getByProviderId(OPENAI_OIDC_PROVIDER_ID)
+    return openAiOidcConnectionKey({ endpointConfigs, oidc: settings.oidc })
+  }
 } satisfies OAuthRuntimeProviderDefinition

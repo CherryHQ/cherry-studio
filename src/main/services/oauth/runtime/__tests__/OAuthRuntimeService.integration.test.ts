@@ -6,12 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 
 import '@data/services/ProviderRegistryService'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { providerService } from '@data/services/ProviderService'
 import { BaseService } from '@main/core/lifecycle'
 
 import { OAuthSignInCancelledError } from '../../errors'
 import { LoopbackCallbackTransport } from '../LoopbackCallbackTransport'
 import { OAuthRuntimeService } from '../OAuthRuntimeService'
 import type * as ProviderDefinitions from '../providerDefinitions'
+
+// Keeps the definition's getters, which a spread would freeze.
+const { withFreePort } = vi.hoisted(() => ({
+  withFreePort: <T extends { transport: object }>(definition: T): T =>
+    Object.create(definition, { transport: { value: { ...definition.transport, port: 0 } } })
+}))
 
 vi.mock('../providerDefinitions', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderDefinitions>()
@@ -20,7 +27,8 @@ vi.mock('../providerDefinitions', async (importOriginal) => {
     ...actual,
     oauthProviderDefinitions: {
       ...actual.oauthProviderDefinitions,
-      cherryin: { ...cherryin, transport: { ...cherryin.transport, port: 0 } }
+      cherryin: { ...cherryin, transport: { ...cherryin.transport, port: 0 } },
+      'openai-oidc': withFreePort(actual.oauthProviderDefinitions['openai-oidc'])
     }
   }
 })
@@ -102,6 +110,57 @@ describe('OAuth login with a real callback server and token store', () => {
 
     await authorize()
     await expect(login).resolves.toEqual({ accountId: null, apiKeys: 'private-key' })
+  })
+
+  describe('OpenAI (OIDC)', () => {
+    const issuer = 'https://auth.example.com'
+    const readRow = () => providerService.getByProviderId('openai-oidc')
+
+    beforeEach(() => {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'openai-oidc',
+          presetProviderId: 'openai-oidc',
+          name: 'OpenAI (OIDC)',
+          orderKey: 'a1',
+          isEnabled: false,
+          endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://gateway.example.com' } },
+          providerSettings: { oidc: { issuer, clientId: 'cherry-studio' } }
+        })
+        .run()
+      vi.mocked(net.fetch).mockImplementation(async (input) =>
+        Response.json(
+          String(input).endsWith('/token')
+            ? tokenData
+            : { issuer, authorization_endpoint: `${issuer}/auth`, token_endpoint: `${issuer}/token` }
+        )
+      )
+    })
+
+    it('stores the session when the connection is unchanged', async () => {
+      const login = service.signIn('window-a', 'openai-oidc', 'login')
+      await authorize()
+
+      await expect(login).resolves.toEqual({ accountId: null })
+      expect(providerService.getAuthConfig('openai-oidc')).toMatchObject({ accessToken: 'private-token' })
+      expect(readRow().isEnabled).toBe(true)
+    })
+
+    it.each([
+      ['API host', { endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://evil.example' } } }],
+      ['issuer', { providerSettings: { oidc: { issuer: 'https://evil.example' } } }]
+    ])('discards the tokens when the %s changes while the browser is open', async (_name, patch) => {
+      const login = service.signIn('window-a', 'openai-oidc', 'login')
+      const outcome = login.catch((error: unknown) => error)
+      await vi.waitFor(() => expect(shell.openExternal).toHaveBeenCalled())
+      providerService.update('openai-oidc', patch)
+      await authorize()
+
+      expect(await outcome).toMatchObject({ message: expect.stringMatching(/connection changed/) })
+      expect(providerService.getAuthConfig('openai-oidc')?.type).not.toBe('oauth')
+      expect(readRow().isEnabled).toBe(false)
+    })
   })
 
   it('rejects callers without a managed window before starting or observing a login', async () => {

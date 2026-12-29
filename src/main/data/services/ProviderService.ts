@@ -40,6 +40,7 @@ import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/e
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateProviderDto, ListProvidersQuery, UpdateProviderDto } from '@shared/data/api/schemas/providers'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import { isOpenAiOidcProviderId, openAiOidcConnectionKey } from '@shared/data/presets/openaiOidc'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
 import type {
@@ -164,6 +165,23 @@ function assertManagedCherryProviderMutationAllowed(providerId: string, operatio
   }
 
   throw DataApiErrorFactory.invalidOperation(operation, 'managed Cherry provider cannot be modified')
+}
+
+/** A live session's tokens are for one issuer and gateway, so its connection is fixed until logout. */
+function assertOidcConnectionUnchanged(
+  providerId: string,
+  current: Pick<InsertUserProviderRow, 'endpointConfigs' | 'providerSettings' | 'authConfig'>,
+  updates: Partial<InsertUserProviderRow>
+): void {
+  if (!isOpenAiOidcProviderId(providerId)) return
+  const next = { ...current, ...updates }
+  if (current.authConfig?.type !== 'oauth' || next.authConfig?.type !== 'oauth') return
+
+  const keyOf = (row: typeof current) =>
+    openAiOidcConnectionKey({ endpointConfigs: row.endpointConfigs, oidc: row.providerSettings?.oidc })
+  if (keyOf(current) !== keyOf(next)) {
+    throw DataApiErrorFactory.invalidOperation(`update provider ${providerId}`, 'log out to change the connection')
+  }
 }
 
 function assertProviderAvailable<T extends ProviderIdentity>(
@@ -591,7 +609,8 @@ class ProviderService {
         .select({
           ...providerAvailabilityColumns,
           endpointConfigs: userProviderTable.endpointConfigs,
-          providerSettings: userProviderTable.providerSettings
+          providerSettings: userProviderTable.providerSettings,
+          authConfig: userProviderTable.authConfig
         })
         .from(userProviderTable)
         .where(eq(userProviderTable.providerId, providerId))
@@ -639,6 +658,8 @@ class ProviderService {
       }
 
       if (dto.isEnabled !== undefined) updates.isEnabled = dto.isEnabled
+
+      assertOidcConnectionUnchanged(providerId, current, updates)
 
       const [updated] = tx
         .update(userProviderTable)

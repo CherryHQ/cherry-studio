@@ -24,3 +24,16 @@ export const OPENAI_OIDC_CALLBACK = {
 export function isOpenAiOidcProviderId(providerId: string): boolean {
   return providerId === OPENAI_OIDC_PROVIDER_ID
 }
+
+interface OpenAiOidcConnection {
+  endpointConfigs?: Partial<Record<string, { baseUrl?: string }>> | null
+  oidc?: { issuer?: string; clientId?: string; scope?: string } | null
+}
+
+/** Everything that decides where a session's tokens may go. Equal keys mean the same connection. */
+export function openAiOidcConnectionKey({ endpointConfigs, oidc }: OpenAiOidcConnection): string {
+  const hosts = Object.entries(endpointConfigs ?? {})
+    .flatMap(([endpoint, config]) => (config?.baseUrl ? [[endpoint, config.baseUrl]] : []))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+  return JSON.stringify([hosts, oidc?.issuer ?? '', oidc?.clientId ?? '', oidc?.scope ?? ''])
+}

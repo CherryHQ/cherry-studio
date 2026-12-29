@@ -141,5 +141,12 @@ public client with PKCE. The host is `localhost` because the Entra ID portal rej
 
 Throw `OAuthSignInError` with a code from `oauthErrorCodes` for a sign-in failure the user can
 act on. The code crosses IPC and `LoginOauthPanel` maps it to its own message; any other failure
-shows the provider's generic one. The settings page locks the connection from the start of
-sign-in until logout, so a token cannot reach a server other than the one it was issued for.
+shows the provider's generic one.
+
+The connection is the endpoint hosts, issuer, client id and scopes. It is fixed from the start of
+sign-in until logout, so a token cannot reach a server other than the one it was issued for:
+
+- `ProviderService.update` refuses to change it while a session is stored.
+- The definition's `connectionKey` makes the runtime discard a sign-in whose connection changed
+  while the browser was open.
+- The settings page disables the fields in both states.
