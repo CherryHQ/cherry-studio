@@ -17,6 +17,7 @@ import type { Topic } from '@renderer/types/topic'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { createContextHandoffPart } from '@shared/data/types/uiParts'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -1860,6 +1861,83 @@ describe('useAgentMessageListProviderValue', () => {
       expect(screen.queryByRole('button', { name: 'agent.compaction_recovery.edit_trim' })).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })).toBeEnabled()
       expect(screen.getByText('agent.compaction_recovery.clear_hint')).toBeInTheDocument()
+    })
+  })
+
+  describe('in-flight context handoff anchoring', () => {
+    const topic = {
+      id: 'agent-session:handoff-anchor',
+      assistantId: 'agent-b',
+      name: 'Handoff',
+      messages: []
+    } as unknown as Topic
+    const inFlight = {
+      mode: 'full' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' }
+    }
+    const persisted = {
+      mode: 'delta' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' },
+      deltaMessageCount: 2
+    }
+
+    it('projects inFlightHandoff onto the target user message, clears it on rerender, and preserves persisted data-handoff', () => {
+      const messages: CherryUIMessage[] = [
+        { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'earlier' }] },
+        { id: 'user-2', role: 'user', parts: [{ type: 'text', text: 'check this plan' }] }
+      ]
+      const partsByMessageId = {
+        'user-1': messages[0].parts,
+        'user-2': messages[1].parts
+      }
+
+      type HookProps = {
+        nextMessages: CherryUIMessage[]
+        nextParts: Record<string, CherryUIMessage['parts']>
+        inFlightHandoff?: { messageId: string; handoff: typeof inFlight }
+      }
+      const initialProps: HookProps = {
+        nextMessages: messages,
+        nextParts: partsByMessageId,
+        inFlightHandoff: { messageId: 'user-2', handoff: inFlight }
+      }
+      const { result, rerender } = renderHook(
+        ({ nextMessages, nextParts, inFlightHandoff }: HookProps) =>
+          useAgentMessageListProviderValue({
+            topic,
+            messages: nextMessages,
+            partsByMessageId: nextParts,
+            isLoading: false,
+            messageNavigation: 'none',
+            inFlightHandoff
+          }),
+        { initialProps }
+      )
+
+      expect(result.current.state.messages[0].contextHandoff).toBeUndefined()
+      expect(result.current.state.messages[1].contextHandoff).toEqual(inFlight)
+
+      // Clearing inFlightHandoff on the same message rows must invalidate the cached item.
+      rerender({ nextMessages: messages, nextParts: partsByMessageId, inFlightHandoff: undefined })
+      expect(result.current.state.messages[1].contextHandoff).toBeUndefined()
+
+      // A persisted data-handoff part always takes precedence over any in-flight fallback.
+      const committedMessages: CherryUIMessage[] = [
+        messages[0],
+        {
+          id: 'user-2',
+          role: 'user',
+          parts: [{ type: 'text', text: 'check this plan' }, createContextHandoffPart(persisted)]
+        }
+      ]
+      rerender({
+        nextMessages: committedMessages,
+        nextParts: { 'user-1': committedMessages[0].parts, 'user-2': committedMessages[1].parts },
+        inFlightHandoff: { messageId: 'user-2', handoff: inFlight }
+      })
+      expect(result.current.state.messages[1].contextHandoff).toEqual(persisted)
     })
   })
 })
