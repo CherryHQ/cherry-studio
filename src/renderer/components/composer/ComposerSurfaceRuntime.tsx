@@ -2044,11 +2044,6 @@ export default function ComposerSurfaceRuntime({
         pasteLongTextAsFile,
         pasteLongTextThreshold
       )
-      if (shouldDelegateLongTextPaste) {
-        event.preventDefault()
-        void handlePaste(event)
-        return true
-      }
 
       const pasteOptions = {
         inlineLongText: !shouldDelegateLongTextPaste,
@@ -2062,16 +2057,9 @@ export default function ComposerSurfaceRuntime({
 
       if (
         editor &&
-        pastedText &&
         !shouldDelegateToFileHandler &&
-        isMarkdownFencedCodePosition(editor.state, editor.state.selection.from)
+        (!pastedText || !isMarkdownFencedCodePosition(editor.state, editor.state.selection.from))
       ) {
-        event.preventDefault()
-        insertComposerPastedContent(editor, getComposerPlainTextPasteOverride(pastedText, pasteOptions) ?? [])
-        return true
-      }
-
-      if (editor) {
         const clipboardPasteOverride =
           getComposerClipboardPasteOverride(
             readComposerClipboardFragmentFromDataTransfer(event.clipboardData),
@@ -2079,7 +2067,12 @@ export default function ComposerSurfaceRuntime({
           ) ??
           getComposerClipboardPasteOverride(readComposerClipboardFragmentFromSessionCache(pastedText), pasteOptions)
 
-        if (clipboardPasteOverride !== null) {
+        // Flattening a rich draft to a text file would discard the restored tokens and attachments.
+        if (
+          clipboardPasteOverride &&
+          (!shouldDelegateLongTextPaste ||
+            clipboardPasteOverride.content.some((node) => node.type === COMPOSER_TOKEN_NODE_NAME))
+        ) {
           event.preventDefault()
           insertComposerPastedContent(editor, clipboardPasteOverride.content)
           if (clipboardPasteOverride.files.length > 0) {
@@ -2089,7 +2082,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
 
-      if (shouldDelegateToFileHandler) {
+      if (shouldDelegateToFileHandler || shouldDelegateLongTextPaste) {
         event.preventDefault()
         void handlePaste(event)
         return true
