@@ -105,14 +105,14 @@ export default function ApiKey({
           {requiresApiKey ? (
             isLoadingApiKeys ? (
               <div className={fieldClasses.inputGroupBlock} aria-label={t('common.loading')}>
-                <span className="text-muted-foreground text-sm">{t('common.loading')}</span>
+                <span className="text-sm text-muted-foreground">{t('common.loading')}</span>
               </div>
             ) : primaryApiKey ? (
               <div className={fieldClasses.inputRow}>
                 <div
                   className={cn(
                     fieldClasses.inputGroup,
-                    'group/api-key transition-colors has-[>button:focus-visible]:border-ring has-[>button:focus-visible]:outline-3 focus-within:bg-accent/40 hover:border-border-strong hover:bg-accent/40'
+                    'group/api-key transition-colors focus-within:bg-accent/40 hover:border-border-strong hover:bg-accent/40 has-[>button:focus-visible]:border-ring has-[>button:focus-visible]:outline-3'
                   )}>
                   <button
                     type="button"
@@ -121,43 +121,37 @@ export default function ApiKey({
                     aria-haspopup="dialog"
                     aria-expanded={keyListOpen}
                     onClick={() => setKeyListOpen(true)}>
-                    <span className="min-w-0 truncate font-mono text-foreground text-sm">
+                    <span className="min-w-0 truncate font-mono text-sm text-foreground">
                       {showApiKey ? primaryApiKey.key : maskStoredApiKey(primaryApiKey.key)}
                     </span>
                     {apiKeys.length > 1 ? (
-                      <span className="shrink-0 text-muted-foreground text-xs">+{apiKeys.length - 1}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">+{apiKeys.length - 1}</span>
                     ) : null}
                   </button>
                   <div className="pointer-events-none flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/api-key:pointer-events-auto group-focus-within/api-key:opacity-100 group-hover/api-key:pointer-events-auto group-hover/api-key:opacity-100">
-                    <Tooltip content={t('settings.provider.api_key.copy')}>
-                      <button
-                        type="button"
-                        className={apiKeyListClasses.keyIconButton}
-                        aria-label={t('settings.provider.api_key.copy')}
-                        onClick={() => void copyApiKey(primaryApiKey.key)}>
-                        {apiKeyCopied ? <Check className="text-success" /> : <Copy />}
-                      </button>
-                    </Tooltip>
-                    <Tooltip content={t('common.edit')}>
-                      <button
-                        type="button"
-                        className={apiKeyListClasses.keyIconButton}
-                        aria-label={t('common.edit')}
-                        onClick={onOpenApiSetup}>
-                        <Edit3 />
-                      </button>
-                    </Tooltip>
+                    <button
+                      type="button"
+                      className={apiKeyListClasses.keyIconButton}
+                      aria-label={t('settings.provider.api_key.copy')}
+                      onClick={() => void copyApiKey(primaryApiKey.key)}>
+                      {apiKeyCopied ? <Check className="text-success" /> : <Copy />}
+                    </button>
+                    <button
+                      type="button"
+                      className={apiKeyListClasses.keyIconButton}
+                      aria-label={t('common.edit')}
+                      onClick={onOpenApiSetup}>
+                      <Edit3 />
+                    </button>
                     {apiKeys.length === 1 ? (
-                      <Tooltip content={t('common.delete')}>
-                        <button
-                          type="button"
-                          className={apiKeyListClasses.keyDestructiveIconButton}
-                          aria-label={t('common.delete')}
-                          disabled={isDeletingApiKey}
-                          onClick={() => void handleDeleteApiKey(primaryApiKey.id)}>
-                          <Trash2 />
-                        </button>
-                      </Tooltip>
+                      <button
+                        type="button"
+                        className={apiKeyListClasses.keyDestructiveIconButton}
+                        aria-label={t('common.delete')}
+                        disabled={isDeletingApiKey}
+                        onClick={() => void handleDeleteApiKey(primaryApiKey.id)}>
+                        <Trash2 />
+                      </button>
                     ) : null}
                   </div>
                   <Tooltip
@@ -175,7 +169,7 @@ export default function ApiKey({
                     </button>
                   </Tooltip>
                 </div>
-                <Tooltip content={t('settings.provider.api.key.list.title')}>
+                <Tooltip asChild content={t('settings.provider.api.key.list.title')}>
                   <span className="inline-flex shrink-0">
                     <button
                       type="button"
@@ -196,7 +190,7 @@ export default function ApiKey({
                   <KeyRound size={14} />
                   {t('settings.provider.api_setup.add_key')}
                 </Button>
-                <Tooltip content={t('settings.provider.api.key.list.title')}>
+                <Tooltip asChild content={t('settings.provider.api.key.list.title')}>
                   <span className="inline-flex shrink-0">
                     <button
                       type="button"
@@ -242,7 +236,7 @@ export default function ApiKey({
                   </Tooltip>
                 </InputGroupAddon>
               </InputGroup>
-              <Tooltip content={t('settings.provider.api.key.list.title')}>
+              <Tooltip asChild content={t('settings.provider.api.key.list.title')}>
                 <span className="inline-flex shrink-0">
                   <button
                     type="button"

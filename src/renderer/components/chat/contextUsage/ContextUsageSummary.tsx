@@ -83,7 +83,7 @@ export function ContextUsageSummary({
                 <div
                   key={segment.label}
                   title={segment.label}
-                  className={cn('h-full shrink-0', isBusy && 'animate-pulse')}
+                  className="h-full shrink-0 transition-[width] duration-200 ease-out"
                   style={{
                     width: `${Math.min(100, Math.max(0, (segment.tokens / data.maxTokens) * 100))}%`,
                     background: segment.color
@@ -92,7 +92,7 @@ export function ContextUsageSummary({
               ))
             ) : (
               <div
-                className={cn('h-full rounded-full', isBusy && 'animate-pulse')}
+                className="h-full rounded-full transition-[width] duration-200 ease-out"
                 style={{ width: `${percentage}%`, background: disclosure ? 'var(--chart-1)' : color }}
               />
             )}
@@ -153,7 +153,7 @@ export function ContextUsageSummary({
                 />
               </span>
             </AccordionTrigger>
-            <AccordionContent className="pt-0 pb-1 ps-5.5 text-xs text-foreground">{content}</AccordionContent>
+            <AccordionContent className="pt-0 pb-1 text-xs text-foreground">{content}</AccordionContent>
           </AccordionItem>
         </Accordion>
       ) : (

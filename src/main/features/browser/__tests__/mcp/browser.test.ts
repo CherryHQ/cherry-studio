@@ -206,6 +206,17 @@ const controller = () => {
 }
 
 describe('MCP browser on shared sessions', () => {
+  it('keeps code samples in Markdown and leaves scripts and styles in raw HTML', async () => {
+    const c = controller()
+    const url = 'https://example.com/'
+    const html =
+      '<main><style>code { color: blue }</style><script>init()</script><p>Use <code>&lt;script&gt;</code> here.</p></main>'
+    vi.spyOn(c, 'execute').mockResolvedValue(html)
+
+    expect((await c.fetch(url, 'markdown')).content).toBe('Use `<script>` here.')
+    expect((await c.fetch(url, 'html')).content).toBe(html)
+  })
+
   it('does not create a replacement page when execute cannot resolve its explicit target', async () => {
     const c = controller()
     const { tabId } = await c.createTab()

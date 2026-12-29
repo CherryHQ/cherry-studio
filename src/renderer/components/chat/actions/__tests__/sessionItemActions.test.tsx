@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
+
 import {
   resolveSessionCommand,
   sessionCommandIds,
@@ -43,10 +45,51 @@ describe('session item actions', () => {
       canToggleSidebar: true
     })
     const actions = resolveSessionMenuActions(context)
-    expect(actions.find((item) => item.id === 'session.toggle-pin')?.label).toBe('agent.session.unpin.title')
-    expect(actions.find((item) => item.id === 'session.toggle-sidebar')?.label).toBe('launchpad.pin_to_sidebar')
+    const pinMenu = actions.find((item) => item.id === 'session.pin-menu')
+    expect(pinMenu?.children.find((item) => item.id === 'session.toggle-pin')?.label).toBe('agent.session.unpin.title')
+    expect(pinMenu?.children.find((item) => item.id === 'session.toggle-sidebar')?.label).toBe(
+      'launchpad.pin_to_sidebar'
+    )
     for (const id of ['session.rename', 'session.toggle-pin', 'session.toggle-sidebar'])
       expect(resolveSessionCommand(context, id)?.command).toBe(id)
+  })
+  it('groups session actions into edit, organize, share, and danger sections and collapses single-option submenus', () => {
+    const full = createSessionActionFixture({
+      canTogglePin: true,
+      canToggleSidebar: true,
+      canToggleDone: true,
+      canMoveToCustomGroup: true,
+      customGroupTargets: [{ id: 'g-1', name: 'Group 1' }],
+      canOpenInNewTab: true,
+      canOpenInNewWindow: true
+    })
+    const actions = resolveSessionMenuActions(full)
+    expect(actions.map((item) => [item.id, item.group])).toEqual([
+      ['session.rename-menu', 'edit'],
+      ['session.pin-menu', 'organize'],
+      ['session.toggle-done', 'organize'],
+      ['session.move-to-group', 'organize'],
+      ['session.open', 'share'],
+      ['session.export', 'share'],
+      ['session.copy', 'share'],
+      ['session.delete', 'danger']
+    ])
+
+    const singleOption = resolveSessionMenuActions(
+      createSessionActionFixture({
+        supported: new Set(['session.rename', 'session.delete']),
+        canTogglePin: true,
+        canToggleSidebar: false,
+        canOpenInNewTab: false,
+        canOpenInNewWindow: true
+      })
+    )
+    expect(singleOption.map((item) => [item.id, item.group])).toEqual([
+      ['session.rename', 'edit'],
+      ['session.toggle-pin', 'organize'],
+      ['session.open-in-new-window', 'share'],
+      ['session.delete', 'danger']
+    ])
   })
   it('keeps window opening independent of tab opening', () => {
     const context = createSessionActionFixture({ canOpenInNewWindow: true })
@@ -119,7 +162,16 @@ describe('session item actions', () => {
       })
     )
 
-    expect(actions.map((action) => action.id)).toContain('session.save-notes')
+    const exportAction = actions.find((action) => action.id === 'session.export')
+    expect(exportAction?.children.map((action) => [action.id, action.group])).toContainEqual([
+      'session.save-notes',
+      'internal'
+    ])
+    expect(exportAction?.children.map((action) => [action.id, action.group])).toContainEqual([
+      'session.save-knowledge',
+      'internal'
+    ])
+    expect(exportAction?.children.map((action) => action.id)).not.toContain('session.export.image')
 
     const copyAction = actions.find((action) => action.id === 'session.copy')
     expect(copyAction?.children.map((action) => action.id)).toEqual([
@@ -128,9 +180,6 @@ describe('session item actions', () => {
       'session.copy.id',
       'session.copy.workspace-path'
     ])
-
-    const exportAction = actions.find((action) => action.id === 'session.export')
-    expect(exportAction?.children.map((action) => action.id)).not.toContain('session.export.image')
   })
 
   it('separates copy metadata, hides missing paths and removes empty submenus', () => {
@@ -160,4 +209,52 @@ describe('session item actions', () => {
     ])
     expect(copy({ supported: new Set() })).toBeUndefined()
   })
+
+  it('offers session.toggle-done in context menu and disables it while busy or deleting', () => {
+    const active = createSessionActionFixture({ canToggleDone: true, completed: false })
+    expect(resolveSessionMenuActions(active).find((item) => item.id === 'session.toggle-done')).toMatchObject({
+      label: 'agent.session.mark_done',
+      availability: { visible: true, enabled: true }
+    })
+    expect(resolveSessionCommand(active, 'session.toggle-done')?.command).toBe('session.toggle-done')
+
+    const completed = createSessionActionFixture({ canToggleDone: true, completed: true })
+    expect(resolveSessionMenuActions(completed).find((item) => item.id === 'session.toggle-done')).toMatchObject({
+      label: 'agent.session.mark_active',
+      availability: { visible: true, enabled: true }
+    })
+
+    for (const blocked of [
+      { ...active, isBusy: true },
+      { ...active, isDeleting: true }
+    ]) {
+      expect(resolveSessionMenuActions(blocked).find((item) => item.id === 'session.toggle-done')).toMatchObject({
+        availability: { visible: true, enabled: false }
+      })
+      expect(resolveSessionCommand(blocked, 'session.toggle-done')).toBeUndefined()
+    }
+  })
+
+  it.each([
+    { action: 'Complete', completed: false },
+    { action: 'Restore', completed: true }
+  ] as const)('uses the Greek Done heading when changing the completion flag for $action', async ({ completed }) => {
+    await i18n.loadLanguages('el-GR')
+    const t = i18n.getFixedT('el-GR')
+    const context = createSessionActionFixture({ t, canToggleDone: true, completed })
+    const label = resolveSessionMenuActions(context).find((item) => item.id === 'session.toggle-done')?.label
+    const heading = t('agent.session.group.status.done')
+
+    expect(label?.toLocaleLowerCase('el-GR').match(/[\p{L}\p{M}]+/gu)).toContain(heading.toLocaleLowerCase('el-GR'))
+  })
+})
+
+it('hides sidebar shortcuts when the sidebar is unavailable without hiding local pin actions', () => {
+  const context = createSessionActionFixture({ canTogglePin: true, canToggleSidebar: false })
+  const actions = resolveSessionMenuActions(context)
+  expect(actions.some((action) => action.id === 'session.toggle-pin')).toBe(true)
+  expect(actions.some((action) => action.id === 'session.pin-menu')).toBe(false)
+  const availableActions = resolveSessionMenuActions({ ...context, canToggleSidebar: true })
+  const pinMenu = availableActions.find((action) => action.id === 'session.pin-menu')
+  expect(pinMenu?.children.map((action) => action.id)).toEqual(['session.toggle-pin', 'session.toggle-sidebar'])
 })

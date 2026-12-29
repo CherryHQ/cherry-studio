@@ -123,7 +123,7 @@
       * [Notifications](pre-basic/settings/notification.md)
       * [Usage Statistics](pre-basic/settings/usage.md)
       * [Shortcut Settings](pre-basic/settings/key-shortcut.md)
-      * [Device Connections](pre-basic/settings/device-connections.md)
+      * [Phone Remote](pre-basic/settings/device-connections.md)
     * **System**
       * [General Settings](pre-basic/settings/general.md)
   * [Data Settings](pre-basic/data-settings/README.md)

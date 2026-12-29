@@ -50,6 +50,11 @@ const MAX_ERROR_MESSAGE_CHARS = 500
 const MAX_ERROR_STACK_CHARS = 4000
 const MAX_SAFE_ERROR_TAG_CHARS = 100
 const MAX_NESTED_SANITIZE_DEPTH = 5
+const AUTH_HEADER_KEY_RE = /^(?:proxy-)?authorization$/i
+
+function maskAuthHeaderValue(headerName: string, value: string): string {
+  return maskSecretTokens(`${headerName}: ${value}`).slice(headerName.length + 2)
+}
 
 function safeText(value: unknown): string {
   return maskSecretTokens(redactSecretText(String(value ?? '')))
@@ -87,9 +92,24 @@ function sanitizeLogValue(value: unknown, depth = 0, seen = new WeakSet<object>(
   if (seen.has(value)) return '[Circular]'
   if (depth >= MAX_NESTED_SANITIZE_DEPTH) return '[Truncated]'
   seen.add(value)
-  if (Array.isArray(value)) return value.map((item) => sanitizeLogValue(item, depth + 1, seen))
+  if (Array.isArray(value)) {
+    if (
+      value.length === 2 &&
+      typeof value[0] === 'string' &&
+      typeof value[1] === 'string' &&
+      AUTH_HEADER_KEY_RE.test(value[0])
+    ) {
+      return [value[0], maskAuthHeaderValue(value[0], value[1])]
+    }
+    return value.map((item) => sanitizeLogValue(item, depth + 1, seen))
+  }
   const out: Record<string, unknown> = {}
-  for (const [key, nested] of Object.entries(value)) out[key] = sanitizeLogValue(nested, depth + 1, seen)
+  for (const [key, nested] of Object.entries(value)) {
+    out[key] =
+      typeof nested === 'string' && AUTH_HEADER_KEY_RE.test(key)
+        ? maskAuthHeaderValue(key, nested)
+        : sanitizeLogValue(nested, depth + 1, seen)
+  }
   return out
 }
 
@@ -329,7 +349,7 @@ export class LoggerService {
       Object.assign(entry, sanitizeLogValue(first) as Record<string, unknown>)
       if (typeof entry.errorMessage === 'string') fileMessage = `${fileMessage} ${entry.errorMessage}`
     } else if (first !== undefined) {
-      rest.push(first)
+      rest.push(sanitizeLogValue(first))
     }
     for (const item of others) {
       rest.push(sanitizeLogValue(item))

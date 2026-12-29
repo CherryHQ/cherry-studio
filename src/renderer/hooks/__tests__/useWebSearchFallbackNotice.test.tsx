@@ -28,7 +28,7 @@ afterEach(() => {
 })
 
 describe('web search fallback notice', () => {
-  it('shows provider names, deduplicates by triple and unsubscribes', async () => {
+  it('shows each fallback once per window session, even across searches minutes apart', async () => {
     const listeners = new Set<(payload: unknown) => void>()
     vi.spyOn(window.api.ipcApi, 'on').mockImplementation((_event, callback) => {
       listeners.add(callback)
@@ -40,26 +40,21 @@ describe('web search fallback notice', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => now)
     const view = render(<Notice />)
     const emit = (payload: unknown) => act(() => listeners.forEach((listener) => listener(payload)))
-    const payload = { primaryProviderId: 'deepseek', fallbackProviderId: 'exa-mcp', capability: 'searchKeywords' }
+    const payload = { primaryProviderId: 'jina', fallbackProviderId: 'fetch', capability: 'fetchUrls' }
     emit(payload)
     emit(payload)
-    const firstNotice = await screen.findAllByText(/DeepSeek.*ExaMCP/)
-    expect(firstNotice).toHaveLength(1)
-    const firstText = firstNotice[0].textContent
-    now += 9_000
-    emit(payload)
-    expect(screen.getAllByText(/DeepSeek.*ExaMCP/)).toHaveLength(1)
-    now += 1_000
+    expect(await screen.findAllByText(/Jina.*Fetch/i)).toHaveLength(1)
+    now += 120_000
     emit({ ...payload, query: 'secret query', url: 'https://secret.example' })
-    const notices = await screen.findAllByText(/DeepSeek.*ExaMCP/)
-    expect(notices).toHaveLength(2)
-    expect(notices[1].textContent).toBe(firstText)
-    emit({ ...payload, primaryProviderId: 'jina' })
-    expect(await screen.findByText(/Jina.*ExaMCP/i)).toBeTruthy()
-    emit({ ...payload, fallbackProviderId: 'fetch' })
+    expect(screen.getAllByText(/Jina.*Fetch/i)).toHaveLength(1)
+    emit({ ...payload, primaryProviderId: 'deepseek' })
     expect(await screen.findByText(/DeepSeek.*Fetch/i)).toBeTruthy()
-    emit({ ...payload, capability: 'fetchUrls' })
-    expect(await screen.findAllByText(/DeepSeek.*ExaMCP/)).toHaveLength(3)
+    emit({ ...payload, fallbackProviderId: 'exa-mcp' })
+    expect(await screen.findByText(/Jina.*ExaMCP/i)).toBeTruthy()
+    emit({ ...payload, capability: 'searchKeywords', query: 'secret query', url: 'https://secret.example' })
+    const notices = await screen.findAllByText(/Jina.*Fetch/i)
+    expect(notices).toHaveLength(2)
+    expect(notices[1].textContent).toBe(notices[0].textContent)
     view.unmount()
     expect(listeners.size).toBe(0)
   })

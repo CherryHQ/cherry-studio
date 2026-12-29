@@ -114,7 +114,8 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
 
-  it('hides retry for a failed result row even with pre-admission provenance', () => {
+  it('retries a legacy failed result row whose primary error is a proven pre-admission dispatch failure', async () => {
+    vi.mocked(ipcApi.request).mockResolvedValue(true)
     render(
       <AgentSessionDeliveryFailureNotice
         message={createMessage({
@@ -135,8 +136,13 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     )
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
-    expect(ipcApi.request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.session_delivery.retry' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.agent.delivery.retry', {
+        sessionId: 'session-b',
+        messageId: 'message-1'
+      })
+    )
   })
 
   it('offers retry for a result row whose sender dispatch failed before admission', async () => {

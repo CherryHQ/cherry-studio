@@ -12,10 +12,10 @@ import {
   DropdownMenuTrigger,
   Switch
 } from '@cherrystudio/ui'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskFormDialog } from '@renderer/components/ScheduledTask/TaskFormDialog'
-import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import {
   TASKS_PAGE_LIMIT,
@@ -53,6 +53,7 @@ export function AgentTasksPage({
   onCreateWithAgent: () => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const [page, setPage] = useState(1)
   const { tasks, total, isLoading } = useAgentTasks(agentId, page)
   const pageCount = Math.max(1, Math.ceil((total ?? 0) / TASKS_PAGE_LIMIT))
@@ -104,9 +105,9 @@ export function AgentTasksPage({
                   ) : null}
                 </div>
                 <div className="truncate text-muted-foreground text-xs">
-                  {getTriggerSummary(task.trigger, t)}
+                  {format.triggerSummary(task.trigger)}
                   {task.lastRun
-                    ? ` · ${t('library.config.dialogs.edit.tasks.last_run', { time: formatTaskCardTime(task.lastRun) })}`
+                    ? ` · ${t('library.config.dialogs.edit.tasks.last_run', { time: format.dateTime(task.lastRun) })}`
                     : ''}
                 </div>
               </button>
@@ -251,6 +252,7 @@ const HISTORY_LIMIT = 5
 
 function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { data, error } = useQuery('/agents/:agentId/tasks/:taskId/logs', {
     params: { agentId, taskId },
     query: { limit: HISTORY_LIMIT }
@@ -268,7 +270,7 @@ function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }
         <ul className="mt-1 grid gap-0.5 text-muted-foreground">
           {logs.map((log) => (
             <li key={log.id}>
-              {formatTaskCardTime(log.startedAt)} · {t(TASK_RUN_STATUS_KEYS[log.status])}
+              {format.dateTime(log.startedAt)} · {t(TASK_RUN_STATUS_KEYS[log.status])}
             </li>
           ))}
         </ul>

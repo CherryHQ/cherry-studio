@@ -203,11 +203,22 @@ function assertSecretValue(value: string): void {
   }
 }
 
-function parseStoredRecord<T>(row: { valueJson: string; revision: number; updatedAt: number }): PluginStoredRecord<T> {
-  return {
-    value: JSON.parse(row.valueJson) as T,
-    revision: row.revision,
-    updatedAt: row.updatedAt
+function parseStoredRecord<T>(
+  row: { valueJson: string; revision: number; updatedAt: number },
+  context: { pluginId: string; key: string; entityId?: string; namespace?: string }
+): PluginStoredRecord<T> | undefined {
+  try {
+    return {
+      value: JSON.parse(row.valueJson) as T,
+      revision: row.revision,
+      updatedAt: row.updatedAt
+    }
+  } catch (error) {
+    logger.warn('Failed to parse stored plugin record JSON; skipping corrupted row', {
+      ...context,
+      error
+    })
+    return undefined
   }
 }
 
@@ -255,7 +266,7 @@ export class PluginStorageService {
       .from(pluginKvTable)
       .where(and(eq(pluginKvTable.pluginId, pluginId), eq(pluginKvTable.key, key)))
       .get()
-    return row ? parseStoredRecord<T>(row) : undefined
+    return row ? parseStoredRecord<T>(row, { pluginId, key }) : undefined
   }
 
   setKv<T>(pluginId: string, key: string, value: T): { readonly revision: number } {
@@ -383,7 +394,14 @@ export class PluginStorageService {
       .orderBy(asc(pluginKvTable.key))
       .all()
 
-    return rows.map((row) => ({ key: row.key, record: parseStoredRecord(row) }))
+    const results: Array<{ readonly key: string; readonly record: PluginStoredRecord }> = []
+    for (const row of rows) {
+      const record = parseStoredRecord(row, { pluginId, key: row.key })
+      if (record !== undefined) {
+        results.push({ key: row.key, record })
+      }
+    }
+    return results
   }
 
   // -- Entity-attached state --
@@ -418,7 +436,7 @@ export class PluginStorageService {
         )
       )
       .get()
-    return row ? parseStoredRecord<T>(row) : undefined
+    return row ? parseStoredRecord<T>(row, { pluginId, entityId, namespace, key }) : undefined
   }
 
   setEntity<T>(
@@ -570,11 +588,23 @@ export class PluginStorageService {
       .orderBy(asc(pluginEntityStateTable.namespace), asc(pluginEntityStateTable.key))
       .all()
 
-    return rows.map((row) => ({
-      namespace: row.namespace,
-      key: row.key,
-      record: parseStoredRecord(row)
-    }))
+    const results: Array<{ readonly namespace: string; readonly key: string; readonly record: PluginStoredRecord }> = []
+    for (const row of rows) {
+      const record = parseStoredRecord(row, {
+        pluginId,
+        entityId,
+        namespace: row.namespace,
+        key: row.key
+      })
+      if (record !== undefined) {
+        results.push({
+          namespace: row.namespace,
+          key: row.key,
+          record
+        })
+      }
+    }
+    return results
   }
 
   /**
@@ -624,8 +654,15 @@ export class PluginStorageService {
         .all()
 
       for (const row of rows) {
+        const record = parseStoredRecord(row, {
+          pluginId,
+          entityId: row.entityId,
+          namespace,
+          key: row.key
+        })
+        if (record === undefined) continue
         const list = result[row.entityId] ?? []
-        list.push({ key: row.key, record: parseStoredRecord(row) })
+        list.push({ key: row.key, record })
         result[row.entityId] = list
       }
     }

@@ -165,7 +165,7 @@ export function useComposerKnowledgeBaseScope({
     [selectableKnowledgeBases, setSelectedKnowledgeBases]
   )
 
-  // Draft-persist effects see selection changes only through this identity, so it must keep these deps.
+  // Keep draft persistence callbacks synchronized with availability and selection changes.
   const syncKnowledgeBaseIds = useCallback(() => {
     const selectedKnowledgeBaseIds = selectedKnowledgeBasesInScope.map((base) => base.id)
     const selectedKnowledgeBaseIdsKey = JSON.stringify(selectedKnowledgeBaseIds)

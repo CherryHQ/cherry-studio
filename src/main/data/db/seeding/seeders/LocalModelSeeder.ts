@@ -13,15 +13,16 @@ import {
   LOCAL_EMBEDDING_PROVIDER_NAME,
   LOCAL_EMBEDDING_UNIQUE_MODEL_ID
 } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID, LOCAL_LLM_PROVIDER_NAME } from '@shared/data/presets/localLlm'
 import { MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
 
 import type { DbType, ISeeder } from '../../types'
 import { hashObject } from '../hashObject'
 
-type LocalEmbeddingProviderRow = Omit<InsertUserProviderRow, 'orderKey'>
-type LocalEmbeddingModelRow = Omit<InsertUserModelRow, 'orderKey'>
+type LocalProviderRow = Omit<InsertUserProviderRow, 'orderKey'>
+type LocalModelRow = Omit<InsertUserModelRow, 'orderKey'> & { id: string; name: string }
 
-function createLocalEmbeddingProviderRow(): LocalEmbeddingProviderRow {
+function createLocalEmbeddingProviderRow(): LocalProviderRow {
   return {
     providerId: LOCAL_EMBEDDING_PROVIDER_ID,
     presetProviderId: LOCAL_EMBEDDING_PROVIDER_ID,
@@ -34,7 +35,7 @@ function createLocalEmbeddingProviderRow(): LocalEmbeddingProviderRow {
   }
 }
 
-function createLocalEmbeddingModelRow(): LocalEmbeddingModelRow {
+function createLocalEmbeddingModelRow(): LocalModelRow {
   return {
     id: LOCAL_EMBEDDING_UNIQUE_MODEL_ID,
     providerId: LOCAL_EMBEDDING_PROVIDER_ID,
@@ -61,40 +62,36 @@ function createLocalEmbeddingModelRow(): LocalEmbeddingModelRow {
   }
 }
 
+function createLocalLlmProviderRow(): LocalProviderRow {
+  return {
+    ...createLocalEmbeddingProviderRow(),
+    providerId: LOCAL_LLM_PROVIDER_ID,
+    presetProviderId: LOCAL_LLM_PROVIDER_ID,
+    name: LOCAL_LLM_PROVIDER_NAME
+  }
+}
+
+const providers = [createLocalEmbeddingProviderRow(), createLocalLlmProviderRow()]
+const embedding = createLocalEmbeddingModelRow()
+
 export class LocalModelSeeder implements ISeeder {
   readonly name = 'localModel'
-  readonly description = 'Ensure built-in local model provider and catalog entries'
-  readonly version: string
-
-  constructor() {
-    this.version = hashObject({
-      provider: createLocalEmbeddingProviderRow(),
-      model: createLocalEmbeddingModelRow()
-    })
-  }
+  readonly description = 'Ensure local providers and the built-in embedding model'
+  readonly version = hashObject({ providers, embedding })
 
   run(db: DbType): void {
     db.transaction((tx) => {
-      providerService.batchUpsertTx(tx, [createLocalEmbeddingProviderRow()])
-
-      const [existing] = tx
-        .select({ id: userModelTable.id })
-        .from(userModelTable)
-        .where(eq(userModelTable.id, LOCAL_EMBEDDING_UNIQUE_MODEL_ID))
-        .limit(1)
-        .all()
-      if (existing) {
-        tx.update(userModelTable)
-          .set({ name: LOCAL_EMBEDDING_MODEL_NAME })
-          .where(eq(userModelTable.id, LOCAL_EMBEDDING_UNIQUE_MODEL_ID))
-          .run()
-        return
+      providerService.batchUpsertTx(tx, providers)
+      const key = eq(userModelTable.id, embedding.id)
+      if (tx.select({ id: userModelTable.id }).from(userModelTable).where(key).get()) {
+        const { name, capabilities, reasoning, contextWindow } = embedding
+        tx.update(userModelTable).set({ name, capabilities, reasoning, contextWindow }).where(key).run()
+      } else {
+        insertManyWithOrderKey(tx, userModelTable, [embedding], {
+          pkColumn: userModelTable.id,
+          scope: eq(userModelTable.providerId, embedding.providerId)
+        })
       }
-
-      insertManyWithOrderKey(tx, userModelTable, [createLocalEmbeddingModelRow()], {
-        pkColumn: userModelTable.id,
-        scope: eq(userModelTable.providerId, LOCAL_EMBEDDING_PROVIDER_ID)
-      })
     })
   }
 }

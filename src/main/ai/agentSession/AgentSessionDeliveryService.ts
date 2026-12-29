@@ -75,6 +75,11 @@ export type CreateSessionDeliveryInput = {
   scheduledRun?: AgentSessionScheduledRun
 } & DeliveryPayload
 
+interface SessionIdleWork {
+  pendingSessions(): readonly string[]
+  dispatch(sessionId: string): Promise<'idle' | 'blocked' | 'started' | 'continue'>
+}
+
 @Injectable('AgentSessionDeliveryService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['AgentSessionRuntimeService', 'AiStreamManager'])
@@ -84,18 +89,37 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly pendingKicks = new Set<string>()
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
+  private idleWork?: SessionIdleWork
+  private readonly shutdownUnsubscribers: Disposable[] = []
   private isShuttingDown = false
+
+  registerIdleWork(work: SessionIdleWork): Disposable {
+    if (this.idleWork) throw new Error('Session idle work already registered')
+    this.idleWork = work
+    for (const id of work.pendingSessions()) this.kick(id)
+    return {
+      dispose: () => {
+        if (this.idleWork === work) this.idleWork = undefined
+      }
+    }
+  }
 
   protected override onInit(): void {
     this.isShuttingDown = false
     const runtime = application.get('AgentSessionRuntimeService')
-    this.registerDisposable(
+    const trackSubscription = (disposable: Disposable | undefined) => {
+      if (!disposable) return
+      this.shutdownUnsubscribers.push(disposable)
+      this.registerDisposable(disposable)
+    }
+    trackSubscription(
       runtime.onTurnTerminal((event) => {
         if (event.boundary === 'row-roll') return
         this.track(`terminal:${event.assistantMessageId}`, this.handleTurnTerminal(event))
+        if (!event.userCancelled) this.kick(event.sessionId)
       })
     )
-    this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
+    trackSubscription(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
     for (const sessionId of recoverSessionDeliveries()) this.suppressedSessionIds.add(sessionId)
   }
 
@@ -108,6 +132,7 @@ export class AgentSessionDeliveryService extends BaseService {
 
   protected override async onStop(): Promise<void> {
     this.isShuttingDown = true
+    for (const disposable of this.shutdownUnsubscribers.splice(0)) disposable.dispose()
     await this.waitForInFlight()
   }
 
@@ -142,14 +167,19 @@ export class AgentSessionDeliveryService extends BaseService {
         for (const message of agentSessionMessageService.listRecoverableSessionDeliveries()) {
           this.suppressedSessionIds.add(message.sessionId)
         }
+        for (const pendingId of this.idleWork?.pendingSessions() ?? []) {
+          this.suppressedSessionIds.add(pendingId)
+        }
       }
       return
     }
 
     if (!sessionId) {
-      for (const targetSessionId of new Set(
-        agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
-      )) {
+      const targets = new Set<string>([
+        ...agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId),
+        ...(this.idleWork?.pendingSessions() ?? [])
+      ])
+      for (const targetSessionId of targets) {
         this.kick(targetSessionId)
       }
       return
@@ -187,9 +217,9 @@ export class AgentSessionDeliveryService extends BaseService {
           holds: this.pauseHolds.size
         })
         if (this.pauseHolds.size > 0 || this.isShuttingDown) return
-        const sessionIds = [...this.suppressedSessionIds]
+        const sessionIds = new Set<string>([...this.suppressedSessionIds, ...(this.idleWork?.pendingSessions() ?? [])])
         this.suppressedSessionIds.clear()
-        if (sessionIds.length === 0) this.kick()
+        if (sessionIds.size === 0) this.kick()
         else sessionIds.forEach((sessionId) => this.kick(sessionId))
       }
     }
@@ -247,7 +277,11 @@ export class AgentSessionDeliveryService extends BaseService {
     while (!this.isShuttingDown && !this.isWriteQuiesced) {
       if (await this.reconcileCompletedDelivery(sessionId)) return
       const next = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)[0]
-      if (!next) return
+      if (!next) {
+        const idleOutcome = await this.idleWork?.dispatch(sessionId)
+        if (idleOutcome === 'continue') continue
+        return
+      }
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {
         revalidatedRequestId = undefined
@@ -261,6 +295,11 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       return
     }
+  }
+
+  /** The user's composer queue keeps priority over accepted cross-Session deliveries. */
+  private hasRunnableComposerFollowups(sessionId: string): boolean {
+    return application.get('ComposerFollowupQueueService').hasRunnableItemsForSession(sessionId)
   }
 
   private async dispatchOne(
@@ -281,7 +320,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -326,7 +369,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -334,7 +381,10 @@ export class AgentSessionDeliveryService extends BaseService {
       try {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
-        if (runtime.isSessionBusy(message.sessionId)) {
+        if (
+          runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+          this.hasRunnableComposerFollowups(message.sessionId)
+        ) {
           outcome = 'blocked'
           return
         }
@@ -347,7 +397,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -421,7 +475,7 @@ export class AgentSessionDeliveryService extends BaseService {
               }
             }
           ],
-          [current.sessionId],
+          [],
           'turn.interrupted'
         )
         const result = agentSessionMessageService.finalizeSessionDelivery({
@@ -564,7 +618,7 @@ export class AgentSessionDeliveryService extends BaseService {
       const topicId = buildAgentSessionTopicId(sessionId)
       const manager = application.get('AiStreamManager')
       if (
-        application.get('AgentSessionRuntimeService').isSessionBusy(sessionId) ||
+        application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
         manager.hasLiveStream(topicId) ||
         manager.hasTerminalPersistenceInFlight(topicId)
       ) {

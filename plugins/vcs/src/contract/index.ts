@@ -291,7 +291,7 @@ export interface VcsProvider {
 export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 
 // The Git implementation owns its provisioner identity and branch collision policy.
-export const gitProviderId = 'builtin.vcs'
+export const gitProviderId = 'cherry.git'
 export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
   gitProviderId,
   'vcs.targetBranch.changed',

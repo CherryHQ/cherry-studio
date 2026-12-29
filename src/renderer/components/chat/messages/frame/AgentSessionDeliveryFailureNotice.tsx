@@ -39,12 +39,23 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
   // the reported target work already ran exactly once, and the receiver turn
   // never started. Permanent failures, post-admission failures, legacy
   // interruptions without proof, and retried attempts stay ineligible.
+  // Legacy result rows carry a sender-side dispatch failure as the primary
+  // error (recorded before `dispatchFailure` existed). On a finalized result
+  // (`sourceMessageId` present) an explicit pre-admission marker with a
+  // retryable code can only be that encoding, so flipping the same row is the
+  // sender's only way to consume the completion callback.
+  const legacyResultRowRetryable =
+    !dispatchFailure &&
+    delivery.sourceMessageId != null &&
+    delivery.admittedBeforeFailure === false &&
+    isDeliveryErrorRetryable(delivery.error?.code)
   const canRetryResultRow =
     delivery.status === 'failed' &&
     delivery.inReplyTo != null &&
-    dispatchFailure != null &&
-    !dispatchFailure.admittedBeforeFailure &&
-    isDeliveryErrorRetryable(dispatchFailure.code)
+    ((dispatchFailure != null &&
+      !dispatchFailure.admittedBeforeFailure &&
+      isDeliveryErrorRetryable(dispatchFailure.code)) ||
+      legacyResultRowRetryable)
   const canRetry =
     canRetryResultRow ||
     (delivery.status === 'failed' &&

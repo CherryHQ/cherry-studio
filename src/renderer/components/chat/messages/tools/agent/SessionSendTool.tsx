@@ -2,6 +2,7 @@ import { ArrowRight, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ipcApi } from '@renderer/ipc'
 import { SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
@@ -64,7 +65,6 @@ function SessionSendHeader({
   // an admission failure (or a target-side retry) un-stales the header.
   const liveDelivery = useLiveDelivery(result)?.delivery
   const receiver = result?.delivery?.receiverSnapshot
-  const target = [receiver?.agentName?.trim(), receiver?.sessionName?.trim() || targetId].filter(Boolean).join(' / ')
   const toolFailed = hasError || status === 'error'
   const liveFailed = liveDelivery?.status === 'failed'
   const failed = toolFailed || liveFailed
@@ -78,24 +78,27 @@ function SessionSendHeader({
           : t('message.tools.sessionSend.to')
   const available = !toolFailed && status !== 'cancelled'
   const delivery = available ? (liveDelivery?.status ?? result?.status) : undefined
+  const sessionId = available ? result?.delivery?.receiver?.sessionId : undefined
+  const sessionName =
+    receiver?.sessionName?.trim() ||
+    (receiver && sessionId && delivery !== 'failed' ? t('message.tools.sessionCreate.untitled') : targetId)
+  const target = [receiver?.agentName?.trim(), sessionName].filter(Boolean).join(' / ')
   const problem = getSessionDeliveryProblem(delivery, liveDelivery?.outcome ?? result?.outcome, t)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Send aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       {result?.senderLabel && target && delivery ? (
         <>
-          <span className="truncate" title={result.senderLabel}>
-            {result.senderLabel}
-          </span>
+          <OverflowTitle title={result.senderLabel}>
+            <span className="truncate">{result.senderLabel}</span>
+          </OverflowTitle>
           <ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="sr-only">{action}</span>
         </>
       ) : (
         <span className="shrink-0">{action}</span>
       )}
-      {target && (
-        <SessionTargetLink label={target} sessionId={available ? result?.delivery?.receiver?.sessionId : undefined} />
-      )}
+      {target && <SessionTargetLink label={target} sessionId={sessionId} />}
       {delivery && delivery !== 'failed' && (
         <span className="shrink-0 text-xs text-muted-foreground">{getSessionDeliveryStatus(delivery, t)}</span>
       )}

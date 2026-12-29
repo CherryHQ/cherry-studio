@@ -1,0 +1,44 @@
+{
+  "elements": [
+    { "id": "actions", "type": "Stack", "props": { "gap": "xs" }, "children": ["task", "review", "create"] },
+    {
+      "id": "task",
+      "type": "Button",
+      "props": {
+        "label": "Build artifacts, ready",
+        "actionRef": "inspect-build",
+        "variant": "ghost",
+        "width": "fill",
+        "align": "start",
+        "size": "sm"
+      },
+      "children": ["state", "name", "ready"]
+    },
+    { "id": "state", "type": "Icon", "props": { "name": "info", "symbol": "dot", "tone": "success" } },
+    { "id": "name", "type": "Text", "props": { "text": "Build artifacts", "variant": "label", "truncate": true } },
+    { "id": "ready", "type": "Badge", "props": { "label": "Ready", "tone": "success" } },
+    {
+      "id": "review",
+      "type": "Button",
+      "props": {
+        "label": "View changes",
+        "variant": "outline",
+        "actionRef": "inspect-changes",
+        "width": "content",
+        "align": "center",
+        "size": "md"
+      },
+      "children": ["diff", "title"]
+    },
+    { "id": "diff", "type": "Icon", "props": { "name": "code", "symbol": "pull-request" } },
+    { "id": "title", "type": "Text", "props": { "text": "View changes", "variant": "label" } },
+    {
+      "id": "create",
+      "type": "Button",
+      "props": { "label": "Propose changes", "actionRef": "propose" },
+      "children": ["new", "hint"]
+    },
+    { "id": "new", "type": "Icon", "props": { "name": "plus", "symbol": "create-pull-request" } },
+    { "id": "hint", "type": "Text", "props": { "text": "Propose changes", "variant": "label" } }
+  ]
+}

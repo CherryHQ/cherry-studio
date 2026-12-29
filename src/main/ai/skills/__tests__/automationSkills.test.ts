@@ -7,7 +7,7 @@ describe('automation skill capability routing', () => {
     const skills = [
       { source: 'builtin', folderName: 'cherry-browser' },
       { source: 'builtin', folderName: 'cherry-computer' },
-      { source: 'builtin', folderName: 'cherry-tool-guide' },
+      { source: 'builtin', folderName: 'cherry-agent-collaboration' },
       { source: 'local', folderName: 'cherry-computer' }
     ] as const
     const available = skills.filter((skill) => isAutomationSkillAvailable(skill, { browser: true, computer: false }))

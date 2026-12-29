@@ -12,6 +12,10 @@ export function agentWorkbenchTabGroupsKey(sessionId: string): `agent.workbench.
   return `agent.workbench.tab_groups.${sessionId}`
 }
 
+export function agentWorkbenchMaximizedKey(sessionId: string): `agent.workbench.maximized.${string}` {
+  return `agent.workbench.maximized.${sessionId}`
+}
+
 export function extractAgentWorkbenchSessionId(concreteKey: string): string | null {
   if (!concreteKey.startsWith(AGENT_WORKBENCH_TAB_GROUPS_PREFIX)) return null
   const sessionId = concreteKey.slice(AGENT_WORKBENCH_TAB_GROUPS_PREFIX.length)

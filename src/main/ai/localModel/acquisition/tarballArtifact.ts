@@ -1,16 +1,28 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
-import { application } from '@application'
-import { loggerService } from '@logger'
+import type { ReadEntry } from 'tar'
+
 import { CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 
-import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
-import { currentPlatformKey } from '../catalog/types'
-import { streamToFileVerified, withMirrorFallback } from './downloadEngine'
-import { type DownloadSourcePreference, orderDownloadUrls } from './modelSource'
-
-const logger = loggerService.withContext('sharedArtifactAcquisition')
+import { downloadFile, type RangeDownloadOptions } from './downloadEngine'
+import {
+  applyGithubMirror,
+  type DownloadSourcePreference,
+  orderDownloadUrls,
+  readInstallMirrorSettings
+} from './modelSource'
+import type { RuntimeArchive, SharedArtifact } from './runtimeArtifacts'
+import {
+  archiveFileName,
+  archivePath,
+  artifactStagingDir,
+  installExtractedFiles,
+  sweepArtifactStaging
+} from './runtimeStorage'
 
 /**
  * Acquisition of shared native runtimes published as npm packages. The whole tarball is
@@ -33,99 +45,61 @@ export function artifactRegistryOrder(
   return preference === 'china-first' ? ['npmmirror', 'npmjs'] : ['npmjs', 'npmmirror']
 }
 
-/** The platform's files, or undefined where the artifact ships none (see
- * {@link SharedArtifact.platforms}). */
-export function artifactPlatformFiles(artifact: SharedArtifact): ArtifactPlatformFiles | undefined {
-  return artifact.platforms[currentPlatformKey()]
-}
-
-export function isArtifactSupported(artifact: SharedArtifact): boolean {
-  if (!artifactPlatformFiles(artifact)) return false
-  if (!artifact.minimumMacOS) return true
-  const actual = process.getSystemVersion?.().split('.').map(Number)
-  const required = artifact.minimumMacOS.split('.').map(Number)
-  if (!actual || actual.some((part) => !Number.isFinite(part))) return false
-  for (let index = 0; index < required.length; index += 1) {
-    const difference = (actual[index] ?? 0) - required[index]
-    if (difference !== 0) return difference > 0
-  }
-  return true
-}
-
-function artifactInstallDir(artifact: SharedArtifact, platform: ArtifactPlatformFiles): string {
-  return path.join(application.getPath(artifact.installDirKey), platform.installSubdir)
-}
-
-/**
- * Absolute path to the artifact's loadable entry file — for onnxruntime-node, what the
- * inference worker exports as `CHERRY_ONNXRUNTIME_BINDING_PATH` before its first lazy
- * require. Returns a path even on an unsupported platform (callers are gated earlier by
- * the bundle's `unsupported` status), so it never has to be null-checked at the use site.
- */
-export function artifactEntryPath(artifact: SharedArtifact): string {
-  const platform = artifactPlatformFiles(artifact)
-  if (!platform) return path.join(application.getPath(artifact.installDirKey), '')
-  return path.join(artifactInstallDir(artifact, platform), platform.entryFile)
-}
-
-/**
- * Whether the artifact is usable now. `true` on a platform it does not ship for: there is
- * nothing to install there, and reporting "missing" would make bundles offer a download
- * that cannot exist. Those bundles are already `unsupported` via the platform matrix.
- */
-export function isArtifactInstalled(artifact: SharedArtifact): boolean {
-  const platform = artifactPlatformFiles(artifact)
-  if (!platform) return true
-  const dir = artifactInstallDir(artifact, platform)
-  return [platform.entryFile, ...platform.supportFiles].every((file) => fs.existsSync(path.join(dir, file)))
-}
-
 function tarballUrls(
   artifact: SharedArtifact,
-  platform: ArtifactPlatformFiles,
+  platform: RuntimeArchive,
   registryOrder: readonly ArtifactRegistryId[]
 ): string[] {
+  const { githubMirror, npmRegistry } = readInstallMirrorSettings()
   if (platform.tarballUrls) {
-    return orderDownloadUrls(platform.tarballUrls, registryOrder[0] === 'npmmirror' ? 'china-first' : 'global-first')
+    return applyGithubMirror(
+      orderDownloadUrls(platform.tarballUrls, registryOrder[0] === 'npmmirror' ? 'china-first' : 'global-first'),
+      githubMirror
+    )
   }
-  const { packageName } = platform
-  const { version } = artifact
-  return registryOrder.map((id) => `${NPM_REGISTRIES[id]}/${packageName}/-/${packageName}-${version}.tgz`)
+  const fileName = archiveFileName(platform, artifact.version)
+  const urls = registryOrder.map((id) => `${NPM_REGISTRIES[id]}/${platform.packageName}/-/${fileName}`)
+  if (!npmRegistry) return urls
+  const customUrl = `${npmRegistry}/${platform.packageName}/-/${fileName}`
+  return urls.includes(customUrl) ? [customUrl, ...urls.filter((u) => u !== customUrl)] : [customUrl, ...urls]
 }
 
-/**
- * Download and install the artifact for the current platform. Not idempotent by itself —
- * {@link LocalModelStorageService.ensureArtifact} owns the already-installed check and the
- * coalescing of concurrent callers.
- */
-export async function installArtifact(
-  artifact: SharedArtifact,
+export async function installRuntimeArchive(
+  { artifact, archive }: { artifact: SharedArtifact; archive: RuntimeArchive },
   signal: AbortSignal,
   onProgress: ((fraction: number) => void) | undefined,
-  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
+  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]],
+  rangeOptions?: RangeDownloadOptions
 ): Promise<void> {
-  const platform = artifactPlatformFiles(artifact)
-  if (!platform) return // nothing ships for this platform
-
+  signal.throwIfAborted()
   const tmpDir = artifactStagingDir(artifact)
+  const urls = tarballUrls(artifact, archive, registryOrder)
+  const tarballPath = archivePath(artifact, archive)
+  const extractDir = path.join(tmpDir, 'extract', archive.installSubdir)
   await fs.promises.mkdir(tmpDir, { recursive: true })
-  const tarballPath = path.join(tmpDir, `${platform.packageName}-${artifact.version}.tgz`)
-  const extractDir = path.join(tmpDir, `extract-${currentPlatformKey()}`)
-
   try {
-    await withMirrorFallback(tarballUrls(artifact, platform, registryOrder), signal, artifact.id, (url) =>
-      streamToFileVerified(url, tarballPath, { sha256: platform.tarballSha256, signal, onProgress })
-    )
+    await downloadFile({
+      urls,
+      target: artifact.id,
+      destination: tarballPath,
+      sha256: archive.tarballSha256,
+      signal,
+      sizeBytes: archive.downloadBytes,
+      rangeOptions,
+      onProgress,
+      async onDiscardPartial() {
+        const space = await fs.promises.statfs(tmpDir)
+        if (space.bavail * space.bsize < (archive.downloadBytes ?? 0) + (archive.installedBytes ?? 0)) {
+          throw Object.assign(new Error('Insufficient space for runtime restart'), { code: 'ENOSPC' })
+        }
+      }
+    })
     signal.throwIfAborted()
-    await extractPlatformFiles(tarballPath, extractDir, platform)
+    await extractPlatformFiles(tarballPath, extractDir, archive, signal)
     signal.throwIfAborted()
-    await installExtractedFiles(extractDir, artifactInstallDir(artifact, platform), platform)
-    signal.throwIfAborted()
-    logger.info('shared artifact installed', { artifact: artifact.id, platform: currentPlatformKey() })
+    await installExtractedFiles(artifact, extractDir, archive, signal)
   } finally {
-    // Drop the whole staging dir rather than its contents: a cancelled download would
-    // otherwise leave an empty `.tmp` behind.
-    await fs.promises.rm(tmpDir, { recursive: true, force: true })
+    await sweepArtifactStaging(artifact, { chunkBytes: rangeOptions?.chunkBytes })
   }
 }
 
@@ -134,64 +108,55 @@ export async function installArtifact(
 async function extractPlatformFiles(
   tarballPath: string,
   extractDir: string,
-  platform: ArtifactPlatformFiles
+  platform: RuntimeArchive,
+  signal: AbortSignal
 ): Promise<void> {
   await fs.promises.mkdir(extractDir, { recursive: true })
-  const { extract } = await import('tar')
   const wanted = new Set([platform.entryFile, ...platform.supportFiles])
-  await extract({
-    file: tarballPath,
+  if (tarballPath.endsWith('.zip')) {
+    const { default: StreamZip } = await import('node-stream-zip')
+    const zip = new StreamZip.async({ file: tarballPath })
+    try {
+      for (const file of wanted) await zip.extract(platform.tarballPrefix + file, path.join(extractDir, file))
+    } finally {
+      await zip.close()
+    }
+    return
+  }
+  const { extract } = await import('tar')
+  // node-tar refuses a link whose target is itself a link, which is how release archives
+  // chain `lib.dylib -> lib.1.dylib -> lib.1.1.1.dylib`; such links are recreated below.
+  const links: Array<{ name: string; target: string }> = []
+  const options = {
     cwd: extractDir,
     strip: platform.tarballPrefix.split('/').filter(Boolean).length,
-    filter: (entryPath) => entryPath.startsWith(platform.tarballPrefix) && wanted.has(path.basename(entryPath))
-  })
+    filter: (entryPath: string, entry: ReadEntry | fs.Stats) => {
+      const name = entryPath.slice(platform.tarballPrefix.length)
+      if (!entryPath.startsWith(platform.tarballPrefix) || !wanted.has(name)) return false
+      if ('type' in entry && entry.type === 'SymbolicLink') {
+        links.push({ name, target: entry.linkpath ?? '' })
+        return false
+      }
+      return true
+    }
+  }
+  if (tarballPath.endsWith('.tar.xz')) {
+    const { default: xz } = await import('xz-decompress')
+    const source = fs.createReadStream(tarballPath, { signal })
+    const decompressed = new xz.XzReadableStream(Readable.toWeb(source) as ReadableStream<Uint8Array>)
+    await pipeline(Readable.fromWeb(decompressed as unknown as NodeReadableStream<Uint8Array>), extract(options), {
+      signal
+    })
+  } else {
+    await extract({ ...options, file: tarballPath })
+  }
+  for (const { name, target } of links) {
+    if (!wanted.has(target)) throw new Error(`tarball link points outside the artifact: ${name} -> ${target}`)
+    await fs.promises.symlink(target, path.join(extractDir, name))
+  }
   for (const file of wanted) {
     if (!fs.existsSync(path.join(extractDir, file))) {
       throw new Error(`tarball is missing expected file: ${platform.tarballPrefix}${file}`)
-    }
-  }
-}
-
-/** Moves the verified files into place. The support files land before the entry file, so
- * {@link isArtifactInstalled} can never see a binding whose libraries have not arrived. */
-async function installExtractedFiles(
-  extractDir: string,
-  installDir: string,
-  platform: ArtifactPlatformFiles
-): Promise<void> {
-  await fs.promises.mkdir(installDir, { recursive: true })
-  for (const file of [...platform.supportFiles, platform.entryFile]) {
-    await fs.promises.rename(path.join(extractDir, file), path.join(installDir, file))
-  }
-}
-
-/** Where {@link installArtifact} stages the tarball and its extracted files. */
-export function artifactStagingDir(artifact: SharedArtifact): string {
-  return application.getPath(artifact.installDirKey, '.tmp')
-}
-
-const WINDOWS_ARTIFACT_REMOVAL_RETRY_DELAYS_MS = [50, 100, 200, 400] as const
-
-function isTransientWindowsRemovalError(error: unknown): boolean {
-  if (process.platform !== 'win32' || typeof error !== 'object' || error === null) return false
-  const code = (error as NodeJS.ErrnoException).code
-  return code === 'EPERM' || code === 'EBUSY'
-}
-
-/** Deletes every installed copy of the artifact, including other platforms' leftovers. */
-export async function removeArtifact(artifact: SharedArtifact): Promise<void> {
-  const installDir = application.getPath(artifact.installDirKey)
-
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await fs.promises.rm(installDir, { recursive: true, force: true })
-      return
-    } catch (error) {
-      const delayMs = isTransientWindowsRemovalError(error)
-        ? WINDOWS_ARTIFACT_REMOVAL_RETRY_DELAYS_MS[attempt]
-        : undefined
-      if (delayMs === undefined) throw error
-      await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
     }
   }
 }

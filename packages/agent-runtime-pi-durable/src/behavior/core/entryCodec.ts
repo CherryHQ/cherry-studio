@@ -96,6 +96,20 @@ export function encodeEntry(fact: PolicyRecord | MarkerFact, key?: string): Enco
       return { kind: ENTRY_KINDS.subagentStatus, data: withKey({}, key) }
     case 'subagent-message':
       return { kind: ENTRY_KINDS.subagentMessage, data: withKey({}, key) }
+    case 'shell-task-notification':
+      return {
+        kind: ENTRY_KINDS.shellTaskNotification,
+        data: withKey(
+          {
+            submissionId: fact.submissionId,
+            batchId: fact.batchId,
+            ...(fact.replyId !== undefined && { replyId: fact.replyId }),
+            toolCallIds: [...fact.toolCallIds],
+            executionIds: [...fact.executionIds]
+          },
+          key
+        )
+      }
   }
 }
 
@@ -211,6 +225,26 @@ function decodeMarker(kind: string, f: Fields): MarkerFact | undefined {
       return { type: 'subagent-status' }
     case ENTRY_KINDS.subagentMessage:
       return { type: 'subagent-message' }
+    case ENTRY_KINDS.shellTaskNotification: {
+      if (
+        typeof f.submissionId !== 'string' ||
+        typeof f.batchId !== 'string' ||
+        (f.replyId !== undefined && typeof f.replyId !== 'string') ||
+        !Array.isArray(f.toolCallIds) ||
+        !f.toolCallIds.every((id) => typeof id === 'string') ||
+        !Array.isArray(f.executionIds) ||
+        !f.executionIds.every((id) => typeof id === 'string')
+      )
+        return undefined
+      return {
+        type: 'shell-task-notification',
+        submissionId: f.submissionId,
+        batchId: f.batchId,
+        ...(typeof f.replyId === 'string' && { replyId: f.replyId }),
+        toolCallIds: f.toolCallIds,
+        executionIds: f.executionIds
+      }
+    }
     default:
       return undefined
   }
