@@ -1,13 +1,13 @@
 import { getToolName, isToolUIPart } from 'ai'
 import type { TFunction } from 'i18next'
 import { ChevronDown } from 'lucide-react'
-import { type MouseEvent, useCallback, useId, useMemo, useState } from 'react'
+import { type MouseEvent, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
+import type { DiffFileSummary, DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import { Button } from '@cherrystudio/ui'
 import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
-import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
@@ -17,7 +17,8 @@ import {
   CHERRY_CUSTOM_TOOL_TYPE,
   CHERRY_MCP_SERVER,
   isFileMutationToolName,
-  normalizeCherryMcpServerId,
+  LEGACY_CHERRY_MCP_SERVER,
+  matchesCherryServer,
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -25,9 +26,16 @@ import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
-import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { useMessageTurnDiff, useOptionalMessageListActions } from '../../MessageListProvider'
 import { projectToolCall } from '../model/projectToolCall'
 import type { ToolCallView } from '../model/toolCallView'
+import {
+  DiffStatsText,
+  MessageFileCard,
+  MessageFileCardSection,
+  TurnDiffFileCardSection,
+  TurnDiffReviewButton
+} from '../shared/MessageFileCard'
 
 const FILE_MANAGER_TARGET = { id: 'file_manager', kind: 'file_manager' } satisfies ExternalOpenTarget
 
@@ -50,8 +58,8 @@ export function isReportArtifactsToolResponse(view: ToolCallView): boolean {
   const { wireName, mcp } = view.identity
   if (
     mcp &&
-    normalizeCherryMcpServerId(mcp.serverId) !== CHERRY_MCP_SERVER.CHERRY_TOOLS &&
-    normalizeCherryMcpServerId(mcp.serverName) !== CHERRY_MCP_SERVER.CHERRY_TOOLS
+    !matchesCherryServer(mcp.serverId, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) &&
+    !matchesCherryServer(mcp.serverName, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])
   ) {
     return false
   }
@@ -200,9 +208,54 @@ function getArtifactFileTypeLabel(fileName: string, t: TFunction): string {
   return t('chat.input.tools.file_type.extension', { format: extension.toUpperCase() })
 }
 
-function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) {
+interface ArtifactDiffEntry {
+  turnId: string
+  file: DiffFileSummary
+  onReview: (target: DiffReviewTarget) => void
+}
+
+function normalizeComparablePath(raw: string): string {
+  return normalizeInlineFilePath(raw).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+}
+
+function matchTurnDiffFile(
+  artifactPath: string,
+  resolvedTargetPath: string,
+  diffFiles: readonly DiffFileSummary[]
+): DiffFileSummary | undefined {
+  const candidates = [normalizeComparablePath(artifactPath), normalizeComparablePath(resolvedTargetPath)].filter(
+    Boolean
+  )
+  let best: DiffFileSummary | undefined
+  let bestLength = -1
+
+  for (const file of diffFiles) {
+    const normalizedDiff = normalizeComparablePath(file.path)
+    if (!normalizedDiff) continue
+    for (const candidate of candidates) {
+      const matches =
+        candidate === normalizedDiff ||
+        candidate.endsWith(`/${normalizedDiff}`) ||
+        normalizedDiff.endsWith(`/${candidate}`)
+      if (matches && normalizedDiff.length > bestLength) {
+        best = file
+        bestLength = normalizedDiff.length
+      }
+    }
+  }
+
+  return best
+}
+
+function ReportArtifactFileCard({
+  artifact,
+  diffEntry
+}: {
+  artifact: ReportArtifactView
+  diffEntry?: ArtifactDiffEntry
+}) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const openArtifactFile = actions?.openArtifactFile
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
@@ -316,62 +369,64 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     targets
   ])
 
-  // The card shows focus for the preview button, whose own halo the card's overflow clip would cut.
-  const card = (
-    <div className="group/artifact flex w-full min-w-0 items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle transition-colors hover:bg-accent has-[>button:first-child:focus-visible]:outline-3">
-      <button
-        type="button"
-        aria-disabled={!openArtifactFile}
-        onClick={openArtifactFile ? handlePreview : undefined}
-        title={displayPath}
-        aria-label={`${t('common.preview')} ${fileName}`}
-        className="group/preview flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left outline-none aria-disabled:cursor-default">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background">
-          <FileIcon path={displayPath} className="text-[20px]" />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate font-medium text-[13px] text-foreground leading-5">{fileName}</span>
-          <span aria-hidden className="grid min-w-0 text-muted-foreground text-xs leading-4">
-            <span
-              className={
-                openArtifactFile
-                  ? 'col-start-1 row-start-1 truncate group-hover/preview:invisible group-focus-visible/preview:invisible'
-                  : 'col-start-1 row-start-1 truncate'
-              }>
-              {getArtifactFileTypeLabel(fileName, t)}
-            </span>
-            {openArtifactFile && (
-              <span className="invisible col-start-1 row-start-1 truncate group-hover/preview:visible group-focus-visible/preview:visible">
-                {t('chat.input.tools.open_preview')}
-              </span>
-            )}
-          </span>
-        </span>
-      </button>
-      {hasOpenActions && (
-        <CommandPopupMenu
-          key={artifact.path}
-          location="resource.context"
-          contributions={contextMenuItems}
-          onOpenChange={setPopupMenuOpen}
-          align="end"
-          side="bottom"
-          sideOffset={6}
-          contentClassName="min-w-44">
-          <Button
+  const trailing =
+    diffEntry || hasOpenActions ? (
+      <div className="flex shrink-0 items-center gap-1.5">
+        {diffEntry ? (
+          <button
             type="button"
-            variant="outline"
-            aria-label={`${t('chat.input.tools.open_with')} ${fileName}`}
+            title={t('agent.diff.open_in_panel')}
+            aria-label={`${t('agent.diff.turn_bar.review')} ${fileName}`}
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               event.stopPropagation()
+              diffEntry.onReview({ kind: 'turn', turnId: diffEntry.turnId, filePath: diffEntry.file.path })
             }}
-            className="mr-2 rounded-lg data-[state=open]:bg-accent">
-            {t('chat.input.tools.open_with')}
-            <ChevronDown className="text-muted-foreground" size={14} />
-          </Button>
-        </CommandPopupMenu>
-      )}
-    </div>
+            className="inline-flex shrink-0 cursor-pointer items-center rounded-md px-2 py-1 transition-colors hover:bg-background/80">
+            <DiffStatsText
+              additions={diffEntry.file.additions}
+              deletions={diffEntry.file.deletions}
+              partial={diffEntry.file.partial}
+              binary={diffEntry.file.binary}
+            />
+          </button>
+        ) : null}
+        {hasOpenActions ? (
+          <CommandPopupMenu
+            key={artifact.path}
+            location="resource.context"
+            contributions={contextMenuItems}
+            onOpenChange={setPopupMenuOpen}
+            align="end"
+            side="bottom"
+            sideOffset={6}
+            contentClassName="min-w-44">
+            <Button
+              type="button"
+              variant="outline"
+              aria-label={`${t('chat.input.tools.open_with')} ${fileName}`}
+              onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                event.stopPropagation()
+              }}
+              className="mr-2 rounded-lg data-[state=open]:bg-accent">
+              {t('chat.input.tools.open_with')}
+              <ChevronDown className="text-muted-foreground" size={14} />
+            </Button>
+          </CommandPopupMenu>
+        ) : null}
+      </div>
+    ) : null
+
+  const card = (
+    <MessageFileCard
+      path={displayPath}
+      fileName={fileName}
+      title={displayPath}
+      ariaLabel={`${t('common.preview')} ${fileName}`}
+      subtitle={getArtifactFileTypeLabel(fileName, t)}
+      hoverSubtitle={openArtifactFile ? t('chat.input.tools.open_preview') : undefined}
+      onPrimaryClick={openArtifactFile ? handlePreview : undefined}
+      trailing={trailing}
+    />
   )
 
   if (contextMenuItems.length === 0) {
@@ -389,67 +444,143 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
   )
 }
 
-const COLLAPSED_ARTIFACT_LIMIT = 3
-
 /**
- * Message-level footer for `report_artifacts` declarations. The tool call itself is hidden from the
- * inline tool stream; this card is appended after the complete message content so deliverables stay
- * visually anchored to the final answer instead of the tool-call position.
+ * Composable message-level footer for `report_artifacts` deliverables and turn-level file diffs.
+ * Overlapping files merge their diff trigger onto the output card instead of duplicating rows;
+ * non-overlapping diffs render beneath with the same card primitives.
  */
 export function MessageReportArtifacts({
+  messageId,
   toolResponses,
   changedPaths = []
 }: {
+  messageId?: string
   toolResponses: readonly ToolCallView[]
   changedPaths?: readonly string[]
 }) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
+  const openDiffReview = actions?.openDiffReview
+  const resolvePath = actions?.resolvePath
+  const turnDiff = useMessageTurnDiff(messageId)
   const outputs = useMemo(() => getReportArtifactsViewModel(toolResponses), [toolResponses])
-  const reportedPaths = new Set(outputs?.artifacts.map((file) => file.path))
-  // When host diff review is active, AgentTurnDiffBar owns the per-turn file-change summary.
-  const changedFiles = actions?.openDiffReview
+  const reportedPaths = useMemo(() => new Set(outputs?.artifacts.map((file) => file.path)), [outputs])
+
+  const { matchedDiffByArtifactPath, remainingDiffFiles, remainingTotals } = useMemo(() => {
+    if (!turnDiff || !openDiffReview) {
+      return {
+        matchedDiffByArtifactPath: new Map<string, DiffFileSummary>(),
+        remainingDiffFiles: [] as DiffFileSummary[],
+        remainingTotals: { additions: 0, deletions: 0, partial: false }
+      }
+    }
+
+    const matchedByArtifact = new Map<string, DiffFileSummary>()
+    const matchedPaths = new Set<string>()
+    for (const artifact of outputs?.artifacts ?? []) {
+      const unresolvedTarget = resolveInlineFilePath(artifact.path)
+      const resolvedTarget = resolvePath?.(unresolvedTarget) ?? unresolvedTarget
+      const matched = matchTurnDiffFile(artifact.path, resolvedTarget, turnDiff.files)
+      if (matched) {
+        matchedByArtifact.set(artifact.path, matched)
+        matchedPaths.add(matched.path)
+      }
+    }
+
+    const remaining = turnDiff.files.filter((file) => !matchedPaths.has(file.path))
+    if (remaining.length === turnDiff.files.length) {
+      return {
+        matchedDiffByArtifactPath: matchedByArtifact,
+        remainingDiffFiles: remaining,
+        remainingTotals: {
+          additions: turnDiff.totalAdditions,
+          deletions: turnDiff.totalDeletions,
+          partial: turnDiff.partial
+        }
+      }
+    }
+
+    let additions = 0
+    let deletions = 0
+    let partial = false
+    for (const file of remaining) {
+      additions += file.additions
+      deletions += file.deletions
+      partial ||= Boolean(file.partial)
+    }
+    return {
+      matchedDiffByArtifactPath: matchedByArtifact,
+      remainingDiffFiles: remaining,
+      remainingTotals: { additions, deletions, partial }
+    }
+  }, [openDiffReview, outputs, resolvePath, turnDiff])
+
+  // When host diff review is active, TurnDiffFileCardSection owns the per-turn file-change summary.
+  const changedFiles = openDiffReview
     ? []
     : changedPaths.filter((path) => !reportedPaths.has(path)).map((path) => ({ path }))
+
+  const allDiffsMergedIntoOutputs = Boolean(
+    outputs && turnDiff && openDiffReview && turnDiff.files.length > 0 && remainingDiffFiles.length === 0
+  )
+
   return (
     <>
-      {outputs && <MessageFileCards files={outputs.artifacts} label={t('chat.profile_pane.tabs.outputs')} />}
-      {changedFiles.length > 0 && <MessageFileCards files={changedFiles} label={t('chat.artifacts.file_changes')} />}
+      {outputs ? (
+        <MessageFileCardSection
+          testId={allDiffsMergedIntoOutputs && turnDiff ? `agent-turn-diff-bar-${turnDiff.turnId}` : undefined}
+          label={t('chat.profile_pane.tabs.outputs')}
+          headerMeta={
+            allDiffsMergedIntoOutputs &&
+            turnDiff &&
+            (!turnDiff.partial || turnDiff.totalAdditions > 0 || turnDiff.totalDeletions > 0) ? (
+              <DiffStatsText
+                additions={turnDiff.totalAdditions}
+                deletions={turnDiff.totalDeletions}
+                title={t('agent.diff.cumulative')}
+                className="text-[11px]"
+              />
+            ) : null
+          }
+          headerAction={
+            allDiffsMergedIntoOutputs && turnDiff && openDiffReview ? (
+              <TurnDiffReviewButton turnId={turnDiff.turnId} onReview={openDiffReview} />
+            ) : null
+          }
+          items={outputs.artifacts}
+          renderItem={(artifact) => {
+            const matchedDiff = matchedDiffByArtifactPath.get(artifact.path)
+            return (
+              <ReportArtifactFileCard
+                key={artifact.path}
+                artifact={artifact}
+                diffEntry={
+                  matchedDiff && turnDiff && openDiffReview
+                    ? { turnId: turnDiff.turnId, file: matchedDiff, onReview: openDiffReview }
+                    : undefined
+                }
+              />
+            )
+          }}
+        />
+      ) : null}
+      {turnDiff && openDiffReview && remainingDiffFiles.length > 0 ? (
+        <TurnDiffFileCardSection
+          turnId={turnDiff.turnId}
+          files={remainingDiffFiles}
+          partial={remainingTotals.partial}
+          totalAdditions={remainingTotals.additions}
+          totalDeletions={remainingTotals.deletions}
+          onReview={openDiffReview}
+        />
+      ) : null}
+      {changedFiles.length > 0 ? (
+        <MessageFileCardSection
+          label={t('chat.artifacts.file_changes')}
+          items={changedFiles}
+          renderItem={(artifact) => <ReportArtifactFileCard key={artifact.path} artifact={artifact} />}
+        />
+      ) : null}
     </>
-  )
-}
-
-function MessageFileCards({ files, label }: { files: readonly ReportArtifactView[]; label: string }) {
-  const { t } = useTranslation()
-  const [expanded, setExpanded] = useState(false)
-  const listId = useId()
-  const labelId = useId()
-  const hiddenCount = files.length - COLLAPSED_ARTIFACT_LIMIT
-  const visibleFiles = expanded ? files : files.slice(0, COLLAPSED_ARTIFACT_LIMIT)
-
-  return (
-    <section aria-labelledby={labelId} className="my-1 flex w-full flex-col gap-1.5">
-      <p id={labelId} className="font-medium text-muted-foreground">
-        {label}
-      </p>
-      <div id={listId} className="flex min-w-0 flex-col gap-1.5">
-        {visibleFiles.map((artifact) => (
-          <ReportArtifactFileCard key={artifact.path} artifact={artifact} />
-        ))}
-      </div>
-      {hiddenCount > 0 && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-expanded={expanded}
-          aria-controls={listId}
-          className="self-start text-muted-foreground"
-          onClick={() => setExpanded((value) => !value)}>
-          <ChevronDown aria-hidden className={expanded ? 'rotate-180' : undefined} />
-          {expanded ? t('common.collapse') : t('chat.artifacts.show_remaining', { count: hiddenCount })}
-        </Button>
-      )}
-    </section>
   )
 }

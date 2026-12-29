@@ -3,6 +3,8 @@ import removeMarkdown from 'remove-markdown'
 
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
+import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
 import { sanitizeFilename } from '@shared/utils/file'
 import { isSystemProviderId } from '@shared/utils/systemProviderId'
@@ -123,10 +125,9 @@ export function getProviderDisplayName(
   provider: Pick<Provider, 'id' | 'name' | 'presetProviderId'> | undefined
 ): string {
   if (!provider) return ''
-  if (isSystemProviderId(provider.id) && provider.presetProviderId != null) {
-    return getProviderDisplayNameById(provider.id)
-  }
-  return provider.name
+  const isLocalBuiltIn = provider.id === LOCAL_EMBEDDING_PROVIDER_ID || provider.id === LOCAL_LLM_PROVIDER_ID
+  const isCanonical = isLocalBuiltIn || (isSystemProviderId(provider.id) && provider.presetProviderId != null)
+  return isCanonical ? getProviderDisplayNameById(provider.id) : provider.name
 }
 
 // \uFE0F = VS16 (emoji-presentation selector); \u20E3 = combining enclosing keycap (1️⃣);

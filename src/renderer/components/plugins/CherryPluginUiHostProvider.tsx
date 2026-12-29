@@ -1,96 +1,125 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { SWRConfig } from 'swr'
 
-import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
-import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
+import {
+  assertPluginValueCloneable,
+  DisposableStore,
+  PluginError,
+  PluginErrorCode,
+  type PluginEventMeta
+} from '@cherrystudio/plugin-sdk'
+import { type BoundPluginScope, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import type { PluginQueryOptions, PluginQueryResult, UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
+import { cacheService } from '@data/CacheService'
+import { useSharedCacheValue } from '@data/hooks/useCache'
+import { loggerService } from '@logger'
 import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
+import { useHostPluginQuery } from '@renderer/hooks/plugins/useHostPluginQuery'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { PluginHostBridge } from '@renderer/services/plugins/PluginHostBridge'
 import {
-  bootstrapBuiltinUiPlugins,
-  clearPluginUiPersistCache,
+  readPluginUiPersistCacheEpoch,
+  readPluginUiPersistCacheValue,
+  setPluginUiPersistCacheValue,
+  subscribePluginUiPersistCache
+} from '@renderer/services/plugins/pluginUiPersistCache'
+import { PluginQueryHostManager } from '@renderer/services/plugins/pluginUiQuery'
+import {
+  isBoxedPluginSharedValue,
+  PLUGIN_UI_SHARED_CACHE_MAX_KEYS,
+  pluginUiSharedCacheEntryKey,
+  pluginUiSharedCachePrefix
+} from '@renderer/services/plugins/pluginUiSharedCache'
+import type { RendererWindowCommandOverrides } from '@renderer/services/plugins/rendererPluginApi'
+import {
+  attachPluginI18nBridge,
+  clearPluginUiCaches,
+  type UiPluginRegistry,
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
-import { toast } from '@renderer/services/toast'
-import { openExternalWebsite } from '@renderer/services/website'
 
-import { usePluginSessionBridge } from './PluginSessionHost'
+import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
-const hostBridge = new PluginHostBridge({
-  notify: ({ level, title, description }) => {
-    if (level === 'error') toast.error({ title, description })
-    else if (level === 'warn') toast.warning({ title, description })
-    else if (level === 'success') toast.success({ title, description })
-    else toast.info({ title, description })
-  },
-  saveFile: async (input) => {
-    if (!(await ipcApi.request('file.save_text', input))) throw new PluginError(PluginErrorCode.CANCELLED)
-  },
-  openExternalUrl: ({ url }) => openExternalWebsite(url)
-})
-
-const isEnabled = (pluginId: string) => uiPluginRegistry.isEnabled(pluginId)
-function usePluginHostActionsBridge(pluginId: string | null): PluginHostActions {
-  const { bridge, available, surface } = usePluginSessionBridge(hostBridge, pluginId, isEnabled)
-  return useMemo<PluginHostActions>(() => {
-    const invoke = async (action: Parameters<PluginHostActions['has']>[0], input: unknown) => {
-      if (!pluginId || !available(action)) throw new PluginError(PluginErrorCode.PERMISSION_DENIED)
-      await bridge.invoke(pluginId, surface, action, input)
-    }
-    return {
-      apiVersion: bridge.apiVersion,
-      has: (action) => available(action) && bridge.has(surface, action),
-      notify: (input) => {
-        void invoke('notify', input).catch(() => {})
-      },
-      sendMessage: (input) => invoke('sendMessage', input),
-      updateResource: (input) => invoke('updateResource', input),
-      saveFile: (input) => invoke('saveFile', input),
-      openExternalUrl: (url) => invoke('openExternalUrl', { url })
-    }
-  }, [pluginId, bridge, available, surface])
+function usePluginBarrier(registry: UiPluginRegistry, pluginId: string) {
+  return useSyncExternalStore(
+    useCallback((listener) => registry.onBarrierChange(pluginId, listener), [pluginId, registry]),
+    useCallback(() => registry.getBarrier(pluginId), [pluginId, registry]),
+    useCallback(() => registry.getBarrier(pluginId), [pluginId, registry])
+  )
 }
 
-function readPluginUiCacheBucket(
-  cacheMap: Record<string, Record<string, unknown>>,
-  pluginId: string
-): Record<string, unknown> {
-  if (!Object.prototype.hasOwnProperty.call(cacheMap, pluginId)) return {}
-  const bucket = cacheMap[pluginId]
-  return bucket && typeof bucket === 'object' && !Array.isArray(bucket) ? bucket : {}
-}
+function createPluginPersistCacheBridge(registry: UiPluginRegistry): PluginUiHostBridge['usePersistCache'] {
+  return function usePluginPersistCacheBridge<T>(
+    pluginId: string,
+    key: string,
+    initialValue: T
+  ): readonly [T, (next: T | ((prev: T) => T)) => void] {
+    const capturedBarrier = usePluginBarrier(registry, pluginId)
+    const subscribePersist = useCallback(
+      (listener: () => void) => subscribePluginUiPersistCache(pluginId, listener),
+      [pluginId]
+    )
+    const getSnapshot = useCallback(() => readPluginUiPersistCacheValue(pluginId, key), [key, pluginId])
+    const getEpochSnapshot = useCallback(() => readPluginUiPersistCacheEpoch(pluginId), [pluginId])
+    const storedValue = useSyncExternalStore(subscribePersist, getSnapshot, getSnapshot)
+    const capturedLogicEpoch = useSyncExternalStore(subscribePersist, getEpochSnapshot, getEpochSnapshot)
+    const value = (storedValue === undefined ? initialValue : storedValue) as T
 
-function usePluginPersistCacheBridge<T>(
-  pluginId: string,
-  key: string,
-  initialValue: T
-): readonly [T, (next: T | ((prev: T) => T)) => void] {
-  const [cacheMap, setCacheMap] = useCherryPersistCache('plugin.ui_persist_cache')
-  const bucket = readPluginUiCacheBucket(cacheMap, pluginId)
-  const value = (Object.prototype.hasOwnProperty.call(bucket, key) ? bucket[key] : initialValue) as T
-
-  const setValue = useCallback(
-    (next: T | ((prev: T) => T)) => {
-      setCacheMap((prev) => {
-        const prevBucket = readPluginUiCacheBucket(prev, pluginId)
-        const current = (Object.prototype.hasOwnProperty.call(prevBucket, key) ? prevBucket[key] : initialValue) as T
+    const setValue = useCallback(
+      (next: T | ((prev: T) => T)) => {
+        if (!registry.isBarrierCurrent(pluginId, capturedBarrier)) return
+        const currentRaw = readPluginUiPersistCacheValue(pluginId, key)
+        const current = (currentRaw === undefined ? initialValue : currentRaw) as T
         const resolved = typeof next === 'function' ? (next as (prev: T) => T)(current) : next
-        return {
-          ...prev,
-          [pluginId]: {
-            ...prevBucket,
-            [key]: resolved
+        setPluginUiPersistCacheValue(pluginId, key, resolved, { expectedEpoch: capturedLogicEpoch })
+      },
+      [capturedBarrier, capturedLogicEpoch, initialValue, key, pluginId]
+    )
+
+    return [value, setValue] as const
+  }
+}
+
+function createPluginSharedCacheBridge(registry: UiPluginRegistry): PluginUiHostBridge['useSharedCache'] {
+  return function usePluginSharedCacheBridge<T>(
+    pluginId: string,
+    key: string,
+    initialValue: T
+  ): readonly [T, (next: T | ((prev: T) => T)) => void] {
+    const capturedBarrier = usePluginBarrier(registry, pluginId)
+    const entryKey = pluginUiSharedCacheEntryKey(pluginId, key)
+    // Zero-side-effect read: never writes `initialValue` back to shared cache on mount.
+    const raw = useSharedCacheValue(entryKey)
+    const value = (isBoxedPluginSharedValue(raw) ? raw.value : initialValue) as T
+
+    const setValue = useCallback(
+      (next: T | ((prev: T) => T)) => {
+        if (!registry.isBarrierCurrent(pluginId, capturedBarrier)) return
+        const currentRaw = cacheService.getShared(entryKey)
+        const current = (isBoxedPluginSharedValue(currentRaw) ? currentRaw.value : initialValue) as T
+        const resolved = typeof next === 'function' ? (next as (prev: T) => T)(current) : next
+        // Reject uncloneable values before mutating local state so one bad write never poisons IPC.
+        assertPluginValueCloneable(resolved, 'Plugin shared cache value')
+        if (currentRaw === undefined) {
+          const prefix = pluginUiSharedCachePrefix(pluginId)
+          if (cacheService.countSharedByPrefix(prefix) >= PLUGIN_UI_SHARED_CACHE_MAX_KEYS) {
+            throw new PluginError(
+              PluginErrorCode.INVALID_ARGUMENT,
+              `Plugin "${pluginId}" shared cache exceeded max key limit (${PLUGIN_UI_SHARED_CACHE_MAX_KEYS})`,
+              { outcome: 'not-dispatched' }
+            )
           }
         }
-      })
-    },
-    [initialValue, key, pluginId, setCacheMap]
-  )
+        // Carry authoritative Main cacheEpoch (isolated from renderer-local disposal bumps) so Main drops stale writes.
+        cacheService.setShared(entryKey, { value: resolved, cacheEpoch: capturedBarrier.mainCacheEpoch })
+      },
+      [capturedBarrier, entryKey, initialValue, pluginId]
+    )
 
-  return [value, setValue] as const
+    return [value, setValue] as const
+  }
 }
 
 function usePluginContextKeyBridge(key: PluginCommandContextKey, value: boolean | number | string | undefined): void {
@@ -135,51 +164,150 @@ async function invokePluginRpc(
   }
 }
 
+const logger = loggerService.withContext('CherryPluginUiHostProvider')
+
 function subscribePluginEvent<TPayload>(
   pluginId: string,
   event: string,
-  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void,
+  options?: { readonly requirePublic?: boolean }
 ): () => void {
   return ipcApi.on('plugin.event', (envelope) => {
     if (envelope.pluginId !== pluginId || envelope.event !== event) return
-    listener(envelope.payload as TPayload, envelope.scope)
+    if (options?.requirePublic && envelope.visibility !== 'public') return
+    const meta: PluginEventMeta | undefined =
+      envelope.eventId !== undefined ||
+      envelope.occurredAt !== undefined ||
+      envelope.source !== undefined ||
+      envelope.version !== undefined
+        ? {
+            ...(envelope.eventId !== undefined ? { eventId: envelope.eventId } : {}),
+            ...(envelope.occurredAt !== undefined ? { occurredAt: envelope.occurredAt } : {}),
+            ...(envelope.source !== undefined ? { source: envelope.source } : {}),
+            ...(envelope.version !== undefined ? { version: envelope.version } : {})
+          }
+        : undefined
+    try {
+      listener(envelope.payload as TPayload, envelope.scope, meta)
+    } catch (error) {
+      // Isolate throwing subscribers so one listener cannot abort ipcApi fan-out to later query invalidators.
+      logger.warn(`Plugin UI event subscriber failed for "${pluginId}:${event}"`, error as Error)
+    }
   })
 }
 
-const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
-  useHostActions: usePluginHostActionsBridge,
-  invokeRpc: invokePluginRpc,
-  subscribeEvent: subscribePluginEvent,
-  usePersistCache: usePluginPersistCacheBridge,
-  useContextKey: usePluginContextKeyBridge,
-  useTranslation: usePluginTranslationBridge,
-  DiffViewComponent: LazyPluginDiffView
-}
+const loadSurfaces = () => import('./surfaceModule')
 
-export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
+export function CherryPluginUiHostProvider({
+  children,
+  registry = uiPluginRegistry,
+  getBuiltins,
+  windowOverrides
+}: {
+  readonly children: ReactNode
+  readonly registry?: UiPluginRegistry
+  readonly getBuiltins?: () => readonly UiPluginModule[]
+  readonly windowOverrides?: RendererWindowCommandOverrides
+}) {
+  const resolvedWindowOverrides = useMemo(
+    () => windowOverrides ?? createCherryPluginWindowCommands(registry),
+    [registry, windowOverrides]
+  )
+  const queryManager = useMemo(() => new PluginQueryHostManager(registry), [registry])
+
   useEffect(() => {
-    bootstrapBuiltinUiPlugins()
+    return () => {
+      queryManager.dispose()
+    }
+  }, [queryManager])
+
+  // Disable SWR's native focus/reconnect scans over historical plugin keys; useHostPluginQuery owns those policies.
+  const swrConfigValue = useMemo(
+    () => ({
+      provider: () => queryManager.cache,
+      initFocus: () => () => {},
+      initReconnect: () => () => {}
+    }),
+    [queryManager]
+  )
+
+  const bridge = useMemo<PluginUiHostBridge>(() => {
+    const usePersistCache = createPluginPersistCacheBridge(registry)
+    const useSharedCache = createPluginSharedCacheBridge(registry)
+    const useQuery = <T,>(
+      pluginId: string,
+      options: PluginQueryOptions<T>,
+      subscribeEvent: BoundPluginScope['subscribeEvent']
+    ): PluginQueryResult<T> => useHostPluginQuery(queryManager, registry, pluginId, options, subscribeEvent)
+
+    return {
+      getApi: (id) => registry.getApi(id),
+      subscribeApi: registry.subscribe,
+      invokeRpc: invokePluginRpc,
+      subscribeEvent: subscribePluginEvent,
+      usePersistCache,
+      useSharedCache,
+      useQuery,
+      useContextKey: usePluginContextKeyBridge,
+      useTranslation: usePluginTranslationBridge,
+      wrapScope: (scopeChildren) => <SWRConfig value={swrConfigValue}>{scopeChildren}</SWRConfig>,
+      DiffViewComponent: LazyPluginDiffView
+    }
+  }, [queryManager, registry, swrConfigValue])
+
+  useEffect(() => {
+    const store = new DisposableStore()
+    try {
+      registry.setWindowOverrides(resolvedWindowOverrides)
+      store.add(attachPluginI18nBridge(registry))
+      for (const mod of getBuiltins?.() ?? []) {
+        store.add(registry.registerPlugin(mod, { enabled: false }))
+      }
+    } catch (error) {
+      store.dispose()
+      throw error
+    }
+
     let active = true
     void ipcApi
       .request('plugin.list')
       .then((list) => {
         if (!active || !Array.isArray(list)) return
-        for (const item of list) void uiPluginRegistry.sync(item, true)
+        for (const item of list) void registry.sync(item, true, loadSurfaces)
       })
       .catch(() => {})
     return () => {
       active = false
-      uiPluginRegistry.releaseInstallations()
+      registry.releaseInstallations()
+      store.dispose()
     }
-  }, [])
+  }, [registry, getBuiltins, resolvedWindowOverrides])
 
   useIpcOn('plugin.state_changed', (summary) => {
-    void uiPluginRegistry.sync(summary)
+    void registry.sync(summary, false, loadSurfaces)
   })
 
-  useIpcOn('plugin.storage_cleared', ({ pluginId, scope }) => {
-    clearPluginUiPersistCache(pluginId, scope)
+  useIpcOn('plugin.event', (envelope) => {
+    queryManager.handleEvent(envelope.pluginId, envelope.event, envelope.visibility, envelope.payload)
   })
 
-  return <PluginUiHostProvider bridge={CHERRY_PLUGIN_UI_HOST_BRIDGE}>{children}</PluginUiHostProvider>
+  useIpcOn('plugin.storage_cleared', (event) => {
+    // Main broadcast already reaches every window; clear local caches without rebroadcast loops.
+    clearPluginUiCaches(event.pluginId, event.scope, registry, event.cacheEpoch, {
+      broadcast: false,
+      clearToken:
+        event.bootId !== undefined || event.cacheEpoch !== undefined
+          ? { bootId: event.bootId, cacheEpoch: event.cacheEpoch }
+          : undefined
+    })
+  })
+
+  // Anchor SWRGlobalState for queryManager.cache once for this host's lifetime without wrapping
+  // host application children (so host useDataApi stays on SWR's default global cache).
+  return (
+    <>
+      <SWRConfig value={swrConfigValue}>{null}</SWRConfig>
+      <PluginUiHostProvider bridge={bridge}>{children}</PluginUiHostProvider>
+    </>
+  )
 }

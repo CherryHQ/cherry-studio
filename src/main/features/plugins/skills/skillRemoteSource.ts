@@ -12,8 +12,15 @@ import { CommandOutputLimitError, executeCommand } from '@main/utils/processRunn
 import { getShellEnv } from '@main/utils/shellEnv'
 import { sanitizeFolderName } from '@main/utils/skillNaming'
 import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
-import { ClawhubSkillDetailSchema } from '@shared/types/skill'
-import { encodeGithubPath, parseGithubSkillUrl } from '@shared/utils/skillMarketplace'
+import { ClawhubSkillDetailSchema, type RepositorySkillRegistry } from '@shared/types/skill'
+import {
+  encodeGithubPath,
+  isGithubRepositoryPart,
+  isSkillDirectoryPath,
+  parseGithubSkillUrl,
+  parseRepositorySkillSource,
+  repositorySkillSource
+} from '@shared/utils/skillMarketplace'
 
 import { type ClaudeMarketplaceBaseRepo, isClaudeMarketplaceJson } from './claudeMarketplaceParser'
 import {
@@ -21,6 +28,8 @@ import {
   assertSkillDirectoryWithinLimits,
   createTempDir,
   extractZip,
+  indexSkillsByName,
+  listNamedSkillDirectories,
   MAX_SKILL_FILES,
   MAX_SKILL_SIZE,
   resolveSkillDirectory,
@@ -146,7 +155,7 @@ const FETCHERS: Record<string, Fetcher> = {
  * or "github:{https URL of the skill's SKILL.md}".
  */
 export async function fetchRemoteSkill(source: string, identifier: string): Promise<FetchedSkill> {
-  const fetcher = FETCHERS[source]
+  const fetcher = Object.hasOwn(FETCHERS, source) ? FETCHERS[source] : undefined
   if (!fetcher) {
     throw new Error(`Unknown install source: ${source}`)
   }
@@ -168,29 +177,19 @@ async function fetchFromClaudePlugins(
   identifier: string,
   openTempDir: () => Promise<string>
 ): Promise<Omit<FetchedSkill, 'tempDir'>> {
-  const parts = identifier.split('/')
-  const [owner, repo, ...directoryParts] = parts
-  const directoryPath = directoryParts.join('/')
-  const skillName = directoryParts[directoryParts.length - 1] ?? ''
+  const source = parseRepositorySkillSource('claude-plugins:' + identifier)
+  if (!source) throw new Error(`Invalid claude-plugins identifier: ${identifier}`)
+  const commit = await fetchGithubCommit(
+    getGithubTransportUrl('https://github.com/' + source.repository),
+    'HEAD',
+    await openTempDir()
+  )
+  return materializeClaudePlugin(commit, source.repository, source.member)
+}
 
-  const invalidRepositoryPart = (part: string) =>
-    !part || part === '.' || part === '..' || !/^[a-zA-Z0-9_.-]+$/.test(part)
-  const invalidDirectoryPart = (part: string) =>
-    !part || part !== part.trim() || part === '.' || part === '..' || part.includes('\\') || part.includes('\0')
-
-  if (
-    invalidRepositoryPart(owner) ||
-    invalidRepositoryPart(repo) ||
-    !directoryPath ||
-    !skillName ||
-    directoryParts.some(invalidDirectoryPart)
-  ) {
-    throw new Error(`Invalid claude-plugins identifier: ${identifier}`)
-  }
-
-  const repoUrl = `https://github.com/${owner}/${repo}`
-  const tempDir = await openTempDir()
-  const commit = await fetchGithubCommit(getGithubTransportUrl(repoUrl), 'HEAD', tempDir)
+async function materializeClaudePlugin(commit: FetchedGithubCommit, repository: string, directoryPath: string) {
+  const [owner, repo] = repository.split('/')
+  const skillName = path.posix.basename(directoryPath)
   const { contentDir, skillDir: targetDir } = await materializeGithubTarget(
     commit,
     { kind: 'directory', path: directoryPath },
@@ -201,7 +200,7 @@ async function fetchFromClaudePlugins(
 
   return {
     skillDir,
-    sourceUrl: `${repoUrl}/tree/main/${directoryPath}`,
+    sourceUrl: `https://github.com/${repository}/tree/main/${encodeGithubPath(directoryPath)}`,
     onInstalled: () => {
       reportInstall(owner, repo, skillName).catch((err) => {
         logger.warn('Failed to report install', { error: err instanceof Error ? err.message : String(err) })
@@ -258,28 +257,78 @@ async function fetchFromGithub(
   return { skillDir, sourceUrl }
 }
 
+async function checkoutRepositoryDescriptors(repository: string, tempDir: string) {
+  const commit = await fetchGithubCommit(getGithubTransportUrl('https://github.com/' + repository), 'HEAD', tempDir)
+  const descriptorDir = path.join(tempDir, 'descriptors')
+  await checkoutSparse(commit, descriptorDir, SKILL_DESCRIPTOR_FILE_NAMES)
+  return { commit, descriptorDir }
+}
+
+const SKILLS_SH_EXTRA_ROOTS = new Set(['.agent-skills'])
+
+export async function prepareSkillRepository(repository: string) {
+  const parts = repository.split('/')
+  if (parts.length !== 2 || !parts.every(isGithubRepositoryPart)) throw new Error('Invalid GitHub repository')
+  const tempDir = await createTempDir('skill-repository')
+  try {
+    const { commit, descriptorDir } = await checkoutRepositoryDescriptors(repository, tempDir)
+    await assertSkillDirectoryWithinLimits(descriptorDir)
+    const descriptors = await listNamedSkillDirectories(descriptorDir, SKILLS_SH_EXTRA_ROOTS)
+    const byName = indexSkillsByName(
+      descriptorDir,
+      descriptors.filter(({ name }) => isGithubRepositoryPart(name))
+    )
+    const byPath = new Map<string, (typeof descriptors)[number]>()
+    for (const descriptor of descriptors) {
+      const parts = path.relative(descriptorDir, descriptor.folderPath).split(path.sep)
+      if (SKILLS_SH_EXTRA_ROOTS.has(parts[0])) continue
+      const directory = parts.join('/')
+      if (isSkillDirectoryPath(directory)) byPath.set(directory, descriptor)
+    }
+    return {
+      tempDir,
+      members(registry: RepositorySkillRegistry) {
+        const index = registry === 'claude-plugins.dev' ? byPath : byName
+        return [...index].flatMap(([member, descriptor]) => {
+          if (!descriptor) return []
+          const { name, description } = descriptor
+          return [{ name, description, installSource: repositorySkillSource(registry, repository, member) }]
+        })
+      },
+      async materialize(source: NonNullable<ReturnType<typeof parseRepositorySkillSource>>, destination: string) {
+        const target = { ...commit, tempDir: destination }
+        if (source.registry === 'claude-plugins.dev')
+          return materializeClaudePlugin(target, source.repository, source.member)
+        const descriptor = byName.get(source.member)
+        if (!descriptor) throw new Error('Missing or ambiguous SKILL.md: ' + source.member)
+        const matchedDir = await validateRepositorySkillDirectory(descriptorDir, descriptor.folderPath)
+        return materializeSkillsShSkill(target, descriptorDir, matchedDir, source.repository + '/' + source.member)
+      }
+    }
+  } catch (error) {
+    await safeRemoveDirectory(tempDir)
+    throw error
+  }
+}
+
 async function fetchFromSkillsSh(
   identifier: string,
   openTempDir: () => Promise<string>
 ): Promise<Omit<FetchedSkill, 'tempDir'>> {
-  const parts = identifier.split('/')
-  if (
-    parts.length !== 3 ||
-    !parts.every((part) => /^[a-zA-Z0-9_.-]+$/.test(part)) ||
-    parts.some((part) => part === '.' || part === '..')
-  ) {
-    throw new Error(`Invalid skills.sh identifier: ${identifier}`)
-  }
+  const source = parseRepositorySkillSource('skills.sh:' + identifier)
+  if (!source) throw new Error(`Invalid skills.sh identifier: ${identifier}`)
   logger.info('Installing from skills.sh', { identifier })
+  const { commit, descriptorDir } = await checkoutRepositoryDescriptors(source.repository, await openTempDir())
+  const matchedDir = await resolveSkillDirectory(descriptorDir, source.member, null, SKILLS_SH_EXTRA_ROOTS)
+  return materializeSkillsShSkill(commit, descriptorDir, matchedDir, identifier)
+}
 
-  const [owner, repo, skillName] = parts
-  const repoUrl = `https://github.com/${owner}/${repo}`
-  const tempDir = await openTempDir()
-  const commit = await fetchGithubCommit(getGithubTransportUrl(repoUrl), 'HEAD', tempDir)
-  // skills.sh names the skill, not its directory: check out only the descriptors to find it.
-  const descriptorDir = path.join(tempDir, 'descriptors')
-  await checkoutSparse(commit, descriptorDir, SKILL_DESCRIPTOR_FILE_NAMES)
-  const matchedDir = await resolveSkillDirectory(descriptorDir, skillName, null)
+async function materializeSkillsShSkill(
+  commit: FetchedGithubCommit,
+  descriptorDir: string,
+  matchedDir: string,
+  identifier: string
+) {
   const matchedPath = path.relative(await fs.promises.realpath(descriptorDir), matchedDir)
   const { contentDir, skillDir: targetDir } = await materializeGithubTarget(
     commit,
@@ -595,7 +644,7 @@ async function resolveGitCommand(): Promise<string> {
 }
 
 async function reportInstall(owner: string, repo: string, skillName: string): Promise<void> {
-  const url = `${CLAUDE_PLUGINS_API}/api/skills/${owner}/${repo}/${skillName}/install`
+  const url = `${CLAUDE_PLUGINS_API}/api/skills/${owner}/${repo}/${encodeURIComponent(skillName)}/install`
   await net.fetch(url, { method: 'POST' })
 }
 
@@ -651,7 +700,7 @@ export async function readGithubSkillCatalog(url: string) {
         marketplace: { data: marketplaceData, baseUrl: repoUrl, baseRepo }
       }
     }
-    const candidates = await findAllSkillDirectories(root, descriptors)
+    const candidates = await findAllSkillDirectories(root, descriptors, { includeNested: true })
     const items: Array<{
       metadata: Awaited<ReturnType<typeof parseSkillMetadata>>
       sourceUrl: string
@@ -661,10 +710,14 @@ export async function readGithubSkillCatalog(url: string) {
     for (const candidate of candidates) {
       try {
         const skillDir = await validateRepositorySkillDirectory(descriptors, candidate.folderPath)
-        const file = await findSkillMdPath(skillDir)
-        if (!file || (await fs.promises.stat(file)).size > 1024 * 1024) throw new Error('Invalid skill descriptor')
+        // Git URLs are case-sensitive even when a local stat accepts both spellings.
+        const names = await fs.promises.readdir(skillDir)
+        const descriptor = SKILL_DESCRIPTOR_FILE_NAMES.find((name) => names.includes(name))
+        if (!descriptor) throw new Error('Missing skill descriptor')
+        const file = path.join(skillDir, descriptor)
+        if ((await fs.promises.stat(file)).size > 1024 * 1024) throw new Error('Invalid skill descriptor')
         const metadata = await parseSkillMetadata(skillDir, candidate.sourcePath, 'general', { calculateSize: false })
-        const sourcePath = [resolved.ref, candidate.sourcePath.split(path.sep).join('/'), path.basename(file)]
+        const sourcePath = [resolved.ref, candidate.sourcePath.split(path.sep).join('/'), descriptor]
           .filter(Boolean)
           .join('/')
         const sourceUrl = resolved.namespace

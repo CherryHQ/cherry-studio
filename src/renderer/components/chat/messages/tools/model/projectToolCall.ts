@@ -105,6 +105,8 @@ function extractCherryToolMetadataFrom(metadata: unknown): ToolMetadata | undefi
   const tool = cherry && isPlainRecord(cherry.tool) ? cherry.tool : undefined
   if (!tool) return undefined
   return {
+    connector: tool.type === 'mcp' && typeof tool.connector === 'string' ? tool.connector : undefined,
+    title: typeof tool.title === 'string' ? tool.title : undefined,
     description: typeof tool.description === 'string' ? tool.description : undefined,
     name: typeof tool.name === 'string' ? tool.name : undefined,
     serverId: typeof tool.serverId === 'string' ? tool.serverId : undefined,
@@ -157,12 +159,19 @@ function resolveToolType(
   return 'builtin'
 }
 
-function buildMcpIdentity(wireName: string, displayName: string, metadata?: ToolMetadata): ToolCallMcpIdentity {
+function buildMcpIdentity(
+  wireName: string,
+  displayName: string,
+  metadata?: ToolMetadata,
+  connector?: string
+): ToolCallMcpIdentity {
   const parsed = parseFunctionCallToolName(wireName) ?? parseFunctionCallToolName(displayName)
   return {
+    ...(connector && { connector }),
     serverId: metadata?.serverId ?? parsed?.serverPart ?? 'unknown',
     serverName: metadata?.serverName ?? parsed?.serverPart ?? 'MCP',
     toolName: metadata?.name ?? parsed?.toolPart ?? displayName,
+    ...(metadata?.title?.trim() ? { title: metadata.title.trim() } : {}),
     ...(metadata?.description ? { description: metadata.description } : {})
   }
 }
@@ -393,7 +402,8 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
   const cherryMetadata = extractCherryToolMetadata(toolPart)
   const metadata = outputMetadata ?? cherryMetadata
   const toolType = resolveToolType(toolPart, displayName, wireName, metadata, canonicalTool)
-  const mcp = toolType === 'mcp' ? buildMcpIdentity(wireName, displayName, metadata) : undefined
+  const mcp =
+    toolType === 'mcp' ? buildMcpIdentity(wireName, displayName, metadata, cherryMetadata?.connector) : undefined
 
   const resultMetadata = 'resultProviderMetadata' in toolPart ? toolPart.resultProviderMetadata : undefined
   const resultPi = isPlainRecord(resultMetadata?.pi) ? resultMetadata.pi : undefined

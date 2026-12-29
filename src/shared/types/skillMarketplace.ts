@@ -35,7 +35,7 @@ export const CherrySkillPageSchema = z.object({
 })
 
 export type CherrySkill = z.infer<typeof CherrySkillSchema>
-export type MarketplaceSkillMember = { path: string; name: string }
+export type MarketplaceSkillMember = { path: string; name: string; description?: string }
 export type MarketplaceSkill = Omit<CherrySkill, 'downloads'> & {
   downloads: number | null
   subscription?: { sourceId: string; kind: 'github' | 'zip'; url: string }

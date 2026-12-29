@@ -5,6 +5,8 @@
  */
 
 import { loggerService } from '@logger'
+import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID, type LocalMemoryMode } from '@shared/data/presets/localLlm'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('i18n:label')
@@ -18,6 +20,23 @@ const getLabelKey = (keyMap: Record<string, string>, key: string, fallback?: str
     return fallback ?? key
   }
 }
+
+export const localMemoryModeKeys = {
+  balanced: {
+    label: 'settings.dependencies.localModels.mode.balanced',
+    hint: 'settings.dependencies.localModels.mode.balancedHint'
+  },
+  performance: {
+    label: 'settings.dependencies.localModels.mode.performance',
+    hint: 'settings.dependencies.localModels.mode.performanceHint'
+  },
+  cpu: { label: 'settings.dependencies.localModels.mode.cpu', hint: 'settings.dependencies.localModels.mode.cpuHint' }
+} as const satisfies Record<LocalMemoryMode, { label: string; hint: string }>
+
+const localBuiltinProviderKeyMap = {
+  [LOCAL_EMBEDDING_PROVIDER_ID]: 'provider.local-embedding',
+  [LOCAL_LLM_PROVIDER_ID]: 'provider.local-llm'
+} as const
 
 const providerKeyMap = {
   '302ai': 'provider.302ai',
@@ -73,6 +92,7 @@ const providerKeyMap = {
   ph8: 'provider.ph8',
   ppio: 'provider.ppio',
   qiniu: 'provider.qiniu',
+  'qwen-token-plan': 'provider.qwen-token-plan',
   qwencloud: 'provider.qwencloud',
   qwenlm: 'provider.qwenlm',
   'radeon-cloud': 'provider.radeon-cloud',
@@ -100,7 +120,7 @@ const providerKeyMap = {
   'minimax-global': 'provider.minimax-global',
   'moonshot-global': 'provider.moonshot-global',
   zai: 'provider.zai',
-  'local-embedding': 'provider.local-embedding',
+  ...localBuiltinProviderKeyMap,
   opencode: 'provider.opencode',
   comfyui: 'provider.comfyui'
 } as const
@@ -132,7 +152,9 @@ const fileProcessorKeyMap = {
   'local-document': 'settings.tool.file_processing.processors.local_document.name',
   system: 'provider.system',
   tesseract: 'provider.tesseract',
+  minicpm: 'settings.tool.file_processing.processors.minicpm.name',
   mistral: 'provider.mistral',
+  jina: 'provider.jina',
   'open-mineru': 'provider.open-mineru'
 } as const
 
@@ -215,7 +237,8 @@ const sidebarIconKeyMap = {
   code_tools: 'code.title',
   notes: 'notes.title',
   api_gateway: 'code.api_gateway.title',
-  usage: 'settings.usage.title'
+  phone_remote: 'deviceConnections.title',
+  archive: 'settings.data.trash.title'
 } as const
 
 export const getSidebarIconLabelKey = (key: string): string => {
@@ -340,8 +363,11 @@ export const getFileFieldLabelKey = (key: string): string => {
 const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.flomo]: 'settings.mcp.builtinServersDescriptions.flomo',
   [BuiltinMcpServerNames.qveris]: 'settings.mcp.builtinServersDescriptions.qveris',
+  [BuiltinMcpServerNames.empiriolabs]: 'settings.mcp.builtinServersDescriptions.empiriolabs',
   [BuiltinMcpServerNames.kling]: 'settings.mcp.builtinServersDescriptions.kling',
   [BuiltinMcpServerNames.klingCn]: 'settings.mcp.builtinServersDescriptions.kling_cn',
+  [BuiltinMcpServerNames.hypepaper]: 'settings.mcp.builtinServersDescriptions.hypepaper',
+  [BuiltinMcpServerNames.supabird]: 'settings.mcp.builtinServersDescriptions.supabird',
   [BuiltinMcpServerNames.mcpAutoInstall]: 'settings.mcp.builtinServersDescriptions.mcp_auto_install',
   [BuiltinMcpServerNames.memory]: 'settings.mcp.builtinServersDescriptions.memory',
   [BuiltinMcpServerNames.sequentialThinking]: 'settings.mcp.builtinServersDescriptions.sequentialthinking',
@@ -350,6 +376,7 @@ const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.filesystem]: 'settings.mcp.builtinServersDescriptions.filesystem',
   [BuiltinMcpServerNames.difyKnowledge]: 'settings.mcp.builtinServersDescriptions.dify_knowledge',
   [BuiltinMcpServerNames.python]: 'settings.mcp.builtinServersDescriptions.python',
+  [BuiltinMcpServerNames.cloudbase]: 'settings.mcp.builtinServersDescriptions.cloudbase',
   [BuiltinMcpServerNames.didiMcp]: 'settings.mcp.builtinServersDescriptions.didi_mcp',
   [BuiltinMcpServerNames.browser]: 'settings.mcp.builtinServersDescriptions.browser',
   [BuiltinMcpServerNames.nowledgeMem]: 'settings.mcp.builtinServersDescriptions.nowledge_mem',
@@ -359,3 +386,118 @@ const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
 export const getBuiltInMcpServerDescriptionLabelKey = (key: string): string => {
   return getLabelKey(builtInMcpDescriptionKeyMap, key, 'settings.mcp.builtinServersDescriptions.no')
 }
+
+const builtinToolLabelKeyMap = {
+  agent_create: 'agent.tools.builtin.agent_create.label',
+  agent_delegate: 'agent.tools.builtin.agent_delegate.label',
+  agent_list: 'agent.tools.builtin.agent_list.label',
+  apply_setting: 'agent.tools.builtin.apply_setting.label',
+  assistant_create: 'agent.tools.builtin.assistant_create.label',
+  automation_repl: 'agent.tools.builtin.automation_repl.label',
+  automation_repl_reset: 'agent.tools.builtin.automation_repl_reset.label',
+  Bash: 'agent.tools.builtin.Bash.label',
+  bash: 'agent.tools.builtin.bash.label',
+  cli_install: 'agent.tools.builtin.cli_install.label',
+  cli_list: 'agent.tools.builtin.cli_list.label',
+  cli_search: 'agent.tools.builtin.cli_search.label',
+  codemode: 'agent.tools.builtin.codemode.label',
+  config: 'agent.tools.builtin.config.label',
+  config_update: 'agent.tools.builtin.config_update.label',
+  create_agent: 'agent.tools.builtin.create_agent.label',
+  create_assistant: 'agent.tools.builtin.create_assistant.label',
+  create_goal: 'agent.tools.builtin.create_goal.label',
+  cron: 'agent.tools.builtin.cron.label',
+  data_api: 'agent.tools.builtin.data_api.label',
+  delegation_cancel: 'agent.tools.builtin.delegation_cancel.label',
+  diagnose: 'agent.tools.builtin.diagnose.label',
+  doctor_fix: 'agent.tools.builtin.doctor_fix.label',
+  Edit: 'agent.tools.builtin.Edit.label',
+  edit: 'agent.tools.builtin.edit.label',
+  exit_plan_mode: 'agent.tools.builtin.exit_plan_mode.label',
+  find: 'agent.tools.builtin.find.label',
+  fs_read: 'agent.tools.builtin.fs_read.label',
+  generate_image: 'agent.tools.builtin.generate_image.label',
+  get_goal: 'agent.tools.builtin.get_goal.label',
+  Glob: 'agent.tools.builtin.Glob.label',
+  Grep: 'agent.tools.builtin.Grep.label',
+  grep: 'agent.tools.builtin.grep.label',
+  install_mcp_server: 'agent.tools.builtin.install_mcp_server.label',
+  install_skill: 'agent.tools.builtin.install_skill.label',
+  interrupt_agent: 'agent.tools.builtin.interrupt_agent.label',
+  js: 'agent.tools.builtin.js.label',
+  kb_list: 'agent.tools.builtin.kb_list.label',
+  kb_manage: 'agent.tools.builtin.kb_manage.label',
+  kb_read: 'agent.tools.builtin.kb_read.label',
+  kb_search: 'agent.tools.builtin.kb_search.label',
+  list_agents: 'agent.tools.builtin.list_agents.label',
+  list_mcp_skills: 'agent.tools.builtin.list_mcp_skills.label',
+  load_mcp_skill: 'agent.tools.builtin.load_mcp_skill.label',
+  ls: 'agent.tools.builtin.ls.label',
+  mcp_events_list: 'agent.tools.builtin.mcp_events_list.label',
+  mcp_events_unwatch: 'agent.tools.builtin.mcp_events_unwatch.label',
+  mcp_events_watch: 'agent.tools.builtin.mcp_events_watch.label',
+  mcp_resource_list: 'agent.tools.builtin.mcp_resource_list.label',
+  mcp_resource_read: 'agent.tools.builtin.mcp_resource_read.label',
+  mcp_task_cancel: 'agent.tools.builtin.mcp_task_cancel.label',
+  mcp_task_list: 'agent.tools.builtin.mcp_task_list.label',
+  mcp_task_status: 'agent.tools.builtin.mcp_task_status.label',
+  memory: 'agent.tools.builtin.memory.label',
+  move_to_trash: 'agent.tools.builtin.move_to_trash.label',
+  navigate: 'agent.tools.builtin.navigate.label',
+  notify: 'agent.tools.builtin.notify.label',
+  PowerShell: 'agent.tools.builtin.powershell.label',
+  powershell: 'agent.tools.builtin.powershell.label',
+  preference: 'agent.tools.builtin.preference.label',
+  prepare_diagnostic_report: 'agent.tools.builtin.prepare_diagnostic_report.label',
+  probe_endpoint: 'agent.tools.builtin.probe_endpoint.label',
+  product_info: 'agent.tools.builtin.product_info.label',
+  Read: 'agent.tools.builtin.Read.label',
+  read: 'agent.tools.builtin.read.label',
+  read_file: 'agent.tools.builtin.read_file.label',
+  read_image: 'agent.tools.builtin.read_image.label',
+  read_mcp_skill_file: 'agent.tools.builtin.read_mcp_skill_file.label',
+  render_ui: 'agent.tools.builtin.render_ui.label',
+  report: 'agent.tools.builtin.report.label',
+  report_artifacts: 'agent.tools.builtin.report_artifacts.label',
+  reset: 'agent.tools.builtin.reset.label',
+  save_attachment: 'agent.tools.builtin.save_attachment.label',
+  search_skills: 'agent.tools.builtin.search_skills.label',
+  send_message: 'agent.tools.builtin.send_message.label',
+  session: 'agent.tools.builtin.session.label',
+  session_create: 'agent.tools.builtin.session_create.label',
+  session_deliveries: 'agent.tools.builtin.session_deliveries.label',
+  session_list: 'agent.tools.builtin.session_list.label',
+  session_read: 'agent.tools.builtin.session_read.label',
+  session_rename: 'agent.tools.builtin.session_rename.label',
+  session_search: 'agent.tools.builtin.session_search.label',
+  session_send: 'agent.tools.builtin.session_send.label',
+  shell_task_list: 'agent.tools.builtin.shell_task_list.label',
+  shell_task_read: 'agent.tools.builtin.shell_task_read.label',
+  shell_task_stop: 'agent.tools.builtin.shell_task_stop.label',
+  skill: 'agent.tools.builtin.skill.label',
+  subagent: 'agent.tools.builtin.subagent.label',
+  subagent_fork: 'agent.tools.builtin.subagent_fork.label',
+  terminal_close: 'agent.tools.builtin.terminal_close.label',
+  terminal_list: 'agent.tools.builtin.terminal_list.label',
+  terminal_open: 'agent.tools.builtin.terminal_open.label',
+  terminal_read: 'agent.tools.builtin.terminal_read.label',
+  terminal_send: 'agent.tools.builtin.terminal_send.label',
+  terminal_signal: 'agent.tools.builtin.terminal_signal.label',
+  to_markdown: 'agent.tools.builtin.to_markdown.label',
+  todo_write: 'agent.tools.builtin.todo_write.label',
+  tool_search: 'agent.tools.builtin.tool_search.label',
+  ToolSearch: 'agent.tools.builtin.tool_search.label',
+  update_agent: 'agent.tools.builtin.update_agent.label',
+  update_goal: 'agent.tools.builtin.update_goal.label',
+  vcc_recall: 'agent.tools.builtin.vcc_recall.label',
+  web_fetch: 'agent.tools.builtin.web_fetch.label',
+  web_search: 'agent.tools.builtin.web_search.label',
+  Workflow: 'agent.tools.builtin.Workflow.label',
+  Write: 'agent.tools.builtin.Write.label',
+  write: 'agent.tools.builtin.write.label'
+} as const
+
+export const BUILTIN_TOOL_LABEL_KEYS: Readonly<Record<string, string>> = builtinToolLabelKeyMap
+
+export const getBuiltinToolLabelKey = (name: string): string | undefined =>
+  Object.hasOwn(builtinToolLabelKeyMap, name) ? (builtinToolLabelKeyMap as Record<string, string>)[name] : undefined

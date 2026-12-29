@@ -58,4 +58,25 @@ describe('crossPlatformSpawn (Windows batch shims)', () => {
     )
     expect(crossSpawnMock.mock.calls[0][2]).not.toHaveProperty('shell')
   })
+
+  it('strips NUL bytes from options.env before spawning', () => {
+    const env = {
+      Path: 'C:\\Users\\demo\\CherryStudio\\Toolchain\\mise\\shims;C:\\Windows\\System32\0',
+      'BAD\0KEY': 'drop-me',
+      CUSTOM: 'value\0tail'
+    }
+
+    crossPlatformSpawn('node', ['-v'], { env })
+
+    expect(crossSpawnMock).toHaveBeenCalledWith(
+      'node',
+      ['-v'],
+      expect.objectContaining({
+        env: {
+          Path: 'C:\\Users\\demo\\CherryStudio\\Toolchain\\mise\\shims;C:\\Windows\\System32',
+          CUSTOM: 'valuetail'
+        }
+      })
+    )
+  })
 })

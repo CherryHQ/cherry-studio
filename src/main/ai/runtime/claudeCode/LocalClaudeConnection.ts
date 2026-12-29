@@ -49,6 +49,7 @@ import type {
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { resolveClaudeLaunch } from './localClaudeLaunch'
+import { buildLocalClaudeRefusalAttribution } from './refusalPresentation'
 
 const UNSUPPORTED_CLAUDE_SLASH_COMMANDS = new Set([
   '__remote-workflow',
@@ -232,7 +233,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       config: this.config,
       headless,
       signal,
-      isReadOnly: () => this.effectivePermissionMode === 'plan'
+      permissionMode: () => this.effectivePermissionMode
     })
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
@@ -254,6 +255,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       }
     }
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
+    this.refusalAttribution = buildLocalClaudeRefusalAttribution({
+      modelBinding: launch.modelBinding,
+      baseUrl: launch.modelBinding?.settingsEnv?.ANTHROPIC_BASE_URL ?? launch.env.ANTHROPIC_BASE_URL,
+      model
+    })
     const promptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     this.promptSuggestionsEnabled = promptSuggestions
@@ -314,6 +320,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         const answer = await this.approve(options.toolUseID, name, input, options.signal, {
           canonicalTool: projectBuiltinToolCall(name, input) ?? projectClaudeToolCall(name, input),
           approval: {
+            acceptsDenialReason: true,
             options: [
               { optionId: 'allow', decision: 'accept' as const, label: 'allow' as const, name: 'Allow' },
               {
@@ -526,7 +533,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           nativeSessionId: message.session_id,
           model,
           reportedAt: Date.now(),
-          correlation: 'unknown',
+          correlation: this.modelBinding ? 'gateway' : 'unknown',
           usage: {
             inputTokens,
             outputTokens,

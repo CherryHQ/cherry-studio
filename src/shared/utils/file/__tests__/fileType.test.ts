@@ -15,6 +15,12 @@ describe('getFileTypeByExt', () => {
     expect(getFileTypeByExt('xyz123')).toBe('other')
   })
 
+  it('classifies inherited object property names as other', () => {
+    for (const ext of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      expect(getFileTypeByExt(ext)).toBe('other')
+    }
+  })
+
   it('classifies empty string as other', () => {
     expect(getFileTypeByExt('')).toBe('other')
   })

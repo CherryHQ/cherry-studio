@@ -24,6 +24,7 @@ import {
 import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { showErrorDetailPopup } from '@renderer/components/ErrorDetailModal'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { ModelCheckKeySelection } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { getModelHealthCheckSkipReason } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
@@ -91,9 +92,9 @@ function renderModelOptionContent(model: Model, description?: string) {
     <div className="flex min-w-0 flex-1 items-center gap-2">
       <ModelOptionIcon model={model} />
       <div className="min-w-0 flex-1">
-        <div className="truncate" title={model.name}>
-          {model.name}
-        </div>
+        <OverflowTitle title={model.name}>
+          <div className="truncate">{model.name}</div>
+        </OverflowTitle>
         {description ? <div className="truncate text-muted-foreground text-xs">{description}</div> : null}
       </div>
     </div>

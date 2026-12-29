@@ -2,6 +2,7 @@ import { APICallError, NoSuchToolError, RetryError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { isSerializedAiSdkErrorUnion } from '@renderer/types/error'
+import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -10,6 +11,7 @@ import {
   formatAiSdkError,
   formatErrorMessage,
   formatErrorMessageWithPrefix,
+  formatZodError,
   getErrorMessage,
   isAbortError,
   isTimeoutError,
@@ -22,6 +24,14 @@ import { classifyError } from '../errorClassifier'
 vi.mock('i18next', () => ({ t: (key: string) => key }))
 
 describe('error', () => {
+  it.each([
+    ['添加项目失败。', '添加项目失败: detail'],
+    ['Failed to add project.', 'Failed to add project: detail'],
+    ['Waiting... ', 'Waiting...: detail']
+  ])('normalizes the error prefix %s', (prefix, expected) => {
+    expect(formatErrorMessageWithPrefix(new Error('detail'), prefix)).toBe(expected)
+  })
+
   it.each(['responseBody', 'data'] as const)('preserves quota diagnosis after sanitizing %s', (field) => {
     for (const signal of [{ type: 'insufficient_quota' }, { code: 'billing_hard_limit_reached' }]) {
       const payload = { error: signal, prompt: 'private prompt' }
@@ -72,6 +82,38 @@ describe('error', () => {
     expect(formatErrorMessageWithPrefix(error, 'Failed to delete the session')).toBe(
       'recycle_bin.move.blocked_generation'
     )
+  })
+
+  describe('formatZodError', () => {
+    // Regression: a root-level issue carries an empty `path`, so the field-path separator used
+    // to become the first character of the MCP install/import warning (": Invalid input: ...").
+    it.each([
+      ['null', 'expected object, received null'],
+      ['[]', 'expected object, received array']
+    ])('reports a root value mismatch for %s without a leading path separator', (input, expected) => {
+      const validated = safeValidateMcpConfig(JSON.parse(input))
+
+      expect(validated.error?.issues).toMatchObject([{ path: [] }])
+      const formatted = formatZodError(validated.error!)
+      expect(formatted).not.toMatch(/^\s*:/)
+      expect(formatted).toContain(expected)
+      expect(formatted.startsWith('Invalid input')).toBe(true)
+    })
+
+    it('keeps the leading path separator for issues that do name a field path', () => {
+      const validated = safeValidateMcpConfig({ mcpServers: { '@cherry/kling': { type: 'inMemory' } } })
+
+      expect(formatZodError(validated.error!)).toBe(
+        `${validated.error!.issues[0].path.join('.')}: ${validated.error!.issues[0].message}`
+      )
+    })
+
+    it('drops the root separator while keeping the title prefix', () => {
+      const validated = safeValidateMcpConfig(null)
+      const title = 'settings.mcp.addServer.importFrom.invalid'
+
+      expect(formatZodError(validated.error!, title)).toBe(`${title}: \nInvalid input: expected object, received null`)
+    })
   })
 
   describe('formatErrorMessage', () => {
@@ -348,11 +390,14 @@ describe('error', () => {
       ).toBe(expected)
     })
 
-    it('extracts the final provider message from a retry error', () => {
+    it.each([
+      'Failed after retries. Last error:',
+      'Failed after retries. Last error: Invalid input for tool codemode: JSON parsing failed: Text: {"code":"unfinished'
+    ])('extracts the final provider message from a retry error (%s)', (message) => {
       expect(
         providerErrorText({
           name: 'AI_RetryError',
-          message: 'Failed after retries. Last error:',
+          message,
           stack: null,
           cause: null,
           reason: 'maxRetriesExceeded',
@@ -365,6 +410,48 @@ describe('error', () => {
         })
       ).toBe('concurrency limit reached')
     })
+
+    it('prefers a message-only HTTP rejection over unrelated tool diagnostics', () => {
+      expect(
+        providerErrorText({
+          name: 'Error',
+          stack: null,
+          message:
+            'API Error: 400 ' +
+            JSON.stringify({
+              error: { message: 'Tool use disabled by policy' },
+              debug: 'Invalid input for tool codemode: JSON parsing failed: Text: {"code":"private'
+            })
+        })
+      ).toBe('Tool use disabled by policy')
+    })
+
+    it('keeps HTTP-like argument text out of the displayed parser diagnostic', () => {
+      const message =
+        'Invalid input for tool codemode: JSON parsing failed: Text: {"text":"API Error: 400 private input"}'
+      expect(providerErrorText({ name: 'Error', stack: null, message })).toBe(
+        'Invalid input for tool codemode: JSON parsing failed'
+      )
+    })
+
+    it('does not extract validation values as a tool identifier', () => {
+      const message =
+        'Invalid input for tool edit: Type validation failed: Value: {"text":"customer notes: JSON parsing failed: trailing"}'
+      expect(providerErrorText({ name: 'Error', stack: null, message })).not.toContain('customer notes')
+    })
+
+    it.each(['session', 'mcp__doctor__session', 'mcp.browser-read_page'])(
+      'preserves the parser reason for tool %s',
+      (tool) => {
+        expect(
+          providerErrorText({
+            name: 'Error',
+            stack: null,
+            message: `Invalid input for tool ${tool}: JSON parsing failed: Text: {"private":"unfinished`
+          })
+        ).toBe(`Invalid input for tool ${tool}: JSON parsing failed`)
+      }
+    )
 
     it('preserves only safe provider details when serializing a retry error', () => {
       const providerError = new APICallError({

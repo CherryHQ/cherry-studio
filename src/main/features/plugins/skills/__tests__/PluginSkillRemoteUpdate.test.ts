@@ -10,6 +10,8 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
+import { pluginTable } from '@data/db/schemas/plugin'
+import { pluginComponentTable } from '@data/db/schemas/pluginComponent'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { SkillInstaller } from '@main/ai/skills/SkillInstaller'
 import { skillService } from '@main/ai/skills/SkillService'
@@ -84,7 +86,6 @@ describe('PluginSkillDistribution legacy remote updates', () => {
       description: `${folderName} description`,
       folderName,
       source: options.source ?? 'marketplace',
-      sourcePluginId: options.sourcePluginId ?? null,
       sourceUrl:
         options.sourceUrl === undefined ? (options.source === 'builtin' ? null : SOURCE_URL) : options.sourceUrl,
       version: '1.0.0',
@@ -92,6 +93,23 @@ describe('PluginSkillDistribution legacy remote updates', () => {
       isEnabled: options.isEnabled ?? true,
       updatedAt: options.updatedAt
     })
+    if (options.sourcePluginId) {
+      dbh.db
+        .insert(pluginTable)
+        .values({ id: options.sourcePluginId, source: 'local', enabled: true })
+        .onConflictDoNothing()
+        .run()
+      dbh.db
+        .insert(pluginComponentTable)
+        .values({
+          pluginId: options.sourcePluginId,
+          kind: 'skill',
+          componentKey: folderName,
+          targetId: id,
+          relativePath: null
+        })
+        .run()
+    }
   }
 
   async function createFetchedSkill(version: string, supportingContent: string) {

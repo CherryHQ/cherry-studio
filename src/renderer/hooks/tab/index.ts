@@ -2,6 +2,8 @@ export {
   type CloseConversationTabs,
   CloseConversationTabsContext,
   findClosableConversationTabIds,
+  requestCloseConversationTabs,
+  subscribeCloseConversationTabs,
   useCloseConversationTabs
 } from './useCloseConversationTabs'
 export { useConversationTabTitleChangeSync } from './useConversationTabTitleChangeSync'

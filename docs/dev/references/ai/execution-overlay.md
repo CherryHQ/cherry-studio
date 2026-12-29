@@ -31,7 +31,7 @@ Child native observer → ChildThreadProjection ─┤
                                               ↓ ai.projection.*
                                    MessageProjectionService
                                     ↙                   ↘
-                       useStreamCommands      useAgentChildProjection
+                       useProjectedStream     useAgentChildProjection
 ```
 
 A root baseline covers the current live overlay, not the topic's saved history. Execution IDs identify either a provider/model or a provider-free native runtime (`runtime:<agent-id>`). It includes execution, attempt and message-anchor identities, so parallel models and a retry using the same model/anchor stay distinct. The child baseline covers its own archive and current content; it excludes parent and sibling content. `toolCallId` resolves a child through its owner and is not the child's durable identity.
@@ -90,7 +90,7 @@ The store shares one transport subscription among consumers of the same target i
 
 ## Root rendering and DB handoff
 
-Root pages read the topic projection through `useStreamCommands`. Mounted part readers receive addressed changes directly. Home and Agent Chat derive live rows for the selected branch. Quick Assistant keeps finished replies in its temporary conversation, and Selection reads the latest assistant reply.
+Root pages read the topic projection through `useProjectedStream`. Mounted part readers receive addressed changes directly. Home and Agent Chat derive live rows for the selected branch. Quick Assistant keeps finished replies in its temporary conversation, and Selection reads the latest assistant reply.
 
 A speech subscriber receives a baseline when it starts listening. A new text block carries its preceding text ID, even when the display anchor is a reasoning or tool block. A correction replaces the addressed text. Subsequent text appends carry the message ID, part ID, suffix, starting UTF-16 offset and turn origin. The offset lets the speech service recognize a duplicate from a second mounted consumer. Speech keeps only visible text for an eligible attempt.
 

@@ -40,6 +40,20 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: 'settings.general.sections.runtime'
   },
   {
+    anchorId: 'tool-approval-timeout',
+    titleKey: 'settings.runtime.approval_timeout.label',
+    groupKey: 'settings.general.sections.runtime',
+    descriptionKey: 'settings.runtime.approval_timeout.description',
+    aliases: ['tool approval', 'approval timeout', 'wait timeout', '工具审批', '审批超时', '等待超时']
+  },
+  {
+    anchorId: 'stream-idle-timeout',
+    titleKey: 'settings.runtime.stream_idle_timeout.label',
+    groupKey: 'settings.general.sections.runtime',
+    descriptionKey: 'settings.runtime.stream_idle_timeout.description',
+    aliases: ['stream timeout', 'idle timeout', 'response timeout', '流超时', '空闲超时', '流空闲超时']
+  },
+  {
     anchorId: 'proxy-mode',
     titleKey: 'settings.proxy.mode.title',
     groupKey: 'settings.general.sections.network',
@@ -55,6 +69,13 @@ export const entries: SettingsSearchEntry[] = [
     titleKey: 'settings.hardware_acceleration.title',
     groupKey: 'settings.general.sections.runtime',
     aliases: ['gpu']
+  },
+  {
+    anchorId: 'prompt-prediction',
+    titleKey: 'agent.input.suggestions.label',
+    groupKey: 'settings.general.sections.agent',
+    descriptionKey: 'agent.input.suggestions.hint',
+    aliases: ['prompt suggestions', '下一问建议', 'Tab']
   },
   {
     anchorId: 'commit-attribution',

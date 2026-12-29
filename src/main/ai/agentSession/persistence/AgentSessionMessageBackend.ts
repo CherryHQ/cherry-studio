@@ -19,6 +19,7 @@ import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/messag
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import type { PersistAssistantInput, PersistedAssistant, PersistenceBackend } from '../../streamManager'
+import { saveMessageWithDeferredToolMedia } from './AgentSessionMessageWriter'
 
 const logger = loggerService.withContext('AgentSessionMessageBackend')
 
@@ -48,11 +49,13 @@ export interface AgentSessionMessageBackendOptions {
 
 export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db'> {
   readonly kind = 'agents-db'
+  readonly assistantMessageId: string
   readonly canPersistEmptyTerminal = true
   readonly canPersistEmptySuccessTerminal = true
   readonly afterPersist?: (finalMessage: CherryUIMessage) => Promise<void>
 
   constructor(private readonly opts: AgentSessionMessageBackendOptions) {
+    this.assistantMessageId = opts.assistantMessageId
     this.afterPersist = opts.afterPersist
   }
 
@@ -69,11 +72,11 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       }
     }
     const projection = this.opts.projection?.()
-    const messageId = finalMessage?.id ?? this.opts.assistantMessageId
+    const messageId = this.opts.assistantMessageId
     const partBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
       const contextId = this.opts.contextId?.()
-      return agentSessionMessageService.saveMessage(
+      return saveMessageWithDeferredToolMedia(
         {
           sessionId: this.opts.sessionId,
           runtimeAnchor,
@@ -82,6 +85,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
           ...(contextId ? { contextId } : {}),
           ...(runtimeResumeToken ? { nativeThreadId: runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
+          ...(finalMessage?.metadata?.answeredModel ? { answeredModel: finalMessage.metadata.answeredModel } : {}),
           partBody,
           message: {
             id: messageId,

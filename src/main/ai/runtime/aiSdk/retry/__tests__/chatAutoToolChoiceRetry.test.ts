@@ -3,8 +3,8 @@ import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { streamText, jsonSchema, tool } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { buildGenUiGuidance } from '@main/ai/tools/genUi'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { buildGenUiGuidance } from '@main/services/plugins/builtin/genUi/plugin'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 
 import { createRetryableWrap } from '../createRetryableWrap'
 
@@ -20,7 +20,11 @@ const prompt: LanguageModelV3CallOptions['prompt'] = [
   { role: 'user', content: [{ type: 'text', text: 'Hello' }] }
 ]
 
-function endpoint(message = rejection, hasPersistedOutputs?: () => boolean) {
+function endpoint(
+  message = rejection,
+  hasPersistedOutputs?: () => boolean,
+  model: Pick<Model, 'customParameters'> = {}
+) {
   const bodies: Record<string, unknown>[] = []
   const provider = createOpenAICompatible({
     name: 'local',
@@ -44,7 +48,7 @@ function endpoint(message = rejection, hasPersistedOutputs?: () => boolean) {
     fallbacks: [],
     retryPolicy: { enabled: false, maxAttempts: 3, backoffEnabled: false, fallbackModelIds: [] },
     requestRepairRetries: 3,
-    primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} },
+    primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model },
     hasPersistedOutputs
   })!
   return { bodies, model: wrap(provider.chatModel('qwen3-8b-awq')) }
@@ -132,5 +136,16 @@ describe('Chat Completions auto tool choice repair', () => {
     const { model, bodies } = endpoint(message)
     await expect(model.doGenerate({ tools, prompt, ...overrides })).rejects.toThrow(message ?? rejection)
     expect(bodies).toHaveLength(1)
+  })
+
+  it('repairs when a custom tool_choice placeholder never reaches the server', async () => {
+    const { model, bodies } = endpoint(rejection, undefined, {
+      customParameters: [{ name: 'tool_choice', type: 'json', value: 'undefined' }]
+    })
+    const result = await model.doGenerate({ tools, prompt })
+    expect(result.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'OK' }))
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]).not.toHaveProperty('tools')
+    expect(bodies[1]).not.toHaveProperty('tool_choice')
   })
 })

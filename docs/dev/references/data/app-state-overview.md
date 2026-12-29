@@ -88,6 +88,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `agent-runtime-migration:<sessionId>` | `retiredAgentRuntimeMigration` | `{ sessionId: string, resumeToken: string }` | Historical DSH-to-Pi migration queue key; cleared on startup by `RetiredAgentRuntimeSeeder`. |
 | `conversation-import:session:<sessionId>` | `importedSessionHistory` | `{ version: 1, metadata: { source, originalSessionId }, initialization?: { nativeSessionId, status, messageCount } }` | Required import identity and retry state; never disposable. |
 | `conversation-import:message:<sessionId>:<messageId>` | `importedSessionHistory` | `{ source, sourceOrder, isSetup?: true }` | Backup-retained message provenance. The optional flag identifies source-generated setup, including user-role setup. The transcript keeps historical tool activity visible. Database reads use the existing primary key. |
+| `agentSession:toolMediaBackfill` | `ai/agentSession` (`toolMediaBackfillJobHandler`) | `{ version: number, scanCursor?: string \| null, pendingFailures?: Array<{ messageId: string, sessionId: string, attempts: number }> }` | One-shot startup backfill that externalizes legacy inline tool media to `*_ref`. A present `scanCursor` resumes an interrupted scan; `pendingFailures` retries only failed messages (bounded attempts); bare `{ version: 1 }` records completion. |
 
 ## Related Source Code
 
@@ -96,6 +97,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `src/main/data/db/schemas/appState.ts`                | Table schema                  |
 | `src/main/data/db/seeding/SeedRunner.ts`              | `seed:*` owner                |
 | `src/main/data/migration/migrationStatus.ts`  | `migration_v2_status` owner   |
+| `src/main/ai/agentSession/tasks/toolMediaBackfillJobHandler.ts` | `agentSession:toolMediaBackfill` owner |
 
 ## Related Documentation
 

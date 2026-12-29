@@ -73,7 +73,6 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
   const first = renderHook(() => useMarketplace(), { wrapper })
   expect(first.result.current.catalog.data).toEqual([skill])
   expect(first.result.current.catalog.isLoading).toBe(false)
-  expect(first.result.current.curatedCount).toBe(1)
 
   const updated = { ...skill, downloads: 25 }
   await act(async () => {
@@ -90,6 +89,23 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
   const reopened = renderHook(() => useMarketplace(), { wrapper })
   expect(reopened.result.current.catalog.data).toEqual([updated])
   expect(reopened.result.current.catalog.isLoading).toBe(false)
+})
+
+it('shows a cold first page before completion without persisting partial results', async () => {
+  const last = Promise.withResolvers<MarketplaceSkillPage>()
+  vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+    if (route !== 'skill.marketplace.list') return undefined
+    if ((input as { offset: number }).offset) return last.promise
+    return { items: [skill], pagination: { offset: 0, limit: 100, total: 101, hasMore: true } }
+  })
+  const { result } = renderHook(() => useMarketplace(), { wrapper })
+  await waitFor(() => expect(result.current.catalog.data).toEqual([skill]))
+  expect(MockUseCacheUtils.getPersistCacheValue(cacheKey)).toBeFalsy()
+  const next = { ...skill, id: 'next' }
+  await act(async () =>
+    last.resolve({ items: [next], pagination: { offset: 100, limit: 100, total: 101, hasMore: false } })
+  )
+  await waitFor(() => expect(MockUseCacheUtils.getPersistCacheValue(cacheKey)).toEqual([skill, next]))
 })
 
 it('keeps the last complete catalog when refreshing fails after the first page', async () => {

@@ -23,14 +23,14 @@ export function deriveCherryIpStateFromMessage(
   isProcessing = false
 ): CherryIpState {
   const list = parts ?? []
-  const isLive = isProcessing || status === 'pending'
+  // A persisted terminal status outranks transient live flags so an interrupted
+  // reply never keeps its active-face animation after the turn settles.
+  if (status === 'error') return 'error'
+  if (status === 'paused') return 'paused'
+  if (status === 'success') return justCompleted ? 'success' : 'idle'
 
-  if (!isLive) {
-    if (status === 'error') return 'error'
-    if (status === 'paused') return 'paused'
-    if (status === 'success') return justCompleted ? 'success' : 'idle'
-    return 'idle'
-  }
+  const isLive = isProcessing || status === 'pending'
+  if (!isLive) return 'idle'
 
   // Any tool awaiting user confirmation or user question puts the avatar in paused state.
   for (let i = list.length - 1; i >= 0; i--) {

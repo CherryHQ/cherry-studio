@@ -9,7 +9,7 @@ import { useMessageListActions, useMessageRenderConfig } from '../MessageListPro
 import { defaultMessageRenderConfig } from '../types'
 
 const MessageGroupSettings: FC = () => {
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const gridPopoverTrigger = renderConfig.multiModelGridPopoverTrigger
   const { t } = useTranslation()

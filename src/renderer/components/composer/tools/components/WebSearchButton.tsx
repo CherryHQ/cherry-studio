@@ -184,7 +184,7 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
               })
             : t('chat.input.web_search.route.client', { provider: effectiveSearchProvider.name })
         : undefined
-  const tooltipTitle = disabledReason ?? routeHint ?? ariaLabel
+  const tooltipTitle = disabledReason ?? routeHint ?? false
 
   const icon = useMemo(
     () => <WebSearchProviderIcon iconRef={providerIconRef} providerName={activeProviderName} />,
@@ -200,8 +200,7 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
         description: '',
         searchAliases: getQuickPanelSearchAliases(t, 'chat.input.web_search.label', ['search']),
         icon,
-        // The pinned toolbar and the quick panel render this launcher, not the button below, and
-        // they fall back to `label` without it — so the serving side has to travel here too.
+        // Pass false when there is no routing or availability detail to show.
         tooltip: tooltipTitle,
         active: enableWebSearch,
         disabled: isDisabled,

@@ -49,7 +49,8 @@ vi.mock('@application', () => ({
         return {
           getAgentSessionId: mockGetAgentSessionId,
           resolveAgentSessionUsage: vi.fn(),
-          isInternalRequest: mockIsInternalRequest
+          isInternalRequest: mockIsInternalRequest,
+          getCredentialScope: () => undefined
         }
       }
       return undefined

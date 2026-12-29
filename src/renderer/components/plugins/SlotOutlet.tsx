@@ -1,4 +1,4 @@
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import type {
   AgentWorkspaceProvisionerOptionsContribution,
   AgentWorkspaceProvisionerOptionsProps

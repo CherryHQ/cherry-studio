@@ -40,7 +40,8 @@ import {
 // Real directory expansion creates files, never notes.
 function createExpandedFile(id: string, parent: string, status: 'processing' | 'deleting' = 'processing') {
   const file = createFileItem(id, status)
-  return { ...file, groupId: parent, data: { ...file.data, source: `/${parent}/${id}.pdf` } }
+  const relativePath = `${parent}/${id}.pdf` as PosixRelativeFilePath
+  return { ...file, groupId: parent, data: { source: `/${relativePath}`, relativePath } }
 }
 
 describe('reindex-subtree job handler', () => {
@@ -82,13 +83,13 @@ describe('reindex-subtree job handler', () => {
     }
   )
 
-  it('preserves a file explicitly placed in a parent folder before any reindex mutation', async () => {
+  it.each(['doc.md', 'nested/doc.md'])('protects individually added %s before reindex', async (source) => {
     const root = createDirectoryItem('dir-1')
     const nested = { ...createDirectoryItem('nested'), groupId: 'dir-1', data: { source: '/dir-1/nested' } }
     const placedFile = {
       ...createFileItem('approved-doc', 'completed'),
       groupId: 'dir-1',
-      data: { source: '/dir-1/nested/doc.md', relativePath: 'doc.md' as PosixRelativeFilePath }
+      data: { source: `/dir-1/${source}`, relativePath: 'doc.md' as PosixRelativeFilePath }
     }
     knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
       options.includeRoots ? [root, nested, placedFile] : [nested, placedFile]
@@ -366,7 +367,7 @@ describe('reindex-subtree job handler', () => {
     expect(ctx.reportProgress).toHaveBeenCalledWith(100, { stage: 'done', totalFiles: 1, skippedMissingSource: 1 })
   })
 
-  it('clears old artifacts for selected leaf roots', async () => {
+  it('leaves the index of a selected leaf root for its rebuild to replace', async () => {
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,
       ingestionService,
@@ -374,28 +375,29 @@ describe('reindex-subtree job handler', () => {
     )
     const root = createNoteItem('note-1')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
-      (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
-        if (options.leafOnly) return [root]
-        if (options.includeRoots) return [root]
-        return []
-      }
+      (_baseId: string, rootIds: string[], options: { includeRoots?: boolean } = {}) =>
+        options.includeRoots && rootIds.includes(root.id) ? [root] : []
     )
 
     await handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['note-1'] }, 'reindex-job'))
 
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
     expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('note-1', 'processing')
     expect(scheduleItemMock).toHaveBeenCalledWith('kb-1', 'note-1', 'reindex-job', { forceFileReprocess: true })
   })
 
-  it('re-copies a file root from the user’s original before its index is torn down', async () => {
+  it('re-copies a file root from the user’s original before scheduling its rebuild', async () => {
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,
       ingestionService,
       new FileProcessingWaitManager()
     )
     const root = createFileItem(FILE_ITEM_ID)
-    knowledgeItemGetSubtreeItemsMock.mockReturnValue([root])
+    knowledgeItemGetSubtreeItemsMock.mockImplementation(
+      (_baseId: string, rootIds: string[], options: { includeRoots?: boolean } = {}) =>
+        options.includeRoots && rootIds.includes(root.id) ? [root] : []
+    )
 
     await handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: [FILE_ITEM_ID] }, 'reindex-job'))
 
@@ -407,8 +409,9 @@ describe('reindex-subtree job handler', () => {
       FILE_RELATIVE_PATH,
       expect.objectContaining({ overwrite: true })
     )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(copyFileIntoKnowledgeBaseAtMock.mock.invocationCallOrder[0]).toBeLessThan(
-      deleteMaterialsMock.mock.invocationCallOrder[0]
+      scheduleItemMock.mock.invocationCallOrder[0]
     )
   })
 
@@ -416,7 +419,10 @@ describe('reindex-subtree job handler', () => {
     const lock = new KeyedMutex()
     const handler = createReindexSubtreeJobHandler(lock, ingestionService, new FileProcessingWaitManager())
     const root = createFileItem(FILE_ITEM_ID, 'completed')
-    knowledgeItemGetSubtreeItemsMock.mockReturnValue([root])
+    knowledgeItemGetSubtreeItemsMock.mockImplementation(
+      (_baseId: string, rootIds: string[], options: { includeRoots?: boolean } = {}) =>
+        options.includeRoots && rootIds.includes(root.id) ? [root] : []
+    )
     let finishCopy!: () => void
     const copyStarted = new Promise<void>((resolveStarted) => {
       copyFileIntoKnowledgeBaseAtMock.mockImplementationOnce(
@@ -438,7 +444,7 @@ describe('reindex-subtree job handler', () => {
 
     finishCopy()
     await execution
-    expect(deleteMaterialsMock).toHaveBeenCalled()
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(scheduleItemMock).toHaveBeenCalledWith('kb-1', FILE_ITEM_ID, 'reindex-job', { forceFileReprocess: true })
   })
 
@@ -743,7 +749,7 @@ describe('reindex-subtree job handler', () => {
 
   it.each([
     ['zh-CN', '重置后调度重新索引失败：', '请前往「设置 → 本地模型 → 本地 OCR 模型」下载'],
-    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → OCR to download it']
+    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → Local OCR to download it']
   ] as const)('stores the reindex failure and OCR guidance in %s', async (language, prefix, guidance) => {
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,

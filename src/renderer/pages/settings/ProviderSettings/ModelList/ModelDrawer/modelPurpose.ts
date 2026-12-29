@@ -11,7 +11,13 @@ import { matchesPreset } from '@shared/utils/provider'
 
 import type { ModelDrawerMode } from './types'
 
-export type ModelPurpose = 'chat' | 'image-generation' | 'image-edit'
+export type ModelPurpose = 'chat' | 'image-generation' | 'image-edit' | 'image-generation-and-edit'
+
+const IMAGE_ENDPOINTS: Record<Exclude<ModelPurpose, 'chat'>, EndpointType[]> = {
+  'image-generation': [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+  'image-edit': [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+  'image-generation-and-edit': [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+}
 
 export const MODEL_CHAT_ENDPOINT_TYPES = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -39,6 +45,7 @@ export interface AppliedModelPurposeFields {
 export interface ApplyModelPurposeOptions {
   chatEndpointType?: ModelChatEndpointType
   previousPurpose?: ModelPurpose
+  explicitVision?: boolean
 }
 
 type ModelDrawerProvider = Pick<Provider, 'id' | 'presetProviderId'>
@@ -93,10 +100,14 @@ export function inferModelPurpose(fields: ModelPurposeFields): ModelPurpose {
   const primaryEndpointType = fields.endpointTypes?.[0]
 
   if (primaryEndpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) {
-    return 'image-edit'
+    return fields.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
+      ? 'image-generation-and-edit'
+      : 'image-edit'
   }
   if (primaryEndpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) {
-    return 'image-generation'
+    return fields.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
+      ? 'image-generation-and-edit'
+      : 'image-generation'
   }
   if (!primaryEndpointType && fields.capabilities?.includes(MODEL_CAPABILITY.IMAGE_GENERATION)) {
     return 'image-generation'
@@ -125,7 +136,10 @@ export function applyModelPurpose(
     capabilities = capabilities.filter((capability) => capability !== MODEL_CAPABILITY.IMAGE_GENERATION)
     outputModalities = removeItem(outputModalities, MODALITY.IMAGE)
 
-    if (previousPurpose === 'image-edit' && !capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION)) {
+    if (
+      IMAGE_ENDPOINTS[previousPurpose].includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) &&
+      !capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    ) {
       inputModalities = removeItem(inputModalities, MODALITY.IMAGE)
     }
   }
@@ -144,12 +158,15 @@ export function applyModelPurpose(
   capabilities = addUnique(capabilities, MODEL_CAPABILITY.IMAGE_GENERATION)
   outputModalities = addUnique(outputModalities, MODALITY.IMAGE)
 
-  if (purpose === 'image-edit') {
+  const endpointTypes = [...IMAGE_ENDPOINTS[purpose]]
+  if (endpointTypes.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)) {
+    // Editing always needs image input. Record Vision separately so it survives reopening the drawer.
+    if (options.explicitVision) capabilities = addUnique(capabilities, MODEL_CAPABILITY.IMAGE_RECOGNITION)
     inputModalities = addUnique(inputModalities, MODALITY.IMAGE)
   }
 
   return {
-    endpointTypes: [purpose === 'image-edit' ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT : ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+    endpointTypes,
     capabilities,
     inputModalities,
     outputModalities

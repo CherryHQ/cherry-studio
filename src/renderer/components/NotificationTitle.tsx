@@ -29,7 +29,12 @@ function AgentNotificationLabel({ sessionId }: { sessionId: string }) {
   })
   if (sessionError || agentError || !agent?.name) return null
 
-  return <NotificationIdentity name={agent.name} emoji={getAgentAvatarFromConfiguration(agent.configuration)} />
+  return (
+    <NotificationIdentity
+      name={agent.name}
+      emoji={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
+    />
+  )
 }
 
 function AssistantNotificationLabel({ topicId }: { topicId: string }) {

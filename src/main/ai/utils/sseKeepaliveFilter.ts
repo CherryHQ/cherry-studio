@@ -20,10 +20,10 @@ export function getSseKeepaliveResponseMeta(response: Response): SseKeepaliveRes
 }
 
 function trackResponse(originalHeaders: Headers) {
-  const progress = { inputBytes: 0, outputBytes: 0, keepaliveOmitted: false, completed: false }
+  const progress = { inputBytes: 0, outputBytes: 0, rewritten: false, completed: false }
   const meta: SseKeepaliveResponseMeta = {
     originalHeaders,
-    wasBodyRewritten: () => progress.keepaliveOmitted || progress.inputBytes !== progress.outputBytes,
+    wasBodyRewritten: () => progress.rewritten || progress.inputBytes !== progress.outputBytes,
     isCompleted: () => progress.completed
   }
   return { progress, meta }
@@ -32,6 +32,18 @@ function trackResponse(originalHeaders: Headers) {
 function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progress']) {
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
+  const validator = progress && new TextDecoder('utf-8', { fatal: true })
+
+  // Invalid UTF-8 can become U+FFFD without changing the byte count. Keep SDK decoding forgiving.
+  function validate(chunk?: Uint8Array) {
+    if (!progress || progress.rewritten) return
+    try {
+      validator?.decode(chunk, { stream: chunk !== undefined })
+    } catch {
+      progress.rewritten = true
+    }
+  }
+
   let state: 'event-start' | 'leading-comment' | 'matching-line' | 'after-keepalive' | 'passthrough' = 'event-start'
   let held = ''
   let atLineStart = true
@@ -86,7 +98,7 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
         if (atLineStart && eol) {
           // The colon dispatches a preceding CR-only event and identifies the omission in HTTP traces.
           out += OMITTED_KEEPALIVE_COMMENT
-          if (progress) progress.keepaliveOmitted = true
+          if (progress) progress.rewritten = true
           held = ''
           state = 'event-start'
           if (ch === '\r') previousCr = 'omit'
@@ -127,10 +139,12 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
 
   const transformer: Transformer<Uint8Array, Uint8Array> & { cancel(): void } = {
     transform(chunk, controller) {
+      validate(chunk)
       if (progress) progress.inputBytes += chunk.byteLength
       emit(filter(decoder.decode(chunk, { stream: true })), controller)
     },
     flush(controller) {
+      validate()
       emit(filter(decoder.decode()) + held, controller)
       held = ''
       if (progress) progress.completed = true
@@ -142,6 +156,11 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
   return new TransformStream(transformer)
 }
 
+/**
+ * @quirk openai-compatible-wrapped-sse-keepalive: Strip standalone data: : keepalive frames before AI SDK JSON SSE parsing
+ * @why Some OpenAI-compatible relays wrap SSE heartbeats as data: : keepalive; @ai-sdk/provider-utils skips only [DONE] and fails with AI_JSONParseError
+ * @revisit When @ai-sdk/provider-utils or upstream relays stop wrapping SSE keepalive comments in data: lines
+ */
 export function withSseKeepaliveFilter(baseFetch: FetchFunction): FetchFunction {
   return async (input, init) => {
     const response = await baseFetch(input, init)

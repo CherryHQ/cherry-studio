@@ -542,7 +542,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
 
     renderPreview(SESSION_TARGET)
 
-    expect(await screen.findByTestId('global-search-preview-report')).toHaveTextContent('Scheduled task')
+    expect(await screen.findByTestId('global-search-preview-report')).toHaveTextContent('Scheduled task Digest')
     expect(screen.queryByText('message-content:report-message')).not.toBeInTheDocument()
     expect(screen.queryByText('User')).not.toBeInTheDocument()
     expect(screen.getByText('message-content:session-message-1')).toBeInTheDocument()

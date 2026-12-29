@@ -5,8 +5,10 @@ import { IpcRouter } from '@main/ipc/IpcRouter'
 import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { apiGatewayRequestSchemas } from '@shared/ipc/schemas/apiGateway'
 
-const { apiGatewayService, getWindowType, recoverIdentity } = vi.hoisted(() => ({
+const { apiGatewayService, getWindow, getWindowType, getInitData, recoverIdentity } = vi.hoisted(() => ({
+  getWindow: vi.fn(),
   getWindowType: vi.fn(),
+  getInitData: vi.fn(),
   recoverIdentity: vi.fn(),
   apiGatewayService: {
     start: vi.fn(),
@@ -21,7 +23,7 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
     ApiGatewayService: apiGatewayService,
-    WindowManager: { getWindowType },
+    WindowManager: { getWindow, getWindowType, getInitData },
     RemoteAccessService: { recoverIdentity }
   } as any)
 })
@@ -35,26 +37,59 @@ beforeEach(() => {
 })
 
 describe('apiGatewayHandlers', () => {
-  it('rejects recovery requests without a local window or a confirmation revision', async () => {
+  describe('desktop identity recovery', () => {
     const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
     const route = 'api_gateway.remote.recover_identity'
-    await expect(router.dispatch(route, { action: 'retry' }, { senderId: null })).rejects.toThrow('main window')
-    await expect(router.dispatch(route, { action: 'reset' }, ctx)).rejects.toMatchObject({
-      code: IpcErrorCode.VALIDATION_FAILED
-    })
-    expect(recoverIdentity).not.toHaveBeenCalled()
-  })
+    const reset = { action: 'reset', revision: '8481c896-00be-4f44-88da-e73a2381d12d' }
+    const denied = 'Desktop identity recovery requires an active application window'
 
-  it('only accepts a confirmed reset from the managed main window', async () => {
-    const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
-    const route = 'api_gateway.remote.recover_identity'
-    const request = { action: 'reset', revision: '8481c896-00be-4f44-88da-e73a2381d12d' }
-    getWindowType.mockImplementation((id) => (id === ctx.senderId ? WindowType.Main : WindowType.SubWindow))
-    await expect(router.dispatch(route, request, { senderId: 'other' })).rejects.toThrow('main window')
-    expect(recoverIdentity).not.toHaveBeenCalled()
-    recoverIdentity.mockResolvedValueOnce(true)
-    await expect(router.dispatch(route, request, ctx)).resolves.toBe(true)
-    expect(recoverIdentity).toHaveBeenCalledWith(request)
+    beforeEach(() => {
+      getWindow.mockReturnValue({ isDestroyed: () => false })
+      getWindowType.mockReturnValue(WindowType.Main)
+      getInitData.mockReturnValue(null)
+      recoverIdentity.mockReset()
+    })
+
+    it.each([undefined, 'invalid'])('rejects reset with revision %s', async (revision) => {
+      await expect(router.dispatch(route, { action: 'reset', revision }, ctx)).rejects.toMatchObject({
+        code: IpcErrorCode.VALIDATION_FAILED
+      })
+      expect(recoverIdentity).not.toHaveBeenCalled()
+    })
+
+    it.each([WindowType.Main, WindowType.SubWindow])('allows recovery in an active %s', async (type) => {
+      getWindowType.mockReturnValue(type)
+      if (type === WindowType.SubWindow) getInitData.mockReturnValue({ url: '/app/phone-remote' })
+      const check = { action: 'check' }
+      const retry = { action: 'retry' }
+      recoverIdentity
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(true)
+      await expect(router.dispatch(route, check, ctx)).resolves.toBe(false)
+      await expect(router.dispatch(route, retry, ctx)).resolves.toBe(false)
+      await expect(router.dispatch(route, retry, ctx)).resolves.toBe(true)
+      await expect(router.dispatch(route, reset, ctx)).resolves.toBe(true)
+      expect(recoverIdentity.mock.calls).toEqual([[check], [retry], [retry], [reset]])
+    })
+
+    it('rejects missing senders and missing or destroyed windows', async () => {
+      await expect(router.dispatch(route, { action: 'retry' }, { senderId: null })).rejects.toThrow(denied)
+      getWindow.mockReturnValueOnce(undefined).mockReturnValueOnce({ isDestroyed: () => true })
+      await expect(router.dispatch(route, reset, ctx)).rejects.toThrow(denied)
+      await expect(router.dispatch(route, reset, ctx)).rejects.toThrow(denied)
+      expect(recoverIdentity).not.toHaveBeenCalled()
+    })
+
+    it.each([WindowType.SubWindow, WindowType.QuickAssistant, WindowType.SelectionAction, WindowType.McpBrowser])(
+      'rejects standby or auxiliary windows (%s)',
+      async (type) => {
+        getWindowType.mockReturnValue(type)
+        await expect(router.dispatch(route, reset, ctx)).rejects.toThrow(denied)
+        expect(recoverIdentity).not.toHaveBeenCalled()
+      }
+    )
   })
 
   it('lists interface choices without issuing a pairing invitation', async () => {

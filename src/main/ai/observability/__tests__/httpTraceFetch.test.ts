@@ -1,6 +1,7 @@
 import { setImmediate } from 'node:timers/promises'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
+import { gzipSync } from 'node:zlib'
 
 import type { Span, Tracer } from '@opentelemetry/api'
 import { SpanStatusCode } from '@opentelemetry/api'
@@ -198,7 +199,7 @@ describe('createHttpTraceFetch', () => {
     expect(attributes.inputs).toBe('xxxxxxxxxx…[truncated 90 chars]')
   })
 
-  it('preserves UTF-16 code units when the capture limit splits a surrogate pair', async () => {
+  it('keeps surrogate pairs intact when the capture limit reaches a surrogate pair', async () => {
     const { tracer, attributes } = fakeTracer()
     const fetch = createHttpTraceFetch(async () => new Response(null, { status: 204 }), {
       tracer,
@@ -206,7 +207,8 @@ describe('createHttpTraceFetch', () => {
     })
     await fetch('https://api.example.com', { method: 'POST', body: '123456789😀tail' })
 
-    expect(attributes.inputs).toBe('123456789\ud83d…[truncated 5 chars]')
+    expect((attributes.inputs as string).isWellFormed()).toBe(true)
+    expect(attributes.inputs).toBe('123456789…[truncated 6 chars]')
   })
 
   it('truncates a response body larger than maxBodyBytes while keeping the SDK copy whole', async () => {
@@ -414,6 +416,33 @@ describe('SSE trace headers', () => {
     expect(captured).toMatchObject({ 'x-test-header': 'ok', 'set-cookie': '<redacted>' })
     expect(captured['content-length']).toBe(rewritten ? undefined : length)
     expect(captured['content-encoding']).toBe(rewritten ? undefined : 'identity')
+  })
+
+  it.each([
+    ['truncated UTF-8', [0xf0, 0x9f, 0x92], true],
+    ['literal replacement character', [0xef, 0xbf, 0xbd], false]
+  ] as const)('handles equal-length SSE comments with %s', async (_, bytes, rewritten) => {
+    const { tracer, attributes, state } = fakeTracer()
+    const body = Buffer.concat([Buffer.from(': '), Buffer.from(bytes), Buffer.from('\n\ndata: OK\n\n')])
+    const length = String(gzipSync(body).byteLength)
+    const headers = { 'content-type': 'text/event-stream', 'content-length': length, 'content-encoding': 'gzip' }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of body) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      }
+    })
+    const fetch = createHttpTraceFetch(
+      withSseKeepaliveFilter(async () => new Response(stream, { headers })),
+      { tracer }
+    )
+    const response = await fetch('https://provider.test/chat')
+    expect(await response.text()).toBe(': \uFFFD\n\ndata: OK\n\n')
+    await vi.waitFor(() => expect(state.ended).toBe(true))
+    expect(attributes.outputs).toBe(': \uFFFD\n\ndata: OK\n\n')
+    const captured = JSON.parse(String(attributes['http.response.headers']))
+    expect(captured['content-encoding']).toBe(rewritten ? undefined : 'gzip')
+    expect(captured['content-length']).toBe(rewritten ? undefined : length)
   })
 
   it('omits length when capture stops before a trailing heartbeat', async () => {

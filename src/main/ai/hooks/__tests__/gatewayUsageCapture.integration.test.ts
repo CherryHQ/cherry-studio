@@ -106,7 +106,7 @@ describe('usage capture at the billing point sees reconciled cache buckets', () 
     })
 
     const { stream } = await wrapped.doStream({ prompt: [] })
-    for await (const _ of stream as unknown as AsyncIterable<unknown>) void _
+    await Array.fromAsync(stream as unknown as AsyncIterable<unknown>)
 
     expect(recordInvocation).toHaveBeenCalledTimes(1)
     expect(recordInvocation.mock.calls[0]?.[0].usage).toMatchObject(EXPECTED_CAPTURED_USAGE)

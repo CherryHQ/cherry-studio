@@ -1,6 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
-import { resolveProviderAvatarResolution } from '../ProviderAvatar'
+import { ProviderAvatar, resolveProviderAvatarResolution } from '../ProviderAvatar'
+
+vi.mock('@renderer/components/ProviderAvatar', () => ({
+  ProviderAvatarPrimitive: (props: any) => (
+    <div
+      data-testid="provider-avatar-primitive"
+      data-logo={typeof props.logo === 'string' ? props.logo : ''}
+      data-provider-id={props.providerId ?? ''}
+      data-provider-name={props.providerName ?? ''}
+    />
+  )
+}))
 
 describe('resolveProviderAvatarResolution', () => {
   it('resolves the seeded ModelRush preset to the bundled icon', () => {
@@ -45,5 +57,37 @@ describe('resolveProviderAvatarResolution', () => {
       kind: 'bundled',
       iconId: 'modelrush'
     })
+  })
+})
+
+describe('ProviderAvatar rendering', () => {
+  it('passes the saved logo to the primitive for an unlinked colliding custom row', () => {
+    render(
+      <ProviderAvatar provider={{ id: 'modelrush', name: 'My Rush', logoSrc: 'file://uploaded-logo.png' } as any} />
+    )
+
+    const primitive = screen.getByTestId('provider-avatar-primitive')
+    expect(primitive).toHaveAttribute('data-logo', 'file://uploaded-logo.png')
+    expect(primitive).toHaveAttribute('data-provider-id', 'modelrush')
+  })
+
+  it('renders initials (sentinel id, no logo) for an unlinked colliding custom row without a saved logo', () => {
+    render(<ProviderAvatar provider={{ id: 'modelrush', name: 'My Rush' } as any} />)
+
+    const primitive = screen.getByTestId('provider-avatar-primitive')
+    expect(primitive).toHaveAttribute('data-logo', '')
+    expect(primitive).toHaveAttribute('data-provider-id', 'custom:modelrush')
+  })
+
+  it('resolves the bundled preset icon for a derived instance via its persisted preset id', () => {
+    render(<ProviderAvatar provider={{ id: 'my-rush', name: 'My Rush', presetProviderId: 'modelrush' } as any} />)
+
+    expect(screen.getByTestId('provider-avatar-primitive')).toHaveAttribute('data-provider-id', 'modelrush')
+  })
+
+  it('resolves the bundled preset icon for the seeded preset row', () => {
+    render(<ProviderAvatar provider={{ id: 'modelrush', name: 'ModelRush', presetProviderId: 'modelrush' } as any} />)
+
+    expect(screen.getByTestId('provider-avatar-primitive')).toHaveAttribute('data-provider-id', 'modelrush')
   })
 })

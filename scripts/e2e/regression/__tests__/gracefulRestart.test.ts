@@ -94,6 +94,9 @@ function runtime(preventQuit = false) {
                   exports: {
                     application: {
                       getPath() {},
+                      getOptional() {},
+                      getExisting() {},
+                      isReady: () => true,
                       get: () => ({ hasActiveTasks: () => state.active })
                     }
                   }

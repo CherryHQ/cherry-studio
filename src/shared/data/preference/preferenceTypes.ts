@@ -4,6 +4,8 @@ import type { DirectEndpoint } from '@cherrystudio/remote-protocol'
 import type { RemoteProviderId, WebSearchCapability as SharedWebSearchCapability } from '@cherrystudio/web-search'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { BootConfigPreferenceKeys } from '@shared/data/bootConfig/bootConfigTypes'
+import type { LocalChatSettings } from '@shared/data/presets/localLlm'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { AgentLanguage } from '@shared/data/types/agentLanguage'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
@@ -11,7 +13,9 @@ import type { ShortcutBinding } from '@shared/utils/shortcut'
 
 import type { PreferenceSchemas } from './preferenceSchemas'
 
-export type { ConversationListSort } from '../types/conversationList'
+export type { AgentSessionShowConfig, AgentSessionShowField, ConversationListSort } from '../types/conversationList'
+export type LocalChatModelSettings = Partial<Record<LocalModelBundleId, LocalChatSettings>>
+export type LocalModelDownloadSource = 'auto' | 'huggingface' | 'hf-mirror' | 'modelscope'
 
 /** DB-backed preferences only (stored in SQLite) */
 export type PreferenceDefaultScopeType = PreferenceSchemas['default']
@@ -150,6 +154,8 @@ export type LanguageVarious =
 
 export type WindowStyle = 'transparent' | 'opaque'
 
+export type ComposerHistoryRecall = 'arrow' | 'ctrl_arrow' | 'off'
+
 /**
  * A composer key binding (send / line break / steer). Stored as a token array so the
  * platform-aware `CommandOrControl` token and the shared formatting helpers apply.
@@ -163,7 +169,18 @@ export type TopicDisplayMode = 'time' | 'assistant'
 
 export type TopicTabPosition = 'left' | 'right'
 
-export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
+export type AgentSessionFilter =
+  | 'ordinary'
+  | 'scheduled'
+  | 'channel'
+  | 'imported'
+  | 'active'
+  | 'needs-you'
+  | 'idle'
+  | 'done'
+  | 'system'
+  | 'user'
+export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir' | 'status'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
 export type RemoteRelayMode = 'auto' | 'official' | 'custom'
@@ -181,7 +198,9 @@ export const SIDEBAR_FAVORITES = [
   'code_tools',
   'notes',
   'api_gateway',
+  'phone_remote',
   'usage',
+  'archive',
   'openclaw'
 ] as const
 
@@ -332,6 +351,7 @@ export const WEB_SEARCH_PROVIDER_IDS = [
   'deepseek',
   'desearch',
   'searchapi',
+  'serpapi',
   'serpkite',
   'duckduckgo'
 ] as const satisfies readonly (RemoteProviderId | 'fetch' | 'duckduckgo')[]
@@ -481,7 +501,9 @@ export const FILE_PROCESSOR_IDS = [
   'ovocr',
   'mineru',
   'doc2x',
+  'minicpm',
   'mistral',
+  'jina',
   'open-mineru'
 ] as const
 
@@ -535,5 +557,7 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type HtmlArtifactDefaultView = 'preview' | 'code'
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'

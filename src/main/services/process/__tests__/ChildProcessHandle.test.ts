@@ -164,6 +164,80 @@ describe('ChildProcessHandle', () => {
       expect(handle.state).toBe('stopped')
     })
 
+    it('cancels startup before spawning when stop arrives after shell environment resolution already settled', async () => {
+      mockGetShellEnv.mockResolvedValueOnce({ PATH: '/usr/bin' })
+      mockSpawn.mockImplementation(() => {
+        throw new Error('spawn should not happen')
+      })
+      const handle = new ChildProcessHandle({ id: 'cancel-settled-env', command: 'node' })
+      const onStarted = vi.fn()
+      const onError = vi.fn()
+      const onExited = vi.fn()
+      handle.onStarted = onStarted
+      handle.onError = onError
+      handle.onExited = onExited
+
+      const startPromise = handle.start()
+      const startResult = expect(startPromise).rejects.toThrow('Process cancel-settled-env start was cancelled')
+      const stopPromise = handle.stop()
+
+      await startResult
+      await expect(stopPromise).resolves.toBeUndefined()
+      expect(mockSpawn).not.toHaveBeenCalled()
+      expect(onStarted).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+      expect(onExited).not.toHaveBeenCalled()
+      expect(handle.state).toBe('stopped')
+      expect(handle.pid).toBeUndefined()
+    })
+
+    it('transitions to Stopped without error callbacks when stop arrives after shell environment lookup already rejected', async () => {
+      mockGetShellEnv.mockRejectedValueOnce(new Error('shell env failed'))
+      mockSpawn.mockImplementation(() => {
+        throw new Error('spawn should not happen')
+      })
+      const handle = new ChildProcessHandle({ id: 'cancel-rejected-env', command: 'node' })
+      const onError = vi.fn()
+      const onExited = vi.fn()
+      handle.onError = onError
+      handle.onExited = onExited
+
+      const startPromise = handle.start()
+      const startResult = expect(startPromise).rejects.toThrow('Process cancel-rejected-env start was cancelled')
+      const stopPromise = handle.stop()
+
+      await startResult
+      await expect(stopPromise).resolves.toBeUndefined()
+      expect(mockSpawn).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+      expect(onExited).not.toHaveBeenCalled()
+      expect(handle.state).toBe('stopped')
+    })
+
+    it('re-checks admission after shell environment resolution and does not leave the handle stuck in starting', async () => {
+      let resolveEnv!: (env: Record<string, string>) => void
+      mockGetShellEnv.mockReturnValueOnce(
+        new Promise<Record<string, string>>((resolve) => {
+          resolveEnv = resolve
+        })
+      )
+      mockSpawn.mockImplementation(() => {
+        throw new Error('spawn should not happen')
+      })
+      let allowStart = true
+      const handle = new ChildProcessHandle({ id: 'sealed-during-env', command: 'node' }, () => {
+        if (!allowStart) throw new Error('Process sealed-during-env cannot start during shutdown')
+      })
+
+      const startPromise = handle.start()
+      allowStart = false
+      resolveEnv({ PATH: '/usr/bin' })
+
+      await expect(startPromise).rejects.toThrow('Process sealed-during-env cannot start during shutdown')
+      expect(mockSpawn).not.toHaveBeenCalled()
+      expect(handle.state).toBe('stopped')
+    })
+
     it('removes shell environment variables explicitly unset by the caller', async () => {
       mockGetShellEnv.mockResolvedValueOnce({ PATH: '/usr/bin', MANAGED_SECRET: 'stale-secret' })
       const mockCp = createMockChildProcess()

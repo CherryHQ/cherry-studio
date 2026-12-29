@@ -9,7 +9,6 @@ import {
 import { projectClaudeToolCall } from '@cherrystudio/agent-runtime-claude-code/tools'
 import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
 import { type CursorToolCall, projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
-import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import {
   CanonicalToolCallSchema,
   type CanonicalToolCall,
@@ -17,7 +16,7 @@ import {
   ToolApprovalOptionSchema,
   type ToolApprovalPrompt
 } from '@cherrystudio/agent-runtime/tools'
-import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
+import { projectBuiltinToolCall, projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { projectContentBlocksToStandardParts, projectContentBlockToStandardPart } from '@shared/ai/contentBlocks'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -259,12 +258,7 @@ function inferCanonicalTool(
   const transport = typeof cherry?.transport === 'string' ? cherry.transport : undefined
 
   if (transport === 'pi-agent' || transport === 'dsh-agent' || (meta && 'pi' in meta)) {
-    if (!toolName.startsWith('mcp__')) {
-      const piProjected = projectPiToolCall(toolName, input, output)
-      if (piProjected.kind !== 'generic') return piProjected
-      return projectBuiltinToolCall(toolName, input, output) ?? piProjected
-    }
-    return projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
+    return projectPiCanonicalToolCall(toolName, input, output)
   }
 
   const builtin = projectBuiltinToolCall(toolName, input, output)

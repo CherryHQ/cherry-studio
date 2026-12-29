@@ -189,7 +189,7 @@ export function SectionHeader({ section, className, ref, style, ...props }: Sect
             className={cn(
               // The group-header cluster is absolutely placed at right-1.5; this one is in flow inside a
               // px-2.5 row, so it needs the 4px back to share that column.
-              '-mr-1 ml-auto flex shrink-0 items-center transition-opacity',
+              '-mr-1 ml-auto flex shrink-0 items-center transition-opacity empty:hidden',
               sectionHeaderActionAlwaysVisible
                 ? 'pointer-events-auto opacity-100'
                 : 'pointer-events-none opacity-0 group-hover/resource-list-section:pointer-events-auto group-hover/resource-list-section:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100'
