@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use installer_core::staging::installed_version_dir;
 use installer_core::state::{CrashDecision, InstallState};
-use installer_core::switch::gc_stale_versions;
+use installer_core::switch::{gc_stale_versions, is_activation_locked};
 use installer_core::{
     ENV_INSTALL_DIR, ENV_LAUNCHER_EXE, ENV_STATE_FILE, ENV_UPDATER_PUBLIC_KEY, LAUNCHER_EXE_NAME,
 };
@@ -18,6 +18,18 @@ const BUILTIN_PUBLIC_KEY_B64: Option<&str> = option_env!("CHERRY_INSTALLER_PUBLI
 
 const EARLY_CRASH_WINDOW: Duration = Duration::from_secs(10);
 const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const ACTIVATION_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
+const ACTIVATION_WAIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// If `updater.exe apply` is mid-activation (holding `.activation.lock`), wait briefly for it to
+/// finish so an impatient user clicking the Desktop/Start Menu shortcut launches the new version
+/// instead of racing ahead with the previous version.
+fn wait_for_activation_unlock(install_root: &Path, timeout: Duration) {
+    let start = Instant::now();
+    while is_activation_locked(install_root) && start.elapsed() < timeout {
+        std::thread::sleep(ACTIVATION_WAIT_POLL_INTERVAL);
+    }
+}
 
 fn resolve_install_root() -> Option<PathBuf> {
     let exe = env::current_exe().ok()?;
@@ -57,6 +69,8 @@ fn main() -> ExitCode {
     let Some(install_root) = resolve_install_root() else {
         return ExitCode::from(1);
     };
+
+    wait_for_activation_unlock(&install_root, ACTIVATION_WAIT_TIMEOUT);
 
     // Clean up version directories older than active/previous on normal launch.
     gc_stale_versions(&install_root);
@@ -154,5 +168,25 @@ mod tests {
         let final_state = InstallState::load(dir.path()).unwrap();
         assert_eq!(final_state.active_version, "2.3.0");
         assert!(!final_state.pending_verification);
+    }
+
+    #[test]
+    fn waits_for_activation_lock_to_clear_before_proceeding() {
+        let dir = tempdir().unwrap();
+        let lock = dir.path().join(".activation.lock");
+        std::fs::write(&lock, "pid=999").unwrap();
+
+        let lock_to_clear = lock.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(180));
+            let _ = std::fs::remove_file(lock_to_clear);
+        });
+
+        let started = Instant::now();
+        wait_for_activation_unlock(dir.path(), Duration::from_secs(3));
+        releaser.join().unwrap();
+
+        assert!(!is_activation_locked(dir.path()));
+        assert!(started.elapsed() >= Duration::from_millis(150));
     }
 }
