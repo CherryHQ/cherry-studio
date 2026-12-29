@@ -78,12 +78,17 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     ctx: CallContext
   ): Promise<void>
   inspectRelease(
-    input: { readonly path: string; readonly state: TState },
+    input: {
+      readonly path: string
+      readonly state: TState
+    },
     ctx: CallContext
   ): Promise<{
     readonly risks: readonly WorkspaceEnvironmentReleaseRisk[]
     readonly options: readonly WorkspaceEnvironmentReleaseOption[]
   }>
+  /** Optional host-safe display metadata extracted by the provisioner from its validated state. */
+  describeState?(state: TState): { readonly label?: string | null }
   /** `force` is true only after the user confirmed the reported risks. */
   release(
     input: {

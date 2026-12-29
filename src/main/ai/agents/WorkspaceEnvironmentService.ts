@@ -316,18 +316,18 @@ export class WorkspaceEnvironmentService {
     excludeSessionId?: string
   ): Promise<WorkspaceEnvironmentReleaseInspection> {
     const environment = this.getUnreleased(environmentId)
-    const inUse =
+    const inUse = () =>
       agentWorkspaceEnvironmentService.isReleasing(environmentId) ||
       this.isInUse(environmentId, excludeSessionId) ||
       agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)
     const { pluginId, provisionerId } = environment
-    const unavailable = { available: false, inUse, pluginId, risks: [], options: [] }
+    const unavailable = () => ({ available: false, inUse: inUse(), pluginId, risks: [], options: [] })
     const resolved = this.findProvisioner(pluginId, provisionerId)
-    if (!resolved) return unavailable
+    if (!resolved) return unavailable()
     const state = await this.readState(environment.id, resolved)
     if (!state.ok) {
       logger.warn(`Workspace environment ${environmentId} has invalid provisioner state: ${state.message}`)
-      return unavailable
+      return unavailable()
     }
     try {
       const { risks, options } = await application
@@ -335,10 +335,10 @@ export class WorkspaceEnvironmentService {
         .runPluginOperation(pluginId, (ctx) =>
           resolved.provider.inspectRelease({ path: environment.path, state: state.value }, ctx)
         )
-      return { available: true, inUse, pluginId, risks: [...risks], options: [...options] }
+      return { available: true, inUse: inUse(), pluginId, risks: [...risks], options: [...options] }
     } catch (error) {
       if (error instanceof PluginError && error.code === PluginErrorCode.UNAVAILABLE) {
-        return unavailable
+        return unavailable()
       }
       throw error
     }
@@ -630,6 +630,24 @@ export class WorkspaceEnvironmentService {
     }
     application.get('IpcApiService').broadcast('agent.workspace.environment.changed', { workspaceId: workspace.id })
     return agentSessionService.getById(targetSessionId)
+  }
+
+  /** Obtains an optional display label from the owning provisioner without exposing opaque state to the host. */
+  async describeEnvironmentLabel(
+    environmentId: string,
+    pluginId: string,
+    provisionerId: string
+  ): Promise<string | null> {
+    const resolved = this.findProvisioner(pluginId, provisionerId)
+    if (!resolved?.provider.describeState) return null
+    const state = await this.readState(environmentId, resolved)
+    if (!state.ok) return null
+    try {
+      const label = resolved.provider.describeState(state.value)?.label
+      return typeof label === 'string' && label.trim() ? label.trim() : null
+    } catch {
+      return null
+    }
   }
 
   private findProvisioner(pluginId: string, provisionerId: string): ResolvedProvisioner | undefined {
