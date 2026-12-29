@@ -627,6 +627,27 @@ describe('QqAdapter.downloadAttachments', () => {
     expect(mockNetFetch).toHaveBeenCalled()
   })
 
+  it.each([
+    { kind: 'images', first: PNG_BYTES, second: Buffer.concat([PNG_BYTES, Buffer.from('second')]) },
+    { kind: 'files', first: Buffer.from('first report'), second: Buffer.from('second report') }
+  ])('preserves the order of $kind when the second download finishes first', async ({ kind, first, second }) => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    mockNetFetch
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        return mockBinaryResponse(first)
+      })
+      .mockResolvedValueOnce(mockBinaryResponse(second))
+
+    const result = await adapter.downloadAttachments([
+      { url: 'https://gchat.qpic.cn/first', filename: 'report' },
+      { url: 'https://gchat.qpic.cn/second', filename: 'report' }
+    ])
+
+    expect(result[kind]).toMatchObject([{ data: first.toString('base64') }, { data: second.toString('base64') }])
+  })
+
   it('routes a ZIP declared as image/png to files under its sniffed type', async () => {
     const adapter = createAdapter()
     vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')

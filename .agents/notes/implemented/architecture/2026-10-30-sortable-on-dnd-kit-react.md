@@ -39,7 +39,7 @@ These decisions go beyond the Spec table, and each exists because a probe failed
 - The first touch move and the drop each dispatch a synthetic `pointermove` on the activator. Pointer capture on `<body>` hides the gesture from the row, so a Radix `ContextMenu` long-press timer would otherwise open a modal menu after the finger moved or lifted, and leave `<body>` at `pointer-events: none`. Holding still past 700 ms keeps the long-press menu.
 - Window blur stops the operation through the drag manager and then calls `destroy()` on each sensor. Sensors stay attached after an outside stop, and only they know about a press that has not activated.
 
-The sensors, window-blur cancel, and long-press release now live in `DragDropRoot`, which `Sortable` and the grouped drag lists share; [Move the grouped drag lists to @dnd-kit/react](../../proposed/architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md) moved the remaining `@dnd-kit/core` callers and removed `BlurCancelPointerSensor` and `useDndState`.
+The sensors, window-blur cancel, and long-press release now live in `DragDropRoot`, which `Sortable` and the grouped drag lists share; [Move the grouped drag lists to @dnd-kit/react](../../implemented/architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md) moved the remaining `@dnd-kit/core` callers and removed `BlurCancelPointerSensor` and `useDndState`.
 
 ## Alternatives considered
 

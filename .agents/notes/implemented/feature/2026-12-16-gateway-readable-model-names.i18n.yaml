@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-16-gateway-readable-model-names.md
-2026-12-16-gateway-readable-model-names.md: 860601113f75f9f16c5755e90e92fc57e83e2994
-2026-12-16-gateway-readable-model-names.zh.md: eb176601029357084a67c0cc6fdc0749608eb085
+2026-12-16-gateway-readable-model-names.md: 3565f6284640a710f5f41a8f18469be237f2cb17
+2026-12-16-gateway-readable-model-names.zh.md: 1655e602b75e485dc74804bdf00241b0ac57057b

@@ -18,7 +18,11 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import type { AgentSessionActions, AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  type AgentSessionActions,
+  type AgentSessionScope,
+  formatWorkspaceEnvironmentName
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
   Breadcrumb,
@@ -118,11 +122,12 @@ import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getFileMetadataByPath, readTextFile } from '@renderer/utils/file'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/utils/filePreview'
-import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartEntries, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDeferredToolOutput } from '@shared/ai/transport'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -136,6 +141,7 @@ import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
 import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
+import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
 import { AgentBackgroundTaskSegment } from '../AgentSessionBackgroundTasks'
 import { AgentStatusCapsulePopover } from '../AgentStatusCapsulePopover'
 import { AgentBrowserView } from './AgentBrowserView'
@@ -146,16 +152,22 @@ import {
   type AgentPreviewUrlFrontier,
   type AgentRightPaneStatus,
   type AgentRunLiveness,
+  type AgentRunTask,
+  type AgentTaskFlowKind,
+  type AgentTaskInspectorModel,
   type AgentToolFlowOpenInput,
   type AgentToolFlowProjection,
   buildAgentRightPaneStatus,
+  buildAgentTaskInspectorModel,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
+  findAgentToolFlowMeta,
   getAgentPreviewUrlFrontier,
   isAgentFlowPart,
   isAgentPreviewPart,
   isAgentStatusPart,
-  isAgentPreviewUrlSourceAfterFrontier
+  isAgentPreviewUrlSourceAfterFrontier,
+  resolveAgentTaskFlowKind
 } from './agentRightPaneProjection'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
 import {
@@ -163,6 +175,7 @@ import {
   AgentRunTaskStopsProvider,
   AgentSessionDetailsSections
 } from './AgentSessionDetailsSections'
+import { AgentShellFlowView, AgentWorkflowPendingView } from './AgentShellFlowView'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,
@@ -170,6 +183,8 @@ import {
   buildFileTabKey,
   useAgentWorkbench,
   useOptionalAgentWorkbench,
+  type WorkbenchFlowTabKind,
+  type WorkbenchFlowTabMeta,
   type WorkbenchOpenTab
 } from './AgentWorkbenchContext'
 import { AgentWorkbenchCustomizeDialog } from './AgentWorkbenchCustomizeDialog'
@@ -263,6 +278,10 @@ interface AgentFlowTab {
   toolCallId: string
   toolName?: string
   title: string
+  agentId?: string
+  role?: string
+  flowKind?: WorkbenchFlowTabKind
+  status?: AgentRunTask['status']
 }
 
 interface AgentRightPaneMeta {
@@ -279,26 +298,13 @@ interface AgentRightPaneMeta {
   workspaceId?: string
   workspacePath?: string
   workspaceName?: string
-  environmentName?: string
+  environment?: AgentSessionEntity['environment']
   workspaceType?: AgentWorkspaceType
   browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
   model?: Model
   /** Switches the session's model, asking first when the session already has messages. */
   onModelChange?: (model: Model) => void
-}
-
-function resolvePluginWorkspaceScope(
-  meta: Pick<AgentRightPaneMeta, 'workspaceId' | 'workspacePath' | 'workspaceType'>
-): Pick<AgentSessionScope, 'workspaceId' | 'workspacePath'> {
-  // System sessions are private sandboxes, not user projects; hide workspace identity from project plugins.
-  if (meta.workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM) {
-    return { workspaceId: null, workspacePath: null }
-  }
-  return {
-    workspaceId: meta.workspaceId ?? null,
-    workspacePath: meta.workspacePath ?? null
-  }
 }
 
 interface AgentRightPaneRuntime {
@@ -468,7 +474,9 @@ interface AgentRightPanelScope {
   isStreaming: boolean
   filesTitle: string
   profileTitle: string
-  flowTab: AgentFlowTab | null
+  flowTab: WorkbenchFlowTabMeta | null
+  flowTask?: AgentRunTask
+  flowBackgroundTaskId?: string
   previousFlowTab: AgentFlowTab | null
   goBackFlow: () => void
   meta: AgentRightPaneMeta
@@ -897,7 +905,7 @@ function AgentRightPaneStateProvider({
   workspaceId,
   workspacePath,
   workspaceName,
-  environmentName,
+  environment,
   workspaceType,
   messages,
   hasOlder,
@@ -1055,20 +1063,39 @@ function AgentRightPaneStateProvider({
   const flowTaskEvents = useAgentSessionTaskEvents(flowTab ? sessionId : undefined)
   const flowStatusParts = useAgentToolParts(flowTab ? sessionId : undefined, partsByMessageId, isAgentStatusPart)
   const flowLiveness = useAgentRunLiveness(messages, flowBackgroundTasks)
-  const flowTabStatus = useMemo(() => {
+  const flowTask = useMemo(() => {
     if (!flowTab) return undefined
     return buildAgentRightPaneStatus(messages, flowStatusParts, flowTaskEvents, flowLiveness).runTasks.find(
       (task) => task.toolUseId === flowTab.toolCallId
-    )?.status
+    )
   }, [flowLiveness, flowStatusParts, flowTab, flowTaskEvents, messages])
-  const flowTabMeta = useMemo(() => (flowTab ? { ...flowTab, status: flowTabStatus } : null), [flowTab, flowTabStatus])
+  const liveFlowBackgroundTask = useMemo(
+    () => (flowTab ? flowBackgroundTasks.find((task) => task.toolCallId === flowTab.toolCallId) : undefined),
+    [flowBackgroundTasks, flowTab]
+  )
+  const flowTabMeta = useMemo<WorkbenchFlowTabMeta | null>(() => {
+    if (!flowTab) return null
+    const flowKind: WorkbenchFlowTabKind =
+      flowTab.flowKind ??
+      resolveAgentTaskFlowKind(flowTask?.taskType) ??
+      resolveAgentTaskFlowKind(liveFlowBackgroundTask?.type) ??
+      'subagent'
+    return {
+      ...flowTab,
+      role: flowTab.role ?? flowTask?.subagentType,
+      flowKind,
+      status: flowTask?.status ?? (liveFlowBackgroundTask ? 'in_progress' : undefined)
+    }
+  }, [flowTab, flowTask, liveFlowBackgroundTask])
+  const flowLookupSourceRef = useRef({ messages, partsByMessageId })
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })
   const previewUrlFrontierRef = useRef(previewUrlFrontier)
   useLayoutEffect(() => {
+    flowLookupSourceRef.current = { messages, partsByMessageId }
     previewUrlFrontierRef.current = previewUrlFrontier
     previewSourceRef.current = { messages, partsByMessageId: previewParts }
-  }, [previewUrlFrontier, messages, previewParts])
+  }, [previewUrlFrontier, messages, partsByMessageId, previewParts])
   useLayoutEffect(() => {
     if (explicitBrowserBaselineRef.current?.sessionId !== sessionId) explicitBrowserBaselineRef.current = null
   }, [sessionId])
@@ -1478,10 +1505,22 @@ function AgentRightPaneStateProvider({
 
   const replaceFlowTab = useCallback(
     (input: AgentToolFlowOpenInput, nested = false) => {
+      // Snapshot identity once on open so streaming renders never rescan conversation parts.
+      const resolved =
+        input.flowKind === 'shell' || input.flowKind === 'workflow' || input.agentId
+          ? undefined
+          : findAgentToolFlowMeta(
+              flowLookupSourceRef.current.messages,
+              flowLookupSourceRef.current.partsByMessageId,
+              input.toolCallId
+            )
       const nextTab: AgentFlowTab = {
         toolCallId: input.toolCallId,
         toolName: input.toolName,
-        title: getFlowTabTitle(input)
+        title: getFlowTabTitle(input),
+        agentId: input.agentId ?? resolved?.agentId,
+        role: input.role ?? resolved?.role,
+        flowKind: input.flowKind ?? (resolved?.isShell ? 'shell' : undefined)
       }
       setFlowTabState((state) => ({
         sessionId,
@@ -1556,7 +1595,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
-      environmentName,
+      environment,
       workspaceType,
       browserEnabled,
       model,
@@ -1578,7 +1617,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
-      environmentName,
+      environment,
       workspaceType
     ]
   )
@@ -1592,7 +1631,9 @@ function AgentRightPaneStateProvider({
       hasSystemWorkspaceEntries,
       isStreaming,
       filesTitle: t('agent.right_pane.tabs.files'),
-      flowTab,
+      flowTab: flowTabMeta,
+      flowTask,
+      flowBackgroundTaskId: liveFlowBackgroundTask?.id,
       previousFlowTab,
       goBackFlow,
       meta,
@@ -1603,7 +1644,9 @@ function AgentRightPaneStateProvider({
     }),
     [
       enableDeveloperMode,
-      flowTab,
+      flowTabMeta,
+      flowTask,
+      liveFlowBackgroundTask?.id,
       previousFlowTab,
       goBackFlow,
       hasSystemWorkspaceEntries,
@@ -2182,12 +2225,20 @@ function AgentChangesRightPanel({
       sessionId: sessionId ?? '',
       ...resolvePluginWorkspaceScope({
         workspaceId: scope.meta.workspaceId,
+        environment: scope.meta.environment,
         workspacePath,
         workspaceType: scope.meta.workspaceType
       }),
       isStreaming: scope.isStreaming
     }),
-    [scope.isStreaming, scope.meta.workspaceId, scope.meta.workspaceType, sessionId, workspacePath]
+    [
+      scope.isStreaming,
+      scope.meta.environment,
+      scope.meta.workspaceId,
+      scope.meta.workspaceType,
+      sessionId,
+      workspacePath
+    ]
   )
 
   const insertDiffLineComment = useCallback(
@@ -2359,6 +2410,18 @@ type FlowView = Pick<AgentToolFlowProjection, 'messages' | 'toolNodes' | 'select
   partsByMessageId: MessagePartRows
 }
 
+function isEmptyPendingFlow(flow: FlowView): boolean {
+  if (flow.messages.length !== 1) return false
+  const [only] = flow.messages
+  if (only.role !== 'assistant' || only.metadata?.status !== 'pending') return false
+  const parts = messagePartsAt(flow.partsByMessageId, only.id) ?? only.parts ?? []
+  return parts.length === 0
+}
+
+function assertNeverInspector(value: never): never {
+  throw new Error(`Unhandled task inspector kind: ${JSON.stringify(value)}`)
+}
+
 function AgentFlowRightPanel({
   active,
   panelId,
@@ -2369,7 +2432,12 @@ function AgentFlowRightPanel({
   const runtime = useAgentRightPaneRuntime()
   const { t } = useTranslation()
   const tab = scope.flowTab && getFlowTabValue(scope.flowTab.toolCallId) === panelId ? scope.flowTab : null
-  const child = useAgentChildProjection(meta.sessionId ?? '', tab?.toolCallId, active && !!meta.sessionId)
+  const isShellFlow = tab?.flowKind === 'shell'
+  const child = useAgentChildProjection(
+    meta.sessionId ?? '',
+    tab?.toolCallId,
+    active && !!meta.sessionId && !isShellFlow
+  )
   const contextUsage = useAgentSessionContextUsage(child?.view?.sessionId)
   const flowParts = useAgentToolParts(
     active && !child?.view ? meta.sessionId : undefined,
@@ -2382,24 +2450,55 @@ function AgentFlowRightPanel({
   )
   const { output: selectedToolOutput } = useToolResult(active ? deferredToolResult : undefined, 'preview')
   const retainedFlowRef = useRef<FlowView | null>(null)
+  const retainedInspectorRef = useRef<AgentTaskInspectorModel | null>(null)
+  const inspector = useMemo<AgentTaskInspectorModel | null>(
+    () =>
+      !tab
+        ? null
+        : !active && retainedInspectorRef.current && retainedInspectorRef.current.toolCallId === tab.toolCallId
+          ? retainedInspectorRef.current
+          : buildAgentTaskInspectorModel({
+              tab,
+              messages: runtime.messages,
+              partsByMessageId: flowParts,
+              selectedToolOutput,
+              task: scope.flowTask,
+              liveBackgroundTaskId: scope.flowBackgroundTaskId
+            }),
+    [active, flowParts, runtime.messages, scope.flowBackgroundTaskId, scope.flowTask, selectedToolOutput, tab]
+  )
   const flow = useMemo<FlowView>(
     () =>
-      child?.view
-        ? {
-            messages: [...child.view.messages],
-            partsByMessageId: child.partsByMessageId,
-            toolNodes: []
-          }
-        : !active && retainedFlowRef.current
-          ? retainedFlowRef.current
-          : buildAgentToolFlowProjection(runtime.messages, flowParts, tab?.toolCallId, selectedToolOutput),
-    [active, runtime.messages, flowParts, selectedToolOutput, tab?.toolCallId, child?.view, child?.partsByMessageId]
+      isShellFlow
+        ? { messages: [], partsByMessageId: {}, toolNodes: [] }
+        : child?.view
+          ? {
+              messages: [...child.view.messages],
+              partsByMessageId: child.partsByMessageId,
+              toolNodes: []
+            }
+          : !active && retainedFlowRef.current
+            ? retainedFlowRef.current
+            : buildAgentToolFlowProjection(runtime.messages, flowParts, tab?.toolCallId, selectedToolOutput),
+    [
+      active,
+      isShellFlow,
+      runtime.messages,
+      flowParts,
+      selectedToolOutput,
+      tab?.toolCallId,
+      child?.view,
+      child?.partsByMessageId
+    ]
   )
   useLayoutEffect(() => {
-    if (active) retainedFlowRef.current = flow
-  }, [active, flow])
+    if (active) {
+      retainedFlowRef.current = flow
+      retainedInspectorRef.current = inspector
+    }
+  }, [active, flow, inspector])
 
-  if (!tab) return null
+  if (!tab || !inspector) return null
 
   const taskPath = [tab.title]
   const visited = new Set([tab.toolCallId])
@@ -2456,23 +2555,8 @@ function AgentFlowRightPanel({
     </div>
   )
 
-  if (!flow.messages.length && !child?.view) {
-    return (
-      <div className="flex h-full min-h-0 flex-col overflow-hidden">
-        {flowHeader}
-        <EmptyState
-          className="[&_h3]:font-medium [&_h3]:text-foreground"
-          icon={GitBranch}
-          title={tab.title || t('agent.right_pane.flow.no_messages.title')}
-          description={t('agent.right_pane.flow.no_messages.description')}
-        />
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      {flowHeader}
+  const renderConversationBody = () => (
+    <>
       <div className="min-h-0 flex-1">
         <AgentToolFlowMessageList
           archiveSessionId={child?.view?.sessionId}
@@ -2490,6 +2574,43 @@ function AgentFlowRightPanel({
           {child?.error ?? child?.view?.diagnostic}
         </p>
       )}
+    </>
+  )
+
+  let body: ReactNode
+  switch (inspector.kind) {
+    case 'shell':
+      body = <AgentShellFlowView active={active} sessionId={meta.sessionId} model={inspector} />
+      break
+    case 'workflow':
+      body =
+        !child?.view && (!flow.messages.length || isEmptyPendingFlow(flow)) ? (
+          <AgentWorkflowPendingView sessionId={meta.sessionId} model={inspector} />
+        ) : (
+          renderConversationBody()
+        )
+      break
+    case 'subagent':
+      body =
+        !flow.messages.length && !child?.view ? (
+          <EmptyState
+            className="[&_h3]:font-medium [&_h3]:text-foreground"
+            icon={GitBranch}
+            title={tab.title || t('agent.right_pane.flow.no_messages.title')}
+            description={t('agent.right_pane.flow.no_messages.description')}
+          />
+        ) : (
+          renderConversationBody()
+        )
+      break
+    default:
+      return assertNeverInspector(inspector)
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      {flowHeader}
+      {body}
     </div>
   )
 }
@@ -2644,7 +2765,7 @@ function useAgentRightPaneStatus(active = true): AgentRightPaneStatus {
 interface AgentComposerStatusCapsuleProps {
   sessionId?: string
   streaming?: boolean
-  onOpenToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  onOpenToolFlow?: (input: { toolCallId: string; title?: string; flowKind?: AgentTaskFlowKind }) => void
 }
 
 export function AgentComposerStatusCapsule({
@@ -2963,7 +3084,7 @@ function AgentDetailsContent() {
         sessionId={meta.sessionId}
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
-        environmentName={meta.environmentName}
+        environmentName={meta.environment ? formatWorkspaceEnvironmentName(meta.environment.name) : undefined}
         workspaceType={meta.workspaceType}
         navigation={navigation}
         subscription={

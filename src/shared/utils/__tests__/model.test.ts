@@ -7,6 +7,7 @@ import {
   getRawModelId,
   isAudioModel,
   isClaude4SeriesModel,
+  isClaude5SeriesModel,
   isClaude45ReasoningModel,
   isClaude46SeriesModel,
   isClaude47SeriesModel,
@@ -287,6 +288,16 @@ describe('Claude series predicates with [1m] context marker', () => {
     ['gpt-4o[1m]', false]
   ])('isClaude47SeriesModel classifies %s as %s', (apiModelId, expected) => {
     expect(isClaude47SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-opus-5', true],
+    ['claude-sonnet-5-5 [1M]', true],
+    ['anthropic/claude-fable-5-2', true],
+    ['claude-mythos-5-1', true],
+    ['claude-sonnet-4-5', false]
+  ])('isClaude5SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude5SeriesModel(modelWithId(apiModelId))).toBe(expected)
   })
 })
 

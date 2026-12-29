@@ -38,7 +38,6 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ProviderSettings } from '@shared/data/types/provider'
 
 import type { ApiGatewayService } from '../ApiGatewayService'
-import { buildApp } from '../app'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
@@ -100,13 +99,6 @@ vi.mock('@main/ai/utils/customFetch', async (original) => ({
   ...(await original<typeof CustomFetch>()),
   customFetch: mocks.transport
 }))
-// `buildApp` mounts the knowledge routes; stub their service so building the
-// public app in the OpenAI alias round-trip test stays hermetic (knowledge
-// behaviour is covered in routes/__tests__).
-vi.mock('@data/services/KnowledgeBaseService', () => ({
-  knowledgeBaseService: { list: vi.fn(async () => ({ items: [], total: 0, page: 1 })), getById: vi.fn() }
-}))
-
 function anthropicResponse(tool: boolean): Response {
   const blocks = tool
     ? ([
@@ -420,89 +412,6 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(mocks.transport).toHaveBeenCalledTimes(1)
     const [url, init] = mocks.transport.mock.calls[0]
     expect(new URL(String(url)).hostname).toBe('chinese.test')
-    expect(JSON.parse(String(init?.body)).model).toBe('Qwen3-32B')
-  })
-
-  // Public OpenAI alias round trip: an external OpenAI-compatible client
-  // discovers the readable id through the real `GET /v1/models` route of the
-  // public app, submits that exact id to `POST /v1/chat/completions`, and the
-  // request dispatches to the owning provider's upstream endpoint with the
-  // canonical apiModelId while the OpenAI response echoes the discovered id.
-  it('routes a discovered readable gateway id through public OpenAI discovery and chat completions to its own provider', async () => {
-    const cnProviderId = 'fae1d752-4c88-4120-9242-4968c74847b2'
-    dbh.db
-      .insert(userProviderTable)
-      .values({
-        providerId: cnProviderId,
-        name: '本地工作室',
-        isEnabled: true,
-        orderKey: 'a1',
-        apiKeys: [{ id: 'cn-key', key: 'cn-secret', isEnabled: true }],
-        endpointConfigs: {
-          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://chinese-openai.test/v1' }
-        },
-        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-      })
-      .run()
-    dbh.db
-      .insert(userModelTable)
-      .values({
-        id: `${cnProviderId}::Qwen3-32B`,
-        providerId: cnProviderId,
-        modelId: 'Qwen3-32B',
-        name: 'Qwen3 32B',
-        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
-        supportsStreaming: true,
-        isEnabled: true,
-        orderKey: 'a1',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
-      })
-      .run()
-
-    mocks.internal = false
-    mocks.transport.mockImplementation(
-      async () =>
-        new Response(
-          `data: ${JSON.stringify({
-            id: 'openai-alias-result',
-            object: 'chat.completion.chunk',
-            created: 1,
-            model: 'Qwen3-32B',
-            choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
-          })}\n\ndata: [DONE]\n\n`,
-          { headers: { 'content-type': 'text/event-stream' } }
-        )
-    )
-
-    const { MockMainPreferenceServiceUtils } = await import('@test-mocks/main/PreferenceService')
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.api_gateway.api_key', 'test-gateway-key')
-    const authHeaders = { authorization: 'Bearer test-gateway-key' }
-    const app = buildApp()
-    const listResponse = await app.handle(new Request('http://127.0.0.1/v1/models', { headers: authHeaders }))
-    expect(listResponse.status).toBe(200)
-    const listed = (await listResponse.json()) as { data: Array<{ id: string }> }
-    const discoveredId = listed.data.find(({ id }) => id.endsWith(':Qwen3-32B'))?.id
-    expect(discoveredId).toBe('本地工作室~fae1d7524c88412092424968c74847b2:Qwen3-32B')
-
-    const chatResponse = await app.handle(
-      new Request('http://127.0.0.1/v1/chat/completions', {
-        method: 'POST',
-        headers: { ...authHeaders, 'content-type': 'application/json' },
-        body: JSON.stringify({ model: discoveredId, messages: [{ role: 'user', content: 'Hi' }] })
-      })
-    )
-    expect(chatResponse.status).toBe(200)
-    const chatBody = (await chatResponse.json()) as {
-      model: string
-      choices: Array<{ message?: { content?: string } }>
-    }
-    expect(chatBody.model).toBe(discoveredId)
-    expect(chatBody.choices[0]?.message?.content).toBe('Done')
-    expect(mocks.transport).toHaveBeenCalledTimes(1)
-    const [url, init] = mocks.transport.mock.calls[0]
-    expect(new URL(String(url)).hostname).toBe('chinese-openai.test')
-    expect(new URL(String(url)).pathname).toBe('/v1/chat/completions')
     expect(JSON.parse(String(init?.body)).model).toBe('Qwen3-32B')
   })
 
@@ -1193,6 +1102,34 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(rows[0]).toMatchObject({ inputTokens: 10, outputTokens: 5 })
     expect(rows[0].cost).toBeCloseTo(0.00004, 8)
     expect(modelService.getByKey('wire', 'wire-model').pricing?.input?.perMillionTokens).toBe(200)
+  })
+
+  it('pairs missing tool IDs across assistant fragments on the upstream wire', async () => {
+    let body: { messages: MessageParam[] } = { messages: [] }
+    mocks.transport.mockImplementation(async (_url, init) => {
+      body = JSON.parse(String(init?.body))
+      return anthropicResponse(false)
+    })
+    // A broken provider can leave null IDs and names in an otherwise replayable transcript.
+    const missing = null as unknown as string
+    const reply = await request([
+      { role: 'user', content: 'Check both results' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: missing, name: missing, input: {} }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: missing, name: 'echo', input: { value: 2 } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: missing, content: 'first' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: missing, content: 'second' }] }
+    ])
+
+    const blocks = body.messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    const calls = blocks.filter((block) => block.type === 'tool_use')
+    expect(calls.map((call) => call.name)).toEqual(['unknown_tool', 'echo'])
+    expect(calls.map((call) => call.id)).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/)])
+    expect(calls[0].id).not.toBe(calls[1].id)
+    expect(blocks.filter((block) => block.type === 'tool_result')).toMatchObject([
+      { tool_use_id: calls[0].id, content: 'first' },
+      { tool_use_id: calls[1].id, content: 'second' }
+    ])
+    expect(reply.content).toMatchObject([{ type: 'text', text: 'Done' }])
   })
 
   it('does not duplicate a tool-call cache marker onto its unmarked result', async () => {

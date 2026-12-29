@@ -1,8 +1,5 @@
-import type { ChildProcess } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-
-import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
 import { dshCli } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
@@ -10,10 +7,10 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isWin } from '@main/core/platform'
 import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
-import { createOutputTail, executeCommand } from '@main/utils/processRunner'
+import { LocalWebProcess, readWebUrl } from '@main/services/process'
+import { executeCommand } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -49,8 +46,6 @@ import {
 
 const logger = loggerService.withContext('DeepSeekHarnessService')
 
-const START_TIMEOUT_MS = 30_000
-const OUTPUT_CAPTURE_LIMIT = 32 * 1024
 const DIAGNOSTIC_LIMIT = 2000
 const NO_KEY_PLACEHOLDER = 'no-key-required'
 const CONFIGS_KEY = 'feature.code_cli.configs'
@@ -100,23 +95,22 @@ export type DeepSeekHarnessModelOverride =
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['ApiGatewayService', 'ProcessManager'])
 export class DeepSeekHarnessService extends BaseService {
-  private readonly operationMutex = new Mutex()
+  private readonly web = new LocalWebProcess('deepseek-harness', 'DeepSeek Harness')
   private status: ManagedToolStatus = 'stopped'
   private url: string | undefined
-  private child: ChildProcess | null = null
-  private stoppingChild: ChildProcess | null = null
   private runningPermissionMode: DeepSeekHarnessPermissionMode | undefined
   /** The gateway selection and credential the running WebUI was launched with. */
   private runningGateway: { selection: string; dispose: () => Promise<void> } | undefined
-  private readonly startupAbortControllers = new Set<AbortController>()
   // Bumped by every status publication; request paths use it to detect no-op completions.
   private statusTransitionId = 0
 
   protected onInit(): void {
+    this.web.closing = false
     application.get('CacheService').setShared('feature.deepseek_harness.status', this.getStatus())
   }
 
   protected async onStop(): Promise<void> {
+    this.web.closing = true
     await this.stop()
   }
 
@@ -125,30 +119,24 @@ export class DeepSeekHarnessService extends BaseService {
   }
 
   isRunning(): boolean {
-    return Boolean(
-      this.child ||
-      this.stoppingChild ||
-      this.startupAbortControllers.size > 0 ||
-      this.status === 'starting' ||
-      this.status === 'running'
-    )
+    return this.web.starting || !!this.web.child
   }
 
   async writeConfigFiles<T>(write: () => Promise<T>): Promise<T> {
-    return this.operationMutex.runExclusive(async () => {
+    return this.web.mutex.runExclusive(async () => {
       this.assertConfigEditable()
       return withDeepSeekHarnessConfigLock(application.getPath('external.deepseek_harness.config'), write)
     })
   }
 
   private assertConfigEditable(): void {
-    if (this.child || this.stoppingChild || this.status === 'starting' || this.status === 'running') {
+    if (this.web.child) {
       throw new Error(t('code_cli.config.service_running', { tool: 'DeepSeek Harness' }))
     }
   }
 
   async applyModel(input: DeepSeekHarnessStartInput): Promise<void> {
-    await this.operationMutex.runExclusive(async () => {
+    await this.web.mutex.runExclusive(async () => {
       if (input.mode === 'gateway') await this.applyGatewaySelection(input)
       else await this.syncConfig({ ...input, mode: 'direct' })
     })
@@ -157,7 +145,7 @@ export class DeepSeekHarnessService extends BaseService {
   async selectGatewayModel(uniqueModelId: UniqueModelId): Promise<void> {
     const preferences = application.get('PreferenceService')
     const providerId = CLI_API_GATEWAY_PROVIDER_ID
-    await this.operationMutex.runExclusive(async () => {
+    await this.web.mutex.runExclusive(async () => {
       this.assertConfigEditable()
       const previous = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]?.providers[providerId]
       await this.applyGatewaySelection({ uniqueModelId, ...normalizeDeepSeekHarnessSettings(previous?.config) })
@@ -181,7 +169,7 @@ export class DeepSeekHarnessService extends BaseService {
     sessionId?: string,
     overrideSelection?: DeepSeekHarnessModelOverride
   ): Promise<{ nativeModel: string; gateway?: PreparedAgentGateway } | undefined> {
-    return this.operationMutex.runExclusive(async () => {
+    return this.web.mutex.runExclusive(async () => {
       if (overrideSelection?.kind === 'native') return undefined
       const preferences = application.get('PreferenceService')
       const state = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
@@ -334,17 +322,12 @@ export class DeepSeekHarnessService extends BaseService {
   async start(
     input: DeepSeekHarnessStartInput
   ): Promise<{ success: true; url: string } | { success: false; message: string }> {
-    const startupAbortController = new AbortController()
-    this.startupAbortControllers.add(startupAbortController)
     try {
-      return await this.operationMutex.runExclusive(async () => {
-        if (startupAbortController.signal.aborted) {
-          return { success: false, message: 'DeepSeek Harness startup was cancelled' }
-        }
+      return await this.web.runStart(async (signal) => {
         const selection =
           input.mode === 'gateway' ? JSON.stringify([input.uniqueModelId, input.agentPreset]) : undefined
         if (
-          this.child &&
+          this.web.child &&
           this.status === 'running' &&
           this.url &&
           this.runningPermissionMode === input.permissionMode &&
@@ -354,19 +337,14 @@ export class DeepSeekHarnessService extends BaseService {
             this.setStatus('running', { force: true })
             return { success: true, url: this.url }
           }
-          const runningChild = this.child
+          const runningChild = this.web.child
           const transitionBefore = this.statusTransitionId
           try {
             const { receipt } = await this.syncConfig({ ...input, mode: 'direct' })
-            if (
-              startupAbortController.signal.aborted ||
-              this.child !== runningChild ||
-              this.status !== 'running' ||
-              !this.url
-            ) {
+            if (signal.aborted || this.web.child !== runningChild || this.status !== 'running' || !this.url) {
               await this.rollbackConfig(receipt)
               throw new Error(
-                startupAbortController.signal.aborted
+                signal.aborted
                   ? 'DeepSeek Harness startup was cancelled'
                   : 'DeepSeek Harness exited while updating its configuration'
               )
@@ -380,10 +358,8 @@ export class DeepSeekHarnessService extends BaseService {
             return { success: false, message: sanitizeDiagnostic(message) }
           }
         }
-        if (this.child) await this.stopOwnedProcessLocked()
-        if (startupAbortController.signal.aborted) {
-          return { success: false, message: 'DeepSeek Harness startup was cancelled' }
-        }
+        await this.web.stopChild()
+        signal.throwIfAborted()
 
         let receipt: DeepSeekHarnessConfigReceipt | undefined
         let runtime: DeepSeekHarnessRuntime | undefined
@@ -394,9 +370,7 @@ export class DeepSeekHarnessService extends BaseService {
           this.url = undefined
           this.setStatus('starting')
           runtime = await this.resolveRuntime()
-          if (startupAbortController.signal.aborted) {
-            throw new Error('DeepSeek Harness startup was cancelled')
-          }
+          signal.throwIfAborted()
           let secret: string
           if (input.mode === 'gateway') {
             const target = await this.applyGatewaySelection(input)
@@ -407,55 +381,37 @@ export class DeepSeekHarnessService extends BaseService {
             receipt = synced.receipt
             secret = synced.projection.credentialValue
           }
-          if (startupAbortController.signal.aborted) {
-            throw new Error('DeepSeek Harness startup was cancelled')
-          }
-          const url = await this.spawnAndWaitForReady(
-            runtime,
-            secret,
-            input.permissionMode,
-            startupAbortController.signal,
-            gateway
-          )
-          if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null) {
-            throw new Error('DeepSeek Harness exited immediately after becoming ready')
-          }
+          const url = await this.spawnAndWaitForReady(runtime, secret, input.permissionMode, signal, gateway)
           this.url = url
           this.setStatus('running')
           this.runningPermissionMode = input.permissionMode
           if (gateway && selection) this.runningGateway = { selection, dispose: gateway.dispose }
           return { success: true, url }
         } catch (error) {
-          // Terminal state first: the cleanup-driven termination handler must not
-          // publish 'stopped' for a failed launch on its way to 'error'.
           this.url = undefined
           this.setStatus('error')
           // No storage-content gate by design (#20395): archive-only homes are valid to the
           // runtime, so only its own startup verdict fails launch; record its version for reports.
-          const aborted = startupAbortController.signal.aborted
+          const aborted = signal.aborted
           const dshVersion = !aborted && runtime ? await readDshVersion(runtime.path) : undefined
           if (!aborted) logger.warn('DeepSeek Harness failed to start', { ...(dshVersion ? { dshVersion } : {}) })
-          await this.stopOwnedProcessLocked().catch((stopError) => {
-            logger.warn('Failed to stop DeepSeek Harness after launch failure', stopError as Error)
-          })
           if (receipt) await this.rollbackConfig(receipt)
           await gateway?.dispose()
-          const message = error instanceof Error ? error.message : 'Failed to start DeepSeek Harness'
-          return { success: false, message: sanitizeDiagnostic(message) }
+          throw error
         } finally {
           launchLease?.dispose()
         }
       })
-    } finally {
-      this.startupAbortControllers.delete(startupAbortController)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to start DeepSeek Harness'
+      return { success: false, message: sanitizeDiagnostic(message) }
     }
   }
 
   async stop(): Promise<void> {
-    for (const startup of this.startupAbortControllers) startup.abort()
-    await this.operationMutex.runExclusive(async () => {
+    await this.web.runStop(async () => {
       const transitionBefore = this.statusTransitionId
-      await this.stopOwnedProcessLocked()
+      await this.web.stopChild()
       this.url = undefined
       this.runningPermissionMode = undefined
       this.setStatus('stopped')
@@ -572,56 +528,34 @@ export class DeepSeekHarnessService extends BaseService {
     })
     const patch = gateway ? ['--patch', gateway.patchPath] : []
 
-    const child = application
-      .get('ProcessManager')
-      .spawn('deepseek-harness', runtime.path, ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
-        cwd: application.getPath('feature.deepseek_harness.workspace'),
-        env,
-        detached: !isWin,
-        stdio: ['ignore', 'pipe', 'pipe']
-      })
-    this.child = child
-    const handleTermination = (code: number | null, signal: NodeJS.Signals | null) =>
-      this.handleChildTermination(child, code, signal)
-    child.once('exit', handleTermination)
-    child.once('close', handleTermination)
-    child.on('error', (error) => {
-      if (this.child === child && this.status === 'running') this.setStatus('error')
-      logger.warn('Managed DeepSeek Harness process error', { message: sanitizeDiagnostic(error.message) })
+    return this.web.launch(signal, {
+      command: runtime.path,
+      args: ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'],
+      cwd: application.getPath('feature.deepseek_harness.workspace'),
+      env,
+      ready: async (child, probe) => {
+        const url = await readWebUrl(child, probe, parseReadyUrl)
+        await assertWebReady(url, probe)
+        return url
+      },
+      startupError: (diagnostic) => new Error(sanitizeDiagnostic(diagnostic, secret)),
+      onError: (error, current) => {
+        if (current && this.status === 'running') this.setStatus('error')
+        logger.warn('Managed DeepSeek Harness process error', { message: sanitizeDiagnostic(error.message) })
+      },
+      onExit: (stopping, code, signal) => {
+        this.url = undefined
+        this.runningPermissionMode = undefined
+        void this.runningGateway?.dispose()
+        this.runningGateway = undefined
+        if (stopping) {
+          if (this.status === 'running') this.setStatus('stopped')
+        } else if (this.status === 'starting' || this.status === 'running') {
+          this.setStatus('error')
+          logger.warn('Managed DeepSeek Harness process exited unexpectedly', { code, signal })
+        }
+      }
     })
-
-    try {
-      return await waitForReady(child, secret, signal)
-    } catch (error) {
-      throw error instanceof Error ? error : new Error('DeepSeek Harness failed during startup')
-    }
-  }
-
-  private handleChildTermination(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
-    if (this.child !== child) return
-    this.child = null
-    this.url = undefined
-    this.runningPermissionMode = undefined
-    void this.runningGateway?.dispose()
-    this.runningGateway = undefined
-    if (this.stoppingChild === child) {
-      this.stoppingChild = null
-      // A teardown that began after the state already left starting/running (failed-launch
-      // cleanup sets 'error' first) must not revive 'stopped'.
-      if (this.status === 'starting' || this.status === 'running') this.setStatus('stopped')
-      return
-    }
-    if (this.status === 'starting' || this.status === 'running') {
-      this.setStatus('error')
-      logger.warn('Managed DeepSeek Harness process exited unexpectedly', { code, signal })
-    }
-  }
-
-  private async stopOwnedProcessLocked(): Promise<void> {
-    const child = this.child
-    if (!child) return
-    this.stoppingChild = child
-    await application.get('ProcessManager').get('deepseek-harness')?.stop()
   }
 }
 
@@ -687,9 +621,12 @@ function parseReadyUrl(output: string): string | undefined {
   return undefined
 }
 
-async function assertWebReady(url: string): Promise<void> {
+async function assertWebReady(url: string, signal: AbortSignal): Promise<void> {
   const readyUrl = new URL(url)
-  const response = await fetch(readyUrl.toString(), { redirect: 'manual', signal: AbortSignal.timeout(5000) })
+  const response = await fetch(readyUrl.toString(), {
+    redirect: 'manual',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)])
+  })
   await response.body?.cancel()
   // RFC 9110 section 10.2.2 allows a relative Location reference; dsh >= 0.1.7-rc.2 emits "./"
   // for the root request. Resolve the header instead of comparing it verbatim (#21132).
@@ -709,63 +646,4 @@ function resolvesTo(location: string | null, baseUrl: URL, target: string): bool
   } catch {
     return false
   }
-}
-
-function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const stdout = createOutputTail(OUTPUT_CAPTURE_LIMIT)
-    const stderr = createOutputTail(OUTPUT_CAPTURE_LIMIT)
-    let checkingUrl = false
-    let settled = false
-
-    const cleanup = () => {
-      clearTimeout(timeout)
-      child.stdout?.off('data', onStdout)
-      child.stderr?.off('data', onStderr)
-      child.off('error', onError)
-      child.off('exit', onClose)
-      child.off('close', onClose)
-      signal.removeEventListener('abort', onAbort)
-      child.stdout?.resume()
-      child.stderr?.resume()
-    }
-    const fail = (error: Error) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      const diagnostic = sanitizeDiagnostic(
-        [error.message, stderr.read(), stdout.read()].filter(Boolean).join('\n'),
-        secret
-      )
-      reject(new Error(diagnostic || 'DeepSeek Harness failed during startup'))
-    }
-    const onStdout = (chunk: Buffer) => {
-      stdout.append(chunk)
-      const url = parseReadyUrl(stdout.read())
-      if (!url || checkingUrl) return
-      checkingUrl = true
-      void assertWebReady(url)
-        .then(() => {
-          if (settled) return
-          settled = true
-          cleanup()
-          resolve(url)
-        })
-        .catch((error) => fail(error instanceof Error ? error : new Error('DeepSeek Harness Web UI is unavailable')))
-    }
-    const onStderr = (chunk: Buffer) => stderr.append(chunk)
-    const onError = (error: Error) => fail(error)
-    const onAbort = () => fail(new Error('DeepSeek Harness startup was cancelled'))
-    const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
-      fail(new Error(`DeepSeek Harness exited before it was ready (code ${String(code)}, signal ${String(signal)})`))
-    const timeout = setTimeout(() => fail(new Error('DeepSeek Harness startup timed out')), START_TIMEOUT_MS)
-
-    child.stdout?.on('data', onStdout)
-    child.stderr?.on('data', onStderr)
-    child.once('error', onError)
-    child.once('exit', onClose)
-    child.once('close', onClose)
-    signal.addEventListener('abort', onAbort, { once: true })
-    if (signal.aborted) onAbort()
-  })
 }

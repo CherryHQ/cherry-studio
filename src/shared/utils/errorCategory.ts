@@ -100,7 +100,13 @@ export function isGroqServiceTierPermissionErrorMessage(message: string): boolea
   )
 }
 
+// A rate-limit response can name quota while stating that frequency is the actual cause (#23906).
+// That statement outranks the Chinese phrases only; canonical English exhaustion still beats 429.
+const RATE_LIMIT_STATEMENT = /rate[_ -]?limit|too many requests|频率过高|频率限制|过于频繁/i
+
 function isQuotaExhaustionMessage(message: string): boolean {
+  const chineseExhaustion =
+    message.includes('余额不足') || message.includes('额度不足') || message.includes('预扣费额度失败')
   return (
     message.includes('quota') ||
     message.includes('insufficient_balance') ||
@@ -113,9 +119,7 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足') ||
-    message.includes('额度不足') ||
-    message.includes('预扣费额度失败')
+    (chineseExhaustion && !RATE_LIMIT_STATEMENT.test(message))
   )
 }
 
@@ -605,12 +609,23 @@ export function getToolArgumentParseDiagnostic(text: string): string | undefined
   return /invalid input for tool [a-z0-9_.-]+: json parsing failed(?=:)/iu.exec(text)?.[0]
 }
 
+function isUnloadedModelMessage(text: string): boolean {
+  if (!text.includes('is not loaded')) return false
+
+  // Pi Durable can relay a status-prefixed JSON error with the model quotes escaped.
+  let message: unknown = tryParseJsonEnvelope(text)?.parsed ?? text
+  if (message && typeof message === 'object' && 'error' in message) message = message.error
+  if (message && typeof message === 'object' && 'message' in message) message = message.message
+  return typeof message === 'string' && /\bmodel (?:"[^"\r\n]+"|'[^'\r\n]+') is not loaded\b/.test(message)
+}
+
 export function classifyErrorCategory({ text, codes, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
     case 'content_filter':
     case 'safety':
     case 'recitation':
+    case 'refusal':
       return 'content'
   }
 
@@ -693,6 +708,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     status === 404 ||
     msg.includes('model_not_found') ||
     /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    (status === undefined && isUnloadedModelMessage(rawText)) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
@@ -894,12 +910,15 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'network'
   }
 
-  // Server errors (5xx / overloaded)
+  // Server errors (5xx / overloaded / busy)
   if (
     msg.includes('overloaded') ||
     msg.includes('overload') ||
     msg.includes('service unavailable') ||
-    msg.includes('internal server error')
+    msg.includes('internal server error') ||
+    msg.includes('server is busy') ||
+    msg.includes('server_busy') ||
+    msg.includes('服务器繁忙')
   ) {
     return 'server'
   }

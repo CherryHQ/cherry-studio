@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -1173,11 +1174,13 @@ export class AcpConnection extends LocalConnection {
         if (size > MAX_PAGED_READ_BYTES) {
           throw acpHostError.invalidRequest(`File is ${size} bytes, above the ${MAX_PAGED_READ_BYTES}-byte read limit`)
         }
-        const content = await fs.readFile(readPath, { encoding: 'utf8', signal }).catch((error) => {
+        const bytes = await fs.readFile(readPath, { signal }).catch((error) => {
           if (signal.aborted) throw acpHostError.cancelled()
           throw error
         })
-        const lines = content.split('\n')
+        // A lossy decode would turn untouched bytes into replacement characters on write-back.
+        if (!isUtf8(bytes)) throw acpHostError.invalidRequest('File is not valid UTF-8 text')
+        const lines = bytes.toString('utf8').split('\n')
         const start = Math.max(0, (params.line ?? 1) - 1)
         const end = params.limit != null ? start + Math.max(0, params.limit) : undefined
         return {

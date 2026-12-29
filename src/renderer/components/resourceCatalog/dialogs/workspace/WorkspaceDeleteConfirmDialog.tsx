@@ -25,7 +25,7 @@ const logger = loggerService.withContext('WorkspaceDeleteConfirmDialog')
 interface WorkspaceDeleteConfirmDialogProps {
   workspace: AgentWorkspaceEntity
   open?: boolean
-  onDeleted: (workspaceId: string) => void | Promise<void>
+  onDeleted: (workspaceId: string, deletedIds: readonly string[]) => void | Promise<void>
   onClose: () => void
 }
 
@@ -127,7 +127,7 @@ export function WorkspaceDeleteConfirmDialog({
         })
       }
       try {
-        await onDeleted(workspace.id)
+        await onDeleted(workspace.id, result.deletedIds)
       } catch (error) {
         logger.warn('Failed to reconcile the deleted workspace selection', error as Error, {
           workspaceId: workspace.id

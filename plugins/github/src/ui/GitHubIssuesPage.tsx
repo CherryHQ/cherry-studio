@@ -564,7 +564,7 @@ export function GitHubIssuesPage() {
       })
       if (activeIdentityRef.current !== targetIdentity) return
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next

@@ -1,11 +1,13 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ChatLayoutModeContextModule from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as PaneShellModule from '@renderer/components/chat/panes/Shell'
 import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
 
 import Chat from '../Chat'
@@ -23,6 +25,8 @@ const assistantContextMock = vi.hoisted(() => ({
 const commandHandlers = vi.hoisted(() => new Map<string, () => void | Promise<void>>())
 const eventEmitMock = vi.hoisted(() => vi.fn())
 const clearTopicMessagesMock = vi.hoisted(() => vi.fn(async () => undefined))
+const updateTopicMock = vi.hoisted(() => vi.fn(async () => undefined))
+const openResourceEditDialogMock = vi.hoisted(() => vi.fn())
 const activeTabMock = vi.hoisted(() => ({ current: true }))
 const citationBrowserMocks = vi.hoisted(() => ({ openPage: vi.fn(), tryOpen: vi.fn() }))
 
@@ -97,8 +101,12 @@ vi.mock('@renderer/hooks/useTimer', () => ({
 
 vi.mock('@renderer/hooks/useTopic', () => ({
   useTopicMutations: () => ({
-    updateTopic: vi.fn()
+    updateTopic: updateTopicMock
   })
+}))
+
+vi.mock('@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost', () => ({
+  openResourceEditDialog: openResourceEditDialogMock
 }))
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
@@ -240,24 +248,85 @@ describe('Chat', () => {
     assistantContextMock.isModelPending = false
     commandHandlers.clear()
     activeTabMock.current = true
+    updateTopicMock.mockResolvedValue(undefined)
   })
 
-  it('shows the active topic in assistant grouping and restores the assistant when its list collapses', () => {
+  it('keeps the assistant edit trigger visible while sidebar is open and deduplicates the topic title', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
     const view = render(<Chat activeTopic={topic} sidebarOpen />)
     const bar = within(screen.getByTestId('chat-navbar'))
-    expect(bar.getByText(topic.name)).toBeVisible()
-    expect(bar.queryByText('Assistant')).not.toBeInTheDocument()
+    const assistantButton = bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i })
+    expect(assistantButton).toBeEnabled()
+    expect(assistantButton).toHaveTextContent('😀')
+    expect(bar.queryByText(topic.name)).not.toBeInTheDocument()
     expect(bar.queryByText('Model | Provider')).not.toBeInTheDocument()
 
     view.rerender(<Chat activeTopic={topic} sidebarOpen={false} />)
-    expect(bar.getByText(topic.name)).toBeVisible()
-    expect(bar.getByRole('button', { name: /Assistant/ })).toHaveTextContent('😀')
+    expect(bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i })).toHaveTextContent('😀')
+    expect(bar.getByRole('button', { name: new RegExp(topic.name) })).toBeEnabled()
 
     const nextTopic = { ...topic, id: 'topic-2', name: 'Second conversation' }
     view.rerender(<Chat activeTopic={nextTopic} sidebarOpen={false} />)
-    expect(bar.getByText(nextTopic.name)).toBeVisible()
+    expect(bar.getByRole('button', { name: new RegExp(nextTopic.name) })).toBeVisible()
     expect(bar.queryByText(topic.name)).not.toBeInTheDocument()
+  })
+
+  it('opens the assistant edit dialog from the top bar when the sidebar is open', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    render(<Chat activeTopic={topic} sidebarOpen />)
+
+    const bar = within(screen.getByTestId('chat-navbar'))
+    await user.click(bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i }))
+
+    expect(openResourceEditDialogMock).toHaveBeenCalledExactlyOnceWith({ kind: 'assistant', id: 'assistant-1' })
+  })
+
+  it('renames the active topic from the top bar when the sidebar is collapsed', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    render(<Chat activeTopic={topic} sidebarOpen={false} />)
+
+    const bar = within(screen.getByTestId('chat-navbar'))
+    await user.click(bar.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i }))
+
+    const dialog = screen.getByRole('dialog')
+    const input = within(dialog).getByRole('textbox')
+    expect(input).toHaveValue('Topic')
+
+    await user.clear(input)
+    await user.type(input, 'Renamed Topic')
+    await user.click(within(dialog).getByRole('button', { name: /^(?:save|保存)$/i }))
+
+    expect(updateTopicMock).toHaveBeenCalledExactlyOnceWith('topic-1', {
+      name: 'Renamed Topic',
+      isNameManuallyEdited: true
+    })
+    expect(toast.success).toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps the rename dialog open on failure and closes it when the active topic changes', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    updateTopicMock.mockRejectedValueOnce(new Error('disk full'))
+    const view = render(<Chat activeTopic={topic} sidebarOpen={false} />)
+
+    const bar = within(screen.getByTestId('chat-navbar'))
+    await user.click(bar.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i }))
+
+    const dialog = screen.getByRole('dialog')
+    const input = within(dialog).getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, 'Failed Name')
+    await user.click(within(dialog).getByRole('button', { name: /^(?:save|保存)$/i }))
+
+    expect(toast.error).toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('Failed Name')
+
+    view.rerender(<Chat activeTopic={{ ...topic, id: 'topic-2', name: 'Other Topic' }} sidebarOpen={false} />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('keeps the assistant switcher beside the time list', () => {
@@ -280,7 +349,9 @@ describe('Chat', () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'plain')
     render(<Chat activeTopic={topic} sidebarOpen />)
     expect(screen.getByTestId('conversation-top-bar-center')).toBeEmptyDOMElement()
-    expect(within(screen.getByTestId('chat-navbar')).getByText(topic.name)).toBeVisible()
+    const bar = within(screen.getByTestId('chat-navbar'))
+    expect(bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i })).toBeEnabled()
+    expect(bar.queryByText(topic.name)).not.toBeInTheDocument()
   })
 
   it('names only the assistant until the conversation has a name', () => {

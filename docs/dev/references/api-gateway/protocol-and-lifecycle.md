@@ -364,8 +364,8 @@ The OpenAI, Anthropic, and Gemini generation routes call
    streaming vs. JSON.
 2. **Validate trusted Agent history.** After the request authenticates with the
    internal Agent key, Anthropic-format history is checked before conversion.
-   Deeply identical duplicate `tool_use` / `tool_result` blocks are
-   losslessly folded; conflicting reuse of an ID returns HTTP 400. This condition
+   The gateway folds identical duplicate `tool_use` / `tool_result` blocks with
+   a nonblank ID. Conflicting reuse of an ID returns HTTP 400. This condition
    depends only on the internal Agent key and Anthropic input format, not the target
    provider.
 3. **Convert input.** `MessageConverterFactory.create(inputFormat, …)` returns
@@ -376,6 +376,11 @@ The OpenAI, Anthropic, and Gemini generation routes call
      from developer history, including an explicitly empty string. Open Responses
      and xAI Responses instead retain the leading system message because their
      SDK adapters derive instructions from messages.
+     For Anthropic history, the converter pairs calls and results that both lack
+     an ID in arrival order within each turn, including consecutive assistant
+     fragments. Each pair gets a temporary ID. A blank call name becomes
+     `unknown_tool`. If a result lacks an ID and no call with a missing ID
+     remains in that turn, conversion fails.
    - `toAiSdkTools(params)` → a `ToolSet` of **client tools** (no `execute`):
      the model emits the call and the gateway forwards it to the caller.
    - `extractStreamOptions(params)` → sampling (`temperature`, `topP`,
