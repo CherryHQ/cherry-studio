@@ -131,6 +131,19 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → Anthropic:** `https://pass.wafer.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `GLM-5.3`, `Kimi-K3.1-Pro`, or `DeepSeek-V4.1-Flash`. See the live model list at [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models) and the [Wafer model documentation](https://docs.wafer.ai/serverless/models).
 
+## Using SparkRay as a Custom AI Service Provider
+
+[SparkRay](https://sparkray.ai/) provides hosted OpenAI-compatible and Anthropic-compatible chat endpoints alongside image, video, and audio models from a single pay-as-you-go USD balance (see [live pricing](https://sparkray.ai/pricing) and the [OpenAI-compatible API guide](https://sparkray.ai/docs/openai-compatible)).
+
+1.  **Get an API Key:** Create an API key (`sk-sr-...`) in the [SparkRay console](https://sparkray.ai/console/keys).
+2.  **Add SparkRay in Cherry Studio:**
+    *   **Provider Name:** `SparkRay`
+    *   **API Key:** Paste your SparkRay API key (`sk-sr-...`).
+    *   **Endpoint settings → OpenAI:** `https://api.sparkray.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.sparkray.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+    *   **More options (optional):** **OpenAI Responses**, **Image Generation Base URL**, and **Image Edit Base URL** also use `https://api.sparkray.ai/v1`.
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add chat model IDs manually (chat IDs end in `/chat`) such as `anthropic/claude-sonnet-5.6/chat`, `anthropic/claude-opus-5.6/chat`, `openai/gpt-6.2-sol/chat`, `google/gemini-helium/chat`, or `deepseek/v4.1-flash/chat`. See the live catalog at [https://sparkray.ai/models](https://sparkray.ai/models) (JSON index: [https://sparkray.ai/api/agent](https://sparkray.ai/api/agent)).
+
 ## Using Router.dog as a Custom AI Service Provider
 
 [Router.dog](https://router.dog/) is a third-party gateway that serves models from several makers through an OpenAI-compatible API.

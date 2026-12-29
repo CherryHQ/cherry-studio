@@ -135,6 +135,19 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://pass.wafer.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `GLM-5.3`、`Kimi-K3.1-Pro`、`DeepSeek-V4.1-Flash` 等模型 ID。实时模型列表可查看 [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models)，模型说明见 [Wafer 文档](https://docs.wafer.ai/serverless/models)。
 
+## 使用 SparkRay 作为自定义 AI 服务商
+
+[SparkRay](https://sparkray.ai/) 提供兼容 OpenAI 与 Anthropic 的托管对话接口，同时支持图像、视频与音频模型，通过统一美元按量计费余额调用（详情见 [实时价格](https://sparkray.ai/pricing) 与 [OpenAI 兼容接口文档](https://sparkray.ai/docs/openai-compatible)）。
+
+1. **获取 API 密钥：** 在 [SparkRay 控制台](https://sparkray.ai/console/keys) 创建 API Key（`sk-sr-...`）。
+2. **添加自定义服务商：**
+   * **提供商名称：** `SparkRay`
+   * **API 密钥：** 填入您的 SparkRay API Key（`sk-sr-...`）。
+   * **OpenAI 端点地址：** `https://api.sparkray.ai/v1`
+   * **Anthropic 端点地址：** `https://api.sparkray.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+   * **更多设置（可选）：** **OpenAI Responses**、**图像生成 Base URL** 与 **图像编辑 Base URL** 同样填写 `https://api.sparkray.ai/v1`。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加以 `/chat` 结尾的对话模型 ID，如 `anthropic/claude-sonnet-5.6/chat`、`anthropic/claude-opus-5.6/chat`、`openai/gpt-6.2-sol/chat`、`google/gemini-helium/chat`、`deepseek/v4.1-flash/chat`。完整实时模型目录与价格可查看 [https://sparkray.ai/models](https://sparkray.ai/models)（JSON 目录：[https://sparkray.ai/api/agent](https://sparkray.ai/api/agent)）。
+
 ## 使用 Router.dog 作为自定义 AI 服务商
 
 [Router.dog](https://router.dog/) 是第三方模型聚合服务，通过兼容 OpenAI 的接口提供多家厂商的模型。
