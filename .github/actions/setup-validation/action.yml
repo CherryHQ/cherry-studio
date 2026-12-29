@@ -5,12 +5,15 @@ inputs:
     description: Allow this job to populate the cache
     default: "false"
   build-workspace:
-    description: Build local workspace exports during installation
+    description: Prepare local workspace exports
     default: "true"
 outputs:
   cache-state:
     description: Exact pnpm store hit, or unknown for misses and fallback restores
     value: ${{ (steps.restore.outputs.cache-hit == 'true' || steps.cache.outputs.cache-hit == 'true') && 'exact-hit' || 'unknown' }}
+  workspace-cache-state:
+    description: Workspace export cache state
+    value: ${{ inputs.build-workspace != 'true' && 'not-used' || (steps.workspace-build.outputs.cache-hit == 'true' && 'hit' || 'miss') }}
 runs:
   using: composite
   steps:
@@ -38,6 +41,13 @@ runs:
         key: ${{ runner.os }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
         restore-keys: |
           ${{ runner.os }}-pnpm-
+    - name: Compute workspace build cache key
+      id: workspace-key
+      if: inputs.build-workspace == 'true'
+      shell: bash
+      env:
+        INPUT_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'package.json', 'tsconfig*.json', 'patches/**', 'scripts/validation/postinstall.mjs', 'packages/agent-runtime*/**', 'packages/remote-protocol/**', 'packages/gen-ui-protocol/**', 'packages/remote-transport/**', 'packages/sandbox/**', 'native/system-speech/**', '!**/dist/**', '!**/node_modules/**') }}
+      run: echo "key=validation-workspace-v2-$RUNNER_OS-$RUNNER_ARCH-$INPUT_HASH" >> "$GITHUB_OUTPUT"
     - name: Install dependencies
       shell: bash
       env:
@@ -55,7 +65,7 @@ runs:
           packages/remote-transport/dist
           packages/sandbox/dist
           native/system-speech/dist
-        key: validation-workspace-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'package.json', 'tsconfig*.json', 'patches/**', 'scripts/validation/postinstall.mjs', 'packages/agent-runtime*/**', '!packages/agent-runtime*/**/dist/**', '!packages/agent-runtime*/**/node_modules/**', 'packages/remote-protocol/**', 'packages/gen-ui-protocol/**', 'packages/remote-transport/**', 'packages/sandbox/**', 'native/system-speech/**') }}
+        key: ${{ steps.workspace-key.outputs.key }}
     - name: Build workspace exports
       if: inputs.build-workspace == 'true' && steps.workspace-build.outputs.cache-hit != 'true'
       shell: bash

@@ -166,7 +166,7 @@ jobs:
         with:
           save-cache: ${{ github.event_name != 'pull_request' }}
           build-workspace: ${{ join(fromJSON(needs.changes.outputs.plan).tasks, ',') != 'format,docs' }}
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}; Workspace build cache: ${{ steps.dependencies.outputs.workspace-cache-state || 'not-used' }}"
         run: ":"
 
       - name: Check provider-registry compatibility baseline policy
@@ -273,7 +273,7 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/setup-validation
         id: dependencies
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}; Workspace build cache: ${{ steps.dependencies.outputs.workspace-cache-state || 'not-used' }}"
         run: ":"
       - name: Install zsh for terminal integration tests
         run: |
@@ -299,7 +299,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-validation
         id: dependencies
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}; Workspace build cache: ${{ steps.dependencies.outputs.workspace-cache-state || 'not-used' }}"
         run: ":"
       # The Agent shell sandbox test needs a working Linux sandbox (bubblewrap, socat, user namespaces).
       - name: Linux shell sandbox prerequisites
@@ -327,7 +327,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-validation
         id: dependencies
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}; Workspace build cache: ${{ steps.dependencies.outputs.workspace-cache-state || 'not-used' }}"
         run: ":"
       - run: pnpm check --group packages
       - name: Check Web Search Package
@@ -352,7 +352,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-validation
         id: dependencies
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}; Workspace build cache: ${{ steps.dependencies.outputs.workspace-cache-state || 'not-used' }}"
         run: ":"
       - run: pnpm check --group renderer --shard=${{ matrix.shard }}/3
 
@@ -379,7 +379,7 @@ jobs:
       - uses: ./.github/actions/setup-validation
         if: matrix.os != 'windows-11-arm'
         id: dependencies
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}; Workspace build cache: ${{ steps.dependencies.outputs.workspace-cache-state || 'not-used' }}"
         if: matrix.os != 'windows-11-arm'
         shell: bash
         run: ":"
