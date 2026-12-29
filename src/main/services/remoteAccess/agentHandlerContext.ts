@@ -15,12 +15,20 @@ import type { DbOrTx } from '@data/db/types'
 import { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
 import { remoteCommandService, type RemoteCommandOutcome } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { ErrorCode } from '@shared/data/api/errors'
 
+import { projectRegistryInteraction, registryInteractionExecutionId } from './agentAttentionQueries'
 import type { RemoteAgentHub } from './agentJournal'
-import { getSession, listPersistedInteractions, sha256, toSessionSummary } from './agentQueries'
+import {
+  countPendingInteractionsForSession,
+  getSession,
+  listPersistedInteractions,
+  sha256,
+  toSessionSummary
+} from './agentQueries'
 import type { AgentSubscriptions } from './agentSubscriptions'
 import type { UploadOwner } from './RemoteUploads'
 
@@ -101,7 +109,10 @@ export function createAgentHandlerContext(
   subscriptions: AgentSubscriptions
 ): AgentHandlerContext {
   const summaryOf = (sessionId: string): AgentSession => {
-    const summary = toSessionSummary(getSession(sessionId), hub.activeExecutionId(sessionId), { includeControls: true })
+    const summary = toSessionSummary(getSession(sessionId), hub.activeExecutionId(sessionId), {
+      includeControls: true,
+      pendingInteractionCount: countPendingInteractionsForSession(sessionId)
+    })
     if (!summary) throw new RemoteRpcError('NOT_FOUND', 'Session not found')
     return summary
   }
@@ -120,6 +131,13 @@ export function createAgentHandlerContext(
         (live.status === 'pending' && item.status !== 'pending')
       )
         interactions.set(item.interactionId, item)
+    }
+    for (const pending of toolApprovalRegistry.listPending({ excludePresentations: ['application'] })) {
+      if (pending.sessionId !== sessionId || interactions.has(pending.approvalId)) continue
+      interactions.set(
+        pending.approvalId,
+        projectRegistryInteraction(pending, registryInteractionExecutionId(pending), journal.pins, includeForm)
+      )
     }
     return [...interactions.values()]
   }

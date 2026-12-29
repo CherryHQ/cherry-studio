@@ -171,7 +171,8 @@ export const sessionSchema = z.looseObject({
   completedAt: timestamp.nullable().optional(),
   linkedSource: z.enum(['scheduled', 'channel']).optional(),
   lastActivityAt: timestamp.optional(),
-  deletedAt: timestamp.optional()
+  deletedAt: timestamp.optional(),
+  pendingInteractionCount: z.number().int().nonnegative().optional()
 })
 export const executionSchema = z
   .looseObject({
