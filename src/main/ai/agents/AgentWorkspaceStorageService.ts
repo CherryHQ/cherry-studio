@@ -39,6 +39,15 @@ import {
 import * as storage from './agentWorkspaceStorage'
 import { createEmptyWorkspaceOnDisk, resolveGitExecutable } from './workspaceEmptyCreation'
 
+function removalContains(targetPath: string) {
+  const target = resolvePathVariantsSafe(targetPath)
+  if (!target.canonical) throw new Error('Workspace storage path is inaccessible')
+  return (cwd: string) => {
+    const location = resolvePathVariantsSafe(cwd)
+    return !location.canonical || containsResolvedPath(target, location)
+  }
+}
+
 const logger = loggerService.withContext('AgentWorkspaceStorageService')
 type Quiesce = (sessionId: string) => Promise<void>
 type Workspace = { id: string; path: string }
@@ -255,9 +264,12 @@ export class AgentWorkspaceStorageService extends BaseService {
     )
   }
 
-  /** True when any in-flight provisioning, rollback, release, or cleanup holds an overlapping reservation. */
-  hasOverlappingReservation(targetPath: string): boolean {
-    return [...this.reservations].some((reservation) => reservation.overlaps(targetPath))
+  /** Inventory must reflect the same reservations and live directories as a removal request. */
+  hasRemovalConflict(targetPath: string): boolean {
+    return (
+      [...this.reservations].some((reservation) => reservation.overlaps(targetPath)) ||
+      this.inUse(removalContains(targetPath))
+    )
   }
 
   private beginReclaim(contains: (cwd: string) => boolean) {
@@ -271,12 +283,8 @@ export class AgentWorkspaceStorageService extends BaseService {
 
   /** Block new leases until removal finishes and recheck observed terminal moves before dispatch. */
   reserveRemovalPath(targetPath: string) {
-    const target = resolvePathVariantsSafe(targetPath)
-    const contains = (cwd: string) => {
-      const location = resolvePathVariantsSafe(cwd)
-      return !location.canonical || containsResolvedPath(target, location)
-    }
-    if (!target.canonical || this.inUse(contains)) throw new Error('Workspace storage is in use')
+    const contains = removalContains(targetPath)
+    if (this.inUse(contains)) throw new Error('Workspace storage is in use')
     const release = this.reserveEnvironmentPath(targetPath)
     const finish = this.beginReclaim(contains)
     return Object.assign(

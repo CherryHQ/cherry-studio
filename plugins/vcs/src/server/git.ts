@@ -94,6 +94,8 @@ export interface GitExecOptions {
   readonly env?: Readonly<Record<string, string>>
   readonly skipHooks?: boolean
   readonly onOutputLine?: (line: string) => void
+  /** Check host authorization after resolving the executable and shell environment. */
+  readonly beforeSpawn?: () => void
 }
 
 export interface GitStreamOptions extends GitExecOptions {
@@ -170,6 +172,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
 
   async function run(args: readonly string[], options: GitExecOptions): Promise<string> {
     const { executable, finalArgs, env } = await prepareExec(args, options)
+    options.beforeSpawn?.()
     try {
       const execution = execFileAsync(executable, finalArgs, {
         cwd: options.cwd,
@@ -228,6 +231,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     return await new Promise<string>((resolve, reject) => {
       options.signal?.throwIfAborted()
 
+      options.beforeSpawn?.()
       const child = spawn(executable, finalArgs, {
         cwd: options.cwd,
         env,
@@ -482,6 +486,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     const { executable, finalArgs, env } = await prepareExec(args, options)
 
     await new Promise<void>((resolve, reject) => {
+      options.beforeSpawn?.()
       const child = spawn(executable, finalArgs, {
         cwd: options.cwd,
         env,

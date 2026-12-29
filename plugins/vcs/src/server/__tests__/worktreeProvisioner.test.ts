@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -80,6 +80,31 @@ describe('worktree provisioner', () => {
   afterEach(() => rm(tmp, { recursive: true, force: true }))
 
   const provisioner = () => createWorktreeProvisioner({ git, worktreesRoot: root, logger })
+
+  it.each([true, false])(
+    'leaves pre-existing files untouched on failed provisioning (reservation denied = %s)',
+    async (denied) => {
+      let file = ''
+      await expect(
+        provisioner().provision(
+          {
+            parentPath: repo,
+            options: { branch: 'busy' },
+            reserveDirectory(target) {
+              mkdirSync(target, { recursive: true })
+              file = path.join(target, 'keep')
+              writeFileSync(file, 'original')
+              if (denied) throw new Error('busy')
+            },
+            onProgress: () => {}
+          },
+          call()
+        )
+      ).rejects.toThrow()
+      expect(readFileSync(file, 'utf8')).toBe('original')
+      expect(sh(repo, 'branch', '--list', 'busy')).toBe('')
+    }
+  )
 
   async function provision(
     options: {

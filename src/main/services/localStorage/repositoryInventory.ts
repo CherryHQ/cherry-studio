@@ -21,7 +21,7 @@ export async function listRepos(): Promise<LocalStorageReposSnapshot> {
     completeness: complete && roots.isCurrent() ? 'complete' : 'partial',
     repos: measured.map((repo) => ({
       ...repo,
-      inUse: repo.inUse || overlapsClaims(repo.path, claims) || storage.hasOverlappingReservation(repo.path)
+      inUse: repo.inUse || overlapsClaims(repo.path, claims) || storage.hasRemovalConflict(repo.path)
     }))
   }
 }

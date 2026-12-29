@@ -142,8 +142,10 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
   }, [refreshAll])
 
   useEffect(() => {
+    const offStorage = ipcApi.on('app.local_storage.changed', scheduleRefreshAll)
     const offEnv = ipcApi.on('agent.workspace.environment.changed', scheduleRefreshAll)
     return () => {
+      offStorage()
       offEnv()
     }
   }, [scheduleRefreshAll])

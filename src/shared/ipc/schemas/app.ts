@@ -261,4 +261,5 @@ export type AppEventSchemas = {
   'app.updater.not_available': AppUpdaterNotAvailablePayload
   'app.updater.download_progress': ProgressInfo
   'app.updater.downloaded': UpdateInfo
+  'app.local_storage.changed': { reason: 'environment_released' | 'orphan_removed' | 'repo_removed' }
 }
