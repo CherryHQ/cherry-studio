@@ -147,7 +147,7 @@ vi.mock('@data/services/AgentWorkspaceEnvironmentService', () => ({
   agentWorkspaceEnvironmentService: {
     listAllByPlugin: () => [],
     listActiveByWorkspace: () => [],
-    listEnvironmentIdsBySessions: () => new Map<string, string>()
+    touchBeforeDetachTx: vi.fn()
   }
 }))
 

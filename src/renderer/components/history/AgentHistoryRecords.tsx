@@ -271,8 +271,6 @@ const AgentHistoryRecords = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
-          environment: current?.environment,
-          sessionId: id,
           boundTaskNames: tasks.map((task) => task.name),
           name: historySessionLabel(current?.name),
           action: async (deleteBoundTask) => {

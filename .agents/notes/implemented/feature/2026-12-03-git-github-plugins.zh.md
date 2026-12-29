@@ -102,7 +102,7 @@ src/renderer/components/plugins/
 3. **健康检查、上下文注入与安全清理**：
    - 会话激活与回合前通过 `git rev-parse --git-common-dir` 与 `--show-toplevel` 复检仓库身份；显式支持 detached HEAD，不将其误判为分支错误。
    - 通过 `agent.context.provide` 在每回合注入精简的分支、`targetBranch`、worktree 路径与冲突状态；若 worktree 被外部删除或损坏，状态标为 `missing`/`invalid` 并注入不可用警告，禁止静默回退到主仓库目录继续写入。
-   - 会话移入回收站时**绝不**删除 worktree。释放托管工作区环境（经由永久删除对话框，或经由宿主仅针对未引用且无风险环境的批量清理扫描）通过 provisioner 的 `release` 执行，且仅移除本地 worktree（绝不删除远端分支）：遵循标准 Git clean 语义（`dirtyCount === 0`，即 `git status --porcelain=v1 -z --untracked-files=all` 无任何已跟踪改动或未被忽略的未跟踪文件；被 `.gitignore` 忽略的文件在批量清理扫描中视为不阻塞，与非强制 `git worktree remove` 行为一致）且零未推送提交（`ahead === 0`，即已推送至上游/远端或已合并）的干净 worktree 在批量清理扫描中属于无风险，而任何脏工作区或未推送提交（`ahead > 0`）都会报告为风险、在批量清理中保留在磁盘上不释放，且必须经用户明确确认后才执行 `git worktree remove`（仅在明确强制确认时传 `--force`）。若用户需要保留被 `.gitignore` 忽略的文件（如本地草稿或 `.env.local`），应选择 **Keep Files** 或将其放在一次性 worktree 之外。
+   - 本地存储方案（#30842）取代了原有的回收行为。删除会话或工作区时只解除工作树关联。用户可在核对风险后明确移除闲置的本地工作树。仅当用户另行选择时才可删除 Cherry 创建的本地分支。保留远端分支。
 
 ### 5. 业务逻辑：Per-Turn 快照与面向 `Changes` 面板的 VCS 贡献
 
@@ -203,7 +203,7 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 - **大仓与未忽略产物下的回合快照开销**：在含大量未忽略构建目录的大仓中执行临时索引 `git add -A` 可能偏慢或产生松散对象。通过严格 `timeoutMs` 与未跟踪文件数上限（`baseline-skipped` 降级）、将快照放在流式输出热路径之外并依赖标准 Git GC 缓解。
 - **GitHub OAuth Device Flow Client ID**：RFC 8628 Device Flow 需要注册 GitHub OAuth App Client ID（无需 client secret）。在构建配置写入官方 Client ID 前，`gh` CLI 自动复用与 PAT 可开箱即用，Device Flow 同时支持可配置 Client ID。
 - **GitHub API 频率限制与超大 CI 日志**：多标签页轮询 PR 与时间线可能消耗配额，单次任务日志可达数十 MB。仅在 PR 面板可见激活时轮询，配合 ETag 条件请求与手动刷新，并对下发至渲染层和 Autofix 提示的日志执行尾部截断。
-- **Worktree 生命周期与磁盘占用**：长期创建托管 worktree 可能占用磁盘或被外部删除。会话激活时复检 worktree 健康状态，提供带未提交/未推送安全检查的显式清理，仅对未引用且干净的 worktree（按标准 `git status --porcelain=v1 -z --untracked-files=all` 语义满足 `dirtyCount === 0`，将被 `.gitignore` 忽略的文件视为不阻塞除非用户选择 **Keep Files**，且 `ahead === 0`，仅删除本地 worktree 而绝不删除远端分支）允许批量清理扫描，绝不自动删除脏工作或未推送工作。
+- **工作树生命周期与磁盘占用**。本地存储列出已解除关联的工作树。手动移除需单独确认，并提示可能丢失忽略文件。启用自动清理后，跳过存在改动、未推送提交、忽略文件或活跃时间未知的工作树。自动清理不会删除分支。
 - **并发 Git 索引锁冲突**：并发用户/智能体 `git` 命令与后台刷新可能竞争 `.git/index.lock`。快照使用独立临时 `GIT_INDEX_FILE`，只读查询附 `--no-optional-locks`，`VcsService` 对写操作按 `repoCommonDir` 串行排队。
 
 ## Verification

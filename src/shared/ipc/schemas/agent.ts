@@ -214,7 +214,7 @@ export const agentRequestSchemas = {
     input: z.strictObject({ operationId: IdSchema }),
     output: z.object({ cancelled: z.boolean() })
   }),
-  /** `excludeSessionId` names a session about to be deleted so it does not count as using the environment. */
+  /** Older renderers pass `excludeSessionId`. All bound sessions now prevent release. */
   'agent.workspace.environment.inspect_release': defineRoute({
     input: z.strictObject({ environmentId: IdSchema, excludeSessionId: IdSchema.optional() }),
     output: z.object({

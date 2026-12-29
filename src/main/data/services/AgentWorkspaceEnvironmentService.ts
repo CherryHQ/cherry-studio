@@ -1,6 +1,6 @@
 import path from 'path'
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, notExists } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -365,21 +365,17 @@ export class AgentWorkspaceEnvironmentService {
     return workspaces.some((row) => containsResolvedPath(target, resolvePathVariantsSafe(row.path)))
   }
 
-  /** Maps each session ID in `sessionIds` to its bound `environmentId` when present. */
-  listEnvironmentIdsBySessions(sessionIds: readonly string[]): Map<string, string> {
-    if (sessionIds.length === 0) return new Map()
-    const rows = application
-      .get('DbService')
-      .getDb()
-      .select({ id: sessionsTable.id, environmentId: sessionsTable.environmentId })
+  /** Give a detached directory a full retention period even when its files are older. */
+  touchBeforeDetachTx(tx: DbOrTx, sessionIds: readonly string[]): void {
+    if (!sessionIds.length) return
+    const bound = tx
+      .select({ id: sessionsTable.environmentId })
       .from(sessionsTable)
-      .where(and(inArray(sessionsTable.id, [...sessionIds]), isNotNull(sessionsTable.environmentId)))
-      .all()
-    const result = new Map<string, string>()
-    for (const row of rows) {
-      if (row.environmentId !== null) result.set(row.id, row.environmentId)
-    }
-    return result
+      .where(inArray(sessionsTable.id, [...sessionIds]))
+    tx.update(agentWorkspaceEnvironmentTable)
+      .set({ updatedAt: Date.now() })
+      .where(and(isNull(agentWorkspaceEnvironmentTable.releasedAt), inArray(agentWorkspaceEnvironmentTable.id, bound)))
+      .run()
   }
 
   /** Unreleased environments with no bound session rows (neither active nor trashed) and no ordinary workspace claim. */
@@ -425,19 +421,17 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
-  listSessionUsage(environmentId: string): Array<{ id: string; ownerSessionId: string | null; trashed: boolean }> {
-    return application
-      .get('DbService')
-      .getDb()
-      .select({
-        id: sessionsTable.id,
-        ownerSessionId: sessionsTable.ownerSessionId,
-        deletedAt: sessionsTable.deletedAt
-      })
-      .from(sessionsTable)
-      .where(eq(sessionsTable.environmentId, environmentId))
-      .all()
-      .map((row) => ({ id: row.id, ownerSessionId: row.ownerSessionId, trashed: row.deletedAt !== null }))
+  hasSession(environmentId: string): boolean {
+    return (
+      application
+        .get('DbService')
+        .getDb()
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
+        .where(eq(sessionsTable.environmentId, environmentId))
+        .limit(1)
+        .get() !== undefined
+    )
   }
 
   markReleasedTx(tx: DbOrTx, id: string, releasedAt = Date.now()): boolean {

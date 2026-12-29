@@ -1379,7 +1379,7 @@ describe('HistoryRecordsView agent mode', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
-  it('passes environment and sessionId to permanentDeletePopup for a session bound to an unreleased environment', async () => {
+  it('keeps environment deletion out of the session permanent-delete dialog', async () => {
     const user = userEvent.setup()
     const environment = {
       id: 'env-alpha',
@@ -1406,12 +1406,11 @@ describe('HistoryRecordsView agent mode', () => {
       await flushCommandMenuAction()
     })
 
+    expect(permanentDeletePopupMocks.show.mock.calls[0][0]).not.toHaveProperty('environment')
     expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'conversation',
         target: 'session',
-        sessionId: 'session-alpha',
-        environment,
         workspace: expect.objectContaining({ path: '/Users/jd/project-a', type: 'user' }),
         name: 'Alpha session',
         action: expect.any(Function)

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Skeleton, Tooltip } from '@cherrystudio/ui'
+import { useDataChange } from '@data/hooks/useDataChange'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
@@ -140,6 +141,10 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
       refreshAll()
     }, 150)
   }, [refreshAll])
+
+  useDataChange('/agent-workspaces', (effects) => {
+    if (effects.some((effect) => effect.kind === 'membership')) scheduleRefreshAll()
+  })
 
   useEffect(() => {
     const offStorage = ipcApi.on('app.local_storage.changed', scheduleRefreshAll)

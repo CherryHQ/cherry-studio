@@ -69,10 +69,8 @@ describe('cherryPluginWindowCommands', () => {
         expect.objectContaining({
           kind: 'conversation',
           target: 'session',
-          sessionId: 'session-1',
           name: 'Review Session',
-          workspace: sampleSession.workspace,
-          environment: undefined
+          workspace: sampleSession.workspace
         })
       )
       expect(ipcSpy).toHaveBeenCalledWith('ai.agent.session.delete_permanently', {

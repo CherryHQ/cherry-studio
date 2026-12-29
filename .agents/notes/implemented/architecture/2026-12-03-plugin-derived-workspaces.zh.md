@@ -23,7 +23,7 @@ Status: implemented
 - `agent_workspace` 保持完全不变（`type` 严格保留为 `'user' | 'system'`，不增加 `derived` 类型或父级/释放列）。
 - 新增独立的宿主表 `agent_workspace_environment`：
   - `id`（UUID 主键）
-  - `workspace_id`（`FK -> agent_workspace.id ON DELETE SET NULL`，带索引；删除父级 `agent_workspace` 时会级联删除其 Session 并将 `workspace_id` 置为 `NULL`，随后触发 `releaseUnreferenced` 仅释放无风险环境，有风险目录保留在磁盘上）
+  - `workspace_id`（指向 `agent_workspace.id` 的外键，带索引和 `ON DELETE SET NULL`）。删除父工作区会级联删除其 Session，解除关联的环境仍可在本地存储中管理。
   - `name`（`text NOT NULL`）
   - `path`（`text NOT NULL UNIQUE`）
   - `plugin_id`（`text NOT NULL`）与 `provisioner_id`（`text NOT NULL`），显式标识归属的插件与 provisioner
@@ -50,7 +50,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
   readonly optionsSchema: StandardSchemaV1<unknown, TOptions>
   readonly stateSchema: StandardSchemaV1<unknown, TState>
   isApplicable(input: { parentPath }, ctx): Promise<boolean>
-  provision(input: { parentPath, options, onProgress }, ctx): Promise<{
+  provision(input: { parentPath, options, onProgress, reserveDirectory? }, ctx): Promise<{
     path: string
     name: string
     state: TState
@@ -58,7 +58,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
   }>
   rollback(input: { path, state }, ctx): Promise<void>
   inspectRelease(input: { path, state }, ctx): Promise<{ risks, options }>
-  release(input: { path, state, force, options }, ctx): Promise<void>
+  release(input: { path, state, force, options, assertCurrent? }, ctx): Promise<void>
 }
 ```
 
@@ -80,14 +80,14 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 
 ### 4. 释放
 
-- `inspectRelease(environmentId, excludeSessionId?)` 报告是否仍有未永久删除的 Session（活跃、收尾或回收站/归档中可恢复的 Session，排除 `excludeSessionId`）仍绑定着该环境（`inUse`）、提供该目录的插件是否处于激活状态（`available`），以及插件给出的 `risks`（未提交的改动、未推送的提交）和释放 `options`。
-- `release(environmentId, { keepFiles, force, options })` 要求已没有任何未永久删除的 Session 绑定（所有引用的 Session 都必须已永久删除）。`keepFiles` 只设置 `released_at`，把目录留给用户，插件未激活时也可使用。否则由插件的 `release` 删除目录；没有 `force` 时，只要存在风险宿主就拒绝。`provisioner_state_json` 会在设置 `released_at` 的同一事务中清空。
-- 把 Session 移入回收站从不释放其环境。对绑定了未释放环境的 Session 执行永久删除时（且无其他未永久删除的 Session 绑定该环境），确认对话框提供**删除**（仅在没有风险时默认勾选，并列出风险）或**保留**。
-- 批量清理（`purgeSessions`、保留期清理、连同 Session 永久删除 Agent 以及删除父级 `agent_workspace`）是仅严格限于未被引用的**无风险**环境的自动清理例外：在所有 Session 永久删除后，扫描只释放零 Session 引用且 provisioner 报告无风险的环境；任何存在风险的环境都保持未释放状态留在磁盘上（删除父级工作区后其 `workspace_id` 为 `NULL` 且不再出现在工作区列表中，等待用户手动清理或由后续孤儿环境管理入口接管）。
+- `inspectRelease(environmentId)` 报告绑定和路径冲突（`inUse`）、插件可用性（`available`）、风险（`risks`）和释放选项（`options`）。活跃和可恢复的 Session 均会阻止释放。
+- 两种 `release` 操作都要求没有剩余绑定。`keepFiles` 停止跟踪环境，清理缓存时仍保护保留的文件。移除文件前先预占路径，异步检查后和删除前均要复查其他占用。
+- 把 Session 移入回收站会保留绑定。永久删除对话框只处理会话和用户明确选择的关联任务。
+- 永久删除 Session、清空回收站、删除 Agent 或父工作区只解除关联。最后一个引用消失后，宿主保留环境和目录。只有明确确认的释放或已启用且符合保留期和安全检查的定时任务可以移除目录。详见本地存储方案（#30842）。
 
 ### 5. 对 Git 与 GitHub 插件的影响
 
-`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则，且仅删除本地 worktree（绝不删除远端分支）：遵循标准 Git clean 语义（`dirtyCount === 0`，即 `git status --porcelain=v1 -z --untracked-files=all` 无任何已跟踪修改或未被忽略的未跟踪文件；所有被 `.gitignore` 忽略的文件在批量清理扫描中视为可清理/不阻塞，与非强制 `git worktree remove` 行为一致）且零未推送提交（`ahead === 0`，即已推送至上游/远端或已合并）的干净 worktree 属于无风险，而任何未提交改动或 `ahead > 0` 都会作为风险报告（确认后才使用 `--force`）。若用户需要保留被 `.gitignore` 忽略的文件（如本地草稿或 `.env.local`），应选择 **Keep Files** 或将其放在一次性 worktree 之外。托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`、`managedRoot`）存储在宿主列 `agent_workspace_environment.provisioner_state_json` 中（跨 `plugin.clear_data` 保留），其中 `managedRoot` 记录创建时校验过的根目录，保证即便触发过 `Clear Data` 或更改 `worktree.rootDir` 设置后仍可正常释放。
+`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则，且仅删除本地 worktree（绝不删除远端分支）：遵循标准 Git clean 语义（`dirtyCount === 0`，即 `git status --porcelain=v1 -z --untracked-files=all` 无任何已跟踪修改或未被忽略的未跟踪文件；所有被 `.gitignore` 忽略的文件在经确认的手动清理中视为可清理/不阻塞，与非强制 `git worktree remove` 行为一致）且零未推送提交（`ahead === 0`，即已推送至上游/远端或已合并）的干净 worktree 属于无风险，而任何未提交改动或 `ahead > 0` 都会作为风险报告（确认后才使用 `--force`）。若用户需要保留被 `.gitignore` 忽略的文件（如本地草稿或 `.env.local`），应选择 **Keep Files** 或将其放在一次性 worktree 之外。托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`、`managedRoot`）存储在宿主列 `agent_workspace_environment.provisioner_state_json` 中（跨 `plugin.clear_data` 保留），其中 `managedRoot` 记录创建时校验过的根目录，保证即便触发过 `Clear Data` 或更改 `worktree.rootDir` 设置后仍可正常释放。
 
 宿主将 `ctx.paths.userAssets` 映射到 `CHERRY_HOME/worktrees`，为 GitHub 保留独立的 `CHERRY_HOME/repos`。这两个目录属于用户，清除数据和卸载插件都必须保留。旧 `ctx.paths.data/worktrees` 仅用于识别和释放已有环境。完整登录环境可能含有凭据，`ctx.system.shellEnv()` 仅限可信内置实现。第三方需要宿主授权执行。Git 使用来自 `ctx.system.shellEnv()` 的环境变量与 `ctx.system.findExecutable('git')` 解析的可执行文件运行，使 GUI 启动也能拿到用户登录 shell 的 `PATH`。此外，`Clear Data` 会保护该插件记录过的全部 `agent_workspace_environment` 路径（包含以 `keepFiles` 释放后留在旧 `ctx.paths.data/worktrees` 下的目录），对齐 [模块边界与统一插件系统](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)。它们是 `ServerPluginContext` 上的首批文件系统与系统能力；持久化 Spec 将其推迟到有真实消费者时落地，本 provisioner 即为该消费者。用户选择的 `targetBranch` 覆盖值（同时覆盖 worktree 与非 worktree Git Session）以及非 worktree Git 绑定仍存放在会话级实体状态（`ctx.storage.entity`）中。
 
@@ -104,7 +104,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 - AC1 — `migrations/sqlite-drizzle/0056_agent_workspace_environment.sql` 与 `src/main/data/db/schemas/agentWorkspaceEnvironment.ts` 新增 `agent_workspace_environment` 表和可空 `agent_session.environment_id` 且保持 `agent_workspace` 不变；由 `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 与 `src/main/data/services/__tests__/AgentWorkspaceService.test.ts` 覆盖。
 - AC2 — `src/main/ai/agents/WorkspaceEnvironmentService.ts` 与 `plugins/vcs/src/server/worktreeProvisioner.ts` 在单事务内原子提交 `agent_workspace_environment`、Session 绑定与可选 `entityWrites`，并实现取消与回滚补偿；由 `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 与 `plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts` 覆盖。
 - AC3 — `src/main/ai/agents/WorkspaceEnvironmentService.ts` 与 `src/main/data/services/AgentWorkspaceEnvironmentService.ts` 强制检查活跃/可恢复 Session 引用、非强制风险拒绝、停用态 `keepFiles`、释放时清空 `provisioner_state_json` 及跨 `plugin.clear_data` 保留；由 `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 与 `plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts` 覆盖。
-- AC4 — `src/main/ai/agents/WorkspaceEnvironmentService.ts` 的批量清理扫描仅释放未引用且无风险的环境，移入回收站绝不释放；由 `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 覆盖。
+- AC4 — 原先的自动释放策略已由 #30842 取代。WorkspaceEnvironmentService.test.ts 验证清除会话和删除工作区后仍保留环境。
 - AC5 — `src/renderer/pages/agents/components/WorkspaceEnvironmentAction.tsx`、`src/renderer/pages/agents/components/ForkSessionDialog.tsx`、`packages/plugin-sdk/src/ui/agent/index.ts` 与 `src/renderer/components/plugins/versionControl/addVersionControls.tsx` 接入 `agentWorkspaceProvisionerOptionsSlot` 与 `agentWorkspaceInlineStatusSlot`；由 `src/renderer/pages/agents/components/__tests__/WorkspaceEnvironmentAction.test.tsx`、`src/renderer/pages/agents/components/__tests__/ForkSessionDialog.test.tsx` 与 `src/renderer/components/plugins/versionControl/__tests__/GitBranchStatusPill.test.tsx` 覆盖。
 
 ## Consequences
@@ -112,4 +112,4 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 - 一直被禁用的插件会让它的环境目录只能通过 `keepFiles` 释放；宿主能列出它们，但无法删除自己不理解的文件。
 - 如果插件在返回前崩溃，`provision` 可能留下不完整的目录；由于宿主从未得知路径，这种清理留在插件内部。
 - Main 和 Renderer 中的执行目录消费者必须读取 `getSessionWorkingDirectory(session)` 而不是直接读取 `session.workspace.path`，以确保隔离 Session 的运行、文件检查和提示词构建作用于 `session.environment.path`，而逻辑分组继续使用 `session.workspace`。
-- 删除包含未合并/未提交改动的环境之父级 `agent_workspace` 时，该目录将以 `workspace_id = NULL` 未释放状态留在磁盘且不出现在工作区列表中，直到手动删除或由后续孤儿环境管理视图回收；非强制 `git worktree remove` 也会移除干净工作树内被 `.gitignore` 忽略的文件，除非通过 **Keep Files** 保留。
+- 手动移除 Git 工作树可能丢弃忽略文件，确认前应向用户提示。无人值守清理必须跳过这类工作树，并保留本地分支。
