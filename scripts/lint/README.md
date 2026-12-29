@@ -182,6 +182,16 @@ The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on flo
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/derived-state.test.ts`.
 
+## Renderer performance guardrails
+
+`renderer-perf.mjs` enforces three static performance and memory guardrails across `src/renderer/**`, `packages/ui/src/**`, and `packages/file-preview/src/**` (existing pre-ratchet occurrences live in `renderer-perf-baseline.mjs`; remove entries as owners migrate and never add new entries):
+
+- `renderer-perf/no-broad-transition-or-layer-promotion` rejects `transition-all` and unconditional compositor layer-promotion utilities (`will-change-transform`, `will-change-scroll`, `will-change-contents`, non-variable arbitrary `will-change-[...]`, `transform-[translateZ(0)]`, `[transform:translateZ(0)]`, `translate-z-0`, `transform-gpu`). Narrow transitions to explicit properties (`transition-colors`, `transition-opacity`, `transition-[color,background-color,opacity]`) and gate `will-change` via a visibility CSS variable or active motion state.
+- `renderer-perf/no-sync-layout-read-in-layout-effect` rejects synchronous DOM geometry/style reads (`getBoundingClientRect`, `getClientRects`, `getComputedStyle`, `offset*`, `client*`, `scrollWidth`, `scrollHeight`) inside `useLayoutEffect` (including synchronously invoked local helpers) and rejects dependency-less `useLayoutEffect` calls whose bodies perform work beyond pure `.current = ...` ref synchronization. Defer layout measurements into `requestAnimationFrame`, `ResizeObserver`, or `useEffect`.
+- `renderer-perf/no-chained-callback-cluster` rejects single components or hooks defining 8 or more `useCallback` declarations with 4 or more chained intra-component references between them, which can create V8 shared-context closure chains retaining stale renders. Extract action factories to module scope with a single `depsRef` or isolate state in a child component/store.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/renderer-perf.test.ts`.
+
 ## Tool media persistence boundary
 
 `tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:
