@@ -300,7 +300,17 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (name === 'clear') return this.clearContext(requestId, branchHead)
     this.slashCommands.add(requestId)
     try {
-      const context = await readSessionHistory(this.input.sessionId, branchHead, this.context?.id, true)
+      const targetModel =
+        this.desktop?.snapshot.model && this.desktop?.snapshot.provider
+          ? { model: this.desktop.snapshot.model, provider: this.desktop.snapshot.provider }
+          : undefined
+      const context = await readSessionHistory(
+        this.input.sessionId,
+        branchHead,
+        this.context?.id,
+        true,
+        targetModel ? { targetModel } : undefined
+      )
       if (context?.length && this.context) {
         const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
         const text = buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })

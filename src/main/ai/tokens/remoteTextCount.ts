@@ -1,0 +1,133 @@
+import { loggerService } from '@logger'
+import { providerToAiSdkConfig } from '@main/ai/provider/config'
+import { resolveEffectiveEndpoint, resolveWireModelId } from '@main/ai/provider/endpoint'
+import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+
+import { resolveEndpointTokenDialect, type TokenDialect } from './dialect'
+import { tryRemoteAnthropicCount } from './remoteAnthropicCount'
+import { loadGptO200kTokenizer, type TextTokenizer, tokenxTokenizer } from './textTokenizer'
+
+const logger = loggerService.withContext('RemoteTextCount')
+
+const REMOTE_COUNT_TIMEOUT_MS = 5_000
+/** Conservative multiplier when local o200k BPE approximates non-OpenAI tokenizers (e.g. Claude/Gemini CJK). */
+const CROSS_DIALECT_FALLBACK_SCALE = 1.25
+
+export interface TextTokenCounter {
+  readonly dialect?: TokenDialect
+  /** Synchronous local BPE (o200k_base) count, falling back to tokenx when unavailable. */
+  localCount(text: string): number
+  /** Multiplier applied to `localCount` only when remote counting is unavailable or fails. */
+  readonly fallbackScale: number
+  /** Best-effort authoritative remote token count when supported by the target endpoint. */
+  remoteCount?: (text: string, signal?: AbortSignal) => Promise<number | undefined>
+}
+
+async function tryRemoteGeminiCount(
+  text: string,
+  provider: Provider,
+  model: Model,
+  apiModelId: string,
+  signal?: AbortSignal
+): Promise<number | undefined> {
+  try {
+    const cfg = await providerToAiSdkConfig(provider, model)
+    const settings = cfg.providerSettings as {
+      baseURL?: string
+      apiKey?: string
+      headers?: Record<string, string>
+      fetch?: typeof globalThis.fetch
+    }
+    const apiKey = settings.apiKey
+    const baseURL = settings.baseURL?.replace(/\/$/, '')
+    if (!apiKey || !baseURL) return undefined
+
+    const fetchFn = settings.fetch ?? globalThis.fetch
+    const timeoutSignal = AbortSignal.timeout(REMOTE_COUNT_TIMEOUT_MS)
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    const url = `${baseURL}/models/${encodeURIComponent(apiModelId)}:countTokens`
+    const response = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': apiKey,
+        ...settings.headers
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text }] }]
+      }),
+      signal: combinedSignal
+    })
+    if (!response.ok) return undefined
+    const payload = (await response.json()) as { totalTokens?: unknown }
+    return typeof payload.totalTokens === 'number' && Number.isFinite(payload.totalTokens) && payload.totalTokens >= 0
+      ? payload.totalTokens
+      : undefined
+  } catch (error) {
+    logger.warn('remote Gemini countTokens failed, falling back to local estimate', error as Error)
+    return undefined
+  }
+}
+
+/**
+ * Best-effort authoritative token count for plain text against endpoints that support native
+ * counting (Anthropic `/v1/messages/count_tokens`, Gemini `:countTokens`). Returns `undefined`
+ * on unsupported dialects or any failure so callers fall back to local BPE counting.
+ */
+export async function tryRemoteTextTokenCount(
+  text: string,
+  provider: Provider,
+  model: Model,
+  signal?: AbortSignal
+): Promise<number | undefined> {
+  if (!text) return 0
+  const { endpointType } = resolveEffectiveEndpoint(provider, model)
+  const dialect = resolveEndpointTokenDialect(endpointType)
+  const apiModelId = resolveWireModelId(model, endpointType)
+  if (dialect === 'anthropic') {
+    return tryRemoteAnthropicCount({ messages: [{ role: 'user', content: text }] }, provider, model, apiModelId, signal)
+  }
+  if (dialect === 'google') {
+    return tryRemoteGeminiCount(text, provider, model, apiModelId, signal)
+  }
+  return undefined
+}
+
+async function resolveLocalBpeTokenizer(): Promise<TextTokenizer> {
+  try {
+    return await loadGptO200kTokenizer()
+  } catch (error) {
+    logger.warn('o200k tokenizer unavailable, falling back to tokenx', error as Error)
+    return tokenxTokenizer
+  }
+}
+
+export interface CreateTextTokenCounterOptions {
+  readonly provider?: Provider
+  readonly model?: Model
+  readonly dialect?: TokenDialect
+  readonly remoteCountTokens?: (text: string, signal?: AbortSignal) => Promise<number | undefined>
+}
+
+export async function createTextTokenCounter(options?: CreateTextTokenCounterOptions): Promise<TextTokenCounter> {
+  const tokenizer = await resolveLocalBpeTokenizer()
+  const dialect =
+    options?.dialect ??
+    (options?.provider && options?.model
+      ? resolveEndpointTokenDialect(resolveEffectiveEndpoint(options.provider, options.model).endpointType)
+      : undefined)
+  const fallbackScale = dialect === 'anthropic' || dialect === 'google' ? CROSS_DIALECT_FALLBACK_SCALE : 1
+  const remoteCount =
+    options?.remoteCountTokens ??
+    (options?.provider && options?.model && (dialect === 'anthropic' || dialect === 'google')
+      ? (text: string, signal?: AbortSignal) => tryRemoteTextTokenCount(text, options.provider!, options.model!, signal)
+      : undefined)
+
+  return {
+    dialect,
+    localCount: (text: string) => (text ? tokenizer.count(text) : 0),
+    fallbackScale,
+    ...(remoteCount && { remoteCount })
+  }
+}

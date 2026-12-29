@@ -1,41 +1,95 @@
+import { fileURLToPath } from 'node:url'
+
 import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { hydrateAgentSessionMessageRowsTx, readStoredAgentSessionPath } from '@data/services/agentSessionMessageTree'
 import { isReferenceHistoryRow } from '@data/services/agentSessionRunHistory'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
+import { resolveAgentContextWindow } from '@main/ai/runtime/agentContextWindow'
+import { createTextTokenCounter } from '@main/ai/tokens/remoteTextCount'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
-import type { CherryMessagePart } from '@shared/data/types/message'
-import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
+import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+import { isScheduledRunReportPart, readCherryMeta, stripContextHandoffPart } from '@shared/data/types/uiParts'
 
 import type { HistoryDirective } from './sessionTransition'
 
 export const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
-const CHARS_PER_TOKEN = 4
+const MIN_HANDOFF_TOKENS = 2_000
+const MIN_DELTA_HEADROOM_TOKENS = 512
+const REASONING_HEAD_CHARS = 400
+const REASONING_TAIL_CHARS = 600
+const ERROR_TEXT_MAX_CHARS = 256
+const LAZY_HYDRATION_BATCH_SIZE = 24
+const LAZY_HYDRATION_TAIL_CHUNK = 16
 const BUDGET_OMITTED_MARKER = '[Earlier turns omitted due to handoff context budget]'
+const MIDDLE_STEPS_OMITTED_MARKER = '[Middle steps omitted due to handoff context budget]'
+const CONTENT_TRUNCATED_MARKER = '[Content truncated; middle omitted]'
 const DELTA_HISTORY_HEADER =
   'Conversation updates handled by another agent since your last turn (reference only; historical tool calls are already completed):'
 const FULL_HISTORY_HEADER =
   'Previous conversation history (reference only; historical tool calls are already completed):'
-const MODEL_HISTORY_EXCLUDED_PART_TYPES = new Set(['data-error', 'data-agent-session-fork'])
+
+export interface ReadSessionHistoryTargetModel {
+  readonly provider: Provider
+  readonly model: Model
+}
+
+export interface ReadSessionHistoryNativeUsage {
+  readonly usedTokens?: number
+  readonly contextWindow?: number
+}
 
 export interface ReadSessionHistoryOptions {
   readonly afterMessageId?: string
   readonly maxTokens?: number
+  /** Target provider and model for dynamic context-window capping and remote token counting. */
+  readonly targetModel?: ReadSessionHistoryTargetModel
+  /** Known native context usage for delta mode headroom capping (protects KV cache from compaction). */
+  readonly nativeUsage?: ReadSessionHistoryNativeUsage
+  /** Optional override for authoritative remote token counting (primarily for tests). */
+  readonly remoteCountTokens?: (text: string, signal?: AbortSignal) => Promise<number | undefined>
 }
+
+interface HistoricalAttachmentRef {
+  readonly filename?: string
+  readonly path: string
+}
+
+type SerializedPart = Record<string, unknown>
 
 interface SerializedHistoryEntry {
   readonly role: string
+  readonly status: string
+  readonly parts: readonly SerializedPart[]
   readonly line: string
-  readonly files: CherryMessagePart[]
+  readonly attachments: readonly HistoricalAttachmentRef[]
 }
 
-function formatToolExcerpt({ head, tail }: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>) {
-  return `${head}\n[Historical tool output truncated; middle omitted]\n${tail}`
+function formatExcerpt(
+  { head, tail }: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>,
+  marker: string
+): string {
+  return `${head}\n${marker}\n${tail}`
+}
+
+function formatToolExcerpt(excerpt: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>): string {
+  return formatExcerpt(excerpt, '[Historical tool output truncated; middle omitted]')
+}
+
+function historyToolInput(input: unknown): unknown {
+  const text = typeof input === 'string' ? input : JSON.stringify(input)
+  if (text === undefined || text.length <= PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS) return input
+  return formatExcerpt(
+    computeHeadTailExcerpt(text, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS),
+    '[Historical tool input truncated; middle omitted]'
+  )
 }
 
 function historyToolOutput(output: unknown): unknown {
@@ -52,56 +106,421 @@ function historyToolOutput(output: unknown): unknown {
   return formatToolExcerpt(computeHeadTailExcerpt(text, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS))
 }
 
+function historyReasoningText(text: string): string {
+  if (text.length <= REASONING_HEAD_CHARS + REASONING_TAIL_CHARS) return text
+  return formatExcerpt(
+    computeHeadTailExcerpt(text, REASONING_HEAD_CHARS, REASONING_TAIL_CHARS),
+    '[Historical reasoning truncated; middle omitted]'
+  )
+}
+
+function resolveHistoricalFilePath(part: FileUIPart): string | undefined {
+  const meta = readCherryMeta(part)
+  if (meta?.remoteAttachment && part.url.startsWith('file://')) {
+    try {
+      return fileURLToPath(part.url)
+    } catch {
+      return undefined
+    }
+  }
+  if (meta?.fileEntryId) {
+    try {
+      const physicalPath = application.get('FileManager').getPhysicalPath(meta.fileEntryId)
+      if (typeof physicalPath === 'string' && physicalPath.length > 0) return physicalPath
+    } catch {
+      // Fall back to file:// URL when FileManager is unavailable in lightweight tests.
+    }
+  }
+  if (part.url.startsWith('file://')) {
+    try {
+      return fileURLToPath(part.url)
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+function makeSerializedEntry(
+  role: string,
+  status: string,
+  parts: readonly SerializedPart[],
+  attachments: readonly HistoricalAttachmentRef[]
+): SerializedHistoryEntry {
+  return {
+    role,
+    status,
+    parts,
+    line: JSON.stringify({ role, status, parts }),
+    attachments
+  }
+}
+
+type StoredPathRow = ReturnType<typeof readStoredAgentSessionPath>[number]
+
+function isCandidateHistoryRow(row: StoredPathRow): boolean {
+  if (row.role === 'user' || row.role === 'assistant') return isReferenceHistoryRow(row)
+  if (row.role === 'system' && row.provenance) {
+    return Boolean(row.data.parts?.some((part) => part.type === 'text' && matchImportedToolText(part.text)))
+  }
+  return false
+}
+
+function serializeHistoryRow(row: StoredPathRow): SerializedHistoryEntry | undefined {
+  if (row.role !== 'user' && row.role !== 'assistant') {
+    if (row.role === 'system' && row.provenance) {
+      const parts = (row.data.parts ?? [])
+        .filter(
+          (part): part is Extract<CherryMessagePart, { type: 'text' }> =>
+            part.type === 'text' && Boolean(matchImportedToolText(part.text))
+        )
+        .map((part) => ({ type: 'text', text: part.text }))
+      if (parts.length > 0) return makeSerializedEntry('tool', row.status, parts, [])
+    }
+    return undefined
+  }
+  if (!isReferenceHistoryRow(row)) return undefined
+
+  const attachments: HistoricalAttachmentRef[] = []
+  const parts: SerializedPart[] = []
+  for (const part of stripContextHandoffPart(row.data.parts ?? [])) {
+    if (part.type === 'text') {
+      parts.push({ type: 'text', text: part.text })
+      continue
+    }
+    if (part.type === 'reasoning') {
+      parts.push({ type: 'reasoning', text: historyReasoningText(part.text) })
+      continue
+    }
+    if (part.type === 'file') {
+      const resolvedPath = resolveHistoricalFilePath(part)
+      if (resolvedPath) attachments.push({ filename: part.filename, path: resolvedPath })
+      parts.push({
+        type: 'file',
+        ...(part.filename ? { filename: part.filename } : {}),
+        mediaType: part.mediaType,
+        ...(resolvedPath ? { path: resolvedPath } : {})
+      })
+      continue
+    }
+    if (isScheduledRunReportPart(part)) {
+      parts.push({ type: 'text', text: part.data.report })
+      continue
+    }
+    if (isToolUIPart(part)) {
+      const errorText =
+        part.state === 'output-error' && typeof part.errorText === 'string'
+          ? part.errorText.slice(0, ERROR_TEXT_MAX_CHARS)
+          : undefined
+      parts.push({
+        type: part.type,
+        toolCallId: part.toolCallId,
+        toolName: getToolName(part),
+        state: part.state,
+        input: historyToolInput(part.input),
+        output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
+        ...(errorText !== undefined ? { errorText } : {})
+      })
+    }
+  }
+  return makeSerializedEntry(row.role, row.status, parts, attachments)
+}
+
+function compactToolPart(part: SerializedPart): SerializedPart {
+  if (typeof part.toolCallId !== 'string') return part
+  return {
+    type: part.type,
+    toolCallId: part.toolCallId,
+    toolName: part.toolName,
+    state: part.state
+  }
+}
+
+function truncateTextToTokenBudget(
+  text: string,
+  role: string,
+  status: string,
+  maxTokens: number,
+  countTokens: (value: string) => number
+): SerializedHistoryEntry | undefined {
+  const build = (value: string) => makeSerializedEntry(role, status, [{ type: 'text', text: value }], [])
+  const minEntry = build(CONTENT_TRUNCATED_MARKER)
+  if (countTokens(minEntry.line) > maxTokens) return undefined
+
+  let lo = 0
+  let hi = text.length
+  let best = minEntry
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    if (mid === 0) {
+      lo = 1
+      continue
+    }
+    const headChars = Math.max(1, Math.floor(mid * 0.35))
+    const tailChars = Math.max(1, mid - headChars)
+    const excerpt =
+      mid >= text.length
+        ? text
+        : formatExcerpt(computeHeadTailExcerpt(text, headChars, tailChars), CONTENT_TRUNCATED_MARKER)
+    const candidate = build(excerpt)
+    if (countTokens(candidate.line) <= maxTokens) {
+      best = candidate
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return best
+}
+
+function extractEntryFallbackText(entry: SerializedHistoryEntry): string {
+  const textParts = entry.parts
+    .filter((part): part is { type: 'text'; text: string } => part.type === 'text' && typeof part.text === 'string')
+    .map((part) => part.text)
+  if (textParts.length > 0) return textParts.join('\n')
+  return JSON.stringify(entry.parts)
+}
+
+/**
+ * Fit a single oversized entry into `maxTokens` by keeping its head and tail while omitting the
+ * middle: first drop reasoning, then drop middle parts/steps (collapsing tool payloads if needed),
+ * and finally head-tail truncate text so the newest turn is never silently dropped.
+ */
+function fitSingleEntryToBudget(
+  entry: SerializedHistoryEntry,
+  maxTokens: number,
+  countTokens: (value: string) => number
+): SerializedHistoryEntry | undefined {
+  if (maxTokens <= 0) return undefined
+  if (countTokens(entry.line) <= maxTokens) return entry
+
+  const withoutReasoning = entry.parts.filter((part) => part.type !== 'reasoning')
+  const baseParts = withoutReasoning.length > 0 ? withoutReasoning : entry.parts
+  const step1 = makeSerializedEntry(entry.role, entry.status, baseParts, entry.attachments)
+  if (countTokens(step1.line) <= maxTokens) return step1
+
+  const markerPart: SerializedPart = { type: 'text', text: MIDDLE_STEPS_OMITTED_MARKER }
+  for (const partsSource of [baseParts, baseParts.map(compactToolPart)]) {
+    if (partsSource.length <= 1) continue
+    const headPart = partsSource[0]
+    const headOnly = makeSerializedEntry(entry.role, entry.status, [headPart, markerPart], [])
+    const keepHead = countTokens(headOnly.line) <= Math.floor(maxTokens * 0.45)
+    const tailStart = keepHead ? 1 : 0
+    const tailReversed: SerializedPart[] = []
+    for (let i = partsSource.length - 1; i >= tailStart; i -= 1) {
+      const candidateParts = [
+        ...(keepHead ? [headPart] : []),
+        markerPart,
+        ...[...tailReversed, partsSource[i]].reverse()
+      ]
+      const candidate = makeSerializedEntry(entry.role, entry.status, candidateParts, entry.attachments)
+      if (countTokens(candidate.line) > maxTokens) break
+      tailReversed.push(partsSource[i])
+    }
+    if (tailReversed.length > 0 || keepHead) {
+      const keptParts = [...(keepHead ? [headPart] : []), markerPart, ...tailReversed.reverse()]
+      const candidate = makeSerializedEntry(entry.role, entry.status, keptParts, entry.attachments)
+      if (countTokens(candidate.line) <= maxTokens) return candidate
+    }
+  }
+
+  return truncateTextToTokenBudget(extractEntryFallbackText(step1), entry.role, entry.status, maxTokens, countTokens)
+}
+
+function formatAttachmentManifest(attachments: readonly HistoricalAttachmentRef[]): string | undefined {
+  const seen = new Set<string>()
+  const lines: string[] = []
+  for (const item of attachments) {
+    const key = `${item.filename ?? ''}\0${item.path}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    lines.push(item.filename ? `- ${JSON.stringify(item.filename)}: ${item.path}` : `- ${item.path}`)
+  }
+  if (lines.length === 0) return undefined
+  return `Historical attached files (read them with your tools using these absolute paths if needed):\n${lines.join('\n')}`
+}
+
+function assembleHandoffText(
+  header: string,
+  bodyLines: readonly string[],
+  attachments: readonly HistoricalAttachmentRef[],
+  footer: string,
+  includeAttachments: boolean
+): string {
+  const manifest = includeAttachments ? formatAttachmentManifest(attachments) : undefined
+  return [header, ...bodyLines, ...(manifest ? [manifest] : []), footer].join('\n')
+}
+
 function fitEntriesToBudget(
   entries: readonly SerializedHistoryEntry[],
   header: string,
   footer: string,
-  charBudget: number,
-  preserveFirstUser: boolean
-): { lines: string[]; files: CherryMessagePart[] } {
-  const fullLines = entries.map((entry) => entry.line)
-  if ([header, ...fullLines, footer].join('\n').length <= charBudget) {
-    return {
-      lines: [header, ...fullLines, footer],
-      files: entries.flatMap((entry) => entry.files)
+  tokenBudget: number,
+  countTokens: (value: string) => number,
+  preserveFirstUser: boolean,
+  hasUnloadedMiddle: boolean
+): { text: string; trimmed: boolean } {
+  const fullAttachments = entries.flatMap((entry) => entry.attachments)
+  if (!hasUnloadedMiddle) {
+    const fullText = assembleHandoffText(
+      header,
+      entries.map((entry) => entry.line),
+      fullAttachments,
+      footer,
+      true
+    )
+    if (countTokens(fullText) <= tokenBudget) {
+      return { text: fullText, trimmed: false }
     }
   }
 
-  const baseOverhead = header.length + 1 + BUDGET_OMITTED_MARKER.length + 1 + footer.length
-  let remaining = charBudget - baseOverhead
+  const baseOverhead = countTokens([header, BUDGET_OMITTED_MARKER, footer].join('\n')) + 4
+  let remaining = Math.max(0, tokenBudget - baseOverhead)
 
   const firstUserIdx = preserveFirstUser ? entries.findIndex((entry) => entry.role === 'user') : -1
   let headEntry: SerializedHistoryEntry | undefined
   let tailStartBoundary = 0
-  if (firstUserIdx >= 0 && entries[firstUserIdx].line.length + 1 <= remaining) {
-    headEntry = entries[firstUserIdx]
-    remaining -= headEntry.line.length + 1
-    tailStartBoundary = firstUserIdx + 1
+  if (firstUserIdx >= 0 && remaining > 0) {
+    const headCap = entries.length === 1 ? remaining : Math.min(remaining, Math.max(128, Math.floor(remaining * 0.25)))
+    const fittedHead = fitSingleEntryToBudget(entries[firstUserIdx], headCap, countTokens)
+    if (fittedHead) {
+      const headCost = countTokens(fittedHead.line) + 1
+      if (headCost <= remaining) {
+        headEntry = fittedHead
+        remaining -= headCost
+        tailStartBoundary = firstUserIdx + 1
+      }
+    }
   }
 
   const tailReversed: SerializedHistoryEntry[] = []
   for (let i = entries.length - 1; i >= tailStartBoundary; i -= 1) {
     const entry = entries[i]
-    const cost = (tailReversed.length > 0 ? 1 : 0) + entry.line.length
-    if (cost > remaining) break
+    const cost = countTokens(entry.line) + 1
+    if (cost > remaining) {
+      // Never drop the newest turn (or the latest assistant reply directly before a short newest user turn)
+      // just because one turn exceeded the remaining budget — omit its middle instead.
+      const shouldShrinkIntoRemaining =
+        tailReversed.length === 0 ||
+        (tailReversed.length === 1 && tailReversed[0].role === 'user' && entry.role === 'assistant' && remaining >= 96)
+      if (shouldShrinkIntoRemaining && remaining > 1) {
+        const shrunk = fitSingleEntryToBudget(entry, remaining - 1, countTokens)
+        if (shrunk) {
+          tailReversed.push(shrunk)
+          remaining = Math.max(0, remaining - (countTokens(shrunk.line) + 1))
+        }
+      }
+      break
+    }
     tailReversed.push(entry)
     remaining -= cost
   }
   const tailEntries = tailReversed.reverse()
 
-  const lines: string[] = [header]
-  const files: CherryMessagePart[] = []
+  const bodyLines: string[] = []
+  const keptAttachments: HistoricalAttachmentRef[] = []
   if (headEntry) {
-    lines.push(headEntry.line)
-    files.push(...headEntry.files)
+    bodyLines.push(headEntry.line)
+    keptAttachments.push(...headEntry.attachments)
   }
-  lines.push(BUDGET_OMITTED_MARKER)
+  bodyLines.push(BUDGET_OMITTED_MARKER)
   for (const entry of tailEntries) {
-    lines.push(entry.line)
-    files.push(...entry.files)
+    bodyLines.push(entry.line)
+    keptAttachments.push(...entry.attachments)
   }
-  lines.push(footer)
-  return { lines, files }
+
+  const withAttachments = assembleHandoffText(header, bodyLines, keptAttachments, footer, true)
+  if (countTokens(withAttachments) <= tokenBudget) {
+    return { text: withAttachments, trimmed: true }
+  }
+  const withoutAttachments = assembleHandoffText(header, bodyLines, keptAttachments, footer, false)
+  if (countTokens(withoutAttachments) <= tokenBudget) {
+    return { text: withoutAttachments, trimmed: true }
+  }
+  // Final safety guard: trim tail entries from oldest to newest until the exact assembled text fits.
+  const trimmedTail = [...tailEntries]
+  while (trimmedTail.length > 0) {
+    trimmedTail.shift()
+    const nextLines = [...(headEntry ? [headEntry.line] : []), BUDGET_OMITTED_MARKER, ...trimmedTail.map((e) => e.line)]
+    const candidate = assembleHandoffText(header, nextLines, [], footer, false)
+    if (countTokens(candidate) <= tokenBudget) {
+      return { text: candidate, trimmed: true }
+    }
+  }
+  return { text: assembleHandoffText(header, [BUDGET_OMITTED_MARKER], [], footer, false), trimmed: true }
+}
+
+export function resolveHandoffTokenBudget(isDelta: boolean, options?: ReadSessionHistoryOptions): number {
+  let budget = Math.max(0, options?.maxTokens ?? DEFAULT_HANDOFF_MAX_TOKENS)
+  const contextWindow =
+    options?.nativeUsage?.contextWindow ??
+    (options?.targetModel ? resolveAgentContextWindow(options.targetModel.model) : undefined)
+  if (typeof contextWindow === 'number' && Number.isFinite(contextWindow) && contextWindow > 0) {
+    const windowCap = Math.min(contextWindow, Math.max(MIN_HANDOFF_TOKENS, Math.floor(contextWindow * 0.25)))
+    budget = Math.min(budget, windowCap)
+
+    if (
+      isDelta &&
+      typeof options?.nativeUsage?.usedTokens === 'number' &&
+      Number.isFinite(options.nativeUsage.usedTokens) &&
+      options.nativeUsage.usedTokens >= 0
+    ) {
+      const used = options.nativeUsage.usedTokens
+      // Keep delta injection below the 80% compaction threshold when possible so native KV cache survives.
+      const turnReserve = Math.min(2_000, Math.floor(contextWindow * 0.05))
+      const headroom =
+        used >= Math.floor(contextWindow * 0.9)
+          ? Math.max(0, Math.floor(contextWindow * 0.95) - used)
+          : Math.max(MIN_DELTA_HEADROOM_TOKENS, Math.floor(contextWindow * 0.8) - used - turnReserve)
+      budget = Math.min(budget, headroom)
+    }
+  }
+  return budget
+}
+
+function hydrateAndSerializeCandidates(
+  db: ReturnType<ReturnType<typeof application.get<'DbService'>>['getDb']>,
+  candidates: readonly StoredPathRow[],
+  tokenBudget: number,
+  countTokens: (value: string) => number,
+  preserveFirstUser: boolean
+): { entries: SerializedHistoryEntry[]; hasUnloadedMiddle: boolean } {
+  if (candidates.length <= LAZY_HYDRATION_BATCH_SIZE) {
+    const hydrated = hydrateAgentSessionMessageRowsTx(db, [...candidates])
+    const entries = hydrated
+      .map(serializeHistoryRow)
+      .filter((entry): entry is SerializedHistoryEntry => entry !== undefined)
+    return { entries, hasUnloadedMiddle: false }
+  }
+
+  const headIndex = preserveFirstUser ? candidates.findIndex((row) => row.role === 'user') : -1
+  let headEntry: SerializedHistoryEntry | undefined
+  if (headIndex >= 0) {
+    const [hydratedHead] = hydrateAgentSessionMessageRowsTx(db, [candidates[headIndex]])
+    headEntry = serializeHistoryRow(hydratedHead)
+  }
+
+  const minTailIndex = headIndex >= 0 ? headIndex + 1 : 0
+  const tailEntriesReversed: SerializedHistoryEntry[] = []
+  let tailTokens = 0
+  let cursor = candidates.length
+  const targetStopTokens = Math.max(tokenBudget * 2, tokenBudget + 2_000)
+
+  while (cursor > minTailIndex && tailTokens <= targetStopTokens) {
+    const start = Math.max(minTailIndex, cursor - LAZY_HYDRATION_TAIL_CHUNK)
+    const slice = candidates.slice(start, cursor)
+    const hydrated = hydrateAgentSessionMessageRowsTx(db, slice)
+    for (let i = hydrated.length - 1; i >= 0; i -= 1) {
+      const entry = serializeHistoryRow(hydrated[i])
+      if (!entry) continue
+      tailEntriesReversed.push(entry)
+      tailTokens += countTokens(entry.line) + 1
+    }
+    cursor = start
+  }
+
+  const entries = [...(headEntry ? [headEntry] : []), ...tailEntriesReversed.reverse()]
+  return { entries, hasUnloadedMiddle: cursor > minTailIndex }
 }
 
 /** Reuse product history before native input, or read a delta slice after `afterMessageId`. */
@@ -114,7 +533,8 @@ export async function readSessionHistory(
 ): Promise<CherryMessagePart[] | undefined> {
   const isDelta = options?.afterMessageId !== undefined
   if (!isDelta && contextId && messages.hasContextModelInput(sessionId, contextId)) return
-  const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
+  const db = application.get('DbService').getDb()
+  const path = readStoredAgentSessionPath(db, sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
   const contextRow = contextId ? contexts.context(contextId) : undefined
@@ -140,59 +560,78 @@ export async function readSessionHistory(
     return
   }
 
-  const entries: SerializedHistoryEntry[] = []
-  for (const row of prefix) {
-    if (row.role !== 'user' && row.role !== 'assistant') {
-      if (row.role === 'system' && row.provenance) {
-        const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
-        if (parts?.length) {
-          entries.push({
-            role: 'tool',
-            line: JSON.stringify({ role: 'tool', status: row.status, parts }),
-            files: []
-          })
-        }
-      }
-      continue
-    }
-    if (!isReferenceHistoryRow(row)) continue
-    const rowFiles: CherryMessagePart[] = []
-    const parts = stripContextHandoffPart(row.data.parts ?? [])
-      .filter((part) => !MODEL_HISTORY_EXCLUDED_PART_TYPES.has(part.type))
-      .map((part) => {
-        if (part.type === 'file') rowFiles.push(part)
-        if (!isToolUIPart(part)) return part
-        return {
-          type: part.type,
-          toolCallId: part.toolCallId,
-          toolName: getToolName(part),
-          state: part.state,
-          input: part.input,
-          output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
-          errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
-        }
-      })
-    entries.push({
-      role: row.role,
-      line: JSON.stringify({ role: row.role, status: row.status, parts }),
-      files: rowFiles
-    })
-  }
+  const candidates = prefix.filter(isCandidateHistoryRow)
+  if (!candidates.length) return
+
+  const tokenBudget = resolveHandoffTokenBudget(isDelta, options)
+  if (tokenBudget <= 0) return
+
+  const counter = await createTextTokenCounter({
+    provider: options?.targetModel?.provider,
+    model: options?.targetModel?.model,
+    remoteCountTokens: options?.remoteCountTokens
+  })
+
+  const { entries, hasUnloadedMiddle } = hydrateAndSerializeCandidates(
+    db,
+    candidates,
+    tokenBudget,
+    counter.localCount,
+    !isDelta
+  )
   if (!entries.length) return
 
   const header = isDelta ? DELTA_HISTORY_HEADER : FULL_HISTORY_HEADER
   const footer = isDelta
     ? 'End of conversation updates. Continue with the new user message below.'
     : 'End of previous conversation. Continue with the new user message below.'
-  const maxTokens = options?.maxTokens ?? DEFAULT_HANDOFF_MAX_TOKENS
-  const { lines, files } = fitEntriesToBudget(
-    entries,
-    header,
-    footer,
-    Math.max(0, maxTokens * CHARS_PER_TOKEN),
-    !isDelta
-  )
-  return [{ type: 'text', text: lines.join('\n') }, ...files]
+
+  let fitted = fitEntriesToBudget(entries, header, footer, tokenBudget, counter.localCount, !isDelta, hasUnloadedMiddle)
+  const localTokens = counter.localCount(fitted.text)
+
+  if (counter.remoteCount && (fitted.trimmed || localTokens > Math.floor(tokenBudget * 0.5))) {
+    const remoteTokens = await counter.remoteCount(fitted.text)
+    if (remoteTokens !== undefined) {
+      if (remoteTokens > tokenBudget) {
+        const scale = (remoteTokens / Math.max(1, localTokens)) * 1.03
+        fitted = fitEntriesToBudget(
+          entries,
+          header,
+          footer,
+          tokenBudget,
+          (text) => Math.ceil(counter.localCount(text) * scale),
+          !isDelta,
+          hasUnloadedMiddle
+        )
+      }
+    } else if (counter.fallbackScale > 1 && Math.ceil(localTokens * counter.fallbackScale) > tokenBudget) {
+      fitted = fitEntriesToBudget(
+        entries,
+        header,
+        footer,
+        tokenBudget,
+        (text) => Math.ceil(counter.localCount(text) * counter.fallbackScale),
+        !isDelta,
+        hasUnloadedMiddle
+      )
+    }
+  } else if (
+    !counter.remoteCount &&
+    counter.fallbackScale > 1 &&
+    Math.ceil(localTokens * counter.fallbackScale) > tokenBudget
+  ) {
+    fitted = fitEntriesToBudget(
+      entries,
+      header,
+      footer,
+      tokenBudget,
+      (text) => Math.ceil(counter.localCount(text) * counter.fallbackScale),
+      !isDelta,
+      hasUnloadedMiddle
+    )
+  }
+
+  return [{ type: 'text', text: fitted.text }]
 }
 
 /** Read history parts explicitly directed by the turn handover contract. */
@@ -200,14 +639,19 @@ export async function readHistoryForDirective(
   sessionId: string,
   beforeMessageId: string,
   directive: HistoryDirective,
-  contextId?: string
+  contextId?: string,
+  options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>
 ): Promise<CherryMessagePart[] | undefined> {
   if (directive.kind === 'none') return undefined
   if (directive.kind === 'delta') {
     return readSessionHistory(sessionId, beforeMessageId, contextId, false, {
+      ...options,
       afterMessageId: directive.afterMessageId,
       maxTokens: directive.maxTokens
     })
   }
-  return readSessionHistory(sessionId, beforeMessageId, contextId, false, { maxTokens: directive.maxTokens })
+  return readSessionHistory(sessionId, beforeMessageId, contextId, false, {
+    ...options,
+    maxTokens: directive.maxTokens
+  })
 }

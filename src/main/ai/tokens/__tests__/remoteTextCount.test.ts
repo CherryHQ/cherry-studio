@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+
+const mocks = vi.hoisted(() => ({
+  tryRemoteAnthropicCount: vi.fn(),
+  providerToAiSdkConfig: vi.fn()
+}))
+
+vi.mock('../remoteAnthropicCount', () => ({
+  tryRemoteAnthropicCount: mocks.tryRemoteAnthropicCount
+}))
+
+vi.mock('@main/ai/provider/config', () => ({
+  providerToAiSdkConfig: mocks.providerToAiSdkConfig
+}))
+
+import { createTextTokenCounter, tryRemoteTextTokenCount } from '../remoteTextCount'
+
+const anthropicProvider = {
+  providerId: 'anthropic',
+  name: 'Anthropic',
+  defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+} as unknown as Provider
+const anthropicModel = {
+  id: 'anthropic::claude-sonnet',
+  providerId: 'anthropic',
+  modelId: 'claude-sonnet',
+  name: 'Claude Sonnet',
+  endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+} as unknown as Model
+
+const geminiProvider = {
+  providerId: 'gemini',
+  name: 'Gemini',
+  defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+} as unknown as Provider
+const geminiModel = {
+  id: 'gemini::models/gemini-2.5-pro',
+  providerId: 'gemini',
+  modelId: 'models/gemini-2.5-pro',
+  name: 'Gemini 2.5 Pro',
+  endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+} as unknown as Model
+
+const openaiProvider = {
+  providerId: 'openai',
+  name: 'OpenAI',
+  defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES
+} as unknown as Provider
+const openaiModel = {
+  id: 'openai::gpt-5',
+  providerId: 'openai',
+  modelId: 'gpt-5',
+  name: 'GPT-5',
+  endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+} as unknown as Model
+
+describe('remoteTextCount', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('delegates anthropic dialect to tryRemoteAnthropicCount', async () => {
+    mocks.tryRemoteAnthropicCount.mockResolvedValue(321)
+    const count = await tryRemoteTextTokenCount('hello world', anthropicProvider, anthropicModel)
+    expect(count).toBe(321)
+    expect(mocks.tryRemoteAnthropicCount).toHaveBeenCalledWith(
+      { messages: [{ role: 'user', content: 'hello world' }] },
+      anthropicProvider,
+      anthropicModel,
+      'claude-sonnet',
+      undefined
+    )
+  })
+
+  it('calls Gemini :countTokens using proxy-aware fetch and strips models/ prefix', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ totalTokens: 654 })
+    })
+    mocks.providerToAiSdkConfig.mockResolvedValue({
+      providerSettings: {
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        apiKey: 'gem-key',
+        headers: { 'x-custom': '1' },
+        fetch: fetchMock
+      }
+    })
+
+    const count = await tryRemoteTextTokenCount('你好世界', geminiProvider, geminiModel)
+    expect(count).toBe(654)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:countTokens',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'x-goog-api-key': 'gem-key',
+          'x-custom': '1'
+        })
+      })
+    )
+  })
+
+  it('returns undefined on Gemini remote failure so callers fall back to local BPE', async () => {
+    mocks.providerToAiSdkConfig.mockResolvedValue({
+      providerSettings: {
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        apiKey: 'gem-key',
+        fetch: vi.fn().mockRejectedValue(new Error('network error'))
+      }
+    })
+    expect(await tryRemoteTextTokenCount('hello', geminiProvider, geminiModel)).toBeUndefined()
+  })
+
+  it('skips remote counting for OpenAI dialect and uses 1.0 local BPE scale', async () => {
+    expect(await tryRemoteTextTokenCount('hello', openaiProvider, openaiModel)).toBeUndefined()
+    const counter = await createTextTokenCounter({ provider: openaiProvider, model: openaiModel })
+    expect(counter.remoteCount).toBeUndefined()
+    expect(counter.fallbackScale).toBe(1)
+    expect(counter.localCount('hello world')).toBeGreaterThan(0)
+  })
+
+  it('attaches remoteCount and conservative 1.25x fallback scale for anthropic dialect', async () => {
+    const counter = await createTextTokenCounter({ provider: anthropicProvider, model: anthropicModel })
+    expect(counter.remoteCount).toBeDefined()
+    expect(counter.fallbackScale).toBe(1.25)
+  })
+})

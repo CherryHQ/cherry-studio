@@ -17,6 +17,7 @@ import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
@@ -247,7 +248,12 @@ import {
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
-import { readHistoryForDirective, readSessionHistory } from './sessionHistory'
+import {
+  readHistoryForDirective,
+  readSessionHistory,
+  type ReadSessionHistoryNativeUsage,
+  type ReadSessionHistoryTargetModel
+} from './sessionHistory'
 import { previewSessionTransition, resolveTargetAgentRuntime, resolveTurnHandover } from './sessionTransition'
 import { isLiveRuntimeKind } from './threadOwnership'
 
@@ -5452,14 +5458,40 @@ export class AgentSessionRuntimeService extends BaseService {
           })
         : undefined
 
+    const effectiveModelId = turn.modelId ?? entry.modelId
+    const targetModel = this.resolveHandoffTargetModel(db, effectiveModelId)
+    let nativeUsage: ReadSessionHistoryNativeUsage | undefined
+    if (resolvedHandover?.history.kind === 'delta') {
+      const liveUsage = await connection.getContextUsage?.().catch(() => undefined)
+      if (liveUsage?.status === 'confirmed') {
+        nativeUsage = {
+          usedTokens: liveUsage.value.used?.tokens,
+          contextWindow: liveUsage.value.contextWindow
+        }
+      } else {
+        const cachedUsage = cache.getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
+        if (cachedUsage?.result.status === 'confirmed' && cachedUsage.modelId === effectiveModelId) {
+          nativeUsage = {
+            usedTokens: cachedUsage.result.value.used?.tokens,
+            contextWindow: cachedUsage.result.value.contextWindow
+          }
+        }
+      }
+    }
+    const historyOptions =
+      targetModel || nativeUsage
+        ? { ...(targetModel && { targetModel }), ...(nativeUsage && { nativeUsage }) }
+        : undefined
+
     const context = resolvedHandover
       ? await readHistoryForDirective(
           entry.sessionId,
           turn.userMessage.id,
           resolvedHandover.history,
-          connection.contextId
+          connection.contextId,
+          historyOptions
         )
-      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
+      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId, false, historyOptions)
     if (before) await before
     if (
       !this.isCurrentEntry(entry) ||
@@ -5501,6 +5533,21 @@ export class AgentSessionRuntimeService extends BaseService {
           error
         })
       }
+    }
+  }
+
+  private resolveHandoffTargetModel(
+    db: ReturnType<ReturnType<typeof application.get<'DbService'>>['getDb']>,
+    modelId?: string
+  ): ReadSessionHistoryTargetModel | undefined {
+    if (!modelId || !isUniqueModelId(modelId)) return undefined
+    try {
+      const model = modelService.findByIdTx?.(db, modelId)
+      if (!model) return undefined
+      const provider = providerService.getByProviderId(model.providerId)
+      return provider ? { provider, model } : undefined
+    } catch {
+      return undefined
     }
   }
 

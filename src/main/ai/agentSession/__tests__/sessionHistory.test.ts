@@ -16,11 +16,15 @@ import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMe
 import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { loadGptO200kTokenizer } from '@main/ai/tokens/textTokenizer'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
+import type { Model } from '@shared/data/types/model'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
-import { readSessionHistory } from '../sessionHistory'
+import { DEFAULT_HANDOFF_MAX_TOKENS, readSessionHistory, resolveHandoffTokenBudget } from '../sessionHistory'
 
 const dbh = setupTestDatabase()
 let head: string
@@ -311,7 +315,7 @@ it('does not accept a caller-authored local-command marker as evidence of non-mo
   expect(await readSessionHistory('session', next.id, context.id)).toBeUndefined()
 })
 
-it('retains attachment metadata through the existing runtime input conversion without changing product parts', async () => {
+it('retains historical attachment paths in text without re-emitting raw FileUIPart blocks for multimodal replay', async () => {
   const image = resolve('managed', 'image.png')
   const file: CherryMessagePart = {
     type: 'file',
@@ -322,7 +326,9 @@ it('retains attachment metadata through the existing runtime input conversion wi
   save('user', [file])
   const current = save('user', [{ type: 'text', text: 'Describe that image' }])
   const context = await readSessionHistory('session', current.id)
-  expect(withAgentContext(current, context).data.parts).toContainEqual(file)
+  expect(context).toHaveLength(1)
+  expect(context?.[0].type).toBe('text')
+  expect(withAgentContext(current, context).data.parts?.some((part) => part.type === 'file')).toBe(false)
   const text = buildAgentUserContent(current, context)
   expect(text).toContain('original.png')
   expect(text).toContain(image)
@@ -558,4 +564,232 @@ it('omits withdrawn paused user inputs from reference history', async () => {
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const content = buildAgentUserContent(current, await readSessionHistory('session', current.id))
   expect(content).not.toContain('WITHDRAWN_SECRET')
+})
+
+it('handles output-error tool parts whose errorText is missing without throwing (#27516)', async () => {
+  save('assistant', [
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'err-no-text',
+      toolName: 'bash',
+      state: 'output-error',
+      input: { command: 'ls' },
+      errorText: undefined as unknown as string
+    }
+  ])
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const history = await readSessionHistory('session', current.id)
+  expect(history).toHaveLength(1)
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  expect(text).toContain('"toolName":"bash"')
+  expect(text).toContain('"state":"output-error"')
+})
+
+it('strips providerMetadata, base64 file URLs, UI noise parts, and truncates oversized tool inputs and reasoning by omitting the middle', async () => {
+  save('assistant', [
+    { type: 'step-start' },
+    { type: 'data-compaction-anchor', data: { phase: 'agent-session', status: 'done' } },
+    { type: 'data-runtime-status', data: { status: 'running' } } as unknown as CherryMessagePart,
+    {
+      type: 'reasoning',
+      text:
+        'REASONING_HEAD\n' + 'r'.repeat(4_000) + '\nREASONING_MIDDLE_ONLY\n' + 'z'.repeat(4_000) + '\nREASONING_TAIL',
+      state: 'done',
+      providerMetadata: { pi: { thinkingSignature: 'OPAQUE_THINKING_SIGNATURE_BLOB' } }
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'write-call',
+      toolName: 'write_file',
+      state: 'output-available',
+      input: {
+        path: 'src/big.ts',
+        content:
+          'INPUT_HEAD_MARKER\n' +
+          'x'.repeat(8_000) +
+          '\nINPUT_MIDDLE_ONLY\n' +
+          'y'.repeat(8_000) +
+          '\nINPUT_TAIL_MARKER'
+      },
+      output: 'ok'
+    },
+    {
+      type: 'file',
+      mediaType: 'image/png',
+      filename: 'inline.png',
+      url: 'data:image/png;base64,' + 'A'.repeat(20_000)
+    },
+    {
+      type: 'text',
+      text: 'Final summary text',
+      providerMetadata: { pi: { textSignature: 'OPAQUE_TEXT_SIGNATURE_BLOB' } }
+    }
+  ])
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const history = await readSessionHistory('session', current.id)
+  expect(history).toHaveLength(1)
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+
+  expect(text).toContain('REASONING_HEAD')
+  expect(text).toContain('REASONING_TAIL')
+  expect(text).not.toContain('REASONING_MIDDLE_ONLY')
+  expect(text).toContain('INPUT_HEAD_MARKER')
+  expect(text).toContain('INPUT_TAIL_MARKER')
+  expect(text).not.toContain('INPUT_MIDDLE_ONLY')
+  expect(text).toContain('inline.png')
+  expect(text).not.toContain('AAAA'.repeat(20))
+  expect(text).not.toContain('OPAQUE_THINKING_SIGNATURE_BLOB')
+  expect(text).not.toContain('OPAQUE_TEXT_SIGNATURE_BLOB')
+  expect(text).not.toContain('step-start')
+  expect(text).not.toContain('data-compaction-anchor')
+  expect(text).not.toContain('data-runtime-status')
+  expect(text).toContain('Final summary text')
+})
+
+it('budgets CJK history with real BPE token counts instead of 4-chars-per-token', async () => {
+  for (let i = 0; i < 12; i += 1) {
+    save('user', [
+      { type: 'text', text: `第${i}轮中文需求说明：${'需要重构交接上下文裁剪逻辑并避免超限。'.repeat(20)}` }
+    ])
+    save('assistant', [
+      { type: 'text', text: `第${i}轮中文分析结果：${'已完成代码检查并定位到字符估算偏差问题。'.repeat(20)}` }
+    ])
+  }
+  const current = save('user', [{ type: 'text', text: '继续' }])
+  const maxTokens = 400
+  const history = await readSessionHistory('session', current.id, undefined, false, { maxTokens })
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  const tokenizer = await loadGptO200kTokenizer()
+  expect(tokenizer.count(text)).toBeLessThanOrEqual(maxTokens)
+  expect(text).toContain('[Earlier turns omitted due to handoff context budget]')
+  expect(text).toContain('第11轮中文分析结果')
+})
+
+it('omits middle steps inside an oversized newest assistant turn instead of dropping the entire turn', async () => {
+  const manySteps: CherryMessagePart[] = [
+    { type: 'text', text: 'FIRST_STEP_INTENT' },
+    ...Array.from({ length: 30 }, (_, index) => ({
+      type: 'dynamic-tool' as const,
+      toolCallId: `tool-${index}`,
+      toolName: 'search_code',
+      state: 'output-available' as const,
+      input: { query: `MIDDLE_STEP_QUERY_${index}_${'q'.repeat(120)}` },
+      output: `MIDDLE_STEP_OUTPUT_${index}_${'o'.repeat(200)}`
+    })),
+    { type: 'text', text: 'FINAL_STEP_CONCLUSION: root cause fixed in sessionHistory.ts' }
+  ]
+  save('assistant', manySteps)
+  const current = save('user', [{ type: 'text', text: 'Next step' }])
+  const maxTokens = 450
+  const history = await readSessionHistory('session', current.id, undefined, false, { maxTokens })
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  const tokenizer = await loadGptO200kTokenizer()
+  expect(tokenizer.count(text)).toBeLessThanOrEqual(maxTokens)
+  expect(text).toContain('FINAL_STEP_CONCLUSION')
+  expect(text).toContain('[Middle steps omitted due to handoff context budget]')
+  expect(text).not.toContain('MIDDLE_STEP_OUTPUT_15_')
+})
+
+it('head-tail truncates a single giant text message rather than dropping it', async () => {
+  save('assistant', [
+    {
+      type: 'text',
+      text: 'GIANT_START_ANCHOR\n' + 'lorem ipsum dolor sit amet '.repeat(1_200) + '\nGIANT_END_CONCLUSION'
+    }
+  ])
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const maxTokens = 350
+  const history = await readSessionHistory('session', current.id, undefined, false, { maxTokens })
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  const tokenizer = await loadGptO200kTokenizer()
+  expect(tokenizer.count(text)).toBeLessThanOrEqual(maxTokens)
+  expect(text).toContain('GIANT_START_ANCHOR')
+  expect(text).toContain('GIANT_END_CONCLUSION')
+  expect(text).toContain('[Content truncated; middle omitted]')
+})
+
+it('calibrates trimming using authoritative remote token counts and falls back to local BPE when remote returns undefined', async () => {
+  for (let i = 0; i < 8; i += 1) {
+    save('user', [{ type: 'text', text: `Turn ${i}: ` + 'alpha beta gamma '.repeat(25) }])
+    save('assistant', [{ type: 'text', text: `Reply ${i}: ` + 'delta epsilon zeta '.repeat(25) }])
+  }
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const maxTokens = 450
+  const tokenizer = await loadGptO200kTokenizer()
+
+  const remoteCalls: string[] = []
+  const calibrated = await readSessionHistory('session', current.id, undefined, false, {
+    maxTokens,
+    // Simulate a remote tokenizer that counts 1.6x higher than local o200k_base.
+    remoteCountTokens: async (text) => {
+      remoteCalls.push(text)
+      return Math.ceil(tokenizer.count(text) * 1.6)
+    }
+  })
+  const calibratedText = calibrated?.[0].type === 'text' ? calibrated[0].text : ''
+  expect(remoteCalls.length).toBe(1)
+  expect(Math.ceil(tokenizer.count(calibratedText) * 1.6)).toBeLessThanOrEqual(maxTokens)
+  expect(calibratedText).toContain('Reply 7:')
+
+  // When remote counting fails (returns undefined), local BPE fallback still keeps output within budget.
+  const fallback = await readSessionHistory('session', current.id, undefined, false, {
+    maxTokens,
+    remoteCountTokens: async () => undefined
+  })
+  const fallbackText = fallback?.[0].type === 'text' ? fallback[0].text : ''
+  expect(tokenizer.count(fallbackText)).toBeLessThanOrEqual(maxTokens)
+  expect(fallbackText).toContain('Reply 7:')
+})
+
+it('caps handoff budget by target model context window and delta native headroom to protect KV cache', () => {
+  const provider = {
+    providerId: 'custom',
+    name: 'Custom',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  } as unknown as Provider
+  const smallModel = {
+    id: 'custom::small-16k',
+    providerId: 'custom',
+    modelId: 'small-16k',
+    name: 'Small 16K',
+    contextWindow: 16_000
+  } as unknown as Model
+
+  // Full mode caps at 25% of a 16K window (4,000) instead of the 16,000 default.
+  expect(
+    resolveHandoffTokenBudget(false, {
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
+      targetModel: { provider, model: smallModel }
+    })
+  ).toBe(4_000)
+
+  // Delta mode with 14,500 / 20,000 already used tightens budget so native thread stays below auto-compact threshold.
+  expect(
+    resolveHandoffTokenBudget(true, {
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
+      nativeUsage: { usedTokens: 14_500, contextWindow: 20_000 }
+    })
+  ).toBe(512)
+
+  // Delta mode when already at 92% of window stays strictly below 95% to prevent hard overflow.
+  expect(
+    resolveHandoffTokenBudget(true, {
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
+      nativeUsage: { usedTokens: 18_400, contextWindow: 20_000 }
+    })
+  ).toBe(600)
+})
+
+it('lazily skips hydrating middle turns in long sessions instead of loading every turn before trimming', async () => {
+  for (let i = 0; i < 32; i += 1) {
+    save('user', [{ type: 'text', text: `LongSessionUser_${i}_` + 'word '.repeat(40) }])
+    save('assistant', [{ type: 'text', text: `LongSessionAssistant_${i}_` + 'reply '.repeat(40) }])
+  }
+  const current = save('user', [{ type: 'text', text: 'Final question' }])
+  const history = await readSessionHistory('session', current.id, undefined, false, { maxTokens: 400 })
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  expect(text).toContain('Remember mango')
+  expect(text).toContain('[Earlier turns omitted due to handoff context budget]')
+  expect(text).toContain('LongSessionAssistant_31_')
+  expect(text).not.toContain('LongSessionAssistant_10_')
 })
