@@ -7665,6 +7665,15 @@ describe('ChatComposer', () => {
       return { dock, originals, edit, view, component, send }
     }
 
+    it('keeps the queued edit active when its text is cleared for rewriting', async () => {
+      const { originals, edit } = await setup(['Original'])
+      await edit(originals[0].id)
+      act(() => mocks.surfaceProps?.onTextChange(''))
+
+      expect(mocks.surfaceProps?.text).toBe('')
+      expect(mocks.surfaceProps?.editingFollowup).toBe(true)
+    })
+
     it.each(['send', 'clear'])('keeps typing after a submitted queue edit until the next %s', async (action) => {
       const { originals, edit, dock } = await setup(['queued'])
       act(() => mocks.surfaceProps?.onTextChange('unsent'))
