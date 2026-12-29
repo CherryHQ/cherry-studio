@@ -375,6 +375,7 @@ export function LocalModelBrowser<T extends BrowserEntry>({
   models,
   statuses,
   local,
+  largestFirst,
   searching,
   loaded,
   selected,
@@ -390,6 +391,7 @@ export function LocalModelBrowser<T extends BrowserEntry>({
   models: T[]
   statuses: Record<string, LocalModelStatusSnapshot['status']>
   local: boolean
+  largestFirst?: boolean
   searching: boolean
   loaded?: string
   selected?: string
@@ -404,9 +406,10 @@ export function LocalModelBrowser<T extends BrowserEntry>({
 }) {
   const { t } = useTranslation()
   const [recommended, setRecommended] = useState(true)
-  const [bySize, setBySize] = useState(false)
+  const [bySize, setBySize] = useState(largestFirst ?? false)
   const groups = useMemo(() => {
-    const families = Map.groupBy(models, (m) => m.display?.modelId ?? m.id)
+    // Storage lists individual variants so each size stays paired with its own removal action.
+    const families = Map.groupBy(models, (m) => (largestFirst ? m.id : (m.display?.modelId ?? m.id)))
     const result = Array.from(families.values())
     for (const variants of result) {
       variants.sort(
@@ -415,9 +418,14 @@ export function LocalModelBrowser<T extends BrowserEntry>({
           (a.priority ?? Infinity) - (b.priority ?? Infinity)
       )
     }
-    if (bySize) result.sort(([a], [b]) => (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity))
+    if (bySize)
+      result.sort(([a], [b]) =>
+        largestFirst
+          ? (b.weightBytes ?? -1) - (a.weightBytes ?? -1)
+          : (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity)
+      )
     return result
-  }, [models, bySize])
+  }, [models, bySize, largestFirst])
   const preferred = groups.some((group) => group.some((m) => m.memory?.fit === 'recommended'))
     ? 'recommended'
     : 'runnable'
@@ -499,7 +507,7 @@ export function LocalModelBrowser<T extends BrowserEntry>({
                       ? formatFileSize(model.weightBytes)
                       : null
                 return (
-                  <div role="listitem" key={model.display?.modelId ?? model.id}>
+                  <div role="listitem" key={largestFirst ? model.id : (model.display?.modelId ?? model.id)}>
                     <MenuItem
                       active={active}
                       aria-pressed={active}

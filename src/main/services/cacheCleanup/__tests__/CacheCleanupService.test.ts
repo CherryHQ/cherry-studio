@@ -12,6 +12,7 @@ import type * as EnvironmentModule from '@data/services/AgentWorkspaceEnvironmen
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { inspectOrphanBaseArtifacts } from '@main/features/knowledge/base/orphanBaseArtifacts'
 import { cacheCleanupService } from '@main/services/cacheCleanup'
+import { inspectOverview } from '@main/services/localStorage/storageOverview'
 
 const registeredRoots = vi.fn(() => [] as unknown[])
 const releasedPaths = vi.hoisted(() => vi.fn<() => string[]>(() => []))
@@ -140,6 +141,7 @@ describe('CacheCleanupService', () => {
       return true
     })
     vi.mocked(application.get).mockImplementation(((name: string) => {
+      if (name === 'StorageMonitorService') return { refreshHealth: async () => ({ checkedAt: 1, freeBytes: 0 }) }
       if (name === 'PluginRegistryService')
         return { getProviderEntries: registeredRoots, runPluginOperation: (_id: string, fn: () => unknown) => fn() }
       if (name === 'BinaryManager') {
@@ -176,6 +178,13 @@ describe('CacheCleanupService', () => {
         'feature.plugins.user_assets.repos': rootPath('Repos'),
         'app.userdata': userDataPath,
         'app.userdata.data': path.join(userDataPath, 'Data'),
+        'app.database.file': rootPath('Data', 'db.sqlite'),
+        'app.userdata.runtime': rootPath('Runtime'),
+        'app.userdata.runtime.models': rootPath('Runtime', 'models'),
+        'app.userdata.toolchain': rootPath('Toolchain'),
+        'feature.ovms': rootPath('Ovms'),
+        'feature.ovms.models': rootPath('Ovms', 'models'),
+        'sys.home': rootPath('Home'),
         'app.session': rootPath('Session'),
         'app.session.partitions': rootPath('Session', 'Partitions'),
         'app.session.webview': rootPath('Session', 'Partitions', 'webview'),
@@ -1082,6 +1091,7 @@ describe('CacheCleanupService', () => {
 
   it('excludes the whole Files sweep from preview if a nested checkout prevents clearing it', async () => {
     const protectedFile = rootPath('Data', 'Files', 'checkout', '.env')
+    await writeTestFile(rootPath('Data', 'Files', 'ordinary'), '123456789')
     await writeTestFile(protectedFile, 'keep')
     activePaths.mockReturnValue([path.dirname(protectedFile)])
     try {
@@ -1090,6 +1100,10 @@ describe('CacheCleanupService', () => {
       const preview = await cacheCleanupService.inspect(['orphaned_data'])
       expect(preview.results[0]?.size.bytes ?? 0).toBe(0)
       expect((await cacheCleanupService.run(['orphaned_data'])).results[0]?.status).toBe('skipped')
+      const overview = await inspectOverview()
+      expect(overview.breakdown.files.bytes).toBe(9)
+      expect(overview.categories.find((c) => c.key === 'worktrees')?.bytes).toBe(4)
+      expect(overview.totalBytes).toBe(13)
       expect(manager.cleanupOrphanFiles).not.toHaveBeenCalled()
       expect(await fs.readFile(protectedFile, 'utf8')).toBe('keep')
     } finally {
@@ -1103,5 +1117,9 @@ describe('CacheCleanupService', () => {
     expect(preview).toMatchObject({ filesOverlapBytes: 10, appDataOverlapBytes: 10 })
     expect(preview.results[0]?.size.bytes).toBe(10)
     expect(await cacheCleanupService.inspect(['legacy_v1'])).toEqual({ results: preview.results })
+    const overview = await inspectOverview()
+    expect(overview.breakdown.files.bytes).toBe(0)
+    expect(overview.categories.find((c) => c.key === 'cache_logs')?.bytes).toBe(10)
+    expect(overview.totalBytes).toBe(10)
   })
 })

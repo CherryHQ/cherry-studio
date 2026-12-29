@@ -25,11 +25,11 @@ import {
 
 import LocalModelsSection from '../LocalModelsSection'
 
-function renderSection(mode: WindowFrameMode = 'embedded') {
+function renderSection(mode: WindowFrameMode = 'embedded', props: ComponentProps<typeof LocalModelsSection> = {}) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
       <WindowFrameContext value={{ mode }}>
-        <LocalModelsSection />
+        <LocalModelsSection {...props} />
       </WindowFrameContext>
     </SWRConfig>
   )
@@ -155,6 +155,26 @@ describe('LocalModelsSection', () => {
       'local_model.get_loaded_models',
       'local_model.list'
     ])
+  })
+
+  it('opens the installed list from storage and still allows discovery', async () => {
+    mockRoutes(() => undefined)
+    renderSection('embedded', { initialView: 'local' })
+    expect(await screen.findByText('settings.dependencies.localModels.emptyLocal')).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'extensions.nav.discover' }))
+    expect(screen.getByRole('searchbox')).toBeVisible()
+  })
+
+  it('orders local resources across tasks by decreasing size on the storage entry', async () => {
+    const models = LISTED_MODELS.models.map((model, i) => ({ ...model, weightBytes: (i + 1) * 1024 ** 2 }))
+    mockRequest.mockImplementation(async (route: string) =>
+      route === 'local_model.list' ? { host: HOST, models } : {}
+    )
+    for (const id of [EMBEDDING, OCR]) publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    renderSection('embedded', { initialView: 'local' })
+    const rows = await screen.findAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('PP-OCRv6 medium')
+    expect(rows[1]).toHaveTextContent('Qwen3 Embedding 0.6B')
   })
 
   it('offers discovery without an empty toolbar and keeps search editable when there are no matches', async () => {

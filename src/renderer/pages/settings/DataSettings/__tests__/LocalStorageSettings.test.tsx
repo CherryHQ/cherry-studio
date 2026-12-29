@@ -122,7 +122,12 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
     </div>
   ),
   SettingRowTitle: (props: React.ComponentProps<'div'>) => <div {...props} />,
-  SettingsPageHeader: ({ title }: { title: React.ReactNode }) => <h1>{title}</h1>,
+  SettingsPageHeader: ({ title, action }: { title: React.ReactNode; action?: React.ReactNode }) => (
+    <>
+      <h1>{title}</h1>
+      {action}
+    </>
+  ),
   SettingTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }))
 
@@ -160,6 +165,14 @@ const mockOverview = {
     { key: 'dependencies' as const, bytes: 128, completeness: 'complete' as const },
     { key: 'cache_logs' as const, bytes: 1892, completeness: 'complete' as const }
   ],
+  breakdown: {
+    files: { bytes: 300, completeness: 'complete' },
+    database: { bytes: 700, completeness: 'complete' },
+    other: { bytes: 24, completeness: 'complete' },
+    toolchain: { bytes: 89, completeness: 'complete' },
+    runtime: { bytes: 39, completeness: 'complete' },
+    ovms: { bytes: 0, completeness: 'complete' }
+  },
   totalBytes: 9572,
   completeness: 'complete' as const,
   paths: {
@@ -392,6 +405,68 @@ describe('LocalStorageSettings', () => {
     })
   })
 
+  it('shows the components of app storage and returns without a duplicate inspection', async () => {
+    render(<SettingsRoute />)
+    await screen.findByText('9.3 KB')
+    fireEvent.click(screen.getByText('settings.data.local_storage.overview.app_data'))
+    expect(await screen.findByText('700 B')).toBeVisible()
+    expect(screen.getByText('300 B')).toBeVisible()
+    expect(screen.getByText('24 B')).toBeVisible()
+    fireEvent.click(screen.getByText('~/appData'))
+    expect(requestMock).toHaveBeenCalledWith('system.shell.open_path', '/Users/dev/appData')
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    expect(screen.getByText('settings.data.local_storage.overview.worktrees')).toBeVisible()
+    expect(requestMock.mock.calls.filter(([r]) => r === 'app.local_storage.inspect_overview')).toHaveLength(1)
+  })
+
+  it('keeps site sessions until the user confirms clearing that group', async () => {
+    const confirm = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    try {
+      render(<SettingsRoute />)
+      const row = await screen.findByTestId('local-storage-cache-site_data')
+      const clear = within(row).getByRole('button', { name: 'common.clear' })
+      await waitFor(() => expect(clear).toBeEnabled())
+      fireEvent.click(clear)
+      await waitFor(() =>
+        expect(confirm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: 'settings.data.clear_cache.options.site_data.description'
+          })
+        )
+      )
+      expect(requestMock).not.toHaveBeenCalledWith('app.cache_cleanup.run', expect.anything())
+      requestMock.mockResolvedValueOnce({ results: [{ group: 'site_data', status: 'cleared' }] })
+      fireEvent.click(clear)
+      await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.cache_cleanup.run', { groups: ['site_data'] }))
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it.each([
+    ['skipped', 'warning'],
+    ['not_found', 'info']
+  ] as const)('reports %s without claiming anything was removed', async (status, kind) => {
+    const message = vi.spyOn(toast, kind).mockImplementation(() => '')
+    try {
+      render(<SettingsRoute />)
+      const row = await screen.findByTestId('local-storage-cache-normal_cache')
+      const clear = within(row).getByRole('button', { name: 'common.clear' })
+      await waitFor(() => expect(clear).toBeEnabled())
+      requestMock.mockResolvedValueOnce({ results: [{ group: 'normal_cache', status }] })
+      fireEvent.click(clear)
+      await waitFor(() =>
+        expect(message).toHaveBeenCalledWith(
+          translateMock('settings.data.clear_cache.' + status, {
+            name: 'settings.data.clear_cache.options.normal_cache.title'
+          })
+        )
+      )
+    } finally {
+      message.mockRestore()
+    }
+  })
+
   it('leaves the cleared size unavailable if the refresh rejects', async () => {
     render(<SettingsRoute />)
     const row = await screen.findByTestId('local-storage-cache-normal_cache')
@@ -405,7 +480,7 @@ describe('LocalStorageSettings', () => {
     expect(within(row).getByRole('button', { name: 'common.clear' })).toBeDisabled()
   })
   it('invalidates cleared cache row bytes while post-clear inspect_overview is still pending and guards legacy_v1 retry marker failures', async () => {
-    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    const failureSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
     const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(true)
 
     try {
@@ -476,10 +551,10 @@ describe('LocalStorageSettings', () => {
           })
         )
       )
-      await waitFor(() => expect(warningSpy).toHaveBeenCalledWith('settings.data.clear_cache.partial_success'))
+      await waitFor(() => expect(failureSpy).toHaveBeenCalledWith('settings.data.clear_cache.error'))
       expect(requestMock).not.toHaveBeenCalledWith('app.cache_cleanup.run', expect.anything())
     } finally {
-      warningSpy.mockRestore()
+      failureSpy.mockRestore()
       confirmSpy.mockRestore()
     }
   })
@@ -569,6 +644,7 @@ describe('LocalStorageSettings', () => {
 
     await waitFor(() => {
       expect(legacyRow.textContent).toContain('settings.data.clear_cache.total_partial')
+      expect(screen.queryByText(/settings.data.local_storage.estimated/)).not.toBeInTheDocument()
     })
   })
 

@@ -10,22 +10,30 @@ import type {
   LocalStorageCompleteness,
   LocalStorageOverview
 } from '@shared/types/localStorage'
+
 const logger = loggerService.withContext('StorageOverview')
-function toCategoryUsage(
-  key: LocalStorageCategoryUsage['key'],
-  bytes: number,
-  issueCount: number
-): LocalStorageCategoryUsage {
+
+function usage(bytes: number, issueCount: number): Omit<LocalStorageCategoryUsage, 'key'> {
   const partial = issueCount > 0
   return {
-    key,
     bytes: partial && bytes === 0 ? null : bytes,
     completeness: partial ? 'partial' : 'complete'
   }
 }
 
+function sumUsage(...parts: Omit<LocalStorageCategoryUsage, 'key'>[]) {
+  return usage(
+    parts.reduce((total, part) => total + (part.bytes ?? 0), 0),
+    parts.filter((part) => part.completeness === 'partial').length
+  )
+}
+
 export async function inspectOverview(): Promise<LocalStorageOverview> {
-  const appUserData = application.getPath('app.userdata')
+  const filesName = path.basename(application.getPath('feature.files.data'))
+  const db = path.basename(application.getPath('app.database.file'))
+  const dbFiles = new Set([db, db + '-wal', db + '-shm', db + '-journal'])
+  const files = { bytes: 0, issues: 0 }
+  const database = { bytes: 0, issues: 0 }
   const appDataDir = application.getPath('app.userdata.data')
   const runtimeDir = application.getPath('app.userdata.runtime')
   const runtimeModelsDir = application.getPath('app.userdata.runtime.models')
@@ -64,7 +72,9 @@ export async function inspectOverview(): Promise<LocalStorageOverview> {
     reposMeasure,
     appDataMeasure,
     localModelsMeasure,
-    dependenciesMeasure,
+    toolchain,
+    runtime,
+    ovms,
     cacheInspection
   ] = await Promise.all([
     diskPromise,
@@ -76,7 +86,21 @@ export async function inspectOverview(): Promise<LocalStorageOverview> {
         excludedPaths: worktreeExcludedPaths
       }))
     ),
-    measurePaths([{ item: 'app_data', path: appDataDir, excludedPaths: storageExcludedPaths }]),
+    measurePaths([
+      {
+        item: 'app_data',
+        path: appDataDir,
+        excludedPaths: storageExcludedPaths,
+        // Classify immediate children during the existing walk, including SQLite sidecars.
+        onEntry(name, size) {
+          const part = name === filesName ? files : dbFiles.has(name) ? database : undefined
+          if (part) {
+            part.bytes += size.bytes
+            part.issues += size.issues.length
+          }
+        }
+      }
+    ]),
     measurePaths([
       { item: 'runtime_models', path: runtimeModelsDir, excludedPaths: storageExcludedPaths },
       { item: 'ovms_models', path: ovmsModelsDir, excludedPaths: storageExcludedPaths }
@@ -91,12 +115,16 @@ export async function inspectOverview(): Promise<LocalStorageOverview> {
           path.resolve(aubeCacheDir),
           ...storageExcludedPaths
         ])
-      },
+      }
+    ]),
+    measurePaths([
       {
         item: 'runtime',
         path: runtimeDir,
         excludedPaths: new Set([path.resolve(runtimeModelsDir), path.resolve(traceDir), ...storageExcludedPaths])
-      },
+      }
+    ]),
+    measurePaths([
       {
         item: 'ovms_tools',
         path: ovmsDir,
@@ -115,16 +143,25 @@ export async function inspectOverview(): Promise<LocalStorageOverview> {
     if (entry.size.bytes === null || entry.size.completeness === 'partial') cacheIssueCount += 1
     if (entry.size.bytes !== null) cacheBytes += entry.size.bytes
   }
-  const netAppDataBytes = Math.max(0, appDataMeasure.bytes - cacheInspection.appDataOverlapBytes)
-
   const unknownRoots = roots.complete && roots.isCurrent() ? 0 : 1
+  const otherBytes = appDataMeasure.bytes - database.bytes - files.bytes
+  const otherOverlap = cacheInspection.appDataOverlapBytes - cacheInspection.filesOverlapBytes
+  const breakdown = {
+    database: usage(database.bytes, database.issues),
+    files: usage(Math.max(0, files.bytes - cacheInspection.filesOverlapBytes), files.issues),
+    other: usage(Math.max(0, otherBytes - otherOverlap), appDataMeasure.issues.length - database.issues - files.issues),
+    toolchain: usage(toolchain.bytes, toolchain.issues.length),
+    runtime: usage(runtime.bytes, runtime.issues.length),
+    ovms: usage(ovms.bytes, ovms.issues.length)
+  }
+
   const categories: LocalStorageCategoryUsage[] = [
-    toCategoryUsage('worktrees', worktreesMeasure.bytes, worktreesMeasure.issues.length + unknownRoots),
-    toCategoryUsage('repos', reposMeasure.bytes, reposMeasure.issues.length + unknownRoots),
-    toCategoryUsage('app_data', netAppDataBytes, appDataMeasure.issues.length),
-    toCategoryUsage('local_models', localModelsMeasure.bytes, localModelsMeasure.issues.length),
-    toCategoryUsage('dependencies', dependenciesMeasure.bytes, dependenciesMeasure.issues.length),
-    toCategoryUsage('cache_logs', cacheBytes, cacheIssueCount)
+    { key: 'worktrees', ...usage(worktreesMeasure.bytes, worktreesMeasure.issues.length + unknownRoots) },
+    { key: 'repos', ...usage(reposMeasure.bytes, reposMeasure.issues.length + unknownRoots) },
+    { key: 'app_data', ...sumUsage(breakdown.database, breakdown.files, breakdown.other) },
+    { key: 'local_models', ...usage(localModelsMeasure.bytes, localModelsMeasure.issues.length) },
+    { key: 'dependencies', ...sumUsage(breakdown.toolchain, breakdown.runtime, breakdown.ovms) },
+    { key: 'cache_logs', ...usage(cacheBytes, cacheIssueCount) }
   ]
 
   const totalBytes = categories.reduce((sum, category) => sum + (category.bytes ?? 0), 0)
@@ -135,10 +172,11 @@ export async function inspectOverview(): Promise<LocalStorageOverview> {
   return {
     disk,
     categories,
+    breakdown,
     totalBytes,
     completeness,
     paths: {
-      appDataPath: appUserData,
+      appDataPath: appDataDir,
       environmentRoots: activeRoots,
       repositoryRoots,
       homePath

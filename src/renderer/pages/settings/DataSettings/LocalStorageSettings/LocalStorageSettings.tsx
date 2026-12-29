@@ -1,7 +1,6 @@
-import { useNavigate } from '@tanstack/react-router'
-import { ChevronRight, FolderOpen, RefreshCw } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import type React from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Skeleton, Tooltip, ScrollArea } from '@cherrystudio/ui'
@@ -22,7 +21,6 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
-import type { CacheCleanupGroup } from '@shared/types/cacheCleanup'
 import type {
   LocalStorageCategoryKey,
   LocalStorageOverview,
@@ -32,45 +30,35 @@ import type {
 } from '@shared/types/localStorage'
 
 import { CLEANUP_OPTIONS, useOverviewCacheCleanup } from '../ClearCacheChecklist'
-import type { LocalStorageSubview } from '../dataPanels'
+import { LOCAL_STORAGE_SUBVIEWS, type LocalStorageSubview } from '../dataPanels'
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
 import { ClonedRepositories } from './ClonedRepositories'
 import { ManagedWorktrees } from './ManagedWorktrees'
+import { StorageBreakdown } from './StorageBreakdown'
 import { StorageDirectoryRemovalDialog } from './StorageDirectoryRemovalDialog'
-import { formatBytes, handleOpenPath, shortenHome } from './storageDisplay'
-import { initialInventory } from './StorageInventory'
+import { formatBytes, shortenHome } from './storageDisplay'
+import { initialInventory, StorageBack } from './StorageInventory'
 import { WorkspaceEnvironmentReleaseModal } from './WorkspaceEnvironmentReleaseModal'
 
 const logger = loggerService.withContext('LocalStorageSettings')
-type OverviewBarKey = Exclude<LocalStorageCategoryKey, 'cache_logs'> | CacheCleanupGroup
+const LocalModelsSection = lazy(() => import('../../DependenciesSettings/LocalModelsSection'))
 
-const OVERVIEW_CATEGORY_ORDER: readonly Exclude<LocalStorageCategoryKey, 'cache_logs'>[] = [
-  'worktrees',
-  'repos',
-  'app_data',
-  'local_models',
-  'dependencies'
-]
-
-const SEGMENT_COLORS: Record<OverviewBarKey, string> = {
+const SEGMENT_COLORS: Record<LocalStorageCategoryKey, string> = {
   worktrees: 'bg-chart-1',
   repos: 'bg-chart-4',
   app_data: 'bg-chart-3',
   local_models: 'bg-chart-2',
-  dependencies: 'bg-chart-7',
-  normal_cache: 'bg-chart-5',
-  site_data: 'bg-chart-6',
-  orphaned_data: 'bg-foreground-tertiary',
-  logs: 'bg-chart-8',
-  legacy_v1: 'bg-error'
+  dependencies: 'bg-chart-5',
+  cache_logs: 'bg-foreground-tertiary'
 }
 
-const CATEGORY_LABEL_KEYS: Record<Exclude<LocalStorageCategoryKey, 'cache_logs'>, string> = {
+const CATEGORY_LABEL_KEYS: Record<LocalStorageCategoryKey, string> = {
   worktrees: 'settings.data.local_storage.overview.worktrees',
   repos: 'settings.data.local_storage.overview.repos',
   app_data: 'settings.data.local_storage.overview.app_data',
   local_models: 'settings.dependencies.localModels.title',
-  dependencies: 'settings.dependencies.title'
+  dependencies: 'settings.dependencies.title',
+  cache_logs: 'settings.data.local_storage.overview.cache_logs'
 }
 
 interface LocalStorageSettingsProps {
@@ -81,12 +69,11 @@ interface LocalStorageSettingsProps {
 export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view, onViewChange }) => {
   const { t } = useTranslation()
   const { theme } = useTheme()
-  const navigate = useNavigate()
   const [overview, setOverview] = useState<LocalStorageOverview | null>(null)
   const [loadingOverview, setLoadingOverview] = useState(true)
   const [repos, setRepos] = useState(initialInventory)
   const [worktrees, setWorktrees] = useState(initialInventory)
-  const [hoveredSegment, setHoveredSegment] = useState<OverviewBarKey | null>(null)
+  const [hoveredSegment, setHoveredSegment] = useState<LocalStorageCategoryKey | null>(null)
   const [overviewRefreshTick, setOverviewRefreshTick] = useState(0)
   const [releaseTarget, setReleaseTarget] = useState<
     LocalStorageManagedEnvironment | LocalStorageOrphanDirectory | LocalStorageClonedRepo | null
@@ -252,78 +239,33 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     return map
   }, [overview])
 
-  const visibleCacheOptions = useMemo(
-    () => CLEANUP_OPTIONS.filter(({ group }) => cacheCleanup.visibleGroups.includes(group)),
-    [cacheCleanup.visibleGroups]
+  const cacheRows = CLEANUP_OPTIONS.filter(({ group }) => cacheCleanup.visibleGroups.includes(group)).map((option) => ({
+    ...option,
+    state: cacheCleanup.getOptionState(option.group)
+  }))
+  const cacheReady = overview !== null && cacheRows.every(({ state }) => !state.loading)
+  const cachePartial = cacheRows.some(
+    ({ state }) => state.inspection?.size.bytes == null || state.inspection.size.completeness === 'partial'
   )
-  const allCacheLoaded =
-    overview !== null &&
-    visibleCacheOptions.length > 0 &&
-    visibleCacheOptions.every(({ group }) => !cacheCleanup.getOptionState(group).loading)
-  const nonCacheBytes = OVERVIEW_CATEGORY_ORDER.reduce((sum, key) => sum + (categoryMap.get(key)?.bytes ?? 0), 0)
-  const cacheBytesSum = visibleCacheOptions.reduce(
-    (sum, { group }) => sum + (cacheCleanup.getOptionState(group).inspection?.size.bytes ?? 0),
-    0
-  )
-  const displayTotalBytes = allCacheLoaded ? nonCacheBytes + cacheBytesSum : (overview?.totalBytes ?? 0)
-  const displayCompleteness: 'complete' | 'partial' =
-    overview?.completeness === 'partial' ||
-    (!allCacheLoaded && !overview) ||
-    visibleCacheOptions.some(({ group }) => {
-      const state = cacheCleanup.getOptionState(group)
-      return (
-        !state.loading && (state.inspection?.size.bytes === null || state.inspection?.size.completeness === 'partial')
-      )
-    })
-      ? 'partial'
-      : 'complete'
-
-  const barSegments: Array<{ key: OverviewBarKey; label: string; bytes: number; color: string }> = [
-    ...OVERVIEW_CATEGORY_ORDER.map((key) => ({
-      key,
-      label: t(CATEGORY_LABEL_KEYS[key]),
-      bytes: categoryMap.get(key)?.bytes ?? 0,
-      color: SEGMENT_COLORS[key]
-    })),
-    ...(allCacheLoaded
-      ? visibleCacheOptions.map(({ group, titleKey }) => ({
-          key: group,
-          label: t(titleKey),
-          bytes: cacheCleanup.getOptionState(group).inspection?.size.bytes ?? 0,
-          color: SEGMENT_COLORS[group]
-        }))
-      : (categoryMap.get('cache_logs')?.bytes ?? 0) > 0
-        ? [
-            {
-              key: 'normal_cache' as const,
-              label: t('settings.data.local_storage.overview.cache_logs'),
-              bytes: categoryMap.get('cache_logs')?.bytes ?? 0,
-              color: SEGMENT_COLORS.normal_cache
-            }
-          ]
-        : [])
-  ]
-  const worktreesRoot = overview?.paths.environmentRoots.length === 1 ? overview.paths.environmentRoots[0] : undefined
-  const renderCategoryMetric = (key: Exclude<LocalStorageCategoryKey, 'cache_logs'>) => {
-    const cat = categoryMap.get(key)
-    const sizeLabel = !cat
-      ? loadingOverview
-        ? '—'
-        : unavailableText
-      : formatBytes(cat.bytes, cat.completeness, unavailableText)
-    const pct = displayTotalBytes > 0 && cat?.bytes != null ? Math.round((cat.bytes / displayTotalBytes) * 100) : 0
-    return (
-      <div className="flex shrink-0 items-baseline justify-end gap-1.5">
-        <span className="text-[13px] font-medium tabular-nums text-foreground">{sizeLabel}</span>
-        <span className="w-8 text-right text-xs tabular-nums text-muted-foreground">{pct >= 1 ? `${pct}%` : ''}</span>
-      </div>
-    )
+  const cacheBytes = cacheReady
+    ? cacheRows.reduce((sum, { state }) => sum + (state.inspection?.size.bytes ?? 0), 0)
+    : (categoryMap.get('cache_logs')?.bytes ?? 0)
+  const segments = [...LOCAL_STORAGE_SUBVIEWS, 'cache_logs' as const].map((key) => ({
+    key,
+    bytes: key === 'cache_logs' ? cacheBytes : (categoryMap.get(key)?.bytes ?? 0),
+    partial: key === 'cache_logs' && cacheReady ? cachePartial : categoryMap.get(key)?.completeness === 'partial'
+  }))
+  const displayTotalBytes = cacheReady
+    ? segments.reduce((sum, part) => sum + part.bytes, 0)
+    : (overview?.totalBytes ?? 0)
+  const displayCompleteness =
+    overview?.completeness === 'partial' || (cacheReady && cachePartial) ? 'partial' : 'complete'
+  const models = categoryMap.get('local_models')
+  const back = () => onViewChange(undefined)
+  const backAndRefresh = () => {
+    back()
+    refreshAll()
   }
-
-  const overviewRowClassName = (key: OverviewBarKey) =>
-    cn('-mx-2 rounded-md px-2 py-1.5 transition-colors duration-150', hoveredSegment === key && 'bg-muted/40')
-
-  const overviewActionsClassName = 'flex shrink-0 items-center justify-end gap-1.5 @lg/settings:w-48'
 
   return (
     <>
@@ -333,7 +275,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
           state={repos}
           onChange={setRepos}
           overview={overview}
-          onBack={() => onViewChange(undefined)}
+          onBack={back}
           refreshTick={overviewRefreshTick}
         />
       ) : view === 'worktrees' ? (
@@ -341,307 +283,240 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
           state={worktrees}
           onChange={setWorktrees}
           overview={overview}
-          onBack={() => onViewChange(undefined)}
+          onBack={back}
           onRelease={setReleaseTarget}
           onCleanSafe={handleCleanSafe}
           cleaningSafe={cleaningSafe}
           refreshAll={refreshAll}
           refreshTick={overviewRefreshTick}
         />
+      ) : view === 'local_models' ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <StorageBack onBack={backAndRefresh} />
+            {models && (
+              <span className="mb-2 px-4 text-xs tabular-nums text-muted-foreground">
+                {t('settings.usage.rollup.total')} {formatBytes(models.bytes, models.completeness, unavailableText)}
+              </span>
+            )}
+          </div>
+          <Suspense fallback={<Skeleton className="mx-4 h-12" />}>
+            <div className="min-h-0 flex-1">
+              <LocalModelsSection initialView="local" />
+            </div>
+          </Suspense>
+        </>
+      ) : view ? (
+        <StorageBreakdown
+          view={view}
+          overview={overview}
+          loading={loadingOverview}
+          refresh={refreshAll}
+          onBack={view === 'dependencies' ? backAndRefresh : back}
+        />
       ) : (
         <>
           <SettingsPageHeader
-            title={t('settings.data.local_storage.title')}
-            help={t('settings.data.local_storage.help')}
-            className="mb-5"
-          />
-
-          {/* Group 1: Storage Overview */}
-          <SettingGroup
-            id="setting-data-local-storage-overview"
-            theme={theme}
-            variant="plain"
-            className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-              <div className="flex items-center gap-1">
-                <SettingTitle role="heading" aria-level={2}>
-                  {t('settings.data.local_storage.overview.title')}
-                </SettingTitle>
+            title={
+              <>
+                {t('settings.data.local_storage.title')}
                 <Tooltip content={t('settings.data.local_storage.action.refresh')} asChild>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-7 text-muted-foreground hover:text-foreground"
+                    className="size-7 text-muted-foreground"
                     aria-label={t('settings.data.local_storage.overview.refresh_aria')}
                     onClick={refreshAll}
-                    disabled={loadingOverview}>
+                    disabled={loadingOverview || cacheCleanup.cleaning}>
                     <RefreshCw className={cn('size-3.5', loadingOverview && 'animate-spin')} />
                   </Button>
                 </Tooltip>
-              </div>
-              {overview && (
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {overview.disk.freeBytes !== null
-                    ? t('settings.data.local_storage.overview.summary_with_free', {
-                        total: formatBytes(displayTotalBytes, displayCompleteness, unavailableText),
-                        free: formatFileSize(overview.disk.freeBytes)
-                      })
-                    : t('settings.data.local_storage.overview.summary', {
-                        total: formatBytes(displayTotalBytes, displayCompleteness, unavailableText)
+              </>
+            }
+            help={t('settings.data.local_storage.help')}
+          />
+          <SettingGroup
+            id="setting-data-local-storage-overview"
+            theme={theme}
+            variant="plain"
+            className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}>
+            {!overview && !loadingOverview ? (
+              <SettingRow role="alert" className="mb-5 text-sm text-muted-foreground">
+                {t('settings.data.local_storage.toast.load_failed')}
+                <Button size="sm" variant="outline" onClick={refreshAll}>
+                  {t('common.retry')}
+                </Button>
+              </SettingRow>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="text-[13px] text-muted-foreground">
+                      {t('settings.data.local_storage.overview.used')}
+                    </span>
+                    {overview ? (
+                      <span className="text-2xl font-semibold tracking-tight tabular-nums">
+                        {formatBytes(displayTotalBytes, displayCompleteness, unavailableText)}
+                      </span>
+                    ) : (
+                      <Skeleton className="h-7 w-24" />
+                    )}
+                  </div>
+                  {overview?.disk.freeBytes != null && (
+                    <span className="text-[13px] tabular-nums text-muted-foreground">
+                      {t('settings.data.local_storage.overview.free', {
+                        size: formatFileSize(overview.disk.freeBytes)
                       })}
+                    </span>
+                  )}
+                </div>
+                {overview ? (
+                  <div className="mt-3 mb-6 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-muted/60">
+                    {segments.map(
+                      ({ key, bytes, partial }) =>
+                        bytes > 0 && (
+                          <Tooltip
+                            key={key}
+                            asChild
+                            content={
+                              t(CATEGORY_LABEL_KEYS[key]) +
+                              ' · ' +
+                              formatBytes(bytes, partial ? 'partial' : 'complete', unavailableText)
+                            }>
+                            <div
+                              className={cn(
+                                'h-full min-w-1 transition-opacity',
+                                SEGMENT_COLORS[key],
+                                hoveredSegment && hoveredSegment !== key && 'opacity-25'
+                              )}
+                              style={{ flexGrow: bytes }}
+                              onMouseEnter={() => setHoveredSegment(key)}
+                              onMouseLeave={() => setHoveredSegment(null)}
+                            />
+                          </Tooltip>
+                        )
+                    )}
+                  </div>
+                ) : (
+                  <Skeleton className="mt-3 mb-6 h-2.5 w-full rounded-full" />
+                )}
+              </>
+            )}
+            <SettingTitle role="heading" aria-level={2} className="mb-2">
+              {t('settings.data.local_storage.overview.categories')}
+            </SettingTitle>
+            {LOCAL_STORAGE_SUBVIEWS.map((key) => {
+              const category = categoryMap.get(key)
+              return (
+                <div key={key}>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                  <button
+                    type="button"
+                    id={key === 'repos' ? 'setting-data-local-storage-repos' : undefined}
+                    className={cn(
+                      'group -mx-2 flex w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-start text-[13px] transition-colors hover:bg-muted/40 focus-visible:bg-muted/40',
+                      hoveredSegment === key && 'bg-muted/40'
+                    )}
+                    onMouseEnter={() => setHoveredSegment(key)}
+                    onMouseLeave={() => setHoveredSegment(null)}
+                    onFocus={() => setHoveredSegment(key)}
+                    onBlur={() => setHoveredSegment(null)}
+                    onClick={() => onViewChange(key)}>
+                    <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS[key])} />
+                    <span className="min-w-0 flex-1 wrap-anywhere">{t(CATEGORY_LABEL_KEYS[key])}</span>
+                    <span className="shrink-0 font-medium tabular-nums">
+                      {category ? (
+                        formatBytes(category.bytes, category.completeness, unavailableText)
+                      ) : loadingOverview ? (
+                        <Skeleton className="h-4 w-16" />
+                      ) : (
+                        unavailableText
+                      )}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground group-hover:text-foreground @lg/settings:ms-4">
+                      {t(
+                        key === 'app_data'
+                          ? 'settings.data.local_storage.action.view'
+                          : 'settings.data.local_storage.action.manage'
+                      )}
+                      <ChevronRight className="size-3.5 rtl:rotate-180" />
+                    </span>
+                  </button>
+                </div>
+              )
+            })}
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </SettingGroup>
+
+          <SettingGroup
+            id="setting-data-local-storage-clear-cache"
+            theme={theme}
+            variant="plain"
+            className={cn(dataSettingsFirstGroupClassName, 'scroll-mt-6')}
+            onMouseEnter={() => setHoveredSegment('cache_logs')}
+            onMouseLeave={() => setHoveredSegment(null)}>
+            <SettingTitle role="heading" aria-level={2} className="mb-2 flex-wrap gap-2">
+              <span className="flex items-center gap-2.5">
+                <span className={cn('size-2 rounded-full', SEGMENT_COLORS.cache_logs)} />
+                {t('settings.data.local_storage.overview.cache_logs')}
+              </span>
+              {cacheReady && (
+                <span role="status" className="text-xs font-normal tabular-nums text-muted-foreground">
+                  {cachePartial
+                    ? t('settings.data.clear_cache.total_partial', { size: formatFileSize(cacheBytes) })
+                    : t('settings.data.local_storage.estimated', { size: formatFileSize(cacheBytes) })}
                 </span>
               )}
-            </div>
-            <SettingDivider className={settingsFlatDividerClassName} />
-
-            {/* Capacity Bar */}
-            <div className="py-2.5">
-              {loadingOverview && !overview ? (
-                <Skeleton className="h-2.5 w-full rounded-full" />
-              ) : (
-                <div className="flex h-2.5 w-full gap-1 overflow-hidden rounded-full bg-muted/60">
-                  {displayTotalBytes > 0 &&
-                    barSegments.map((segment) => {
-                      if (segment.bytes <= 0) return null
-                      const dimmed = hoveredSegment !== null && hoveredSegment !== segment.key
-                      return (
-                        <div
-                          key={segment.key}
-                          onMouseEnter={() => setHoveredSegment(segment.key)}
-                          onMouseLeave={() => setHoveredSegment(null)}
-                          className={cn(
-                            'h-full min-w-1.5 rounded-full transition-all duration-200',
-                            segment.color,
-                            dimmed && 'opacity-25'
-                          )}
-                          style={{ flexGrow: segment.bytes }}
-                          title={`${segment.label}: ${formatFileSize(segment.bytes)}`}
-                        />
-                      )
-                    })}
+            </SettingTitle>
+            {cacheRows.map((row) => {
+              const { group, titleKey, descriptionKey, state } = row
+              const size = state.inspection?.size
+              const disabled =
+                !size ||
+                state.loading ||
+                cacheCleanup.cleaning ||
+                (group !== 'legacy_v1' && size.bytes === 0 && size.completeness === 'complete')
+              const warn = group === 'site_data' || group === 'legacy_v1'
+              return (
+                <div key={group} data-testid={`local-storage-cache-${group}`}>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                  <SettingRow className="py-1">
+                    <div className="min-w-0 flex-1 basis-36">
+                      <SettingRowTitle id={`storage-cache-label-${group}`}>
+                        {t(titleKey)}
+                        {!warn && <HelpTooltip content={t(descriptionKey)} />}
+                      </SettingRowTitle>
+                      {warn && <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(descriptionKey)}</p>}
+                    </div>
+                    <div className="ms-auto flex max-w-full items-center gap-4">
+                      <span className="flex items-center gap-1 text-end text-[13px] tabular-nums">
+                        {cacheCleanup.renderSize(state)}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className={cn(
+                          'h-8 shrink-0',
+                          warn && 'hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive'
+                        )}
+                        aria-describedby={`storage-cache-label-${group}`}
+                        disabled={disabled}
+                        loading={cacheCleanup.cleaningGroup === group}
+                        onClick={() => void cacheCleanup.clearSingleGroup(row)}>
+                        {t('common.clear')}
+                      </Button>
+                    </div>
+                  </SettingRow>
                 </div>
-              )}
-            </div>
+              )
+            })}
             <SettingDivider className={settingsFlatDividerClassName} />
-
-            {/* Worktrees row */}
-            <SettingRow
-              className={cn(overviewRowClassName('worktrees'), 'cursor-pointer')}
-              onMouseEnter={() => setHoveredSegment('worktrees')}
-              onMouseLeave={() => setHoveredSegment(null)}
-              onClick={() => onViewChange('worktrees')}>
-              <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
-                <SettingRowTitle className="shrink-0 gap-2">
-                  <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.worktrees)} />
-                  <span>{t('settings.data.local_storage.overview.worktrees')}</span>
-                </SettingRowTitle>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                {renderCategoryMetric('worktrees')}
-                <div className={overviewActionsClassName}>
-                  <Tooltip content={t('common.open')} asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-8 text-muted-foreground hover:text-foreground"
-                      aria-label={t('common.open')}
-                      disabled={!worktreesRoot}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        handleOpenPath(worktreesRoot)
-                      }}>
-                      <FolderOpen className="size-4" />
-                    </Button>
-                  </Tooltip>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onViewChange('worktrees')
-                    }}>
-                    <span>{t('settings.data.local_storage.action.manage')}</span>
-                    <ChevronRight className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </SettingRow>
-            <SettingDivider className={settingsFlatDividerClassName} />
-
-            <SettingRow
-              id="setting-data-local-storage-repos"
-              className={cn(overviewRowClassName('repos'), 'cursor-pointer')}
-              onClick={() => onViewChange('repos')}>
-              <SettingRowTitle className="gap-2">
-                <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.repos)} />
-                {t('settings.data.local_storage.repos.title')}
-              </SettingRowTitle>
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                {renderCategoryMetric('repos')}
-                <div className={overviewActionsClassName}>
-                  <Button type="button" variant="outline" size="sm" className="h-8 gap-1">
-                    {t('settings.data.local_storage.action.manage')}
-                    <ChevronRight className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </SettingRow>
-            <SettingDivider className={settingsFlatDividerClassName} />
-
-            {/* App data row */}
-            <SettingRow
-              className={overviewRowClassName('app_data')}
-              onMouseEnter={() => setHoveredSegment('app_data')}
-              onMouseLeave={() => setHoveredSegment(null)}>
-              <SettingRowTitle className="gap-2">
-                <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.app_data)} />
-                <span>{t('settings.data.local_storage.overview.app_data')}</span>
-              </SettingRowTitle>
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                {renderCategoryMetric('app_data')}
-                <div className={overviewActionsClassName}>
-                  <Tooltip content={t('common.open')} asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-8 text-muted-foreground hover:text-foreground"
-                      aria-label={t('common.open')}
-                      disabled={!overview?.paths.appDataPath}
-                      onClick={() => handleOpenPath(overview?.paths.appDataPath)}>
-                      <FolderOpen className="size-4" />
-                    </Button>
-                  </Tooltip>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8"
-                    onClick={() => void navigate({ to: '/settings/data', search: { panel: 'data' }, replace: true })}>
-                    {t('settings.data.data.title')}
-                  </Button>
-                </div>
-              </div>
-            </SettingRow>
-            <SettingDivider className={settingsFlatDividerClassName} />
-
-            {/* Local Models row */}
-            <SettingRow
-              className={overviewRowClassName('local_models')}
-              onMouseEnter={() => setHoveredSegment('local_models')}
-              onMouseLeave={() => setHoveredSegment(null)}>
-              <SettingRowTitle className="gap-2">
-                <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.local_models)} />
-                <span>{t('settings.dependencies.localModels.title')}</span>
-              </SettingRowTitle>
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                {renderCategoryMetric('local_models')}
-                <div className={overviewActionsClassName}>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8"
-                    onClick={() => void navigate({ to: '/settings/local-models' })}>
-                    {t('settings.dependencies.localModels.title')}
-                  </Button>
-                </div>
-              </div>
-            </SettingRow>
-            <SettingDivider className={settingsFlatDividerClassName} />
-
-            {/* Dependencies / Local Tools row */}
-            <SettingRow
-              className={overviewRowClassName('dependencies')}
-              onMouseEnter={() => setHoveredSegment('dependencies')}
-              onMouseLeave={() => setHoveredSegment(null)}>
-              <SettingRowTitle className="gap-2">
-                <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS.dependencies)} />
-                <span>{t('settings.dependencies.title')}</span>
-              </SettingRowTitle>
-              <div className="ml-auto flex shrink-0 items-center gap-3">
-                {renderCategoryMetric('dependencies')}
-                <div className={overviewActionsClassName}>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8"
-                    onClick={() => void navigate({ to: '/settings/dependencies' })}>
-                    {t('settings.dependencies.title')}
-                  </Button>
-                </div>
-              </div>
-            </SettingRow>
-            <SettingDivider className={settingsFlatDividerClassName} />
-
-            {/* Cache & Logs rows expanded directly inside Storage Overview */}
-            <div id="setting-data-local-storage-clear-cache" className="scroll-mt-6">
-              {visibleCacheOptions.map(({ group, titleKey, descriptionKey }) => {
-                const effectiveState = cacheCleanup.getOptionState(group)
-                const effectiveInspection = effectiveState.inspection
-                const bytes = effectiveInspection?.size.bytes ?? null
-                const pct = displayTotalBytes > 0 && bytes != null ? Math.round((bytes / displayTotalBytes) * 100) : 0
-                const isRowDisabled =
-                  !overview ||
-                  effectiveState.loading ||
-                  cacheCleanup.cleaning ||
-                  (group !== 'legacy_v1' &&
-                    effectiveInspection?.size.bytes === 0 &&
-                    effectiveInspection.size.completeness === 'complete')
-
-                return (
-                  <div key={group} data-testid={`local-storage-cache-${group}`}>
-                    <SettingRow
-                      className={overviewRowClassName(group)}
-                      onMouseEnter={() => setHoveredSegment(group)}
-                      onMouseLeave={() => setHoveredSegment(null)}>
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                        <SettingRowTitle className="shrink-0 gap-2">
-                          <span className={cn('size-2 shrink-0 rounded-full', SEGMENT_COLORS[group])} />
-                          <span>{t(titleKey)}</span>
-                        </SettingRowTitle>
-                        <HelpTooltip content={t(descriptionKey)} />
-                      </div>
-                      <div className="ml-auto flex shrink-0 items-center gap-3">
-                        <div className="flex shrink-0 items-baseline justify-end gap-1.5">
-                          <span className="flex items-center gap-1 text-[13px] font-medium tabular-nums text-foreground">
-                            {cacheCleanup.renderSize(effectiveState)}
-                          </span>
-                          <span className="w-8 text-right text-xs tabular-nums text-muted-foreground">
-                            {pct >= 1 ? `${pct}%` : ''}
-                          </span>
-                        </div>
-                        <div className={overviewActionsClassName}>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className={cn(
-                              'h-8',
-                              group === 'legacy_v1' &&
-                                'hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive'
-                            )}
-                            disabled={isRowDisabled}
-                            loading={cacheCleanup.cleaningGroup === group}
-                            onClick={() => void cacheCleanup.clearSingleGroup(group)}>
-                            {t('common.clear')}
-                          </Button>
-                        </div>
-                      </div>
-                    </SettingRow>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </div>
-                )
-              })}
-            </div>
           </SettingGroup>
         </>
       )}
+
       {releaseTarget &&
         ('status' in releaseTarget ? (
           <WorkspaceEnvironmentReleaseModal
