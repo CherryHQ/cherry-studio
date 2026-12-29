@@ -1260,3 +1260,58 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
     ).toBeUndefined()
   })
 })
+
+describe('whitelisted invalid tool schema summary (#30752)', () => {
+  const rawMessage =
+    'Invalid schema for function \'mcp__s1__proteus_layout_rows\': at \'/properties/groups/items/anyOf/0/properties/start/items\': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"'
+
+  it('preserves a safe tool-name summary when DeepSeek embeds a JSON array fragment', () => {
+    const responseBody = JSON.stringify({ error: { message: rawMessage } })
+    const summaryFromBody = getSafeProviderErrorMessage({ responseBody })
+    expect(summaryFromBody).toContain('mcp__s1__proteus_layout_rows')
+    expect(summaryFromBody).toContain('/properties/groups/items/anyOf/0/properties/start/items')
+    expect(summaryFromBody).not.toContain('[{"type":"number"}')
+
+    const summaryFromPrefixed = getSafeProviderErrorMessage({ message: `API Error: 400 ${rawMessage}` })
+    expect(summaryFromPrefixed).toContain('mcp__s1__proteus_layout_rows')
+    expect(summaryFromPrefixed).toContain('/properties/groups/items/anyOf/0/properties/start/items')
+    expect(summaryFromPrefixed).not.toContain('[{"type":"number"}')
+
+    const serialized = serializeNestedProviderError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://api.deepseek.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody
+      })
+    )
+    expect(serialized).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+    expect((serialized as Record<string, unknown>).message).toContain('mcp__s1__proteus_layout_rows')
+    expect((serialized as Record<string, unknown>).message).toContain(
+      '/properties/groups/items/anyOf/0/properties/start/items'
+    )
+    expect(String((serialized as Record<string, unknown>).message)).not.toContain('[{"type":"number"}')
+  })
+
+  it('keeps arbitrary JSON containers redacted without the whitelisted header', () => {
+    expect(
+      getSafeProviderErrorMessage({
+        responseBody: JSON.stringify({ error: { message: 'bad input: [{"type":"number"},{"type":"number"}]' } })
+      })
+    ).toBe('')
+    expect(
+      getSafeProviderErrorMessage({
+        message: `API Error: 400 ${JSON.stringify({ prompt: rawMessage })}`
+      })
+    ).toBe('')
+    expect(
+      getSafeProviderErrorMessage({
+        message: `API Error: 400 {"error":{"message":"${rawMessage}`
+      })
+    ).toBe('')
+  })
+})

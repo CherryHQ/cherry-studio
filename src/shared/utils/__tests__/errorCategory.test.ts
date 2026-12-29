@@ -4,12 +4,15 @@ import {
   classifyErrorCategory,
   extractHttpStatus,
   extractProviderRequestStatus,
+  formatSafeInvalidToolSchemaSummary,
   isDashScopeModerationError,
   isIncompleteMaxOutputTokensError,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
-  parseInsufficientCreditMaxTokens
+  isToolSchemaRejectionMessage,
+  parseInsufficientCreditMaxTokens,
+  parseInvalidToolSchemaFunctionName
 } from '../errorCategory'
 
 describe('Work incomplete output limits', () => {
@@ -1388,5 +1391,34 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
 describe('classifyErrorCategory refusal finish reason', () => {
   it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
     expect(classifyErrorCategory({ finishReason })).toBe('content')
+  })
+})
+
+describe('provider tool schema rejection naming MCP tool ids (#30752)', () => {
+  const deepseekTupleRejection =
+    'API Error: 400 Invalid schema for function \'mcp__s1__proteus_layout_rows\': at \'/properties/groups/items/anyOf/0/properties/start/items\': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"'
+
+  it('classifies DeepSeek MCP tool schema 400 as bad_request instead of mcp connection failure', () => {
+    expect(isMcpErrorMessage(deepseekTupleRejection)).toBe(false)
+    expect(classifyErrorCategory({ text: deepseekTupleRejection, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: deepseekTupleRejection })).toBe('bad_request')
+  })
+
+  it('keeps genuine MCP connection failures mentioning proteus_layout_rows as mcp', () => {
+    const connFailure = 'MCP connection failed: ConnectionRefused (tool mcp__s1__proteus_layout_rows)'
+    expect(isMcpErrorMessage(connFailure)).toBe(true)
+    expect(classifyErrorCategory({ text: connFailure })).toBe('mcp')
+  })
+
+  it('extracts function names and builds safe summaries for function and tool variants', () => {
+    expect(parseInvalidToolSchemaFunctionName(deepseekTupleRejection)).toBe('mcp__s1__proteus_layout_rows')
+    expect(formatSafeInvalidToolSchemaSummary(deepseekTupleRejection)).toBe(
+      "Invalid schema for function 'mcp__s1__proteus_layout_rows' at '/properties/groups/items/anyOf/0/properties/start/items'"
+    )
+    const toolVariant = "Invalid schema for tool \\'mcp__s1__other_tool\\': bad type"
+    expect(parseInvalidToolSchemaFunctionName(toolVariant)).toBe('mcp__s1__other_tool')
+    expect(formatSafeInvalidToolSchemaSummary(toolVariant)).toBe("Invalid schema for tool 'mcp__s1__other_tool'")
+    expect(isToolSchemaRejectionMessage(toolVariant)).toBe(true)
+    expect(parseInvalidToolSchemaFunctionName("Invalid schema for function 'bad name with spaces'")).toBeUndefined()
   })
 })

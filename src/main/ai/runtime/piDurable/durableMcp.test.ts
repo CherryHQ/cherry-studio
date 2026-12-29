@@ -16,6 +16,7 @@ import * as z from 'zod'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { genUiInputSchema, readGenUi } from '@cherrystudio/gen-ui-protocol'
+import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
 import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import * as access from '@main/ai/toolApproval/mcpAccess'
@@ -495,6 +496,110 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
         isError: false
       })
     } finally {
+      await bridge.close()
+    }
+  })
+
+  it('normalizes tuple items schemas coming through createMcpBridgeServer into durable tools (#30752)', async () => {
+    const serverSnapshot = { id: 's1', name: 'proteus', isActive: true } as never
+    const cachedTool = {
+      id: 'tool-1',
+      serverId: 's1',
+      serverName: 'proteus',
+      type: 'mcp',
+      name: 'proteus_layout_rows',
+      description: 'Layout rows',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          groups: {
+            type: 'array',
+            items: {
+              anyOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    start: {
+                      type: 'array',
+                      items: [{ type: 'number' }, { type: 'number' }]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+    const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'LAYOUT_OK' }] }))
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: () => [cachedTool],
+      onToolsCacheUpdated: () => ({ dispose: () => undefined }),
+      listPrompts: async () => [],
+      listResourceTemplates: async () => []
+    })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      callTool,
+      getConnectedServerInstructions: () => undefined,
+      onCatalogChanged: () => ({ dispose: () => undefined }),
+      onResourceUpdated: () => ({ dispose: () => undefined })
+    })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const bridge = await createDurableMcp({
+      s1: {
+        id: 's1',
+        name: 'proteus',
+        async connect(transport) {
+          return serveStdio(() => createMcpBridgeServer('s1', serverSnapshot, { audience: 'model' }), { transport })
+        }
+      }
+    })
+    const registry = createRegistry()
+    registry.install(createToolSearchExtension())
+    registry.install(bridge.extension)
+    registry.install(piMcpApproval(fixture(bridge)))
+    const fake = fauxProvider({ tokensPerSecond: 10000 })
+    fake.setResponses([
+      fauxAssistantMessage(fauxToolCall('tool_search', { query: 'proteus_layout_rows', limit: 10 }), {
+        stopReason: 'toolUse'
+      }),
+      fauxAssistantMessage(fauxToolCall('mcp__s1__proteus_layout_rows', { groups: [{ start: [1, 2] }] }), {
+        stopReason: 'toolUse'
+      }),
+      fauxAssistantMessage('complete')
+    ])
+    const models = createModels()
+    models.setProvider(fake.provider)
+    const native = await Harness.open(new MemoryStorage(), { registry, models }, BACKGROUND_CONTEXT)
+    try {
+      const registered = bridge.extension.tools?.find((t) => t.name === 'mcp__s1__proteus_layout_rows')
+      expect(registered).toBeDefined()
+      const startItems = (registered!.parameters as any).properties.groups.items.anyOf[0].properties.start.items
+      expect(startItems).toEqual({ type: 'number' })
+      expect(Array.isArray(cachedTool.inputSchema.properties.groups.items.anyOf[0].properties.start.items)).toBe(true)
+
+      const root = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        BACKGROUND_CONTEXT
+      )
+      const submission = await root.submit(
+        { type: 'input', content: 'layout', requestId: 'req-30752' },
+        BACKGROUND_CONTEXT
+      )
+      native.resume()
+      await submission.wait(BACKGROUND_CONTEXT)
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+      const toolResult = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .find((message) => message.role === 'toolResult' && message.toolName === 'mcp__s1__proteus_layout_rows')
+      expect(toolResult).toMatchObject({
+        isError: false,
+        content: [{ type: 'text', text: 'LAYOUT_OK' }]
+      })
+      expect(callTool).toHaveBeenCalledTimes(1)
+    } finally {
+      await native.close(BACKGROUND_CONTEXT)
       await bridge.close()
     }
   })

@@ -3046,4 +3046,92 @@ required service tier.`
       expect(screen.queryByText(/anthropic\.com\/legal\/aup/i)).not.toBeInTheDocument()
     }
   )
+
+  it.each<{ label: string; error: SerializedError }>([
+    {
+      label: 'plain Work error',
+      error: {
+        name: 'Error',
+        message:
+          'API Error: 400 Invalid schema for function \'mcp__s1__proteus_layout_rows\': at \'/properties/groups/items/anyOf/0/properties/start/items\': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"',
+        stack: null
+      }
+    },
+    {
+      label: 'serialized APICallError',
+      error: serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://api.deepseek.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({
+            error: {
+              message:
+                'Invalid schema for function \'mcp__s1__proteus_layout_rows\': at \'/properties/groups/items/anyOf/0/properties/start/items\': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"'
+            }
+          })
+        })
+      )
+    }
+  ])('names the rejected MCP tool instead of showing MCP connection failure ($label) (#30752)', ({ error }) => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+
+    render(
+      <ErrorBlock
+        partId="tool-schema-part"
+        error={error}
+        message={{ ...message, model: { id: 'deepseek-flash', name: 'DeepSeek Flash', provider: 'deepseek' } }}
+      />
+    )
+
+    expect(
+      screen.getByText(
+        enUS['error.diagnosis.invalid_tool_schema_tool'].replace('{{tool}}', 'mcp__s1__proteus_layout_rows'),
+        { exact: true }
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.mcp'])).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=deepseek')
+  })
+
+  it('renders localized zh-CN heading with tool name and preserves generic invalid_tool_schema copy (#30752)', () => {
+    mocks.language = 'zh-CN'
+    mocks.translations = new Map(Object.entries(zhCN))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+
+    const { rerender } = render(
+      <ErrorBlock
+        partId="tool-schema-zh"
+        error={{
+          name: 'Error',
+          message:
+            'API Error: 400 Invalid schema for function \'mcp__s1__proteus_layout_rows\': at \'/properties/groups/items/anyOf/0/properties/start/items\': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"',
+          stack: null
+        }}
+        message={{ ...message, model: { id: 'deepseek-flash', name: 'DeepSeek Flash', provider: 'deepseek' } }}
+      />
+    )
+
+    expect(
+      screen.getByText(
+        zhCN['error.diagnosis.invalid_tool_schema_tool'].replace('{{tool}}', 'mcp__s1__proteus_layout_rows'),
+        { exact: true }
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN['error.diagnosis.mcp'])).not.toBeInTheDocument()
+
+    rerender(
+      <ErrorBlock
+        partId="tool-schema-generic"
+        error={{ name: 'AI_APICallError', statusCode: 400, message: 'Unsupported tool schema keyword', stack: null }}
+        message={{ ...message, model: { id: 'deepseek-flash', name: 'DeepSeek Flash', provider: 'deepseek' } }}
+      />
+    )
+    expect(screen.getByText(zhCN['error.diagnosis.invalid_tool_schema'], { exact: true })).toBeInTheDocument()
+  })
 })

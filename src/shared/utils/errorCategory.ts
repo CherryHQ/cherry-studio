@@ -158,12 +158,44 @@ export function isInvalidInlineImageMessage(message: string, status?: number): b
   return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
 }
 
+const INVALID_TOOL_SCHEMA_FUNCTION_RE =
+  /\binvalid schema for (function|tool)\s+\\?(['"`])([A-Za-z0-9_.:/-]{1,128})\\?\2(?::\s*at\s+\\?(['"`])(\/[A-Za-z0-9_./~-]{1,256})\\?\4)?/i
+
+const TOOL_SCHEMA_REJECTION_PATTERNS = [
+  INVALID_TOOL_SCHEMA_FUNCTION_RE,
+  /\binvalid (?:tool|function) schema\b/i,
+  /\bunsupported tool schema keyword\b/i,
+  /\btools\[\d+\]\.function\.parameters\S*\s+contains unsupported field\b/i,
+  /\btools\.\d+\.(?:custom\.)?input_schema\b/i
+]
+
+export function parseInvalidToolSchemaFunctionName(text: string): string | undefined {
+  return INVALID_TOOL_SCHEMA_FUNCTION_RE.exec(text)?.[3]
+}
+
+export function formatSafeInvalidToolSchemaSummary(text: string): string | undefined {
+  const match = INVALID_TOOL_SCHEMA_FUNCTION_RE.exec(text)
+  if (!match) return undefined
+  const kind = match[1].toLowerCase()
+  const name = match[3]
+  const pointer = match[5]
+  return pointer ? `Invalid schema for ${kind} '${name}' at '${pointer}'` : `Invalid schema for ${kind} '${name}'`
+}
+
+export function isToolSchemaRejectionMessage(message: string): boolean {
+  const msg = message.toLowerCase()
+  if (msg.includes('cannot be removed safely') || msg.includes('has an invalid maxlength')) {
+    return true
+  }
+  return TOOL_SCHEMA_REJECTION_PATTERNS.some((pattern) => pattern.test(message))
+}
+
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
-  // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
-  // request-validation failures, not connection failures (#26754).
-  if (msg.includes('cannot be removed safely') || msg.includes('has an invalid maxlength')) {
+  // Tool-schema rejections may name MCP tool ids (mcp__server__tool) but are
+  // request-validation failures, not MCP connection failures (#26754, #30752).
+  if (isToolSchemaRejectionMessage(message)) {
     return false
   }
 

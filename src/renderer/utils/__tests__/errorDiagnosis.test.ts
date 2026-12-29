@@ -314,6 +314,25 @@ required service tier.`,
       expect(callArgs.prompt).toContain('anthropic')
       expect(callArgs.prompt).toContain('claude-sonnet-4-5')
     })
+
+    it('routes DeepSeek MCP tool schema 400 to tool-schema context instead of MCP connection failure (#30752)', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'bad_request', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          statusCode: 400,
+          providerId: 'deepseek',
+          message:
+            'API Error: 400 Invalid schema for function \'mcp__s1__proteus_layout_rows\': at \'/properties/groups/items/anyOf/0/properties/start/items\': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"'
+        }),
+        'en'
+      )
+
+      const callArgs = requestInput()
+      expect(callArgs.system).toContain('mcp__s1__proteus_layout_rows')
+      expect(callArgs.system).not.toContain('MCP (Model Context Protocol) server error')
+      expect(callArgs.system).not.toContain('server not started')
+    })
   })
 
   it('blocks both diagnosis entry points when data collection is off', async () => {

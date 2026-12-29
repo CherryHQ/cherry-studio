@@ -18,6 +18,7 @@ import {
   type ErrorCategory,
   getClaudeCodeExitCategory,
   getClaudeCodeExitInfo,
+  getInvalidToolSchemaToolName,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
@@ -245,6 +246,13 @@ const MessageErrorInfo: React.FC<{
     return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
   }, [classification.category, error, errorMessage])
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
+  const rejectedToolName = useMemo(
+    () =>
+      classification.i18nKey === 'error.diagnosis.invalid_tool_schema'
+        ? getInvalidToolSchemaToolName(error)
+        : undefined,
+    [classification.i18nKey, error]
+  )
   const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, classification.category)
   const cherryCloudQuotaRejection = cloudPresentation.quota
   const cherryCloudQuotaText = cherryCloudQuotaRejection ? cloudPresentation.text : ''
@@ -278,6 +286,9 @@ const MessageErrorInfo: React.FC<{
         affordable: String(creditReservation.affordable)
       })
     }
+    if (rejectedToolName) {
+      return t('error.diagnosis.invalid_tool_schema_tool', { tool: rejectedToolName })
+    }
     return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
   }, [
     cherryCloudQuotaRejection,
@@ -288,6 +299,7 @@ const MessageErrorInfo: React.FC<{
     error,
     localModelFailure,
     providerId,
+    rejectedToolName,
     t
   ])
 

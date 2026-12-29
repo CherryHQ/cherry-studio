@@ -2076,6 +2076,7 @@
   "error.diagnosis.image_aspect_ratio": "Une image jointe est trop large ou trop haute pour le modèle sélectionné. Repérez-la dans les détails de l’erreur, puis recadrez-la ou découpez-la avant de réessayer.",
   "error.diagnosis.image_input_rejected": "Le fournisseur a refusé les images pour ce modèle. Choisissez un modèle compatible avec les images, retirez l’image ou envoyez son texte à la place.",
   "error.diagnosis.invalid_tool_schema": "Le fournisseur a refusé un mot-clé dans le schéma d’un outil. Désactivez les outils et réessayez, ou changez de modèle.",
+  "error.diagnosis.invalid_tool_schema_tool": "Le fournisseur a refusé le schéma de l’outil « {{tool}} ». Désactivez cet outil ou changez de modèle, puis réessayez.",
   "error.diagnosis.knowledge": "Échec de la vectorisation de la base de connaissances",
   "error.diagnosis.local_agent_auth": "L’agent local nécessite une connexion ou une configuration d’authentification. Connectez-vous via la CLI ou vérifiez les paramètres des services d’agents et réessayez.",
   "error.diagnosis.local_agent_host_required": "L'application hôte ou la CLI requise par l'agent local n'est pas installée. Veuillez l'installer puis réessayer.",

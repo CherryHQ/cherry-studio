@@ -2079,6 +2079,7 @@
   "error.diagnosis.image_aspect_ratio": "Přiložený obrázek je pro vybraný model příliš široký nebo vysoký. V podrobnostech chyby zjistěte, o který obrázek jde, a před opakováním jej ořízněte nebo rozdělte.",
   "error.diagnosis.image_input_rejected": "Poskytovatel u tohoto modelu odmítl obrazový vstup. Vyberte model podporující obrázky, odeberte obrázek nebo místo něj odešlete jeho text.",
   "error.diagnosis.invalid_tool_schema": "Poskytovatel odmítl klíčové slovo ve schématu nástroje. Vypněte nástroje a zkuste to znovu nebo změňte model.",
+  "error.diagnosis.invalid_tool_schema_tool": "Poskytovatel odmítl schéma nástroje „{{tool}}“. Zakažte tento nástroj nebo změňte model a zkuste to znovu.",
   "error.diagnosis.knowledge": "Vektorizace znalostní báze se nezdařila",
   "error.diagnosis.local_agent_auth": "Místní agent vyžaduje přihlášení nebo konfiguraci ověření. Přihlaste se přes CLI nebo zkontrolujte nastavení ve Službách agentů a zkuste to znovu.",
   "error.diagnosis.local_agent_host_required": "Požadovaná hostitelská aplikace nebo CLI místního agenta není nainstalována. Nainstalujte ji a zkuste to znovu.",

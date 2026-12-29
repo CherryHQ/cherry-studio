@@ -271,6 +271,7 @@ const SCHEMA_VALUES = new Set([
   'then',
   'else'
 ])
+const TUPLE_SCHEMA_VALUES = new Set([...SCHEMA_VALUES, 'unevaluatedItems', 'unevaluatedProperties', 'contentSchema'])
 const HEX_DIGITS_PATTERN = /^[0-9a-fA-F]+$/
 
 function hasUnpairedSurrogate(value: string): boolean {
@@ -378,4 +379,166 @@ export function stripIncompatibleSchemaPatterns<T>(schema: T): T {
   }
 
   return (changed ? result : schema) as T
+}
+
+function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true })
+}
+
+function canonicalSchemaKey(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalSchemaKey).join(',')}]`
+  }
+  if (isPlainObject(value)) {
+    const entries = Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalSchemaKey(value[key])}`)
+    return `{${entries.join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+function tightenMaxItems(node: Record<string, unknown>, bound: number): void {
+  if (typeof node.maxItems === 'number') {
+    node.maxItems = Math.min(node.maxItems, bound)
+  } else if (node.maxItems === undefined) {
+    node.maxItems = bound
+  }
+}
+
+function collapseTupleArrayItems(node: Record<string, unknown>): void {
+  const tupleItems = node.items as unknown[]
+  const additionalItems = node.additionalItems
+  // `additionalItems` only applies to array-form `items` and is invalid once collapsed.
+  delete node.additionalItems
+
+  let firstFalseIndex: number | undefined
+  let hasOpenSchema = false
+  const candidates: Record<string, unknown>[] = []
+  for (let i = 0; i < tupleItems.length; i += 1) {
+    const entry = tupleItems[i]
+    if (entry === false) {
+      firstFalseIndex = i
+      break
+    }
+    if (entry === true) {
+      hasOpenSchema = true
+    } else if (isPlainObject(entry)) {
+      if (Object.keys(entry).length === 0) hasOpenSchema = true
+      else candidates.push(entry)
+    }
+  }
+
+  if (firstFalseIndex !== undefined) {
+    tightenMaxItems(node, firstFalseIndex)
+  } else if (additionalItems === false) {
+    tightenMaxItems(node, tupleItems.length)
+  } else if (additionalItems === true) {
+    hasOpenSchema = true
+  } else if (isPlainObject(additionalItems)) {
+    if (Object.keys(additionalItems).length === 0) hasOpenSchema = true
+    else candidates.push(additionalItems)
+  }
+
+  if (hasOpenSchema || candidates.length === 0) {
+    node.items = {}
+  } else {
+    const deduped = new Map<string, Record<string, unknown>>()
+    for (const candidate of candidates) {
+      const key = canonicalSchemaKey(candidate)
+      if (!deduped.has(key)) deduped.set(key, candidate)
+    }
+    const unique = [...deduped.values()]
+    node.items = unique.length === 1 ? unique[0] : { anyOf: unique }
+  }
+}
+
+type TupleFrame =
+  | { kind: 'schema'; node: Record<string, unknown>; visited: boolean }
+  | { kind: 'map'; map: Record<string, unknown>; visited: boolean }
+  | { kind: 'list'; list: unknown[]; visited: boolean }
+
+/**
+ * Normalizes draft-07 tuple `items` schema arrays into a single schema (`T` or `{ anyOf: [...] }`)
+ * accepted by JSON Schema Draft 2020-12 validators without mutating the input.
+ * Uses an explicit stack so deeply nested `unevaluatedProperties` chains cannot overflow.
+ * Returns the original reference when nothing changes.
+ */
+export function normalizeTupleArrayItems<T>(schema: T): T {
+  if (!isPlainObject(schema)) return schema
+
+  const results = new WeakMap<object, unknown>()
+  const stack: TupleFrame[] = [{ kind: 'schema', node: schema, visited: false }]
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!
+    if (frame.kind === 'schema') {
+      const { node, visited } = frame
+      if (!visited) {
+        stack.push({ kind: 'schema', node, visited: true })
+        for (const [key, value] of Object.entries(node)) {
+          if (SCHEMA_MAPS.has(key) && isPlainObject(value)) {
+            stack.push({ kind: 'map', map: value, visited: false })
+          } else if (SCHEMA_LISTS.has(key) && Array.isArray(value)) {
+            stack.push({ kind: 'list', list: value, visited: false })
+          } else if (TUPLE_SCHEMA_VALUES.has(key)) {
+            if (Array.isArray(value)) stack.push({ kind: 'list', list: value, visited: false })
+            else if (isPlainObject(value)) stack.push({ kind: 'schema', node: value, visited: false })
+          }
+        }
+      } else {
+        let changed = false
+        const nextNode: Record<string, unknown> = {}
+        for (const [key, value] of Object.entries(node)) {
+          const isChild =
+            (SCHEMA_MAPS.has(key) && isPlainObject(value)) ||
+            (SCHEMA_LISTS.has(key) && Array.isArray(value)) ||
+            (TUPLE_SCHEMA_VALUES.has(key) && (Array.isArray(value) || isPlainObject(value)))
+          const next = isChild ? (results.get(value) ?? value) : value
+          setOwnProperty(nextNode, key, next)
+          if (next !== value) changed = true
+        }
+        if (Array.isArray(nextNode.items)) {
+          changed = true
+          collapseTupleArrayItems(nextNode)
+        }
+        results.set(node, changed ? nextNode : node)
+      }
+    } else if (frame.kind === 'map') {
+      const { map, visited } = frame
+      if (!visited) {
+        stack.push({ kind: 'map', map, visited: true })
+        for (const entry of Object.values(map)) {
+          if (isPlainObject(entry)) stack.push({ kind: 'schema', node: entry, visited: false })
+        }
+      } else {
+        let changed = false
+        const nextMap: Record<string, unknown> = {}
+        for (const [key, entry] of Object.entries(map)) {
+          const next = isPlainObject(entry) ? (results.get(entry) ?? entry) : entry
+          setOwnProperty(nextMap, key, next)
+          if (next !== entry) changed = true
+        }
+        results.set(map, changed ? nextMap : map)
+      }
+    } else {
+      const { list, visited } = frame
+      if (!visited) {
+        stack.push({ kind: 'list', list, visited: true })
+        for (const entry of list) {
+          if (isPlainObject(entry)) stack.push({ kind: 'schema', node: entry, visited: false })
+        }
+      } else {
+        let changed = false
+        const nextList = list.map((entry) => {
+          const next = isPlainObject(entry) ? (results.get(entry) ?? entry) : entry
+          if (next !== entry) changed = true
+          return next
+        })
+        results.set(list, changed ? nextList : list)
+      }
+    }
+  }
+
+  return (results.get(schema) ?? schema) as T
 }

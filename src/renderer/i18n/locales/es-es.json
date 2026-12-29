@@ -2076,6 +2076,7 @@
   "error.diagnosis.image_aspect_ratio": "Una imagen adjunta es demasiado ancha o alta para el modelo seleccionado. Localízala en los detalles del error y recórtala o divídela antes de volver a intentarlo.",
   "error.diagnosis.image_input_rejected": "El proveedor rechazó la entrada de imágenes para este modelo. Elige un modelo compatible con imágenes, elimina la imagen o envía su texto en su lugar.",
   "error.diagnosis.invalid_tool_schema": "El proveedor rechazó una palabra clave en el esquema de una herramienta. Desactiva las herramientas y vuelve a intentarlo o cambia de modelo.",
+  "error.diagnosis.invalid_tool_schema_tool": "El proveedor rechazó el esquema de la herramienta \"{{tool}}\". Desactiva esta herramienta o cambia de modelo y vuelve a intentarlo.",
   "error.diagnosis.knowledge": "Error en la vectorización de la base de conocimiento",
   "error.diagnosis.local_agent_auth": "El agente local requiere iniciar sesión o configurar la autenticación. Inicia sesión mediante la CLI o revisa la configuración en Servicios de agentes e inténtalo de nuevo.",
   "error.diagnosis.local_agent_host_required": "La aplicación host o CLI requerida por el agente local no está instalada. Instálala e inténtalo de nuevo.",

@@ -61,6 +61,7 @@ import {
   hasMalformedSchemaResourceId,
   hasSchemaResourceId,
   normalizeRootObjectSchema,
+  normalizeTupleArrayItems,
   resolveLocalPointer,
   resolveRefTarget,
   stripIncompatibleSchemaPatterns
@@ -870,6 +871,7 @@ function normalizeToolSchemas(
       continue
     }
     let inputSchema: JSONSchema7Definition = normalizeRootObjectSchema(source)
+    inputSchema = normalizeTupleArrayItems(inputSchema)
     if (isGeminiEndpoint && hasIncompatibleGeminiArray(inputSchema)) {
       changed = true
       droppedTools.push(tool.name)

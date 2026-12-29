@@ -22,6 +22,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import {
   hasSchemaResourceId,
   isPortableSchemaPattern,
+  normalizeTupleArrayItems,
   resolveLocalPointer,
   stripIncompatibleSchemaPatterns
 } from '@main/ai/utils/toolSchema'
@@ -3605,6 +3606,316 @@ describe('toolSchemaCompatibilityFeature', () => {
           }
         },
         label: ['body']
+      }
+    })
+  })
+
+  it('normalizes draft-07 tuple items arrays before sending to DeepSeek Chat Completions (#30752)', async () => {
+    const originalSchema: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        groups: {
+          type: 'array',
+          items: {
+            anyOf: [
+              {
+                type: 'object',
+                properties: {
+                  start: {
+                    type: 'array',
+                    items: [{ type: 'number' }, { type: 'number' }]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+    const findArrayItems = (node: unknown, path = ''): string | undefined => {
+      if (!node || typeof node !== 'object' || Array.isArray(node)) return undefined
+      const record = node as Record<string, unknown>
+      if (Array.isArray(record.items)) return `${path}/items`
+      for (const [key, value] of Object.entries(record)) {
+        if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+          for (const [prop, propSchema] of Object.entries(value as Record<string, unknown>)) {
+            const hit = findArrayItems(propSchema, `${path}/properties/${prop}`)
+            if (hit) return hit
+          }
+        } else if (Array.isArray(value)) {
+          for (let i = 0; i < value.length; i += 1) {
+            const hit = findArrayItems(value[i], `${path}/${key}/${i}`)
+            if (hit) return hit
+          }
+        } else if (value && typeof value === 'object') {
+          const hit = findArrayItems(value, `${path}/${key}`)
+          if (hit) return hit
+        }
+      }
+      return undefined
+    }
+    const { requests, captureFetch } = captureChatRequest()
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body))
+      for (const sentTool of body.tools ?? []) {
+        const badPath = findArrayItems(sentTool.function.parameters)
+        if (badPath) {
+          return Response.json(
+            {
+              error: {
+                message: `Invalid schema for function '${sentTool.function.name}': at '${badPath}': [{"type":"number"},{"type":"number"}] is not of types "boolean", "object"`
+              }
+            },
+            { status: 400 }
+          )
+        }
+      }
+      return captureFetch(url, init)
+    }
+    const model = wrapLanguageModel({
+      model: createOpenAICompatible({
+        name: 'deepseek',
+        apiKey: 'test-key',
+        baseURL: 'https://api.deepseek.com/v1',
+        fetch
+      })('deepseek-flash'),
+      middleware: await getMiddleware({
+        runtimeProviderId: 'deepseek',
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        model: { ...GEMINI_MODEL, id: 'deepseek::deepseek-flash', apiModelId: 'deepseek-flash', name: 'DeepSeek Flash' }
+      })
+    })
+
+    const result = await generateText({
+      model,
+      prompt: 'layout rows',
+      tools: {
+        mcp__s1__proteus_layout_rows: tool({ inputSchema: jsonSchema(originalSchema) })
+      }
+    })
+
+    expect(result.text).toBe('ok')
+    expect(requests).toHaveLength(1)
+    const sentParams = requests[0].body.tools[0].function.parameters as Record<string, any>
+    expect(sentParams.properties.groups.items.anyOf[0].properties.start.items).toEqual({ type: 'number' })
+    const originalGroups = originalSchema.properties!.groups as Record<string, any>
+    expect(Array.isArray(originalGroups.items.anyOf[0].properties.start.items)).toBe(true)
+  })
+
+  describe('normalizeTupleArrayItems edge cases (#30752)', () => {
+    it('deduplicates homogeneous tuple items regardless of key order', () => {
+      const schema = {
+        type: 'array',
+        items: [
+          { type: 'number', description: 'coord' },
+          { description: 'coord', type: 'number' }
+        ]
+      }
+      expect(normalizeTupleArrayItems(schema)).toEqual({
+        type: 'array',
+        items: { type: 'number', description: 'coord' }
+      })
+    })
+
+    it('collapses heterogeneous tuple items into anyOf preserving descriptions', () => {
+      const schema = {
+        type: 'array',
+        items: [
+          { type: 'number', description: 'row' },
+          { type: 'number', description: 'col' }
+        ]
+      }
+      expect(normalizeTupleArrayItems(schema)).toEqual({
+        type: 'array',
+        items: {
+          anyOf: [
+            { type: 'number', description: 'row' },
+            { type: 'number', description: 'col' }
+          ]
+        }
+      })
+    })
+
+    it('handles additionalItems false, true, schema, omitted, and existing maxItems', () => {
+      expect(
+        normalizeTupleArrayItems({
+          type: 'array',
+          items: [{ type: 'string' }, { type: 'number' }],
+          additionalItems: false
+        })
+      ).toEqual({
+        type: 'array',
+        items: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+        maxItems: 2
+      })
+      expect(
+        normalizeTupleArrayItems({
+          type: 'array',
+          items: [{ type: 'string' }, { type: 'number' }],
+          additionalItems: false,
+          maxItems: 1
+        })
+      ).toEqual({
+        type: 'array',
+        items: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+        maxItems: 1
+      })
+      expect(
+        normalizeTupleArrayItems({
+          type: 'array',
+          items: [{ type: 'string' }, { type: 'number' }],
+          additionalItems: false,
+          maxItems: 5
+        })
+      ).toEqual({
+        type: 'array',
+        items: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+        maxItems: 2
+      })
+      expect(
+        normalizeTupleArrayItems({
+          type: 'array',
+          items: [{ type: 'string' }],
+          additionalItems: true
+        })
+      ).toEqual({
+        type: 'array',
+        items: {}
+      })
+      expect(
+        normalizeTupleArrayItems({
+          type: 'array',
+          items: [{ type: 'string' }],
+          additionalItems: { type: 'boolean' }
+        })
+      ).toEqual({
+        type: 'array',
+        items: { anyOf: [{ type: 'string' }, { type: 'boolean' }] }
+      })
+      const omitted = normalizeTupleArrayItems({
+        type: 'array',
+        items: [{ type: 'number' }, { type: 'number' }]
+      })
+      expect(omitted).toEqual({ type: 'array', items: { type: 'number' } })
+      expect('maxItems' in omitted).toBe(false)
+    })
+
+    it('handles empty arrays, boolean elements, and nested tuples', () => {
+      expect(normalizeTupleArrayItems({ type: 'array', items: [] })).toEqual({ type: 'array', items: {} })
+      expect(normalizeTupleArrayItems({ type: 'array', items: [], additionalItems: false })).toEqual({
+        type: 'array',
+        items: {},
+        maxItems: 0
+      })
+      expect(normalizeTupleArrayItems({ type: 'array', items: [false] })).toEqual({
+        type: 'array',
+        items: {},
+        maxItems: 0
+      })
+      expect(normalizeTupleArrayItems({ type: 'array', items: [{ type: 'number' }, false] })).toEqual({
+        type: 'array',
+        items: { type: 'number' },
+        maxItems: 1
+      })
+      expect(normalizeTupleArrayItems({ type: 'array', items: [true, { type: 'string' }] })).toEqual({
+        type: 'array',
+        items: {}
+      })
+      expect(
+        normalizeTupleArrayItems({
+          type: 'array',
+          items: [{ type: 'array', items: [{ type: 'number' }, { type: 'number' }] }]
+        })
+      ).toEqual({
+        type: 'array',
+        items: { type: 'array', items: { type: 'number' } }
+      })
+    })
+
+    it('leaves non-tuple schemas by reference and protects properties named items/additionalItems and __proto__', () => {
+      const regular = {
+        type: 'object',
+        properties: {
+          items: { type: 'array', items: { type: 'string' } },
+          additionalItems: { type: 'boolean' }
+        }
+      }
+      expect(normalizeTupleArrayItems(regular)).toBe(regular)
+
+      const withProto = JSON.parse(
+        '{"dependencies":{"__proto__":["a"],"a":{"type":"array","items":[{"type":"number"},{"type":"number"}]}}}'
+      )
+      const normalized = normalizeTupleArrayItems(withProto)
+      expect(Object.keys(normalized.dependencies)).toEqual(['__proto__', 'a'])
+      expect(Object.hasOwn(normalized.dependencies, '__proto__')).toBe(true)
+      expect(normalized.dependencies.__proto__).toEqual(['a'])
+      expect(normalized.dependencies.a).toEqual({ type: 'array', items: { type: 'number' } })
+    })
+
+    it('keeps homogeneous tuples on Gemini, drops heterogeneous tuples on Gemini, and strips generated maxItems on strict tools', async () => {
+      const homogeneousTool = {
+        type: 'function' as const,
+        name: 'homo',
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            coords: { type: 'array' as const, items: [{ type: 'number' as const }, { type: 'number' as const }] }
+          }
+        }
+      }
+      const heterogeneousTool = {
+        type: 'function' as const,
+        name: 'hetero',
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            pair: { type: 'array' as const, items: [{ type: 'string' as const }, { type: 'number' as const }] }
+          }
+        }
+      }
+      const geminiResult = await transform(
+        { prompt: [], tools: [homogeneousTool, heterogeneousTool] },
+        { endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, model: GEMINI_MODEL }
+      )
+      const geminiTools = geminiResult.tools ?? []
+      expect(geminiTools.map((tool) => tool.name)).toEqual(['homo'])
+      expect((geminiTools[0] as any).inputSchema.properties.coords.items).toEqual({ type: 'number' })
+
+      const strictResult = await transform(
+        {
+          prompt: [],
+          tools: [
+            {
+              type: 'function',
+              name: 'strict_tuple',
+              strict: true,
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  pair: {
+                    type: 'array',
+                    items: [{ type: 'number' }, { type: 'number' }],
+                    additionalItems: false
+                  }
+                }
+              }
+            }
+          ]
+        },
+        { endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }
+      )
+      const strictTools = strictResult.tools ?? []
+      const strictPair = (strictTools[0] as any).inputSchema.properties.pair
+      expect(strictPair.items).toEqual({ type: 'number' })
+      expect('additionalItems' in strictPair).toBe(false)
+      expect('maxItems' in strictPair).toBe(false)
+
+      for (const endpointType of [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_RESPONSES]) {
+        const res = await transform({ prompt: [], tools: [heterogeneousTool] }, { endpointType })
+        const resTools = res.tools ?? []
+        expect((resTools[0] as any).inputSchema.properties.pair.items).toEqual({
+          anyOf: [{ type: 'string' }, { type: 'number' }]
+        })
       }
     })
   })
