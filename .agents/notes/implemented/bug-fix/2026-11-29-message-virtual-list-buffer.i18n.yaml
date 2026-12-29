@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-message-virtual-list-buffer.md
-2026-11-29-message-virtual-list-buffer.md: 82da28c26a8eb2f31682ed906388f8b23fa2f749
-2026-11-29-message-virtual-list-buffer.zh.md: f3bdbb1a68fd73cf8a6bd3b741556481b269c461
+2026-11-29-message-virtual-list-buffer.md: 78ebe39b91824aa663fafee501a8e8f92f1fb249
+2026-11-29-message-virtual-list-buffer.zh.md: 4a4eacc81ce07a18a66986d74bfd3b880091a81c

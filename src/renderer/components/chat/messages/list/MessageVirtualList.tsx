@@ -31,10 +31,12 @@ import {
 export const MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX = 12
 export const MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX = 12
 /**
- * Extra pixel space rendered before/after the viewport by virtua.
- * Virtua's own default is 200; chat items are tall (estimate ~400px, often
- * much taller with markdown/code), so one average item of headroom each side
- * avoids blank flashes on fast scroll without mounting whole extra turns.
+ * Pixel buffer passed to virtua. Virtua's own default is 200; chat items are
+ * tall (estimate ~400px, often much taller with markdown/code), so 400px
+ * gives more headroom than the default without mounting whole extra turns.
+ * In virtua 0.56.1 the buffer expands the rendered range beyond the viewport
+ * on both sides while idle, and only in the direction of travel while
+ * scrolling — it is not 400px mounted on each side at all times.
  * Previously this was derived as `overscan * estimateSize` (2400px with
  * defaults), which kept several heavy message groups mounted offscreen and
  * caused the long-topic scroll jank reported in #18356.
@@ -106,9 +108,10 @@ export interface MessageVirtualListProps<T> {
    */
   overscan?: number
   /**
-   * Extra pixel space rendered before/after the viewport. Smaller mounts
-   * fewer offscreen message groups (better scroll performance on long
-   * topics); larger avoids blank flashes on fast scroll.
+   * Pixel buffer virtua applies beyond the viewport (both sides while idle;
+   * only ahead in the direction of travel while scrolling). Smaller mounts
+   * fewer offscreen message groups; larger pre-renders more ahead. No
+   * production caller overrides this today — `MessageList` uses the default.
    */
   bufferSize?: number
   /**
