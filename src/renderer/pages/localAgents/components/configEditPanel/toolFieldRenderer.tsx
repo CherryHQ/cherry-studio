@@ -44,6 +44,7 @@ export function renderToolFields({
       return <CodexConfigFields config={config} onChange={onChange} section={section} />
     case CodeCli.OPEN_CODE:
     case 'kilo':
+    case 'mimocode':
       return <OpenCodeConfigFields config={config} onChange={onChange} section={section} />
     case CodeCli.QWEN_CODE:
       return <QwenConfigFields config={config} onChange={onChange} section={section} />

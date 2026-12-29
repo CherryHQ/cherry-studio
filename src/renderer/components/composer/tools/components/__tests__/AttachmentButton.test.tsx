@@ -164,4 +164,59 @@ describe('AttachmentToolRuntime', () => {
 
     expect(inputAdapter.focus).toHaveBeenCalledTimes(1)
   })
+
+  it('ignores picker results when setFiles changes scope while the file dialog is open', async () => {
+    const launcher = createLauncherApi()
+    let resolvePicker!: (files: FileMetadata[]) => void
+    vi.mocked(window.api.file.select).mockReturnValueOnce(
+      new Promise<FileMetadata[]>((resolve) => {
+        resolvePicker = resolve
+      })
+    )
+    const setFilesA = vi.fn()
+    const setFilesB = vi.fn()
+    const inputAdapter = {
+      getText: vi.fn(() => ''),
+      insertText: vi.fn(),
+      deleteTriggerRange: vi.fn(),
+      focus: vi.fn()
+    }
+
+    const view = render(
+      <AttachmentToolRuntime
+        launcher={launcher}
+        couldAddImageFile
+        extensions={['.txt']}
+        files={[]}
+        setFiles={setFilesA}
+      />
+    )
+    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
+    const [attachmentLauncher] = vi.mocked(launcher.registerLaunchers).mock.calls[0][0]
+
+    act(() => {
+      attachmentLauncher.action?.({ inputAdapter, source: 'popover', quickPanel: {} as never })
+    })
+
+    // Switch session scope before OS file dialog resolves.
+    view.rerender(
+      <AttachmentToolRuntime
+        launcher={launcher}
+        couldAddImageFile
+        extensions={['.txt']}
+        files={[]}
+        setFiles={setFilesB}
+      />
+    )
+
+    await act(async () => {
+      resolvePicker([selectedFile])
+      await Promise.resolve()
+    })
+
+    expect(setFilesA).not.toHaveBeenCalled()
+    expect(setFilesB).not.toHaveBeenCalled()
+    expect(inputAdapter.focus).not.toHaveBeenCalled()
+    expect(toast.info).not.toHaveBeenCalled()
+  })
 })

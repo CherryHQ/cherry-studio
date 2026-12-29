@@ -36,6 +36,7 @@ interface FixtureOptions {
     'disabled' | 'submenu' | 'rootSearchLoading' | 'rootSearchItems'
   >)[]
   version?: number
+  onCompositionChange?: (composing: boolean) => void
 }
 
 function Composer({
@@ -44,13 +45,15 @@ function Composer({
   promptSuggestion,
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
   version = 1,
-  hasAgentCommands = true
+  hasAgentCommands = true,
+  onCompositionChange
 }: FixtureOptions & { select: (label: string) => void }) {
   const [text, setText] = useState('')
   return (
     <ComposerSurface
       text={text}
       onTextChange={setText}
+      onCompositionChange={onCompositionChange}
       tokens={[]}
       managedTokenKinds={[]}
       onTokensChange={() => undefined}
@@ -511,6 +514,17 @@ it('keeps the + query and editor focus while a reopened MCP directory resolves',
       expect(action).toHaveBeenCalledOnce()
     }
   }
+})
+
+it('releases active composition state when unmounting mid-composition', () => {
+  const onCompositionChange = vi.fn()
+  const { container, unmount } = render(createFixture(vi.fn(), { onCompositionChange }))
+  const input = focusEditor(container)
+  fireEvent.compositionStart(input)
+  expect(onCompositionChange).toHaveBeenCalledWith(true)
+
+  unmount()
+  expect(onCompositionChange).toHaveBeenLastCalledWith(false)
 })
 
 it('removes trailing separator spaces when deleting managed file tokens via button or prop sync', async () => {

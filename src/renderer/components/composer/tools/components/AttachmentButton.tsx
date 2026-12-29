@@ -1,5 +1,5 @@
 import type { Dispatch, FC, SetStateAction } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getQuickPanelSearchAliases } from '@renderer/components/composer/quickPanel'
@@ -21,12 +21,16 @@ interface Props {
 const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, setFiles, disabled }: Props) => {
   const { t } = useTranslation()
   const [selecting, setSelecting] = useState<boolean>(false)
+  const latestSetFilesRef = useRef(setFiles)
+  latestSetFilesRef.current = setFiles
 
   const openFileSelectDialog = useCallback(
     async (restoreFocus?: () => void) => {
       if (selecting) {
         return
       }
+      const capturedSetFiles = setFiles
+      const isCurrentScope = () => latestSetFilesRef.current === capturedSetFiles
       // when the number of extensions is greater than 20, use *.* to avoid selecting window lag
       const useAllFiles = extensions.length > 20
 
@@ -41,7 +45,10 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
         ]
       })
       setSelecting(false)
-      window.requestAnimationFrame(() => restoreFocus?.())
+      if (!isCurrentScope()) return
+      window.requestAnimationFrame(() => {
+        if (isCurrentScope()) restoreFocus?.()
+      })
 
       if (_files) {
         if (!useAllFiles) {
@@ -49,6 +56,7 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
           return
         }
         const supportedFiles = await filterSupportedFiles(_files, extensions)
+        if (!isCurrentScope()) return
         if (supportedFiles.length > 0) {
           setFiles((currentFiles) => [...currentFiles, ...toComposerAttachments(supportedFiles)])
         }

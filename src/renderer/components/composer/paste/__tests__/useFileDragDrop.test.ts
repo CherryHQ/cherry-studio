@@ -371,4 +371,51 @@ describe('useFileDragDrop', () => {
     expect(toast.info).not.toHaveBeenCalled()
     expect(onTextDropped).not.toHaveBeenCalled()
   })
+
+  it('drops pending attachments and toasts when setFiles changes scope while metadata is in flight', async () => {
+    const path = '/Users/jd/Finder/pending.md'
+    let resolveMetadata!: (value: typeof fileMetadata) => void
+    const pendingMetadata = new Promise<typeof fileMetadata>((resolve) => {
+      resolveMetadata = resolve
+    })
+    const setFilesA = vi.fn()
+    const setFilesB = vi.fn()
+    const onTextDropped = vi.fn()
+    const onFolderPathDropped = vi.fn()
+    const nativeFile = { name: 'pending.md' } as File
+    fileApi.getPathForFile.mockReturnValue(path)
+    mocks.request.mockReturnValueOnce(pendingMetadata)
+
+    const { result, rerender } = renderHook(
+      ({ setFiles }) =>
+        useFileDragDrop({
+          supportedExts: ['.md'],
+          setFiles,
+          onTextDropped,
+          onFolderPathDropped,
+          enabled: true,
+          t
+        }),
+      { initialProps: { setFiles: setFilesA } }
+    )
+
+    let dropPromise!: Promise<void>
+    act(() => {
+      dropPromise = Promise.resolve(result.current.handleDrop?.(createDropEvent('/Users/jd/Notes', [nativeFile])))
+    })
+
+    // Switch session scope before file metadata resolves.
+    rerender({ setFiles: setFilesB })
+
+    await act(async () => {
+      resolveMetadata(fileMetadata)
+      await dropPromise
+    })
+
+    expect(setFilesA).not.toHaveBeenCalled()
+    expect(setFilesB).not.toHaveBeenCalled()
+    expect(onFolderPathDropped).not.toHaveBeenCalled()
+    expect(onTextDropped).not.toHaveBeenCalled()
+    expect(toast.info).not.toHaveBeenCalled()
+  })
 })

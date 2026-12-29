@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 
 import { loggerService } from '@logger'
 import { useDrag } from '@renderer/hooks/useDrag'
@@ -101,23 +101,31 @@ async function splitDroppedFilesByKind(files: FileMetadata[]) {
  * ```
  */
 export function useFileDragDrop(options: UseFileDragDropOptions) {
+  const latestSetFilesRef = useRef(options.setFiles)
+  latestSetFilesRef.current = options.setFiles
+
   const handleDrop = useCallback(
     async (event: React.DragEvent<HTMLDivElement>) => {
       if (!options.enabled) {
         return
       }
+      const capturedSetFiles = options.setFiles
+      const isCurrentScope = () => latestSetFilesRef.current === capturedSetFiles
 
       // 处理文件拖拽
       const droppedFiles = await getFilesFromDropEvent(event).catch((err) => {
         logger.error('handleDrop:', err)
         return null
       })
+      if (!isCurrentScope()) return
 
       if (droppedFiles && droppedFiles.length > 0) {
         const { directories, files } = await splitDroppedFilesByKind(droppedFiles)
+        if (!isCurrentScope()) return
         directories.forEach((directory) => options.onFolderPathDropped?.(directory.path))
 
         const supportedFiles = await filterSupportedFiles(files, options.supportedExts)
+        if (!isCurrentScope()) return
         if (supportedFiles.length > 0) {
           options.setFiles((prevFiles) => [...prevFiles, ...toComposerAttachments(supportedFiles)])
         }
@@ -134,11 +142,12 @@ export function useFileDragDrop(options: UseFileDragDropOptions) {
       }
 
       const droppedText = await getTextFromDropEvent(event)
-      if (!droppedText) return
+      if (!isCurrentScope() || !droppedText) return
 
       const droppedPath = getSingleDroppedPathFromText(droppedText)
       if (droppedPath) {
         const pathKind = await getDroppedPathKind(droppedPath)
+        if (!isCurrentScope()) return
         if (pathKind === 'directory') {
           options.onFolderPathDropped?.(droppedPath)
           return
@@ -147,6 +156,7 @@ export function useFileDragDrop(options: UseFileDragDropOptions) {
         if (pathKind === 'file') {
           try {
             const selectedFile = await getFileMetadataByPath(droppedPath)
+            if (!isCurrentScope()) return
             if (!selectedFile) {
               options.onTextDropped?.(droppedText)
               return
@@ -154,13 +164,16 @@ export function useFileDragDrop(options: UseFileDragDropOptions) {
 
             const extensionSet = new Set(options.supportedExts)
             if (!(await isSupportedFile(droppedPath, extensionSet))) {
+              if (!isCurrentScope()) return
               toast.info(options.t('chat.input.file_not_supported'))
               return
             }
+            if (!isCurrentScope()) return
 
             options.setFiles((prevFiles) => [...prevFiles, ...toComposerAttachments([selectedFile])])
             return
           } catch (error) {
+            if (!isCurrentScope()) return
             logger.error('handleDrop path:', error as Error)
             toast.error(options.t('chat.input.file_error'))
             return

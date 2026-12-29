@@ -1164,7 +1164,8 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools', 'plugin.json'))).toBe(true)
       expect(cleanupRemovedServerSpy).not.toHaveBeenCalled()
       await vi.waitFor(() => {
-        for (const server of servers) expect(catalog.listTools(server.id)).toHaveLength(1)
+        for (const server of servers)
+          expect(catalog.listTools(server.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
       })
       await manager.uninstall('acme-tools')
       expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
@@ -1276,7 +1277,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     catalogServiceOverride = catalog
     await catalog.refreshTools(remote.id)
     await manager.clearData(pluginId)
-    expect(catalog.listTools(remote.id)).toHaveLength(1)
+    expect(catalog.listTools(remote.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
     expect(fs.existsSync(pending)).toBe(false)
   })
 
@@ -3218,7 +3219,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     catalogServiceOverride = catalog
     listToolsSpy.mockResolvedValue([{ name: 'search', inputSchema: { type: 'object' } }])
     await catalog.refreshTools(first.id)
-    expect(catalog.listTools(first.id)).toHaveLength(1)
+    expect(catalog.listTools(first.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
     const gate = createDeferred<void>()
     const started = createDeferred<void>()
     closeConnectionsSpy.mockImplementationOnce(() => {
@@ -3234,7 +3235,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         expect.objectContaining({ id: 'acme-tools', installState: 'installed-disabled' })
       )
       expect(mcpServerService.listBySourcePluginId('acme-tools').map((s) => s.isActive)).toEqual([false, false])
-      expect(catalog.listTools(first.id, { includeDisabled: true })).toEqual([])
+      expect(catalog.listTools(first.id, { audience: 'all', includeDisabled: true })).toEqual([])
       expect(closeConnectionsSpy).toHaveBeenCalledTimes(2)
       expect(closeConnectionsSpy).toHaveBeenCalledWith(first.id)
       expect(closeConnectionsSpy).toHaveBeenCalledWith(second.id)

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 
@@ -36,8 +36,17 @@ export interface UsePasteHandlerOptions {
  * ```
  */
 export function usePasteHandler(options: UsePasteHandlerOptions) {
+  const latestSetFilesRef = useRef(options.setFiles)
+  latestSetFilesRef.current = options.setFiles
+
   const handlePaste = useCallback(
     async (event: ClipboardEvent) => {
+      const capturedSetFiles = options.setFiles
+      const onFolderPathPasted = options.onFolderPathPasted
+        ? (path: string) => {
+            if (latestSetFilesRef.current === capturedSetFiles) options.onFolderPathPasted?.(path)
+          }
+        : undefined
       return await pasteHandling.handlePaste(
         event,
         options.supportedExts,
@@ -46,7 +55,7 @@ export function usePasteHandler(options: UsePasteHandlerOptions) {
         options.pasteLongTextThreshold,
         options.onResize ?? (() => {}),
         options.t,
-        options.onFolderPathPasted
+        onFolderPathPasted
       )
     },
     [options]

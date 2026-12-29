@@ -42,6 +42,7 @@ interface ComposerToolRuntimeActions {
 
 interface ComposerToolRuntimeProviderProps {
   children: React.ReactNode
+  scopeKey?: string
   initialState?: Partial<{
     files: ComposerAttachment[]
     mentionedModels: Model[]
@@ -53,9 +54,14 @@ interface ComposerToolRuntimeProviderProps {
   actions: ComposerToolRuntimeActions
 }
 
-export const ComposerToolRuntimeProvider = ({ children, initialState, actions }: ComposerToolRuntimeProviderProps) => {
+export const ComposerToolRuntimeProvider = ({
+  children,
+  scopeKey,
+  initialState,
+  actions
+}: ComposerToolRuntimeProviderProps) => {
   return (
-    <ComposerToolProvider initialState={initialState} actions={actions}>
+    <ComposerToolProvider scopeKey={scopeKey} initialState={initialState} actions={actions}>
       {children}
     </ComposerToolProvider>
   )

@@ -170,7 +170,7 @@ export async function buildMcpToolMetadata(
       const server = mcpServerService.findByIdOrName(mcpId)
       if (!server) continue
 
-      const tools = mcpService.listTools(server.id, { audience: 'model' })
+      const tools = mcpService.listTools(server.id, { audience: 'model', includeDisabled: false })
       for (const tool of tools) {
         addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool)
       }

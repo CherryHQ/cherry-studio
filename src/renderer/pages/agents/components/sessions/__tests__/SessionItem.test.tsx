@@ -9,7 +9,6 @@ import type { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import type * as RowMenus from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
-import * as sessionHooks from '@renderer/hooks/agent/useSession'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
 import { commandService, menuRegistryService } from '@renderer/services/command'
 import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
@@ -1011,70 +1010,5 @@ describe('SessionItem', () => {
     expect(screen.getByTestId('agent-session-agent-icon').querySelector('[data-cherry-ip-state]')).toBeNull()
     expect(slot).not.toBeNull()
     expect(indicator.compareDocumentPosition(slot!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-  })
-
-  it('prefetches inactive session data on pointer down and debounced hover, skipping active rows', () => {
-    vi.useFakeTimers()
-    try {
-      const prefetchSpy = vi.spyOn(sessionHooks, 'prefetchAgentSession').mockImplementation(() => {})
-      const Provider = ResourceList.Provider<AgentSessionEntity>
-      const { rerender } = render(
-        <Provider items={[session]} selectedId="other-session">
-          <SessionHoverPreviewGroup>
-            <SessionItem
-              session={session}
-              sessionMenuActions={sessionMenuActions}
-              agent={{ model: 'provider::agent-model', configuration: { avatar: '🤖' } }}
-              onDelete={vi.fn()}
-              onOpenRenameDialog={vi.fn()}
-              onPress={vi.fn()}
-            />
-          </SessionHoverPreviewGroup>
-        </Provider>
-      )
-
-      const row = screen.getByTestId('agent-session-row')
-      // Leaving before debounce cancels hover prefetch.
-      fireEvent.mouseEnter(row)
-      vi.advanceTimersByTime(40)
-      fireEvent.mouseLeave(row)
-      vi.advanceTimersByTime(100)
-      expect(prefetchSpy).not.toHaveBeenCalled()
-
-      // Hovering past the debounce warms the session.
-      fireEvent.mouseEnter(row)
-      vi.advanceTimersByTime(80)
-      expect(prefetchSpy).toHaveBeenCalledTimes(1)
-      expect(prefetchSpy).toHaveBeenCalledWith({
-        sessionId: session.id,
-        agentId: session.agentId,
-        modelId: 'provider::agent-model'
-      })
-
-      // Left mouse down warms immediately.
-      fireEvent.mouseDown(row, { button: 0 })
-      expect(prefetchSpy).toHaveBeenCalledTimes(2)
-
-      // Active row does not prefetch.
-      prefetchSpy.mockClear()
-      rerender(
-        <Provider items={[session]} selectedId={session.id}>
-          <SessionHoverPreviewGroup>
-            <SessionItem
-              session={session}
-              sessionMenuActions={sessionMenuActions}
-              agent={{ model: 'provider::agent-model', configuration: { avatar: '🤖' } }}
-              onDelete={vi.fn()}
-              onOpenRenameDialog={vi.fn()}
-              onPress={vi.fn()}
-            />
-          </SessionHoverPreviewGroup>
-        </Provider>
-      )
-      fireEvent.mouseDown(screen.getByTestId('agent-session-row'), { button: 0 })
-      expect(prefetchSpy).not.toHaveBeenCalled()
-    } finally {
-      vi.useRealTimers()
-    }
   })
 })

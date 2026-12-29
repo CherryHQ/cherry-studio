@@ -13,7 +13,6 @@ import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import {
-  prefetch,
   useDataChange,
   useInfiniteFlatItems,
   useInfiniteQuery,
@@ -25,7 +24,6 @@ import {
 } from '@renderer/data/hooks/useDataApi'
 import { useReorder } from '@renderer/data/hooks/useReorder'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
-import { prefetchAgentSessionHistory } from '@renderer/hooks/useAgentSessionParts'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { deleteAgentSessionAndRefresh } from '@renderer/services/deleteAgentSession'
 import { toast } from '@renderer/services/toast'
@@ -42,7 +40,7 @@ import type {
   SetAgentSessionWorkspaceDto,
   UpdateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
-import type { ConcreteApiPaths, CursorPaginationResponse } from '@shared/data/api/types'
+import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { ConversationListSort } from '@shared/data/types/conversationList'
 import type { Pin } from '@shared/data/types/pin'
 
@@ -93,26 +91,6 @@ function useStructurallySharedSessions(sessions: AgentSessionEntity[]): AgentSes
     previousSessionsRef.current = sharedSessions
     return sharedSessions
   }, [sessions])
-}
-
-export function prefetchAgentSession({
-  sessionId,
-  agentId,
-  modelId
-}: {
-  sessionId: string
-  agentId?: string | null
-  modelId?: string | null
-}): void {
-  if (!sessionId) return
-  void prefetch('/agent-sessions/:sessionId', { params: { sessionId } }).catch(() => undefined)
-  void prefetchAgentSessionHistory(sessionId)
-  if (agentId) {
-    void prefetch('/agents/:agentId', { params: { agentId } }).catch(() => undefined)
-  }
-  if (modelId) {
-    void prefetch(`/models/${modelId}` as ConcreteApiPaths).catch(() => undefined)
-  }
 }
 
 /**
