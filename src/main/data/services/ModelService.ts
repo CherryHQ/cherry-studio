@@ -69,7 +69,7 @@ import type {
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
 import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
-import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
+import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
@@ -260,6 +260,7 @@ export interface CreateModelInput {
 interface ProviderModelReconcilePayload {
   toAdd: CreateModelInput[]
   toRemove: string[]
+  ollamaVisionIds?: string[]
 }
 
 interface ProviderModelReconcileResult {
@@ -1305,9 +1306,9 @@ class ModelService {
    * by a different provider even if it passes a `UniqueModelId` that mentions
    * one. Pins for removed models are purged in the same transaction.
    */
-  reconcileForProvider(providerId: string, payload: { toAdd: CreateModelInput[]; toRemove: string[] }): Model[] {
+  reconcileForProvider(providerId: string, payload: ProviderModelReconcilePayload): Model[] {
     providerService.assertAvailable(providerId)
-    if (payload.toAdd.length === 0 && payload.toRemove.length === 0) {
+    if (payload.toAdd.length === 0 && payload.toRemove.length === 0 && !payload.ollamaVisionIds?.length) {
       return this.list({ providerId })
     }
 
@@ -1315,7 +1316,7 @@ class ModelService {
     const removalFilter = this.filterReconcileRemovals(providerId, payload.toRemove, db)
     const toRemove = removalFilter.toRemove
     const result = this.applyProviderModelReconcile(providerId, {
-      toAdd: payload.toAdd,
+      ...payload,
       toRemove
     })
     const actuallyDeleted = result.deletedIds.length
@@ -1394,12 +1395,27 @@ class ModelService {
             })
           }
 
-          return tx
+          const current = tx
             .select()
             .from(userModelTable)
             .where(eq(userModelTable.providerId, providerId))
             .orderBy(asc(userModelTable.orderKey))
             .all()
+          if (!payload.ollamaVisionIds?.length) return current
+          const provider = providerService.getReasoningContextsByProviderIdsTx(tx, [providerId]).get(providerId)
+          if (!provider || !isOllamaProvider({ ...provider, presetProviderId: provider.presetProviderId ?? undefined }))
+            return current
+
+          // Merge into the transaction's snapshot. A user may have edited the row during discovery.
+          const discovered = new Set(payload.ollamaVisionIds)
+          for (const row of current) {
+            if (!discovered.has(row.id) || row.presetModelId !== null || hasExplicitInputModalities(row)) continue
+            assertCompleteCustomModelRow(row)
+            if (row.capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION)) continue
+            row.capabilities = [...row.capabilities, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+            tx.update(userModelTable).set({ capabilities: row.capabilities }).where(eq(userModelTable.id, row.id)).run()
+          }
+          return current
         }),
       createModelsSqliteHandlers(values)
     )
