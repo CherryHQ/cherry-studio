@@ -85,8 +85,12 @@ async function resolveDocumentSource(
     if (!coordinated) {
       const selected = listAgentSessionAttachments(context.sessionId).find(({ handle }) => handle === sourcePath)
       if (!selected) throw new Error(`No attached file named "${sourcePath}"`)
-      const physicalPath = application.get('FileManager').getPhysicalPath(selected.fileEntryId)
-      return { source: await resolveLocalFile(context.workspacePath, physicalPath) }
+      try {
+        const physicalPath = application.get('FileManager').getPhysicalPath(selected.fileEntryId)
+        return { source: await resolveLocalFile(context.workspacePath, physicalPath) }
+      } catch {
+        throw new Error(`Failed to read attached file "${sourcePath}".`)
+      }
     }
     const attachments = await liveCoordinatedAttachments(context.sessionId, { reference: sourcePath, access: 'read' })
     const selected = attachments?.find(({ handle }) => handle === sourcePath)

@@ -7,7 +7,6 @@ import { mcpAutomationReadService } from '@data/services/McpAutomationReadServic
 import { mcpServerService } from '@data/services/McpServerService'
 import {
   createDefaultPaEventSubscriptionState,
-  deletePaEventSubscriptionState,
   getAllPaEventSubscriptionStates,
   type PaEventSubscriptionPersistedState,
   setPaEventSubscriptionNotifyDuringQuietHours
@@ -142,16 +141,6 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
       if (!existing) throw DataApiErrorFactory.notFound('EventSubscription', params.id)
       const updatedState = setPaEventSubscriptionNotifyDuringQuietHours(dbService, params.id, notifyDuringQuietHours)
       return toPaEventSubscriptionItem(existing, updatedState)
-    },
-    DELETE: async ({ params }) => {
-      const dbService = application.get('DbService')
-      const binding = personalAssistantService.getGlobalBindingTx(dbService.getDb(), 'empty')
-      if (!binding) throw DataApiErrorFactory.notFound('EventSubscription', params.id)
-      const removed = application
-        .get('McpEventSubscriptionService')
-        .deleteSubscription(params.id, { agentId: binding.agentId })
-      if (!removed) throw DataApiErrorFactory.notFound('EventSubscription', params.id)
-      deletePaEventSubscriptionState(dbService, params.id)
     }
   }
 }

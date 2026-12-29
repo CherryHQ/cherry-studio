@@ -10,6 +10,7 @@ import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkServ
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { recordProjectRuleProposal } from '@data/services/assistantPlaybookProposals'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
+import { deletePaEventSubscriptionState } from '@data/services/paQuietHours'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
@@ -577,6 +578,21 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.personal_assistant.worktree.release': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)
     return releasePaWorktree(input)
+  },
+  'ai.personal_assistant.event_subscriptions.unsubscribe': async ({ subscriptionId }, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    const dbService = application.get('DbService')
+    const binding = personalAssistantService.getGlobalBindingTx(dbService.getDb(), 'empty')
+    if (!binding) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Event subscription "${subscriptionId}" was not found`)
+    }
+    const removed = application
+      .get('McpEventSubscriptionService')
+      .deleteSubscription(subscriptionId, { agentId: binding.agentId })
+    if (!removed) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Event subscription "${subscriptionId}" was not found`)
+    }
+    deletePaEventSubscriptionState(dbService, subscriptionId)
   },
   'ai.stream.open': async (request, { senderId }) => {
     if (!senderId) throw new Error('ai.stream.open requires a managed window')

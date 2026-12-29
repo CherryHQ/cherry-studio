@@ -674,26 +674,51 @@ class AssistantPublicationService {
     return uuidv7()
   }
 
-  private flushQuietHoursBriefsIfReady(sessionId: string): void {
+  private readonly briefFlushedListeners = new Set<(sessionId: string) => void>()
+
+  onBriefFlushed(listener: (sessionId: string) => void): () => void {
+    this.briefFlushedListeners.add(listener)
+    return () => {
+      this.briefFlushedListeners.delete(listener)
+    }
+  }
+
+  private flushQuietHoursBriefsIfReady(sessionId: string): boolean {
     const db = application.get('DbService')
     const tx = db.getDb()
     const now = Date.now()
     const quietHours = readPaQuietHoursTx(tx)
-    if (quietHours.enabled && isWithinQuietHours(quietHours, now)) return
-    if (!hasBufferedQuietHoursItemsTx(tx, sessionId)) return
-    db.withWriteTx((writeTx) => {
+    if (quietHours.enabled && isWithinQuietHours(quietHours, now)) return false
+    if (!hasBufferedQuietHoursItemsTx(tx, sessionId)) return false
+    const flushed = db.withWriteTx((writeTx) =>
       flushQuietHoursBriefsTx(writeTx, sessionId, readPaQuietHoursTx(writeTx), now)
-    })
+    )
+    if (flushed) {
+      for (const listener of this.briefFlushedListeners) {
+        try {
+          listener(sessionId)
+        } catch {
+          // Listener failures must not fail conversation reads.
+        }
+      }
+    }
+    return flushed
   }
 
-  conversation(query?: string | ConversationQuery): AssistantConversation {
-    const { coordinatorWorkspaceId, limit, before } =
-      typeof query === 'string' ? { coordinatorWorkspaceId: query } : (query ?? {})
+  conversation(query?: string | (ConversationQuery & { flushBriefs?: boolean })): AssistantConversation {
+    const {
+      coordinatorWorkspaceId,
+      limit,
+      before,
+      flushBriefs = true
+    } = typeof query === 'string' ? { coordinatorWorkspaceId: query } : (query ?? {})
     const tx = application.get('DbService').getDb()
     const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
     if (!binding) unavailable()
     const sessionId = binding.mainSessionId
-    this.flushQuietHoursBriefsIfReady(sessionId)
+    if (flushBriefs) {
+      this.flushQuietHoursBriefsIfReady(sessionId)
+    }
     const reader = this.workReaderTx(tx)
     const work =
       coordinatorWorkspaceId === undefined

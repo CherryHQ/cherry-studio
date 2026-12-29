@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
+import { eq } from 'drizzle-orm'
 import mime from 'mime'
 
 import { application } from '@application'
+import { appStateTable } from '@data/db/schemas/appState'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { recordProjectRuleProposal } from '@data/services/assistantPlaybookProposals'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
@@ -29,6 +31,68 @@ import type { ChannelAdapter, ChannelCommandEvent, ChannelMessageEvent, SendMess
 import { sanitizeChannelOutputSilently } from './security/OutputSanitizer'
 
 const logger = loggerService.withContext('PaChannelBridge')
+const PA_CHANNEL_APPROVAL_SEQ_KEY = 'pa.channels.approval_seq'
+
+function readPersistedApprovalSeqMap(): Record<string, number> {
+  try {
+    const dbService = application.getExisting('DbService')
+    if (!dbService) return {}
+    const row = dbService
+      .getDb()
+      .select({ value: appStateTable.value })
+      .from(appStateTable)
+      .where(eq(appStateTable.key, PA_CHANNEL_APPROVAL_SEQ_KEY))
+      .get()
+    if (!row?.value || typeof row.value !== 'object' || Array.isArray(row.value)) return {}
+    const result: Record<string, number> = {}
+    for (const [chatId, raw] of Object.entries(row.value as Record<string, unknown>)) {
+      if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) {
+        result[chatId] = raw
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function readPersistedApprovalNextSeq(chatId: string): number {
+  return readPersistedApprovalSeqMap()[chatId] ?? 1
+}
+
+function persistApprovalNextSeq(chatId: string, nextSeq: number): void {
+  try {
+    const dbService = application.getExisting('DbService')
+    if (!dbService) return
+    const now = Date.now()
+    dbService.withWriteTx((tx) => {
+      const row = tx
+        .select({ value: appStateTable.value })
+        .from(appStateTable)
+        .where(eq(appStateTable.key, PA_CHANNEL_APPROVAL_SEQ_KEY))
+        .get()
+      const current: Record<string, number> = {}
+      if (row?.value && typeof row.value === 'object' && !Array.isArray(row.value)) {
+        for (const [key, raw] of Object.entries(row.value as Record<string, unknown>)) {
+          if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) {
+            current[key] = raw
+          }
+        }
+      }
+      if ((current[chatId] ?? 1) >= nextSeq) return
+      current[chatId] = nextSeq
+      tx.insert(appStateTable)
+        .values({ key: PA_CHANNEL_APPROVAL_SEQ_KEY, value: current, createdAt: now, updatedAt: now })
+        .onConflictDoUpdate({
+          target: appStateTable.key,
+          set: { value: current, updatedAt: now }
+        })
+        .run()
+    })
+  } catch {
+    // Best-effort persistence when DbService is unavailable in lightweight unit mocks.
+  }
+}
 
 export const PA_CHANNEL_OWNER_LOCKED_MESSAGE =
   'Personal Assistant requires an explicit allowlist before accepting messages. Send /whoami to get this chat ID, then add it to allowed_chat_ids (or allowed_channel_ids for Discord/Slack) in Personal Assistant › Channels.'
@@ -197,7 +261,15 @@ export class PaChannelBridge {
         }),
         onCoordinatorApprovalsChanged(() => {
           void this.syncApprovals()
-        })
+        }),
+        {
+          dispose: assistantPublicationService.onBriefFlushed((sessionId) => {
+            const binding = this.getGlobalBindingSafe()
+            if (binding && sessionId === binding.mainSessionId) {
+              void this.syncOutputs()
+            }
+          })
+        }
       )
     }
     if (!this.runtimeSubscribed) {
@@ -223,7 +295,8 @@ export class PaChannelBridge {
     if (this.cursorInitialized) return true
     if (!this.getGlobalBindingSafe()) return false
     try {
-      const conversation = assistantPublicationService.conversation()
+      // Read committed history without flushing overdue Morning Briefs so newly flushed briefs stay undelivered for IM.
+      const conversation = assistantPublicationService.conversation({ flushBriefs: false })
       for (const entry of conversation.entries) {
         this.seenEntryIds.add(entry.id)
       }
@@ -459,6 +532,14 @@ export class PaChannelBridge {
     }
   }
 
+  private hasActiveGlobalChannel(agentId: string): boolean {
+    try {
+      return channelService.listChannels({ agentId }).some((channel) => channel.isActive)
+    } catch {
+      return false
+    }
+  }
+
   async syncOutputs(): Promise<void> {
     const binding = this.getGlobalBindingSafe()
     if (!binding) return
@@ -466,6 +547,10 @@ export class PaChannelBridge {
       this.bootstrapCursor()
       return
     }
+
+    const adapters = this.getConnectedGlobalAdapters(binding.agentId)
+    // Wait for active channels to finish connecting at startup instead of flushing/marking overdue briefs as seen.
+    if (adapters.length === 0 && this.hasActiveGlobalChannel(binding.agentId)) return
 
     let entries: AssistantEntry[]
     try {
@@ -482,7 +567,6 @@ export class PaChannelBridge {
       this.seenEntryIds.add(entry.id)
     }
 
-    const adapters = this.getConnectedGlobalAdapters(binding.agentId)
     if (adapters.length === 0) return
 
     const delivery = this.outputSendQueue.then(() => this.deliverOutputs(pending, adapters))
@@ -564,12 +648,13 @@ export class PaChannelBridge {
   private assignApprovalSeq(chatId: string, approvalId: string): number {
     let state = this.approvalSeqByChat.get(chatId)
     if (!state) {
-      state = { nextSeq: 1, bySeq: new Map(), seqById: new Map() }
+      state = { nextSeq: readPersistedApprovalNextSeq(chatId), bySeq: new Map(), seqById: new Map() }
       this.approvalSeqByChat.set(chatId, state)
     }
     const existing = state.seqById.get(approvalId)
     if (existing !== undefined) return existing
     const seq = state.nextSeq++
+    persistApprovalNextSeq(chatId, state.nextSeq)
     state.bySeq.set(seq, approvalId)
     state.seqById.set(approvalId, seq)
     if (state.bySeq.size > 1000) {

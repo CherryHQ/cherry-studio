@@ -306,11 +306,22 @@ export async function subscribeCoordinatorEvent(origin: TrustedTurn, input: Subs
       permissionProfile: profile
     })
     if (input.notify_during_quiet_hours !== undefined) {
-      setPaEventSubscriptionNotifyDuringQuietHours(
-        application.get('DbService'),
-        subscription.id,
-        input.notify_during_quiet_hours
-      )
+      try {
+        setPaEventSubscriptionNotifyDuringQuietHours(
+          application.get('DbService'),
+          subscription.id,
+          input.notify_during_quiet_hours
+        )
+      } catch (preferenceError) {
+        try {
+          application
+            .get('McpEventSubscriptionService')
+            .deleteSubscription(subscription.id, { agentId: origin.agentId, sessionId: origin.sessionId })
+        } catch {
+          // Best-effort rollback when persisting quiet-hours preference fails.
+        }
+        throw preferenceError
+      }
     } else {
       notifyPaEventSubscriptionsChanged(subscription.id)
     }

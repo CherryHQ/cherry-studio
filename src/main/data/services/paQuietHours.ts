@@ -17,7 +17,7 @@ export const PA_QUIET_HOURS_BUFFER_KEY = 'pa.quiet_hours.buffer'
 export const PA_QUIET_HOURS_BRIEFS_KEY = 'pa.quiet_hours.briefs'
 export const PA_MCP_EVENTS_STATE_KEY = 'pa.mcp_events.state'
 
-const MAX_QUIET_HOURS_BRIEFS = 20
+const MAX_QUIET_HOURS_BRIEFS_PER_SESSION = 50
 const MAX_QUIET_HOURS_OVERRIDES_PER_HOUR = 3
 const QUIET_HOURS_OVERRIDE_WINDOW_MS = 60 * 60 * 1000
 const MAX_HANDLED_EVENT_WAKE_DELIVERIES = 200
@@ -288,7 +288,17 @@ export function flushQuietHoursBriefsTx(
   writeAppStateTx(tx, PA_QUIET_HOURS_BUFFER_KEY, remaining, nowMs)
   const briefs = readBriefsTx(tx)
   briefs.push({ id: uuidv7(), sessionId, createdAt: nowMs, items: matched })
-  writeAppStateTx(tx, PA_QUIET_HOURS_BRIEFS_KEY, briefs.slice(-MAX_QUIET_HOURS_BRIEFS), nowMs)
+  const countsBySession = new Map<string, number>()
+  const retained: QuietHoursBriefRecord[] = []
+  for (let i = briefs.length - 1; i >= 0; i -= 1) {
+    const record = briefs[i]
+    const seen = countsBySession.get(record.sessionId) ?? 0
+    if (seen >= MAX_QUIET_HOURS_BRIEFS_PER_SESSION) continue
+    countsBySession.set(record.sessionId, seen + 1)
+    retained.push(record)
+  }
+  retained.reverse()
+  writeAppStateTx(tx, PA_QUIET_HOURS_BRIEFS_KEY, retained, nowMs)
   const existingTimer = quietHoursFlushTimers.get(sessionId)
   if (existingTimer) {
     clearTimeout(existingTimer)

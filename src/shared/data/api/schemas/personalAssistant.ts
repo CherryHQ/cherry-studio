@@ -262,6 +262,5 @@ export type PersonalAssistantSchemas = PaSettingsSchemas & {
   }
   '/pa/event-subscriptions/:id': {
     PATCH: { params: { id: string }; body: UpdatePaEventSubscription; response: PaEventSubscriptionItem }
-    DELETE: { params: { id: string }; response: void }
   }
 }

@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -646,5 +647,28 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     )
     expect(unsubRes.isError).toBeFalsy()
     expect(service.listSubscriptions({ agentId: binding.agentId })).toHaveLength(0)
+
+    // 7) failed notify_during_quiet_hours persistence rolls back the newly created subscription.
+    const dbService = application.get('DbService')
+    const writeSpy = vi.spyOn(dbService, 'withWriteTx').mockImplementationOnce(() => {
+      throw new Error('simulated app_state write failure')
+    })
+    try {
+      const rollbackRes = await mcpEventsTool.execute(
+        interactiveOrigin,
+        {
+          action: 'subscribe',
+          server_id: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+          event_name: 'test.pa_wake_signal',
+          instruction: 'Should roll back on state failure',
+          notify_during_quiet_hours: true
+        },
+        signal
+      )
+      expect(rollbackRes.isError).toBe(true)
+      expect(service.listSubscriptions({ agentId: binding.agentId })).toHaveLength(0)
+    } finally {
+      writeSpy.mockRestore()
+    }
   })
 })

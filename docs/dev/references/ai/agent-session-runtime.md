@@ -998,10 +998,11 @@ live binding at handoff time before its snapshot is committed; a changed
 binding, escaping symlink, or removed source fails handoff without exposing
 paths or internal IDs. An invalid selection does not hide other files with valid
 grants. Main asks the selected session driver for its current attachment
-capability at acceptance and again when the executor claims the input. Both the
-Pi Durable and Claude Code drivers check mounted attachment readers and disabled
-tools at both points. The 100 MB limit for document conversion applies to
-`to_markdown` on the coordinator path.
+capability at acceptance and again when the executor claims the input. Pi
+Durable and Claude Code check mounted attachment readers and disabled tools at
+both points, while enabled Local CLI drivers read handed-off internal snapshots
+natively. The 100 MB limit for document conversion applies to `to_markdown` on
+the coordinator path.
 
 Saving a copy on a coordinator turn rechecks the grant during publication. A
 saved copy follows the access rules of the destination workspace. Sessions using

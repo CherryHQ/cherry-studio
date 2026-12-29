@@ -22,8 +22,13 @@ import PersonalAssistantPage from '../PersonalAssistantPage'
 import { PlanCard } from '../PlanCard'
 import { AssistantSettingsDialog } from '../SharedAssistantSettings'
 
-const { capturedDiffProps } = vi.hoisted(() => ({
-  capturedDiffProps: { current: null as DiffReviewPanelProps | null }
+const { capturedDiffProps, openFilePreview } = vi.hoisted(() => ({
+  capturedDiffProps: { current: null as DiffReviewPanelProps | null },
+  openFilePreview: vi.fn()
+}))
+
+vi.mock('@renderer/components/FilePreview', () => ({
+  useOpenFilePreviewTab: () => openFilePreview
 }))
 
 vi.mock('virtua', () => import('./conversationVirtualizer'))
@@ -192,7 +197,14 @@ it('renders a 1-line morning brief row, opens brief details in the sidebar, and 
       }
     ]
   }
-  const { user } = await renderPage({ entries: [briefEntry] })
+  const { user, ipcSpy } = await renderPage({
+    entries: [briefEntry],
+    ipcHandler: (route) => {
+      if (route === 'file.get_physical_path') return '/tmp/nightly-report.pdf'
+      return undefined
+    }
+  })
+  openFilePreview.mockClear()
 
   const rowButton = await screen.findByRole('button', {
     name: /Morning brief: 2 updates collected during quiet hours/
@@ -204,7 +216,11 @@ it('renders a 1-line morning brief row, opens brief details in the sidebar, and 
   await waitFor(() => expect(sidebar).toBeVisible())
   expect(within(sidebar).getByText('CI monitor')).toBeVisible()
   expect(within(sidebar).getByText('Nightly build passed on main')).toBeVisible()
-  expect(within(sidebar).getByText('nightly-report.pdf')).toBeVisible()
+  const attachmentButton = within(sidebar).getByRole('button', { name: /nightly-report\.pdf/ })
+  expect(attachmentButton).toBeVisible()
+  await user.click(attachmentButton)
+  await waitFor(() => expect(ipcSpy).toHaveBeenCalledWith('file.get_physical_path', { id: 'file-brief-1' }))
+  await waitFor(() => expect(openFilePreview).toHaveBeenCalledWith('/tmp/nightly-report.pdf', 'nightly-report.pdf'))
   expect(within(sidebar).getByText('PR digest')).toBeVisible()
   expect(within(sidebar).getByText('2 PRs approved overnight')).toBeVisible()
 
@@ -606,10 +622,13 @@ it('manages MCP event subscriptions in SharedAssistantSettings Channels tab', as
     )
     return subscriptions[0] as never
   })
-  const deleteSpy = vi.mocked(dataApiService.delete).mockImplementation(async (path) => {
-    if (path !== '/pa/event-subscriptions/sub-gh-1') throw new Error('Unexpected DELETE ' + path)
-    subscriptions = subscriptions.filter((item) => item.id !== 'sub-gh-1')
-    return undefined as never
+  const ipcRequestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, payload) => {
+    if (route === 'ai.personal_assistant.event_subscriptions.unsubscribe') {
+      const id = (payload as { subscriptionId: string }).subscriptionId
+      subscriptions = subscriptions.filter((item) => item.id !== id)
+      return undefined
+    }
+    return undefined
   })
 
   const { Wrapper } = createSWRTestWrapper()
@@ -642,8 +661,13 @@ it('manages MCP event subscriptions in SharedAssistantSettings Channels tab', as
   await waitFor(() => expect(quietHoursCheckbox).toBeChecked())
 
   await user.click(within(eventsSection).getByRole('button', { name: en['personal_assistant.events.unsubscribe'] }))
-  await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('/pa/event-subscriptions/sub-gh-1'))
+  await waitFor(() =>
+    expect(ipcRequestSpy).toHaveBeenCalledWith('ai.personal_assistant.event_subscriptions.unsubscribe', {
+      subscriptionId: 'sub-gh-1'
+    })
+  )
   expect(await within(eventsSection).findByText(en['personal_assistant.events.empty'])).toBeVisible()
+  ipcRequestSpy.mockRestore()
 })
 
 it('renders 1-click mute during quiet hours on timeline entries with quietHoursOverrideSubscriptionId', async () => {

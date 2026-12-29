@@ -71,6 +71,7 @@ export interface PaWorktreeSummaryFile {
 export interface PaWorktreeSummary {
   readonly branch: string | null
   readonly baseRef: string | null
+  readonly headSha?: string | null
   readonly files: PaWorktreeSummaryFile[]
   readonly aheadCommits: number
   readonly hasUncommitted: boolean
@@ -81,6 +82,7 @@ export type PaWorktreeMergeResult =
   | { readonly status: 'up_to_date' }
   | { readonly status: 'dirty_worktree' }
   | { readonly status: 'dirty_target' }
+  | { readonly status: 'head_changed'; readonly currentHeadSha: string }
   | {
       readonly status: 'wrong_target_branch'
       readonly currentBranch: string | null
@@ -93,6 +95,7 @@ export type PaWorktreeCreatePrResult =
   | { readonly status: 'created' | 'existing'; readonly url: string; readonly number?: number }
   | { readonly status: 'dirty_worktree' }
   | { readonly status: 'no_commits' }
+  | { readonly status: 'head_changed'; readonly currentHeadSha: string }
   | { readonly status: 'fallback_needed'; readonly reason: string }
 
 export type PaWorktreeCommandRunner = (
@@ -108,6 +111,7 @@ export interface PaWorktreeCreatePrDeps {
 export interface PaWorktreeRequest {
   readonly workRef: string
   readonly coordinatorWorkspaceId?: string
+  readonly expectedHeadSha?: string
 }
 
 export interface PaWorktreeReleaseRequest extends PaWorktreeRequest {
@@ -217,6 +221,9 @@ function parseGhPrJson(stdout: string): { url: string; number?: number } | null 
     const parsed: unknown = JSON.parse(stdout)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     const record = parsed as Record<string, unknown>
+    if (typeof record.state === 'string' && record.state.trim().toUpperCase() !== 'OPEN') {
+      return null
+    }
     const url = typeof record.url === 'string' ? record.url.trim() : ''
     if (!url) return null
     const rawNumber = record.number
@@ -653,13 +660,13 @@ export async function summarizePaWorktree(input: PaWorktreeRequest): Promise<PaW
   const statusOut = await gitRun(ctx.worktreePath, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
   const { hasUncommitted, untrackedPaths } = parsePorcelainStatus(statusOut)
 
-  let branch = ctx.branch
-  if (!branch) {
-    const abbrev = await gitRun(ctx.worktreePath, ['rev-parse', '--abbrev-ref', 'HEAD'])
-      .then((out) => out.trim())
-      .catch(() => '')
-    if (abbrev && abbrev !== 'HEAD') branch = abbrev
-  }
+  const liveBranch = await gitRun(ctx.worktreePath, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+    .then((out) => out.trim() || null)
+    .catch(() => null)
+  const branch = liveBranch ?? ctx.branch
+  const headSha = await gitRun(ctx.worktreePath, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+    .then((out) => out.trim() || null)
+    .catch(() => null)
 
   const baseRef = ctx.baseRef
   const baseCommit = baseRef ? await tryResolveCommit(ctx.worktreePath, baseRef) : null
@@ -705,6 +712,7 @@ export async function summarizePaWorktree(input: PaWorktreeRequest): Promise<PaW
   return {
     branch,
     baseRef,
+    headSha,
     files,
     aheadCommits,
     hasUncommitted
@@ -730,13 +738,17 @@ export async function mergePaWorktree(input: PaWorktreeRequest): Promise<PaWorkt
     return { status: 'dirty_target' }
   }
 
-  let branch = ctx.branch
-  if (!branch) {
-    const abbrev = (await gitRun(ctx.worktreePath, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()
-    if (abbrev && abbrev !== 'HEAD') branch = abbrev
-  }
+  const branch = await gitRun(ctx.worktreePath, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+    .then((out) => out.trim() || null)
+    .catch(() => null)
   if (!isSafeGitRef(branch)) {
     throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Worktree branch is detached or invalid')
+  }
+  if (input.expectedHeadSha) {
+    const liveHeadSha = (await gitRun(ctx.worktreePath, ['rev-parse', 'HEAD'])).trim()
+    if (liveHeadSha !== input.expectedHeadSha) {
+      return { status: 'head_changed', currentHeadSha: liveHeadSha }
+    }
   }
   if (!(await tryResolveCommit(ctx.repoRoot, branch))) {
     throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Worktree branch "${branch}" does not exist in repository`)
@@ -810,7 +822,9 @@ export async function createPaWorktreePr(
     return { status: 'dirty_worktree' }
   }
 
-  let branch = ctx.branch
+  let branch = await runGit(['symbolic-ref', '--quiet', '--short', 'HEAD'])
+    .then((res) => res.stdout.trim() || null)
+    .catch(() => null)
   if (!branch) {
     const abbrev = await runGit(['rev-parse', '--abbrev-ref', 'HEAD'])
       .then((res) => res.stdout.trim())
@@ -819,6 +833,14 @@ export async function createPaWorktreePr(
   }
   if (!isSafeGitRef(branch)) {
     return { status: 'fallback_needed', reason: 'Worktree branch is detached or invalid' }
+  }
+  if (input.expectedHeadSha) {
+    const liveHeadSha = await runGit(['rev-parse', 'HEAD'])
+      .then((res) => res.stdout.trim())
+      .catch(() => '')
+    if (liveHeadSha && liveHeadSha !== input.expectedHeadSha) {
+      return { status: 'head_changed', currentHeadSha: liveHeadSha }
+    }
   }
 
   let baseRef = ctx.baseRef
@@ -867,7 +889,7 @@ export async function createPaWorktreePr(
   }
 
   try {
-    const viewOut = (await runGh(['pr', 'view', branch, '--json', 'url,number'])).stdout
+    const viewOut = (await runGh(['pr', 'view', branch, '--json', 'url,number,state'])).stdout
     const existing = parseGhPrJson(viewOut)
     if (existing) {
       return {

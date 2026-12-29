@@ -5,18 +5,13 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
-import { resolveAgentMcpToolExposure, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { t } from '@main/i18n'
-import { READ_FILE_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
-import { CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
-import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
-import { resolveLinkedNotifyChannel } from '../linkedNotifyChannel'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import type {
   AgentRuntimeConnectInput,
@@ -35,6 +30,7 @@ import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from
 import { claudeBranchQueryIdentity, rebuildClaudeBranch } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
+import { canReadClaudeDelegatedAttachments } from './delegatedAttachments'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
 import { assertSandboxSettingsUnchanged } from './sandboxSettings'
@@ -271,19 +267,7 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     return ClaudeForkCheckpointSchema.safeParse(value).success
   }
   readonly type = 'claude-code'
-
-  canReadDelegatedAttachments(sessionId: string, agent: AgentEntity): boolean {
-    const options = { channelLinked: resolveLinkedNotifyChannel(sessionId, agent.id) !== null }
-    const serverName = CHERRY_MCP_SERVER.FILES
-    if (!resolveMountedMcpServers(agent, options).has(serverName)) return false
-    const exposure = resolveAgentMcpToolExposure(agent, options)
-    const disabled = agent.disabledTools ?? []
-    return [TO_MARKDOWN_TOOL_NAME, READ_FILE_TOOL_NAME].some(
-      (name) =>
-        exposure.allowsTool(serverName, name) &&
-        !isAgentMcpToolDisabled(`mcp__${serverName}__${name}`, disabled, serverName)
-    )
-  }
+  readonly canReadDelegatedAttachments = canReadClaudeDelegatedAttachments
 
   async validateSession(session: AgentSessionEntity): Promise<void> {
     await application.get('ClaudeCodeBinaryService').ensureExecutable()

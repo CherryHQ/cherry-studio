@@ -1907,4 +1907,93 @@ describe('coordinator attachment delivery', () => {
     expect(listAgentSessionAttachments(parsed.items[0].session_id).map((a) => a.fileEntryId)).toEqual([idA])
     expect(listAgentSessionAttachments(parsed.items[1].session_id)).toEqual([])
   })
+
+  it('wires delegated attachment checks through production registerRuntimeDrivers for Pi, LazyClaudeCode, and Local CLI drivers', async () => {
+    const { registerRuntimeDrivers } = await import('@main/ai/runtime/registerDrivers')
+    const prevPi = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+    const prevClaude = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
+    const prevLocal = runtimeDriverRegistry.getAgentSessionDriver('local')
+    try {
+      registerRuntimeDrivers()
+      const piDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+      const claudeDriver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
+      const localDriver = runtimeDriverRegistry.getAgentSessionDriver('local')
+      expect(typeof piDriver?.canReadDelegatedAttachments).toBe('function')
+      expect(typeof claudeDriver?.canReadDelegatedAttachments).toBe('function')
+      expect(typeof localDriver?.canReadDelegatedAttachments).toBe('function')
+
+      const file = await managed('shared', 'hello,world')
+      const turn = host.next('prod-drivers', 'Process attached CSV')
+      setSource(turn, [{ type: 'text', text: 'Process attached CSV' }, file], [readCherryMeta(file)!.fileEntryId!])
+
+      const claudeModel = seedCoordinatorTargetModel(db.db)
+      db.db
+        .insert(agentTable)
+        .values([
+          {
+            id: 'prod-claude-enabled',
+            model: claudeModel,
+            name: 'Claude Enabled',
+            type: 'claude-code',
+            instructions: '',
+            disabledTools: [],
+            orderKey: 'b1'
+          },
+          {
+            id: 'prod-claude-disabled',
+            model: claudeModel,
+            name: 'Claude Disabled Files',
+            type: 'claude-code',
+            instructions: '',
+            disabledTools: ['mcp__files__*'],
+            orderKey: 'b2'
+          }
+        ])
+        .run()
+
+      const { createAgent } = await import('@main/ai/agents/createAgent')
+      const { agentService } = await import('@data/services/AgentService')
+      const codexAgent = await createAgent({
+        type: 'local',
+        name: 'Codex Enabled',
+        model: null,
+        localRuntime: { presetId: 'codex', enabled: true, args: [], env: {} }
+      })
+
+      // LazyClaudeCodeRuntimeDriver accepts enabled Claude Code and rejects disabled FILES without loading the SDK.
+      const claudeAccepted = await dispatchWork(turn, {
+        title: 'Claude check',
+        message: 'Read shared file',
+        attachments: ['f1'],
+        target_agent_id: 'prod-claude-enabled'
+      })
+      expect(sessions.getById(claudeAccepted.sessionId).agentId).toBe('prod-claude-enabled')
+      await expect(
+        dispatchWork(turn, {
+          title: 'Claude disabled check',
+          message: 'Read shared file',
+          attachments: ['f1'],
+          target_agent_id: 'prod-claude-disabled'
+        })
+      ).rejects.toThrow('cannot read the selected attachments')
+
+      // LocalRuntimeDriver accepts enabled local CLI harnesses (Codex/Cursor/ACP) and rejects disabled ones.
+      const localAccepted = await dispatchWork(turn, {
+        title: 'Codex check',
+        message: 'Read shared file',
+        attachments: ['f1'],
+        target_agent_id: codexAgent.id
+      })
+      expect(sessions.getById(localAccepted.sessionId).agentId).toBe(codexAgent.id)
+      agentService.updateAgent(codexAgent.id, { localRuntime: { enabled: false } })
+      const { assertMaterialReader } = await import('@main/ai/agentSession/coordinatorMaterialAccess')
+      expect(() => assertMaterialReader(localAccepted.sessionId, codexAgent.id)).toThrow(
+        'cannot read the selected attachments'
+      )
+    } finally {
+      if (prevPi) runtimeDriverRegistry.register(prevPi)
+      if (prevClaude) runtimeDriverRegistry.register(prevClaude)
+      if (prevLocal) runtimeDriverRegistry.register(prevLocal)
+    }
+  })
 })

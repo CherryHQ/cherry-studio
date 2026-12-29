@@ -235,23 +235,36 @@ async function prepareFile(
     fileEntryId = created.id
   }
 
-  const file = await files.getById(fileEntryId)
-  const metadata = await files.getMetadata(fileEntryId)
-  if (metadata.kind !== 'file') throw unavailableMaterial()
-  return {
-    selection,
-    authorizedSource,
-    fileEntryId,
-    ...(temporarySnapshot && { temporarySnapshot }),
-    part: withCherryMeta(
-      {
-        type: 'file',
-        url: files.getUrl(fileEntryId),
-        filename: file.ext ? `${file.name}.${file.ext}` : file.name,
-        mediaType: metadata.mime
-      },
-      { fileEntryId }
-    )
+  try {
+    const file = await files.getById(fileEntryId)
+    const metadata = await files.getMetadata(fileEntryId)
+    if (metadata.kind !== 'file') throw unavailableMaterial()
+    return {
+      selection,
+      authorizedSource,
+      fileEntryId,
+      ...(temporarySnapshot && { temporarySnapshot }),
+      part: withCherryMeta(
+        {
+          type: 'file',
+          url: files.getUrl(fileEntryId),
+          filename: file.ext ? `${file.name}.${file.ext}` : file.name,
+          mediaType: metadata.mime
+        },
+        { fileEntryId }
+      )
+    }
+  } catch (error) {
+    if (temporarySnapshot) {
+      try {
+        await files.deleteUnreferencedInternalEntry(temporarySnapshot.id)
+      } catch (cleanupError) {
+        logger.warn('Could not discard a temporary work material', { error: cleanupError })
+      } finally {
+        temporarySnapshot.retention.dispose()
+      }
+    }
+    throw error
   }
 }
 

@@ -373,7 +373,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       description +
       ' To send an uploaded file, put its file_ handle in attachments. Naming a file in message does not attach it.' +
       ' For multiple deliverables, use items. Put attachments in the same item as the title, never in a separate item.' +
-      ' When revising the same work without new files, omit attachments.' +
+      ' When revising the same work without new files, pass attachments: [] (or omit attachments on a single call).' +
       ' Identical requests for the same input return the same receipt. Use distinct titles for independent copies. Results arrive automatically. Correct only failed items. You may finish other requests in this turn.',
     parameters: z.toJSONSchema(parameters, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     describeApproval(origin, args) {

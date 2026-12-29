@@ -620,6 +620,7 @@ export const aiRequestSchemas = {
     output: z.strictObject({
       branch: z.string().nullable(),
       baseRef: z.string().nullable(),
+      headSha: z.string().nullable().optional(),
       files: z.array(
         z.strictObject({
           path: z.string(),
@@ -637,6 +638,7 @@ export const aiRequestSchemas = {
   'ai.personal_assistant.worktree.merge': defineRoute({
     input: z.strictObject({
       workRef: z.string().min(1).max(256),
+      expectedHeadSha: z.string().min(1).max(128).optional(),
       ...CoordinatorQuerySchema.shape
     }),
     output: z.discriminatedUnion('status', [
@@ -644,6 +646,7 @@ export const aiRequestSchemas = {
       z.strictObject({ status: z.literal('up_to_date') }),
       z.strictObject({ status: z.literal('dirty_worktree') }),
       z.strictObject({ status: z.literal('dirty_target') }),
+      z.strictObject({ status: z.literal('head_changed'), currentHeadSha: z.string() }),
       z.strictObject({
         status: z.literal('wrong_target_branch'),
         currentBranch: z.string().nullable(),
@@ -656,6 +659,7 @@ export const aiRequestSchemas = {
   'ai.personal_assistant.worktree.create_pr': defineRoute({
     input: z.strictObject({
       workRef: z.string().min(1).max(256),
+      expectedHeadSha: z.string().min(1).max(128).optional(),
       ...CoordinatorQuerySchema.shape
     }),
     output: z.discriminatedUnion('status', [
@@ -666,6 +670,7 @@ export const aiRequestSchemas = {
       }),
       z.strictObject({ status: z.literal('dirty_worktree') }),
       z.strictObject({ status: z.literal('no_commits') }),
+      z.strictObject({ status: z.literal('head_changed'), currentHeadSha: z.string() }),
       z.strictObject({ status: z.literal('fallback_needed'), reason: z.string().min(1) })
     ])
   }),
@@ -690,6 +695,12 @@ export const aiRequestSchemas = {
       options: z.record(z.string(), z.boolean()),
       confirmedRisks: z.array(WorkspaceEnvironmentReleaseRiskSchema).optional(),
       ...CoordinatorQuerySchema.shape
+    }),
+    output: z.void()
+  }),
+  'ai.personal_assistant.event_subscriptions.unsubscribe': defineRoute({
+    input: z.strictObject({
+      subscriptionId: z.string().min(1).max(256)
     }),
     output: z.void()
   }),

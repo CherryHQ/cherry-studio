@@ -68,8 +68,56 @@ export type ModelPlanChange = {
   patch?: ModelPlanEditPatch
 }
 
-const ISO_WITH_TIME_AND_OFFSET = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})$/i
+const ISO_WITH_TIME_AND_OFFSET =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|([+-])(\d{2}):?(\d{2}))$/i
 const ISO_LOCAL_DATETIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/
+
+function assertValidCalendarDateTime(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+  millisecond: number
+): void {
+  const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millisecond))
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day ||
+    check.getUTCHours() !== hour ||
+    check.getUTCMinutes() !== minute ||
+    check.getUTCSeconds() !== second
+  ) {
+    throw new InvalidPlanInputError(['trigger'])
+  }
+}
+
+function parseIsoWithOffset(raw: string): number {
+  const match = ISO_WITH_TIME_AND_OFFSET.exec(raw)
+  if (!match) throw new InvalidPlanInputError(['trigger'])
+  const [, yearStr, monthStr, dayStr, hourStr, minStr, secStr = '0', msStr = '0', , offsetSign, offH, offM] = match
+  const year = Number(yearStr)
+  const month = Number(monthStr)
+  const day = Number(dayStr)
+  const hour = Number(hourStr)
+  const minute = Number(minStr)
+  const second = Number(secStr)
+  const millisecond = Number(msStr.padEnd(3, '0'))
+  assertValidCalendarDateTime(year, month, day, hour, minute, second, millisecond)
+  let offsetMs = 0
+  if (offsetSign) {
+    const offsetHours = Number(offH)
+    const offsetMinutes = Number(offM)
+    if (offsetHours > 23 || offsetMinutes > 59) throw new InvalidPlanInputError(['trigger'])
+    const sign = offsetSign === '+' ? 1 : -1
+    offsetMs = sign * (offsetHours * 60 + offsetMinutes) * 60_000
+  }
+  const parsed = Date.UTC(year, month - 1, day, hour, minute, second, millisecond) - offsetMs
+  if (!Number.isFinite(parsed) || parsed < 0) throw new InvalidPlanInputError(['trigger'])
+  return parsed
+}
 
 function parseLocalIsoInTimezone(raw: string, timezone: string): number {
   const match = ISO_LOCAL_DATETIME.exec(raw)
@@ -82,17 +130,7 @@ function parseLocalIsoInTimezone(raw: string, timezone: string): number {
   const minute = Number(minStr)
   const second = Number(secStr)
   const millisecond = Number(msStr.padEnd(3, '0'))
-  const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millisecond))
-  if (
-    check.getUTCFullYear() !== year ||
-    check.getUTCMonth() + 1 !== month ||
-    check.getUTCDate() !== day ||
-    check.getUTCHours() !== hour ||
-    check.getUTCMinutes() !== minute ||
-    check.getUTCSeconds() !== second
-  ) {
-    throw new InvalidPlanInputError(['trigger'])
-  }
+  assertValidCalendarDateTime(year, month, day, hour, minute, second, millisecond)
   let formatter: Intl.DateTimeFormat
   try {
     formatter = new Intl.DateTimeFormat('en-US', {
@@ -128,6 +166,7 @@ function parseLocalIsoInTimezone(raw: string, timezone: string): number {
     if (diff === 0) break
     guess += diff
   }
+  if (partsToUtc(guess) !== desiredUtc) throw new InvalidPlanInputError(['trigger'])
   return guess + millisecond
 }
 
@@ -151,9 +190,7 @@ export function resolveModelTimeTrigger(
   }
   const raw = trigger.at!.trim()
   if (ISO_WITH_TIME_AND_OFFSET.test(raw)) {
-    const parsed = Date.parse(raw)
-    if (!Number.isFinite(parsed) || parsed < 0) throw new InvalidPlanInputError(['trigger'])
-    return { trigger: { kind: 'once', at: parsed } }
+    return { trigger: { kind: 'once', at: parseIsoWithOffset(raw) } }
   }
   if (ISO_LOCAL_DATETIME.test(raw)) {
     const parsed = parseLocalIsoInTimezone(raw, timezone)

@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { ChevronLeft } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { type MutableRefObject, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -31,6 +31,7 @@ import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { getPermissionModeCards } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
@@ -154,7 +155,7 @@ function EventSubscriptionsSection() {
     if (pendingIds.has(id)) return
     setPending(id, true)
     try {
-      await dataApiService.delete(`/pa/event-subscriptions/${encodeURIComponent(id)}`)
+      await ipcApi.request('ai.personal_assistant.event_subscriptions.unsubscribe', { subscriptionId: id })
       await mutate((current) => current?.filter((entry) => entry.id !== id), { revalidate: false })
     } catch {
       toast.error(t('personal_assistant.shared_settings.save_error'))
@@ -231,13 +232,15 @@ export function SharedAssistantSettings({
   run,
   portalContainer,
   agentId,
-  initialTab
+  initialTab,
+  confirmCloseRef
 }: {
   busy: boolean
   run: (action: () => Promise<void>) => Promise<void>
   portalContainer: HTMLElement | null
   agentId?: string
   initialTab?: string
+  confirmCloseRef?: MutableRefObject<(() => Promise<boolean>) | null>
 }) {
   const { t } = useTranslation()
   const quietId = useId()
@@ -255,6 +258,19 @@ export function SharedAssistantSettings({
   useEffect(() => {
     if (initialTab) setTab(initialTab)
   }, [initialTab])
+
+  useEffect(() => {
+    if (!confirmCloseRef) return
+    confirmCloseRef.current = () => {
+      if (tab === 'memory' && memoryFile) {
+        return memoryPanelRef.current?.confirmLeave() ?? Promise.resolve(true)
+      }
+      return Promise.resolve(true)
+    }
+    return () => {
+      confirmCloseRef.current = null
+    }
+  }, [confirmCloseRef, memoryFile, tab])
 
   if (error)
     return (
@@ -353,7 +369,20 @@ export function SharedAssistantSettings({
             t={t}
           />
         </div>
-        <Tabs value={tab} onValueChange={setTab}>
+        <Tabs
+          value={tab}
+          onValueChange={(nextTab) => {
+            if (tab === 'memory' && nextTab !== 'memory' && memoryFile) {
+              void (memoryPanelRef.current?.confirmLeave() ?? Promise.resolve(true)).then((leave) => {
+                if (leave) {
+                  setMemoryFile(null)
+                  setTab(nextTab)
+                }
+              })
+              return
+            }
+            setTab(nextTab)
+          }}>
           <TabsList aria-label={t('personal_assistant.shared_settings.title')} className="flex-wrap">
             <TabsTrigger value="mcp">{t('library.config.dialogs.edit.page.mcp')}</TabsTrigger>
             <TabsTrigger value="skills">{t('library.config.agent.section.tools.tab.skills')}</TabsTrigger>
@@ -512,6 +541,7 @@ export function AssistantSettingsDialog({
   const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+  const confirmCloseRef = useRef<(() => Promise<boolean>) | null>(null)
 
   async function run(action: () => Promise<void>) {
     if (busyRef.current) return
@@ -527,6 +557,12 @@ export function AssistantSettingsDialog({
 
   function handleOpenChange(nextOpen: boolean) {
     if (busyRef.current) return
+    if (!nextOpen && confirmCloseRef.current) {
+      void confirmCloseRef.current().then((leave) => {
+        if (leave) onOpenChange(false)
+      })
+      return
+    }
     onOpenChange(nextOpen)
   }
 
@@ -553,6 +589,7 @@ export function AssistantSettingsDialog({
             portalContainer={dialogContent}
             agentId={agentId}
             initialTab={initialTab}
+            confirmCloseRef={confirmCloseRef}
           />
         </ScrollArea>
       </DialogContent>

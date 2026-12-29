@@ -845,5 +845,136 @@ describe('PaChannelBridge', () => {
       })
       expect(decisions.get('mono-2')).toEqual({ approved: true })
     })
+
+    it('persists approval sequence high-water mark across app restarts so stale pre-restart numbers never approve new requests', async () => {
+      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['owner-chat'] })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+      connectedAdapters.push(adapter)
+
+      bridge.start()
+      const decisions = new Map<string, DispatchDecision>()
+
+      // Pre-restart approval gets #1
+      toolApprovalRegistry.register({
+        approvalId: 'pre-restart-1',
+        sessionId: mainSessionId,
+        toolCallId: 'call-pre-1',
+        toolName: 'bash',
+        originalInput: { command: 'echo before' },
+        resolve: (d) => decisions.set('pre-restart-1', d),
+        coordinator: {
+          contextId: 'ctx-restart',
+          turnRef: 'turn-pre-1',
+          preview: { kind: 'shell', shell: 'bash', command: 'echo before', cwd: '/tmp', scope: 'host', risks: [] },
+          canApprove: () => true
+        }
+      })
+      invalidateCoordinatorApprovals()
+      await flushMicrotasks()
+      expect(adapter.sendMessage).toHaveBeenCalledWith('owner-chat', expect.stringContaining('[Approval #1]'))
+      toolApprovalRegistry.dispatch('pre-restart-1', { approved: true })
+
+      // Simulate app restart with a brand new PaChannelBridge instance sharing the same SQLite app_state
+      bridge.stop()
+      const restartedBridge = new PaChannelBridge()
+      restartedBridge.start()
+      try {
+        adapter.sendMessage.mockClear()
+        toolApprovalRegistry.register({
+          approvalId: 'post-restart-1',
+          sessionId: mainSessionId,
+          toolCallId: 'call-post-1',
+          toolName: 'bash',
+          originalInput: { command: 'rm -rf sensitive' },
+          resolve: (d) => decisions.set('post-restart-1', d),
+          coordinator: {
+            contextId: 'ctx-restart',
+            turnRef: 'turn-post-1',
+            preview: {
+              kind: 'shell',
+              shell: 'bash',
+              command: 'rm -rf sensitive',
+              cwd: '/tmp',
+              scope: 'host',
+              risks: ['destructive']
+            },
+            canApprove: () => true
+          }
+        })
+        invalidateCoordinatorApprovals()
+        await flushMicrotasks()
+
+        // Must continue at #2 (never wrap back to #1)
+        expect(adapter.sendMessage).toHaveBeenCalledWith('owner-chat', expect.stringContaining('[Approval #2]'))
+        expect(adapter.sendMessage).not.toHaveBeenCalledWith('owner-chat', expect.stringContaining('[Approval #1]'))
+
+        // Delayed reply to pre-restart message "/ok 1" must NOT approve post-restart #2
+        adapter.sendMessage.mockClear()
+        await restartedBridge.handleIncoming(adapter, {
+          chatId: 'owner-chat',
+          userId: 'owner-1',
+          userName: 'Owner',
+          text: '/ok 1'
+        })
+        expect(decisions.has('post-restart-1')).toBe(false)
+        expect(toolApprovalRegistry.peekCoordinatorApproval('post-restart-1')).toBeDefined()
+
+        // Explicit "/ok 2" approves post-restart #2
+        await restartedBridge.handleIncoming(adapter, {
+          chatId: 'owner-chat',
+          userId: 'owner-1',
+          userName: 'Owner',
+          text: '/ok 2'
+        })
+        expect(decisions.get('post-restart-1')).toEqual({ approved: true })
+      } finally {
+        restartedBridge.stop()
+      }
+    })
+
+    it('does not swallow overdue Morning Briefs during startup bootstrapCursor before IM adapter connects', async () => {
+      const { bufferQuietHoursItemTx } = await import('@data/services/paQuietHours')
+      const { updatePaSettings } = await import('@data/services/paSettings')
+
+      // Quiet hours disabled (or already ended) while an overnight item sits in the buffer across restart.
+      updatePaSettings({ quietHours: { enabled: false, start: '23:00', end: '08:00' } })
+      dbh.db.transaction((tx) => {
+        bufferQuietHoursItemTx(tx, mainSessionId, {
+          id: 'overnight-brief-item-1',
+          title: 'Nightly report',
+          text: 'All 42 checks passed overnight.',
+          createdAt: Date.now() - 60_000
+        })
+      })
+
+      // Channel exists in DB (isActive = true), but adapter is NOT connected yet at bridge.start() (matching ChannelManager.start()).
+      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['owner-chat'] })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+
+      bridge.start()
+      await flushMicrotasks()
+      expect(adapter.sendMessage).not.toHaveBeenCalled()
+
+      // Even if desktop reads conversation() before the IM adapter finishes connecting, IM must still deliver the brief once connected.
+      const desktopConvo = assistantPublicationService.conversation()
+      expect(desktopConvo.entries.some((e) => e.briefItems?.length)).toBe(true)
+      await flushMicrotasks()
+      expect(adapter.sendMessage).not.toHaveBeenCalled()
+
+      // Once the channel connects and ChannelManager notifies outputs, the Morning Brief is sent to IM exactly once.
+      connectedAdapters.push(adapter)
+      await bridge.notifyOutputs()
+      await flushMicrotasks()
+      expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+      expect(adapter.sendMessage).toHaveBeenCalledWith(
+        'owner-chat',
+        expect.stringContaining('All 42 checks passed overnight.'),
+        undefined
+      )
+
+      // Subsequent syncs do not duplicate the brief.
+      await bridge.notifyOutputs()
+      expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+    })
   })
 })

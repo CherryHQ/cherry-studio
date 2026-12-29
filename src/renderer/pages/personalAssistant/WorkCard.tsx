@@ -102,7 +102,13 @@ export function AttachmentButtons({
     try {
       const available = await currentAttachments(source, artifactScope)
       if (requestScope !== scope.current) return
-      if (!available?.some((item) => item.fileEntryId === file.fileEntryId && item.position === file.position)) {
+      if (
+        !available?.some(
+          (item) =>
+            item.fileEntryId === file.fileEntryId &&
+            (item.position === file.position || ('kind' in source && Boolean(source.briefItems?.length)))
+        )
+      ) {
         toast.error(t('personal_assistant.file_unavailable'))
         return
       }

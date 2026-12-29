@@ -27,11 +27,13 @@ import {
   allowQuietHoursOverride,
   bufferQuietHoursItemTx,
   deletePaEventSubscriptionState,
+  flushQuietHoursBriefsTx,
   getAllPaEventSubscriptionStates,
   getPaEventSubscriptionState,
   hasBufferedQuietHoursItemsTx,
   hasHandledEventWakeDelivery,
   isWithinQuietHours,
+  listQuietHoursBriefEntriesTx,
   PA_MCP_EVENTS_STATE_KEY,
   recordPaEventSubscriptionReceipt,
   resetQuietHoursOverridesForTest,
@@ -51,10 +53,13 @@ import { onPaOutput } from '@main/ai/agentSession/coordinatorEvents'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import { WindowType } from '@main/core/window/types'
+import { aiHandlers } from '@main/ipc/handlers/ai'
 import type { AgentSessionDeliveryEnvelope } from '@shared/ai/agentSessionDelivery'
 import { ErrorCode } from '@shared/data/api/errors'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import { DEFAULT_PA_QUIET_HOURS } from '@shared/data/api/schemas/paSettings'
+import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Receipts', () => {
@@ -1317,17 +1322,28 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
       }
     })
 
-    it('handles GET, PATCH, and DELETE /pa/event-subscriptions with PA ownership checks and state cleanup', async () => {
+    it('handles GET and PATCH /pa/event-subscriptions via DataApi and unsubscribe via IpcApi with PA ownership checks and state cleanup', async () => {
       const listHandler = personalAssistantHandlers['/pa/event-subscriptions'].GET
       const patchHandler = personalAssistantHandlers['/pa/event-subscriptions/:id'].PATCH
-      const deleteHandler = personalAssistantHandlers['/pa/event-subscriptions/:id'].DELETE
+      const unsubscribeHandler = aiHandlers['ai.personal_assistant.event_subscriptions.unsubscribe']
+      MockApplicationUtils.setService('WindowManager', {
+        getWindowType: () => WindowType.Main,
+        getWindow: () => ({ webContents: { isDestroyed: () => false } })
+      })
 
-      // Before global PA binding exists, GET returns [] and PATCH/DELETE return NOT_FOUND
+      // Unauthorized sender is rejected on IpcApi unsubscribe
+      await expect(unsubscribeHandler({ subscriptionId: 'sub-a' }, { senderId: null })).rejects.toMatchObject({
+        code: IpcErrorCode.FORBIDDEN_SENDER
+      })
+
+      // Before global PA binding exists, GET returns [] and PATCH/unsubscribe return NOT_FOUND / VALIDATION_FAILED
       expect(await listHandler({})).toEqual([])
       await expect(
         patchHandler({ params: { id: 'sub-a' }, body: { notifyDuringQuietHours: true } })
       ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
-      await expect(deleteHandler({ params: { id: 'sub-a' } })).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+      await expect(unsubscribeHandler({ subscriptionId: 'sub-a' }, { senderId: 'main-win' })).rejects.toMatchObject({
+        code: IpcErrorCode.VALIDATION_FAILED
+      })
 
       const binding = pa.ensureGlobal()
       const dbService = application.get('DbService')
@@ -1431,14 +1447,16 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
         patchHandler({ params: { id: 'sub-other-1' }, body: { notifyDuringQuietHours: true } })
       ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
 
-      // DELETE rejects another agent's subscription
-      await expect(deleteHandler({ params: { id: 'sub-other-1' } })).rejects.toMatchObject({
-        code: ErrorCode.NOT_FOUND
+      // Unsubscribe rejects another agent's subscription
+      await expect(
+        unsubscribeHandler({ subscriptionId: 'sub-other-1' }, { senderId: 'main-win' })
+      ).rejects.toMatchObject({
+        code: IpcErrorCode.VALIDATION_FAILED
       })
       expect(deleteMock).toHaveBeenCalledWith('sub-other-1', { agentId: binding.agentId })
 
-      // DELETE removes PA-owned subscription and clears persisted state
-      await deleteHandler({ params: { id: 'sub-pa-1' } })
+      // Unsubscribe removes PA-owned subscription and clears persisted state
+      await unsubscribeHandler({ subscriptionId: 'sub-pa-1' }, { senderId: 'main-win' })
       expect(deleteMock).toHaveBeenCalledWith('sub-pa-1', { agentId: binding.agentId })
       expect(await listHandler({})).toEqual([])
       expect(getAllPaEventSubscriptionStates(dbService)).toEqual({})
@@ -1545,9 +1563,9 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
         })
         .run()
 
-      // Before publication commits (report='pending' and localPublicationId=null), outcome must not claim 'notified'.
+      // Before publication commits (report='pending' and localPublicationId=null), pending run is excluded from receipts (neither 'notified' nor 'no_change').
       const beforeCommit = toPlanCard(dbh.db, schedule, plan)
-      expect(beforeCommit.recentRuns?.[0]?.outcome).toBe('no_change')
+      expect(beforeCommit.recentRuns ?? []).toEqual([])
 
       // Once local publication commits (report='relayed' / localPublicationId set), outcome becomes 'notified'.
       dbh.db
@@ -1557,6 +1575,39 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
         .run()
       const afterCommit = toPlanCard(dbh.db, schedule, plan)
       expect(afterCommit.recentRuns?.[0]?.outcome).toBe('notified')
+    })
+
+    it('retains Morning Briefs per session so one busy coordinator session never evicts another session', () => {
+      const disabledQuiet = { enabled: false, start: '23:00', end: '08:00' }
+      const baseTime = Date.parse('2026-12-28T08:00:00Z')
+      dbh.db.transaction((tx) => {
+        bufferQuietHoursItemTx(tx, 'sess-global', {
+          id: 'global-item-1',
+          title: 'Global digest',
+          text: 'Must survive project brief flushes',
+          createdAt: baseTime
+        })
+        flushQuietHoursBriefsTx(tx, 'sess-global', disabledQuiet, baseTime + 1_000)
+
+        for (let i = 0; i < 60; i += 1) {
+          bufferQuietHoursItemTx(tx, 'sess-project-busy', {
+            id: `proj-item-${i}`,
+            title: `Project update ${i}`,
+            text: `Update body ${i}`,
+            createdAt: baseTime + 2_000 + i * 1_000
+          })
+          flushQuietHoursBriefsTx(tx, 'sess-project-busy', disabledQuiet, baseTime + 2_500 + i * 1_000)
+        }
+      })
+
+      const globalBriefs = listQuietHoursBriefEntriesTx(dbh.db, 'sess-global')
+      expect(globalBriefs).toHaveLength(1)
+      expect(globalBriefs[0].text).toContain('Must survive project brief flushes')
+
+      const projectBriefs = listQuietHoursBriefEntriesTx(dbh.db, 'sess-project-busy')
+      expect(projectBriefs).toHaveLength(50)
+      expect(projectBriefs[0].text).toContain('Update body 10')
+      expect(projectBriefs[49].text).toContain('Update body 59')
     })
   })
 })

@@ -1164,6 +1164,29 @@ describe('PA schedule contracts', () => {
           })
         ).isError
       ).toBe(true)
+
+      // Invalid calendar dates with offset (e.g. Feb 30) and nonexistent DST gap local times are rejected.
+      expect(
+        (
+          await create(origin, {
+            item: 6,
+            execution: 'remind',
+            instruction: '不存在的日期',
+            trigger: { kind: 'once', at: '2027-02-30T10:00:00+08:00' }
+          })
+        ).isError
+      ).toBe(true)
+      expect(
+        (
+          await create(origin, {
+            item: 7,
+            execution: 'remind',
+            instruction: '夏令时跳变空窗',
+            timezone: 'America/New_York',
+            trigger: { kind: 'once', at: '2027-03-14T02:30:00' }
+          })
+        ).isError
+      ).toBe(true)
     } finally {
       vi.useRealTimers()
     }

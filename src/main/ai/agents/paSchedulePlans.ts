@@ -119,6 +119,7 @@ function readRecentPlanRunsTx(tx: DbOrTx, taskId: string): PlanRunReceipt[] {
         eq(run.taskId, taskId),
         isNotNull(run.planRevision),
         or(isNull(run.operationKind), ne(run.operationKind, 'initialize')),
+        or(isNull(run.report), ne(run.report, 'pending')),
         inArray(run.status, ['completed', 'failed', 'skipped', 'missed'])
       )
     )

@@ -325,4 +325,19 @@ describe('files to_markdown', () => {
     expect(extractPdfTextLayerMarkdownMock).not.toHaveBeenCalled()
     expect(startTaskMock).not.toHaveBeenCalled()
   })
+
+  it('sanitizes missing physical file errors without leaking internal storage paths for attachment handles', async () => {
+    const { tools } = await makeTools()
+    const handle = 'file_0123456789abcdef'
+    listAgentSessionAttachmentsMock.mockReturnValue([
+      { fileEntryId: 'entry-missing', handle, displayName: 'report.pdf' }
+    ])
+    getPhysicalPathMock.mockReturnValue('/secret/Data/Files/ab/entry-missing.pdf')
+
+    const result = await tools.call({ path: handle })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain(`Failed to read attached file "${handle}".`)
+    expect(textOf(result)).not.toContain('/secret/Data/Files')
+  })
 })

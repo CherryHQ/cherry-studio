@@ -377,12 +377,13 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
           })
         )
           throw new Error('Schedule publication lost its pending claim')
-        return { kind: 'published' as const }
+        return { kind: 'published' as const, taskId: run.taskId }
       })
       if (outcome.kind === 'buffered') {
         notifyPaPlanCards(outcome.taskId)
         scheduleSessionQuietHoursFlush(reportSessionId, outcome.quietHours)
       } else if (outcome.kind === 'published') {
+        notifyPaPlanCards(outcome.taskId)
         published = true
       }
     } catch (error) {

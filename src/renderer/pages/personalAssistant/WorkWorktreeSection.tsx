@@ -160,6 +160,7 @@ export function WorkWorktreeSection({
     try {
       const result = await ipcApi.request('ai.personal_assistant.worktree.merge', {
         workRef: work.workRef,
+        ...(summary?.headSha ? { expectedHeadSha: summary.headSha } : {}),
         ...(artifactScope ? { coordinatorWorkspaceId: artifactScope } : {})
       })
       if (result.status === 'merged') {
@@ -169,6 +170,9 @@ export function WorkWorktreeSection({
       } else if (result.status === 'up_to_date') {
         toast.info(t('personal_assistant.worktree.merge_up_to_date'))
         setMergedLocally(true)
+      } else if (result.status === 'head_changed') {
+        setMergeNotice({ type: 'warning', message: t('personal_assistant.worktree.merge_failed') })
+        void loadSummary()
       } else if (result.status === 'dirty_worktree') {
         setMergeNotice({ type: 'warning', message: t('personal_assistant.worktree.merge_dirty_worktree') })
       } else if (result.status === 'dirty_target') {
@@ -212,6 +216,7 @@ export function WorkWorktreeSection({
     try {
       const result = await ipcApi.request('ai.personal_assistant.worktree.create_pr', {
         workRef: work.workRef,
+        ...(summary?.headSha ? { expectedHeadSha: summary.headSha } : {}),
         ...(artifactScope ? { coordinatorWorkspaceId: artifactScope } : {})
       })
       if (result.status === 'created' || result.status === 'existing') {
@@ -221,6 +226,9 @@ export function WorkWorktreeSection({
         } else {
           toast.info(t('personal_assistant.worktree.pr_existing'))
         }
+      } else if (result.status === 'head_changed') {
+        setPrNotice({ type: 'warning', message: t('personal_assistant.worktree.merge_failed') })
+        void loadSummary()
       } else if (result.status === 'dirty_worktree') {
         setPrNotice({ type: 'warning', message: t('personal_assistant.worktree.merge_dirty_worktree') })
       } else if (result.status === 'no_commits') {

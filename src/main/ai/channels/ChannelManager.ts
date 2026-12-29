@@ -359,6 +359,9 @@ export class ChannelManager extends BaseService {
         ...(runtime?.ownerAgentId ? { agentId: runtime.ownerAgentId } : {}),
         ...(runtime?.adapter?.channelType ? { channelType: runtime.adapter.channelType } : {})
       })
+      if (runtime?.ownerAgentId && paChannelBridge.isGlobalPaChannelAgent(runtime.ownerAgentId)) {
+        void paChannelBridge.notifyOutputs()
+      }
     }
   }
 

@@ -228,6 +228,7 @@ describe('PA Worktree Lifecycle', () => {
       expect(initial).toEqual({
         branch: BRANCH_NAME,
         baseRef: 'main',
+        headSha: expect.stringMatching(/^[0-9a-f]{40}$/),
         files: [],
         aheadCommits: 0,
         hasUncommitted: false
@@ -728,7 +729,7 @@ describe('PA Worktree Lifecycle', () => {
         url: 'https://github.com/org/repo/pull/108',
         number: 108
       })
-      expect(ghCalls).toEqual([['pr', 'view', BRANCH_NAME, '--json', 'url,number']])
+      expect(ghCalls).toEqual([['pr', 'view', BRANCH_NAME, '--json', 'url,number,state']])
       expect(gitPushSpy).not.toHaveBeenCalled()
     })
 
@@ -765,7 +766,7 @@ describe('PA Worktree Lifecycle', () => {
       expect(pushedRef).toBe(runGit(worktreePath, 'rev-parse', 'HEAD').trim())
 
       expect(ghCalls).toHaveLength(2)
-      expect(ghCalls[0]).toEqual(['pr', 'view', BRANCH_NAME, '--json', 'url,number'])
+      expect(ghCalls[0]).toEqual(['pr', 'view', BRANCH_NAME, '--json', 'url,number,state'])
       expect(ghCalls[1]).toEqual([
         'pr',
         'create',
@@ -855,6 +856,63 @@ describe('PA Worktree Lifecycle', () => {
         status: 'fallback_needed',
         reason: 'pull request create failed: validation error'
       })
+    })
+
+    it('uses live checked-out worktree branch, enforces expectedHeadSha CAS, and ignores CLOSED PRs on gh pr view', async () => {
+      await addLocalBareOrigin()
+      // Worker switches to a new branch inside the provisioned worktree and commits there.
+      runGit(worktreePath, 'checkout', '-b', 'cherry/worker-follow-up')
+      await writeFile(path.join(worktreePath, 'follow-up.txt'), 'switched branch commit\n')
+      runGit(worktreePath, 'add', 'follow-up.txt')
+      runGit(worktreePath, 'commit', '-m', 'commit on switched branch')
+      const switchedSha = runGit(worktreePath, 'rev-parse', 'HEAD').trim()
+
+      const summary = await summarizePaWorktree({ workRef: WORK_REF })
+      expect(summary.branch).toBe('cherry/worker-follow-up')
+      expect(summary.headSha).toBe(switchedSha)
+
+      // Stale expectedHeadSha fails safely with head_changed without merging or pushing.
+      expect(
+        await mergePaWorktree({ workRef: WORK_REF, expectedHeadSha: '0000000000000000000000000000000000000000' })
+      ).toEqual({
+        status: 'head_changed',
+        currentHeadSha: switchedSha
+      })
+      expect(
+        await createPaWorktreePr(
+          { workRef: WORK_REF, expectedHeadSha: '0000000000000000000000000000000000000000' },
+          { runCommand: makeGitPassThroughRunner(async () => ({ stdout: '', stderr: '' })) }
+        )
+      ).toEqual({
+        status: 'head_changed',
+        currentHeadSha: switchedSha
+      })
+
+      // createPaWorktreePr ignores a CLOSED PR returned by gh pr view and pushes the live branch to create a new PR.
+      const ghCalls: string[][] = []
+      const prResult = await createPaWorktreePr(
+        { workRef: WORK_REF, expectedHeadSha: switchedSha },
+        {
+          runCommand: makeGitPassThroughRunner(async (args) => {
+            ghCalls.push([...args])
+            if (args[1] === 'view') {
+              return {
+                stdout: JSON.stringify({ url: 'https://github.com/org/repo/pull/10', number: 10, state: 'CLOSED' }),
+                stderr: ''
+              }
+            }
+            return { stdout: 'https://github.com/org/repo/pull/246\n', stderr: '' }
+          })
+        }
+      )
+      expect(prResult).toEqual({ status: 'created', url: 'https://github.com/org/repo/pull/246', number: 246 })
+      expect(ghCalls[0]).toEqual(['pr', 'view', 'cherry/worker-follow-up', '--json', 'url,number,state'])
+      expect(ghCalls[1]).toContain('cherry/worker-follow-up')
+
+      // mergePaWorktree merges the live checked-out branch with matching expectedHeadSha.
+      const merged = await mergePaWorktree({ workRef: WORK_REF, expectedHeadSha: switchedSha })
+      expect(merged).toEqual({ status: 'merged', sha: switchedSha })
+      expect(await readFile(path.join(repoRoot, 'follow-up.txt'), 'utf8')).toBe('switched branch commit\n')
     })
   })
 
