@@ -410,4 +410,50 @@ describe('PinService', () => {
       }
     })
   })
+
+  describe('unpinByEntity, batch lookup, and onPinChanged', () => {
+    it('unpins idempotently by (entityType, entityId) and emits read-model and onPinChanged events', () => {
+      const events: Array<{ entityType: string; entityId: string; pinned: boolean }> = []
+      const sub = pinService.onPinChanged((event) => events.push(event))
+      try {
+        const created = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+        // Repeat pin is idempotent and must not emit a duplicate event.
+        pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+        expect(events).toEqual([{ entityType: 'session', entityId: ENTITY_ID_1, pinned: true }])
+
+        notifyDataApiDataChangeMock.mockClear()
+        expect(pinService.unpinByEntity('session', ENTITY_ID_1)).toBe(true)
+        expect(pinService.isPinned('session', ENTITY_ID_1)).toBe(false)
+        expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+          { endpoint: '/pins', kind: 'membership', entityIds: [created.id] },
+          { endpoint: '/pins/:id', entityIds: [created.id] },
+          { endpoint: '/agent-sessions', kind: 'membership', dimension: 'pinned', entityIds: [ENTITY_ID_1] }
+        ])
+        expect(events).toEqual([
+          { entityType: 'session', entityId: ENTITY_ID_1, pinned: true },
+          { entityType: 'session', entityId: ENTITY_ID_1, pinned: false }
+        ])
+
+        notifyDataApiDataChangeMock.mockClear()
+        expect(pinService.unpinByEntity('session', ENTITY_ID_1)).toBe(false)
+        expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+        expect(events).toHaveLength(2)
+      } finally {
+        sub.dispose()
+      }
+    })
+
+    it('batch-checks pinned entity IDs scoped by entityType', () => {
+      pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
+      pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
+
+      expect(pinService.getPinnedEntityIds('session', [])).toEqual(new Set())
+      expect(pinService.getPinnedEntityIds('session', [ENTITY_ID_1, ENTITY_ID_2, ENTITY_ID_3, ENTITY_ID_1])).toEqual(
+        new Set([ENTITY_ID_1, ENTITY_ID_3])
+      )
+      expect(pinService.isPinned('session', ENTITY_ID_1)).toBe(true)
+      expect(pinService.isPinned('session', ENTITY_ID_2)).toBe(false)
+    })
+  })
 })

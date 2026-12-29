@@ -36,10 +36,16 @@ export function attachSessionSyncBridge(
         sessionIds
       })
     }),
+    agentSessionService.onSessionsDeleted(({ sessionIds }) => {
+      for (const sessionId of sessionIds) hub.evictSession(sessionId)
+    }),
     agentService.onCatalogChanged(({ kind }) => {
       catalogTracker.record({
         domains: kind === 'membership' ? ['agents', 'sessions', 'attention'] : ['agents']
       })
+    }),
+    pinService.onPinChanged(({ entityType, entityId }) => {
+      if (entityType === 'session') hub.publishSession(entityId, false)
     }),
     agentService.onAgentUpdated(({ agentId }) => {
       hub.forEachOpenSession((sessionId) => {

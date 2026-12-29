@@ -3,6 +3,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
 import { agentTaskRunService, MISSED_TASK_RUN_IDEMPOTENCY_PREFIX } from '@data/services/AgentTaskRunService'
 import {
@@ -219,6 +220,9 @@ export class AgentJobsService extends BaseService {
       return created
     })
     agentTaskService.notifyReadModelChange([id], 'membership', { sessionLinksChanged: Boolean(chosenSessionId) })
+    if (chosenSessionId) {
+      agentSessionService.notifySessionUpdated(chosenSessionId, false)
+    }
     jobManager.syncJobScheduleTimerById(id)
 
     const entity = agentTaskService.getTask(agentId, id)
@@ -266,11 +270,14 @@ export class AgentJobsService extends BaseService {
     const reuseConfigChanged = reuseChanged || workspaceChanged || bindingChanged
 
     const jobManager = application.get('JobManager')
+    const affectedSessionIds = new Set<string>()
     application.get('DbService').withWriteTx((tx) => {
       const snapshot = jobScheduleService.getByIdTx(tx, taskId)
       const currentReuse = readTaskSessionReuse(snapshot?.metadata)
       const reuseRevision = currentReuse.revision + (reuseConfigChanged ? 1 : 0)
       if (reuseConfigChanged) {
+        const previousBoundSessionId = agentTaskConversationService.getBoundSessionIdTx(tx, taskId)
+        if (previousBoundSessionId) affectedSessionIds.add(previousBoundSessionId)
         // Read-merge-write inside the tx: `updateTx` replaces `metadata`
         // wholesale, so preserve unrelated schedule state.
         schedulePatch.metadata = writeTaskSessionReuse(snapshot?.metadata, {
@@ -283,6 +290,7 @@ export class AgentJobsService extends BaseService {
         reuseConfigChanged && chosenSessionId
           ? this.bindChosenConversationTx(tx, agentId, taskId, chosenSessionId)
           : (patch.workspace ?? existing.workspace)
+      if (reuseConfigChanged && chosenSessionId) affectedSessionIds.add(chosenSessionId)
       if (
         snapshot &&
         isMissedTask(snapshot.metadata) &&
@@ -311,6 +319,9 @@ export class AgentJobsService extends BaseService {
     // Unconditional: the projection carries name/prompt/trigger too, and
     // updateTx always bumps updatedAt — a silent rename strands IM/MCP windows.
     agentTaskService.notifyReadModelChange([taskId], 'projection', { sessionLinksChanged: reuseConfigChanged })
+    for (const sessionId of affectedSessionIds) {
+      agentSessionService.notifySessionUpdated(sessionId, false)
+    }
     if (schedulePatch.trigger !== undefined) {
       jobManager.syncJobScheduleTimerById(taskId)
     }
@@ -458,7 +469,10 @@ export class AgentJobsService extends BaseService {
         expectedAgentId: params.agentId
       })
     })
-    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId], 'projection', { sessionLinksChanged: true })
+    if (bound) {
+      agentTaskService.notifyReadModelChange([params.scheduleId], 'projection', { sessionLinksChanged: true })
+      agentSessionService.notifySessionUpdated(params.sessionId, false)
+    }
     return bound
   }
 

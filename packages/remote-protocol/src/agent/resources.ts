@@ -167,6 +167,11 @@ export const sessionSchema = z.looseObject({
   activeExecutionId: opaqueId.optional(),
   idleRevision: decimal.optional(),
   controls: sessionControlsSchema.optional(),
+  pinned: z.boolean().optional(),
+  completedAt: timestamp.nullable().optional(),
+  linkedSource: z.enum(['scheduled', 'channel']).optional(),
+  lastActivityAt: timestamp.optional(),
+  deletedAt: timestamp.optional(),
   pendingInteractionCount: z.number().int().nonnegative().optional()
 })
 export const executionSchema = z

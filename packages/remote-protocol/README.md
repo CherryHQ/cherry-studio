@@ -286,6 +286,45 @@ are excluded. Because `pendingInteractionCount` is optional and older hosts retu
 `METHOD_NOT_FOUND` for `agent.attention.list` and `agent.catalog.sync`, v1 clients and hosts
 without these methods retain existing per-session flows unchanged.
 
+## Session lifecycle and organization
+
+Remote Session lifecycle and organization methods reuse the existing Agent grant without adding
+a new `connection.hello` capability flag: `agent.sessions.update`, `agent.sessions.delete`,
+`agent.sessions.restore`, and `agent.sessions.setWorkspace`, together with `search` and
+`inTrash` filters on `agent.sessions.list` and additive `sessionSchema` metadata.
+
+`sessionSchema` adds optional `pinned`, `completedAt` (ISO timestamp or `null`), `linkedSource`
+(`'scheduled' | 'channel'`), `lastActivityAt`, and `deletedAt` (present only for trashed
+sessions). Because `sessionSchema` uses `.looseObject()`, older v1 peers ignore additive
+metadata in lists, checkpoints, and `session.updated` events. Clients rely on additive field
+presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts that do not implement the new methods.
+
+- `agent.sessions.update` is a direct idempotent RPC taking `sessionId` and at least one of
+  `title` (Unicode text, at most 255 UTF-16 units), `pinned`, or `completed`, returning
+  `{ session }`. Pin-only and completion-only updates preserve `updatedAt`; title edits mark the
+  name as manually edited. Missing, trashed, background, and orphan sessions return `NOT_FOUND`.
+- `agent.sessions.setWorkspace` is a direct idempotent RPC taking `sessionId` and explicit
+  `workspace` (`{ kind: 'system' }` or `{ kind: 'registered', id }`), returning `{ session }`.
+  Workspace switching is allowed only on empty sessions; non-empty sessions return `CONFLICT`,
+  unknown or spoofed workspaces return `NOT_FOUND`, and paused lifecycle writes return
+  `TARGET_UNAVAILABLE`.
+- `agent.sessions.delete` and `agent.sessions.restore` are durable `commandId`-backed commands
+  taking `{ commandId, sessionId }` and returning `CommandReceipt`. Retrying a `commandId` with
+  a different `sessionId` returns `IDEMPOTENCY_CONFLICT`. `agent.sessions.delete` performs
+  Recycle Bin soft-delete only (permanent purge remains Desktop-only) and returns `deletedAt` in
+  its applied receipt; busy sessions reject with `CONFLICT`, paused lifecycle writes reject with
+  `TARGET_UNAVAILABLE`, and missing, trashed, background, or orphan sessions reject with
+  `NOT_FOUND`. `agent.sessions.restore` restores a trashed conversation whose owning Agent is
+  active and rejects active, missing, background, orphan, or archived-Agent sessions with
+  `NOT_FOUND`.
+- Deleting a session evicts its active remote journal and sends
+  `agent.subscriptions.resetRequired` with reason `RESET_REQUIRED` to active subscribers.
+  Subsequent subscribes fail with `NOT_FOUND` until restore, after which subscribing begins a
+  fresh `streamEpoch`.
+- `agent.sessions.list` accepts optional `search` (Unicode text, at most 256 UTF-16 units,
+  matching session name and description) and `inTrash` (boolean). Combining `inTrash: true` with
+  `taskId` returns an empty page. Orphan (missing-Agent) and background sessions remain excluded.
+
 ## Agent details and runtime controls
 
 The Agent export defines six direct, idempotent RPCs under the existing Agent grant
