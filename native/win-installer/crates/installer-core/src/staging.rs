@@ -1,8 +1,9 @@
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,10 +19,40 @@ use crate::{MANIFEST_COPY_NAME, READY_MARKER_NAME, STAGING_DIR_NAME, VERSIONS_DI
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct StagedFileFingerprint {
+    pub size: u64,
+    pub modified_ns: u128,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ReadyMarker {
     pub version: String,
     pub manifest_sha256: String,
     pub file_count: usize,
+    #[serde(default)]
+    pub downloaded_paths: Vec<String>,
+    #[serde(default)]
+    pub file_fingerprints: BTreeMap<String, StagedFileFingerprint>,
+}
+
+fn file_fingerprint(path: &Path) -> Option<StagedFileFingerprint> {
+    let meta = fs::metadata(path).ok()?;
+    let modified_ns = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(StagedFileFingerprint {
+        size: meta.len(),
+        modified_ns,
+    })
+}
+
+fn is_critical_entrypoint(rel_path: &str) -> bool {
+    let lower = rel_path.replace('\\', "/").to_ascii_lowercase();
+    lower == "cherry studio.exe" || lower == "resources/app.asar"
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +152,8 @@ pub fn stage_version_with_progress_range(
     let mut reused_files: usize = 0;
     let mut reused_bytes: u64 = 0;
     let mut missing: Vec<&FileEntry> = Vec::new();
+    let mut downloaded_paths: Vec<String> = Vec::new();
+    let mut file_fingerprints: BTreeMap<String, StagedFileFingerprint> = BTreeMap::new();
     let total_files = manifest.files.len().max(1);
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_millis(100))
@@ -137,6 +170,9 @@ pub fn stage_version_with_progress_range(
                 && sha256_file(&candidate).ok().as_deref() == Some(entry.sha256.as_str())
             {
                 link_or_copy(&candidate, &dst)?;
+                if let Some(fp) = file_fingerprint(&dst) {
+                    file_fingerprints.insert(entry.path.clone(), fp);
+                }
                 reused_files += 1;
                 reused_bytes += entry.size;
                 let frac = map_frac(((idx + 1) as f32 / total_files as f32) * 0.12);
@@ -216,6 +252,10 @@ pub fn stage_version_with_progress_range(
                 f.write_all(&raw).map_err(|e| InstallerError::io(&tmp, e))?;
             }
             atomic_replace(&tmp, &dst)?;
+            if let Some(fp) = file_fingerprint(&dst) {
+                file_fingerprints.insert(entry.path.clone(), fp);
+            }
+            downloaded_paths.push(entry.path.clone());
             downloaded_files += 1;
             downloaded_bytes += entry.range.length;
             written_bytes += entry.size.max(1);
@@ -254,6 +294,8 @@ pub fn stage_version_with_progress_range(
         version: manifest.version.clone(),
         manifest_sha256,
         file_count: manifest.files.len(),
+        downloaded_paths,
+        file_fingerprints,
     };
     let marker_path = stage_dir.join(READY_MARKER_NAME);
     let marker_tmp = stage_dir.join(format!("{READY_MARKER_NAME}.tmp.{}", std::process::id()));
@@ -346,6 +388,64 @@ where
     Ok(())
 }
 
+/// Fast post-quit verification for `apply_staged_version`: verifies `.ready` manifest digest,
+/// checks every file's `(size, mtime)` fingerprint against what `stage_version` verified, and
+/// full-SHA256 verifies critical entrypoints, newly downloaded files, and any file whose
+/// fingerprint changed. Falls back to full parallel SHA-256 verification if `.ready` lacks
+/// fingerprints or disagrees with `manifest`.
+pub fn verify_staged_directory_fast<F>(
+    stage_dir: &Path,
+    manifest: &ReleaseManifest,
+    on_progress: F,
+) -> Result<()>
+where
+    F: Fn(usize, usize) + Sync,
+{
+    let marker_path = stage_dir.join(READY_MARKER_NAME);
+    let expected_manifest_sha = crate::sha256_bytes(&serde_json::to_vec_pretty(manifest)?);
+    let marker: Option<ReadyMarker> = fs::read_to_string(&marker_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+
+    let Some(marker) = marker.filter(|m| {
+        m.version == manifest.version
+            && m.file_count == manifest.files.len()
+            && m.manifest_sha256 == expected_manifest_sha
+            && m.file_fingerprints.len() == manifest.files.len()
+    }) else {
+        return verify_directory_against_manifest_with_progress(stage_dir, manifest, on_progress);
+    };
+
+    let changed_set: HashSet<&str> = marker.downloaded_paths.iter().map(String::as_str).collect();
+    let total = manifest.files.len().max(1);
+    let mut to_hash: Vec<&FileEntry> = Vec::new();
+
+    for (idx, entry) in manifest.files.iter().enumerate() {
+        let rel = sanitize_relative_path(&entry.path)?;
+        let file = stage_dir.join(rel);
+        let actual_fp = file_fingerprint(&file).ok_or_else(|| {
+            InstallerError::io(
+                &file,
+                std::io::Error::new(std::io::ErrorKind::NotFound, "staged file missing"),
+            )
+        })?;
+        let recorded_fp = marker.file_fingerprints.get(&entry.path);
+        let fp_matches = recorded_fp == Some(&actual_fp) && actual_fp.size == entry.size;
+        if !fp_matches || is_critical_entrypoint(&entry.path) || changed_set.contains(entry.path.as_str())
+        {
+            to_hash.push(entry);
+        } else {
+            on_progress(idx + 1, total);
+        }
+    }
+
+    for (idx, entry) in to_hash.iter().enumerate() {
+        verify_single_file(stage_dir, entry)?;
+        on_progress(total - to_hash.len() + idx + 1, total);
+    }
+    Ok(())
+}
+
 fn verify_single_file(dir: &Path, entry: &FileEntry) -> Result<()> {
     let rel = sanitize_relative_path(&entry.path)?;
     let file = dir.join(rel);
@@ -427,6 +527,14 @@ mod tests {
         assert_eq!(report.downloaded_files, 1);
         assert_eq!(source.reads.load(Ordering::SeqCst), 1);
         verify_directory_against_manifest(&report.staging_dir, &manifest).unwrap();
+        verify_staged_directory_fast(&report.staging_dir, &manifest, |_, _| {}).unwrap();
         assert!(report.staging_dir.join(READY_MARKER_NAME).is_file());
+
+        // Modifying a reused file after staging (even with identical length) must fail with HashMismatch.
+        std::thread::sleep(Duration::from_millis(15));
+        fs::write(report.staging_dir.join("ffmpeg.dll"), b"tampered-ffmpeg-dll!").unwrap();
+        let err = verify_staged_directory_fast(&report.staging_dir, &manifest, |_, _| {})
+            .expect_err("tampering with staged file must be caught");
+        assert!(matches!(err, InstallerError::HashMismatch { .. }));
     }
 }
