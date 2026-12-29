@@ -2,8 +2,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { buildLaunchOverlay, reconcileLaunchOverlay } from '@main/ai/runtime/cli/launchOverlay'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
@@ -47,6 +48,35 @@ describe('prepareLocalAgentSkillMount', () => {
         homeDir
       })
     ).resolves.toEqual({ mode: 'none' })
+  })
+
+  it('only skips an attached Claude skill when project discovery can actually load its local copy', async () => {
+    const systemRoot = path.join(agentsDataRoot, 'system')
+    const mount = async (cwd: string) => {
+      const local = path.join(cwd, '.claude', 'skills', 'react-review')
+      await fs.mkdir(local, { recursive: true })
+      await fs.writeFile(path.join(local, 'SKILL.md'), '# Local version')
+      vi.mocked(application.getPath).mockReturnValueOnce(systemRoot)
+      return prepareLocalAgentSkillMount({
+        agentId: 'agent-claude',
+        presetId: 'claude',
+        baseEnv: {},
+        skills: [
+          { id: 's1', name: 'React Review', folderName: 'react-review', description: '', directory: cherrySkillDir }
+        ],
+        agentsDataRoot,
+        homeDir,
+        cwd
+      })
+    }
+
+    expect((await mount(path.join(agentsDataRoot, 'system-project'))).mode).toBe('none')
+    const managed = await mount(path.join(systemRoot, 'session'))
+    expect(managed.mode).toBe('claude-plugin')
+    if (managed.mode !== 'claude-plugin') return
+    expect(await fs.readFile(path.join(managed.pluginPath, 'skills', 'react-review', 'SKILL.md'), 'utf8')).toBe(
+      '# Cherry React Review'
+    )
   })
 
   it('stages content-addressed Claude local plugin directories so concurrent sessions do not clobber symlinks', async () => {

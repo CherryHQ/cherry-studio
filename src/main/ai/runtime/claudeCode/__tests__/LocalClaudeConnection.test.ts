@@ -5,6 +5,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import type { RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
 import type {
   ClaudeObservation,
@@ -103,15 +104,28 @@ function linkTaskRunSession(sessionId: string, agentId: string): void {
 async function startLocalClaude(
   nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
   headless = false,
-  options?: { sessionType?: 'conversation' | 'background'; linkedToTaskRun?: boolean; gatewayBound?: boolean }
+  options?: {
+    sessionType?: 'conversation' | 'background'
+    linkedToTaskRun?: boolean
+    gatewayBound?: boolean
+    systemWorkspace?: boolean
+  }
 ) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
   const agentId = randomUUID()
-  const cwd = `/tmp/local-claude-test-${workspaceId}`
+  const cwd = options?.systemWorkspace
+    ? application.getPath('feature.agents.system_workspaces', workspaceId)
+    : `/tmp/local-claude-test-${workspaceId}`
   db.db
     .insert(agentWorkspaceTable)
-    .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
+    .values({
+      id: workspaceId,
+      name: 'Work',
+      type: options?.systemWorkspace ? 'system' : 'user',
+      path: cwd,
+      orderKey: 'a0'
+    })
     .run()
   db.db
     .insert(agentSessionTable)
@@ -263,6 +277,16 @@ async function startLocalClaude(
 }
 
 describe('LocalClaudeConnection', () => {
+  it('keeps the shared Cherry skill mirror out of no-project sessions while retaining native user skills', async () => {
+    const managed = await startLocalClaude(undefined, false, { systemWorkspace: true })
+    const project = await startLocalClaude()
+    const headless = await startLocalClaude(undefined, true, { systemWorkspace: true })
+
+    expect(managed.createdConfig?.settingSources).toEqual(['user'])
+    expect(project.createdConfig?.settingSources).toEqual(['user', 'project', 'local'])
+    expect(headless.createdConfig?.settingSources).toEqual([])
+  })
+
   it('settles a native local command as feedback without opening a reply', async () => {
     const { connection, sessionId, events, emitObservation } = await startLocalClaude()
     const head = agentSessionMessageService.captureHead(sessionId)

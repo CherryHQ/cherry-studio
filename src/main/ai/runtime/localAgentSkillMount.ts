@@ -8,6 +8,7 @@ import { loggerService } from '@logger'
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import type { OverlayLink } from '@main/ai/runtime/cli/launchOverlay'
 import { skillService } from '@main/ai/skills/SkillService'
+import { isSameOrInside } from '@main/utils/file'
 import { findSkillMdPath } from '@main/utils/markdownParser'
 import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -15,6 +16,11 @@ import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSe
 import { expandComposerSkillChips } from './skillCommands'
 
 const logger = loggerService.withContext('LocalAgentSkillMount')
+
+/** Upward project discovery from an app-owned session would pick up the shared Agents/.claude/skills mirror. */
+export function isLocalAgentSystemWorkspace(cwd: string): boolean {
+  return isSameOrInside(cwd, application.getPath('feature.agents.system_workspaces'))
+}
 
 export type LocalAgentSkillMountSpec =
   | { readonly kind: 'claude-plugin' }
@@ -152,7 +158,9 @@ export async function prepareLocalAgentSkillMount({
         const nativeDirs = [
           path.join(baseEnv.CLAUDE_CONFIG_DIR?.trim() || path.join(resolvedHomeDir, '.claude'), 'skills'),
           path.join(resolvedHomeDir, '.agents', 'skills'),
-          ...(cwd ? [path.join(cwd, '.claude', 'skills'), path.join(cwd, '.agents', 'skills')] : [])
+          ...(cwd && !isLocalAgentSystemWorkspace(cwd)
+            ? [path.join(cwd, '.claude', 'skills'), path.join(cwd, '.agents', 'skills')]
+            : [])
         ]
         const filtered: AttachedLocalSkillDescriptor[] = []
         for (const skill of skills) {

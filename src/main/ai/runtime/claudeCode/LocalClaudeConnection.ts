@@ -49,7 +49,7 @@ import {
   type LocalAgentCapabilityLeases
 } from '../../mcp/localAgentCapabilityBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
-import { expandCustomLocalSkillPrompt } from '../localAgentSkillMount'
+import { expandCustomLocalSkillPrompt, isLocalAgentSystemWorkspace } from '../localAgentSkillMount'
 import type {
   AgentRuntimeCommand,
   AgentRuntimeEvent,
@@ -318,7 +318,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
       promptSuggestions,
-      settingSources: headless ? [] : ['user', 'project', 'local'],
+      settingSources: headless ? [] : isLocalAgentSystemWorkspace(cwd) ? ['user'] : ['user', 'project', 'local'],
       ...(headless
         ? { permissionMode: 'dontAsk', tools: ['Read', 'Glob', 'Grep'], strictMcpConfig: true }
         : { allowDangerouslySkipPermissions: true }),
