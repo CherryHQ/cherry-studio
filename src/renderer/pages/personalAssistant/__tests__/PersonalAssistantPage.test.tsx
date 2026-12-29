@@ -227,6 +227,9 @@ it('revises the chosen same-name item and can remove the selection to send indep
   reads['/pa/works/first-12345678/process'] = { delivered: true, runs: [] }
   const cards = await screen.findAllByRole('article', { name: 'Weekly report' })
   expect(cards).toHaveLength(2)
+  expect(cards[0].closest('[data-ui="personal-assistant.work-group"]')).toBe(
+    cards[1].closest('[data-ui="personal-assistant.work-group"]')
+  )
   expect(screen.getAllByRole('textbox')).toHaveLength(1)
   const [first, second] = cards
   for (const [card, ref, revision, delivery] of [
@@ -240,7 +243,7 @@ it('revises the chosen same-name item and can remove the selection to send indep
     await user.click(preview)
     const details = await screen.findByRole('complementary', { name: 'Weekly report' })
     await waitFor(() => expect(details).toBeVisible())
-    expect(await within(details).findByText(`#${ref}`)).toBeVisible()
+    expect(within(details).queryByText(`#${ref}`)).not.toBeInTheDocument()
     expect(within(details).getByText(`Version ${revision}`)).toBeVisible()
     expect(await within(details).findByText(delivery)).toBeVisible()
     expect(preview).toHaveAttribute('aria-pressed', 'true')
@@ -290,7 +293,7 @@ it('loads the selected work model on demand and confirms a session-only reset', 
   await user.click(within(card).getByRole('button', { name: /^Weekly report/ }))
   const panel = await screen.findByRole('complementary', { name: 'Weekly report' })
   await waitFor(() => expect(panel).toBeVisible())
-  expect(within(panel).getByText('#first')).toBeVisible()
+  expect(within(panel).queryByText('#first')).not.toBeInTheDocument()
   expect(within(panel).getByText('Version 3')).toBeVisible()
   expect(await within(panel).findByText('p::old')).toBeVisible()
   await user.click(within(panel).getByRole('button', { name: en['personal_assistant.model.default'] }))
@@ -311,7 +314,7 @@ it('opens a read-only deep link with no extra composer or access to a worker ses
   const { send } = await openPage({ url: '/app/personal-assistant?workRef=second' })
   const panel = await screen.findByRole('complementary', { name: 'Weekly report' })
   await waitFor(() => expect(panel).toBeVisible())
-  expect(within(panel).getByText('#second')).toBeVisible()
+  expect(within(panel).queryByText('#second')).not.toBeInTheDocument()
   expect(within(panel).getByText('Version 2')).toBeInTheDocument()
   expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument()
   await user.type(screen.getByRole('textbox', { name: 'Message' }), 'New question')
@@ -851,7 +854,9 @@ it('renders a floating identity capsule and supports unified right-sidebar maste
 
   await user.click(within(listPanel).getByRole('button', { name: /Weekly digest/ }))
   const detailPanel = await screen.findByRole('complementary', { name: 'Weekly digest' })
-  expect(await within(detailPanel).findByText('#first')).toBeVisible()
+  await waitFor(() => expect(detailPanel).toBeVisible())
+  expect(within(detailPanel).getByText('Version 1')).toBeVisible()
+  expect(within(detailPanel).queryByText('#first')).not.toBeInTheDocument()
 
   await user.click(within(detailPanel).getByRole('button', { name: en['common.back'] }))
   const backToList = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
@@ -1021,7 +1026,7 @@ it('opens the exact work named in a revision approval for two same-name, same-ve
   const panel = await screen.findByRole('complementary', { name: 'Weekly report' })
   await waitFor(() => expect(panel).toBeVisible())
   expect(within(panel).getByText('Research')).toBeVisible()
-  expect(within(panel).getByText('#work-second-abc123ef')).toBeVisible()
+  expect(within(panel).queryByText('#work-second-abc123ef')).not.toBeInTheDocument()
   expect(within(panel).getByText('Version 2')).toBeVisible()
   expect(within(panel).queryByText('#abc123ef')).not.toBeInTheDocument()
   expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', expect.anything())
@@ -1198,7 +1203,8 @@ it('renders independent /pa/works items in the sidebar and refreshes them on /pa
 
   const detailPanel = await screen.findByRole('complementary', { name: 'Backfill index' })
   await waitFor(() => expect(detailPanel).toBeVisible())
-  expect(await within(detailPanel).findByText('#off-page')).toBeVisible()
+  expect(within(detailPanel).getByText('Version 2')).toBeVisible()
+  expect(within(detailPanel).queryByText('#off-page')).not.toBeInTheDocument()
 
   reads['/pa/works'] = [inPage, { ...offPage, status: 'completed' }]
   act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/works', kind: 'projection' }]))

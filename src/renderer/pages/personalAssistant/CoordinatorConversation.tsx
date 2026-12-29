@@ -1,5 +1,5 @@
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Check, CornerDownLeft, Loader2, PanelRight, X } from 'lucide-react'
+import { Check, CornerDownLeft, Loader2, PanelRight, Settings2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -516,7 +516,18 @@ export function CoordinatorConversation({
       </div>
 
       {!sidebarOpen ? (
-        <div className="pointer-events-auto absolute top-3 right-4 flex items-center">
+        <div className="pointer-events-auto absolute top-3 right-4 flex items-center gap-1.5">
+          <Tooltip content={t('personal_assistant.shared_settings.title')} asChild>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t('personal_assistant.shared_settings.title')}
+              onClick={() => openSettings('mcp')}
+              className="size-8 rounded-full border border-border-subtle bg-background/85 text-muted-foreground shadow-xs backdrop-blur-md hover:bg-muted/80 hover:text-foreground">
+              <Settings2 aria-hidden className="size-4" />
+            </Button>
+          </Tooltip>
           {pendingCount > 0 ? (
             <Button
               type="button"
@@ -594,7 +605,7 @@ export function CoordinatorConversation({
     />
   )
   const composer = (
-    <>
+    <div className={cn(empty && 'pb-[8vh]')}>
       {empty ? (
         <div className="pointer-events-auto mx-auto mb-6 flex w-full max-w-2xl flex-col items-center px-6 text-center">
           <h2 className="text-2xl font-medium tracking-tight text-foreground">{t('personal_assistant.welcome')}</h2>
@@ -721,7 +732,7 @@ export function CoordinatorConversation({
           </div>
         </section>
       ) : null}
-    </>
+    </div>
   )
   const handleDiffLineComment = (work: WorkCardData, filePath: string, comment: DiffLineComment) => {
     const lineRange =
@@ -786,7 +797,7 @@ export function CoordinatorConversation({
         onClose={closeSidebar}>
         <ChatLayoutModeProvider>
           <div className="flex min-h-0 flex-1 flex-col [--chat-narrow-width:42rem]">
-            <ConversationStageCenter placement={empty ? 'home' : 'docked'} main={main} composer={composer} />
+            <ConversationStageCenter placement="docked" main={main} composer={composer} />
           </div>
         </ChatLayoutModeProvider>
       </WorkDetailsPanel>

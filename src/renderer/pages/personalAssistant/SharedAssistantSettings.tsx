@@ -1,10 +1,11 @@
 import dayjs from 'dayjs'
-import { ChevronLeft } from 'lucide-react'
-import { type MutableRefObject, useEffect, useId, useRef, useState } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, Folder, Plus } from 'lucide-react'
+import { type MutableRefObject, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Alert,
+  Badge,
   Button,
   Checkbox,
   Dialog,
@@ -28,6 +29,11 @@ import { BuiltinToolsField } from '@renderer/components/resourceCatalog/dialogs/
 import { McpCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/McpCapabilityList'
 import { AgentMemoryPanel, type AgentMemoryPanelHandle } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs/skill'
+import {
+  useWorkspaceProject,
+  WorkspaceCreateDialog,
+  WorkspaceProjectSettings
+} from '@renderer/components/resourceCatalog/dialogs/workspace'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
@@ -227,6 +233,243 @@ function EventSubscriptionsSection() {
   )
 }
 
+function ProjectDetailEditor({ workspaceId, disabled }: { workspaceId: string; disabled: boolean }) {
+  const { t } = useTranslation()
+  const project = useWorkspaceProject(workspaceId)
+  const [saving, setSaving] = useState(false)
+
+  const handleSave = async () => {
+    if (saving || disabled || !project.dirty || project.stale) return
+    setSaving(true)
+    try {
+      const ok = await project.save()
+      if (ok) toast.success(t('common.saved'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3 border-t border-border-subtle bg-background-subtle/30 px-3.5 pb-3.5">
+      <WorkspaceProjectSettings
+        workspaceId={workspaceId}
+        project={project}
+        disabled={disabled || saving}
+        onResolve={project.resolve}
+      />
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          size="sm"
+          disabled={disabled || saving || !project.dirty || project.stale}
+          loading={saving}
+          onClick={() => void handleSave()}>
+          {t('common.save')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function ProjectsSettingsSection({ disabled }: { disabled: boolean }) {
+  const { t } = useTranslation()
+  const {
+    data: scopes,
+    error: scopesError,
+    isLoading: scopesLoading,
+    refetch: refetchScopes
+  } = useQuery('/pa/scopes', { swrOptions: { revalidateOnMount: true } })
+  const {
+    data: workspaces,
+    error: workspacesError,
+    isLoading: workspacesLoading,
+    refetch: refetchWorkspaces
+  } = useQuery('/agent-workspaces', { swrOptions: { revalidateOnMount: true } })
+  useDataChange('/pa/scopes', () => void refetchScopes())
+  useDataChange('/agent-workspaces', () => void refetchWorkspaces())
+
+  const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null)
+  const [enablingWorkspaceId, setEnablingWorkspaceId] = useState<string | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+
+  const userWorkspaces = useMemo(
+    () => (workspaces ?? []).filter((workspace) => workspace.type !== 'system'),
+    [workspaces]
+  )
+  const workspaceById = useMemo(
+    () => new Map(userWorkspaces.map((workspace) => [workspace.id, workspace])),
+    [userWorkspaces]
+  )
+  const scopeList = useMemo(() => scopes ?? [], [scopes])
+  const enabledWorkspaceIds = useMemo(() => new Set(scopeList.map((scope) => scope.workspaceId)), [scopeList])
+  const availableWorkspaces = useMemo(
+    () => userWorkspaces.filter((workspace) => !enabledWorkspaceIds.has(workspace.id)),
+    [enabledWorkspaceIds, userWorkspaces]
+  )
+
+  const stateLabels = {
+    active: t('personal_assistant.project.state.active'),
+    paused: t('personal_assistant.project.state.paused'),
+    archived: t('personal_assistant.project.state.archived')
+  }
+
+  const handleEnable = async (workspaceId: string) => {
+    if (enablingWorkspaceId || disabled) return
+    setEnablingWorkspaceId(workspaceId)
+    try {
+      await dataApiService.post('/pa/projects', { body: { workspaceId } })
+      await refetchScopes()
+      setExpandedWorkspaceId(workspaceId)
+    } catch {
+      toast.error(t('personal_assistant.project.save_error'))
+    } finally {
+      setEnablingWorkspaceId(null)
+    }
+  }
+
+  const loading = (scopesLoading && !scopes) || (workspacesLoading && !workspaces)
+  const loadError = scopesError || workspacesError
+
+  return (
+    <section aria-label={t('title.projects')} className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs leading-5 text-muted-foreground">{t('personal_assistant.project.settings_help')}</p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() => setCreateOpen(true)}
+          className="h-7 gap-1 text-xs">
+          <Plus aria-hidden className="size-3.5 shrink-0" />
+          <span>{t('personal_assistant.project.create')}</span>
+        </Button>
+      </div>
+
+      {loadError ? (
+        <Alert
+          type="error"
+          message={t('personal_assistant.project.load_error')}
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void refetchScopes()
+                void refetchWorkspaces()
+              }}>
+              {t('common.retry')}
+            </Button>
+          }
+        />
+      ) : loading ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t('common.loading')}
+        </p>
+      ) : scopeList.length === 0 && availableWorkspaces.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border-subtle px-4 py-5 text-center text-xs text-muted-foreground">
+          {t('personal_assistant.project.empty')}
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {scopeList.length > 0 ? (
+            <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-card">
+              {scopeList.map((scope) => {
+                const expanded = expandedWorkspaceId === scope.workspaceId
+                const workspace = workspaceById.get(scope.workspaceId)
+                const proposalCount = scope.ruleProposals?.length ?? 0
+                return (
+                  <li key={scope.workspaceId} className="min-w-0">
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedWorkspaceId(expanded ? null : scope.workspaceId)}
+                      className="flex w-full min-w-0 items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/40">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        {expanded ? (
+                          <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                        ) : (
+                          <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                        )}
+                        <Folder aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium text-foreground">{scope.name}</div>
+                          {workspace?.path ? (
+                            <div className="truncate font-mono text-[11px] text-muted-foreground">{workspace.path}</div>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {proposalCount > 0 ? (
+                          <Badge variant="secondary" className="text-[11px] tabular-nums">
+                            {proposalCount}
+                          </Badge>
+                        ) : null}
+                        <Badge variant={scope.state === 'active' ? 'secondary' : 'outline'} className="text-[11px]">
+                          {stateLabels[scope.state]}
+                        </Badge>
+                      </div>
+                    </button>
+                    {expanded ? <ProjectDetailEditor workspaceId={scope.workspaceId} disabled={disabled} /> : null}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+
+          {availableWorkspaces.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">
+                {t('personal_assistant.project.enable_existing')}
+              </div>
+              <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-card">
+                {availableWorkspaces.map((workspace) => (
+                  <li key={workspace.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <Folder aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-foreground">{workspace.name}</div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">{workspace.path}</div>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled || enablingWorkspaceId !== null}
+                      loading={enablingWorkspaceId === workspace.id}
+                      onClick={() => void handleEnable(workspace.id)}
+                      className="h-7 shrink-0 text-xs">
+                      {t('personal_assistant.project.enable')}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {createOpen ? (
+        <WorkspaceCreateDialog
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          onCreated={async (workspace) => {
+            try {
+              await dataApiService.post('/pa/projects', { body: { workspaceId: workspace.id } })
+              await Promise.all([refetchWorkspaces(), refetchScopes()])
+              setExpandedWorkspaceId(workspace.id)
+            } catch {
+              toast.error(t('personal_assistant.project.save_error'))
+            }
+          }}
+        />
+      ) : null}
+    </section>
+  )
+}
+
 export function SharedAssistantSettings({
   busy,
   run,
@@ -350,9 +593,9 @@ export function SharedAssistantSettings({
   const permissionLabel = t('library.config.agent.field.permission_mode.label')
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <fieldset disabled={busy || isRefreshing} className="flex min-w-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <fieldset disabled={busy || isRefreshing} className="contents">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
           <span className="font-medium text-sm">{permissionLabel}</span>
           <PermissionModeSelect
             cards={permissionCards}
@@ -371,6 +614,7 @@ export function SharedAssistantSettings({
         </div>
         <Tabs
           value={tab}
+          className="flex min-h-0 flex-1 flex-col"
           onValueChange={(nextTab) => {
             if (tab === 'memory' && nextTab !== 'memory' && memoryFile) {
               void (memoryPanelRef.current?.confirmLeave() ?? Promise.resolve(true)).then((leave) => {
@@ -383,7 +627,7 @@ export function SharedAssistantSettings({
             }
             setTab(nextTab)
           }}>
-          <TabsList aria-label={t('personal_assistant.shared_settings.title')} className="flex-wrap">
+          <TabsList aria-label={t('personal_assistant.shared_settings.title')} className="shrink-0 flex-wrap">
             <TabsTrigger value="mcp">{t('library.config.dialogs.edit.page.mcp')}</TabsTrigger>
             <TabsTrigger value="skills">{t('library.config.agent.section.tools.tab.skills')}</TabsTrigger>
             <TabsTrigger value="tools">{t('library.config.agent.section.tools.tab.tools')}</TabsTrigger>
@@ -394,137 +638,150 @@ export function SharedAssistantSettings({
               <TabsTrigger value="memory">{t('personal_assistant.shared_settings.memory_tab')}</TabsTrigger>
             ) : null}
             <TabsTrigger value="quiet-hours">{t('personal_assistant.quiet_hours.tab')}</TabsTrigger>
+            <TabsTrigger value="projects">{t('title.projects')}</TabsTrigger>
           </TabsList>
-          <TabsContent value="mcp" className="mt-3 min-w-0">
-            <McpCapabilityList
-              selectedIds={mcps}
-              onSelectedIdsChange={(ids) => updateSelection('mcps', ids)}
-              emptyLabel={t('library.config.agent.section.tools.no_mcp_bound')}
-              portalContainer={portalContainer}
-              disabled={busy || isRefreshing}
-            />
-          </TabsContent>
-          <TabsContent value="skills" className="mt-3 min-w-0">
-            <SkillCatalogPicker
-              mode="edit"
-              skills={data.skills}
-              loading={false}
-              selectedIds={skills}
-              onSelectedIdsChange={(ids) => updateSelection('skills', ids)}
-              emptyLabel={t('library.config.agent.section.tools.no_skills_enabled')}
-              portalContainer={portalContainer}
-              disabled={busy || isRefreshing}
-            />
-          </TabsContent>
-          <TabsContent value="tools" className="mt-3 min-w-0">
-            <BuiltinToolsField
-              agentType="pi-durable"
-              disabledTools={disabledTools}
-              onDisabledToolsChange={(ids) => updateSelection('disabledTools', ids)}
-              hasKnowledgeScope={false}
-            />
-          </TabsContent>
-          {agentId ? (
-            <TabsContent value="channels" className="mt-3 min-w-0 space-y-5">
-              <p className="text-xs leading-5 text-muted-foreground">
-                {t('personal_assistant.channels.runtime_notice')}
-              </p>
-              <AgentChannels
-                agentId={agentId}
-                agentType="pi-durable"
-                permissionMode={permissionMode}
+          <ScrollArea
+            className="-mx-1 mt-3 min-h-0 flex-1"
+            viewportProps={{ className: 'overscroll-contain' }}
+            contentProps={{ className: 'px-1 pb-1' }}>
+            <TabsContent value="mcp" className="mt-0 min-w-0">
+              <McpCapabilityList
+                selectedIds={mcps}
+                onSelectedIdsChange={(ids) => updateSelection('mcps', ids)}
+                emptyLabel={t('library.config.agent.section.tools.no_mcp_bound')}
                 portalContainer={portalContainer}
+                disabled={busy || isRefreshing}
               />
-              <Separator />
-              <EventSubscriptionsSection />
             </TabsContent>
-          ) : null}
-          {agentId ? (
-            <TabsContent value="memory" className="mt-3 min-w-0 space-y-3">
-              <p className="text-xs leading-5 text-muted-foreground">
-                {t('personal_assistant.shared_settings.memory_hint')}
-              </p>
-              {memoryFile ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void (memoryPanelRef.current?.confirmLeave() ?? Promise.resolve(true)).then((leave) => {
-                      if (leave) setMemoryFile(null)
-                    })
-                  }}
-                  className="-ml-1 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-                  <ChevronLeft aria-hidden className="size-3.5 shrink-0" />
-                  <span>{t('common.back')}</span>
-                </button>
-              ) : null}
-              <div className={cn('flex flex-col', memoryFile && 'h-72')}>
-                <AgentMemoryPanel
-                  ref={memoryPanelRef}
-                  agent={{ id: agentId, name: t('title.personal_assistant') }}
-                  file={memoryFile}
-                  onFileChange={setMemoryFile}
-                />
-              </div>
+            <TabsContent value="skills" className="mt-0 min-w-0">
+              <SkillCatalogPicker
+                mode="edit"
+                skills={data.skills}
+                loading={false}
+                selectedIds={skills}
+                onSelectedIdsChange={(ids) => updateSelection('skills', ids)}
+                emptyLabel={t('library.config.agent.section.tools.no_skills_enabled')}
+                portalContainer={portalContainer}
+                disabled={busy || isRefreshing}
+              />
             </TabsContent>
-          ) : null}
-          <TabsContent value="quiet-hours" className="mt-3 min-w-0 space-y-4">
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
-                <Label htmlFor={`${quietId}-enabled`} className="text-sm font-medium text-foreground">
-                  {t('personal_assistant.quiet_hours.title')}
-                </Label>
+            <TabsContent value="tools" className="mt-0 min-w-0">
+              <BuiltinToolsField
+                agentType="pi-durable"
+                disabledTools={disabledTools}
+                onDisabledToolsChange={(ids) => updateSelection('disabledTools', ids)}
+                hasKnowledgeScope={false}
+              />
+            </TabsContent>
+            {agentId ? (
+              <TabsContent value="channels" className="mt-0 min-w-0 space-y-5">
                 <p className="text-xs leading-5 text-muted-foreground">
-                  {t('personal_assistant.quiet_hours.description')}
+                  {t('personal_assistant.channels.runtime_notice')}
                 </p>
-              </div>
-              <Switch
-                id={`${quietId}-enabled`}
-                checked={quietHours.enabled}
-                onCheckedChange={(checked) => updateQuietHours({ enabled: checked })}
-              />
-            </div>
-            <div
-              className={cn(
-                'flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3',
-                !quietHours.enabled && 'opacity-60'
-              )}>
-              <span className="text-xs font-medium text-foreground">{t('personal_assistant.quiet_hours.window')}</span>
-              <div className="flex items-center gap-2">
-                <Input
-                  id={`${quietId}-start`}
-                  type="time"
-                  aria-label={t('trace.startTime')}
-                  value={quietHours.start}
-                  disabled={!quietHours.enabled || busy || isRefreshing}
-                  onChange={(event) => updateQuietHours({ start: event.target.value })}
-                  className="w-28 tabular-nums"
+                <AgentChannels
+                  agentId={agentId}
+                  agentType="pi-durable"
+                  permissionMode={permissionMode}
+                  portalContainer={portalContainer}
                 />
-                <span className="text-xs text-muted-foreground">{t('personal_assistant.quiet_hours.to')}</span>
-                <Input
-                  id={`${quietId}-end`}
-                  type="time"
-                  aria-label={t('trace.endTime')}
-                  value={quietHours.end}
-                  disabled={!quietHours.enabled || busy || isRefreshing}
-                  onChange={(event) => updateQuietHours({ end: event.target.value })}
-                  className="w-28 tabular-nums"
+                <Separator />
+                <EventSubscriptionsSection />
+              </TabsContent>
+            ) : null}
+            {agentId ? (
+              <TabsContent value="memory" className="mt-0 min-w-0 space-y-3">
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t('personal_assistant.shared_settings.memory_hint')}
+                </p>
+                {memoryFile ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void (memoryPanelRef.current?.confirmLeave() ?? Promise.resolve(true)).then((leave) => {
+                        if (leave) setMemoryFile(null)
+                      })
+                    }}
+                    className="-ml-1 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                    <ChevronLeft aria-hidden className="size-3.5 shrink-0" />
+                    <span>{t('common.back')}</span>
+                  </button>
+                ) : null}
+                <div className={cn('flex flex-col', memoryFile && 'h-80 min-h-72')}>
+                  <AgentMemoryPanel
+                    ref={memoryPanelRef}
+                    agent={{ id: agentId, name: t('title.personal_assistant') }}
+                    file={memoryFile}
+                    onFileChange={setMemoryFile}
+                  />
+                </div>
+              </TabsContent>
+            ) : null}
+            <TabsContent value="quiet-hours" className="mt-0 min-w-0 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <Label htmlFor={`${quietId}-enabled`} className="text-sm font-medium text-foreground">
+                    {t('personal_assistant.quiet_hours.title')}
+                  </Label>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    {t('personal_assistant.quiet_hours.description')}
+                  </p>
+                </div>
+                <Switch
+                  id={`${quietId}-enabled`}
+                  checked={quietHours.enabled}
+                  onCheckedChange={(checked) => updateQuietHours({ enabled: checked })}
                 />
               </div>
-            </div>
-            <p className="text-xs leading-5 text-muted-foreground">
-              {t('personal_assistant.quiet_hours.override_hint')}
-            </p>
-          </TabsContent>
+              <div
+                className={cn(
+                  'flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3',
+                  !quietHours.enabled && 'opacity-60'
+                )}>
+                <span className="text-xs font-medium text-foreground">
+                  {t('personal_assistant.quiet_hours.window')}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={`${quietId}-start`}
+                    type="time"
+                    aria-label={t('trace.startTime')}
+                    value={quietHours.start}
+                    disabled={!quietHours.enabled || busy || isRefreshing}
+                    onChange={(event) => updateQuietHours({ start: event.target.value })}
+                    className="w-28 tabular-nums"
+                  />
+                  <span className="text-xs text-muted-foreground">{t('personal_assistant.quiet_hours.to')}</span>
+                  <Input
+                    id={`${quietId}-end`}
+                    type="time"
+                    aria-label={t('trace.endTime')}
+                    value={quietHours.end}
+                    disabled={!quietHours.enabled || busy || isRefreshing}
+                    onChange={(event) => updateQuietHours({ end: event.target.value })}
+                    className="w-28 tabular-nums"
+                  />
+                </div>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('personal_assistant.quiet_hours.override_hint')}
+              </p>
+            </TabsContent>
+            <TabsContent value="projects" className="mt-0 min-w-0">
+              {tab === 'projects' ? <ProjectsSettingsSection disabled={busy || isRefreshing} /> : null}
+            </TabsContent>
+          </ScrollArea>
         </Tabs>
       </fieldset>
-      {saveFailed && <Alert type="error" message={t('personal_assistant.shared_settings.save_error')} />}
-      <Button
-        size="sm"
-        className="self-end"
-        disabled={busy || isRefreshing || !Object.keys(patch).length || (quietHoursChanged && !quietHoursValid)}
-        onClick={save}>
-        {t('common.save')}
-      </Button>
+      <div className="flex shrink-0 flex-col gap-2 border-t border-border-subtle pt-3">
+        {saveFailed && <Alert type="error" message={t('personal_assistant.shared_settings.save_error')} />}
+        <Button
+          size="sm"
+          className="self-end"
+          disabled={busy || isRefreshing || !Object.keys(patch).length || (quietHoursChanged && !quietHoursValid)}
+          onClick={save}>
+          {t('common.save')}
+        </Button>
+      </div>
     </div>
   )
 }
@@ -574,18 +831,15 @@ export function AssistantSettingsDialog({
       <DialogContent
         ref={setDialogContent}
         size="lg"
-        className="flex max-h-[calc(100dvh-2rem)] flex-col"
+        className="flex h-[min(680px,86dvh)] max-h-[calc(100dvh-2rem)] flex-col"
         guardDismiss={busy}
         showCloseButton={!busy}
         closeLabel={t('common.close')}>
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{t('personal_assistant.shared_settings.title')}</DialogTitle>
           <DialogDescription>{t('personal_assistant.shared_settings.scope')}</DialogDescription>
         </DialogHeader>
-        <ScrollArea
-          className="-m-1 min-h-0"
-          viewportProps={{ className: 'overscroll-contain' }}
-          contentProps={{ className: 'flex flex-col gap-4 p-1' }}>
+        <div className="flex min-h-0 flex-1 flex-col">
           <SharedAssistantSettings
             busy={busy}
             run={run}
@@ -594,7 +848,7 @@ export function AssistantSettingsDialog({
             initialTab={initialTab}
             confirmCloseRef={confirmCloseRef}
           />
-        </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   )

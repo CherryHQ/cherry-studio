@@ -43,7 +43,7 @@ import type { AssistantConversation, AssistantEntry, WorkCardData } from '@share
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ApprovalCard, type usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
-import { AttachmentButtons, WorkRow } from './WorkCard'
+import { AttachmentButtons, WorkGroupCard, WorkRow } from './WorkCard'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
@@ -256,12 +256,21 @@ const PublicMessage = memo(function PublicMessage({
     </div>
   ) : null
 
+  const showStaticFooter = (latest && !isUser) || Boolean(aiDisclaimer)
   const menuBar = hasText ? (
     <div
       className={cn(
-        'opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/pa-message:opacity-100 has-[[data-slot=dropdown-menu-trigger][data-state=open]]:opacity-100 no-hover:opacity-100',
-        !isUser && '-ms-1.5',
-        menuOpen && 'opacity-100'
+        showStaticFooter
+          ? cn(
+              'opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/pa-message:opacity-100 has-[[data-slot=dropdown-menu-trigger][data-state=open]]:opacity-100 no-hover:opacity-100',
+              !isUser && '-ms-1.5',
+              menuOpen && 'opacity-100'
+            )
+          : cn(
+              'pointer-events-none absolute -bottom-3.5 z-20 rounded-lg border border-border-subtle bg-popover/95 px-1 py-0.5 text-xs text-muted-foreground opacity-0 shadow-xs backdrop-blur-xs transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/pa-message:pointer-events-auto group-hover/pa-message:opacity-100 has-[[data-slot=dropdown-menu-trigger][data-state=open]]:pointer-events-auto has-[[data-slot=dropdown-menu-trigger][data-state=open]]:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100',
+              isUser ? 'right-2' : 'left-2',
+              menuOpen && 'pointer-events-auto opacity-100'
+            )
       )}>
       <MessageMenuBar
         message={message}
@@ -282,7 +291,10 @@ const PublicMessage = memo(function PublicMessage({
         ref={rowRef}
         data-ui="chat.message"
         data-message-id={first.id}
-        className={cn('group/pa-message flex flex-col py-1.5', isUser ? 'items-end' : 'items-start')}>
+        className={cn(
+          'group/pa-message relative flex flex-col py-1 hover:z-20 focus-within:z-20',
+          isUser ? 'items-end' : 'items-start'
+        )}>
         {isUser ? (
           <>
             {first.workRef ? (
@@ -319,9 +331,9 @@ const PublicMessage = memo(function PublicMessage({
               )
             ) : null}
             {first.attachments.length || first.workspaceFiles?.length ? (
-              <div className="mb-1.5 flex max-w-[82%] flex-col items-end gap-1.5">
+              <div className="mb-1 flex max-w-[80%] flex-col items-end gap-1">
                 {first.attachments.length ? (
-                  <AttachmentButtons source={first} artifactScope={scope.artifactScope} />
+                  <AttachmentButtons source={first} artifactScope={scope.artifactScope} align="end" />
                 ) : null}
                 {first.workspaceFiles?.map((filename, index) => (
                   <span key={index} className="flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -336,17 +348,13 @@ const PublicMessage = memo(function PublicMessage({
             {hasText ? (
               <MessageBody
                 bubble
-                className="message-user-bubble-emphasized w-fit max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-6 text-foreground">
+                className="pa-user-bubble w-fit max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-6 text-foreground">
                 <MessageErrorBoundary>
                   <MessageContent message={message} />
                 </MessageErrorBoundary>
               </MessageBody>
             ) : null}
-            {menuBar ? (
-              <div className="mt-0.5 flex min-h-5 w-full items-center justify-end text-xs text-muted-foreground">
-                {menuBar}
-              </div>
-            ) : null}
+            {menuBar}
           </>
         ) : isNotice ? (
           <>
@@ -374,11 +382,13 @@ const PublicMessage = memo(function PublicMessage({
                 />
               ) : null}
             </div>
-            {menuBar ? (
-              <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
+            {showStaticFooter && menuBar ? (
+              <div className="mt-1 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
                 {menuBar}
               </div>
-            ) : null}
+            ) : (
+              menuBar
+            )}
           </>
         ) : (
           <>
@@ -393,14 +403,16 @@ const PublicMessage = memo(function PublicMessage({
                 />
               ) : null}
             </MessageBody>
-            {menuBar || aiDisclaimer ? (
-              <div className="mt-0.5 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
+            {showStaticFooter && (menuBar || aiDisclaimer) ? (
+              <div className="mt-1 flex min-h-5 w-full items-center justify-between gap-2 text-xs text-muted-foreground">
                 {menuBar ?? <span />}
                 {aiDisclaimer ? (
                   <span className="ms-auto truncate text-xs text-muted-foreground">{aiDisclaimer}</span>
                 ) : null}
               </div>
-            ) : null}
+            ) : (
+              menuBar
+            )}
           </>
         )}
         {first.state === 'retry' ? (
@@ -486,7 +498,7 @@ export default function CoordinatorTimeline({
     }
     const messages: MessageListItem[] = []
     const partsByMessageId: Record<string, CherryMessagePart[]> = {}
-    const items = timeline.concat(cards.slice(next)).map((group) => {
+    const rawItems = timeline.concat(cards.slice(next)).map((group) => {
       if (!Array.isArray(group)) return group
       const first = group[0]
       const id = `${topicId}:${first.id}`
@@ -511,6 +523,18 @@ export default function CoordinatorTimeline({
       partsByMessageId[id] = parts
       return { message, entries: group, parts }
     })
+    type RawItem = (typeof rawItems)[number]
+    type TimelineItem = Exclude<RawItem, WorkCardData> | { works: WorkCardData[] }
+    const items: TimelineItem[] = []
+    for (const item of rawItems) {
+      if ('message' in item || 'approvalId' in item) {
+        items.push(item)
+      } else {
+        const previous = items.at(-1)
+        if (previous && 'works' in previous) previous.works.push(item)
+        else items.push({ works: [item] })
+      }
+    }
     return { items, messages, partsByMessageId }
   }, [conversation, approvals.pending, topicId, agent.id])
 
@@ -576,17 +600,31 @@ export default function CoordinatorTimeline({
         />
       )
     }
+    if (item.works.length > 1) {
+      return (
+        <WorkGroupCard
+          works={item.works}
+          previewRef={previewRef}
+          pendingApprovalWorkRefs={pendingApprovalWorkRefs}
+          workspaceLabels={workspaceLabels}
+          artifactScope={artifactScope}
+          onContinue={onContinue}
+          onPreview={onPreview}
+        />
+      )
+    }
+    const single = item.works[0]
     return (
       <WorkRow
-        work={item}
-        selected={item.workRef === previewRef}
-        hasPendingApproval={Boolean(pendingApprovalWorkRefs?.has(item.workRef))}
+        work={single}
+        selected={single.workRef === previewRef}
+        hasPendingApproval={Boolean(pendingApprovalWorkRefs?.has(single.workRef))}
         artifactScope={artifactScope}
         workspaceLabel={
-          item.workspaceId && workspaceLabels.size > 1 ? workspaceLabels.get(item.workspaceId) : undefined
+          single.workspaceId && workspaceLabels.size > 1 ? workspaceLabels.get(single.workspaceId) : undefined
         }
         onContinue={
-          artifactScope === undefined || item.continuation?.coordinatorWorkspaceId === artifactScope
+          artifactScope === undefined || single.continuation?.coordinatorWorkspaceId === artifactScope
             ? onContinue
             : undefined
         }
@@ -637,7 +675,9 @@ export default function CoordinatorTimeline({
                 ? `message:${item.entries[0].id}`
                 : 'approvalId' in item
                   ? requestKey(item.approvalId)
-                  : `work:${item.workRef}`
+                  : item.works.length > 1
+                    ? `work-group:${item.works[0].workRef}`
+                    : `work:${item.works[0].workRef}`
           }
           keepMountedKeys={keepMountedKeys}
           topPadding={58}
@@ -654,7 +694,7 @@ export default function CoordinatorTimeline({
                   : 'approvalId' in item
                     ? 'py-2.5'
                     : !('message' in item)
-                      ? 'py-1.5'
+                      ? 'py-1'
                       : undefined
               }>
               {row(item)}

@@ -309,3 +309,76 @@ it('manages shared coordinator settings from Personal Assistant and syncs live u
   expect(await within(reopened).findByRole('switch', { name: 'Report search' })).toBeChecked()
   expect(page.sends()).toEqual([])
 })
+
+it('manages projects directly inside Shared Assistant Settings', async () => {
+  const shared: PaSettings = { mcps: [], disabledTools: [], permissionMode: 'default', skills: [] }
+  let scopes: ProjectScope[] = [alpha]
+  const workspaces = [
+    { id: alpha.workspaceId, name: alpha.name, path: '/tmp/alpha', type: 'user' as const },
+    { id: 'beta-22222222', name: 'Beta', path: '/tmp/beta', type: 'user' as const }
+  ]
+  const page = await startPersonalAssistant(async (req) => {
+    if (req.path === '/pa/settings' && req.method === 'GET') return dataReply(req.id, shared)
+    if (req.path === '/pa/scopes' && req.method === 'GET') return dataReply(req.id, scopes)
+    if (req.path === '/agent-workspaces' && req.method === 'GET') return dataReply(req.id, workspaces)
+    if (req.path === '/pa/projects' && req.method === 'POST') {
+      const { workspaceId } = req.body as { workspaceId: string }
+      const ws = workspaces.find((item) => item.id === workspaceId)!
+      const created: ProjectScope = {
+        workspaceId: ws.id,
+        name: ws.name,
+        instructions: '',
+        state: 'active',
+        revision: 1,
+        binding: 'unbound',
+        managed: false
+      }
+      scopes = [...scopes, created]
+      return dataReply(req.id, created)
+    }
+    if (req.path === '/pa/projects/beta-22222222' && req.method === 'PUT') {
+      const body = req.body as { instructions?: string; policyOverride?: ProjectScope['policyOverride'] }
+      const updated: ProjectScope = {
+        ...scopes.find((item) => item.workspaceId === 'beta-22222222')!,
+        instructions: body.instructions ?? '',
+        policyOverride: body.policyOverride ?? null,
+        revision: 2
+      }
+      scopes = scopes.map((item) => (item.workspaceId === 'beta-22222222' ? updated : item))
+      return dataReply(req.id, updated)
+    }
+    if (req.path === '/mcp-servers') return dataReply(req.id, { items: [], total: 0 })
+    return undefined
+  })
+
+  // Open Shared Assistant Settings directly from the PA header without opening the right sidebar first.
+  await page.user.click(await screen.findByRole('button', { name: en['personal_assistant.shared_settings.title'] }))
+  const dialog = await screen.findByRole('dialog', { name: en['personal_assistant.shared_settings.title'] })
+  await page.user.click(within(dialog).getByRole('tab', { name: en['title.projects'] }))
+
+  const projectsRegion = await within(dialog).findByRole('region', { name: en['title.projects'] })
+  expect(await within(projectsRegion).findByText('Alpha')).toBeVisible()
+  expect(within(projectsRegion).getByText('Beta')).toBeVisible()
+
+  await page.user.click(within(projectsRegion).getByRole('button', { name: en['personal_assistant.project.enable'] }))
+  const instructionsInput = await within(projectsRegion).findByLabelText(en['personal_assistant.project.instructions'])
+  await page.user.type(instructionsInput, 'Run node --test before replying')
+  await page.user.click(
+    within(projectsRegion).getByRole('button', { name: en['agent.settings.tooling.permissionMode.auto.title'] })
+  )
+  await page.user.click(within(projectsRegion).getByRole('button', { name: en['common.save'] }))
+
+  await waitFor(() =>
+    expect(
+      page.requests.filter(({ method, path }) => method === 'PUT' && path === '/pa/projects/beta-22222222')
+    ).toEqual([
+      expect.objectContaining({
+        body: expect.objectContaining({
+          expectedRevision: 1,
+          instructions: 'Run node --test before replying',
+          policyOverride: { permissionMode: 'auto' }
+        })
+      })
+    ])
+  )
+})

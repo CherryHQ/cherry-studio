@@ -409,8 +409,6 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
                     ) : null}
                     {work.owner || workspaceLabel ? <span aria-hidden>·</span> : null}
                     <span>{t('personal_assistant.work.revision', { revision: work.revision })}</span>
-                    <span aria-hidden>·</span>
-                    <span className="select-text font-mono [overflow-wrap:anywhere]">#{work.workRef}</span>
                   </div>
                   <WorkNotices work={work} hasPendingApproval={hasPendingApprovals} />
                 </div>

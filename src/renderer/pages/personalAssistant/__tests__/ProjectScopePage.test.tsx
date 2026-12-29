@@ -199,7 +199,7 @@ it('disambiguates workspace labels on work cards and details and continues any w
   const details = await screen.findByRole('complementary', { name: 'Weekly report' })
   await waitFor(() => expect(details).toBeVisible())
   expect(within(details).getByText('Reports · #87654321')).toBeVisible()
-  expect(within(details).getByText('#work-south')).toBeVisible()
+  expect(within(details).queryByText('#work-south')).not.toBeInTheDocument()
   expect(within(details).getByText('Version 2')).toBeVisible()
   await pa.user.click(within(details).getByRole('button', { name: 'Continue Editing' }))
   await pa.send()

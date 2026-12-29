@@ -1,23 +1,12 @@
-import {
-  ArrowUpRight,
-  Ban,
-  CheckCircle2,
-  CircleAlert,
-  Clock3,
-  CornerDownLeft,
-  FileText,
-  LoaderCircle
-} from 'lucide-react'
+import { Ban, CheckCircle2, CircleAlert, Clock3, CornerDownLeft, FileText, LoaderCircle } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
-import MessageAttachments from '@renderer/components/chat/messages/frame/MessageAttachments'
 import { useOpenFilePreviewTab } from '@renderer/components/FilePreview'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { getFileExtension } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 
@@ -80,11 +69,13 @@ async function currentAttachments(source: AttachmentSource, workspaceId?: string
 export function AttachmentButtons({
   source,
   artifactScope,
-  variant = 'inline'
+  variant = 'inline',
+  align = 'start'
 }: {
   source: AttachmentSource
   artifactScope?: string
   variant?: 'inline' | 'inspector'
+  align?: 'start' | 'end'
 }) {
   const { t } = useTranslation()
   const files = 'kind' in source ? source.attachments : source.artifacts
@@ -142,16 +133,24 @@ export function AttachmentButtons({
     )
   }
   return (
-    <ul className="flex flex-wrap gap-2" aria-label={t('personal_assistant.attachments')}>
+    <ul
+      className={cn('flex flex-wrap gap-1.5', align === 'end' && 'justify-end')}
+      aria-label={t('personal_assistant.attachments')}>
       {files.map((file) => (
         <li key={file.position ?? file.fileEntryId} className="min-w-0 max-w-full">
           {'kind' in source ? (
-            <MessageAttachments
-              name={file.name}
-              namePrefix={file.position ? `#${file.position}` : undefined}
-              ext={getFileExtension(file.name)}
-              onPreview={() => void open(file)}
-            />
+            <button
+              type="button"
+              onClick={() => void open(file)}
+              title={file.name}
+              aria-label={file.position ? `#${file.position} ${file.name}` : file.name}
+              className="inline-flex h-8 max-w-64 items-center gap-1.5 rounded-xl border border-border-subtle bg-card px-2.5 text-xs text-foreground shadow-2xs transition-colors hover:border-border hover:bg-muted/60">
+              <FileIcon path={file.name} className="size-4 shrink-0" />
+              {file.position ? (
+                <span className="shrink-0 font-mono text-muted-foreground">#{file.position}</span>
+              ) : null}
+              <span className="min-w-0 truncate font-medium">{file.name}</span>
+            </button>
           ) : (
             <button
               type="button"
@@ -231,17 +230,22 @@ export function WorkRow({
   const Icon = statusIcons[work.status]
   const running = work.status === 'running'
   const canContinue = Boolean(onContinue && work.blocker !== 'unavailable')
+  const statusLabel = hasPendingApproval ? t('personal_assistant.work.review_approval') : t(workStatusKeys[work.status])
+  const statusClassName = hasPendingApproval
+    ? 'font-medium text-warning'
+    : cn('text-muted-foreground', work.status === 'failed' && 'text-error', work.status === 'blocked' && 'text-warning')
+
   return (
     <article
-      className={cn(
-        'flex w-full min-w-0 flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3.5 py-2 text-card-foreground transition-colors hover:border-border',
-        selected && 'border-border-selected'
-      )}
+      className="group/work-row inline-flex max-w-full flex-col items-start gap-1"
       aria-label={workspaceLabel ? `${title} · ${workspaceLabel}` : title}
       data-ui="personal-assistant.work-card"
       data-work-ref={work.workRef}>
       <div
-        className="flex min-w-0 items-center gap-2"
+        className={cn(
+          'inline-flex h-8 max-w-full items-center rounded-xl border border-border-subtle bg-card text-xs text-foreground shadow-2xs transition-colors hover:border-border hover:bg-muted/60',
+          selected && 'border-border-selected bg-muted/40'
+        )}
         onMouseDown={(event) => {
           // Keep the draft's caret in place when inspecting a row with the mouse.
           if (event.button === 0) event.preventDefault()
@@ -250,71 +254,102 @@ export function WorkRow({
           type="button"
           aria-pressed={selected}
           onClick={() => onPreview(work.workRef)}
-          className="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-md text-left transition-colors">
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            {hasPendingApproval ? (
-              <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
-                <span className="size-2 rounded-full bg-warning" />
+          className={cn(
+            'flex h-full min-w-0 items-center gap-1.5 pl-2.5 text-left',
+            canContinue ? 'pr-1.5' : 'pr-2.5'
+          )}>
+          {hasPendingApproval ? (
+            <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
+              <span className="size-2 rounded-full bg-warning" />
+            </span>
+          ) : (
+            <Icon
+              aria-hidden
+              className={cn(
+                'size-3.5 shrink-0 text-muted-foreground',
+                running && 'motion-safe:animate-spin',
+                work.status === 'completed' && 'text-success',
+                work.status === 'failed' && 'text-error',
+                work.status === 'blocked' && 'text-warning'
+              )}
+            />
+          )}
+          <span className="max-w-52 truncate font-medium text-foreground">{title}</span>
+          {workspaceLabel ? (
+            <>
+              <span aria-hidden className="shrink-0 text-muted-foreground">
+                ·
               </span>
-            ) : (
-              <Icon
-                aria-hidden
-                className={cn(
-                  'size-3.5 shrink-0 text-muted-foreground',
-                  running && 'motion-safe:animate-spin',
-                  work.status === 'completed' && 'text-success',
-                  work.status === 'failed' && 'text-error',
-                  work.status === 'blocked' && 'text-warning'
-                )}
-              />
-            )}
-            <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">{title}</span>
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            {workspaceLabel ? (
-              <span className="max-w-36 truncate text-xs text-muted-foreground" title={workspaceLabel}>
+              <span className="max-w-28 shrink-0 truncate text-muted-foreground" title={workspaceLabel}>
                 {workspaceLabel}
               </span>
-            ) : null}
-            {hasPendingApproval ? (
-              <span className="inline-flex shrink-0 items-center rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-warning">
-                {t('personal_assistant.work.review_approval')}
-              </span>
-            ) : (
-              <span
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground',
-                  work.status === 'failed' && 'text-error',
-                  work.status === 'blocked' && 'text-warning'
-                )}>
-                <span>{t(workStatusKeys[work.status])}</span>
-                <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />
-              </span>
-            )}
-          </span>
+            </>
+          ) : null}
+          {!canContinue ? <span className={cn('shrink-0', statusClassName)}>{statusLabel}</span> : null}
         </button>
         {canContinue && onContinue ? (
-          <>
-            <span aria-hidden className="h-3.5 w-px shrink-0 bg-border-subtle" />
-            <Button
+          <span className="grid h-full shrink-0 items-center pr-1.5">
+            <span
+              className={cn(
+                'pointer-events-none col-start-1 row-start-1 justify-self-end pr-1 transition-opacity duration-150 group-hover/work-row:opacity-0 group-focus-within/work-row:opacity-0',
+                statusClassName
+              )}>
+              {statusLabel}
+            </span>
+            <button
               type="button"
-              variant="ghost"
-              size="sm"
               aria-label={t('personal_assistant.work.continue')}
-              className="h-6 shrink-0 gap-1 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
-              onClick={() => onContinue(work)}>
-              <CornerDownLeft aria-hidden className="size-3" />
+              onClick={() => onContinue(work)}
+              className="col-start-1 row-start-1 inline-flex h-6 items-center gap-1 rounded-lg px-1.5 text-xs font-medium text-muted-foreground opacity-0 transition-all duration-150 hover:bg-background/80 hover:text-foreground focus-visible:opacity-100 group-hover/work-row:opacity-100 group-focus-within/work-row:opacity-100">
+              <CornerDownLeft aria-hidden className="size-3 shrink-0" />
               <span>{t('personal_assistant.work.continue')}</span>
-            </Button>
-          </>
+            </button>
+          </span>
         ) : null}
       </div>
       <WorkNotices work={work} hasPendingApproval={hasPendingApproval} />
-      {work.artifacts.length > 0 ? (
-        <div className="pl-5.5">
-          <AttachmentButtons source={work} artifactScope={artifactScope} />
-        </div>
-      ) : null}
+      {work.artifacts.length > 0 ? <AttachmentButtons source={work} artifactScope={artifactScope} /> : null}
     </article>
+  )
+}
+
+export function WorkGroupCard({
+  works,
+  previewRef,
+  pendingApprovalWorkRefs,
+  workspaceLabels,
+  artifactScope,
+  onContinue,
+  onPreview
+}: {
+  works: readonly WorkCardData[]
+  previewRef?: string
+  pendingApprovalWorkRefs?: ReadonlySet<string>
+  workspaceLabels: ReadonlyMap<string, string>
+  artifactScope?: string
+  onContinue?: (work: WorkCardData) => void
+  onPreview: (workRef: string) => void
+}) {
+  return (
+    <div data-ui="personal-assistant.work-group" className="flex flex-wrap items-start gap-1.5">
+      {works.map((work) => (
+        <WorkRow
+          key={work.workRef}
+          work={work}
+          selected={work.workRef === previewRef}
+          hasPendingApproval={Boolean(pendingApprovalWorkRefs?.has(work.workRef))}
+          artifactScope={artifactScope}
+          workspaceLabel={
+            work.workspaceId && workspaceLabels.size > 1 ? workspaceLabels.get(work.workspaceId) : undefined
+          }
+          onContinue={
+            onContinue && (artifactScope === undefined || work.continuation?.coordinatorWorkspaceId === artifactScope)
+              ? onContinue
+              : undefined
+          }
+          onPreview={onPreview}
+        />
+      ))}
+    </div>
   )
 }
