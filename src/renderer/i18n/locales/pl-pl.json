@@ -5642,6 +5642,8 @@
   "settings.data.local_storage.repos.title": "Sklonowane repozytoria",
   "settings.data.local_storage.repos.unused": "Bez odwołań",
   "settings.data.local_storage.search_placeholder": "Szukaj repo, gałęzi lub ścieżki",
+  "settings.data.local_storage.sort.largest_first": "Największe najpierw",
+  "settings.data.local_storage.sort.smallest_first": "Najmniejsze najpierw",
   "settings.data.local_storage.status.inaccessible": "Niedostępny",
   "settings.data.local_storage.status.missing": "Brak katalogu",
   "settings.data.local_storage.status.orphan": "Nieśledzony",

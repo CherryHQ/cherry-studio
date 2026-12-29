@@ -5560,6 +5560,8 @@
   "settings.data.local_storage.repos.title": "クローンリポジトリ",
   "settings.data.local_storage.repos.unused": "参照なし",
   "settings.data.local_storage.search_placeholder": "リポジトリ・ブランチ・パスを検索",
+  "settings.data.local_storage.sort.largest_first": "大きい順に表示",
+  "settings.data.local_storage.sort.smallest_first": "小さい順に表示",
   "settings.data.local_storage.status.inaccessible": "アクセス不可",
   "settings.data.local_storage.status.missing": "ディレクトリなし",
   "settings.data.local_storage.status.orphan": "未追跡",

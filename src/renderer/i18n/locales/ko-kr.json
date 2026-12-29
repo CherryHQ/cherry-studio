@@ -5560,6 +5560,8 @@
   "settings.data.local_storage.repos.title": "복제된 저장소",
   "settings.data.local_storage.repos.unused": "참조 없음",
   "settings.data.local_storage.search_placeholder": "저장소, 브랜치 또는 경로 검색",
+  "settings.data.local_storage.sort.largest_first": "크기가 큰 순으로 정렬",
+  "settings.data.local_storage.sort.smallest_first": "크기가 작은 순으로 정렬",
   "settings.data.local_storage.status.inaccessible": "접근 불가",
   "settings.data.local_storage.status.missing": "디렉터리 없음",
   "settings.data.local_storage.status.orphan": "미추적",

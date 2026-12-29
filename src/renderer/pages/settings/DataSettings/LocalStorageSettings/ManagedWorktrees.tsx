@@ -34,6 +34,7 @@ import { DataSettingsSelect } from '../DataSettingsSelect'
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
 import { formatBytes } from './storageDisplay'
 import {
+  bySize,
   InventoryActions,
   InventoryHeader,
   InventoryList,
@@ -257,7 +258,9 @@ export function ManagedWorktrees({
     ...tab,
     count: tab.id === 'all' ? matches.length : matches.filter((item) => groupOf(item) === tab.id).length
   }))
-  const visible = matches.filter((item) => state.filter === 'all' || groupOf(item) === state.filter)
+  const visible = matches
+    .filter((item) => state.filter === 'all' || groupOf(item) === state.filter)
+    .sort(bySize(state.descending))
 
   const unavailableText = t('settings.data.clear_cache.unavailable')
   const homePath = overview?.paths.homePath

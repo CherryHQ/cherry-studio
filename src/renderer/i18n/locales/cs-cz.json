@@ -5565,6 +5565,8 @@
   "settings.data.local_storage.repos.title": "Klonované repozitáře",
   "settings.data.local_storage.repos.unused": "Bez odkazů",
   "settings.data.local_storage.search_placeholder": "Hledat repo, větev nebo cestu",
+  "settings.data.local_storage.sort.largest_first": "Největší první",
+  "settings.data.local_storage.sort.smallest_first": "Nejmenší první",
   "settings.data.local_storage.status.inaccessible": "Nedostupné",
   "settings.data.local_storage.status.missing": "Adresář chybí",
   "settings.data.local_storage.status.orphan": "Nesledovaný",

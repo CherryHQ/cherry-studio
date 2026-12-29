@@ -5560,6 +5560,8 @@
   "settings.data.local_storage.repos.title": "Klonlanmış depolar",
   "settings.data.local_storage.repos.unused": "Referans yok",
   "settings.data.local_storage.search_placeholder": "Depo, dal veya yol ara",
+  "settings.data.local_storage.sort.largest_first": "Önce en büyükleri göster",
+  "settings.data.local_storage.sort.smallest_first": "Önce en küçükleri göster",
   "settings.data.local_storage.status.inaccessible": "Erişilemez",
   "settings.data.local_storage.status.missing": "Dizin eksik",
   "settings.data.local_storage.status.orphan": "İzlenmeyen",

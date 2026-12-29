@@ -5560,6 +5560,8 @@
   "settings.data.local_storage.repos.title": "克隆仓库",
   "settings.data.local_storage.repos.unused": "无引用",
   "settings.data.local_storage.search_placeholder": "搜索仓库、分支或路径",
+  "settings.data.local_storage.sort.largest_first": "按大小从大到小排列",
+  "settings.data.local_storage.sort.smallest_first": "按大小从小到大排列",
   "settings.data.local_storage.status.inaccessible": "无法访问",
   "settings.data.local_storage.status.missing": "目录已丢失",
   "settings.data.local_storage.status.orphan": "未登记",

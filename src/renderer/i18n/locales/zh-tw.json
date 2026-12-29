@@ -5560,6 +5560,8 @@
   "settings.data.local_storage.repos.title": "複製儲存庫",
   "settings.data.local_storage.repos.unused": "無參照",
   "settings.data.local_storage.search_placeholder": "搜尋儲存庫、分支或路徑",
+  "settings.data.local_storage.sort.largest_first": "按大小從大到小排列",
+  "settings.data.local_storage.sort.smallest_first": "按大小從小到大排列",
   "settings.data.local_storage.status.inaccessible": "無法存取",
   "settings.data.local_storage.status.missing": "目錄已遺失",
   "settings.data.local_storage.status.orphan": "未登記",
