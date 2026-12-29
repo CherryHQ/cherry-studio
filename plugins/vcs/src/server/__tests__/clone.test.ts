@@ -13,7 +13,7 @@ import {
   sanitizeCloneLogLine
 } from '@cherrystudio/plugin-vcs/contract'
 
-import { isValidGitBranchName, parseGitRemoteUrl } from '../../remoteUrl'
+import { isValidGitBranchName, parseGitRemoteUrl } from '../../contract/remoteUrl'
 import { cloneGitRepository, getCloneLockPath, preflightGitClone } from '../clone'
 import { createGit, GitCommandError } from '../git'
 
@@ -104,8 +104,9 @@ describe('parseGitRemoteUrl & isValidGitBranchName', () => {
     expect(isValidGitBranchName('main')).toBe(true)
     expect(isValidGitBranchName('feat/workspace-create')).toBe(true)
     expect(isValidGitBranchName('release-1.0')).toBe(true)
+    expect(isValidGitBranchName('@')).toBe(true)
 
-    for (const bad of ['', '-v', 'a b', 'a..b', 'refs@{0}', 'foo.lock', 'foo/bar.lock/', '/lead', 'trail.']) {
+    for (const bad of ['', '-v', 'HEAD', 'a b', 'a..b', 'refs@{0}', 'foo.lock', 'foo/bar.lock/', '/lead', 'trail.']) {
       expect(isValidGitBranchName(bad)).toBe(false)
     }
   })
@@ -170,6 +171,8 @@ describe('cloneGitRepository', () => {
       const input = { url, branch, reposRoot }
       const error = {
         code: PluginErrorCode.INVALID_ARGUMENT,
+        outcome: 'not-dispatched',
+        data: { reason: branch === 'missing' ? 'branch_not_found' : 'tag_not_branch', branch },
         message:
           branch === 'missing'
             ? 'Remote branch "missing" was not found.'

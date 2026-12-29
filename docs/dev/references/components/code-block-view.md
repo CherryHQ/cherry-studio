@@ -129,7 +129,7 @@ a different external source begins a fresh document epoch. Newly attached editor
 The viewer and adopted editor share language loading, semantic HighlightStyle and palette variables from
 `chat.code.viewer.theme_*`. Theme changes update colors without resetting the document or parsing it again.
 `auto` resolves to the Cherry default theme, a transparent CSS-variable palette that follows the application
-appearance, so a light/dark switch only recolors ([Agent Note](../../../../.agents/notes/implemented/feature/2026-10-28-cherry-default-code-theme.md)).
+appearance, so a light/dark switch only recolors ([Agent Note](../../../../.agents/notes/archived/feature/2026-10-28-cherry-default-code-theme.md)).
 The shared loader preserves directly supported grammars and caller-configured extensions, then resolves missing
 names and aliases through the existing compatibility catalog and installed grammar keys. This covers `jsonc`,
 `shellscript`, and canonical names such as `clojure` and `latex` in

@@ -165,7 +165,7 @@ export function buildAgentSources(
               className="rounded-full object-cover"
               fallback={
                 <EmojiIcon
-                  emoji={getAgentAvatarFromConfiguration(agent.configuration)}
+                  emoji={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
                   size={18}
                   className="text-foreground"
                 />

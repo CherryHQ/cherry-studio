@@ -12,7 +12,7 @@ let appPath: string
 
 beforeEach(async () => {
   appPath = await mkdtemp(path.join(tmpdir(), 'cherry-mlx-asr-'))
-  const directory = path.join(appPath, 'node_modules/@cherrystudio/mlx-asr')
+  const directory = path.join(appPath, 'node_modules/@mlx-node/asr/dist')
   await mkdir(directory, { recursive: true })
   await writeFile(path.join(directory, 'package.json'), JSON.stringify({ type: 'module', main: 'index.js' }))
   await writeFile(

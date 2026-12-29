@@ -2,6 +2,7 @@ import type { RouteDef } from '../define'
 import { aesRequestSchemas } from './aes'
 import { type AgentEventSchemas, agentRequestSchemas } from './agent'
 import { type AiEventSchemas, aiRequestSchemas } from './ai'
+import { analyticsRequestSchemas } from './analytics'
 import { type ApiGatewayEventSchemas, apiGatewayRequestSchemas } from './apiGateway'
 import { type AppEventSchemas, appRequestSchemas } from './app'
 import { assistantRequestSchemas } from './assistant'
@@ -51,7 +52,7 @@ import type { ShortcutEventSchemas } from './shortcut'
 import { skillRequestSchemas } from './skill'
 import { type SystemEventSchemas, systemRequestSchemas } from './system'
 import { type TabEventSchemas, tabRequestSchemas } from './tab'
-import { terminalRequestSchemas } from './terminal'
+import { type TerminalEventSchemas, terminalRequestSchemas } from './terminal'
 import { toolResultRequestSchemas } from './toolResult'
 import { traceRequestSchemas } from './trace'
 import { type TranslateEventSchemas, translateRequestSchemas } from './translate'
@@ -74,6 +75,7 @@ export const ipcRequestSchemas = {
   ...agentRequestSchemas,
   ...voiceRequestSchemas,
   ...apiGatewayRequestSchemas,
+  ...analyticsRequestSchemas,
   ...appRequestSchemas,
   ...backupRequestSchemas,
   ...binaryRequestSchemas,
@@ -164,6 +166,7 @@ export type IpcEventSchemas = AgentEventSchemas &
   ShortcutEventSchemas &
   SystemEventSchemas &
   TabEventSchemas &
+  TerminalEventSchemas &
   TranslateEventSchemas &
   VoiceEventSchemas &
   WebSearchEventSchemas &

@@ -27,12 +27,14 @@ vi.mock('@main/core/lifecycle', async () => {
 })
 // hooks.ts module-load deps the outcome hook never touches.
 vi.mock('@main/ai/steerReminder', () => ({ wrapSteerReminder: (text: string) => text }))
-vi.mock('../guardRules', () => ({ evaluateClaudeToolGuards: vi.fn(async () => undefined) }))
+vi.mock('@main/ai/toolApproval/toolGuards', () => ({ evaluateToolGuards: vi.fn(async () => undefined) }))
+vi.mock('../guardRules', () => ({ CLAUDE_TOOL_GUARD_RULES: [] }))
 vi.mock('../skillDependencies', () => ({ SKILL_TOOL_NAME: 'Skill', checkSkillRuntimeDependencies: vi.fn() }))
+
+import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 
 import { BASH_HISTORY_LIMIT, BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD } from '../bashNoProgress'
 import { ClaudeCodeSessionStateService } from '../ClaudeCodeSessionStateService'
-import { evaluateClaudeToolGuards } from '../guardRules'
 import { buildClaudeCodeHooks } from '../hooks'
 
 const SESSION = 'session-1'
@@ -151,7 +153,7 @@ describe('bashOutcomeHook', () => {
       if (name === 'AgentSessionRuntimeService') return { getInteractionState: () => undefined }
       throw new Error(`unexpected service: ${name}`)
     })
-    vi.mocked(evaluateClaudeToolGuards).mockClear()
+    vi.mocked(evaluateToolGuards).mockClear()
     svc.disposeToolPolicySnapshot(SESSION)
     const snapshot = await svc.ensureToolPolicySnapshot(
       SESSION,
@@ -330,7 +332,11 @@ describe('bashOutcomeHook', () => {
     await preToolUse('agent-1')
     await preToolUse()
 
-    const ctxOf = (call: number) => vi.mocked(evaluateClaudeToolGuards).mock.calls[call][0]
+    const ctxOf = (call: number) =>
+      vi.mocked(evaluateToolGuards).mock.calls[call][1] as unknown as {
+        bashNoProgressRun?: (command: string) => number | undefined
+        fromSubagent?: boolean
+      }
     expect(ctxOf(0).bashNoProgressRun?.('npx tsc --noEmit')).toBe(BASH_NO_PROGRESS_THRESHOLD)
     expect(ctxOf(1).bashNoProgressRun?.('npx tsc --noEmit')).toBeUndefined()
     expect([ctxOf(0).fromSubagent, ctxOf(1).fromSubagent]).toEqual([true, false])
@@ -386,13 +392,13 @@ describe('bashOutcomeHook', () => {
     expect(result.hookSpecificOutput?.additionalContext).toBeUndefined()
   })
 
-  it('breaks the run when an assistant-files MCP tool mutates the workspace', async () => {
+  it('breaks the run when a files MCP tool mutates the workspace', async () => {
     for (let i = 0; i < BASH_NO_PROGRESS_THRESHOLD; i++) {
       await fire(bashSuccess({ stdout: 'error TS2322' }))
     }
     await fire({
       hook_event_name: 'PostToolUse',
-      tool_name: 'mcp__assistant-files__save_attachment',
+      tool_name: 'mcp__files__save_attachment',
       tool_input: {},
       tool_response: {},
       tool_use_id: 'tu-4'

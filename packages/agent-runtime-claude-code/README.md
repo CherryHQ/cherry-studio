@@ -6,6 +6,15 @@ backend and one Query per native root session. Each Query has one event reader;
 root and child accesses subscribe to its independently normalized threads.
 This package contains no Electron, product database, rendering, or tool policy.
 
+## CLI installation
+
+The npm distribution bundles the patched Claude Agent SDK JavaScript and includes
+its upstream notice in `dist/LICENSE-claude-agent-sdk.md`. The host installs
+Claude Code separately and supplies its path through `localClaudeOptions` or
+`pathToClaudeCodeExecutable`. Keep the SDK chunk and `archiveWorker.mjs` beside
+the entry point. Hosts using the SDK directly for prewarming still own that
+separate dependency and its platform packages.
+
 ## Access and ownership
 
 For a local CLI, desktop chat and Settings pass the resolved installation, workspace,
@@ -139,11 +148,12 @@ the adapter validates this field, omitted from the pinned SDK status declaration
 Control payloads reuse SDK message types; only interpreted state, task/tool correlation and observation
 timestamps are adapter-owned fields. Main maps native payloads to product labels and display fields.
 The adapter exposes `isApiErrorMessage: true` on typed native evidence only when
-proved by a live SDK rejection or the matching archived assistant UUID's native
-boolean marker. The SDK's normalized history omits that marker, so recovery reads
-it from the already imported raw native records. Baseline and overflow recovery
-retain the fact. Main owns rejection wording; ordinary text quoting an API error
-is not rejection evidence.
+proved by a live SDK rejection (`message.error`), a live synthetic refusal frame
+(`model === '<synthetic>'` and `stop_reason === 'refusal'`), or the matching
+archived assistant UUID's native boolean marker. The SDK's normalized history
+omits that marker, so recovery reads it from the already imported raw native
+records. Baseline and overflow recovery retain the fact. Main owns rejection
+wording; ordinary text quoting an API error is not rejection evidence.
 `ClaudeInvocations` aggregates SDK usage by native response identity before fanout, retaining SDK
 usage fields and types. A task notification finalizes only the completed response on its
 `tool_use_id` lane; a task update without that correlation cannot finalize an invocation.
@@ -215,7 +225,14 @@ retractions, late runs, delivery gaps and consumer failures. Neither is a real-m
 or Electron acceptance test.
 
 This is the C1 package layer of the
-[Claude migration Spec](../../.agents/notes/proposed/architecture/2026-10-27-agent-runtime-claude-code.md).
+[Claude migration Spec](../../.agents/notes/implemented/architecture/2026-10-27-agent-runtime-claude-code.md).
 The desktop driver uses this package for execution and observation. Cherry owns
 desktop contexts, approval/question callbacks, provider routes, prewarm ownership,
 billing, fork/edit, and shared message projections; child content has its own writer.
+
+Local launches and model or usage probes use the common Node launcher by default.
+Hosts can pass a custom spawn callback and its matching join callback to probes.
+The Claude SDK retains control of its protocol and shutdown sequence.
+
+The runtime accepts `placement: 'auto'` or `'isolated'`. Each query has a separate
+lease. Shutdown releases the query and still waits for process exit and SDK stream drain.

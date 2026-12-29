@@ -16,6 +16,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { type FileMetadata } from '@renderer/types/file'
 import { safeOpen } from '@renderer/utils/file/safeOpen'
 import { type MessagePartRows, messagePartsAt, messagePartEntries } from '@renderer/utils/message/messagePartRows'
+import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
@@ -180,7 +181,7 @@ export function useMessageLeafCapabilities({
       if (allowedTools?.includes(tool.id)) return true
       if (tool.serverId === 'hub') return tool.name === 'list' || tool.name === 'inspect'
       const server = mcpServers.find((item) => item.id === tool.serverId)
-      return server ? !server.disabledAutoApproveTools?.includes(tool.name) : false
+      return server ? resolveMcpSourceToolAccess(server, tool).approval === 'auto' : false
     },
     [mcpServers]
   )

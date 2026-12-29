@@ -1,5 +1,5 @@
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router'
-import { Compass, Plug, Rss, ScanSearch, ToolCase } from 'lucide-react'
+import { Bot, Compass, Plug, Rss, ScanSearch, ToolCase } from 'lucide-react'
 import type { CSSProperties, MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -16,6 +16,7 @@ import {
   settingsSubmenuSectionTitleClassName
 } from '@renderer/components/settingsLayoutStyles'
 import { SettingsSubmenuItem } from '@renderer/components/SettingsSubmenuItem'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { SkillLauncherProvider } from '@renderer/hooks/useSkillLauncher'
 import { openExternalWebsite } from '@renderer/services/website'
@@ -30,6 +31,7 @@ function ExtensionsShell() {
   const isMacTransparentWindow = useMacTransparentWindow()
   const { counts, recentInstalls } = useExtensionsContext()
 
+  const { agents } = useAgents({ includeDisabledLocal: true })
   const isDiscoverActive = pathname === '/app/marketplace' || pathname === '/app/marketplace/'
   const isPluginsActive = pathname.startsWith('/app/marketplace/plugins')
   const isSkillsActive = pathname.startsWith('/app/marketplace/skills')
@@ -118,6 +120,13 @@ function ExtensionsShell() {
             <MenuDivider className={settingsSubmenuDividerClassName} />
             <div className={settingsSubmenuSectionTitleClassName}>{t('extensions.my_extensions')}</div>
 
+            <SettingsSubmenuItem
+              icon={<Bot />}
+              label={t('agent.sidebar_title')}
+              suffix={countBadge(agents.length)}
+              active={pathname.startsWith('/app/marketplace/agents')}
+              onClick={() => void navigate({ to: '/app/marketplace/agents' })}
+            />
             <SettingsSubmenuItem
               icon={<ToolCase />}
               label={t('settings.skills.title')}

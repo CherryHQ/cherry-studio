@@ -5,6 +5,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/valida
 import type { Protocol } from 'devtools-protocol'
 
 import { Signal } from '@main/core/lifecycle'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { CommandOptions } from '../browserUse'
 import { BrowserSessionError } from './BrowserSessionError'
@@ -190,7 +191,7 @@ export class WebMcpTools {
       if (result.status === 'Error') throw new BrowserSessionError('web_tool_failed')
       const text = JSON.stringify(result.output ?? null)
       return text.length > MAX_RESULT
-        ? { output: text.slice(0, MAX_RESULT), truncated: true }
+        ? { output: text.slice(0, clampSurrogateBoundary(text, MAX_RESULT)), truncated: true }
         : { output: result.output ?? null, truncated: false }
     } catch (error) {
       cancel()

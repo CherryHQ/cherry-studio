@@ -3,6 +3,7 @@ import {
   InvalidToolInputError,
   jsonSchema,
   type JSONSchema7,
+  NoSuchToolError,
   Output,
   type ToolCallRepairFunction,
   type ToolSet
@@ -13,16 +14,116 @@ import { type AiPlugin, createExecutor } from '@cherrystudio/ai-core'
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
 import { isGenUiToolName, repairGenUiInput } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { hasSchemaResourceId, resolveLocalPointer } from '@main/ai/utils/toolSchema'
 
 import type { AppProviderSettingsMap } from '../../../types'
 import { createMcpJsonSchemaValidator } from './mcpSchema'
+import { resolveRequestToolName } from './toolNameAlias'
 
 const logger = loggerService.withContext('repairToolCall')
+
+const SCHEMA_MAPS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies'
+])
+const SCHEMA_LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems'])
+const SCHEMA_VALUES = new Set([
+  'items',
+  'additionalItems',
+  'additionalProperties',
+  'contains',
+  'not',
+  'if',
+  'then',
+  'else',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+  'contentSchema'
+])
+
+const UNSAFE_MUTATION_KEYS = new Set(['oneOf', 'not', 'if'])
+const SAFE_DEF_REF_PATTERN = /^#\/(?:\$defs|definitions)\/(?:[A-Za-z0-9._-]|~[01])+$/
+
+type PreparedRepairOutput = { mode: 'object'; schema: JSONSchema7 } | { mode: 'json' }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function defineOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
+function prepareRepairOutputSchema(root: JSONSchema7): PreparedRepairOutput {
+  const references = new Set<unknown>()
+  let hasDynamicRef = false
+  let hasNestedResourceId = false
+  let hasUnsafeContext = false
+
+  const visit = (node: unknown): unknown => {
+    const isRoot = node === root
+    if (!isPlainObject(node)) return node
+    if (!isRoot && hasSchemaResourceId(node)) hasNestedResourceId = true
+
+    const result: Record<string, unknown> = {}
+    let changed = false
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'propertyNames') {
+        changed = true
+        continue
+      }
+      if (key === '$ref') references.add(value)
+      if (key === '$dynamicRef' || key === '$recursiveRef') hasDynamicRef = true
+      let next = value
+      if (SCHEMA_MAPS.has(key) && isPlainObject(value)) {
+        const map: Record<string, unknown> = {}
+        let mapChanged = false
+        for (const [k, v] of Object.entries(value)) {
+          const updated = visit(v)
+          defineOwnProperty(map, k, updated)
+          if (updated !== v) mapChanged = true
+        }
+        next = mapChanged ? map : value
+      } else if ((SCHEMA_LISTS.has(key) || SCHEMA_VALUES.has(key)) && Array.isArray(value)) {
+        const list = value.map(visit)
+        next = list.some((v, i) => v !== value[i]) ? list : value
+      } else if (SCHEMA_VALUES.has(key)) {
+        next = visit(value)
+      }
+      defineOwnProperty(result, key, next)
+      if (next !== value) {
+        changed = true
+        if (UNSAFE_MUTATION_KEYS.has(key) || (key === 'contains' && node.maxContains !== undefined)) {
+          hasUnsafeContext = true
+        }
+      }
+    }
+    return changed ? result : node
+  }
+
+  const stripped = visit(root) as JSONSchema7
+  if (stripped === root) return { mode: 'object', schema: root }
+  if (hasUnsafeContext || hasDynamicRef || (references.size > 0 && hasNestedResourceId)) return { mode: 'json' }
+  for (const ref of references) {
+    if (typeof ref !== 'string' || !SAFE_DEF_REF_PATTERN.test(ref)) return { mode: 'json' }
+    const target = resolveLocalPointer(root, ref)
+    if (!(typeof target === 'boolean' || isPlainObject(target)) || target !== resolveLocalPointer(stripped, ref)) {
+      return { mode: 'json' }
+    }
+  }
+  return { mode: 'object', schema: stripped }
+}
 
 type AppProviderId = StringKeys<AppProviderSettingsMap>
 
 export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
-  /** Same provider id as the main request — repair stays on the same model. */
+  /** Full allowed request catalog, including deferred entries. */
+  requestTools?: ToolSet
+  /** Same provider id as the main request. */
   providerId: T
   /** Provider settings for the same provider; passed straight to ai-core. */
   providerSettings: AppProviderSettingsMap[T]
@@ -38,6 +139,28 @@ export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
 
 export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>): ToolCallRepairFunction<ToolSet> {
   return async ({ toolCall, tools, error, inputSchema }) => {
+    // The model called a name outside the ToolSet. For MCP tools this is
+    // usually the human-readable protocol name ('nmap_scan') instead of the
+    // wire id ('mcp__{serverSlug}__{toolSlug}_{digest}'): the tool is
+    // connected and discovered, yet the call died as "tool is not available"
+    // (#24583). A unique protocol-name alias repairs the call in place; an
+    // ambiguous or unknown name receives a request-scoped recovery hint.
+    if (NoSuchToolError.isInstance(error)) {
+      const catalog = ctx.requestTools ?? tools
+      const resolved = resolveRequestToolName(toolCall.toolName, new Set(Object.keys(catalog)), (name) => catalog[name])
+      if (!tools[resolved]) {
+        throw new Error(
+          `Tool is deferred in this request: ${toolCall.toolName}; use tool_inspect and tool_invoke with ${resolved}`
+        )
+      }
+      logger.info('Repaired tool call by MCP protocol-name alias', {
+        from: toolCall.toolName,
+        to: resolved,
+        toolCallId: toolCall.toolCallId
+      })
+      return { ...toolCall, toolName: resolved }
+    }
+
     if (!InvalidToolInputError.isInstance(error)) return null
 
     let schemaJson: JSONSchema7
@@ -111,13 +234,23 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       return { ...toolCall, input: JSON.stringify(canonicalInput) }
     }
 
-    const prompt = [
+    const prepared = prepareRepairOutputSchema(schemaJson)
+    const basePrompt = [
       `The previous tool call had invalid arguments. Produce a corrected JSON object that matches the schema, preserving the original intent.`,
       ``,
       `Tool: ${toolCall.toolName}`,
       `Original arguments: ${inputStr}`,
       `Validation error: ${error.message}`
     ].join('\n')
+    const prompt =
+      prepared.mode === 'object'
+        ? basePrompt
+        : [
+            basePrompt,
+            '',
+            'Return only a raw JSON object matching this JSON Schema (no Markdown code fences):',
+            JSON.stringify(schemaJson)
+          ].join('\n')
 
     const retryInvalidArguments = and(
       finishReason('stop'),
@@ -141,7 +274,9 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
           headers: ctx.headers,
           abortSignal: ctx.signal,
           prompt,
-          output: Output.object({ schema: jsonSchema(schemaJson) })
+          // Strip `propertyNames` only when sound for strict grammar compilers like NVIDIA; otherwise fall back to
+          // JSON mode with the raw schema in the prompt. Local `canonicalize` still enforces the original `schemaJson`.
+          output: prepared.mode === 'object' ? Output.object({ schema: jsonSchema(prepared.schema) }) : Output.json()
         },
         ctx.retryInvalidOutput
           ? (model) => createRetryableModel({ model, retries: [retryInvalidArguments] })

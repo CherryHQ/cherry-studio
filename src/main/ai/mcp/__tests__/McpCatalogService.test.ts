@@ -74,8 +74,7 @@ function server(overrides: Record<string, unknown> = {}) {
     id: 'server-1',
     name: 'docs',
     isActive: true,
-    disabledTools: [],
-    disabledAutoApproveTools: [],
+    toolSettings: {},
     ...overrides
   }
 }
@@ -109,7 +108,7 @@ describe('McpCatalogService', () => {
   })
 
   it('refreshTools fetches live and writes the raw catalog to the shared cache', async () => {
-    getById.mockReturnValue(server({ disabledTools: ['blocked'] }))
+    getById.mockReturnValue(server({ toolSettings: { blocked: { enabled: false } } }))
     listTools.mockResolvedValue([sdkTool('search'), sdkTool('blocked')])
 
     const service = new McpCatalogService()
@@ -135,7 +134,9 @@ describe('McpCatalogService', () => {
 
     expect(runtimeService.listTools).toHaveBeenCalledWith('server-1', 'refresh')
     expect(runtimeService.listToolsWithContext).not.toHaveBeenCalled()
-    expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['search'])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false }).map((tool) => tool.name)).toEqual(
+      ['search']
+    )
   })
 
   it('preserves a false output schema that rejects every result', async () => {
@@ -145,11 +146,11 @@ describe('McpCatalogService', () => {
     const service = new McpCatalogService()
     await service.refreshTools('server-1')
 
-    expect(service.listTools('server-1', { includeDisabled: true })[0].outputSchema).toBe(false)
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: true })[0].outputSchema).toBe(false)
   })
 
   it('preserves the source catalog while separating model and App visibility', async () => {
-    getById.mockReturnValue(server({ disabledTools: ['disabled'] }))
+    getById.mockReturnValue(server({ toolSettings: { disabled: { enabled: false } } }))
     listTools.mockResolvedValue([
       sdkTool('ordinary'),
       { ...sdkTool('launch'), _meta: { ui: { resourceUri: 'ui://tools/app' } } },
@@ -161,17 +162,15 @@ describe('McpCatalogService', () => {
     const service = new McpCatalogService()
     await service.refreshTools('server-1')
 
-    expect(service.listTools('server-1', { audience: 'model' }).map((tool) => tool.name)).toEqual([
-      'ordinary',
-      'launch',
-      'model-only'
-    ])
-    expect(service.listTools('server-1', { audience: 'app' }).map((tool) => tool.name)).toEqual([
-      'ordinary',
-      'launch',
-      'app-only'
-    ])
-    expect(service.listTools('server-1', { includeDisabled: true }).map((tool) => tool.name)).toContain('app-only')
+    expect(
+      service.listTools('server-1', { audience: 'model', includeDisabled: false }).map((tool) => tool.name)
+    ).toEqual(['ordinary', 'launch', 'model-only'])
+    expect(service.listTools('server-1', { audience: 'app', includeDisabled: false }).map((tool) => tool.name)).toEqual(
+      ['ordinary', 'launch', 'app-only']
+    )
+    expect(
+      service.listTools('server-1', { audience: 'all', includeDisabled: true }).map((tool) => tool.name)
+    ).toContain('app-only')
   })
 
   it('mints distinct ids for non-ASCII server names with the same readable slug', async () => {
@@ -184,8 +183,8 @@ describe('McpCatalogService', () => {
     await service.refreshTools('server-a')
     await service.refreshTools('server-b')
 
-    const first = service.listTools('server-a', { includeDisabled: true })[0]
-    const second = service.listTools('server-b', { includeDisabled: true })[0]
+    const first = service.listTools('server-a', { audience: 'all', includeDisabled: true })[0]
+    const second = service.listTools('server-b', { audience: 'all', includeDisabled: true })[0]
     expect(first.id).not.toBe(second.id)
     expect(first.serverId).toBe('server-a')
     expect(second.serverId).toBe('server-b')
@@ -198,7 +197,7 @@ describe('McpCatalogService', () => {
     const service = new McpCatalogService()
     await service.refreshTools('ocr-server')
 
-    const tools = service.listTools('ocr-server', { includeDisabled: true })
+    const tools = service.listTools('ocr-server', { audience: 'all', includeDisabled: true })
     expect(tools[0].id).not.toBe(tools[1].id)
   })
 
@@ -251,6 +250,54 @@ describe('McpCatalogService', () => {
     expect(runtimeService.setServerStatus).not.toHaveBeenCalledWith('server-1', 'error', expect.anything())
   })
 
+  it('starts the next prewarm as soon as a slot frees up, even after a failed server', async () => {
+    const items = ['slow', 'failed', 'other', 'next'].map((id) => server({ id }))
+    listServers.mockReturnValue({ items, total: items.length, page: 1 })
+    const slow = Promise.withResolvers<never[]>()
+    listTools.mockImplementation((id: string) => {
+      if (id === 'failed') return Promise.reject(new Error('offline'))
+      if (id === 'next') return Promise.resolve([sdkTool('ready')])
+      return slow.promise
+    })
+
+    const service = new McpCatalogService()
+    const done = (service as unknown as { prewarmActiveServerTools(): Promise<void> }).prewarmActiveServerTools()
+    try {
+      await vi.waitFor(() => expect(cacheStore.get('mcp.tools.next')).toMatchObject([{ name: 'ready' }]))
+      expect(cacheStore.has('mcp.tools.slow')).toBe(false)
+    } finally {
+      slow.resolve([])
+      await done
+    }
+    expect(listTools).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([
+    ['1', 1],
+    ['4', 4],
+    ['0', 3],
+    ['2.5', 3],
+    ['bogus', 3],
+    ['999', 16]
+  ] as const)('bounds prewarm concurrency for %s and stops scheduling on shutdown', async (setting, expected) => {
+    vi.stubEnv('CHERRY_MCP_PREWARM_CONCURRENCY', setting)
+    const items = Array.from({ length: 18 }, (_, i) => server({ id: String(i) }))
+    listServers.mockReturnValue({ items, total: items.length, page: 1 })
+    const gate = Promise.withResolvers<never[]>()
+    listTools.mockReturnValue(gate.promise)
+    const service = new McpCatalogService()
+    const done = (service as unknown as { prewarmActiveServerTools(): Promise<void> }).prewarmActiveServerTools()
+    try {
+      await vi.waitFor(() => expect(listTools).toHaveBeenCalledTimes(expected))
+    } finally {
+      await service._doStop()
+      gate.resolve([])
+      await done
+      vi.unstubAllEnvs()
+    }
+    expect(listTools).toHaveBeenCalledTimes(expected)
+  })
+
   it('prewarms active server tools into shared cache', async () => {
     listServers.mockReturnValue({ items: [server()], total: 1, page: 1 })
     listTools.mockResolvedValue([sdkTool('search')])
@@ -268,10 +315,10 @@ describe('McpCatalogService', () => {
 
   it('listTools reads enabled tools from the shared cache without connecting', async () => {
     cacheStore.set('mcp.tools.server-1', [{ name: 'search' }, { name: 'blocked' }])
-    getById.mockReturnValue(server({ disabledTools: ['blocked'] }))
+    getById.mockReturnValue(server({ toolSettings: { blocked: { enabled: false } } }))
 
     const service = new McpCatalogService()
-    const tools = service.listTools('server-1')
+    const tools = service.listTools('server-1', { audience: 'all', includeDisabled: false })
 
     expect(tools.map((tool) => tool.name)).toEqual(['search'])
     expect(runtimeService.listTools).not.toHaveBeenCalled()
@@ -281,7 +328,7 @@ describe('McpCatalogService', () => {
     cacheStore.set('mcp.tools.server-1', [{ name: 'search' }, { name: 'blocked' }])
 
     const service = new McpCatalogService()
-    const tools = service.listTools('server-1', { includeDisabled: true })
+    const tools = service.listTools('server-1', { audience: 'all', includeDisabled: true })
 
     expect(tools.map((tool) => tool.name)).toEqual(['search', 'blocked'])
     expect(getById).not.toHaveBeenCalled()
@@ -292,9 +339,11 @@ describe('McpCatalogService', () => {
     getById.mockReturnValue(server())
     listTools.mockResolvedValue([sdkTool('search')])
     const service = new McpCatalogService()
-    expect(service.listTools('server-1')).toEqual([])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false })).toEqual([])
     await service.warmToolsCache('server-1')
-    expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['search'])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false }).map((tool) => tool.name)).toEqual(
+      ['search']
+    )
   })
 
   it('listTools cold kick shares the warm single-flight instead of opening a second connection', async () => {
@@ -304,7 +353,7 @@ describe('McpCatalogService', () => {
     const service = new McpCatalogService()
     // A session warm and a cache-only read racing on the same cold server.
     const warm = service.warmToolsCache('server-1')
-    expect(service.listTools('server-1')).toEqual([])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false })).toEqual([])
     await warm
 
     expect(runtimeService.listTools).toHaveBeenCalledTimes(1)
@@ -315,7 +364,7 @@ describe('McpCatalogService', () => {
     const service = new McpCatalogService()
     const refreshSpy = vi.spyOn(service, 'refreshTools').mockResolvedValue(undefined)
 
-    expect(service.listTools('server-1')).toEqual([])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false })).toEqual([])
     expect(refreshSpy).not.toHaveBeenCalled()
     expect(runtimeService.listTools).not.toHaveBeenCalled()
   })
@@ -351,7 +400,9 @@ describe('McpCatalogService', () => {
     await service.warmToolsCache('server-1')
     await service.warmToolsCache('server-1')
 
-    expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['added'])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false }).map((tool) => tool.name)).toEqual(
+      ['added']
+    )
     expect(runtimeService.listTools).toHaveBeenLastCalledWith('server-1', 'use')
   })
 
@@ -364,7 +415,9 @@ describe('McpCatalogService', () => {
     service.clearSharedToolsCache('server-1')
     await service.warmToolsCache('server-1')
 
-    expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['search'])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false }).map((tool) => tool.name)).toEqual(
+      ['search']
+    )
   })
 
   // Legacy servers send no ttlMs, so an SDK 'use' read still hits the wire; a warm cache must not.
@@ -374,7 +427,9 @@ describe('McpCatalogService', () => {
     listTools.mockResolvedValue([sdkTool('replacement')])
     const service = new McpCatalogService()
     await service.warmToolsCache('server-1')
-    expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['search'])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false }).map((tool) => tool.name)).toEqual(
+      ['search']
+    )
     expect(runtimeService.listTools).not.toHaveBeenCalled()
   })
 
@@ -415,7 +470,9 @@ describe('McpCatalogService', () => {
       (event: { serverId: string; tools: ReturnType<typeof sdkTool>[] }) => void
     ]
     onToolListChanged({ serverId: 'server-1', tools: [sdkTool('new-tool')] })
-    expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['new-tool'])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: false }).map((tool) => tool.name)).toEqual(
+      ['new-tool']
+    )
     expect(runtimeService.listTools).not.toHaveBeenCalled()
   })
 
@@ -474,7 +531,9 @@ describe('McpCatalogService', () => {
     service.clearSharedToolsCache('server-1')
     await service.refreshTools('server-1')
 
-    expect(service.listTools('server-1', { includeDisabled: true }).map((tool) => tool.name)).toEqual(['fetch'])
+    expect(service.listTools('server-1', { audience: 'all', includeDisabled: true }).map((tool) => tool.name)).toEqual([
+      'fetch'
+    ])
     expect(listener).toHaveBeenCalledTimes(3)
   })
 

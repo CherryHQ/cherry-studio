@@ -9,7 +9,8 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 
-import { registerAutonomyTools, type AutonomyToolsContext } from '../cherryAutonomyTools'
+import { registerAgentCollaboration } from '../agentCollaboration'
+import type { AutonomyToolsContext } from '../cherryAutonomyTools'
 import { callBuiltinTool, listBuiltinTools, toolText } from './builtinMcpClient'
 
 describe('session_rename persisted contract', () => {
@@ -18,8 +19,8 @@ describe('session_rename persisted contract', () => {
   let context: AutonomyToolsContext
 
   function createServer() {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, context)
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerAgentCollaboration(server, context)
     return server
   }
 

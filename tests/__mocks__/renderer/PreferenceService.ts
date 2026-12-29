@@ -30,6 +30,7 @@ export const mockPreferenceDefaults: Record<string, any> = {
 
   // Feature flags
   'feature.code_cli.agent_order': [],
+  'feature.code_cli.auto_update': getDefaultValue('feature.code_cli.auto_update'),
   'feature.web_search': true,
   'feature.reasoning': false,
   'feature.tool_calling': true,

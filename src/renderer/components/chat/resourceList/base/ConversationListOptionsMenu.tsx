@@ -15,8 +15,7 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-  Tooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 import type { ConversationListSort, ConversationListSortBy } from '@shared/data/types/conversationList'
@@ -67,12 +66,13 @@ type ConversationListOptionsMenuProps<TMode extends string> = {
   historyAction?: ConversationListMenuAction
   manageAction?: ConversationListMenuAction
   mode: TMode
-  onChange: (mode: TMode) => void
+  onChange?: (mode: TMode) => void
   options: readonly ConversationListOption<TMode>[]
   sectionToggle?: ConversationListSectionToggle
+  filterMenu?: ReactNode
   showMenu?: ConversationListShowMenu
   title: string
-  sort: ConversationListSort
+  sort?: ConversationListSort
   onSortChange: (sort: ConversationListSort) => void
 }
 
@@ -92,6 +92,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
   onChange,
   options,
   sectionToggle,
+  filterMenu,
   showMenu,
   title,
   sort,
@@ -129,84 +130,87 @@ export function ConversationListOptionsMenu<TMode extends string>({
         if (nextOpen) setSkipExitAnimation(false)
         setOpen(nextOpen)
       }}>
-      <Tooltip title={t('chat.list.options')} delay={500}>
-        <DropdownMenuTrigger asChild>
-          <ResourceList.HeaderActionButton type="button" aria-label={t('chat.list.options')}>
-            <MoreHorizontal className="block" />
-          </ResourceList.HeaderActionButton>
-        </DropdownMenuTrigger>
-      </Tooltip>
+      <DropdownMenuTrigger asChild>
+        <ResourceList.HeaderActionButton type="button" aria-label={t('chat.list.options')}>
+          <MoreHorizontal className="block" />
+        </ResourceList.HeaderActionButton>
+      </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
         className={cn(
           'w-max min-w-48 max-w-(--radix-dropdown-menu-content-available-width)',
           skipExitAnimation && 'data-[state=closed]:animate-none!'
         )}>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <Group size={16} />
-            <span className="flex-1">{title}</span>
-            <span className="text-muted-foreground text-xs">{selectedOption?.label}</span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup value={mode} aria-label={title}>
-                {options.map((option) => (
-                  <DropdownMenuRadioItem
-                    key={option.value}
-                    value={option.value}
-                    onSelect={() => runAfterMenuClose(() => onChange(option.value))}>
-                    {option.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuPortal>
-        </DropdownMenuSub>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <ArrowDownUp size={16} />
-            <span className="flex-1">{t('chat.list.sort.title')}</span>
-            <span className="text-muted-foreground text-xs">{t(SORT_LABEL_KEYS[sort.by])}</span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup value={sort.by} aria-label={t('chat.list.sort.title')}>
-                {SORT_OPTIONS.map((by) => (
-                  <DropdownMenuRadioItem
-                    key={by}
-                    value={by}
-                    onSelect={() =>
-                      runAfterMenuClose(() =>
-                        onSortChange(
-                          by === 'orderKey'
-                            ? { by }
-                            : { by, direction: sort.by === 'orderKey' ? 'desc' : sort.direction }
+        {onChange && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Group size={16} />
+              <span className="flex-1">{title}</span>
+              <span className="text-muted-foreground text-xs">{selectedOption?.label}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup value={mode} aria-label={title}>
+                  {options.map((option) => (
+                    <DropdownMenuRadioItem
+                      key={option.value}
+                      value={option.value}
+                      onSelect={() => runAfterMenuClose(() => onChange(option.value))}>
+                      {option.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+        )}
+        {sort && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <ArrowDownUp size={16} />
+              <span className="flex-1">{t('chat.list.sort.title')}</span>
+              <span className="text-muted-foreground text-xs">{t(SORT_LABEL_KEYS[sort.by])}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup value={sort.by} aria-label={t('chat.list.sort.title')}>
+                  {SORT_OPTIONS.map((by) => (
+                    <DropdownMenuRadioItem
+                      key={by}
+                      value={by}
+                      onSelect={() =>
+                        runAfterMenuClose(() =>
+                          onSortChange(
+                            by === 'orderKey'
+                              ? { by }
+                              : { by, direction: sort.by === 'orderKey' ? 'desc' : sort.direction }
+                          )
                         )
-                      )
-                    }>
-                    {t(SORT_LABEL_KEYS[by])}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-              {sort.by !== 'orderKey' && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuRadioGroup value={sort.direction} aria-label={t('chat.list.sort.direction')}>
-                    {(['desc', 'asc'] as const).map((direction) => (
-                      <DropdownMenuRadioItem
-                        key={direction}
-                        value={direction}
-                        onSelect={() => runAfterMenuClose(() => onSortChange({ ...sort, direction }))}>
-                        {t(direction === 'desc' ? 'chat.list.sort.descending' : 'chat.list.sort.ascending')}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </>
-              )}
-            </DropdownMenuSubContent>
-          </DropdownMenuPortal>
-        </DropdownMenuSub>
+                      }>
+                      {t(SORT_LABEL_KEYS[by])}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                {sort.by !== 'orderKey' && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuRadioGroup value={sort.direction} aria-label={t('chat.list.sort.direction')}>
+                      {(['desc', 'asc'] as const).map((direction) => (
+                        <DropdownMenuRadioItem
+                          key={direction}
+                          value={direction}
+                          onSelect={() => runAfterMenuClose(() => onSortChange({ ...sort, direction }))}>
+                          {t(direction === 'desc' ? 'chat.list.sort.descending' : 'chat.list.sort.ascending')}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </>
+                )}
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+        )}
+        {filterMenu}
         {showMenu && showSections.length > 0 && (
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>

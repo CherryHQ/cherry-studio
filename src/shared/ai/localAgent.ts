@@ -325,6 +325,7 @@ export type LocalAgentSessionView = {
 } & (
   | {
       info: LocalAgentSessionInfo
+      cachedInfo?: never
       connecting?: never
       permissionUnavailable?: never
       idleMode?: never
@@ -333,6 +334,7 @@ export type LocalAgentSessionView = {
     }
   | {
       info: null
+      cachedInfo?: LocalAgentSessionInfo
       connecting?: true
       permissionUnavailable?: true
       idleMode?: LocalAgentSelection

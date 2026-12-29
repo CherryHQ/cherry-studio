@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import { InvalidArgumentError, TypeValidationError } from '@ai-sdk/provider'
+import { InvalidArgumentError, InvalidResponseDataError, TypeValidationError } from '@ai-sdk/provider'
 import { node } from '@elysia/node'
 import { startMockChatServer } from '@test-helpers/http/mockChatServer'
 import { APICallError, generateText, streamText, type UIMessageChunk } from 'ai'
@@ -443,11 +443,7 @@ async function sdkSseFailure() {
         return 'synthetic error'
       }
     })
-    const drain = (async () => {
-      for await (const chunk of ui) {
-        void chunk
-      }
-    })()
+    const drain = Array.fromAsync(ui)
     const request = await fixture.nextRequest()
     expect(request.body.stream).toBe(true)
     request.fail(phrases[0])
@@ -1454,5 +1450,40 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
       }
     })
     expect(JSON.stringify(err.error)).not.toContain(bareKey)
+  })
+})
+
+describe('InvalidResponseDataError upstream classification (#12397)', () => {
+  it('maps statusless AI_InvalidResponseDataError to 502 with a safe public message and preserves details internally', () => {
+    const rawError = new InvalidResponseDataError({
+      data: { secret: 'MARKER_PRIVATE_MESSAGE' },
+      message: "Expected 'function.name' to be a string."
+    })
+    const serialized = serializeError(rawError)
+
+    // Public frame (without internalGatewayError details) gets 502-level safe message without leaking data.
+    const publicFrame = JSON.parse(buildStreamErrorFrame('openai', serialized).split('data: ')[1])
+    expect(publicFrame).toEqual({
+      error: {
+        message: 'Upstream provider returned malformed response data',
+        type: 'server_error',
+        code: 'internal_error'
+      }
+    })
+    expect(JSON.stringify(publicFrame)).not.toContain('MARKER_PRIVATE_MESSAGE')
+
+    // Authenticated internal runtime (piDurable) receives 502 status with the upstream diagnostic message.
+    const internalErr = objectGatewayError(rawError, serialized, 'openai') as Error & {
+      status?: number
+      error?: { error: { message: string; type: string; code: string } }
+    }
+    expect(internalErr.status).toBe(502)
+    expect(internalErr.error).toEqual({
+      error: {
+        message: "Expected 'function.name' to be a string.",
+        type: 'server_error',
+        code: 'internal_error'
+      }
+    })
   })
 })
