@@ -145,6 +145,10 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
         }
       )
       setOauthTokenOverride(true)
+      // A new authorization may belong to a different account: drop the previous account's
+      // balance so a failed refresh cannot keep showing it.
+      setBalanceInfo(null)
+      setBalanceLoadError(false)
       void refreshHasToken()
       if (hasOAuthToken) void fetchData()
       if (apiKeys) toast.success(t('auth.get_key_success'))
