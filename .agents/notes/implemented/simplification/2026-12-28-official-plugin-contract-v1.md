@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-official-plugin-contract-v1.zh.md)
 
+The [online update proposal](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md) would accept compatible schema tags within the same major version. The server entry, explicit slots and offline validation remain required.
+
 ## Problem
 
 The generated example once passed packaging with an entry that the installer rejected. A server could also receive a panel it never requested. The first release needs a single entry format and explicit placement.

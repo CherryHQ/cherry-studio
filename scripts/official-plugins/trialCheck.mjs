@@ -72,13 +72,13 @@ async function installPackage({ api, open }, name, archive) {
     const dialog = settings.getByRole('dialog')
     await dialog.getByRole('tab', { name: 'Official' }).click()
     await expect(dialog.getByText('cherry.github', { exact: true })).toHaveCount(name === 'GitHub' ? 1 : 0)
-    expect(requests()).toEqual([...earlier, 'catalog.json'])
+    expect(requests()).toEqual([...earlier, 'catalog.json', 'approvals.json'])
     await expect(dialog.getByText('cherry.git', { exact: true })).toBeVisible()
     if (!earlier.length) await snap(settings, prefix + 'official-catalog')
     const offer = dialog.getByRole('listitem').filter({ has: dialog.page().getByText(pluginId, { exact: true }) })
     await offer.getByRole('button', { name: 'Download', exact: true }).click()
     await expect(dialog.getByText('agent.context.provide', { exact: true })).toBeVisible()
-    expect(requests()).toEqual([...earlier, 'catalog.json', archive])
+    expect(requests()).toEqual([...earlier, 'catalog.json', 'approvals.json', archive])
     expect(await installed()).toBeUndefined()
     return dialog
   }
@@ -612,9 +612,11 @@ async function gitControls({ api, data, open }, sessionId) {
         GIT_CONFIG_NOSYSTEM: '1'
       }
     }).trim()
+  const { generation } = await gitState(api)
   const changes = async (method, input) => {
     const result = await api('plugin.rpc.call', {
       pluginId: 'cherry.git',
+      generation,
       path: ['changes', method],
       input: { workspacePath, ...input }
     })

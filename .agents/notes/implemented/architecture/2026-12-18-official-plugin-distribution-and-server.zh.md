@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-18-official-plugin-distribution-and-server.md) | 中文
 
+[在线更新提案](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md)拟允许经审批的版本在旧实例完整释放后免重启切换。签名发布、撤销、用户确认和重启恢复仍由本文约定。
+
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将官方包限定为服务端入口。分发信任与安装确认仍由本文约定。
 
 本文保留 12 月 18 日的分发与服务端决策。12 月 27 日退役外部 React 加载方案，共享宿主模块会使独立发布的界面依赖渲染进程导出。包校验通过不授予在窗口内执行界面代码的权限。[宿主扩展决策](2026-12-28-plugin-host-extensions.md)以手动安装和独立偏好替换 GitHub 最初的静态注册与跨所有者迁移。校验、用户确认与仓库归属规则继续适用。[外部插件界面](2026-12-27-plugin-ui-surfaces.md) 记录了独立包的试跑结果与适用范围。下文的迁移场景和验收目标不代表已经交付。

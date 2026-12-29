@@ -92,6 +92,48 @@ function fixture() {
   return { views, open, scope }
 }
 
+it('restores newly approved code in a mounted summary and withdraws it without changing generations', async () => {
+  const views = new SurfaceViews('cherry.demo', 3)
+  let approved = false
+  let generation = 2
+  request.mockImplementation(async (path: string) => {
+    if (path === 'plugin.surface.read') {
+      const result = reading(1, 42)
+      return approved ? result : { ...result, viewProps: undefined }
+    }
+    if (path === 'plugin.ui_manifest') {
+      return {
+        pluginId: 'cherry.demo',
+        generation,
+        kind: 'surfaces',
+        declaration: { summary: { id: 'list', labelKey: 'reviews' } },
+        workers: { protocol: 1, digest: 'a'.repeat(128), summary: { id: 'list', source: 'trial' } }
+      }
+    }
+    return undefined
+  })
+  const summary = within(render(<SurfaceContent views={views} scope={scope} open={vi.fn()} />).container)
+  await summary.findByText('Review #42')
+  const reset = () =>
+    act(async () => {
+      views.reset(true)
+      await views.refresh()
+    })
+  approved = true
+  await reset()
+  expect(workers).toHaveLength(0)
+  generation = 3
+  await reset()
+  expect(workers).toHaveLength(1)
+  workers[0].emit(frame(workers[0]))
+  expect(summary.getByText('Filter')).toBeTruthy()
+  approved = false
+  await reset()
+  expect(workers[0].terminate).toHaveBeenCalledOnce()
+  expect(summary.getByText('Review #42')).toBeTruthy()
+  expect(summary.queryByText('Filter')).toBeNull()
+})
+
 it('mounts only expanded views, isolates clicks and retires handlers across shared readings', async () => {
   const props = fixture()
   const badge = render(<SurfaceBadge {...props} />)

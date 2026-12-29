@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-official-plugin-contract-v1.md) | 中文
 
+[在线更新提案](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md)拟接受同一主版本内兼容的 Schema 标签。服务端入口、显式插槽和离线校验要求保持不变。
+
 ## 问题
 
 过去，生成的示例能打包，安装器却会拒绝它的入口。宿主还会为服务端自动添加未声明的面板。首发时需要统一入口格式，由插件明确声明展示位置。

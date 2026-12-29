@@ -402,7 +402,7 @@ export interface AgentRuntimeConnection {
   readonly threadInput?: AgentRuntimeInput
   readonly compact?: (
     instructions?: string
-  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
+  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string; firstKeptMessageId?: string }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>

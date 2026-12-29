@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-27-plugin-slot-web-worker.zh.md)
 
+The [online update proposal](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md) would let production verify a publisher’s approval for each archive. The exact digest check, separate Worker permission and static fallback still apply.
+
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) merges Worker declarations into the official extension. Separate execution approval still applies.
 
 ## Problem

@@ -139,7 +139,7 @@ describe('official Worker package', () => {
       { workers: { protocol: 1 } },
       { workers: { protocol: 2, summary: entry } },
       { workers: { protocol: 1, summary: { ...entry, entry: 'https://example.com/worker.mjs' } } },
-      { $schema: extension.$schema.replace('schema-v1.0.0', 'schema-v1.1.0') }
+      { $schema: extension.$schema.replace('schema-v1.0.0', 'schema-v2.0.0') }
     ])
       expect(() => readOfficialArchive(npmFixture(archive(change)))).toThrow(/extension|compatibility/)
   })

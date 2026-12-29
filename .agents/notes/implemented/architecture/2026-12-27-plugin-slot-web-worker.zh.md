@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-27-plugin-slot-web-worker.md) | 中文
 
+[在线更新提案](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md)拟让正式版验证发布方对每个归档的审批。精确摘要校验、独立的 Worker 权限与静态回退规则仍然适用。
+
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将 Worker 声明并入官方扩展。独立执行审批仍然适用。
 
 ## 问题
