@@ -579,3 +579,30 @@ describe('Coordinator declarations', () => {
     }
   })
 })
+
+describe('formatCoordinatorDelegationOutput', () => {
+  it('appends turn-yield guidance for accepted delegations and partial batches without altering pure errors', async () => {
+    const { formatCoordinatorDelegationOutput } = await import('./durableCoordinatorTools')
+    const accepted = JSON.stringify({
+      items: [{ item: 1, accepted: true, work_id: 'w1', revision: 1, session_id: 's1', delivery_id: 'd1' }]
+    })
+    const formattedAccepted = formatCoordinatorDelegationOutput(accepted, false)
+    expect(formattedAccepted).toContain(accepted)
+    expect(formattedAccepted).toContain('end this turn')
+    expect(formattedAccepted).toContain('Do not wait, run shell sleep, poll list_work')
+
+    const partial = JSON.stringify({
+      items: [
+        { item: 1, accepted: true, work_id: 'w1', revision: 1, session_id: 's1', delivery_id: 'd1' },
+        { title: 'Second', accepted: false, error: 'Missing attachment' }
+      ]
+    })
+    const formattedPartial = formatCoordinatorDelegationOutput(partial, true)
+    expect(formattedPartial).toContain(partial)
+    expect(formattedPartial).toContain('Handle only the items with accepted: false')
+
+    const rejected = JSON.stringify({ error: 'Unavailable' })
+    expect(formatCoordinatorDelegationOutput(rejected, true)).toBe(rejected)
+    expect(formatCoordinatorDelegationOutput('plain error', true)).toBe('plain error')
+  })
+})

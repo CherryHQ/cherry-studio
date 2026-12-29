@@ -1311,6 +1311,22 @@ describe('desktop Pi Durable connection', () => {
       expect(readFileSync(original, 'utf8')).toBe('candidate')
     })
 
+    it('allows a delegated worker to read a workspace file from codemode without PA read wrapping', async () => {
+      const { delivery, workspace } = await setupManagedWorker(false, 'auto')
+      const original = join(workspace, 'worker-note.txt')
+      writeFileSync(original, 'workspace-read-ok\n')
+      const code = `const out = await tools.read({ path: 'worker-note.txt' }); console.log(JSON.stringify(out));`
+      setScript([
+        assistantReply([toolCallPart('codemode-read', 'codemode', { code })], 'toolUse'),
+        assistantReply('Worker finished')
+      ])
+      const { settled } = await mainTurn(delivery, 'auto', true)
+      expect((await settled).threw).toBeUndefined()
+      const output = findToolOutput('codemode-read')
+      expect(output).toMatchObject({ isError: false })
+      expect(messageText(output!)).toContain('workspace-read-ok')
+    })
+
     it('blocks a worker write when another directory replaces its selected checkout', async () => {
       const { delivery, workspace } = await setupManagedWorker(true)
       const previous = join(directory, 'previous')

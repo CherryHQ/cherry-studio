@@ -76,7 +76,14 @@ describe('buildAgentUserContent', () => {
     }
     expect(body).not.toContain('foreign.csv')
     expect(body).not.toContain('storage')
+    expect(body).toContain('tool_search')
+    expect(body).toContain('read_file')
     expect(body).toContain('to_markdown')
+    expect(body).toContain('not filesystem paths')
+
+    const coordinatorBody = buildAgentUserContent(user, undefined, true)
+    expect(coordinatorBody).toContain('tool_search')
+    expect(coordinatorBody).toContain('not filesystem paths')
   })
 
   it.each(['progress', 'review'] as const)('identifies %s without disclosing private routing identifiers', (kind) => {

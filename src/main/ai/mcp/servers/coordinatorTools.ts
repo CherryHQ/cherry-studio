@@ -734,7 +734,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     tool(
       'send_to_user',
-      'Send user-visible text in Personal Assistant. For a result on the original user input, set covered_delivery_ids. For its own receipt use that receipt as input_id. Use answer for a response, progress for a durable update, or notice for an MCP event wakeup notification. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
+      'Send user-visible text in Personal Assistant. On a receipt wakeup, pass that receipt as input_id (set covered_delivery_ids when combining co-ready results; omit it when replying to that receipt alone). When answering on a user input that already has completed results, set covered_delivery_ids. Never wait or poll in the dispatching turn for pending workers—end the turn and deliver on the receipt wakeup. Use answer for a response, progress for a durable update, or notice for an MCP event wakeup notification. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
       z.strictObject({
         input_id,
         message: z.string().trim().min(1),
@@ -751,7 +751,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
           .max(MAX_WORK_ITEMS)
           .optional()
           .describe(
-            'On a user input, name every successful delivery_id this answer covers, even a single result. Replying to the current receipt alone needs no list. For a combined answer include the current result.'
+            'Name every successful delivery_id this answer covers when combining co-ready results on a receipt wakeup (including the current receipt) or when summarizing already-completed results on a later user input. Replying to the current receipt alone needs no list.'
           ),
         ...workVersion
       }),

@@ -47,6 +47,32 @@ export const coordinatorToolServer = (name: string) =>
   name === CRON_TOOL_NAME ? CHERRY_MCP_SERVER.SCHEDULES : CHERRY_MCP_SERVER.WORKSPACE
 export const coordinatorToolRuntimeName = (name: string) => buildPiMcpToolName(coordinatorToolServer(name), name)
 
+const DELEGATION_ACCEPTED_GUIDANCE =
+  'Work accepted and running in the background. The runtime will automatically resume you in a new turn when results arrive. Do not wait, run shell sleep, poll list_work for progress, or redo delegated work. Finish any independent immediate actions, then end this turn (ending this turn yields execution without finalizing or abandoning pending work).'
+const DELEGATION_PARTIAL_GUIDANCE =
+  'Accepted items are already running in the background and will resume you automatically when finished. Handle only the items with accepted: false, then end this turn without sleeping or polling.'
+
+/** Append turn-yield guidance to model-facing delegation receipts without altering structured tool outputs. */
+export function formatCoordinatorDelegationOutput(rawOutput: string, isError: boolean): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawOutput)
+  } catch {
+    return rawOutput
+  }
+  if (!isError) return `${rawOutput}\n\n${DELEGATION_ACCEPTED_GUIDANCE}`
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    'items' in parsed &&
+    Array.isArray(parsed.items) &&
+    parsed.items.some((item) => item && typeof item === 'object' && 'accepted' in item && item.accepted === true)
+  ) {
+    return `${rawOutput}\n\n${DELEGATION_PARTIAL_GUIDANCE}`
+  }
+  return rawOutput
+}
+
 /** The live native run supplies the exact set of placed product inputs eligible for coordinator tools. */
 export function createDurableCoordinatorTools(
   native: typeof PiDurableNative,
@@ -238,8 +264,11 @@ export function createDurableCoordinatorTools(
             requestedEnd &&
             !result.isError &&
             (tool.name === 'reply' || (declaration?.kind === 'answer' && declaration.sourceId === origin.sourceRef))
+          const text = tool.delegation
+            ? formatCoordinatorDelegationOutput(result.output, result.isError === true)
+            : result.output
           return {
-            output: [{ type: 'text', text: result.output }],
+            output: [{ type: 'text', text }],
             isError: result.isError === true,
             ...(terminate && { control: { terminate: true } })
           }

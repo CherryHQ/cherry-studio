@@ -11,7 +11,7 @@ import { createCodingTools } from '@earendil-works/pi-durable/tools'
 import { gate } from '@test-helpers/piTestSupport'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { guardWorkspaceFileTools, resolveWorkspaceWriteTarget } from './durableWorkspaceWrites'
+import { guardWorkspaceFileTools, isWorkspaceFileTool, resolveWorkspaceWriteTarget } from './durableWorkspaceWrites'
 
 describe('PA workspace writes through Pi Durable native tools', () => {
   let root: string
@@ -153,5 +153,11 @@ describe('PA workspace writes through Pi Durable native tools', () => {
     const ordinary = await start(undefined)
     expect((await ordinary.run('write', { path: 'report.md', content: 'ordinary' })).isError).toBe(false)
     await expect(readFile(original, 'utf8')).resolves.toBe('ordinary')
+  })
+
+  it('guards only mutating workspace file tools and leaves native read on Cherry baseline', () => {
+    expect(isWorkspaceFileTool('read')).toBe(false)
+    expect(isWorkspaceFileTool('edit')).toBe(true)
+    expect(isWorkspaceFileTool('write')).toBe(true)
   })
 })

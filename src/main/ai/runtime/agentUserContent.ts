@@ -41,8 +41,8 @@ export function buildAgentUserContent(
           ({ handle, displayName }) => `${handle} ${JSON.stringify(displayName)}`
         )
     const guidance = selectable
-      ? 'Pass only needed references in attachments. To read a file_ handle, find read_file with tool_search and use the handle as filename.'
-      : 'Use these handles as the filename for read_file or the path for to_markdown.'
+      ? 'Pass only needed references in attachments. Attachment file_ handles are virtual IDs, not filesystem paths (do not pass file_ handles to native read or bash); find read_file or to_markdown with tool_search first, then pass the file_ handle as filename for read_file or path for to_markdown.'
+      : 'Attachment file_ handles below are virtual IDs, not filesystem paths (do not pass file_ handles to native read or bash). Find read_file or to_markdown with tool_search first, then pass the file_ handle as filename for read_file or path for to_markdown.'
     const body = files.length ? [text, guidance, ...files.map((file) => `- ${file}`)].join('\n') : text
     return wrapAgentSessionDeliveryContent(message, body)
   }

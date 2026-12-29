@@ -7,7 +7,7 @@ import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 import { normalizePiNativePathInput } from '@main/ai/utils/piNativePath'
 import { canonicalizePathForContainment } from '@main/utils/file'
 
-const FILE_TOOLS = new Set(['read', 'edit', 'write'])
+const FILE_TOOLS = new Set(['edit', 'write'])
 const DELIVERY_UNAVAILABLE = 'This delivery is unavailable to the current tool call.'
 
 type Scope = { writeTarget?: string; isCurrent(): boolean }
@@ -65,11 +65,6 @@ export function guardWorkspaceFileTools(
 
         await assertWorkspace(env.cwd)
         assertScope()
-        if (tool.name === 'read') {
-          const result = await tool.execute(args, api, context)
-          assertScope()
-          return result
-        }
 
         // A directory alias can change while approval is pending or Pi's mutation queue is busy.
         const physical = scope.writeTarget
