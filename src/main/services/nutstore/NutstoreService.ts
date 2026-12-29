@@ -68,7 +68,8 @@ export async function getDirectoryContents(token: string, target: string): Promi
   }
 
   const allowedOrigin = new URL(NUTSTORE_HOST).origin
-  let currentUrl = `${NUTSTORE_HOST}${target}`
+  const encodedPath = target.split('/').map(encodeURIComponent).join('/')
+  let currentUrl = `${NUTSTORE_HOST}${encodedPath}`
   const visitedUrls = new Set<string>([new URL(currentUrl).toString()])
 
   while (true) {

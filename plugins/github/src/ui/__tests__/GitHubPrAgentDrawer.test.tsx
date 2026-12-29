@@ -416,7 +416,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     await waitFor(() => expect(mockSessionCreate).toHaveBeenCalledTimes(1))
     expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
       provisioner: {
-        pluginId: 'builtin.vcs',
+        pluginId: 'cherry.git',
         provisionerId: 'worktree',
         options: {
           branch: 'pr/55-fix-lock',

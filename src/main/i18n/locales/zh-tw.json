@@ -64,6 +64,8 @@
   "agent.session.attachment.audio_unsupported": "此智慧體不支援音訊輸入，請移除音訊或選擇其他智慧體。",
   "agent.session.attachment.image_unsupported": "此智慧體不支援圖片輸入。請移除圖片或選擇其他智慧體。",
   "agent.session.attachment.unavailable": "無法讀取附件：{{name}}。請重新新增檔案。",
+  "agent.session.claude.refusal_generic": "目前模型因安全政策拒絕了此請求。請修改請求、切換其他模型，或開啟新會話後繼續。",
+  "agent.session.claude.refusal_with_target": "{{target}} 因安全政策拒絕了此請求。請修改請求、切換其他模型，或開啟新會話後繼續。",
   "agent.session.claude.runtime_unavailable": "Claude Agent 尚未就緒，請等待下載完成或重試。",
   "agent.session.fork.execution_not_inherited": "此分叉工作階段未繼承原本的執行狀態。",
   "agent.session.new": "新任務",

@@ -4,7 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2022"],
-    "types": ["node"],
+    "types": ["node", "vite/client"],
     "strict": true,
     "noImplicitReturns": true,
     "noUnusedLocals": true,

@@ -52,7 +52,8 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
-import { readPayload, writePayload } from './package/official/installed'
+import type { Release } from './package/official/contracts'
+import { readOfficialDisplay, readPayload, writePayload } from './package/official/installed'
 import {
   OfficialActivation,
   type PrepareOfficialPlugin,
@@ -60,6 +61,7 @@ import {
   writePending
 } from './package/official/OfficialActivation'
 import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
+import { createOfficialClient, prepareOfficialServer } from './package/official/runtime'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import {
   decodeUnreservedPercentEscapes,
@@ -89,6 +91,7 @@ const PREVIEW_TTL_MS = 15 * 60 * 1000
 const PREVIEW_SWEEP_INTERVAL_MS = 60 * 1000
 
 interface ResolvedPackageMetadata {
+  readonly artwork?: Readonly<Record<string, string>>
   readonly manifestSource: string
   readonly display: PluginCatalogItem['display']
   readonly skills: PluginCatalogItem['skills']
@@ -431,9 +434,12 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onReady(): Promise<void> {
+    if (!this.official) {
+      const client = createOfficialClient()
+      if (client) this.configureOfficialPlugins(client, prepareOfficialServer)
+    }
     this.official?.reopen()
     await this.recoverPendingUninstalls()
-    const refreshing = this.official?.refresh().catch(() => logger.warn('Official catalog refresh unavailable'))
     initializeBuiltinPlugins(getBuiltinServerPlugins().map((mod) => mod.id))
     this.registerDisposable(
       agentGlobalSkillService.onGlobalEnabledChanged(({ pluginId }) => {
@@ -448,7 +454,8 @@ export class PluginManagerService extends BaseService {
       await this.mountBuiltin(mod)
     }
     const installed = pluginInstallationService.listAll()
-    if (installed.some((row) => row.source === 'official')) await refreshing
+    if (installed.some((row) => row.source === 'official' && row.installState === 'installed-enabled'))
+      await this.official?.refresh().catch(() => logger.warn('Official catalog refresh unavailable'))
     for (const row of installed) {
       if (row.source === 'official' && this.activation) {
         await this.getPluginLock(row.id).runExclusive(async () => {
@@ -524,11 +531,27 @@ export class PluginManagerService extends BaseService {
     }))
   }
 
-  /** External packages supply only static data in the Cherry extension of the canonical manifest. */
+  /** Official contributions come from the active, verified server. Local manifests remain data-only. */
   async readUiManifest(pluginId: string) {
     if (!PLUGIN_ID_PATTERN.test(pluginId) || pluginId.includes('..') || findBuiltin(pluginId)) return null
     const row = pluginInstallationService.getById(pluginId)
-    if (!row || row.id !== pluginId || row.source === 'official') return null
+    if (!row || row.id !== pluginId) return null
+    if (row.source === 'official') {
+      const state = this.activation?.state(pluginId)
+      if (row.installState !== 'installed-enabled' || state?.runtimeState !== 'active') return null
+      const { artwork } = await this.officialMetadata(row)
+      const publication = application.get('PluginRegistryService').getSurfaces(pluginId, state.generation)
+      return publication
+        ? {
+            kind: 'surfaces',
+            pluginId,
+            generation: state.generation,
+            declaration: publication.declaration,
+            artwork,
+            workers: publication.workers
+          }
+        : null
+    }
     return this.getPluginLock(pluginId).runExclusive(async () => {
       const current = pluginInstallationService.getById(pluginId)
       if (current?.source === 'official' || current?.installState !== 'installed-enabled') return null
@@ -603,22 +626,38 @@ export class PluginManagerService extends BaseService {
     try {
       return await this.officialClient().refresh()
     } finally {
-      // A failed drain must not prevent the remaining revoked plugins from losing access.
-      const installed = pluginInstallationService.listAll().filter((row) => row.source === 'official')
-      await Promise.all(
-        installed.map((row) =>
-          this.getPluginLock(row.id).runExclusive(async () => {
-            const current = pluginInstallationService.getById(row.id)
-            if (current?.source !== 'official' || this.activation?.state(row.id).runtimeState !== 'active') return
-            try {
-              await this.activation.revalidate(current)
-            } finally {
-              if (this.activation.state(row.id).runtimeState !== 'active') this.broadcastOfficial(row.id)
-            }
-          })
-        )
-      )
+      await this.revalidateOfficialPlugins()
     }
+  }
+
+  private async revalidateOfficialPlugins() {
+    // A failed drain must not prevent the remaining revoked plugins from losing access.
+    const installed = pluginInstallationService.listAll().filter((row) => row.source === 'official')
+    await Promise.all(
+      installed.map((row) =>
+        this.getPluginLock(row.id).runExclusive(async () => {
+          const current = pluginInstallationService.getById(row.id)
+          if (current?.source !== 'official' || this.activation?.state(row.id).runtimeState !== 'active') return
+          try {
+            await this.activation.revalidate(current)
+          } finally {
+            if (this.activation.state(row.id).runtimeState !== 'active') this.broadcastOfficial(row.id)
+          }
+        })
+      )
+    )
+  }
+
+  async listOfficialPlugins() {
+    const releases = await this.refreshOfficialCatalog()
+    const installed = new Set(this.listPlugins().map(({ id }) => id))
+    const latest = new Map<string, Release>()
+    for (const release of releases) {
+      if (installed.has(release.pluginId)) continue
+      const previous = latest.get(release.pluginId)
+      if (!previous || semver.gt(release.version, previous.version)) latest.set(release.pluginId, release)
+    }
+    return [...latest.values()].map(({ pluginId, version, tarballLength }) => ({ pluginId, version, tarballLength }))
   }
 
   async pendingOfficialVersion(id: string) {
@@ -630,12 +669,19 @@ export class PluginManagerService extends BaseService {
     })
   }
 
-  async previewOfficialInstall(pluginId: string, version: string, sender: WindowId, options?: DownloadOptions) {
+  async previewOfficialInstall(
+    pluginId: string,
+    version: string,
+    sender: WindowId,
+    options?: DownloadOptions & { installOnly?: boolean }
+  ) {
     if (!sender) throw new Error('Missing preview sender')
+    if (options?.installOnly && pluginInstallationService.getById(pluginId)) throw new Error('Plugin already installed')
     const pkg = await this.officialClient().download(pluginId, version, options)
+    options?.signal?.throwIfAborted()
     this.assertAcceptingChanges()
-    if (pkg.archive.manifest.extension.contributes) throw new Error('Hosted MCP requires a native projection')
     const previous = pluginInstallationService.getById(pluginId)
+    if (options?.installOnly && previous) throw new Error('Plugin already installed')
     if (findBuiltin(pluginId) || (previous && previous.source !== 'official'))
       throw new Error('Plugin identity already occupied')
     if (previous && (!previous.version || !semver.gt(version, previous.version)))
@@ -1242,7 +1288,8 @@ export class PluginManagerService extends BaseService {
   }
 
   async setEnabled(pluginId: string, enabled: boolean): Promise<PluginDescriptorSummary> {
-    return this.getPluginLock(pluginId).runExclusive(async () => {
+    let refreshed = false
+    const change = this.getPluginLock(pluginId).runExclusive(async () => {
       const builtin = findBuiltin(pluginId)
       if (builtin) {
         const preferences = application.get('PreferenceService')
@@ -1263,6 +1310,11 @@ export class PluginManagerService extends BaseService {
       if (existing.source === 'official' && enabled) {
         if (!this.activation) throw new Error('Official plugin trust is unavailable')
         try {
+          const client = this.officialClient()
+          if (await client.needsCatalogRefresh()) {
+            await client.refresh()
+            refreshed = true
+          }
           const current = await this.activation.enable(existing)
           return this.broadcastStateChanged(this.installedSummary(current))
         } catch (error) {
@@ -1292,6 +1344,8 @@ export class PluginManagerService extends BaseService {
       ])
       return summary
     })
+    // Catalog refresh can revoke another plugin. Release this plugin's lock before acquiring others.
+    return change.finally(() => (refreshed ? this.revalidateOfficialPlugins() : undefined))
   }
 
   clearCache(pluginId: string): { readonly bootId: string; readonly cacheEpoch: number } {
@@ -1757,19 +1811,27 @@ export class PluginManagerService extends BaseService {
     })
   }
 
+  private async officialMetadata(row: InstalledPlugin): Promise<ResolvedPackageMetadata> {
+    const previous = this.metadataCache.get(row.id)
+    if (previous?.digest === row.digest) return previous.metadata
+    const base = { manifestSource: 'plugin.json', skills: [], mcpServers: [], diagnostics: [] }
+    try {
+      const metadata = { ...base, ...(await readOfficialDisplay(row)) }
+      this.metadataCache.set(row.id, { digest: row.digest, metadata })
+      return metadata
+    } catch (error) {
+      logger.warn('Failed to read installed package display', { pluginId: row.id, error })
+      return { ...base, display: { displayName: row.id } }
+    }
+  }
+
   private async resolveCatalogItem(
     row: InstalledPlugin,
     projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
   ): Promise<PluginCatalogItem | null> {
     if (row.source === 'official')
       return {
-        ...buildCatalogItem(row, {
-          manifestSource: 'plugin.json',
-          display: { displayName: titleCaseId(row.id) },
-          skills: [],
-          mcpServers: [],
-          diagnostics: []
-        }),
+        ...buildCatalogItem(row, await this.officialMetadata(row)),
         ...this.installedSummary(row)
       }
     const cached = this.metadataCache.get(row.id)
