@@ -13,6 +13,16 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { loggerService } from '@logger'
 import { unavailableNativeContext } from '@main/ai/runtime/types'
 
+import {
+  DurableStoreIdentityMismatchError,
+  DurableStoreMigrationRequiredError,
+  inspectDurableStoreSchema,
+  migrateDurableStoreIfNeeded,
+  type DurableStoreMigrationPolicy
+} from './durableStoreMigration'
+
+export { DurableStoreMigrationRequiredError, type DurableStoreMigrationPolicy }
+
 const PRODUCT_CONTEXT_KIND = 'cherry.product-context'
 const DURABLE_STORAGE_ERROR_I18N_KEY = 'durable_storage_failed'
 const DURABLE_DATABASE_ERROR_I18N_KEY = 'durable_database_failed'
@@ -20,17 +30,6 @@ const DURABLE_SQLITE_ERROR_I18N_KEY = 'durable_sqlite_failed'
 // SQLite primary codes for PERM, BUSY, LOCKED, READONLY, IOERR, FULL and CANTOPEN.
 const SQLITE_ACCESS_CODES = new Set([3, 5, 6, 8, 10, 13, 14])
 const DEFAULT_BUSY_TIMEOUT_MS = 5_000
-const REQUIRED_DURABLE_TABLES = [
-  'durable_schema',
-  'durable_metadata',
-  'record_ids',
-  'conversations',
-  'entries',
-  'tasks',
-  'submissions',
-  'documents',
-  'document_revisions'
-] as const
 const STORE_DEFECT_MESSAGE_RE =
   /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match|Document .* (?:is missing a required base|crosses a stored version boundary without a base)|Fork source document .* (?:cannot be read|does not match the copied record)|unresolvable path:|unsafe path segment:/i
 const logger = loggerService.withContext('durableNativeContext')
@@ -49,11 +48,12 @@ export async function durableContextIdentity() {
 }
 
 async function loadDurableStorage() {
-  const [native, sqlite, node, { BACKGROUND_CONTEXT }] = await Promise.all([
+  const [native, sqlite, node, { BACKGROUND_CONTEXT }, { apply }] = await Promise.all([
     import('@earendil-works/pi-durable'),
     import('@earendil-works/pi-durable/storage/sqlite'),
     import('@earendil-works/pi-durable/storage/sqlite/node'),
-    import('@earendil-works/chord/context')
+    import('@earendil-works/chord/context'),
+    import('@earendil-works/chord/delta')
   ])
   const backendDocument = native.defineDoc({
     kind: 'cherry.runtime-backend',
@@ -62,7 +62,7 @@ async function loadDurableStorage() {
     checkpointWhen: () => false,
     initial: () => ({ backendId: '' })
   })
-  return { ...native, ...sqlite, ...node, nativeContext: BACKGROUND_CONTEXT, backendDocument }
+  return { ...native, ...sqlite, ...node, nativeContext: BACKGROUND_CONTEXT, applyDelta: apply, backendDocument }
 }
 
 function durablePath(store: AgentDurableStoreRow): string {
@@ -230,31 +230,71 @@ export async function createDurableBackend(backendId: string) {
   return contexts.durableStore(store.id)
 }
 
-export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro' | 'rw' = 'rw'): Promise<Storage> {
-  const { SqliteStorage, NodeSqliteDatabase, openNodeSqliteDatabase, backendDocument, nativeContext } =
-    await loadDurableStorage()
+export interface OpenDurableStorageOptions {
+  /**
+   * Controls whether an owned legacy SQLite store (`1 <= version < CURRENT_SQLITE_SCHEMA_VERSION`)
+   * may be migrated via `durableStoreMigration.ts` before opening. Pass `'forbid'` for strict
+   * zero-write probes such as closed-store compaction.
+   */
+  readonly migration?: DurableStoreMigrationPolicy
+}
+
+export async function openDurableStorage(
+  store: AgentDurableStoreRow,
+  mode: 'ro' | 'rw' = 'rw',
+  options?: OpenDurableStorageOptions
+): Promise<Storage> {
+  const {
+    SqliteStorage,
+    CURRENT_SQLITE_SCHEMA_VERSION,
+    NodeSqliteDatabase,
+    openNodeSqliteDatabase,
+    applyDelta,
+    backendDocument,
+    nativeContext
+  } = await loadDurableStorage()
   const path = durablePath(store)
-  const uri = pathToFileURL(path)
-  uri.searchParams.set('mode', mode)
+  const openRawDb = () => {
+    if (mode === 'ro') return openNodeSqliteDatabase(path, { mode: 'read-only' })
+    const uri = pathToFileURL(path)
+    uri.searchParams.set('mode', 'rw')
+    return Promise.resolve(new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS })))
+  }
   let storage: Storage
   try {
-    const db =
-      mode === 'ro'
-        ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
-        : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
+    let db = await openRawDb()
+    let inspection: Awaited<ReturnType<typeof inspectDurableStoreSchema>>
     try {
-      const tables = new Set(
-        (await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name)
-      )
-      for (const table of REQUIRED_DURABLE_TABLES) {
-        if (!tables.has(table)) throw new Error(`no such table: ${table}`)
-      }
+      inspection = await inspectDurableStoreSchema(db, CURRENT_SQLITE_SCHEMA_VERSION)
     } catch (error) {
       await db.close().catch(() => undefined)
       throw error
     }
+    if (inspection.status === 'migratable') {
+      await db.close().catch(() => undefined)
+      await migrateDurableStoreIfNeeded({
+        path,
+        expectedBackendId: store.id,
+        inspection,
+        policy: options?.migration ?? 'allow',
+        deps: {
+          SqliteStorage,
+          currentSchemaVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+          NodeSqliteDatabase,
+          openNodeSqliteDatabase,
+          applyDelta,
+          backendKind: backendDocument.definition.kind,
+          nativeContext,
+          busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS
+        }
+      })
+      db = await openRawDb()
+    }
     storage = await SqliteStorage.openExisting(db)
   } catch (cause) {
+    if (cause instanceof DurableStoreIdentityMismatchError || cause instanceof DurableStoreMigrationRequiredError) {
+      throw cause
+    }
     throw durableStorageError(`Could not open the work session database at "${path}"`, cause)
   }
   try {

@@ -38,7 +38,6 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
   const access = {
     hostAccess: [...extension.hostAccess].sort(),
     native: Object.keys(extension.native).sort(),
-    hosted: Object.keys(extension.contributes?.mcpServers ?? {}).sort(),
     workers: extension.workers && {
       protocol: extension.workers.protocol,
       summary: extension.workers.summary?.id,

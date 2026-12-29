@@ -60,7 +60,7 @@ sources:
 
 ## 宿主如何加载插件
 
-Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都要求 SDK `^1.3.0`。只安装 GitHub 也能读取远程拉取请求。要使用本地分支、变更、工作树和审查差异，请启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)在归属明确时将原内置插件的工作树记录交给 `cherry.git`，保留路径和会话。[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会对待回滚的记录做同样的归属检查，并在 Git 激活时重试。用户自行决定是否安装、启用 Git，启用后需重新配置。
+Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都需要桌面端提供官方安装器和宿主 SDK `^1.0.0`。只安装 GitHub 也能读取远程拉取请求。要使用本地分支、变更、工作树和审查差异，请启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)在归属明确时将原内置插件的工作树记录交给 `cherry.git`，保留路径和会话。[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会对待回滚的记录做同样的归属检查，并在 Git 激活时重试。用户自行决定是否安装、启用 Git，启用后需重新配置。
 
 打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
 
@@ -68,17 +68,17 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都要
 
 [GitHub 构建](../../../../plugins/github/vite.config.ts)将私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
 
-停用时仍可从清单和已校验的包资源获取名称、说明和图标。插件包声明[插槽默认值](../../../../plugins/github/src/slots.ts)。用户需重新选择快捷入口和徽标。已有仓库仍保留在原处。[插槽 API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) 要求 SDK `^1.2.0`。
+停用时仍可从清单和已校验的包资源获取名称、说明和图标。插件包声明[插槽默认值](../../../../plugins/github/src/slots.ts)。用户需重新选择快捷入口和徽标。已有仓库仍保留在原处。通过[插槽 API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) 明确声明每个展示位置。
 
-插件用服务端 TSX 在同一份快照中编排侧栏徽标、概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。在声明中指定 `header.route` 可显示固定入口。省略它时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
+插件用服务端 TSX 在同一份快照中编排侧栏徽标、概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。`routes` 中的每一项只声明页面 ID。启动入口由 `launchpad` 单独声明。固定快捷入口需要 `panel`，且 `header.route` 必须指向已声明的页面。省略 `header.route` 时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
 
-详情页在隔离的 WebView 中显示 `com.cherryai.studio/apps/` 下的本地 HTML。宿主渲染进程不加载插件的 React 入口或样式表。
+详情页在隔离的 WebView 中显示 `com.cherryai.studio/apps/` 下的本地 HTML。自定义 CSS 写在页面内。官方包不接受 `native.ui`、单独的渲染进程样式表或托管 MCP 声明。
 
 ### 可交互的插件插槽
 
 如需本地筛选，服务端应同时返回静态文档和对应的 `viewProps.summary` 或 `viewProps.header`。在独立入口用 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 和 React TSX 编写交互。[GitHub 构建脚本](../../../../plugins/github/buildLive.mjs)把 React、匹配的 `react-reconciler` 和适配器打包在一起。宿主负责绘制控件，局部 `onClick` 只影响当前挂载实例。业务按钮的 ID、标签和 `actionRef` 必须与当前插槽文档一致，宿主按该文档绘制按钮内容。
 
-官方扩展 1.1 要求声明服务端入口，将 SDK 版本范围限制在 `^1.1.0` 内，在 `hostAccess` 中请求 `ui.worker`，并将 `workers.protocol` 设为 `1`。每个插槽都要声明贡献 ID 和独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。运行 `pnpm plugin:schemas --worker <directory>` 在本地生成 schema，不影响已发布的 1.0 schema 和社区包。
+运行 `pnpm plugin:schemas <directory>`，为静态和交互插槽生成同一份官方 schema。每个官方插件都要声明 `native.server`。如需 Worker，还要在 `hostAccess` 中请求 `ui.worker`，并将 `workers.protocol` 设为 `1`。每个插槽都要声明贡献 ID 和独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
 用户同意安装后，受信任的启动代码还须批准插件 ID 和确切的归档摘要。目前只有隔离试跑提供这项批准。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
 

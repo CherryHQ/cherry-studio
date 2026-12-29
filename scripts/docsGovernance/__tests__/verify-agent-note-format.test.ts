@@ -428,6 +428,71 @@ describe('checkAgentNote Architecture Spec schema', () => {
     )
   })
 
+  it('requires Domain-First format for all architecture and feature notes from 2026-12-29 onward', () => {
+    const legacyProposed = proposed
+      .replace('A user observes the promised result.', 'A user observes the promised result. (verification: renderer)')
+      .replace('The failure case is rejected.', 'The failure case is rejected. (verification: unit)')
+    const legacyRejected = proposed
+      .replace('Status: proposed', 'Status: rejected — superseded')
+      .replace(
+        '## Acceptance criteria\n\n- AC1 — A user observes the promised result.\n- AC2 — The failure case is rejected.\n\n## Risks\n\nRisk.\n',
+        '## Rejection rationale\n\nSuperseded.\n'
+      )
+
+    expect(checkAgentNote('.agents/notes/proposed/feature/2026-12-28-legacy.md', legacyProposed)).toEqual([])
+    expect(checkAgentNote('.agents/notes/implemented/feature/2026-12-28-legacy.md', implemented)).toEqual([])
+    expect(checkAgentNote('.agents/notes/implemented/architecture/2026-12-28-legacy.md', implemented)).toEqual([])
+
+    for (const target of [
+      '.agents/notes/proposed/feature/2026-12-29-new.md',
+      '.agents/notes/proposed/architecture/2026-12-29-new.md'
+    ]) {
+      expect(checkAgentNote(target, legacyProposed)).toEqual(
+        expect.arrayContaining([
+          'missing required section ## Current behavior and evidence',
+          'missing required section ## Bounded context and domain model',
+          'missing required section ## Ownership and boundaries',
+          'missing required section ## Invariants',
+          'missing required section ## Lifecycle, failure, and recovery',
+          'missing required section ## Falsifiable assumptions and revisit conditions',
+          'missing required section ## Compatibility and migration'
+        ])
+      )
+    }
+
+    for (const target of [
+      '.agents/notes/implemented/feature/2026-12-29-new.md',
+      '.agents/notes/implemented/architecture/2026-12-29-new.md'
+    ]) {
+      expect(checkAgentNote(target, implemented)).toEqual(
+        expect.arrayContaining([
+          'missing required section ## Bounded context and domain model',
+          'missing required section ## Ownership and boundaries',
+          'missing required section ## Invariants',
+          'missing required section ## Lifecycle, failure, and recovery',
+          'missing required section ## Falsifiable assumptions and revisit conditions'
+        ])
+      )
+      expect(checkAgentNote(target, architectureSpecImplemented)).toEqual([])
+    }
+
+    expect(checkAgentNote('.agents/notes/rejected/feature/2026-12-29-new.md', legacyRejected)).toEqual(
+      expect.arrayContaining([
+        'missing required section ## Bounded context and domain model',
+        'missing required section ## Ownership and boundaries',
+        'missing required section ## Invariants',
+        'missing required section ## Lifecycle, failure, and recovery',
+        'missing required section ## Falsifiable assumptions and revisit conditions'
+      ])
+    )
+    expect(checkAgentNote('.agents/notes/rejected/feature/2026-12-29-new.md', architectureSpecRejected)).toEqual([])
+
+    expect(checkAgentNote('.agents/notes/implemented/bug-fix/2026-12-29-fix.md', implemented)).toEqual([])
+    expect(checkAgentNote('.agents/notes/implemented/process/2026-12-29-policy.md', implemented)).toEqual([])
+    expect(checkAgentNote('.agents/notes/implemented/testing/2026-12-29-harness.md', implemented)).toEqual([])
+    expect(checkAgentNote('.agents/notes/implemented/simplification/2026-12-29-cleanup.md', implemented)).toEqual([])
+  })
+
   it('rejects out-of-order optional sections in an implemented Architecture Spec', () => {
     const misordered = architectureSpecImplemented
       .replace('## Compatibility and migration\n\nRoll out in four layers.\n\n', '')

@@ -18,6 +18,7 @@ The class names the decision's subject; it does not force every note to start as
 - A small, completed testing or other durable decision that does not meet the Spec-first threshold may enter its owning class as implemented.
 - Start substantial feature, architecture, process, and simplification work with a proposed Spec.
 - Start any class as proposed when behavior, ownership, ACs, alternatives, or risks need review.
+- Every new `architecture` or `feature` note dated `2026-12-29` or later — whether `proposed`, directly `implemented`, or `rejected` — must use the Domain-First (DDD) format rather than the compact 5-section template.
 
 ## Reconcile decisions on every Spec change
 
@@ -39,9 +40,11 @@ Apply [archive eligibility](../../notes/README.md#archived-notes) only to `imple
 
 Obtain human confirmation of the disposition before sealing. Deletion requires separate explicit approval. Run `pnpm agent-notes:archive --note <English-path> --disposition <B1|B2|B3|B4|superseded> --successor "<target>"`. Verify both existing languages moved, the active sidecar disappeared and each file has the intended successor and SHA-256 seal in `archived/manifest.json`. Sealed files are read-only and excluded from default search.
 
-## Model architecture before proposing a solution
+## Model domain boundaries before proposing or recording a solution
 
-Follow the [Domain-First order](../../notes/README.md#architecture-spec-format). Trace a concrete operation from input to observable result across bounded contexts. Name the domain concepts, identities, authoritative writer and consumers. Walk a failure and recovery through the same model. Show which invariant each boundary protects, what evidence would invalidate the design, and how that changes the choice between alternatives. Derive migration and observable ACs from those cases. Section checks cannot establish this reasoning.
+Follow the [Domain-First order](../../notes/README.md#architecture-spec-format) for every `proposed/architecture/` Spec (`>= 2026-12-26`) and every `architecture` or `feature` note across `proposed/`, `implemented/`, and `rejected/` (`>= 2026-12-29`). Never collapse a new `feature` or directly-created `implemented` note in these classes to the legacy 5-section format. `bug-fix`, `simplification`, `process`, and `testing` notes default to the compact 5-section format and should opt in to Domain-First whenever they introduce cross-context ownership, wire protocols, or state-machine recovery invariants.
+
+Trace a concrete operation from input to observable result across bounded contexts. Name the domain concepts, identities, authoritative writer and consumers. Walk a failure and recovery through the same model. Show which invariant each boundary protects, what evidence would invalidate the design, and how that changes the choice between alternatives. Derive migration and observable ACs from those cases. Section checks cannot establish this reasoning.
 
 ## Spec-first stack
 

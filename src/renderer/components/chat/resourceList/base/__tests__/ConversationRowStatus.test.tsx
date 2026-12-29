@@ -37,11 +37,11 @@ describe('ConversationRowStatus', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
-  it('renders pending status with a static semantic indicator instead of an infinite spinner', () => {
+  it('renders pending status with a blue dot instead of an icon', () => {
     const { container } = render(<ConversationRowStatus status="pending" testId="row-status" />)
 
     expect(screen.getByTestId('row-status')).toHaveAccessibleName('message.tools.status.running')
-    expect(container.querySelector('svg.lucide-circle-dot')).toBeInTheDocument()
-    expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(container.querySelector('.rounded-full.bg-info')).toBeInTheDocument()
+    expect(container.querySelector('svg')).not.toBeInTheDocument()
   })
 })
