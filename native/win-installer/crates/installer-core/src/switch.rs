@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -39,6 +40,22 @@ impl ActivationLock {
             .open(&path)
             .map_err(|e| InstallerError::io(&path, e))?;
         Ok(Self { path })
+    }
+
+    fn try_acquire(install_root: &Path) -> Option<Self> {
+        if !install_root.is_dir() {
+            return None;
+        }
+        let path = install_root.join(ACTIVATION_LOCK_NAME);
+        if is_stale_lock(&path) {
+            let _ = fs::remove_file(&path);
+        }
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .ok()
+            .map(|_| Self { path })
     }
 }
 
@@ -116,11 +133,12 @@ fn require_root_binaries(
 
 /// Promote a verified staged version into `versions/<version>/`, update root binaries if changed,
 /// atomically flip `state.json` (`pending_verification = true`), and refresh shell metadata.
+/// `bundle_source` is only required when `Cherry Studio.exe` or `updater.exe` changed digest.
 pub fn apply_staged_version(
     install_root: &Path,
     manifest: &ReleaseManifest,
     trusted_public_key_b64: &str,
-    bundle_source: &dyn BundleSource,
+    bundle_source: Option<&dyn BundleSource>,
     ui: &dyn UiHost,
 ) -> Result<InstallState> {
     apply_staged_version_with_shell(
@@ -137,7 +155,7 @@ pub fn apply_staged_version_with_shell(
     install_root: &Path,
     manifest: &ReleaseManifest,
     trusted_public_key_b64: &str,
-    bundle_source: &dyn BundleSource,
+    bundle_source: Option<&dyn BundleSource>,
     ui: &dyn UiHost,
     shell: &dyn ShellRegistrar,
 ) -> Result<InstallState> {
@@ -166,9 +184,14 @@ pub fn apply_staged_version_with_shell(
             if sha256_file(&launcher_exe_path(install_root)).ok().as_deref()
                 != Some(entry.sha256.as_str()) =>
         {
+            let source = bundle_source.ok_or_else(|| {
+                InstallerError::InvalidBundle(
+                    "launcher binary changed; --bundle-file or --bundle-url is required".into(),
+                )
+            })?;
             Some((
                 entry.sha256.as_str(),
-                extract_root_binary(entry, bundle_source, "Cherry Studio.exe (launcher)")?,
+                extract_root_binary(entry, source, "Cherry Studio.exe (launcher)")?,
             ))
         }
         _ => None,
@@ -178,9 +201,14 @@ pub fn apply_staged_version_with_shell(
             if sha256_file(&updater_exe_path(install_root)).ok().as_deref()
                 != Some(entry.sha256.as_str()) =>
         {
+            let source = bundle_source.ok_or_else(|| {
+                InstallerError::InvalidBundle(
+                    "updater binary changed; --bundle-file or --bundle-url is required".into(),
+                )
+            })?;
             Some((
                 entry.sha256.as_str(),
-                extract_root_binary(entry, bundle_source, "updater.exe")?,
+                extract_root_binary(entry, source, "updater.exe")?,
             ))
         }
         _ => None,
@@ -400,6 +428,42 @@ pub fn migrate_nsis_install(
     )
 }
 
+/// Return true only for top-level entries that belong to a flat NSIS / Electron Cherry Studio
+/// installation so unrelated user files in a shared or custom directory are never deleted.
+fn is_known_nsis_top_level_entry(name: &str, manifest_top_levels: &HashSet<String>) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if manifest_top_levels.contains(&lower) {
+        return true;
+    }
+    if matches!(
+        lower.as_str(),
+        "cherry studio.exe"
+            | "uninstall cherry studio.exe"
+            | "resources"
+            | "locales"
+            | "swiftshader"
+            | "license"
+            | "license.electron.txt"
+            | "licenses.chromium.html"
+            | "version"
+            | "elevate.exe"
+            | "v8_context_snapshot.bin"
+            | "snapshot_blob.bin"
+            | "icudtl.dat"
+            | "chrome_100_percent.pak"
+            | "chrome_200_percent.pak"
+            | "resources.pak"
+            | "vk_swiftshader_icd.json"
+            | "debug.log"
+    ) {
+        return true;
+    }
+    matches!(
+        Path::new(&lower).extension().and_then(|e| e.to_str()),
+        Some("dll" | "pak")
+    )
+}
+
 pub fn migrate_nsis_install_with_shell(
     install_root: &Path,
     scope: InstallScope,
@@ -418,6 +482,14 @@ pub fn migrate_nsis_install_with_shell(
     let launcher_raw =
         extract_root_binary(launcher_entry, bundle_source, "Cherry Studio.exe (launcher)")?;
     let updater_raw = extract_root_binary(updater_entry, bundle_source, "updater.exe")?;
+
+    let manifest_top_levels: HashSet<String> = manifest
+        .files
+        .iter()
+        .filter_map(|f| f.path.split(['/', '\\']).next())
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let updater_existed_before = updater_exe_path(install_root).exists();
 
     // Preserve any surviving backup from an earlier interrupted run rather than destroying it.
     let backup_dir = install_root.join(NSIS_BACKUP_DIR_NAME);
@@ -439,6 +511,9 @@ pub fn migrate_nsis_install_with_shell(
                 | NSIS_BACKUP_DIR_NAME
                 | "updater.exe"
         ) {
+            continue;
+        }
+        if !is_known_nsis_top_level_entry(&name_str, &manifest_top_levels) {
             continue;
         }
         let dst = backup_dir.join(&name);
@@ -469,6 +544,10 @@ pub fn migrate_nsis_install_with_shell(
             let _ = fs::remove_dir_all(installed_version_dir(install_root, &manifest.version));
             let _ = fs::remove_file(install_root.join(STATE_FILE_NAME));
             let _ = fs::remove_file(launcher_exe_path(install_root));
+            if !updater_existed_before {
+                let _ = fs::remove_file(updater_exe_path(install_root));
+                let _ = fs::remove_file(install_root.join("updater.old"));
+            }
             restore_nsis_backup(install_root, &backup_dir, &moved_names);
             Err(err)
         }
@@ -478,6 +557,7 @@ pub fn migrate_nsis_install_with_shell(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UninstallReport {
     pub removed_root: bool,
+    pub removed_user_data: bool,
     pub deferred_paths: Vec<PathBuf>,
 }
 
@@ -487,12 +567,26 @@ pub fn uninstall_installation(
     install_root: &Path,
     remove_user_data: bool,
 ) -> Result<UninstallReport> {
-    uninstall_installation_with_shell(install_root, remove_user_data, &SystemShellRegistrar)
+    uninstall_installation_with_options(
+        install_root,
+        remove_user_data,
+        crate::win_shell::default_electron_user_data_dir().as_deref(),
+        &SystemShellRegistrar,
+    )
 }
 
 pub fn uninstall_installation_with_shell(
     install_root: &Path,
-    _remove_user_data: bool,
+    remove_user_data: bool,
+    shell: &dyn ShellRegistrar,
+) -> Result<UninstallReport> {
+    uninstall_installation_with_options(install_root, remove_user_data, None, shell)
+}
+
+pub fn uninstall_installation_with_options(
+    install_root: &Path,
+    remove_user_data: bool,
+    user_data_dir: Option<&Path>,
     shell: &dyn ShellRegistrar,
 ) -> Result<UninstallReport> {
     let state = InstallState::load(install_root)?;
@@ -519,6 +613,25 @@ pub fn uninstall_installation_with_shell(
         }
     }
 
+    // Clean up any per-machine `%ProgramData%` boot-state mirror if present.
+    if state.install_scope == InstallScope::PerMachine {
+        let pm_state = InstallState::per_machine_state_path(install_root);
+        let _ = fs::remove_file(&pm_state);
+        if let Some(parent) = pm_state.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+
+    // Honor explicit user opt-in to delete local Electron `userData` (chats & settings).
+    let mut removed_user_data = false;
+    if remove_user_data
+        && let Some(data_dir) = user_data_dir
+        && data_dir.is_dir()
+    {
+        fs::remove_dir_all(data_dir).map_err(|e| InstallerError::io(data_dir, e))?;
+        removed_user_data = true;
+    }
+
     // `updater.exe` may be the currently running process on Windows; defer removal on lock.
     let updater = updater_exe_path(install_root);
     if updater.exists() && fs::remove_file(&updater).is_err() {
@@ -535,16 +648,18 @@ pub fn uninstall_installation_with_shell(
 
     Ok(UninstallReport {
         removed_root,
+        removed_user_data,
         deferred_paths,
     })
 }
 
 /// Best-effort cleanup of version directories older than `active_version` and `previous_version`,
-/// plus any leftover `.old` root binaries. Skips cleanup while an activation lock is held.
+/// plus any leftover `.old` root binaries. Acquires the activation lock for mutual exclusion so
+/// concurrent promotions can never race with version deletion.
 pub fn gc_stale_versions(install_root: &Path) {
-    if is_activation_locked(install_root) {
+    let Some(_lock) = ActivationLock::try_acquire(install_root) else {
         return;
-    }
+    };
     let Ok(state) = InstallState::load(install_root) else {
         return;
     };
@@ -643,11 +758,12 @@ mod tests {
 
         let (m2, b2) = make_release("2.3.1", b"asar-2.3.1");
         stage_version(&install_root, &m2, &pub_key, &b2, &ui).unwrap();
+        // Root binaries did not change between 2.3.0 and 2.3.1 -> apply works offline with None!
         let s2 = apply_staged_version_with_shell(
             &install_root,
             &m2,
             &pub_key,
-            &b2,
+            None,
             &ui,
             &NoopShellRegistrar,
         )
@@ -662,7 +778,7 @@ mod tests {
             &install_root,
             &m3,
             &pub_key,
-            &b3,
+            Some(&b3),
             &ui,
             &NoopShellRegistrar,
         )
@@ -739,6 +855,9 @@ mod tests {
         )
         .unwrap();
         fs::write(install_root.join("resources/app.asar"), b"old-asar").unwrap();
+        fs::write(install_root.join("my-custom-notes.txt"), b"keep-user-file").unwrap();
+        fs::create_dir_all(install_root.join("user-plugins")).unwrap();
+        fs::write(install_root.join("user-plugins/custom.txt"), b"keep-dir").unwrap();
 
         let (priv_key, pub_key) = generate_signing_keypair();
         let ui = HeadlessUiHost {
@@ -812,6 +931,54 @@ mod tests {
                 .unwrap(),
             b"new-asar"
         );
+        // Unrelated user files and folders in a custom install directory MUST survive migration.
+        assert_eq!(
+            fs::read(install_root.join("my-custom-notes.txt")).unwrap(),
+            b"keep-user-file"
+        );
+        assert_eq!(
+            fs::read(install_root.join("user-plugins/custom.txt")).unwrap(),
+            b"keep-dir"
+        );
+    }
+
+    #[test]
+    fn uninstall_honors_remove_user_data_flag() {
+        let dir = tempdir().unwrap();
+        let install_root = dir.path().join("Cherry Studio");
+        let user_data = dir.path().join("AppData/CherryStudio");
+        fs::create_dir_all(installed_version_dir(&install_root, "2.3.0")).unwrap();
+        fs::create_dir_all(&user_data).unwrap();
+        fs::write(user_data.join("chats.db"), b"precious-chats").unwrap();
+        InstallState::new_initial("2.3.0", "latest", "x64", InstallScope::PerUser)
+            .save_atomic(&install_root)
+            .unwrap();
+
+        // When remove_user_data = false, user data stays intact.
+        let r1 = uninstall_installation_with_options(
+            &install_root,
+            false,
+            Some(&user_data),
+            &NoopShellRegistrar,
+        )
+        .unwrap();
+        assert!(!r1.removed_user_data);
+        assert!(user_data.join("chats.db").is_file());
+
+        // Re-seed install and uninstall with remove_user_data = true -> user data is removed.
+        fs::create_dir_all(installed_version_dir(&install_root, "2.3.0")).unwrap();
+        InstallState::new_initial("2.3.0", "latest", "x64", InstallScope::PerUser)
+            .save_atomic(&install_root)
+            .unwrap();
+        let r2 = uninstall_installation_with_options(
+            &install_root,
+            true,
+            Some(&user_data),
+            &NoopShellRegistrar,
+        )
+        .unwrap();
+        assert!(r2.removed_user_data);
+        assert!(!user_data.exists());
     }
 
     #[test]

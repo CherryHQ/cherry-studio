@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::STATE_FILE_NAME;
 use crate::error::{InstallerError, Result};
+use crate::win_shell::is_directory_writable;
 
 pub const STATE_SCHEMA_VERSION: u32 = 1;
 /// Number of consecutive early crashes (< 10s before `WhenReady`) that triggers automatic rollback.
@@ -62,9 +63,36 @@ impl InstallState {
         install_root.join(STATE_FILE_NAME)
     }
 
-    pub fn load(install_root: &Path) -> Result<Self> {
-        let path = Self::file_path(install_root);
-        let raw = fs::read_to_string(&path).map_err(|e| InstallerError::io(&path, e))?;
+    /// Compute the user-writable boot-state path under `%ProgramData%\Cherry Studio\state\<hash>\state.json`
+    /// used by `PerMachine` installations where `<InstallRoot>` (`Program Files`) is admin-only.
+    pub fn per_machine_state_path(install_root: &Path) -> PathBuf {
+        let normalized = install_root.to_string_lossy().to_ascii_lowercase();
+        let hash = &crate::sha256_bytes(normalized.as_bytes())[..16];
+        let base = std::env::var("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(r"C:\ProgramData"));
+        base.join(crate::APP_NAME)
+            .join("state")
+            .join(hash)
+            .join(STATE_FILE_NAME)
+    }
+
+    /// Resolve the authoritative writable `state.json` path for `install_root`.
+    /// Per-user writable roots use `<InstallRoot>\state.json`. Non-writable per-machine roots
+    /// (such as `Program Files`) use the dedicated user-writable `%ProgramData%` state file.
+    pub fn resolve_writable_path(install_root: &Path) -> PathBuf {
+        if is_directory_writable(install_root) {
+            return Self::file_path(install_root);
+        }
+        let pm = Self::per_machine_state_path(install_root);
+        if pm.is_file() || pm.parent().is_some_and(is_directory_writable) {
+            return pm;
+        }
+        Self::file_path(install_root)
+    }
+
+    pub fn load_from_path(path: &Path) -> Result<Self> {
+        let raw = fs::read_to_string(path).map_err(|e| InstallerError::io(path, e))?;
         let state: Self = serde_json::from_str(&raw)?;
         if state.schema_version != STATE_SCHEMA_VERSION {
             return Err(InstallerError::StateCorrupt(format!(
@@ -72,19 +100,32 @@ impl InstallState {
                 state.schema_version
             )));
         }
-        if state.active_version.trim().is_empty() {
+        if state.active_version.trim().is_empty()
+            || state.active_version.contains('/')
+            || state.active_version.contains('\\')
+            || state.active_version.contains("..")
+        {
             return Err(InstallerError::StateCorrupt(
-                "activeVersion is empty".into(),
+                "activeVersion is empty or unsafe".into(),
             ));
         }
         Ok(state)
     }
 
-    /// Atomically persist `state.json` (write sibling temp file -> sync_all -> atomic replace).
-    pub fn save_atomic(&self, install_root: &Path) -> Result<()> {
-        fs::create_dir_all(install_root).map_err(|e| InstallerError::io(install_root, e))?;
-        let final_path = Self::file_path(install_root);
-        let tmp_path = install_root.join(format!("{STATE_FILE_NAME}.tmp.{}", std::process::id()));
+    pub fn load(install_root: &Path) -> Result<Self> {
+        let primary = Self::resolve_writable_path(install_root);
+        if primary.is_file() {
+            return Self::load_from_path(&primary);
+        }
+        Self::load_from_path(&Self::file_path(install_root))
+    }
+
+    pub fn save_atomic_to_path(&self, final_path: &Path) -> Result<()> {
+        let parent = final_path
+            .parent()
+            .ok_or_else(|| InstallerError::StateCorrupt("state path has no parent".into()))?;
+        fs::create_dir_all(parent).map_err(|e| InstallerError::io(parent, e))?;
+        let tmp_path = parent.join(format!("{STATE_FILE_NAME}.tmp.{}", std::process::id()));
         let bytes = serde_json::to_vec_pretty(self)?;
         {
             let mut file = File::create(&tmp_path).map_err(|e| InstallerError::io(&tmp_path, e))?;
@@ -93,7 +134,26 @@ impl InstallState {
             file.sync_all()
                 .map_err(|e| InstallerError::io(&tmp_path, e))?;
         }
-        atomic_replace(&tmp_path, &final_path)?;
+        atomic_replace(&tmp_path, final_path)?;
+        Ok(())
+    }
+
+    /// Atomically persist `state.json` (write sibling temp file -> sync_all -> atomic replace).
+    /// For `PerMachine` installs, also mirrors to the user-writable `%ProgramData%` boot-state
+    /// path when running elevated so standard-user launches can confirm boot and trigger rollback.
+    pub fn save_atomic(&self, install_root: &Path) -> Result<()> {
+        let target = Self::resolve_writable_path(install_root);
+        self.save_atomic_to_path(&target)?;
+        if self.install_scope == InstallScope::PerMachine && target == Self::file_path(install_root)
+        {
+            let pm = Self::per_machine_state_path(install_root);
+            if let Some(parent) = pm.parent()
+                && fs::create_dir_all(parent).is_ok()
+            {
+                crate::win_shell::grant_users_modify_on_state_dir(parent);
+                let _ = self.save_atomic_to_path(&pm);
+            }
+        }
         Ok(())
     }
 

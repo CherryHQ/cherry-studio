@@ -14,7 +14,9 @@ use installer_core::switch::{
 };
 use installer_core::ui_contract::UiHost;
 use installer_core::win_shell::{is_directory_writable, launcher_exe_path, relaunch_elevated};
-use installer_ui::{NshUiHost, run_uninstall_flow, run_with_progress_window};
+use installer_ui::{
+    NshUiHost, OperationKind, run_uninstall_flow, run_with_operation_progress,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -84,6 +86,8 @@ enum CommandMode {
         install_dir: PathBuf,
         #[arg(long)]
         silent: bool,
+        #[arg(long)]
+        remove_user_data: bool,
     },
 
     /// Garbage-collect stale version directories older than active/previous.
@@ -117,22 +121,20 @@ fn load_manifest(
     ))
 }
 
-fn open_source(
+fn open_optional_source(
     bundle_file: Option<&Path>,
     bundle_url: Option<&str>,
-) -> installer_core::error::Result<Box<dyn BundleSource>> {
+) -> installer_core::error::Result<Option<Box<dyn BundleSource>>> {
     if let Some(p) = bundle_file {
-        return Ok(Box::new(LocalBundleSource::open(p)?));
+        return Ok(Some(Box::new(LocalBundleSource::open(p)?)));
     }
     if let Some(u) = bundle_url {
-        return Ok(Box::new(HttpBundleSource::new(
+        return Ok(Some(Box::new(HttpBundleSource::new(
             u,
             "CherryStudio-Updater/0.1",
-        )));
+        ))));
     }
-    Err(installer_core::error::InstallerError::InvalidBundle(
-        "either --bundle-file or --bundle-url is required".into(),
-    ))
+    Ok(None)
 }
 
 fn ensure_writable_or_elevate(install_dir: &Path) -> bool {
@@ -157,7 +159,12 @@ fn main() -> ExitCode {
             let ui = NshUiHost::new(true);
             let res = (|| {
                 let manifest = load_manifest(manifest_file.as_deref(), manifest_url.as_deref())?;
-                let source = open_source(bundle_file.as_deref(), bundle_url.as_deref())?;
+                let source = open_optional_source(bundle_file.as_deref(), bundle_url.as_deref())?
+                    .ok_or_else(|| {
+                        installer_core::error::InstallerError::InvalidBundle(
+                            "either --bundle-file or --bundle-url is required".into(),
+                        )
+                    })?;
                 stage_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), &ui)
             })();
             match res {
@@ -190,22 +197,31 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::FAILURE;
             }
+            let manifest_version = load_manifest(Some(&manifest_file), None)
+                .ok()
+                .map(|m| m.version);
             let install_dir_for_launch = install_dir.clone();
-            let res = run_with_progress_window("Updating Cherry Studio", silent, move |ui| {
-                let manifest = load_manifest(Some(&manifest_file), None)?;
-                let source = open_source(bundle_file.as_deref(), bundle_url.as_deref())?;
-                let state = apply_staged_version(
-                    &install_dir,
-                    &manifest,
-                    &public_key_b64,
-                    source.as_ref(),
-                    ui,
-                )?;
-                if !no_relaunch {
-                    let _ = Command::new(launcher_exe_path(&install_dir_for_launch)).spawn();
-                }
-                Ok(state)
-            });
+            let res = run_with_operation_progress(
+                OperationKind::Update,
+                manifest_version,
+                silent,
+                move |ui| {
+                    let manifest = load_manifest(Some(&manifest_file), None)?;
+                    let source =
+                        open_optional_source(bundle_file.as_deref(), bundle_url.as_deref())?;
+                    let state = apply_staged_version(
+                        &install_dir,
+                        &manifest,
+                        &public_key_b64,
+                        source.as_deref(),
+                        ui,
+                    )?;
+                    if !no_relaunch {
+                        let _ = Command::new(launcher_exe_path(&install_dir_for_launch)).spawn();
+                    }
+                    Ok(state)
+                },
+            );
             match res {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
@@ -225,18 +241,26 @@ fn main() -> ExitCode {
             } else {
                 InstallScope::PerUser
             };
-            let res = run_with_progress_window("Updating Cherry Studio", silent, move |ui| {
-                let manifest = load_manifest(Some(&manifest_file), None)?;
-                let source = LocalBundleSource::open(&bundle_file)?;
-                migrate_nsis_install(
-                    &install_dir,
-                    scope,
-                    &manifest,
-                    &public_key_b64,
-                    &source,
-                    ui,
-                )
-            });
+            let manifest_version = load_manifest(Some(&manifest_file), None)
+                .ok()
+                .map(|m| m.version);
+            let res = run_with_operation_progress(
+                OperationKind::Migrate,
+                manifest_version,
+                silent,
+                move |ui| {
+                    let manifest = load_manifest(Some(&manifest_file), None)?;
+                    let source = LocalBundleSource::open(&bundle_file)?;
+                    migrate_nsis_install(
+                        &install_dir,
+                        scope,
+                        &manifest,
+                        &public_key_b64,
+                        &source,
+                        ui,
+                    )
+                },
+            );
             match res {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
@@ -246,22 +270,27 @@ fn main() -> ExitCode {
         CommandMode::Uninstall {
             install_dir,
             silent,
+            remove_user_data,
         } => {
             let root_for_worker = install_dir.clone();
             match run_uninstall_flow(install_dir, silent, move |choice, _ui| {
                 if !choice.confirmed {
                     return Ok(());
                 }
+                let delete_data = remove_user_data || choice.remove_user_data;
                 if !is_directory_writable(&root_for_worker) {
-                    let args = vec![
+                    let mut args = vec![
                         "uninstall".to_string(),
                         "--silent".to_string(),
                         "--install-dir".to_string(),
                         root_for_worker.to_string_lossy().into_owned(),
                     ];
+                    if delete_data {
+                        args.push("--remove-user-data".to_string());
+                    }
                     return relaunch_elevated(&args);
                 }
-                uninstall_installation(&root_for_worker, choice.remove_user_data)?;
+                uninstall_installation(&root_for_worker, delete_data)?;
                 Ok(())
             }) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -318,6 +347,7 @@ mod tests {
                 CommandMode::Uninstall {
                     install_dir,
                     silent,
+                    ..
                 } => {
                     assert_eq!(install_dir, root);
                     assert_eq!(silent, expected_silent);

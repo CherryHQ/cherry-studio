@@ -26,6 +26,8 @@ pub const UNINSTALL_REG_GUID: &str = "41a4ccd8-bcc0-5710-9eee-0e164da68057";
 /// Environment variables passed from `cherry-launcher` to the versioned Electron process.
 pub const ENV_LAUNCHER_EXE: &str = "CHERRY_LAUNCHER_EXE";
 pub const ENV_INSTALL_DIR: &str = "CHERRY_INSTALL_DIR";
+pub const ENV_UPDATER_PUBLIC_KEY: &str = "CHERRY_WIN_UPDATER_PUBLIC_KEY";
+pub const ENV_STATE_FILE: &str = "CHERRY_WIN_STATE_FILE";
 
 pub const STATE_FILE_NAME: &str = "state.json";
 pub const VERSIONS_DIR_NAME: &str = "versions";

@@ -206,18 +206,63 @@ pub fn stage_version(
 }
 
 /// Verify that every file listed in `manifest` exists inside `dir` with matching SHA-256.
+/// Uses bounded parallel worker threads on multi-file releases to keep apply verification fast.
 pub fn verify_directory_against_manifest(dir: &Path, manifest: &ReleaseManifest) -> Result<()> {
-    for entry in &manifest.files {
-        let rel = sanitize_relative_path(&entry.path)?;
-        let file = dir.join(rel);
-        let actual = sha256_file(&file).map_err(|e| InstallerError::io(&file, e))?;
-        if actual != entry.sha256 {
-            return Err(InstallerError::HashMismatch {
-                path: entry.path.clone(),
-                expected: entry.sha256.clone(),
-                actual,
+    let files = &manifest.files;
+    if files.len() < 16 {
+        for entry in files {
+            verify_single_file(dir, entry)?;
+        }
+        return Ok(());
+    }
+
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 8);
+    let chunk_size = files.len().div_ceil(threads);
+    let first_err: std::sync::Mutex<Option<InstallerError>> = std::sync::Mutex::new(None);
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+
+    std::thread::scope(|s| {
+        for chunk in files.chunks(chunk_size) {
+            let err_ref = &first_err;
+            let cancel_ref = &cancelled;
+            s.spawn(move || {
+                for entry in chunk {
+                    if cancel_ref.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Err(err) = verify_single_file(dir, entry) {
+                        cancel_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                        if let Ok(mut guard) = err_ref.lock()
+                            && guard.is_none()
+                        {
+                            *guard = Some(err);
+                        }
+                        return;
+                    }
+                }
             });
         }
+    });
+
+    if let Some(err) = first_err.into_inner().ok().flatten() {
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn verify_single_file(dir: &Path, entry: &FileEntry) -> Result<()> {
+    let rel = sanitize_relative_path(&entry.path)?;
+    let file = dir.join(rel);
+    let actual = sha256_file(&file).map_err(|e| InstallerError::io(&file, e))?;
+    if actual != entry.sha256 {
+        return Err(InstallerError::HashMismatch {
+            path: entry.path.clone(),
+            expected: entry.sha256.clone(),
+            actual,
+        });
     }
     Ok(())
 }

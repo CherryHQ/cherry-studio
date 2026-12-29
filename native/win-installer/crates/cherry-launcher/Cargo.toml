@@ -13,5 +13,8 @@ path = "src/main.rs"
 [dependencies]
 installer-core.workspace = true
 
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
