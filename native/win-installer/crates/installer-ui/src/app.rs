@@ -4,7 +4,7 @@ use std::time::Duration;
 use nsh_core::desktop::WindowAttributes;
 use nsh_core::element::desktop::{current_window, title_bar, window};
 use nsh_core::prelude::*;
-use nsh_shadcn::{self as ui, AlertVariant, ButtonSize, ButtonVariant, IconName};
+use nsh_shadcn::{self as ui, ButtonSize, ButtonVariant, IconName};
 use serde_json::{Value, json};
 
 use crate::OperationKind;
@@ -184,6 +184,36 @@ fn immersive_header_bar(
         .pr(px(pad_right))
         .child(view().window_drag(false).child(left))
         .child(view().window_drag(false).child(right))
+}
+
+/// Flex-based destructive callout (`flex-1 min-w-0 overflow-hidden`) matching shadcn Alert tokens
+/// without CSS Grid `1fr` horizontal overflow on long Windows paths.
+fn destructive_callout<F1, F2, E>(
+    icon_name: IconName,
+    title: F1,
+    description: F2,
+    extra: Option<E>,
+) -> impl IntoElement
+where
+    F1: Fn() -> SharedString + 'static,
+    F2: Fn() -> SharedString + 'static,
+    E: IntoElement + 'static,
+{
+    let mut body = view()
+        .app_class(cls("flex-1 min-w-0 gap-1"))
+        .child(text(title).app_class(cls("text-sm font-medium tracking-tight text-destructive")))
+        .child(text(description).app_class(cls("text-xs text-destructive/90 leading-relaxed")));
+    if let Some(extra_el) = extra {
+        body = body.child(extra_el);
+    }
+
+    view()
+        .role(AccessibilityRole::Alert)
+        .app_class(cls(
+            "flex-row items-start gap-3 w-full rounded-lg border border-destructive/30 bg-card px-4 py-3 overflow-hidden",
+        ))
+        .child(ui::icon(icon_name).app_class(cls("size-4 shrink-0 mt-0.5 text-destructive")))
+        .child(body)
 }
 
 fn cherry_brand_mark(size: BrandSize) -> impl IntoElement {
@@ -913,25 +943,24 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                         .child(cherry_progress_bar(progress_pct, is_error))
                                         .child(dynamic(move || {
                                             is_error.get().then(|| {
-                                                ui::alert()
-                                                    .variant(AlertVariant::Destructive)
-                                                    .icon(IconName::CircleAlert)
-                                                    .child(ui::alert_title("").title(move || {
+                                                destructive_callout::<_, _, View>(
+                                                    IconName::CircleAlert,
+                                                    move || {
                                                         let loc = locale.get();
-                                                        Some(SharedString::from(
+                                                        SharedString::from(
                                                             loc.copy().progress_fail_title(
                                                                 loc,
                                                                 operation.get(),
                                                             ),
+                                                        )
+                                                    },
+                                                    move || {
+                                                        SharedString::from(soft_wrap_paths(
+                                                            &error_message.get(),
                                                         ))
-                                                    }))
-                                                    .child(ui::alert_description("").description(
-                                                        move || {
-                                                            Some(SharedString::from(
-                                                                soft_wrap_paths(&error_message.get()),
-                                                            ))
-                                                        },
-                                                    ))
+                                                    },
+                                                    None,
+                                                )
                                             })
                                         }))
                                         .child(dynamic(move || {
@@ -944,24 +973,21 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                                     })
                                                     .collect::<Vec<_>>()
                                                     .join("\n");
-                                                ui::alert()
-                                                    .variant(AlertVariant::Destructive)
-                                                    .icon(IconName::TriangleAlert)
-                                                    .child(ui::alert_title("").title(move || {
-                                                        Some(SharedString::from(
+                                                destructive_callout(
+                                                    IconName::TriangleAlert,
+                                                    move || {
+                                                        SharedString::from(
                                                             locale.get().copy().blocking_title,
+                                                        )
+                                                    },
+                                                    move || {
+                                                        SharedString::from(format!(
+                                                            "{}\n{}",
+                                                            locale.get().copy().blocking_desc,
+                                                            list
                                                         ))
-                                                    }))
-                                                    .child(ui::alert_description("").description(
-                                                        move || {
-                                                            Some(SharedString::from(format!(
-                                                                "{}\n{}",
-                                                                locale.get().copy().blocking_desc,
-                                                                list
-                                                            )))
-                                                        },
-                                                    ))
-                                                    .child(
+                                                    },
+                                                    Some(
                                                         view()
                                                             .app_class(cls(
                                                                 "flex-row items-center gap-2 pt-2",
@@ -1017,7 +1043,8 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                                                         handle_lock_action("cancel")
                                                                     }),
                                                             ),
-                                                    )
+                                                    ),
+                                                )
                                             })
                                         })),
                                 ),
@@ -1168,26 +1195,27 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                         ))
                                         .into_element()
                                     } else {
-                                        ui::alert()
-                                            .variant(AlertVariant::Destructive)
-                                            .icon(IconName::TriangleAlert)
-                                            .child(ui::alert_title("").title(move || {
-                                                Some(SharedString::from(
+                                        destructive_callout::<_, _, View>(
+                                            IconName::TriangleAlert,
+                                            move || {
+                                                SharedString::from(
                                                     locale
                                                         .get()
                                                         .copy()
                                                         .remove_user_data_warning_title,
-                                                ))
-                                            }))
-                                            .child(ui::alert_description("").description(move || {
-                                                Some(SharedString::from(
+                                                )
+                                            },
+                                            move || {
+                                                SharedString::from(
                                                     locale
                                                         .get()
                                                         .copy()
                                                         .remove_user_data_warning_desc,
-                                                ))
-                                            }))
-                                            .into_element()
+                                                )
+                                            },
+                                            None,
+                                        )
+                                        .into_element()
                                     }
                                 })),
                         ),
