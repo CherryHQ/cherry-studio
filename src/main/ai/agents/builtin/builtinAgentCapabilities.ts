@@ -251,7 +251,7 @@ export function resolveAutomationAccess(
 
 /** Resolve Cherry-owned domain MCP servers for tool mounting and approval policy. */
 export function resolveMountedMcpServers(
-  agent: Pick<AgentEntity, 'type' | 'configuration' | 'disabledTools'>,
+  agent: Pick<AgentEntity, 'type' | 'configuration' | 'disabledTools' | 'localRuntime'>,
   {
     channelLinked,
     browserEnabled = false,
