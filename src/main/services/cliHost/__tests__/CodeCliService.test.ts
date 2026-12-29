@@ -1677,6 +1677,8 @@ describe('CodeCliService', () => {
         expect(() => codeCliService.readAgentConfigFiles({ localAgent, targets: ['claude-settings'] })).toThrow()
         projection.mockReturnValue({ ...binding, presetId: 'opencode', env: { OPENCODE_CONFIG: '/other/file' } })
         expect(() => codeCliService.readAgentConfigFiles({ localAgent, targets: ['opencode-config'] })).toThrow()
+        projection.mockReturnValue({ ...binding, presetId: 'mimocode', env: { MIMOCODE_CONFIG: '/other/file' } })
+        expect(() => codeCliService.readAgentConfigFiles({ localAgent, targets: ['mimocode-config'] })).toThrow()
       } finally {
         projection.mockRestore()
       }

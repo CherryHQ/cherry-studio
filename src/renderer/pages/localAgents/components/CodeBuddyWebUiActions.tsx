@@ -33,8 +33,8 @@ export function CodeBuddyWebUiActions({
       logger.warn('Failed to read CodeBuddy WebUI status', error as Error)
     })
   }, [agentId, secondary])
-  const active = status?.status === 'running' || status?.status === 'starting'
-  if (active ? status.agentId !== agentId : secondary) return null
+  const managed = status?.owned || status?.status === 'starting'
+  if (managed ? status.agentId !== agentId : secondary) return null
   const open = (url: string) => {
     const target = new URL(url)
     target.searchParams.set('cherry_navigation_revision', String(Date.now()))

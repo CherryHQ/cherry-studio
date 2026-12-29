@@ -193,6 +193,18 @@ it('starts an authenticated owned process when a recorded port belongs to anothe
   expect((await fetch(externalUrl)).ok).toBe(true)
 })
 
+it('keeps an external Web UI available when the preset gains an agent', async () => {
+  const url = await externalServer(titleExample)
+  const external = { status: 'running', owned: false, url }
+  expect(await service.getStatus(undefined)).toEqual(external)
+  expect(await service.getStatus('new')).toEqual(external)
+  expect(await service.openUrl('new')).toBe(url)
+  expect(await service.start(config, 'new')).toEqual(external)
+  await rm(path.join(home, 'ports.json'))
+  expect(await service.getStatus('other')).toMatchObject({ status: 'stopped', owned: false })
+  await expect(service.openUrl('new')).rejects.toThrow()
+})
+
 it('protects CodeBuddy startup, authenticated URLs and teardown from siblings', async () => {
   const starting = service.start(config, 'work')
   await expect(service.start(config, 'other')).rejects.toThrow('another agent')

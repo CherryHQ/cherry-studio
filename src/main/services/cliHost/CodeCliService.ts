@@ -440,6 +440,7 @@ export class CodeCliService extends BaseService {
     if (
       (targets.includes('opencode-config') && env.OPENCODE_CONFIG) ||
       (targets.includes('kilo-config') && env.KILO_CONFIG) ||
+      (targets.includes('mimocode-config') && env.MIMOCODE_CONFIG) ||
       (targets.includes('copilot-providers') && env.COPILOT_PROVIDERS_CONFIG) ||
       (targets.includes('openclaw-config') && env.OPENCLAW_CONFIG_PATH)
     )

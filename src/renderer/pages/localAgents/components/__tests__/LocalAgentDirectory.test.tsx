@@ -649,6 +649,28 @@ describe('local agent settings navigation', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('offers an external CodeBuddy WebUI only on the primary instance', async () => {
+    const presetId = 'codebuddy-code'
+    navigation.search = { id: presetId }
+    const primary = localAgent('Personal', { presetId }, 'new')
+    const secondary = localAgent('Work', { presetId }, 'second')
+    secondary.createdAt = '2026-12-01'
+    MockUseDataApiUtils.mockQueryData('/agents', { items: [primary, secondary], total: 2, page: 1 })
+    MockUseCacheUtils.setSharedCacheValue('feature.codebuddy.web_ui.status', { status: 'running', owned: false })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
+      if (route === 'ai.codebuddy_web.open') return 'http://127.0.0.1:54321/'
+      return { models: [] }
+    })
+    render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '打开 WebUI' }))
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.codebuddy_web.open', { agentId: primary.id })
+    expect(screen.queryByRole('button', { name: '停止服务' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Work · (?!更多)/ }))
+    expect(await screen.findByRole('heading', { name: 'Work' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '打开 WebUI' })).toBeNull()
+  })
+
   it.each(['opencode', 'codebuddy-code'])(
     'starts %s without opening a page and opens WebUI only on request',
     async (presetId) => {
