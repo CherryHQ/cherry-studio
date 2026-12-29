@@ -3635,6 +3635,7 @@
   "message.restore.failed": "Obnovení se nezdařilo",
   "message.restore.success": "Úspěšně obnoveno",
   "message.retry.status": "Opakování s modelem {{model}} · pokus {{attempt}}",
+  "message.retry.status_in": "Opakování s modelem {{model}} · pokus {{attempt}} za {{seconds}} s",
   "message.save.success.title": "Úspěšně uloženo",
   "message.searching": "Vyhledávání...",
   "message.success.excel.export": "Excel byl úspěšně exportován",

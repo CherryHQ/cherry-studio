@@ -171,7 +171,11 @@ export const RetryPartDataSchema = z.discriminatedUnion('state', [
     /** 1-based number of the upcoming attempt, including the original call. */
     attempt: z.number(),
     /** Short human reason, e.g. http 429: rate limit exceeded. */
-    reason: z.string()
+    reason: z.string(),
+    /** Epoch ms when the retry backoff window began. */
+    retryFrom: z.number().optional(),
+    /** Epoch ms when the upcoming retry attempt is scheduled. */
+    retryAt: z.number().optional()
   }),
   z.object({ state: z.literal('settled') })
 ])

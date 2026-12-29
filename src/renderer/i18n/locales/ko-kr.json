@@ -3631,6 +3631,7 @@
   "message.restore.failed": "복원 실패",
   "message.restore.success": "복원했습니다",
   "message.retry.status": "{{model}}로 재시도 중 · {{attempt}}번째 시도",
+  "message.retry.status_in": "{{model}}로 재시도 중 · {{attempt}}번째 시도 ({{seconds}}초 후)",
   "message.save.success.title": "저장했습니다",
   "message.searching": "검색 중...",
   "message.success.excel.export": "Excel로 내보냈습니다",

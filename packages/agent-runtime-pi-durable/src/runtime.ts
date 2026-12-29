@@ -27,6 +27,7 @@ import {
   type InboxState,
   type LiveState,
   type EntryId,
+  type Extension,
   type HarnessOptions,
   type Storage,
   type SubmissionDraft,
@@ -400,9 +401,21 @@ export async function createPiDurableRuntime(
     // Built-in tasks share module-local state with the scheduler that runs them.
     const registry = createRegistry()
     const syncRegistry = () => {
-      for (const extension of registry.snapshot().installed()) registry.uninstall(extension)
-      for (const extension of options.harness.registry.snapshot().installed()) registry.install(extension)
-      if (behavior) registry.install(behavior.extension)
+      const desired = new Map<string, Extension>()
+      for (const extension of options.harness.registry.snapshot().installed()) desired.set(extension.name, extension)
+      if (behavior) desired.set(behavior.extension.name, behavior.extension)
+      const current = new Map(
+        registry
+          .snapshot()
+          .installed()
+          .map((extension) => [extension.name, extension] as const)
+      )
+      for (const [name, extension] of current) {
+        if (!desired.has(name)) registry.uninstall(extension)
+      }
+      for (const [name, extension] of desired) {
+        if (current.get(name) !== extension) registry.install(extension)
+      }
     }
     syncRegistry()
     stopRegistry = options.harness.registry.subscribe(syncRegistry)
