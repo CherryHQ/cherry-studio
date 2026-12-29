@@ -20,6 +20,7 @@ import type {
 } from '@cherrystudio/agent-runtime'
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
+import type { AcpForkCapabilities } from './client'
 import type { AcpPermissionOption, AcpPermissionOptionDetails, AcpPermissionRequest } from './permissions'
 import type { AcpLaunch } from './profile'
 import type { AcpToolCallState } from './tools'
@@ -79,6 +80,8 @@ export interface AcpHarnessSession {
   readonly compact?: CompactThread
   observeUpdate?(update: SessionUpdate): void
   observeChildUpdate?(update: SessionUpdate, sessionId: string): void
+  resetTurnForkMeta?(): void
+  readTurnForkMeta?(): Record<string, unknown> | undefined
   cancelSubagent?(childSessionId: string): Promise<boolean>
   readonly promptMeta?: PromptRequest['_meta']
   readonly postSettleContinuation?: boolean | AcpPostSettleContinuationOptions
@@ -127,6 +130,7 @@ export interface AcpHarnessAdapter {
     readonly agent: Pick<ClientConnection['agent'], 'request'>
     readonly agentInfo?: InitializeResponse['agentInfo']
     readonly agentCapabilities: InitializeResponse['agentCapabilities']
+    readonly forkCapabilities?: AcpForkCapabilities
     readonly initializeMetadata?: InitializeResponse['_meta']
     readonly sessionId: string
     readonly cwd?: string

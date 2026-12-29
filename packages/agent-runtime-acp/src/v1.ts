@@ -16,7 +16,15 @@ export type {
   SessionUpdate as AcpSessionUpdate,
   SubagentUpdate as AcpSubagentUpdate
 } from '@agentclientprotocol/sdk'
-export { acpAuthMethods, acpEffortOption, acpModelCatalog, type AcpClient, type AcpForkSessionRequest } from './client'
+export {
+  acpAuthMethods,
+  acpEffortOption,
+  acpModelCatalog,
+  type AcpClient,
+  type AcpForkCapabilities,
+  type AcpForkSessionOptions,
+  type AcpForkSessionRequest
+} from './client'
 export {
   acpHostError,
   connectAcpManagementStdio,

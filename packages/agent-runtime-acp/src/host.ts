@@ -4,7 +4,14 @@ import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk'
 
 import type { BackendId, OperationResult, RuntimeCapabilities } from '@cherrystudio/agent-runtime'
 
-import { acpAuthMethods, acpEffortOption, acpModelCatalog, connectAcpClient, type AcpClientOptions } from './client'
+import {
+  acpAuthMethods,
+  acpEffortOption,
+  acpModelCatalog,
+  connectAcpClient,
+  type AcpClientOptions,
+  type AcpForkSessionOptions
+} from './client'
 import type { AcpModelCatalogReader } from './harness'
 import { unavailable } from './result'
 import { buildAcpRuntime } from './runtime'
@@ -77,6 +84,7 @@ export function connectAcpManagementStdio(
       const agent = await client.initialize()
       return {
         response: agent.response,
+        forkCapabilities: agent.forkCapabilities,
         readAccount: agent.readAccount,
         readSubscriptionUsage: agent.readSubscriptionUsage,
         async authenticate(methodId: string) {
@@ -91,8 +99,21 @@ export function connectAcpManagementStdio(
           return { status: 'confirmed', value: undefined }
         },
         forkSession: agent.fork
-          ? async (cwd: string, sessionId: string, signal?: AbortSignal) => {
-              const { session, configuration } = await agent.fork!({ sessionId, cwd, mcpServers: [] }, signal)
+          ? async (cwd: string, sessionId: string, options?: AcpForkSessionOptions, signal?: AbortSignal) => {
+              const { session, configuration } = await agent.fork!(
+                {
+                  sessionId,
+                  cwd,
+                  mcpServers: [],
+                  ...(options?.additionalDirectories?.length && {
+                    additionalDirectories: options.additionalDirectories
+                  }),
+                  ...(options?.systemPrompt && { systemPrompt: options.systemPrompt }),
+                  ...(options?.cursorId ? { cursorId: options.cursorId } : {}),
+                  ...(options?.meta ? { _meta: options.meta } : {})
+                },
+                signal
+              )
               return { sessionId: session.id, configuration, closeSession: session.close }
             }
           : undefined,

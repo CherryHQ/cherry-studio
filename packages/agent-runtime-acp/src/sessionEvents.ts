@@ -71,7 +71,7 @@ export function acpSetupUpdate(update: SessionUpdate, harness?: AcpHarnessAdapte
 }
 
 export function bindSessionEvents(
-  session: AcpSession,
+  session: Pick<AcpSession, 'id' | 'bindHarness'>,
   controls: AcpSessionControls,
   sink: AcpSessionEvents,
   prompting: () => boolean

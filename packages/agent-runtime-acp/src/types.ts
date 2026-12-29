@@ -172,6 +172,8 @@ export interface AcpThreadHandle extends ThreadHandle {
     runPrompt(draft: AcpInputDraft): Promise<AcpPromptOutcome>
     executeCommand(command: RuntimeCommandInvocation): Promise<AcpPromptOutcome>
     selectInitialModel(selection: AcpModelSelection & { model: string }): Promise<OperationResult<void>>
+    readForkCursor?(): string | undefined
+    readTurnForkMeta?(): Record<string, unknown> | undefined
     cancelSubagent(childSessionId: string): Promise<boolean>
     readonly awaitingNativeTurn: boolean
     drainNativeTurn(): void

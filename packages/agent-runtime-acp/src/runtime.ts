@@ -23,7 +23,14 @@ import {
   type Thread
 } from '@cherrystudio/agent-runtime'
 
-import { connectAcpClient, type AcpAgent, type AcpClient, type AcpClientOptions, type AcpSession } from './client'
+import {
+  connectAcpClient,
+  type AcpAgent,
+  type AcpClient,
+  type AcpClientOptions,
+  type AcpForkSessionOptions,
+  type AcpSession
+} from './client'
 import { AcpControlError, AcpSessionControls } from './configuration'
 import type { AcpHarnessSession, AcpNativeTurn } from './harness'
 import { Projection } from './projection'
@@ -119,6 +126,8 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
   let shutdownAttempt: Promise<OperationResult<void>> | undefined
   let creating = Promise.resolve()
   let provisional: Setup | undefined
+  let forkingInFlight = 0
+  const transientForkSessions = new Set<string>()
   const stopping = new AbortController()
   const transport = new AbortController()
   function disconnect(reason?: Error) {
@@ -223,6 +232,7 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
   }
 
   function route(frame: Frame) {
+    if (transientForkSessions.has(frame.sessionId)) return
     if ('update' in frame && frame.update.sessionUpdate === 'subagent_update') {
       const childId = frame.update.sessionId
       if (childId && childId !== frame.sessionId && !owners.has(childId)) {
@@ -233,7 +243,7 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
     const setup = owner ? owner.setup : provisional
     if (!setup) {
       if (owner) deliver(owner, frame)
-      else report(new Error(`Update for unowned ACP session: ${frame.sessionId}`))
+      else if (forkingInFlight === 0) report(new Error(`Update for unowned ACP session: ${frame.sessionId}`))
       return
     }
     if (hasEventSink) {
@@ -332,7 +342,7 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
             ? () => RequestError.invalidParams(undefined, 'Host writes and terminals are disabled')
             : undefined),
         authCapabilities: options.authCapabilities,
-        sessionCapabilities: { configOptions: { boolean: {} }, notices: {}, compaction: {} },
+        sessionCapabilities: { configOptions: { boolean: {} }, notices: {}, compaction: {}, cursors: {} },
         planCapabilities: {},
         subagentCapabilities: {},
         callbacks: routedClientCallbacks ?? {
@@ -440,6 +450,7 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
       owner.active = undefined
       prompt.settle(outcome)
     }
+    harness?.resetTurnForkMeta?.()
     void session.prompt([...draft.content], harness?.promptMeta).then(
       async ({ response, usage }) => {
         await enqueue(owner, async () => {
@@ -784,6 +795,8 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
           runControl('selectInitialModel', () =>
             owner.controls.selectModel(owner.session!, selection.model, commit, selection)
           ),
+        readForkCursor: () => owner.session?.readForkCursor(),
+        readTurnForkMeta: () => harness?.readTurnForkMeta?.(),
         cancelSubagent: async (childSessionId: string) => {
           if (
             !available() ||
@@ -1099,6 +1112,39 @@ export function buildAcpRuntime(options: AcpInternalRuntimeOptions) {
       const agent = await start()
       return {
         response: agent.response,
+        forkCapabilities: agent.forkCapabilities,
+        fork: agent.fork
+          ? async (cwd: string, sessionId: string, forkOptions?: AcpForkSessionOptions, signal?: AbortSignal) => {
+              forkingInFlight++
+              let forkedId: string | undefined
+              try {
+                const { session, configuration } = await agent.fork!(
+                  {
+                    sessionId,
+                    cwd,
+                    mcpServers: [],
+                    ...(forkOptions?.additionalDirectories?.length && {
+                      additionalDirectories: forkOptions.additionalDirectories
+                    }),
+                    ...(forkOptions?.systemPrompt && { systemPrompt: forkOptions.systemPrompt }),
+                    ...(forkOptions?.cursorId ? { cursorId: forkOptions.cursorId } : {}),
+                    ...(forkOptions?.meta ? { _meta: forkOptions.meta } : {})
+                  },
+                  signal
+                )
+                forkedId = session.id
+                transientForkSessions.add(forkedId)
+                await session.close?.().catch(() => {})
+                return { sessionId: forkedId, configuration }
+              } finally {
+                forkingInFlight--
+                if (forkedId) {
+                  const id = forkedId
+                  setTimeout(() => transientForkSessions.delete(id), 1000).unref?.()
+                }
+              }
+            }
+          : undefined,
         create: async (config: NewSessionRequest, configure: Configure) =>
           (await create(config, configure, events)).handle!,
         restore: restoreMethod(agent)

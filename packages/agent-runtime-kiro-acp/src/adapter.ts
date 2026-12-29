@@ -9,63 +9,81 @@ export { kiroInstaller }
 
 export const kiroAcpAdapter: AcpHarnessAdapter = {
   projectToolCall: projectKiroToolCall,
-  bind: ({ agent, sessionId }) => ({
-    describeCommand: ({ _meta }) => (acpConfigRecord(_meta?.kiro)?.type === 'skill' ? { skill: true } : undefined),
-    steer: {
-      whenIdle: 'reject',
-      async submit({ inputId, content }) {
-        if (content.some((part) => part.type !== 'text')) {
-          return {
-            status: 'unsupported',
-            inputId,
-            error: {
-              operation: 'steer',
-              code: 'unsupported-content',
-              message: 'Kiro steer only supports text content'
+  bind: ({ agent, sessionId, forkCapabilities }) => {
+    let turnMessageId: string | undefined
+    return {
+      describeCommand: ({ _meta }) => (acpConfigRecord(_meta?.kiro)?.type === 'skill' ? { skill: true } : undefined),
+      observeUpdate: (update) => {
+        if (!forkCapabilities?.kiroMessageId || update.sessionUpdate !== 'session_info_update') return
+        const kiro = acpConfigRecord(update._meta?.kiro)
+        if (
+          kiro?.kind === 'user_message_id_assigned' &&
+          typeof kiro.userMessageId === 'string' &&
+          kiro.userMessageId.length > 0
+        ) {
+          turnMessageId = kiro.userMessageId
+        }
+      },
+      resetTurnForkMeta: () => {
+        turnMessageId = undefined
+      },
+      readTurnForkMeta: () => (turnMessageId ? { kiro: { messageId: turnMessageId } } : undefined),
+      steer: {
+        whenIdle: 'reject',
+        async submit({ inputId, content }) {
+          if (content.some((part) => part.type !== 'text')) {
+            return {
+              status: 'unsupported',
+              inputId,
+              error: {
+                operation: 'steer',
+                code: 'unsupported-content',
+                message: 'Kiro steer only supports text content'
+              }
             }
           }
-        }
-        const message = content
-          .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-          .join('\n')
-          .trim()
-        if (!message) {
-          return {
-            status: 'rejected',
-            inputId,
-            error: {
-              operation: 'steer',
-              code: 'empty-input',
-              message: 'Kiro steer requires non-empty text'
-            }
-          }
-        }
-        try {
-          const response = acpConfigRecord(await agent.request('_session/steer', { sessionId, message }))
-          if (response?.queued === true) {
-            return { status: 'acknowledged', inputId, facts: ['accepted', 'queued'] }
-          }
-          if (response?.queued === false) {
+          const message = content
+            .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+            .join('\n')
+            .trim()
+          if (!message) {
             return {
               status: 'rejected',
               inputId,
-              error: { operation: 'steer', code: 'refused', message: 'Kiro refused steer' }
+              error: {
+                operation: 'steer',
+                code: 'empty-input',
+                message: 'Kiro steer requires non-empty text'
+              }
             }
           }
-        } catch (error) {
-          if (error instanceof Error && 'code' in error && (error.code === -32601 || error.code === -32602))
-            return {
-              status: 'rejected',
-              inputId,
-              error: { operation: 'steer', code: 'refused', message: error.message }
+          try {
+            const response = acpConfigRecord(await agent.request('_session/steer', { sessionId, message }))
+            if (response?.queued === true) {
+              return { status: 'acknowledged', inputId, facts: ['accepted', 'queued'] }
             }
-        }
-        return {
-          status: 'unknown',
-          inputId,
-          error: { operation: 'steer', code: 'missing-receipt', message: 'Kiro did not confirm steer admission' }
+            if (response?.queued === false) {
+              return {
+                status: 'rejected',
+                inputId,
+                error: { operation: 'steer', code: 'refused', message: 'Kiro refused steer' }
+              }
+            }
+          } catch (error) {
+            if (error instanceof Error && 'code' in error && (error.code === -32601 || error.code === -32602))
+              return {
+                status: 'rejected',
+                inputId,
+                error: { operation: 'steer', code: 'refused', message: error.message }
+              }
+          }
+          return {
+            status: 'unknown',
+            inputId,
+            error: { operation: 'steer', code: 'missing-receipt', message: 'Kiro did not confirm steer admission' }
+          }
         }
       }
     }
-  })
+  }
 }
