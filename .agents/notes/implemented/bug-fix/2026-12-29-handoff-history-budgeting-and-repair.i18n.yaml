@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-handoff-history-budgeting-and-repair.md
+2026-12-29-handoff-history-budgeting-and-repair.md: 2536fcd2a7a252e22c5c40f954fc5b4f9ab5a4a0
+2026-12-29-handoff-history-budgeting-and-repair.zh.md: f5bbfdd827e2e4e4f26b925b391c3f3e086499d5

@@ -1563,13 +1563,22 @@ input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
 `inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
 `readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
 `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
-input and unfinished deliveries, and retains role labels, reasoning, tool names,
-inputs, completion states and managed file parts. Short tool results are preserved unchanged up to 1,500
-characters (JSON length for structured values). Longer results use line-aligned head/tail
-excerpts with 500/1,000 character budgets and an explicit omission marker. Failed calls
-retain at most 256 characters of error text. Persisted results reuse stored excerpts and
-structured identities without loading full blobs. Complete outputs remain in product
-history for display. Drivers use their ordinary input and attachment conversion.
+input and unfinished deliveries, reuses the latest completed non-`in-loop`
+`data-compaction-anchor` summary as a checkpoint when present, and whitelists role
+labels, head/tail-truncated reasoning and tool inputs/outputs, completion states, and
+path-only historical attachment metadata (never re-emitting raw historical `FileUIPart`
+blocks or base64 data URLs). Short tool inputs and results are preserved unchanged up
+to 1,500 characters (JSON length for structured values). Longer payloads use
+line-aligned head/tail excerpts with 500/1,000 character budgets and an explicit
+omission marker. Failed calls retain at most 256 characters of error text (safely
+handling missing `errorText`). Persisted results reuse stored excerpts and structured
+identities without loading full blobs, and deferred tool outputs are hydrated lazily
+from the tail. History is budgeted dynamically in tokens against
+`min(16_000, 25% contextWindow)` (and native context headroom in delta mode) using
+authoritative remote token counting (Anthropic `/v1/messages/count_tokens`, Gemini
+`:countTokens`, OpenAI Responses `/v1/responses/input_tokens`) with local `o200k_base`
+BPE fallback, keeping head and tail while omitting the middle at part, single-turn, and
+turn levels. Complete outputs remain in product history for display.
 Pi Durable initializes reference text through `seedReference(seedId, text)` — a passive native
 write keyed by the context ID — before dispatching the original input, so local commands and
 autonomous goal rounds retain the same model context. The runtime accepts a seed only while
@@ -1577,7 +1586,10 @@ committed native user input, assistant output, compaction, or prior reference co
 returning `written`, `already-present`, or `history-exists`; any outcome settles `handoffStatus`
 to `delivered`, and a declined seed suppresses the `data-handoff` divider. Cross-agent delta
 updates use `syncDelta(deltaId, text)` with message-scoped request IDs and remain allowed after
-native history. The reference entry starts no model run and is excluded from product projections
+native history. Legacy oversized `cherry.reference-context` entries (>50% of the active
+model window) self-heal via an append-only head/tail `ContextEdit`
+(`cherry.reference-context-repair`) on `compact()` and root turn submission without
+perturbing healthy prefixes. The reference entry starts no model run and is excluded from product projections
 and behavior-authorizing user history. Native admission still checks the original product message
 parts; reference context does not rewrite user messages or dispatch historical tools.
 
