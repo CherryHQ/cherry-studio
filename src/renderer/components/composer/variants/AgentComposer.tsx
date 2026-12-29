@@ -2772,7 +2772,7 @@ const AgentComposerInner = ({
       couldAddImageFile={canAddImageFile}
       extensions={supportedExts}
       selectableKnowledgeBases={selectableKnowledgeBases}>
-      <ComposerToolRuntimeHost scope={scope} model={model} session={toolsSession} />
+      <ComposerToolRuntimeHost topicId={runtimeTopicId} scope={scope} model={model} session={toolsSession} />
       <ComposerPinnedToolsProvider value={pinnedLauncherIds}>
         <ComposerSurface
           focusOnTabActivation

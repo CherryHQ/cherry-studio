@@ -62,6 +62,7 @@ export const ComposerToolRuntimeProvider = ({ children, initialState, actions }:
 }
 
 interface ComposerToolRuntimeBootstrapProps {
+  topicId?: string
   scope: ComposerToolScope
   assistant?: Assistant
   model?: Model
@@ -90,6 +91,7 @@ const ComposerToolRuntimeEntry = ({
   assistant,
   model,
   session,
+  topicId,
   t
 }: ComposerToolRuntimeEntryProps) => {
   const context = useMemo<AnyToolRenderContext>(() => {
@@ -107,12 +109,13 @@ const ComposerToolRuntimeEntry = ({
       assistant,
       model,
       session,
+      topicId,
       state,
       actions,
       launcher,
       t
     } as AnyToolRenderContext
-  }, [assistant, launcher, model, scope, session, t, tool, toolActions, toolState])
+  }, [assistant, launcher, model, scope, session, t, tool, toolActions, toolState, topicId])
 
   useEffect(() => {
     if (!tool.composer?.menuItems) return
@@ -129,6 +132,7 @@ const MemoizedComposerToolRuntimeEntry = memo(ComposerToolRuntimeEntry, (previou
     previous.launcher !== next.launcher ||
     previous.toolsRegistry !== next.toolsRegistry ||
     previous.scope !== next.scope ||
+    previous.topicId !== next.topicId ||
     previous.assistant !== next.assistant ||
     previous.model !== next.model ||
     previous.session !== next.session ||
@@ -147,7 +151,13 @@ const MemoizedComposerToolRuntimeEntry = memo(ComposerToolRuntimeEntry, (previou
   return true
 })
 
-export const ComposerToolRuntimeHost = ({ scope, assistant, model, session }: ComposerToolRuntimeBootstrapProps) => {
+export const ComposerToolRuntimeHost = ({
+  scope,
+  assistant,
+  model,
+  session,
+  topicId
+}: ComposerToolRuntimeBootstrapProps) => {
   const { t } = useTranslation()
   const toolState = useComposerToolProviderState()
   const { addNewTopic, onTextChange, setFiles, setMentionedModels, setSelectedKnowledgeBases, toolsRegistry } =
@@ -167,10 +177,10 @@ export const ComposerToolRuntimeHost = ({ scope, assistant, model, session }: Co
 
   const availableTools = useMemo(() => {
     const hasRuntimeModel = Boolean(model || session?.agentType === 'local')
-    return getToolsForScope(scope, { assistant, model, session }).filter(
+    return getToolsForScope(scope, { assistant, model, session, topicId }).filter(
       (tool) => hasRuntimeModel || tool.availableWithoutModel
     )
-  }, [assistant, model, scope, session])
+  }, [assistant, model, scope, session, topicId])
 
   const getLauncherApiForTool = useCallback(
     (toolKey: string): ToolRenderContext<any, any>['launcher'] => {
@@ -202,6 +212,7 @@ export const ComposerToolRuntimeHost = ({ scope, assistant, model, session }: Co
           assistant={assistant}
           model={model}
           session={session}
+          topicId={topicId}
           t={t}
         />
       ))}

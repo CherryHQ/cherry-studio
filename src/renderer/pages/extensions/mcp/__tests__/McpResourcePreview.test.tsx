@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
 import i18n from '@renderer/i18n/resolver'
 import type { EventPayload } from '@shared/ipc/types'
 
@@ -12,7 +13,7 @@ import McpResourcePreview from '../McpResourcePreview'
 
 vi.mock('@cherrystudio/ui', async (original) => original<typeof CherryStudioUi>())
 const ipc = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
-vi.mock('@renderer/ipc', () => ({ ipcApi: ipc }))
+vi.mock('@renderer/ipc/ipcApi', () => ({ ipcApi: ipc }))
 
 type Change = EventPayload<'mcp.resource.changed'>
 const listeners = new Map<string, Set<(event: unknown) => void>>()
@@ -381,4 +382,79 @@ describe('McpResourcePreview restart recovery', () => {
     expect(observers.size).toBe(1)
     expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
   })
+})
+
+it('resumes the initial preview and refreshes after window answers and dismisses an abandoned read', async () => {
+  const user = userEvent.setup()
+  let finish!: (result: unknown) => void
+  let readId = ''
+  ipc.request.mockImplementation(async (channel, input) => {
+    if (channel === 'mcp.server.read_resource_preview') {
+      readId = input.requestId
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    }
+    if (channel === 'mcp.interaction.respond') {
+      finish(preview('Result: ' + input.decision))
+      return true
+    }
+    return undefined
+  })
+  const ask = (requestId: string) =>
+    act(() =>
+      emit('mcp.interaction.requested', {
+        requestId,
+        sourceRequestId: readId,
+        serverId: 'server',
+        serverName: 'Docs',
+        kind: 'elicitation',
+        payload: {
+          params: {
+            mode: 'form',
+            message: 'Project',
+            requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }
+          }
+        }
+      })
+    )
+  const view = render(
+    <McpInteractionHost>
+      <McpResourcePreview serverId="server" uri="qa://form" />
+    </McpInteractionHost>
+  )
+  expect(screen.getByText('Loading...')).toBeVisible()
+  ask('initial')
+  expect(screen.getByRole('dialog', { name: 'Project' })).toBeVisible()
+  await user.type(screen.getByRole('textbox'), 'Cherry')
+  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  expect(await screen.findByText('Result: accept')).toBeVisible()
+  expect(ipc.request).toHaveBeenCalledWith('mcp.interaction.respond', {
+    requestId: 'initial',
+    decision: 'accept',
+    value: { name: 'Cherry' }
+  })
+  for (const [button, decision] of [
+    ['Decline', 'decline'],
+    ['Cancel', 'cancel']
+  ]) {
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(screen.getByText(/^Result:/)).toBeVisible()
+    ask(button)
+    await user.click(screen.getByRole('button', { name: button }))
+    expect(ipc.request).toHaveBeenCalledWith('mcp.interaction.respond', { requestId: button, decision })
+    expect(await screen.findByText('Result: ' + decision)).toBeVisible()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  ask('abandoned')
+  view.rerender(
+    <McpInteractionHost>
+      <div />
+    </McpInteractionHost>
+  )
+  expect(ipc.request).toHaveBeenCalledWith('mcp.request.cancel', { requestId: readId })
+  expect(screen.getByRole('dialog')).toBeVisible()
+  act(() => emit('mcp.interaction.ended', { requestId: 'abandoned' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

@@ -45,7 +45,10 @@ export function flattenMcpPromptMessages(result: unknown): string {
 }
 
 const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }) => {
-  const { actions, launcher, session, t } = context
+  const { actions, launcher, session, t, topicId } = context
+  const owningTopicId = topicId ?? session?.sessionId
+  const owningTopicIdRef = useRef(owningTopicId)
+  owningTopicIdRef.current = owningTopicId
   const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpPrompts)
   const prompts = useComposerMcpCatalog(context, isRootOpen || isOpen, listPrompts)
   const [pendingPrompt, setPendingPrompt] = useState<{
@@ -64,12 +67,30 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
     isMountedRef.current = true
     return () => {
       isMountedRef.current = false
-      if (requestIdRef.current)
-        void ipcApi
-          .request('mcp.request.cancel', { requestId: requestIdRef.current })
-          .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
     }
   }, [])
+
+  const cancelRequest = useCallback(() => {
+    const requestId = requestIdRef.current
+    if (!requestId) return
+    requestIdRef.current = undefined
+    void ipcApi
+      .request('mcp.request.cancel', { requestId })
+      .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      selectionGenerationRef.current += 1
+      cancelRequest()
+      if (isMountedRef.current) {
+        // The consumed slash query belongs to the previous draft.
+        setPendingPrompt(null)
+        setArgValues({})
+        setIsSubmittingArgs(false)
+      }
+    }
+  }, [cancelRequest, owningTopicId])
 
   const insertPromptText = useCallback(
     (text: string, options?: QuickPanelCallBackOptions) => {
@@ -87,22 +108,23 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
   const fetchAndInsert = useCallback(
     async (prompt: McpPrompt, args: Record<string, string> | undefined, options?: QuickPanelCallBackOptions) => {
       const generation = ++selectionGenerationRef.current
-      if (requestIdRef.current)
-        void ipcApi
-          .request('mcp.request.cancel', { requestId: requestIdRef.current })
-          .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
+      const isCurrent = () =>
+        isMountedRef.current &&
+        generation === selectionGenerationRef.current &&
+        owningTopicIdRef.current === owningTopicId
+      cancelRequest()
       const requestId = crypto.randomUUID()
       requestIdRef.current = requestId
       try {
         const result = await ipcApi.request('mcp.server.get_prompt', {
           requestId,
-          topicId: session?.sessionId,
+          topicId: owningTopicId,
           serverId: prompt.serverId,
           name: prompt.name,
           args
         })
         // The composer this insertion targeted may be gone (topic switch, unmount) by now.
-        if (!isMountedRef.current || generation !== selectionGenerationRef.current) return false
+        if (!isCurrent()) return false
         const text = flattenMcpPromptMessages(result)
         if (!text) {
           toast.error(t('chat.input.mcp_prompts.empty'))
@@ -112,19 +134,19 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
         insertPromptText(text, options)
         return true
       } catch (error) {
-        if (!isMountedRef.current || generation !== selectionGenerationRef.current) return false
+        if (!isCurrent()) return false
         logger.error('Failed to get MCP prompt', error as Error, { serverId: prompt.serverId, name: prompt.name })
         toast.errorFromException(error, {
           category: 'mcp',
           mcpServer: { id: prompt.serverId, name: prompt.serverName },
-          isCurrent: () => isMountedRef.current && generation === selectionGenerationRef.current
+          isCurrent
         })
         return false
       } finally {
         if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },
-    [insertPromptText, t, session?.sessionId]
+    [insertPromptText, t, cancelRequest, owningTopicId]
   )
 
   const handleSelect = useCallback(
@@ -143,16 +165,22 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
     if (!pendingPrompt) return
     const args = collectMcpPromptArgs(pendingPrompt.prompt, argValues)
     setIsSubmittingArgs(true)
+    const submission = fetchAndInsert(pendingPrompt.prompt, args, pendingPrompt.options)
+    const generation = selectionGenerationRef.current
+    const isCurrent = () =>
+      isMountedRef.current &&
+      generation === selectionGenerationRef.current &&
+      owningTopicIdRef.current === owningTopicId
     try {
-      const inserted = await fetchAndInsert(pendingPrompt.prompt, args, pendingPrompt.options)
-      if (inserted && isMountedRef.current) {
+      const inserted = await submission
+      if (inserted && isCurrent()) {
         setPendingPrompt(null)
         setArgValues({})
       }
     } finally {
-      if (isMountedRef.current) setIsSubmittingArgs(false)
+      if (isCurrent()) setIsSubmittingArgs(false)
     }
-  }, [argValues, fetchAndInsert, pendingPrompt])
+  }, [argValues, fetchAndInsert, owningTopicId, pendingPrompt])
 
   const items = useMemo<QuickPanelListItem[]>(() => {
     if (!prompts) {

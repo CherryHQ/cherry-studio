@@ -39,7 +39,10 @@ export function isTextLikeMcpResource(mimeType?: string): boolean {
 }
 
 export const McpResourceComposerRuntime = ({ context }: { context: McpResourceToolContext }) => {
-  const { actions, launcher, model, scope, session, t } = context
+  const { actions, launcher, model, scope, session, t, topicId } = context
+  const owningTopicId = topicId ?? session?.sessionId
+  const owningTopicIdRef = useRef(owningTopicId)
+  owningTopicIdRef.current = owningTopicId
   const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpResources)
   const resources = useComposerMcpCatalog(context, isRootOpen || isOpen, listResources)
   // A pick fires an IPC read; the composer can unmount (or the user can pick again) before it lands,
@@ -52,12 +55,24 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
     isMountedRef.current = true
     return () => {
       isMountedRef.current = false
-      if (requestIdRef.current)
-        void ipcApi
-          .request('mcp.request.cancel', { requestId: requestIdRef.current })
-          .catch((error) => logger.debug('MCP resource cancellation failed', { error }))
     }
   }, [])
+
+  const cancelRequest = useCallback(() => {
+    const requestId = requestIdRef.current
+    if (!requestId) return
+    requestIdRef.current = undefined
+    void ipcApi
+      .request('mcp.request.cancel', { requestId })
+      .catch((error) => logger.debug('MCP resource cancellation failed', { error }))
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      selectionGenerationRef.current += 1
+      cancelRequest()
+    }
+  }, [cancelRequest, owningTopicId])
 
   /**
    * Which reader a deferred (reference) pick can rely on. Agent sessions read resources through the
@@ -101,10 +116,11 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
   const handleSelect = useCallback(
     async (resource: McpResource, options?: QuickPanelCallBackOptions) => {
       const generation = ++selectionGenerationRef.current
-      if (requestIdRef.current)
-        void ipcApi
-          .request('mcp.request.cancel', { requestId: requestIdRef.current })
-          .catch((error) => logger.debug('MCP resource cancellation failed', { error }))
+      const isCurrent = () =>
+        isMountedRef.current &&
+        generation === selectionGenerationRef.current &&
+        owningTopicIdRef.current === owningTopicId
+      cancelRequest()
       const requestId = crypto.randomUUID()
       requestIdRef.current = requestId
       try {
@@ -122,13 +138,13 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         // between inlining and attaching a reference.
         const preview = await ipcApi.request('mcp.server.read_resource_preview', {
           requestId,
-          topicId: session?.sessionId,
+          topicId: owningTopicId,
           serverId: resource.serverId,
           uri: resource.uri,
           maxChars: MCP_RESOURCE_INLINE_MAX_CHARS
         })
         // The composer this pick targeted may be gone (topic switch, unmount) by now.
-        if (!isMountedRef.current || generation !== selectionGenerationRef.current) return
+        if (!isCurrent()) return
 
         if (preview.text && preview.totalChars <= MCP_RESOURCE_INLINE_MAX_CHARS) {
           insertText(preview.text, options)
@@ -142,7 +158,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         }
         insertReferenceToken(resource, options)
       } catch (error) {
-        if (!isMountedRef.current || generation !== selectionGenerationRef.current) return
+        if (!isCurrent()) return
         logger.error('Failed to read MCP resource', error as Error, {
           serverId: resource.serverId,
           uri: resource.uri
@@ -150,13 +166,13 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         toast.errorFromException(error, {
           category: 'mcp',
           mcpServer: { id: resource.serverId, name: resource.serverName },
-          isCurrent: () => isMountedRef.current && generation === selectionGenerationRef.current
+          isCurrent
         })
       } finally {
         if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },
-    [insertReferenceToken, insertText, resourceReader, t, session?.sessionId]
+    [insertReferenceToken, insertText, resourceReader, t, cancelRequest, owningTopicId]
   )
 
   const items = useMemo<QuickPanelListItem[]>(() => {
