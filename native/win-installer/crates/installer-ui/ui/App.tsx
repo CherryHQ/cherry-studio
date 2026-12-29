@@ -312,9 +312,17 @@ function App() {
               variant="ghost"
               size="sm"
               icon="chevron-left"
+              class="-ml-2.5"
               onPress={() => mode.set('setup')}
             />
-            <Button label={copy().langToggle} variant="ghost" size="sm" icon="globe" onPress={toggleLocale} />
+            <Button
+              label={copy().langToggle}
+              variant="ghost"
+              size="sm"
+              icon="globe"
+              class="-mr-2.5"
+              onPress={toggleLocale}
+            />
           </View>
 
           <View class="flex-1 gap-4">
