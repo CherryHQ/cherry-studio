@@ -62,9 +62,7 @@ Declare plugin-specific libraries in the plugin manifest. Use the [Plugin SDK](.
 
 Git and GitHub install independently from the [signed catalog](publishing.md). Both packages require a desktop with the official installer and host SDK `^1.0.0`. GitHub can read remote pull requests without Git. Enable Git for local branches, changes, worktrees and review diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns existing built-in worktree records to `cherry.git` when ownership is unambiguous. It preserves paths and sessions. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) applies the same ownership checks to pending rollbacks and retries when Git activates. Users choose whether to install and enable Git, then configure it again.
 
-Open **Plugins → Install Plugin → Official**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the catalog and lists compatible releases. Select **Download** to fetch and verify a package. Review permissions, then select **Install**. Cancelling discards the preview. The server first runs when you turn on the plugin in **Plugins**.
-
-If the catalog is unavailable at startup, the host can resume an already enabled version from the last signed catalog even after it expires. The host rechecks the installed archive, known revocations and the minimum safe version. Installation, re-enabling and updates require a current catalog. An approved update waits for a later restart if the enabled version resumes offline with an expired catalog.
+Open **Plugins → Install Plugin → Official** for a first install or **Check for updates** in the plugin’s settings. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) lists compatible releases. Download and review permissions before confirming. New installations start disabled. See [update verification](publishing.md#verify-an-update) for pending updates, retries and offline recovery.
 
 The [GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into one server entry. The host supplies the SDK and GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries.
 
@@ -80,7 +78,7 @@ For local filtering, return the server document and matching `viewProps.summary`
 
 Run `pnpm plugin:schemas <directory>` for one official schema covering static and interactive slots. Every official plugin declares `native.server`. To add a Worker, request `ui.worker` in `hostAccess` and set `workers.protocol` to `1`. Declare each slot’s contribution ID and standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
-Beyond installation consent, trusted startup must approve the plugin ID and exact archive digest. Only the isolated trial does so today. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
+The host requires both the user’s `ui.worker` grant and a [signed approval](publishing.md) matching the catalog sequence, plugin ID, version and archive integrity. Withdrawing either stops the Worker and restores the static document. Refreshing the catalog can restore an approved Worker in an open window. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
 
 Limits are 512 KiB per entry, 65,536 UTF-16 code units per slot’s serialized props and 262,144 units plus 1,024 projected elements per frame. Each [renderer](../../../../src/renderer/services/SurfaceWorker.ts) allows eight concurrent mounts at 60 frames/second each. Badges and fixed shortcuts skip Workers. Missing approval, crashes, invalid frames or three-second timeouts preserve the server document. Failed reads disable actions. Collapsing a section stops its Worker.
 

@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-28-official-plugin-contract-v1.md) | 中文
 
-[在线更新提案](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md)拟接受同一主版本内兼容的 Schema 标签。服务端入口、显式插槽和离线校验要求保持不变。
+[在线更新决策](../architecture/2026-12-29-official-plugin-online-updates.md)接受同一主版本内兼容的 Schema 标签。服务端入口、显式插槽和离线校验要求保持不变。
 
 ## 问题
 
@@ -40,7 +40,7 @@ CLI 与宿主使用同一套离线清单校验。检查包时绝不执行其中�
 
 ## 决策
 
-官方 `schema-v1.0.0` 扩展要求服务端入口，拒绝 `native.ui` 和托管 MCP 声明。可选的 Worker 使用同一份 Schema，必须声明 `ui.worker` 权限、协议版本 1、插槽 ID 和对应入口。执行审批仍绑定具体归档。路由只声明页面 ID，服务端分别声明 `panel` 和 `launchpad`。
+官方 v1 扩展要求服务端入口，拒绝 `native.ui` 和托管 MCP 声明。可选的 Worker 使用同一份 Schema，必须声明 `ui.worker` 权限、协议版本 1、插槽 ID 和对应入口。执行审批仍绑定具体归档。路由只声明页面 ID，服务端分别声明 `panel` 和 `launchpad`。
 
 ## 兼容与迁移
 

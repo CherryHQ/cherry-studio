@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-27-plugin-slot-web-worker.md) | 中文
 
-[在线更新提案](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md)拟让正式版验证发布方对每个归档的审批。精确摘要校验、独立的 Worker 权限与静态回退规则仍然适用。
+[在线更新决策](2026-12-29-official-plugin-online-updates.md)让正式版验证发布方对每个归档的审批。精确摘要校验、独立的 Worker 权限与静态回退规则仍然适用。
 
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将 Worker 声明并入官方扩展。独立执行审批仍然适用。
 
@@ -98,7 +98,7 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 [官方扩展](../../../../src/main/features/plugins/package/official/contracts.ts)要求声明服务端入口。可选的 Worker 还需在 `hostAccess` 中请求 `ui.worker`。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../src/main/features/plugins/package/official/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
 
-只有受信任的启动代码批准了插件 ID 和确切的归档 SHA-512 摘要，[加载器](../../../../src/main/features/plugins/package/official/runtime.ts)才会把经过校验的代码交给当前发布实例。服务端不能通过自己的声明授权。发布实例检查贡献 ID、按插槽筛选展示属性，并要求同时提供对应的降级文档。固定的 `header.route` 不能使用 Worker。
+[加载器](../../../../src/main/features/plugins/package/official/runtime.ts)在主进程保留已校验的 Worker 代码。只有用户允许 `ui.worker` 且签名审批匹配目录序号、插件 ID、版本和归档 SHA-512 完整性值，宿主才会发布代码。服务端不能自行授权。发布实例检查贡献 ID、按插槽筛选展示属性，并要求同时提供对应的降级文档。固定的 `header.route` 不能使用 Worker。
 
 浏览器 Worker 将执行调度与宿主 DOM 操作分开。[Worker API](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope) 仍包含网络与按源划分的存储能力。[Blob Worker 继承创建者的策略](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy)，而[主窗口策略](../../../../src/renderer/windows/main/index.html)允许广泛的网络连接。准入时必须明确认可代码在该环境下运行。若无法落实所需限制，保留声明式路径。[社区评审](2026-12-26-community-plugin-distribution.md)不授予此类信任。
 
@@ -112,7 +112,7 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 `pnpm plugin:schemas <directory>` 为静态包和交互包生成同一份扩展 schema。两者都使用宿主 SDK 1.0.0。无效包（包括声明 `native.ui` 的包）在准入阶段被拒绝。兼容但未单独批准 Worker 的宿主展示校验过的降级文档。
 
-[隔离试跑](../../../../scripts/official-plugins/trial.sh)批准本地构建的 GitHub 归档。生产环境从签名目录安装，默认不批准 Worker 执行。
+[隔离试跑](../../../../scripts/official-plugins/trial.sh)使用临时密钥签署审批。正式版从签名目录旁读取 `approvals.json`。审批到期或撤销会停止运行中的 Worker。后续收到匹配的审批时，无需重启插件即可恢复交互。
 
 ## 后果
 

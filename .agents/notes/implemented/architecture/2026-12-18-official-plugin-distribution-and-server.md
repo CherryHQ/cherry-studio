@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-18-official-plugin-distribution-and-server.zh.md)
 
-The [online update proposal](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md) would allow reviewed releases to switch without a restart after the old instance drains. This note still governs signed releases, revocation, consent and recovery on restart.
+The [online update decision](2026-12-29-official-plugin-online-updates.md) allows reviewed releases to switch without a restart after the old instance drains. This note still governs signed releases, revocation, consent and recovery on restart.
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) restricts official packages to server entries. Distribution trust and consent stay here.
 
@@ -117,7 +117,7 @@ Select exactly one checked-in `plugins/*/plugin.json` by ID. Run its reviewed bu
 
 | Order | Publication contract |
 | --- | --- |
-| Schema | CI commits generated files to a snapshot, tags `schema-v1.0.0` and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
+| Schema | CI commits generated files to a snapshot, tags the version in [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
 | Package | Derive `@cherrystudio/official-github@1.0.0` from `cherry.github` and its version. Publish the exact tested `.tgz` containing `package.json`, `plugin.json` and the declared plugin tree. Keep SDK and contract exports separate. Publish via [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) with provenance in a protected job. Verify the public tarball against the local bytes before admission. Only identical bytes permit retry. |
 | Catalog | Sign and publish `catalog.json` on the protected `catalog` branch last. Serialize updates against the latest catalog. Bind sequence, expiry, channel, source SHA, platform, compatibility, capability digest, npm SHA-512 integrity and tarball length, minimum safe version and revocations. Derive the registry URL from the ID and exact version. Failed publication leaves the previous catalog usable until expiry. |
 
@@ -151,7 +151,7 @@ Serialize by plugin ID. Keep one active digest and at most one staged candidate.
 | Install | Verify before static preview. Bind preview to sender, expiry, ID, digest and approved access. Under the plugin lock, persist the archive, verify its bytes against current policy, then commit installation and MCP projections together. Files alone never authorize execution. Activation failure retains intent and exposes retry, disable and uninstall. |
 | Enable | Verify again, register the server and publish only committed contributions. Distinguish verified native modules from built-ins and declarative packages. Revert partial registration on error. Never relax `readUiManifest` to import executable modules. |
 | Disable | Commit intent and effective projections together. Reject new calls even if teardown fails. Withdraw UI and tools, revoke handles, pause subscriptions, drain compensation and dispose. A closed drawer does not cancel an accepted turn. Pre-commit provisioning rolls back. After commit retain sessions and environments. Report dispatched writes with uncertain results as unknown and reconcile before retry. |
-| Update | Rejection keeps the active version. On approval persist base and candidate digests, grant digest and phase. At restart verify both policy and base. Defer disabled packages until explicitly enabled. Before any old import mark trial, prepare private server and first required UI registrations without writes, delivery or irreversible migration. Wait for required windows outside startup. Never run both versions. |
+| Update | Rejection keeps the eligible version. On approval persist the base and candidate digests, grant digest and phase. Recheck policy and the base before activation. Wait for explicit enablement on disabled installations. Switch reviewed, idle releases after draining the old instance. Otherwise wait for a clean start. Mark the trial before loading candidate code. Never run both versions. |
 | Switch or recover | On health success use one synchronous `withWriteTx` to switch installation and component projections, then publish, invalidate old connections and clear pending files. The committed row decides recovery. Interrupted trial with old row discards the candidate and revalidates the old package on clean restart. New row finishes cleanup. Never roll back to revoked bytes. Missing grants fail closed. Ship a higher version for post-commit regressions. |
 | Uninstall | Explain affected drafts and tasks. Drain, invalidate approvals and candidate, remove projections and private state via existing staged uninstall recovery. Retry locked file cleanup on restart. Keep history, repositories, worktrees and `gh` credentials. Separate clear-cache from clear-data. Restart can release residual in-process code. Provide startup without installed native modules and diagnostics without secrets or PR content. |
 
@@ -212,7 +212,7 @@ GitHub owns a single PR observation per account, host and repository identity. R
 - An inner ZIP duplicates packaging, verification and storage formats. Keeping the downloaded npm bytes also supports offline use. Old experimental nested packages require a fresh install.
 - Separate API packages add release coordination. Host mappings for contract IDs and modules tie each new domain to a host release. Bundling public exports duplicates some code and requires rebuilding consumers to pick up contract fixes.
 - Bundling GitHub indefinitely couples fixes to client releases. Fully isolated execution reduces trust but needs separate React, filesystem and CLI integration. A signature alone cannot supply isolation.
-- A separate marketplace, per-plugin release polling, live code replacement and a version ledger add infrastructure and failure modes before the first package. A signed catalog and restart switch trade immediate upgrades for a recoverable commit point.
+- The first release used a signed catalog and restart activation to keep one recoverable commit point. Reviewed live updates reuse that point. A separate marketplace, per-plugin polling and a version ledger would add infrastructure and failure modes.
 - Routing every page through MCP or every change through a blocking hook ties view lifetime to execution. Broadcasting cleanup commands loses admission and retry semantics. Prefer explicit domain commands, scoped notifications and state reconciliation.
 
 ## Verification
