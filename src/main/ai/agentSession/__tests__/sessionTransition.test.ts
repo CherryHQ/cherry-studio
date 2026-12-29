@@ -716,4 +716,110 @@ describe('resolveTurnHandover', () => {
     const preview = await previewSessionTransition('session-1', a2.id)
     expect(preview).toMatchObject({ kind: 'delta', deltaMessageCount: 2 })
   })
+
+  it('retires latestContext in preview, handover, and allocation when another backend runs standalone /compact without a reply', async () => {
+    const claude = agentService.getAgent('ag-cc')!
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
+
+    // 1. Pi runs Turn 1.
+    const hPi = contexts.activateContext(prepareDurableBranch('session-1', rootId).id, 'pi-1', {
+      supersedeSession: false
+    }).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: rootId,
+      contextId: hPi.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Pi turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u1.id,
+      contextId: hPi.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-pi-1', name: 'Pi One', emoji: '🤖' },
+        data: { parts: [{ type: 'text', text: 'Pi reply 1' }] }
+      }
+    })
+
+    // 2. Switch to Claude and run Turn 2 (Claude is now the latest attributed backend on the branch).
+    const claudePending = prepareClaudeBranch('session-1', a1.id)
+    const hClaude = contexts.activateContext(claudePending.id, claudePending.nativeThreadId!, {
+      supersedeSession: false
+    }).activated
+    const u2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a1.id,
+      contextId: hClaude.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Claude turn 2' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u2.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude Code', emoji: '🧠' },
+        data: { parts: [{ type: 'text', text: 'Claude reply 2' }] }
+      }
+    })
+
+    // 3. Switch back to Pi and immediately invoke standalone /compact without sending a Pi reply.
+    // The system compaction row has contextId = null and data.contextId = hPi.id, so Claude remains
+    // the newest attributed row in `ordered` (latestRow) even though Pi retired Claude.
+    const standalonePiCompact = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a2.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'manual',
+                contextId: hPi.id,
+                summary: 'PI_STANDALONE_SUMMARY',
+                firstKeptMessageId: a1.id
+              }
+            }
+          ]
+        }
+      }
+    })
+
+    // 4. Switch back to Claude: preview, handover, AND branch context allocation must all resolve create_fresh (NOT reuse!).
+    agentSessionService.update('session-1', { agentId: claude.id })
+    const preview = await previewSessionTransition('session-1', standalonePiCompact.id)
+    expect(preview).toMatchObject({ kind: 'full' })
+
+    const allocated = prepareClaudeBranch('session-1', standalonePiCompact.id)
+    expect(allocated.id).not.toBe(hClaude.id)
+    expect(allocated.status).toBe('pending')
+
+    const u3 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: standalonePiCompact.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Claude after Pi compact' }] } }
+    })
+    const handover = resolveTurnHandover(dbh.db, {
+      sessionId: 'session-1',
+      userMessageId: u3.id,
+      agent: claude,
+      target: {
+        kind: 'claude-code',
+        agentId: claude.id,
+        agentUpdatedAt: claude.updatedAt,
+        claudeConfigDir: hClaude.runtimeMeta?.configDir ?? null
+      },
+      admittedContextId: allocated.id
+    })
+    expect(handover.history).toEqual({ kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS })
+    expect(handover.handoff?.mode).toBe('full')
+  })
 })

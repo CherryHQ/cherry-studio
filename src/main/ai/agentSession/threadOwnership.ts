@@ -487,6 +487,7 @@ export function planSessionTransitionTx(
             supersedesPriorSessionContexts: false
           }
   } else if (
+    !resolution.targetRetiredByCompaction &&
     latestContext?.context.status === 'active' &&
     matchesTargetRuntime(latestContext.context, target) &&
     !resolution.hasDivergedOutsideBranch
@@ -573,6 +574,7 @@ export function resolveBranchContextAllocationTx(
         detached
       }
     } else if (
+      (existing.status === 'pending' || view.kind === 'reserved_pending') &&
       existing.status !== 'reclaimable' &&
       !existing.projectionState?.nativePrefixDiverged &&
       matchesTargetRuntime(toHarnessContext(existing), target) &&

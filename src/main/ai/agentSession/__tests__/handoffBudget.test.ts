@@ -330,4 +330,22 @@ describe('handoffBudget', () => {
     expect(hugePrompt.freshHeadroom).toBe(0)
     expect(hugePrompt.tokenBudget).toBe(MIN_DELTA_FLOOR_TOKENS)
   })
+
+  it('deducts static overhead once and applies half-headroom bound on unknown-usage delta fallback', () => {
+    // 8,192 window, pi-durable fallback overhead (2,400), workReserve = min(3,686, max(1,024, 4,096 + 1,228)) = 3,686,
+    // currentTurnInputTokens = 100 => unknownDeltaHeadroom = 8,192 - 2,400 - 100 - 3,686 = 2,006,
+    // half-headroom = floor(2,006 * 0.5) = 1,003 (strictly below windowCap = 2,048).
+    const decision = evaluateHandoffBudget({
+      mode: 'delta',
+      modelContextWindow: 8_192,
+      runtimeKind: 'pi-durable',
+      currentTurnInputTokens: 100
+    })
+
+    expect(decision.mode).toBe('fit-delta')
+    expect(decision.deltaHeadroom).toBe(decision.freshHeadroom)
+    expect(decision.deltaHeadroom).toBeGreaterThan(1_024)
+    expect(decision.tokenBudget).toBe(Math.max(MIN_DELTA_FLOOR_TOKENS, Math.floor(decision.deltaHeadroom! * 0.5)))
+    expect(decision.tokenBudget).toBeLessThan(Math.floor(8_192 * 0.25))
+  })
 })

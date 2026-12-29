@@ -443,10 +443,13 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
   const usedTokens = input.contextUsage?.used?.tokens ?? input.nativeUsage?.usedTokens
 
   if (!isNonNegativeFinite(freeTokens) && !isNonNegativeFinite(usedTokens)) {
-    const unknownDeltaHeadroom = Math.max(0, effectiveWindow - currentTurnInputTokens - freshWorkReserve)
+    const unknownDeltaHeadroom = Math.max(
+      0,
+      effectiveWindow - runtimeStaticOverhead.tokens - currentTurnInputTokens - freshWorkReserve
+    )
     return {
       mode: 'fit-delta',
-      tokenBudget: Math.min(maxCap, windowCap, Math.max(deltaFloor, unknownDeltaHeadroom)),
+      tokenBudget: Math.min(maxCap, windowCap, Math.max(deltaFloor, Math.floor(unknownDeltaHeadroom * 0.5))),
       effectiveWindow,
       deltaHeadroom: unknownDeltaHeadroom,
       freshHeadroom,

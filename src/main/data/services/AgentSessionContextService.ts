@@ -80,6 +80,7 @@ export interface BranchContextsResolution {
   readonly hasDivergedOutsideBranch: boolean
   readonly hasVisibleHistory: boolean
   readonly lastCommittedAgent: MessageSnapshot | null
+  readonly targetRetiredByCompaction?: boolean
 }
 
 export interface ActivateContextResult {
@@ -487,6 +488,7 @@ class AgentSessionContextService {
 
     const latestRow = candidates[0]
     matchingActiveRow ??= candidates.find((ctx) => ctx.status === 'active' && this.matchesBackendTuple(ctx, target))
+    let targetRetiredByCompaction = false
     if (matchingActiveRow) {
       const scanLimit = lastSeenIdx >= 0 ? lastSeenIdx : pathRows.length
       const resolveCompactionOwner = (compactionIdx: number): string | undefined => {
@@ -500,13 +502,14 @@ class AgentSessionContextService {
         return undefined
       }
       // A completed manual /compact committed by another context strictly after this backend's last
-      // turn retires its resume_with_delta eligibility on this branch while leaving sibling branches intact.
+      // turn retires its reuse and resume_with_delta eligibility on this branch while leaving siblings intact.
       for (let k = 0; k < scanLimit; k += 1) {
         if (pathRows[k].manualCompaction !== 1) continue
         const ownerContextId = resolveCompactionOwner(k)
         if (ownerContextId && ownerContextId !== matchingActiveRow.id) {
           matchingActiveRow = undefined
           lastSeenIdx = -1
+          targetRetiredByCompaction = true
           break
         }
       }
@@ -576,7 +579,8 @@ class AgentSessionContextService {
       deltaMessageCount,
       hasDivergedOutsideBranch,
       hasVisibleHistory,
-      lastCommittedAgent: lastAssistantSnapshot ?? fallbackUserSnapshot
+      lastCommittedAgent: lastAssistantSnapshot ?? fallbackUserSnapshot,
+      ...(targetRetiredByCompaction ? { targetRetiredByCompaction: true } : {})
     }
   }
 
