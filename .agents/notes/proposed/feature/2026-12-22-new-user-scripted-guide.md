@@ -62,7 +62,7 @@ After a real plan, the app offers 就这么整理 / Go ahead (就这么改 for r
 
 ### Who sees it, and when
 
-Only users who finish onboarding by signing in to Cherry Cloud, with a usable model assigned to Cherry Assistant. Onboarding records this explicitly at that point. The existing `provider_setup.status` cannot be used, because Cloud sign-in and Skip both store `skipped`. Choosing another provider, skipping, a failed model sync, and signing in later elsewhere do not start the guide. Users who finished onboarding earlier never see it.
+Only users who finish onboarding by signing in to Cherry Cloud, with a usable model assigned to Cherry Assistant that supports tool calls. All three tasks need tools, and onboarding can assign a model that does not list `function-call`; the guide does not start then. Onboarding records the start condition explicitly at that point. The existing `provider_setup.status` cannot be used, because Cloud sign-in and Skip both store `skipped`. Choosing another provider, skipping, a failed model sync, and signing in later elsewhere do not start the guide. Users who finished onboarding earlier never see it.
 
 Cherry Cloud sign-in in onboarding is the treatment arm of the `onboarding-login` experiment (#28399). The guide would change the activation that experiment measures, so it is released only after the experiment ends.
 
@@ -136,7 +136,7 @@ Each move is recorded before and after it happens, so a crash cannot leave an un
 
 | Line | How it is kept |
 |---|---|
-| "What's inside the files doesn't" go to the model (tidy, rename) | The script prints only name, size, date and duplicate group, never a hash or an excerpt. That alone is not enough, because the model's own tools can read files outside the working directory without asking. While a tidy or rename task from the guide is running, Main therefore asks before any other tool call that could return file contents from outside the working directory, including shell commands other than this skill's |
+| "What's inside the files doesn't" go to the model (tidy, rename) | The script prints only name, size, date and duplicate group, never a hash or an excerpt. That alone is not enough, because the model's own tools can read files outside the working directory without asking. While a tidy or rename task from the guide is running, Main therefore asks before any other tool call that could return file contents from outside the working directory, including shell commands other than this skill's. This rule is recommended but not decided, see Open decision |
 | "Move things only once you agree" | `apply` and `undo` always ask, see below |
 | "Nothing gets deleted" | The script has no delete command, and built-in Agents are already denied permanent deletion |
 | "It can be undone later" | The record and `undo` |
@@ -158,7 +158,7 @@ Invoices are different: their contents do go to the model, and they carry names,
 >
 > Move 128 files in Downloads into 5 subfolders. Nothing is deleted or overwritten, and it can be undone.
 
-The command sits behind 查看命令 / View command. If Main cannot read the plan, the card shows the command as it does today. The recommendation is an optional structured summary on the general approval details, filled only for this skill at first. See Open decisions.
+The command sits behind 查看命令 / View command. If Main cannot read the plan, the card shows the command as it does today. The sentence is an optional structured summary on the general approval details. Only this skill fills it at first, and other skills can use it later without a second card design. The cost is a slightly wider approval contract.
 
 **Why both confirmations stay.** Agreeing to the plan is about content: which file goes where, and what to change. It is a chat message, so a model could misread it or skip it. The card is the only step the app enforces, but it shows a count and a folder rather than every file. Dropping the first leaves the user approving something they have not seen. Dropping the second leaves nothing to stop a model that moves too early.
 
@@ -216,9 +216,8 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 | 3 | Preset conversation, progress record, trigger, preset-message handling, step expansion and the content-reading rule. Off by default | 2 |
 | 4 | Events, release gate, then turning it on | 3, and the end of the `onboarding-login` experiment |
 
-### Open decisions
+### Open decision
 
-- **Card summary: general or this skill only?** Recommended: a general optional field with this skill as its only source at first. Other skills can then use it without a second card design. The cost is a slightly wider approval contract.
 - **"What's inside the files doesn't": enforce it or soften it?** Recommended: enforce it in Main as above. The alternative drops the rule and changes the line to 「我列清单时只发名字、大小和日期」 / "My list sends only names, sizes and dates".
 
 ## Alternatives considered
@@ -231,10 +230,11 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - **Turn a file into slides or a web page.** Web chatbots already do this, and quality depends on the model.
 - **Send as soon as a choice is clicked.** The user would not see what is asked for in their name, and file names would leave the computer on one click.
 - **Only one confirmation.** See Approval.
+- **A card summary only for this skill.** The approval contract would stay narrower, but the next skill that needs one would require a second design.
 
 ## Acceptance criteria
 
-- AC1 — After onboarding ends through Cherry Cloud sign-in with a usable model, the Work page shows the greeting and its four choices once, with no model request; it does not start after any other way of ending onboarding or after a later sign-in. (verification: Electron)
+- AC1 — After onboarding ends through Cherry Cloud sign-in with a usable model that supports tool calls, the Work page shows the greeting and its four choices once, with no model request; it does not start after any other way of ending onboarding or after a later sign-in. (verification: Electron)
 - AC2 — Every choice before the first send adds the user's message and the matching preset line, shows Typing rather than Thinking, and makes no model request. (verification: renderer)
 - AC3 — Choosing a task fills the composer without sending; untouched guide text is replaced without asking, and text the user wrote or edited only after confirmation. (verification: renderer)
 - AC4 — Sending any message, choosing to look around, or pressing × removes the preset choices for good; closing the app midway keeps the conversation and the current choices, and deleting the conversation does not bring the greeting back. (verification: Electron)
