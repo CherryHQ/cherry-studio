@@ -1932,11 +1932,11 @@ export class AgentSessionRuntimeService extends BaseService {
     )
   }
 
-  /** Window-free preparation for remote control inspection; ACP-only and bounded by the normal idle TTL. */
+  /** Window-free preparation for remote control inspection; interactive-prewarm runtimes only, bounded by normal idle TTL. */
   async prepareLocalSessionControls(sessionId: string): Promise<LocalAgentSessionView> {
     const session = agentSessionService.getConversationById(sessionId)
     const config = this.localConfigForSession(sessionId, session.agentId)
-    if (!config?.enabled || getLocalAgentProtocol(config.presetId) !== 'acp') {
+    if (!config?.enabled || !supportsLocalInteractivePrewarm(config.presetId)) {
       return this.getLocalSessionView(sessionId)
     }
     if (this.isShuttingDown || this.isWriteQuiesced) throw new Error('Session writes are paused')
@@ -1997,10 +1997,8 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!agent.localRuntime?.enabled) {
       throw DataApiErrorFactory.invalidOperation('set session model', 'Local agent is disabled')
     }
-    const protocol = getLocalAgentProtocol(agent.localRuntime.presetId)
     const connection = this.localOptionConnection(sessionId)
     if (
-      protocol === 'acp' &&
       connection?.selectModel &&
       input.selection?.kind === 'native' &&
       !connection.localRuntime?.sourceModelViaGateway
