@@ -62295,7 +62295,92 @@
       },
       "modelId": "glm-image",
       "providerId": "zhipu"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "deepseek",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4.1-flash-abliterated",
+      "name": "DeepSeek V4.1 Flash 1214",
+      "outputModalities": ["text"],
+      "ownedBy": "deepseek",
+      "providerId": "ablitera"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-abliterated-fast",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "deepseek",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4.1-flash-abliterated-fast",
+      "name": "DeepSeek V4.1 Flash 1214 (Fast)",
+      "outputModalities": ["text"],
+      "ownedBy": "deepseek",
+      "providerId": "ablitera"
+    },
+    {
+      "apiModelId": "glm-5.4-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "glm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5.4-abliterated",
+      "name": "GLM 5.4",
+      "outputModalities": ["text"],
+      "ownedBy": "zhipu",
+      "providerId": "ablitera"
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "kimi",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "kimi-k3.1-pro-abliterated",
+      "name": "Kimi K3.1 Pro",
+      "outputModalities": ["text"],
+      "ownedBy": "moonshot",
+      "providerId": "ablitera"
+    },
+    {
+      "apiModelId": "qwen4-35b-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "qwen4-35b-abliterated",
+      "name": "Qwen4 35B",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
+      "providerId": "ablitera"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "b0b9b798321588d5"
 }

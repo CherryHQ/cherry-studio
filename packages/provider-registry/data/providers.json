@@ -3146,7 +3146,32 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Ablitera - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.ablitera.ai"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.ablitera.ai/v1"
+        }
+      },
+      "id": "ablitera",
+      "metadata": {
+        "website": {
+          "apiKey": "https://ablitera.ai/en/console",
+          "docs": "https://ablitera.ai/en/docs",
+          "models": "https://ablitera.ai/en#models",
+          "official": "https://ablitera.ai"
+        }
+      },
+      "name": "Ablitera"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "6ac359a2f3010d27"
 }
