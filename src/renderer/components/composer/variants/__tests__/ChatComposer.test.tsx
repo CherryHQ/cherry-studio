@@ -24,6 +24,7 @@ import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedCo
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
 import type * as ChatWriteContextModule from '@renderer/hooks/chat/ChatWriteContext'
+import type * as CommandHooks from '@renderer/hooks/command'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
@@ -734,7 +735,8 @@ vi.mock('@renderer/hooks/cherryCloud/useHasCurrentPaidPlan', () => ({
   useHasCurrentPaidPlan: (enabled: boolean) => enabled
 }))
 
-vi.mock('@renderer/hooks/command', () => ({
+vi.mock('@renderer/hooks/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof CommandHooks>()),
   useCommandRuntime: () => ({ execute: vi.fn() }),
   useCommandHandler: (command: string, handler: () => void, options?: { enabled?: boolean }) => {
     mocks.commandHandlers.set(command, handler)

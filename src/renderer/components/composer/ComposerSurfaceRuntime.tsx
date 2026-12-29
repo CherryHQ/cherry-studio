@@ -2759,8 +2759,13 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           )}
-          <ComposerFocusShortcut focus={focusEditor} editable={editable} />
         </div>
+        <ComposerFocusShortcut
+          focus={focusEditor}
+          editable={editable}
+          inputRef={frameRef}
+          draft={{ text, tokens, draftTokens, filesCount, editingState }}
+        />
         {/* Keep the trailing actions container mounted at one child index across compact transitions so
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
 
