@@ -25,6 +25,8 @@ The [packaged Server](../../../../plugins/github/src/server/official.ts) now reg
 
 ## Ownership and boundaries
 
+The [single-entry proposal](../../proposed/simplification/2026-12-30-official-plugin-page-entry.md) revisits only page-to-file mapping. Explicit placements and activation checks remain in force.
+
 The [host extension contract](../architecture/2026-12-28-plugin-host-extensions.md) owns placement, artwork and preferences. The [window lifecycle](../architecture/2026-12-16-plugin-ownership-and-lifecycle.md) owns atomic publication and disposal. The [built-in catalog decision](../architecture/2026-12-24-agent-builtin-plugin-tool-catalog.md) owns synchronous settings and covers only user choices.
 
 [Hosted MCP](../architecture/2026-12-29-official-plugin-hosted-mcp.md) follows the same rule. A plugin registers a server once, the user mounts it per Agent and `tools/list` supplies the tools. Neither the installation manifest nor the built-in catalog needs that list.
