@@ -286,10 +286,11 @@ export class AgentLifecycleService extends BaseService {
     })
   }
 
-  archiveSessions(ids: string[]) {
-    return this.runOperation('archive-sessions:' + ids.join(','), () =>
-      this.deleteSessionsInternal([...new Set(ids)], false)
-    )
+  archiveSessions(ids: string[]): Promise<{ deletedIds: string[] }> {
+    return this.runOperation('archive-sessions:' + ids.join(','), async () => {
+      const { deletedIds } = await this.deleteSessionsInternal([...new Set(ids)], false)
+      return { deletedIds }
+    })
   }
 
   archiveConversation(sessionId: string): Promise<{ deletedIds: string[]; deletedAt: string }> {
@@ -307,16 +308,18 @@ export class AgentLifecycleService extends BaseService {
     })
   }
 
-  purgeSessions(ids: string[]) {
-    return this.runOperation('purge-sessions:' + ids.join(','), () =>
-      this.deleteSessionsInternal([...new Set(ids)], true)
-    )
+  purgeSessions(ids: string[]): Promise<{ deletedIds: string[] }> {
+    return this.runOperation('purge-sessions:' + ids.join(','), async () => {
+      const { deletedIds } = await this.deleteSessionsInternal([...new Set(ids)], true)
+      return { deletedIds }
+    })
   }
 
-  deleteActiveSessionsPermanently(ids: string[]) {
-    return this.runOperation('delete-active-sessions:' + ids.join(','), () =>
-      this.deleteSessionsInternal([...new Set(ids)], true, 'active')
-    )
+  deleteActiveSessionsPermanently(ids: string[]): Promise<{ deletedIds: string[] }> {
+    return this.runOperation('delete-active-sessions:' + ids.join(','), async () => {
+      const { deletedIds } = await this.deleteSessionsInternal([...new Set(ids)], true, 'active')
+      return { deletedIds }
+    })
   }
 
   async retryWorkspaceCleanup(id: string): Promise<{ status: 'confirmed' | 'unconfirmed' | 'unavailable' }> {
