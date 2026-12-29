@@ -64,6 +64,7 @@ describe('ProviderService.update — endpoint config overrides', () => {
 
     expect(endpointConfig).toEqual({
       baseUrl: 'https://proxy.example/v1',
+      baseUrlCustomized: true,
       adapterFamily: 'openai'
     })
     expect(endpointConfig).not.toHaveProperty('reasoningFormatType')

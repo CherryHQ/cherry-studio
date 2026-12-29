@@ -9,6 +9,7 @@ import { getAiSdkProviderId } from '../factory'
 describe('getAiSdkProviderId — resolves from the model active endpoint (#B3)', () => {
   const provider = makeProvider({
     id: 'silicon',
+    presetProviderId: 'silicon',
     defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
     endpointConfigs: {
       [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {

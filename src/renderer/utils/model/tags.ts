@@ -70,7 +70,7 @@ export function isModelTagVisible(
 export function modelMatchesDisplayTag(
   model: ModelDisplayTagSource,
   tag: ModelDisplayTag,
-  provider?: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>
+  provider?: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools' | 'endpointConfigs'>
 ) {
   if (tag === 'free') {
     return isFreeModel(model)
@@ -98,7 +98,7 @@ export function getModelDisplayCapabilityTags(model: Pick<Model, 'capabilities' 
 export function getModelDisplayTags(
   model: ModelDisplayTagSource,
   options?: ModelTagVisibilityOptions,
-  provider?: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>
+  provider?: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools' | 'endpointConfigs'>
 ) {
   const override = getModelPresentationOverride(model.id)
   if (override?.displayTags) return override.displayTags(model, options, provider)

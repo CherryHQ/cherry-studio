@@ -207,6 +207,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       .insert(userProviderTable)
       .values({
         providerId: 'wire',
+        presetProviderId: 'wire',
         name: 'Wire provider',
         isEnabled: true,
         orderKey: 'a0',

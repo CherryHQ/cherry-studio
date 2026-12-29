@@ -12,6 +12,8 @@ import type { Provider } from '@shared/data/types/provider'
 import type { DeepSeekHarnessAgentPreset } from '@shared/types/codeCli'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
+import { isNonChatModel } from '@shared/utils/model'
+import { resolveCanonicalChatEndpoint } from '@shared/utils/provider'
 
 export type DeepSeekHarnessMode = 'direct' | 'gateway'
 export type DeepSeekHarnessProtocol = 'anthropic-messages' | 'openai-responses' | 'openai-completions'
@@ -549,12 +551,25 @@ export function resolveDeepSeekHarnessEndpoint(
   const isSupported = (endpoint: EndpointType | undefined): endpoint is (typeof DIRECT_ENDPOINTS)[number] =>
     Boolean(endpoint && DIRECT_ENDPOINTS.includes(endpoint as (typeof DIRECT_ENDPOINTS)[number]))
   const hasBaseUrl = (endpoint: EndpointType): boolean => Boolean(provider.endpointConfigs?.[endpoint]?.baseUrl)
+  const canonical = resolveCanonicalChatEndpoint(provider, model.endpointTypes, {
+    isNonChat: isNonChatModel(model)
+  })
   const declaredModelEndpoints = model.endpointTypes?.length ? model.endpointTypes.filter(isSupported) : undefined
-  const endpoint = declaredModelEndpoints
-    ? declaredModelEndpoints.find(hasBaseUrl)
-    : isSupported(provider.defaultChatEndpoint) && hasBaseUrl(provider.defaultChatEndpoint)
-      ? provider.defaultChatEndpoint
-      : DIRECT_ENDPOINTS.find(hasBaseUrl)
+  // Fail-closed when the model declares endpoints: a declared-but-unconfigured
+  // protocol must error, not silently fall back to an unrelated default
+  // (e.g. Responses-only model with a Chat default but no Responses URL).
+  // The canonical relay override already covers genuine single-protocol
+  // relays; anything else with no configured declared endpoint is a
+  // compatibility error. Only models with no declared endpoints fall back
+  // to the provider default.
+  const endpoint =
+    canonical && isSupported(canonical) && hasBaseUrl(canonical)
+      ? canonical
+      : declaredModelEndpoints
+        ? declaredModelEndpoints.find(hasBaseUrl)
+        : isSupported(provider.defaultChatEndpoint) && hasBaseUrl(provider.defaultChatEndpoint)
+          ? provider.defaultChatEndpoint
+          : DIRECT_ENDPOINTS.find(hasBaseUrl)
 
   if (!endpoint) throw new Error(`Provider ${provider.id} has no DeepSeek Harness compatible endpoint`)
   const rawBaseUrl = provider.endpointConfigs?.[endpoint]?.baseUrl

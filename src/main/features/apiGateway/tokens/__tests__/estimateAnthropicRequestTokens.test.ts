@@ -61,6 +61,54 @@ describe('estimateAnthropicRequestTokens', () => {
     expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', true)
   })
 
+  // CherryIN-style row: Anthropic declared first, Chat second, Chat configured as the
+  // provider default. Generation for an internal Anthropic agent request elects
+  // Anthropic (`resolveGatewayRequest` preference), so counting must too — otherwise
+  // the supported-default precedence flips the dialect to OpenAI and the remote
+  // Anthropic count is skipped for a request generation sends as Anthropic.
+  const chatDefaultProvider = () =>
+    makeProvider({
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+          baseUrl: 'https://anthropic.example',
+          adapterFamily: 'anthropic'
+        },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://chat.example/v1',
+          adapterFamily: 'openai-compatible'
+        }
+      }
+    })
+  const anthropicFirstModel = () =>
+    makeModel({
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+
+  it('internal: counts on the Anthropic dialect and forwards the Anthropic resolved endpoint to the remote count', async () => {
+    resolveTo(anthropicFirstModel(), chatDefaultProvider())
+    mocks.tryRemoteAnthropicCount.mockResolvedValue(999)
+
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: 'hello' }]), undefined, true)
+
+    expect(count).toBe(999)
+    expect(mocks.tryRemoteAnthropicCount).toHaveBeenCalledTimes(1)
+    expect(mocks.tryRemoteAnthropicCount.mock.calls[0][5]).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+  })
+
+  it('external: the Chat default wins, so no remote Anthropic count is attempted', async () => {
+    resolveTo(anthropicFirstModel(), chatDefaultProvider())
+    mocks.tryRemoteAnthropicCount.mockResolvedValue(999)
+
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: 'hello' }]))
+
+    expect(count).not.toBe(999)
+    expect(mocks.tryRemoteAnthropicCount).not.toHaveBeenCalled()
+  })
+
   it('#17079: a base64 image nested in tool_result costs its image constant, not its base64 length', async () => {
     resolveTo(textModel)
     const messages = [

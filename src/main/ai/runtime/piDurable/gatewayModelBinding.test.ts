@@ -33,6 +33,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
     .insert(userProviderTable)
     .values({
       providerId: provider.id,
+      presetProviderId: provider.presetProviderId ?? null,
       name: provider.name,
       isEnabled: true,
       authConfig,
@@ -1042,6 +1043,7 @@ it.each([
 it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pinning signed continuations', async () => {
   const provider = ProviderSchema.parse({
     id: 'switch-fixture',
+    presetProviderId: 'switch-fixture',
     name: 'Switch fixture',
     reportsActualCost: false,
     isEnabled: true,

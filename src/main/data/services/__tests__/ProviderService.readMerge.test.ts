@@ -371,6 +371,9 @@ describe('ProviderService read-time registry merge (#17096)', () => {
       adapterFamily: 'cherryin',
       baseUrl: 'https://open.cherryin.net'
     })
+    // Registry-filled URLs are not marked customized: they are stale preset
+    // leftovers as far as relay routing is concerned.
+    expect(provider.endpointConfigs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]?.baseUrlCustomized).toBeUndefined()
     // End to end: the resolver no longer falls through to openai-compatible.
     expect(resolveAiSdkProviderId(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).not.toBe('openai-compatible')
     expect(resolveAiSdkProviderId(provider, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('cherryin')
@@ -394,6 +397,7 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     expect(config).toEqual({
       baseUrl: 'https://proxy.corp.example/v1', // row wins
+      baseUrlCustomized: true, // row URL differs from the preset's
       adapterFamily: 'cherryin', // registry wins
       modelsApiUrls: { default: 'https://open.cherryin.net/v1/models' } // registry wins
     })
@@ -421,12 +425,15 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     expect(provider.description).toBeUndefined()
     expect(provider.defaultChatEndpoint).toBeUndefined()
+    // Preset-less rows have no preset baseline: every row URL is customized.
     expect(configs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual({
       baseUrl: 'https://relay.example/v1',
+      baseUrlCustomized: true,
       adapterFamily: 'newapi'
     })
     expect(configs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]).toEqual({
       baseUrl: 'https://relay.example',
+      baseUrlCustomized: true,
       adapterFamily: 'anthropic'
     })
   })
@@ -577,6 +584,10 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     const runtime = providerService.getByProviderId('cherryin')
     expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl).toBe('https://open.cherryin.net')
     expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]?.baseUrl).toBe('https://proxy.corp.example')
+    // Provenance: the preset-equal echo is dropped (not customized), the
+    // genuine override is marked — and the persisted row never carries it.
+    expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrlCustomized).toBeUndefined()
+    expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]?.baseUrlCustomized).toBe(true)
   })
 
   it('strips legacy registry-only fields before merging', async () => {

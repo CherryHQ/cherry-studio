@@ -7,10 +7,12 @@ import {
   resolveToolResultMediaCapabilities
 } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
-import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
+import { type ResolvedEndpoint, resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import { resolveEndpointTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { countToolDefs, estimateModelMessagesFootprint } from '@main/ai/tokens/footprint'
 import { getTextTokenizer } from '@main/ai/tokens/profiles'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory } from '../adapters'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from '../utils/models'
@@ -63,9 +65,20 @@ async function estimateConvertedRequest(
   let dialect: TokenDialect = 'anthropic'
   let caps = ALL_MEDIA
   let resolved: ResolvedGatewayModelAddress | undefined
+  let resolvedEndpoint: ResolvedEndpoint | undefined
   try {
     resolved = await resolveGatewayModelAddress(body.model, internal)
-    dialect = resolveModelTokenDialect(resolved.provider, resolved.model)
+    // Mirror `resolveGatewayRequest`: an internal Anthropic-format agent request
+    // elects the Anthropic endpoint there, so counting must elect it too —
+    // otherwise a supported provider default (e.g. CherryIN Chat) flips this
+    // estimate to the OpenAI dialect and skips the provider's authoritative
+    // Anthropic count even though generation sends Anthropic.
+    resolvedEndpoint = resolveEffectiveEndpoint(
+      resolved.provider,
+      resolved.model,
+      internal ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
+    )
+    dialect = resolveEndpointTokenDialect(resolvedEndpoint.endpointType)
     caps = resolveMediaCapabilities(resolved.model)
   } catch (error) {
     logger.warn('model resolve failed, using anthropic/all-media fallback', error as Error)
@@ -86,7 +99,8 @@ async function estimateConvertedRequest(
       resolved.provider,
       resolved.model,
       resolved.apiModelId,
-      signal
+      signal,
+      resolvedEndpoint
     )
     if (remote !== undefined) return remote
   }

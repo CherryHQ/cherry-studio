@@ -2689,6 +2689,7 @@ describe('listModels — Poe declared chat endpoints', () => {
 describe('listModels — Command Code advertised routes', () => {
   const provider = makeProvider({
     id: 'commandcode',
+    presetProviderId: 'commandcode',
     defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
     endpointConfigs: {
       [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {

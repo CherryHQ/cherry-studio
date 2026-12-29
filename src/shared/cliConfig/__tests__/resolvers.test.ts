@@ -173,6 +173,8 @@ describe('resolvePiProviderInfo', () => {
     expect(
       resolvePiProviderInfo(
         provider({
+          id: 'minimax',
+          presetProviderId: 'minimax',
           defaultChatEndpoint: 'anthropic-messages',
           endpointConfigs: {
             'anthropic-messages': { baseUrl: 'https://anthropic.example' },
@@ -209,6 +211,8 @@ describe('resolveMinimaxProviderInfo', () => {
     expect(
       resolveMinimaxProviderInfo(
         provider({
+          id: 'minimax',
+          presetProviderId: 'minimax',
           defaultChatEndpoint: 'anthropic-messages',
           endpointConfigs: {
             'anthropic-messages': { baseUrl: 'https://anthropic.example/v1' },
@@ -255,6 +259,8 @@ describe('resolveOmpProviderInfo', () => {
     expect(
       resolveOmpProviderInfo(
         provider({
+          id: 'minimax',
+          presetProviderId: 'minimax',
           defaultChatEndpoint: 'anthropic-messages',
           endpointConfigs: {
             'anthropic-messages': { baseUrl: 'https://anthropic.example' },
@@ -269,7 +275,6 @@ describe('resolveOmpProviderInfo', () => {
       endpointType: 'openai-responses'
     })
   })
-
   it('normalizes the Google endpoint to the v1beta API required by OMP', () => {
     expect(
       resolveOmpProviderInfo(
@@ -283,5 +288,62 @@ describe('resolveOmpProviderInfo', () => {
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
       endpointType: 'google-generate-content'
     })
+  })
+})
+
+describe('relay-station default override (#25759)', () => {
+  it('routes a Gemini model through the edited OpenAI default for a duplicated relay', () => {
+    expect(
+      resolvePiProviderInfo(
+        provider({
+          id: 'my-relay',
+          presetProviderId: 'gemini',
+          defaultChatEndpoint: 'openai-chat-completions',
+          endpointConfigs: {
+            'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+            'google-generate-content': { baseUrl: 'https://generativelanguage.googleapis.com' }
+          }
+        }),
+        ['google-generate-content']
+      )
+    ).toEqual({
+      api: 'openai-completions',
+      baseUrl: 'https://relay.example.com/v1',
+      endpointType: 'openai-chat-completions'
+    })
+  })
+
+  it('keeps native multi-protocol providers on the model endpoint', () => {
+    expect(
+      resolvePiProviderInfo(
+        provider({
+          id: 'minimax',
+          presetProviderId: 'minimax',
+          defaultChatEndpoint: 'openai-chat-completions',
+          endpointConfigs: {
+            'openai-chat-completions': { baseUrl: 'https://api.minimax.io/v1/' },
+            'anthropic-messages': { baseUrl: 'https://api.minimax.io/anthropic' }
+          }
+        }),
+        ['anthropic-messages']
+      ).endpointType
+    ).toBe('anthropic-messages')
+  })
+
+  it('preserves new-api multi-protocol routing when each protocol is configured', () => {
+    expect(
+      resolvePiProviderInfo(
+        provider({
+          id: 'new-api',
+          presetProviderId: 'new-api',
+          defaultChatEndpoint: 'openai-chat-completions',
+          endpointConfigs: {
+            'openai-chat-completions': { baseUrl: 'https://api.newapi.com/v1', adapterFamily: 'newapi' },
+            'google-generate-content': { baseUrl: 'https://api.newapi.com/v1beta', adapterFamily: 'newapi' }
+          }
+        }),
+        ['google-generate-content']
+      ).endpointType
+    ).toBe('google-generate-content')
   })
 })

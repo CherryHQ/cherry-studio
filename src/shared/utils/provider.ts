@@ -11,11 +11,12 @@ import {
   supportsServerToolFunctionMixing
 } from '@cherrystudio/provider-registry'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
-import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, endpointImpliedCapability, type EndpointType, type Model } from '@shared/data/types/model'
 import type { EndpointDialect, Provider } from '@shared/data/types/provider'
 
 import { getLowerBaseModelName, getRawModelId, isFunctionCallingModel, isGeminiModel, isNonChatModel } from './model'
 import { getProviderHostTopology } from './providerTopology'
+import { isSystemProviderId } from './systemProviderId'
 
 // Azure/Vertex/Bedrock reuse other vendors' endpoint protocols, so authType
 // is the only reliable discriminator (seeded skeletons may lack a distinct
@@ -149,6 +150,200 @@ export function canManageProvider(provider: Provider): boolean {
 }
 
 /**
+ * Chat-capable endpoint types. Non-chat endpoints (embeddings, rerank, image,
+ * audio, video) must never take a chat default — see `isNonChatModel`.
+ */
+export const CHAT_ENDPOINT_TYPES: readonly EndpointType[] = [
+  ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  ENDPOINT_TYPE.OPENAI_RESPONSES,
+  ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+  ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+  ENDPOINT_TYPE.OLLAMA_CHAT
+]
+
+export function isChatEndpointType(endpointType: EndpointType | undefined): boolean {
+  return endpointType !== undefined && (CHAT_ENDPOINT_TYPES as readonly string[]).includes(endpointType)
+}
+
+/**
+ * Whether this provider may route every chat model through its
+ * `defaultChatEndpoint`, even when the model does not declare that endpoint.
+ *
+ * Covers #25759 relay stations: a user-manageable provider (custom-created or
+ * duplicated from a preset and retargeted at a relay) plus the known
+ * single-host relay families (new-api/cherryin/aionly, gateway). Canonical
+ * native providers (anthropic/gemini/openai/...) are excluded so their
+ * per-protocol endpoints keep working.
+ */
+export function isRelayOverrideEligible(provider: Pick<Provider, 'id' | 'presetProviderId'>): boolean {
+  const userManageable = provider.presetProviderId == null || provider.presetProviderId !== provider.id
+  // Built-in registry variants (e.g. minimax-global → minimax, zai → zhipu)
+  // report preset != id but are NOT user relays: their per-protocol endpoints
+  // must keep working so Pi's explicit Anthropic selection survives gateway
+  // materialization instead of collapsing onto the Chat default. Only custom
+  // (non-system) ids count as user-manageable relays here.
+  if (userManageable && !isSystemProviderId(provider.id)) return true
+  return (
+    matchesPreset(provider, 'new-api') ||
+    matchesPreset(provider, 'cherryin') ||
+    matchesPreset(provider, 'aionly') ||
+    matchesPreset(provider, 'gateway') ||
+    provider.id === 'gateway'
+  )
+}
+
+type CanonicalEndpointProvider = Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'>
+
+function hasEndpointBaseUrl(provider: CanonicalEndpointProvider, endpointType: EndpointType): boolean {
+  return Boolean(provider.endpointConfigs?.[endpointType]?.baseUrl)
+}
+
+/**
+ * OpenAI-family chat endpoints that single-protocol relays use as their sole
+ * entrypoint. Multi-protocol relay families (`newapi`, `cherryin`, …) are
+ * excluded via the adapter check in `isOpenAIRelayDefault`.
+ */
+const OPENAI_RELAY_DEFAULT_ENDPOINTS: readonly EndpointType[] = [
+  ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  ENDPOINT_TYPE.OPENAI_RESPONSES
+]
+
+/** Native chat protocols that stale preset URLs use and OpenAI relays translate. */
+const NATIVE_RELAY_SOURCE_ENDPOINTS: readonly EndpointType[] = [
+  ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+  ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+]
+
+/**
+ * Whether the configured default is an OpenAI-only relay entrypoint (not a
+ * multi-protocol `newapi`/`cherryin` host): OpenAI endpoint + openai-compatible
+ * adapter (missing adapterFamily counts — custom rows resolve to
+ * openai-compatible). Such relays translate Claude/Gemini models server-side,
+ * so the default must win even when the model declares only the native protocol.
+ */
+function isOpenAIRelayDefault(provider: CanonicalEndpointProvider, defaultEndpoint: EndpointType): boolean {
+  if (!OPENAI_RELAY_DEFAULT_ENDPOINTS.includes(defaultEndpoint)) return false
+  const adapterFamily = provider.endpointConfigs?.[defaultEndpoint]?.adapterFamily
+  return (
+    adapterFamily === undefined ||
+    adapterFamily === 'openai-compatible' ||
+    adapterFamily === 'openai' ||
+    adapterFamily === 'open-responses'
+  )
+}
+
+function endpointBaseUrlOrigin(provider: CanonicalEndpointProvider, endpointType: EndpointType): string | undefined {
+  const baseUrl = provider.endpointConfigs?.[endpointType]?.baseUrl
+  if (!baseUrl) return undefined
+  try {
+    return new URL(baseUrl).origin
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * #25759 relay condition shared by main (gateway-aware) and canonical (gateway-
+ * free) resolvers: eligible provider + OpenAI-only default + configured native
+ * model endpoint. Centralized so chat requests, CLI materialization, web-search
+ * gating, and OpenClaw exports cannot disagree.
+ *
+ * Preservation guards keep established per-protocol routes intact:
+ *
+ * - Native-only models: a model that also declares an OpenAI endpoint already
+ *   has a well-defined route (supported default, else declaration order), so
+ *   the relay must not rewrite its first-declared native protocol. This covers
+ *   e.g. Poe's Claude models (`[anthropic, chat]` on a Responses default),
+ *   whose Anthropic route Pi explicitly elects.
+ * - Customized native URL: when the read-time merge marks the native
+ *   endpoint's `baseUrlCustomized` (a row URL differing from the preset's,
+ *   or any row URL on a preset-less custom provider), the user deliberately
+ *   configured that native route, so it wins over the default. Stale preset
+ *   leftovers (unmarked) still relay. Hand-built runtime rows without the
+ *   flag keep the pre-flag behavior.
+ * - Same-origin endpoints: when the default and native configs share an
+ *   origin, the provider was established with working per-protocol routes on
+ *   one host (e.g. a Poe provider duplicated for a second account keeps
+ *   `api.poe.com` for both). This also protects gateway-materialized models,
+ *   which collapse to the single elected endpoint and would otherwise look
+ *   native-only on re-resolution.
+ */
+export function shouldUseRelayDefault(
+  provider: CanonicalEndpointProvider,
+  modelEndpointTypes: EndpointType[] | undefined
+): boolean {
+  const first = modelEndpointTypes?.[0]
+  const defaultEndpoint = provider.defaultChatEndpoint
+  if (
+    defaultEndpoint === undefined ||
+    !isChatEndpointType(defaultEndpoint) ||
+    !hasEndpointBaseUrl(provider, defaultEndpoint) ||
+    !isRelayOverrideEligible(provider) ||
+    !isOpenAIRelayDefault(provider, defaultEndpoint) ||
+    first === undefined ||
+    !(NATIVE_RELAY_SOURCE_ENDPOINTS as readonly string[]).includes(first) ||
+    !hasEndpointBaseUrl(provider, first)
+  ) {
+    return false
+  }
+  if (modelEndpointTypes?.some((endpointType) => OPENAI_RELAY_DEFAULT_ENDPOINTS.includes(endpointType))) {
+    return false
+  }
+  if (provider.endpointConfigs?.[first]?.baseUrlCustomized === true) {
+    return false
+  }
+  const defaultOrigin = endpointBaseUrlOrigin(provider, defaultEndpoint)
+  const nativeOrigin = endpointBaseUrlOrigin(provider, first)
+  return !(defaultOrigin !== undefined && defaultOrigin === nativeOrigin)
+}
+
+/**
+ * Shared chat-endpoint precedence for #19688 + #25759 (no gateway, no
+ * single-dialect preference — gateway/preferred callers layer those on top):
+ *
+ * 1. supported provider default (model declares it + configured) — #19688;
+ * 2. OpenAI relay override (eligible provider + OpenAI-only default + configured
+ *    native model endpoint, native-only model, native URL not customized and
+ *    native route not already established on the default origin — see
+ *    `shouldUseRelayDefault`) —
+ *    #25759, even when the model does not declare the default. Requires the
+ *    model's own endpoint to be configured so the new-api single-host fallback
+ *    (unconfigured secondary → default host, protocol preserved) keeps working
+ *    for multi-protocol relays;
+ * 3. model's first endpoint (preserves protocol; `getBaseUrl` still falls back
+ *    to the default host when that endpoint has no baseUrl, e.g. new-api);
+ * 4. configured default as last-resort fallback (models with no endpoints).
+ *
+ * Non-chat models always keep `model.endpointTypes[0]` and never take a chat
+ * default. Callers with a full Model should pass `isNonChat: isNonChatModel(model)`;
+ * callers with only endpointTypes get the same guard via `endpointImpliedCapability`.
+ */
+export function resolveCanonicalChatEndpoint(
+  provider: CanonicalEndpointProvider,
+  modelEndpointTypes: EndpointType[] | undefined,
+  opts?: { isNonChat?: boolean }
+): EndpointType | undefined {
+  const first = modelEndpointTypes?.[0]
+  const isNonChat = opts?.isNonChat ?? (first !== undefined && endpointImpliedCapability(first) != null)
+  if (isNonChat) return first
+
+  const defaultEndpoint = provider.defaultChatEndpoint
+  const defaultConfigured =
+    defaultEndpoint !== undefined &&
+    isChatEndpointType(defaultEndpoint) &&
+    hasEndpointBaseUrl(provider, defaultEndpoint)
+
+  if (defaultConfigured && defaultEndpoint !== undefined) {
+    if (modelEndpointTypes?.includes(defaultEndpoint)) return defaultEndpoint
+    if (shouldUseRelayDefault(provider, modelEndpointTypes)) return defaultEndpoint
+  }
+
+  if (first !== undefined) return first
+  if (defaultConfigured) return defaultEndpoint
+  return modelEndpointTypes?.[0] ?? defaultEndpoint
+}
+
+/**
  * Providers whose API key is obtained via a hosted OAuth "get key" flow (the
  * `OauthButton`), keyed by runtime id. Single source of truth: `OauthButton`
  * supplies one handler per id (a missing handler is a compile error there), and
@@ -248,10 +443,27 @@ function serverToolServesEndpoint(tool: ServerToolConfig, endpointType: Endpoint
 
 function resolveServerToolEndpoint(
   model: Model,
-  provider: Pick<Provider, 'defaultChatEndpoint'>,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'>,
   endpointType: EndpointType | undefined
 ): EndpointType | undefined {
-  return endpointType ?? model.endpointTypes?.[0] ?? provider.defaultChatEndpoint
+  if (endpointType !== undefined) return endpointType
+  // A gateway-materialized model carries the endpoint the gateway elected
+  // for this request (collapsed into `endpointTypes` by
+  // `materializeGatewayModel` in main). Canonical re-resolution on the
+  // collapsed shape alone could re-elect the relay default (e.g. a Poe
+  // duplicate retargeted at duplication), disagreeing with the actual
+  // transport — so the carried election, when declared, wins here too.
+  const elected = model.gatewayElectedEndpointType
+  if (elected && model.endpointTypes?.includes(elected)) return elected
+  // Minimal test rows omit `capabilities`; `isNonChatModel` would throw on
+  // them. Chat endpoints are never non-chat, so only read capabilities when
+  // the endpoint check is inconclusive.
+  const first = model.endpointTypes?.[0]
+  const capabilities = (model as { capabilities?: unknown }).capabilities
+  const isNonChat = Array.isArray(capabilities)
+    ? isNonChatModel(model)
+    : first !== undefined && !isChatEndpointType(first)
+  return resolveCanonicalChatEndpoint(provider, model.endpointTypes, { isNonChat })
 }
 
 /** Model-side eligibility for a provider-native tool, compiled from the serving provider declaration. */
@@ -281,7 +493,7 @@ export function isServerToolModelEligible(
  */
 export function isBuiltinWebSearchAvailable(
   model: Model,
-  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools' | 'endpointConfigs'>,
   endpointType?: EndpointType
 ): boolean {
   return isBuiltinServerToolAvailable(model, provider, SERVER_TOOL.WEB_SEARCH, endpointType)
@@ -290,7 +502,7 @@ export function isBuiltinWebSearchAvailable(
 /** Effective provider-native URL-fetch availability for one provider-model pair. */
 export function isBuiltinWebFetchAvailable(
   model: Model,
-  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools' | 'endpointConfigs'>,
   endpointType?: EndpointType
 ): boolean {
   return isBuiltinServerToolAvailable(model, provider, SERVER_TOOL.URL_CONTEXT, endpointType)
@@ -298,11 +510,19 @@ export function isBuiltinWebFetchAvailable(
 
 function isBuiltinServerToolAvailable(
   model: Model,
-  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools' | 'endpointConfigs'>,
   toolId: ServerTool,
   endpointType?: EndpointType
 ): boolean {
   const endpoint = resolveServerToolEndpoint(model, provider, endpointType)
+  // CherryIN's Chat transport is an OpenAI-compatible language model, whose
+  // serializer discards provider-defined tools — a native web-search/url-context
+  // tool elected there would silently serve nothing and suppress the client
+  // fallback. CherryIN's Anthropic/Google/Responses transports do deliver
+  // provider tools, so only the Chat endpoint is withheld.
+  if (matchesPreset(provider, 'cherryin') && endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+    return false
+  }
   const declarations =
     provider.serverTools?.filter(
       (tool) =>
