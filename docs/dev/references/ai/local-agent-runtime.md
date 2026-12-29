@@ -78,6 +78,23 @@ connection and its native resume ID, even if the original connect is still
 pending. The first message locks the Agent and directory. Missing project
 directories fail explicitly.
 
+In the managed directory, local Claude Code and OpenCode skip project configuration
+so they cannot discover Cherry's shared `Agents/.claude/skills` mirror as project
+skills. Interactive sessions still load user-level skills and the skills attached
+to the Agent. Choosing an existing project preserves the CLI's project discovery.
+
+When a custom local Agent with native skill mounting reconnects to a task with
+history, Cherry lists the current skill names and folder aliases in the prompt.
+An empty list tells the model that all Cherry skills have been detached.
+
+Skill chips and `/skill` commands use the mounted descriptor path when available.
+Claude Code, OpenCode, and Kilo keep separate mount directories for each task.
+On reconnect, Cherry removes obsolete mounts for that task and leaves other
+tasks' mounts in place. When Claude Code requests approval to read a file from
+an inactive mount, Cherry declines the request without prompting the user.
+Home overlays expire with the CLI launch. Detaching a skill preserves the
+installed files and the conversation history. The CLI still controls file access.
+
 Local Code Mate tasks use `agent_list` and `agent_delegate`. Startup removes retired
 shell wrappers only when the installed skills are app-owned. User-owned copies
 are preserved. The Code Mate plugin lists the conditional CLI skills installed
