@@ -4,6 +4,7 @@ import type {
   LaunchpadSlot,
   PanelSlot,
   SettingsLabels,
+  SlotContributionBase,
   WorkspaceSourceSlot
 } from '@cherrystudio/protocol/domain/plugin-slots'
 
@@ -23,17 +24,26 @@ interface Artwork {
   readonly icon?: GenUiIconName
 }
 
-type Label = { readonly labelKey: string } | { /** @deprecated Use labelKey. */ readonly label: string }
-type Contribution = LabeledSlot & Artwork & Label
+type Contribution = LabeledSlot & Artwork & { readonly labelKey: string }
+
+/** Native controls call the publishing server's VcsRpcContract. A package opts into each placement separately. */
+interface VersionControlSlots {
+  readonly version: 1
+  readonly branch?: SlotContributionBase
+  readonly header?: SlotContributionBase & { readonly labelKey: string }
+  readonly summary?: SlotContributionBase & { readonly labelKey: string }
+  readonly clone?: WorkspaceSourceSlot
+  readonly projectSettings?: SlotContributionBase
+  readonly options?: SlotContributionBase & { readonly provisionerId: string }
+  readonly badge?: LabeledSlot & { readonly labelKey: string; readonly provisionerId: string }
+  readonly diff?: SlotContributionBase
+  readonly statusTitleKey?: string
+}
 
 /** A single activation publishes the entire set together. Page code belongs to an isolated guest. */
 export interface SurfaceDeclaration {
-  readonly routes?: readonly {
-    readonly id: string
-    /** @deprecated Use launchpad entries. */ readonly label?: string
-    readonly launchpad?: boolean
-    readonly icon?: GenUiIconName
-  }[]
+  readonly versionControl?: VersionControlSlots
+  readonly routes?: readonly { readonly id: string }[]
   readonly launchpad?: readonly (LaunchpadSlot & Artwork & { readonly route: string })[]
   readonly panel?: PanelSlot & Artwork & { readonly titleKey: string; readonly requiresWorkspace?: boolean }
   /** Labels are keys in these flat language bundles or literal text without a bundle. */
@@ -43,8 +53,7 @@ export interface SurfaceDeclaration {
   readonly settings?: SettingsLabels & { readonly schema: readonly SettingsFieldSchema[] }
   readonly badge?: Contribution
   readonly summary?: Contribution
-  readonly workspace?: Omit<WorkspaceSourceSlot, 'labelKey'> &
-    Label &
+  readonly workspace?: WorkspaceSourceSlot &
     Artwork & { readonly search: string; readonly empty: string; readonly more: string }
   /** A fixed route renders a shortcut. Omit it to publish a GenUI header with the reading. */
   readonly header?: Contribution & { readonly route?: string }

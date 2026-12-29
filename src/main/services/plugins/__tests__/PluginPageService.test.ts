@@ -58,10 +58,12 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute) {
       workspace,
       declaration: {
         workspace: workspace
-          ? { id: 'clone', label: 'Clone', search: 'Search', more: 'More', empty: 'None' }
+          ? { id: 'clone', labelKey: 'Clone', search: 'Search', more: 'More', empty: 'None' }
           : undefined,
-        header: { id: 'review', label: 'Review', route: 'list' },
-        routes: [{ id: 'list', label: 'List', launchpad: true }]
+        header: { id: 'review', labelKey: 'Review', route: 'list' },
+        routes: [{ id: 'list' }],
+        panel: { id: 'page', titleKey: 'Review' },
+        launchpad: [{ id: 'list', route: 'list', titleKey: 'List' }]
       },
       identity,
       preparePageAction,

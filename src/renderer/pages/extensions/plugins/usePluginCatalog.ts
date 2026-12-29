@@ -7,7 +7,6 @@ import {
   CodeXml,
   Files,
   FolderOpen,
-  GitBranch,
   Globe,
   Image,
   LayoutTemplate,
@@ -45,7 +44,6 @@ export function getPluginSettingsIcon(
   registered?: PluginIconDescriptor
 ): PluginIconDescriptor {
   if (!item.builtin) return registered ?? {}
-  if (item.id === 'builtin.vcs') return { icon: GitBranch }
   return registered ?? { icon: builtinPlugins[item.id]?.icon }
 }
 

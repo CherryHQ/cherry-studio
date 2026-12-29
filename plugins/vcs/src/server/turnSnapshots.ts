@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import fs from 'node:fs'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 
 import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -7,7 +7,7 @@ import type { PluginCacheHandle, ServerPluginLogger } from '@cherrystudio/plugin
 import type { AgentTurnAfterInput, AgentTurnBeforeInput } from '@cherrystudio/plugin-sdk/server/agent'
 
 import type { VcsProvider } from '../contract'
-import type { VcsTurnSnapshotsUpdatedPayload } from '../events'
+import type { VcsTurnSnapshotsUpdatedPayload } from '../contract/events'
 import { type VcsTurnSnapshotDto, type VcsTurnSnapshotIncompleteReason, VcsTurnSnapshotSchema } from './rpcContract'
 
 const DEFAULT_SNAPSHOT_MAX_FILES = 10_000
@@ -31,7 +31,7 @@ interface PendingTurnCapture {
 function normalizeWorkspaceKeyPath(workspacePath: string): string {
   const resolved = path.resolve(workspacePath)
   try {
-    return fs.realpathSync(resolved)
+    return realpathSync(resolved)
   } catch {
     return resolved
   }
