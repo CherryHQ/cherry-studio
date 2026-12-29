@@ -45,6 +45,7 @@
   "changes.scope.branch": "Změny",
   "changes.scope.commit": "Commit",
   "changes.scope.commits": "Commity",
+  "changes.scope.compare_branch": "Porovnat větev",
   "changes.scope.latest_turn": "Poslední tah",
   "changes.scope.no_commits": "Nebyly nalezeny žádné commity",
   "changes.scope.no_turns": "Zatím žádné tahy",

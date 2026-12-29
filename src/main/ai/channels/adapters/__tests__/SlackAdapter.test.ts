@@ -477,6 +477,24 @@ describe('SlackAdapter', () => {
 
   // ─── Slash Commands (from Socket Mode slash_commands) ─────
 
+  it('keeps inbound order while acknowledging slash commands immediately', async () => {
+    const adapter = await connectAdapter()
+    const order: string[] = []
+    adapter.on('message', () => order.push('message'))
+    adapter.on('command', () => order.push('new'))
+    const reaction = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(reaction.promise)
+
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'first' })
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: '' }, 'env-skipped')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    simulateSlashCommand({ command: '/new', channel_id: 'C0ALLOWED', user_id: USER1_ID })
+    expect(mockWsInstance!.send).toHaveBeenCalledWith(JSON.stringify({ envelope_id: 'env-cmd-1' }))
+    reaction.resolve(mockJsonResponse({ ok: true }))
+    await vi.waitFor(() => expect(order).toHaveLength(2))
+    expect(order).toEqual(['message', 'new'])
+  })
+
   it('emits command event for slash_commands envelope', async () => {
     const adapter = await connectAdapter()
     const commandSpy = vi.fn()

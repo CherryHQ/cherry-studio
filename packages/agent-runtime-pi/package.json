@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-pi",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Native Pi RPC sessions with HTTP MCP tools for a host-installed Pi CLI.",
   "license": "MIT",
   "repository": {
@@ -36,7 +36,7 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
     "@types/node": "^24.10.4",
     "tsdown": "0.23.8",
     "typescript": "7.1.2",

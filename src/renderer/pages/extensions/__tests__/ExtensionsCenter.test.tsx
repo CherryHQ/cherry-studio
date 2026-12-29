@@ -522,6 +522,50 @@ describe('ExtensionsAddMenu', () => {
 })
 
 describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it('binds the exact installed release to a separate update review and requires opt-in for added access', async () => {
+    const user = userEvent.setup()
+    const onInstalled = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={vi.fn()} onInstalled={onInstalled} />)
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    const target = { pluginId: 'cherry.github', version: '1.1.0', base }
+    const consent = { previewId: 'second', capabilityDigest: 'c'.repeat(64) }
+    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 4096 }])
+    await user.click(screen.getByRole('tab', { name: 'Official' }))
+    expect(await screen.findByText(/1\.0\.0.*1\.1\.0/)).toHaveTextContent(/4.*KB/)
+    mocks.ipcRequest.mockResolvedValueOnce({
+      ...target,
+      ...consent,
+      hostAccess: ['agent.sessions.create', 'agent.context.provide'],
+      denied: ['agent.context.provide'],
+      update: { base, added: ['agent.sessions.create'], removed: ['ui.worker'], timing: 'restart' }
+    })
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    const submit = await screen.findByRole('button', { name: 'Update' })
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
+    expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
+    expect(screen.getByText('ui.worker').closest('li')).toHaveTextContent('Removed')
+    expect(screen.getByText('agent.context.provide').closest('li')).toHaveTextContent('Disabled')
+    expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
+    expect(submit).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: /Allow/ }))
+    mocks.ipcRequest.mockResolvedValueOnce({
+      version: base.version,
+      installState: 'installed-enabled',
+      runtimeState: 'active'
+    })
+    await user.click(submit)
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledOnce())
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.confirm_update', {
+      ...consent,
+      acceptAdditionalAccess: true
+    })
+    expect(
+      mocks.ipcRequest.mock.calls.some(
+        ([route]) => route === 'plugin.official.confirm' || route === 'plugin.set_enabled'
+      )
+    ).toBe(false)
+  })
+
   it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
     const user = userEvent.setup()
     const onInstalled = vi.fn()

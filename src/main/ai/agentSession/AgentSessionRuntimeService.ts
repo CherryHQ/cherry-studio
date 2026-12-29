@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -7,6 +8,7 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
+import { isAgentFullAccessMode, requiresPermissionConfirmation } from '@cherrystudio/agent-runtime/cli'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
@@ -17,6 +19,7 @@ import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
@@ -105,9 +108,10 @@ import {
   getLocalAgentProtocol,
   getLocalPermissionChoice,
   getLocalSessionPermission,
-  isAcpLocalAgentProtocol,
   localAgentModelConfig,
   supportsPresetSubscriptionUsage,
+  type LocalAgentConfigOption,
+  type LocalAgentModelSelection,
   type LocalAgentRuntime,
   type LocalAgentNotice,
   type LocalAgentSessionInfo,
@@ -118,7 +122,7 @@ import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
   AgentTypeSchema,
   type AgentEntity,
@@ -132,6 +136,7 @@ import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
   createUniqueModelId,
+  ENDPOINT_TYPE,
   isUniqueModelId,
   parseUniqueModelId,
   UniqueModelIdSchema,
@@ -141,6 +146,7 @@ import {
 import {
   type AgentTaskEventPartData,
   getKnowledgeBaseIdsFromParts,
+  type RuntimeStatusPartData,
   stripContextHandoffPart
 } from '@shared/data/types/uiParts'
 import { stripEditDraftMetadata } from '@shared/data/types/uiParts'
@@ -162,7 +168,16 @@ import {
 } from '../observability'
 import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
-import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
+import {
+  buildLocalIdleSessionView,
+  closeLocalRuntimeWarmPools,
+  closeLocalRuntimeWarmSession,
+  invalidateLocalPresetCapabilities,
+  invalidateLocalWarmAgent,
+  prewarmLocalRuntimeSession,
+  supportsLocalInteractivePrewarm
+} from '../runtime/LocalRuntimeDriver'
+import { resolvePiModelEndpoint } from '../runtime/piDurable/gatewayModelBinding'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
@@ -229,7 +244,7 @@ import {
 import { AgentSessionUsageAttribution } from './AgentSessionUsageAttribution'
 import { childTimelines } from './childTimelines'
 import { validateEditedInput } from './editInput'
-import { resolveLocalContext, resolveLocalSessionBinding } from './localContext'
+import { resolveLocalContext, resolveLocalLaunch, resolveLocalSessionBinding } from './localContext'
 import {
   bindNativeInput,
   markLocalInput,
@@ -239,7 +254,12 @@ import {
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
-import { readHistoryForDirective, readSessionHistory } from './sessionHistory'
+import {
+  readHistoryForDirective,
+  readSessionHistory,
+  type ReadSessionHistoryNativeUsage,
+  type ReadSessionHistoryTargetModel
+} from './sessionHistory'
 import { previewSessionTransition, resolveTargetAgentRuntime, resolveTurnHandover } from './sessionTransition'
 import { isLiveRuntimeKind } from './threadOwnership'
 
@@ -259,6 +279,18 @@ type StandaloneCompactionResult =
 const ABANDONED_APPROVAL_ERROR = 'The runtime connection closed before this request was answered'
 
 export type { AgentSessionBusyReason, AgentSessionBusyScope, AgentSessionBusyState }
+
+export class ConfirmationRequiredError extends Error {
+  readonly code = 'CONFIRMATION_REQUIRED' as const
+  constructor(message: string) {
+    super(message)
+    this.name = 'ConfirmationRequiredError'
+  }
+}
+
+export type SessionModelSelectionInput =
+  | { kind: 'builtin'; modelId: UniqueModelId | null }
+  | { kind: 'local'; selection: LocalAgentModelSelection | null }
 
 function knowledgeScopeEquals(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false
@@ -518,6 +550,7 @@ type AgentSessionRuntimeEntry = {
   persistedMessageIds?: Set<string>
   contextUsageEpoch?: number
   contextUsageModel?: ExecutionId
+  activeLocalModelId?: string
   lastPublishedLocalSessionPayload?: unknown
 }
 
@@ -708,12 +741,19 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private readonly _onApprovalRequested = new Emitter<ApprovalRequestedEvent>()
   public readonly onApprovalRequested: Event<ApprovalRequestedEvent> = this._onApprovalRequested.event
+  private readonly _onFollowupsChanged = new Emitter<string>()
+  public readonly onFollowupsChanged: Event<string> = this._onFollowupsChanged.event
+  private readonly followupQueueRevisions = new Map<string, number>()
+  private readonly followupEditLocks = new Map<string, Promise<unknown>>()
   private readonly _onTurnTerminal = new Emitter<AgentSessionTurnTerminalEvent>()
   readonly onTurnTerminal: Event<AgentSessionTurnTerminalEvent> = this._onTurnTerminal.event
   private readonly _onInteractiveTurnStarted = new Emitter<{ sessionId: string }>()
   readonly onInteractiveTurnStarted: Event<{ sessionId: string }> = this._onInteractiveTurnStarted.event
   private readonly _onRuntimeIdle = new Emitter<{ sessionId: string }>()
   readonly onRuntimeIdle: Event<{ sessionId: string }> = this._onRuntimeIdle.event
+  private readonly _onLocalSessionUpdated = new Emitter<{ sessionId: string; view: LocalAgentSessionView }>()
+  public readonly onLocalSessionUpdated: Event<{ sessionId: string; view: LocalAgentSessionView }> =
+    this._onLocalSessionUpdated.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
   private readonly closingSessions = new Map<
@@ -729,7 +769,11 @@ export class AgentSessionRuntimeService extends BaseService {
   /** Async connection resources live outside the pure state; attempt ids reject stale completions. */
   private readonly connectionAttempts = new Map<
     AgentSessionRuntimeEntry,
-    { id: string; promise: Promise<boolean>; interrupt?: boolean }
+    { id: string; promise: Promise<boolean>; interrupt?: boolean; stage?: NonNullable<RuntimeStatusPartData> }
+  >()
+  private readonly connectionStageListeners = new Map<
+    AgentSessionRuntimeEntry,
+    Set<(stage: NonNullable<RuntimeStatusPartData>) => void>
   >()
   /** Promise resources for a rebuild-blocked connection; the state only owns the blocked phase. */
   private readonly backgroundWorkWaiters = new Map<
@@ -855,6 +899,9 @@ export class AgentSessionRuntimeService extends BaseService {
     )
     this.registerDisposable(
       agentSessionMessageService.onBranchSelected(({ sessionId, head }) => {
+        const entry = this.entries.get(sessionId)
+        if (entry) this.invalidateContextUsage(entry)
+        else application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId))
         this.selectBranchStream(sessionId, head)
         void this.refreshSessionGoal(sessionId, true).catch((error) =>
           logger.warn('Could not load goal for the selected branch', { sessionId, error })
@@ -1698,10 +1745,154 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  getFollowupQueueRevision(sessionId: string): number {
+    return this.followupQueueRevisions.get(sessionId) ?? 0
+  }
+
+  private getSteerableTurnContext(sessionId: string) {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping) return undefined
+    const execution = entry.runtimeState.execution
+    if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return undefined
+    const turn = execution.reply.turn
+    if (!turn.taskIds[0] || turn.headless || !this.isTurnLive(entry, turn)) return undefined
+    const connection = this.currentConnection(entry)
+    if (!connection?.threadInput?.steer?.submit || !connection.contextId || !entry.connectionGeneration) {
+      return undefined
+    }
+    const agent = agentService.getAgent(entry.agentId)
+    const latestEffectiveModel =
+      this.getAgentExecutionId(agent, this.readSessionModelOverride(sessionId)) ?? entry.modelId
+    if (turn.modelId !== latestEffectiveModel) return undefined
+    return { entry, turn, agent }
+  }
+
+  getActiveSteerableTurnId(sessionId: string): string | undefined {
+    return this.getSteerableTurnContext(sessionId)?.turn.turnId
+  }
+
+  getActiveSteerableTurnConfig(sessionId: string):
+    | {
+        turnId: string
+        reasoningEffort: ReasoningEffortOption
+        serviceTier: ServiceTierSelection
+        fastMode: boolean
+      }
+    | undefined {
+    const ctx = this.getSteerableTurnContext(sessionId)
+    if (!ctx) return undefined
+    return {
+      turnId: ctx.turn.turnId,
+      reasoningEffort: ctx.turn.reasoningEffort,
+      serviceTier: ctx.turn.serviceTier,
+      fastMode: ctx.turn.fastMode
+    }
+  }
+
+  canSteerFollowups(sessionId: string): boolean {
+    return this.getActiveSteerableTurnId(sessionId) !== undefined
+  }
+
+  canAcceptNativeSteer(
+    sessionId: string,
+    candidate: {
+      reasoningEffort?: ReasoningEffortOption
+      serviceTier?: ServiceTierSelection
+      fastMode?: boolean
+      knowledgeBaseIds?: readonly string[]
+      headless?: boolean
+    } = {}
+  ): boolean {
+    if (candidate.headless === true) return false
+    const ctx = this.getSteerableTurnContext(sessionId)
+    if (!ctx) return false
+    const reasoningEffort = candidate.reasoningEffort ?? 'default'
+    const serviceTier = candidate.serviceTier ?? 'standard'
+    const fastMode = candidate.fastMode === true
+    const configuredKnowledgeBaseIds = ctx.agent?.knowledgeBaseIds
+    return (
+      ctx.turn.reasoningEffort === reasoningEffort &&
+      ctx.turn.serviceTier === serviceTier &&
+      ctx.turn.fastMode === fastMode &&
+      knowledgeScopeEquals(
+        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, ctx.turn.knowledgeBaseIds),
+        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, candidate.knowledgeBaseIds ?? [])
+      )
+    )
+  }
+
+  private bumpFollowupQueueRevision(sessionId: string): number {
+    const next = (this.followupQueueRevisions.get(sessionId) ?? 0) + 1
+    this.followupQueueRevisions.set(sessionId, next)
+    this._onFollowupsChanged.fire(sessionId)
+    return next
+  }
+
+  async editFollowupAtomic(
+    sessionId: string,
+    inputId: string,
+    expectedRevision: number,
+    parts: CherryMessagePart[]
+  ): Promise<{ ok: true } | { ok: false; reason: 'conflict' | 'unavailable' }> {
+    if (this.isWriteQuiesced || this.isShuttingDown) return { ok: false, reason: 'unavailable' }
+    this.assertSessionWritable(sessionId)
+    const previous = this.followupEditLocks.get(sessionId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.then(() => current)
+    this.followupEditLocks.set(sessionId, tail)
+    await previous
+    try {
+      const entry = this.entries.get(sessionId)
+      if (entry?.stopping) await entry.stopping.settled
+      const currentEntry = this.entries.get(sessionId)
+      const connection = currentEntry ? this.currentConnection(currentEntry) : undefined
+      if (!currentEntry || currentEntry.closing || currentEntry.stopping || !connection?.changeFollowups) {
+        return { ok: false, reason: 'unavailable' }
+      }
+      const topicId = currentEntry.topicId
+      const token = randomUUID()
+      const editor: FollowupEditOwner = {
+        id: `headless:${token}`,
+        // Never steal an edit hold owned by another live editor (e.g. Desktop composer).
+        isLive: () => true
+      }
+      const begun = await this.changeFollowups(
+        topicId,
+        { type: 'begin-edit', inputId, revision: expectedRevision, token },
+        editor
+      )
+      if (!begun) return { ok: false, reason: 'conflict' }
+      try {
+        const edited = await this.changeFollowups(
+          topicId,
+          { type: 'edit', inputId, revision: expectedRevision, token, parts },
+          editor
+        )
+        if (!edited) {
+          await this.changeFollowups(topicId, { type: 'cancel-edit', inputId, token }, editor).catch(() => false)
+          return { ok: false, reason: 'conflict' }
+        }
+        return { ok: true }
+      } catch (error) {
+        await this.changeFollowups(topicId, { type: 'cancel-edit', inputId, token }, editor).catch(() => false)
+        throw error
+      }
+    } finally {
+      release()
+      if (this.followupEditLocks.get(sessionId) === tail) {
+        this.followupEditLocks.delete(sessionId)
+      }
+    }
+  }
+
   async changeFollowups(
     topicId: string,
     change: AgentSessionFollowupChange,
-    editor?: FollowupEditOwner
+    editor?: FollowupEditOwner,
+    fence?: { expectedTurnId?: string; verifyExecution?: () => boolean }
   ): Promise<boolean> {
     if (!isAgentSessionTopic(topicId) || this.isWriteQuiesced || this.isShuttingDown) return false
     const sessionId = extractAgentSessionId(topicId)
@@ -1713,9 +1904,11 @@ export class AgentSessionRuntimeService extends BaseService {
         return false
       const connection = this.currentConnection(entry)
       if (change.type === 'steer') {
+        if (fence?.verifyExecution && !fence.verifyExecution()) return false
         const execution = entry.runtimeState.execution
         if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return false
         const turn = execution.reply.turn
+        if (fence?.expectedTurnId !== undefined && turn.turnId !== fence.expectedTurnId) return false
         const inputId = turn.taskIds[0]
         if (!inputId || turn.headless || !this.isTurnLive(entry, turn)) return false
         return (await connection?.changeFollowups?.(change, { inputId, replyId: turn.runId })) ?? false
@@ -1852,7 +2045,12 @@ export class AgentSessionRuntimeService extends BaseService {
     return [...live, ...offline.filter(({ name }) => !liveNames.has(name))]
   }
 
-  async setLocalSessionInteractive(windowId: WindowId, sessionId: string, active: boolean): Promise<void> {
+  async setLocalSessionInteractive(
+    windowId: WindowId,
+    sessionId: string,
+    active: boolean,
+    options?: { prewarmOnly?: boolean }
+  ): Promise<void> {
     if (!active) {
       if (this.interactiveLocalSessions.get(windowId) === sessionId) this.releaseLocalSessionInterest(windowId)
       return
@@ -1860,7 +2058,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.isShuttingDown || this.isWriteQuiesced) return
     const session = agentSessionService.getConversationById(sessionId)
     const config = this.localConfigForSession(sessionId, session.agentId)
-    if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
+    if (!session.workspace?.path || !config?.enabled || !supportsLocalInteractivePrewarm(config.presetId)) return
 
     if (this.interactiveLocalSessions.get(windowId) !== sessionId) {
       this.releaseLocalSessionInterest(windowId)
@@ -1869,7 +2067,146 @@ export class AgentSessionRuntimeService extends BaseService {
     const entry = this.entries.get(sessionId)
     if (entry) this.clearIdleTimer(entry)
     await this.closingSessions.get(sessionId)?.promise
-    if (this.interactiveLocalSessions.get(windowId) === sessionId) await this.refreshSessionCommands(sessionId)
+    if (this.interactiveLocalSessions.get(windowId) !== sessionId) return
+    if (options?.prewarmOnly) {
+      const currentEntry = this.entries.get(sessionId)
+      if (currentEntry && this.currentConnection(currentEntry)) return
+      await this.prewarmLocalSession(sessionId)
+      return
+    }
+    await this.refreshSessionCommands(sessionId)
+  }
+
+  private async prewarmLocalSession(sessionId: string): Promise<void> {
+    const session = agentSessionService.getById(sessionId)
+    if (!session?.agentId || session.deletedAt || !session.workspace?.path) return
+    const launch = resolveLocalLaunch(sessionId, session.agentId, this.entries.get(sessionId)?.branchHead)
+    if (!launch?.config.enabled || !supportsLocalInteractivePrewarm(launch.config.presetId)) return
+    const agent = agentService.getAgent(session.agentId)
+    await prewarmLocalRuntimeSession(
+      {
+        sessionId,
+        agentId: session.agentId,
+        localTarget: launch.target,
+        ...(agent?.configuration?.permission_mode ? { localPermissionMode: agent.configuration.permission_mode } : {})
+      },
+      launch.config,
+      getSessionWorkingDirectory(session)
+    )
+  }
+
+  /** Window-free preparation for remote control inspection; interactive-prewarm runtimes only, bounded by normal idle TTL. */
+  async prepareLocalSessionControls(sessionId: string): Promise<LocalAgentSessionView> {
+    const session = agentSessionService.getConversationById(sessionId)
+    const config = this.localConfigForSession(sessionId, session.agentId)
+    if (!config?.enabled || !supportsLocalInteractivePrewarm(config.presetId)) {
+      return this.getLocalSessionView(sessionId)
+    }
+    if (this.isShuttingDown || this.isWriteQuiesced) throw new Error('Session writes are paused')
+    if (!session.workspace?.path) {
+      throw DataApiErrorFactory.invalidOperation('prepare local session controls', 'Session has no working directory')
+    }
+    await this.closingSessions.get(sessionId)?.promise
+    await this.ensureSessionConnection(sessionId)
+    return this.getLocalSessionView(sessionId)
+  }
+
+  assertFullAccessConfirmation(permissionMode: AgentPermissionMode | undefined, confirmedFullAccess?: boolean): void {
+    if (isAgentFullAccessMode(permissionMode) && confirmedFullAccess !== true) {
+      throw new ConfirmationRequiredError('Full access permission mode requires explicit confirmation')
+    }
+  }
+
+  /** Unified model setter handling built-in, live ACP, and idle/SDK local sessions with busy guards. */
+  async setSessionModel(sessionId: string, input: SessionModelSelectionInput): Promise<void> {
+    this.assertSessionWritable(sessionId)
+    const streamManager = application.getExisting?.('AiStreamManager') ?? application.get('AiStreamManager')
+    if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
+      throw new AgentSessionEditError('busy')
+    }
+    const session = agentSessionService.getConversationById(sessionId)
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : null
+    if (!agent) throw DataApiErrorFactory.notFound('Agent', session.agentId ?? '')
+
+    if (agent.type !== 'local') {
+      if (input.kind !== 'builtin') {
+        throw DataApiErrorFactory.invalidOperation(
+          'set session model',
+          'Built-in agent session requires a provider model selection'
+        )
+      }
+      agentSessionService.update(sessionId, { model: input.modelId })
+      const entry = this.entries.get(sessionId)
+      if (entry) {
+        const effectiveModel = this.getAgentExecutionId(agent, input.modelId)
+        if (effectiveModel && entry.modelId !== effectiveModel) {
+          entry.modelId = effectiveModel
+          this.invalidateContextUsage(entry)
+        }
+        await this.reconcileEntryConnection(entry, agent)
+      }
+      return
+    }
+
+    if (input.kind !== 'local') {
+      throw DataApiErrorFactory.invalidOperation(
+        'set session model',
+        'Local agent session requires a local model selection'
+      )
+    }
+    if (!agent.localRuntime?.enabled) {
+      throw DataApiErrorFactory.invalidOperation('set session model', 'Local agent is disabled')
+    }
+    const connection = this.localOptionConnection(sessionId)
+    if (
+      connection?.selectModel &&
+      input.selection?.kind === 'native' &&
+      !connection.localRuntime?.sourceModelViaGateway
+    ) {
+      await this.selectLocalSessionModel(sessionId, input.selection.modelId)
+      agentSessionService.updateLocalModel(sessionId, input.selection)
+      connection.syncLocalModelTarget?.(input.selection)
+      return
+    }
+
+    agentSessionService.updateLocalModel(sessionId, input.selection)
+    const entry = this.entries.get(sessionId)
+    if (entry) await this.reconcileEntryConnection(entry, agent)
+  }
+
+  getLocalSessionEffortOverride(sessionId: string): LocalAgentSessionOverrides['thoughtLevel'] | undefined {
+    return this.getLocalSessionOverrides(sessionId)?.thoughtLevel
+  }
+
+  setIdleLocalThoughtLevel(
+    sessionId: string,
+    effort: { configId: string; value: string; modelId?: string }
+  ): LocalAgentSessionView {
+    const streamManager = application.getExisting?.('AiStreamManager')
+    if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
+      throw new AgentSessionEditError('busy')
+    }
+    this.saveLocalSessionOverride(sessionId, { thoughtLevel: effort })
+    const updatedView = this.getLocalSessionView(sessionId)
+    application.getExisting?.('IpcApiService')?.broadcast('ai.local_agents.session_updated', {
+      sessionId,
+      ...updatedView
+    })
+    this._onLocalSessionUpdated.fire({ sessionId, view: updatedView })
+    return updatedView
+  }
+
+  saveLocalSessionEffortOverride(
+    sessionId: string,
+    effort: { configId: string; value: string; modelId?: string }
+  ): void {
+    this.saveLocalSessionOverride(sessionId, { thoughtLevel: effort })
   }
 
   private releaseLocalSessionInterest(windowId: WindowId): void {
@@ -1952,7 +2289,7 @@ export class AgentSessionRuntimeService extends BaseService {
       // the agent default so an agent edit can't clobber a session that pinned its own model.
       if (effectiveModel && entry.modelId !== effectiveModel) {
         entry.modelId = effectiveModel
-        this.invalidateContextUsage(entry)
+        this.invalidateContextUsage(entry, { clearPersisted: true })
       }
       reconciles.push(this.reconcileEntryConnection(entry, agent))
     }
@@ -2059,6 +2396,7 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     if (input.interactionWindowId) entry.interactionWindowId = input.interactionWindowId
 
+    let latestRuntimeStatusAdd: AgentPartChange | undefined
     const start = async (controller: NonNullable<AgentSessionRun['controller']>) => {
       try {
         this.clearIdleTimer(entry)
@@ -2084,8 +2422,52 @@ export class AgentSessionRuntimeService extends BaseService {
         // state transition atomically transfers that buffer to this exact turn before admission.
         this.applyRuntimeStateEvent(entry, { type: 'flush-transition', turn })
         if (!this.isTurnLive(entry, turn)) return
-        const connected = await this.ensureConnection(entry)
+        const runtimeStatusPartId = `${turn.runId}:runtime-status`
+        let runtimeStatusAdded = false
+        const emitRuntimeStatus = (stage: RuntimeStatusPartData) => {
+          if (!this.isTurnLive(entry, turn)) return
+          const part = { type: 'data-runtime-status' as const, id: 'runtime-status', data: stage }
+          const addPatch: AgentPartChange = {
+            type: 'part-add',
+            partId: runtimeStatusPartId,
+            placement: { messageId: turn.runId, pos: 0 },
+            archiveMessageId: turn.runId,
+            part
+          }
+          latestRuntimeStatusAdd = stage ? addPatch : undefined
+          if (!runtimeStatusAdded) {
+            runtimeStatusAdded = true
+            controller.part(addPatch)
+          } else {
+            controller.part({
+              type: 'part-put',
+              partId: runtimeStatusPartId,
+              archiveMessageId: turn.runId,
+              part
+            })
+          }
+          controller.enqueue({ type: 'data-runtime-status', id: 'runtime-status', data: stage })
+        }
+        const onStage = (stage: NonNullable<RuntimeStatusPartData>) => {
+          emitRuntimeStatus(stage)
+        }
+        let listeners = this.connectionStageListeners.get(entry)
+        if (!listeners) {
+          listeners = new Set()
+          this.connectionStageListeners.set(entry, listeners)
+        }
+        listeners.add(onStage)
+        const existingStage = this.connectionAttempts.get(entry)?.stage
+        if (existingStage) onStage(existingStage)
+        let connected = false
+        try {
+          connected = await this.ensureConnection(entry)
+        } finally {
+          listeners.delete(onStage)
+          if (listeners.size === 0) this.connectionStageListeners.delete(entry)
+        }
         if (!connected || !this.isCurrentEntry(entry) || !this.isTurnLive(entry, turn)) return
+        if (runtimeStatusAdded) emitRuntimeStatus(null)
         await this.admitTurn(entry, turn)
       } catch (error) {
         controller.error(error)
@@ -2100,7 +2482,14 @@ export class AgentSessionRuntimeService extends BaseService {
     const reconciled = new Emitter<readonly ExecutionPart[]>()
     return {
       kind: 'messages',
-      onPart: parts.event,
+      onPart: (listener) => {
+        const sub = parts.event(listener)
+        if (latestRuntimeStatusAdd) {
+          const snapshot = latestRuntimeStatusAdd
+          queueMicrotask(() => listener(snapshot))
+        }
+        return sub
+      },
       onMessageReconciled: reconciled.event,
       readParts: () => turn.projection?.replyEntries(turn.runId) ?? [],
       stream: new ReadableStream<MessageStreamEvent>({
@@ -2415,6 +2804,9 @@ export class AgentSessionRuntimeService extends BaseService {
   async closeSessionForArchive(sessionId: string): Promise<void> {
     await this.closeSession(sessionId)
     await application.get('ClaudeCodeWarmQueryManager').close(sessionId)
+    const session = this.tryGetSession(sessionId)
+    const sessionCwd = session?.workspace?.path ? getSessionWorkingDirectory(session) : undefined
+    await closeLocalRuntimeWarmSession(sessionId, sessionCwd)
     for (const entry of this.secondaryRoots.values()) {
       if (entry.sessionId === sessionId) await this.closeSecondary(entry)
     }
@@ -2546,6 +2938,17 @@ export class AgentSessionRuntimeService extends BaseService {
         if (candidate.sessionId !== sessionId) continue
         const reason = this.getEntryBusyReason(candidate, { includeBackground: true, excludeSlashCommandRequestId })
         if (reason) return { busy: true, reason }
+      }
+      const topicId = buildAgentSessionTopicId(sessionId)
+      const cachedDurableFollowups = application
+        .get('CacheService')
+        .getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))
+      const hasDurableFollowups = cachedDurableFollowups
+        ? cachedDurableFollowups.items.length > 0
+        : typeof agentSessionMessageService.stagedFollowups === 'function' &&
+          agentSessionMessageService.stagedFollowups(sessionId).length > 0
+      if (application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(topicId) || hasDurableFollowups) {
+        return { busy: true, reason: 'queued_followups' }
       }
       return { busy: false }
     }
@@ -3469,6 +3872,17 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
+      ...(entry.agentType === 'local'
+        ? {
+            onConnectionStage: (stage) => {
+              const currentAttempt = this.connectionAttempts.get(entry)
+              if (currentAttempt?.id === attemptId) currentAttempt.stage = stage
+              const listeners = this.connectionStageListeners.get(entry)
+              if (!listeners) return
+              for (const listener of listeners) listener(stage)
+            }
+          }
+        : {}),
       retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
     }
     const session = agentSessionService.getById(entry.sessionId)
@@ -3580,8 +3994,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const previousContextUsageModel = entry.contextUsageModel
     entry.contextUsageModel = modelId
     entry.usageCapture = connection.usageCapture
+    const preserveContextUsage = previousContextUsageModel === undefined || previousContextUsageModel === modelId
     this.resetConnectionRuntimeState(entry, connection, {
-      preserveContextUsage: previousContextUsageModel === undefined || previousContextUsageModel === modelId
+      preserveContextUsage,
+      clearPersistedContextUsage: !preserveContextUsage
     })
     this.publishRuntimeControls(entry, connection)
     if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry, connection)
@@ -3831,7 +4247,7 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'context-boundary': {
         entry.branchHead = event.anchor
-        this.invalidateContextUsage(entry)
+        this.invalidateContextUsage(entry, { clearPersisted: true })
         delete entry.goal
         application.get('AgentTaskNotificationService').invalidateShellWakeups({
           conversationId: terminalConversationId.parse(entry.sessionId),
@@ -3884,6 +4300,9 @@ export class AgentSessionRuntimeService extends BaseService {
           items: event.queue,
           paused: event.paused === true
         })
+        if (this.entries.get(entry.sessionId) === entry) {
+          this.bumpFollowupQueueRevision(entry.sessionId)
+        }
         for (const inputId of event.steerIds ?? []) {
           this.publishPendingSteer(entry, inputId, true, true)
           agentSessionMessageService.publishStagedFollowup(entry.sessionId, inputId)
@@ -4504,11 +4923,11 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
       return { accepted: false, reason: 'stale' }
     if (result.status === 'confirmed') {
-      this.invalidateContextUsage(entry)
       this.handleCompactionComplete(entry, {
         phase: 'agent-session',
         status: result.value?.compacted === false ? 'skipped' : 'done',
-        ...(result.value?.summary && { summary: result.value.summary })
+        ...(result.value?.summary && { summary: result.value.summary }),
+        ...(result.value?.firstKeptMessageId && { firstKeptMessageId: result.value.firstKeptMessageId })
       })
     } else if (result.status === 'unknown') {
       delete entry.compactionAnchorId
@@ -4611,6 +5030,7 @@ export class AgentSessionRuntimeService extends BaseService {
     parentId?: string
   ): void {
     if (entry.compactionAnchorId) return
+    // Fence transient live readings while compacting; clear persisted SQLite only once compaction commits.
     if (!parentId) this.invalidateContextUsage(entry)
     const startedAt = new Date().toISOString()
     entry.compactionAnchorId = crypto.randomUUID()
@@ -4724,6 +5144,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
 
     cache.setShared(key, part ? { status: 'idle', part } : { status: 'idle' })
+    if (anchor?.status === 'done') this.invalidateContextUsage(entry, { clearPersisted: true })
     void this.refreshContextUsage(entry)
   }
 
@@ -4797,10 +5218,17 @@ export class AgentSessionRuntimeService extends BaseService {
     return refresh.promise
   }
 
-  private invalidateContextUsage(entry: AgentSessionRuntimeEntry): void {
+  private invalidateContextUsage(entry: AgentSessionRuntimeEntry, options?: { clearPersisted?: boolean }): void {
     entry.prediction?.controller.abort()
     entry.contextUsageEpoch = (entry.contextUsageEpoch ?? 0) + 1
     application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
+    if (options?.clearPersisted) {
+      try {
+        agentSessionService.saveContextUsage(entry.sessionId, null)
+      } catch (error) {
+        logger.warn('Failed to clear persisted agent session context usage', { sessionId: entry.sessionId, error })
+      }
+    }
   }
 
   private persistSessionCost(entry: AgentSessionRuntimeEntry, snapshot: AgentSessionCostSnapshot): void {
@@ -4816,11 +5244,23 @@ export class AgentSessionRuntimeService extends BaseService {
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
     if (entry.contextUsageModel !== entry.modelId) return
-    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
+    const snapshot = {
       modelId: entry.modelId,
       sessionId: entry.sessionId,
       result
-    })
+    }
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), snapshot)
+    if (result.status === 'confirmed') {
+      try {
+        agentSessionService.saveContextUsage(entry.sessionId, {
+          ...(entry.modelId ? { modelId: entry.modelId } : {}),
+          sessionId: entry.sessionId,
+          result
+        })
+      } catch (error) {
+        logger.warn('Failed to persist agent session context usage', { sessionId: entry.sessionId, error })
+      }
+    }
   }
 
   /**
@@ -5233,11 +5673,13 @@ export class AgentSessionRuntimeService extends BaseService {
   private resetConnectionRuntimeState(
     entry: AgentSessionRuntimeEntry,
     connection: AgentRuntimeConnection,
-    options?: { preserveContextUsage?: boolean }
+    options?: { preserveContextUsage?: boolean; clearPersistedContextUsage?: boolean }
   ): void {
     if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
     delete entry.goal
-    if (!options?.preserveContextUsage) this.invalidateContextUsage(entry)
+    if (!options?.preserveContextUsage) {
+      this.invalidateContextUsage(entry, { clearPersisted: options?.clearPersistedContextUsage })
+    }
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'background', active: false })
     if (entry.runtimeState.execution.kind === 'autonomous-turn') {
       this.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
@@ -5253,8 +5695,12 @@ export class AgentSessionRuntimeService extends BaseService {
       if (kept?.length) cache.setShared(key, kept)
       else cache.deleteShared(key)
     }
-    if (connection.changeFollowups)
+    if (connection.changeFollowups) {
       cache.setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(entry.topicId), { items: [], paused: false })
+      if (this.entries.get(entry.sessionId) === entry) {
+        this.bumpFollowupQueueRevision(entry.sessionId)
+      }
+    }
     cache.setShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(entry.sessionId), [])
     cache.setShared(AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId), {})
   }
@@ -5344,14 +5790,40 @@ export class AgentSessionRuntimeService extends BaseService {
           })
         : undefined
 
+    const effectiveModelId = turn.modelId ?? entry.modelId
+    const targetModel = this.resolveHandoffTargetModel(db, effectiveModelId, entry.agentType)
+    let nativeUsage: ReadSessionHistoryNativeUsage | undefined
+    if (resolvedHandover?.history.kind === 'delta') {
+      const liveUsage = await connection.getContextUsage?.().catch(() => undefined)
+      if (liveUsage?.status === 'confirmed') {
+        nativeUsage = {
+          usedTokens: liveUsage.value.used?.tokens,
+          contextWindow: liveUsage.value.contextWindow
+        }
+      } else {
+        const cachedUsage = cache.getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
+        if (cachedUsage?.result.status === 'confirmed' && cachedUsage.modelId === effectiveModelId) {
+          nativeUsage = {
+            usedTokens: cachedUsage.result.value.used?.tokens,
+            contextWindow: cachedUsage.result.value.contextWindow
+          }
+        }
+      }
+    }
+    const historyOptions =
+      targetModel || nativeUsage
+        ? { ...(targetModel && { targetModel }), ...(nativeUsage && { nativeUsage }) }
+        : undefined
+
     const context = resolvedHandover
       ? await readHistoryForDirective(
           entry.sessionId,
           turn.userMessage.id,
           resolvedHandover.history,
-          connection.contextId
+          connection.contextId,
+          historyOptions
         )
-      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
+      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId, false, historyOptions)
     if (before) await before
     if (
       !this.isCurrentEntry(entry) ||
@@ -5393,6 +5865,29 @@ export class AgentSessionRuntimeService extends BaseService {
           error
         })
       }
+    }
+  }
+
+  private resolveHandoffTargetModel(
+    db: ReturnType<ReturnType<typeof application.get<'DbService'>>['getDb']>,
+    modelId?: string,
+    agentType?: string
+  ): ReadSessionHistoryTargetModel | undefined {
+    if (!modelId || !isUniqueModelId(modelId)) return undefined
+    try {
+      const model = modelService.findByIdTx?.(db, modelId)
+      if (!model) return undefined
+      const provider = providerService.getByProviderId(model.providerId)
+      if (!provider) return undefined
+      const endpointType =
+        agentType === 'pi-durable'
+          ? resolvePiModelEndpoint(provider, model).endpointType
+          : agentType === 'claude-code' && model.endpointTypes?.includes(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+            ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+            : undefined
+      return { provider, model, ...(endpointType && { endpointType }) }
+    } catch {
+      return undefined
     }
   }
 
@@ -5767,7 +6262,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const effectiveModel = this.getAgentExecutionId(liveAgent, sessionOverride)
     if (effectiveModel && effectiveModel !== entry.modelId) {
       entry.modelId = effectiveModel
-      this.invalidateContextUsage(entry)
+      this.invalidateContextUsage(entry, { clearPersisted: true })
     }
     const effectiveModelName =
       sessionOverride && sessionOverride !== liveAgent?.model
@@ -6106,6 +6601,20 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  private thoughtLevelModelMatches(
+    savedModelId: string | undefined,
+    liveModelId: string | undefined,
+    catalogModels: readonly { id: string; resolvedModel?: string }[] | undefined
+  ): boolean {
+    if (savedModelId === undefined || liveModelId === savedModelId) return true
+    if (!liveModelId || !catalogModels?.length) return false
+    return catalogModels.some(
+      (item) =>
+        (item.id === savedModelId && item.resolvedModel === liveModelId) ||
+        (item.resolvedModel === savedModelId && item.id === liveModelId)
+    )
+  }
+
   private async restoreLocalSessionOverrides(
     entry: AgentSessionRuntimeEntry,
     connection: AgentRuntimeConnection,
@@ -6117,13 +6626,17 @@ export class AgentSessionRuntimeService extends BaseService {
       saved.thoughtLevel &&
       connection.setThoughtLevel &&
       thoughtInfo &&
-      thoughtInfo.id === saved.thoughtLevel.configId &&
-      thoughtInfo.modelId === saved.thoughtLevel.modelId &&
+      (!saved.thoughtLevel.configId || thoughtInfo.id === saved.thoughtLevel.configId) &&
+      this.thoughtLevelModelMatches(
+        saved.thoughtLevel.modelId,
+        thoughtInfo.modelId,
+        connection.localSessionInfo?.models
+      ) &&
       thoughtInfo.currentValue !== saved.thoughtLevel.value &&
       thoughtInfo.options.some((option) => option.value === saved.thoughtLevel!.value)
     ) {
       try {
-        await connection.setThoughtLevel(saved.thoughtLevel.configId, saved.thoughtLevel.value)
+        await connection.setThoughtLevel(thoughtInfo.id, saved.thoughtLevel.value)
       } catch (error) {
         logger.warn('Failed to restore local session thought level override', error as Error, {
           sessionId: entry.sessionId,
@@ -6172,36 +6685,215 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async selectLocalSessionModel(sessionId: string, modelId: string) {
+    const entry = this.entries.get(sessionId)
     const connection = this.localOptionConnection(sessionId)
-    if (!connection?.selectModel || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
+    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
       throw new Error('Local agent session is unavailable or busy')
-    return connection.selectModel(modelId)
+    }
+    if (entry && connection?.selectModel) {
+      const previousModelId = entry.activeLocalModelId ?? connection.localSessionInfo?.activeModel?.id
+      const info = await connection.selectModel(modelId)
+      const nextModelId = info?.activeModel?.id ?? modelId
+      if (this.isCurrentEntry(entry) && nextModelId && nextModelId !== previousModelId) {
+        entry.activeLocalModelId = nextModelId
+        this.invalidateContextUsage(entry, { clearPersisted: true })
+      }
+      // Sync any persisted offline model override without bumping historyRevision so reconnect never reverts a newer live choice.
+      if (agentSessionService.getLocalModel(sessionId)) {
+        agentSessionService.updateLocalModel(sessionId, { kind: 'native', modelId })
+        connection.syncLocalModelTarget?.({ kind: 'native', modelId })
+      }
+      return info
+    }
+    const session = this.tryGetSession(sessionId)
+    const idleView = session ? this.localIdleView(sessionId, session.agentId) : { info: null }
+    const cached = idleView.info === null ? idleView.cachedInfo : undefined
+    if (!cached || cached.modelSelection !== 'selectable' || !cached.models.some((model) => model.id === modelId)) {
+      throw new Error('Local agent session is unavailable or busy')
+    }
+    agentSessionService.updateLocalModel(sessionId, { kind: 'native', modelId })
+    if (cached.activeModel?.id !== modelId) {
+      application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId))
+      agentSessionService.saveContextUsage(sessionId, null)
+    }
+    const updatedView = this.localIdleView(sessionId, session?.agentId)
+    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
+    this._onLocalSessionUpdated.fire({ sessionId, view: updatedView })
+    return (updatedView.info === null ? updatedView.cachedInfo : updatedView.info) ?? cached
   }
 
-  async setLocalConfigOption(sessionId: string, configId: string, value: string | boolean) {
-    const connection = this.localOptionConnection(sessionId)
-    if (!connection?.setConfigOption || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
-      throw new Error('Local agent session is unavailable or busy')
-    const info = await connection.setConfigOption(configId, value)
-    const option = info.configOptions?.find((item) => item.id === configId)
-    if (option?.application === 'session' && this.localOptionConnection(sessionId) === connection) {
-      this.saveLocalSessionOverride(sessionId, { configOption: { configId, value } })
+  private assertLocalConfigOptionAllowed(
+    targetOption: LocalAgentConfigOption | undefined,
+    configId: string,
+    value: string | boolean,
+    options?: { enforceRiskConfirmation?: boolean; confirmedRisk?: boolean }
+  ): void {
+    if (!options?.enforceRiskConfirmation) return
+    if (!targetOption) throw DataApiErrorFactory.notFound('ConfigOption', configId)
+    if (targetOption.type === 'boolean') {
+      if (typeof value !== 'boolean') {
+        throw DataApiErrorFactory.invalidOperation('set local config option', 'Boolean option requires a boolean value')
+      }
+      if (
+        targetOption.confirmationValue !== undefined &&
+        value === targetOption.confirmationValue &&
+        options.confirmedRisk !== true
+      ) {
+        throw new ConfirmationRequiredError('Confirming this high-risk option is required')
+      }
+    } else {
+      if (typeof value !== 'string') {
+        throw DataApiErrorFactory.invalidOperation('set local config option', 'Select option requires a string value')
+      }
+      const matched = targetOption.options
+        .flatMap((choice) => ('group' in choice ? choice.options : [choice]))
+        .find((choice) => choice.value === value)
+      if (!matched) {
+        throw DataApiErrorFactory.invalidOperation(
+          'set local config option',
+          'This session option value is no longer available'
+        )
+      }
+      if (requiresPermissionConfirmation(matched) && options.confirmedRisk !== true) {
+        throw new ConfirmationRequiredError('Confirming this high-risk option is required')
+      }
     }
-    return info
+  }
+
+  async setLocalConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string | boolean,
+    options?: { enforceRiskConfirmation?: boolean; confirmedRisk?: boolean }
+  ) {
+    const streamManager = application.getExisting?.('AiStreamManager')
+    if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
+      throw new AgentSessionEditError('busy')
+    }
+    const connection = this.localOptionConnection(sessionId)
+    if (connection?.setConfigOption) {
+      const targetOption = connection.localSessionInfo?.configOptions?.find((item) => item.id === configId)
+      this.assertLocalConfigOptionAllowed(targetOption, configId, value, options)
+      const info = await connection.setConfigOption(configId, value)
+      const option = info.configOptions?.find((item) => item.id === configId)
+      if (option?.application === 'session' && this.localOptionConnection(sessionId) === connection) {
+        this.saveLocalSessionOverride(sessionId, { configOption: { configId, value } })
+      }
+      return info
+    }
+    const session = this.tryGetSession(sessionId)
+    const idleView = session ? this.localIdleView(sessionId, session.agentId) : { info: null }
+    const cached = idleView.info === null ? idleView.cachedInfo : undefined
+    const option = cached?.configOptions?.find((item) => item.id === configId && !item.liveOnly)
+    if (!cached || !option) throw new Error('Local agent session is unavailable or busy')
+    this.assertLocalConfigOptionAllowed(option, configId, value, options)
+    this.saveLocalSessionOverride(sessionId, { configOption: { configId, value } })
+    const updatedView = this.localIdleView(sessionId, session?.agentId)
+    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
+    this._onLocalSessionUpdated.fire({ sessionId, view: updatedView })
+    return (updatedView.info === null ? updatedView.cachedInfo : updatedView.info) ?? cached
+  }
+
+  refreshIdleLocalSessionsForAgent(agentId: string): void {
+    const ipc = application.getExisting('IpcApiService')
+    if (!ipc) return
+    const visited = new Set<string>()
+    for (const sessionId of this.interactiveLocalSessions.values()) {
+      if (visited.has(sessionId)) continue
+      visited.add(sessionId)
+      if (this.localOptionConnection(sessionId)) continue
+      const session = agentSessionService.getById(sessionId)
+      if (session?.agentId !== agentId) continue
+      const view = this.localIdleView(sessionId, agentId)
+      ipc.broadcast('ai.local_agents.session_updated', { sessionId, ...view })
+    }
+  }
+
+  async onLocalPresetChanged(presetIds: readonly string[]): Promise<void> {
+    const uniquePresets = [...new Set(presetIds)]
+    for (const presetId of uniquePresets) {
+      invalidateLocalPresetCapabilities(presetId)
+    }
+    const matchingAgents = agentService
+      .listAgents()
+      .agents.filter(
+        (agent) =>
+          agent.type === 'local' && agent.localRuntime?.presetId && uniquePresets.includes(agent.localRuntime.presetId)
+      )
+    await Promise.allSettled(matchingAgents.map((agent) => invalidateLocalWarmAgent(agent.id)))
+    for (const agent of matchingAgents) {
+      this.refreshIdleLocalSessionsForAgent(agent.id)
+    }
+  }
+
+  private tryGetSession(sessionId: string) {
+    try {
+      return agentSessionService.getById(sessionId)
+    } catch {
+      return undefined
+    }
   }
 
   private localIdleView(sessionId: string, agentId?: string | null): LocalAgentSessionView {
     const config = this.localConfigForSession(sessionId, agentId)
     if (!config?.enabled) return { info: null }
     const metadata = this.localViewMetadata(config)
+    const isInteractivePrewarm = supportsLocalInteractivePrewarm(config.presetId)
+    const sessionModel = isInteractivePrewarm ? agentSessionService.getLocalModel(sessionId) : undefined
+    const preferredModelId =
+      sessionModel?.kind === 'native'
+        ? sessionModel.modelId
+        : !config.sourceModelViaGateway
+          ? config.nativeModel
+          : undefined
     const idleView = buildLocalIdleSessionView(config, {
-      isOrdinaryConversation: agentSessionService.isOrdinaryConversation(sessionId),
-      isConnecting: this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting'
+      isOrdinaryConversation: isInteractivePrewarm ? agentSessionService.isOrdinaryConversation(sessionId) : true,
+      isConnecting: this.entries.get(sessionId)?.runtimeState.connection.kind === 'connecting',
+      preferredModelId
     })
+    const overrides = this.getLocalSessionOverrides(sessionId)
+    let cachedInfo = idleView.cachedInfo
+    if (cachedInfo && overrides) {
+      const nextThought =
+        overrides.thoughtLevel &&
+        cachedInfo.thoughtLevel &&
+        (!overrides.thoughtLevel.configId || cachedInfo.thoughtLevel.id === overrides.thoughtLevel.configId) &&
+        this.thoughtLevelModelMatches(
+          overrides.thoughtLevel.modelId,
+          cachedInfo.thoughtLevel.modelId,
+          cachedInfo.models
+        ) &&
+        cachedInfo.thoughtLevel.options.some((option) => option.value === overrides.thoughtLevel!.value)
+          ? { ...cachedInfo.thoughtLevel, currentValue: overrides.thoughtLevel.value }
+          : cachedInfo.thoughtLevel
+      const nextConfigOptions =
+        overrides.configOptions && cachedInfo.configOptions
+          ? cachedInfo.configOptions.map((option) => {
+              const savedValue = overrides.configOptions?.[option.id]
+              if (savedValue === undefined || option.liveOnly) return option
+              if (option.type === 'boolean' && typeof savedValue === 'boolean') {
+                return { ...option, currentValue: savedValue }
+              }
+              if (option.type === 'select' && typeof savedValue === 'string') {
+                return { ...option, currentValue: savedValue }
+              }
+              return option
+            })
+          : cachedInfo.configOptions
+      cachedInfo = {
+        ...cachedInfo,
+        ...(nextThought ? { thoughtLevel: nextThought } : {}),
+        ...(nextConfigOptions ? { configOptions: nextConfigOptions } : {})
+      }
+    }
     return {
       ...metadata,
       info: null,
-      ...idleView
+      ...idleView,
+      ...(cachedInfo ? { cachedInfo } : {})
     }
   }
 
@@ -6210,8 +6902,14 @@ export class AgentSessionRuntimeService extends BaseService {
     const agent = agentService.getAgent(agentId)
     if (agent?.type !== 'local' || !agent.localRuntime?.enabled) return
     const branchHead = this.entries.get(sessionId)?.branchHead
-    if (resolveLocalContext(sessionId, branchHead)) {
-      return resolveLocalSessionBinding(sessionId, agentId, branchHead)
+    // Resolve decrypted provider credentials for fresh sessions too so cache keys match live launches.
+    try {
+      const resolved = resolveLocalSessionBinding(sessionId, agentId, branchHead)
+      if (resolved) return resolved
+    } catch {
+      if (resolveLocalContext(sessionId, branchHead)) {
+        return resolveLocalSessionBinding(sessionId, agentId, branchHead)
+      }
     }
     const sessionModel = agentSessionService.getLocalModel(sessionId)
     return sessionModel ? { ...agent.localRuntime, ...localAgentModelConfig(sessionModel) } : agent.localRuntime
@@ -6289,27 +6987,51 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async setLocalThoughtLevel(sessionId: string, configId: string, value: string, modelId?: string) {
-    const connection = this.localOptionConnection(sessionId)
-    if (!connection?.setThoughtLevel || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy)
-      throw new Error('Local agent session is unavailable or busy')
-    const effort = connection.localSessionInfo?.thoughtLevel
+    const streamManager = application.getExisting?.('AiStreamManager')
     if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
+      throw new AgentSessionEditError('busy')
+    }
+    const connection = this.localOptionConnection(sessionId)
+    if (connection?.setThoughtLevel) {
+      const effort = connection.localSessionInfo?.thoughtLevel
+      if (
+        !effort ||
+        effort.id !== configId ||
+        effort.modelId !== modelId ||
+        !effort.options.some((option) => option.value === value)
+      )
+        throw new Error('This session option is no longer available')
+      const info = await connection.setThoughtLevel(configId, value)
+      if (
+        this.localOptionConnection(sessionId) !== connection ||
+        info.thoughtLevel?.id !== configId ||
+        info.thoughtLevel.modelId !== modelId
+      )
+        throw new Error('This session option is no longer available')
+      if (info.thoughtLevel.currentValue === value)
+        this.saveLocalSessionOverride(sessionId, { thoughtLevel: { configId, value, modelId } })
+      return info
+    }
+    const session = this.tryGetSession(sessionId)
+    const idleView = session ? this.localIdleView(sessionId, session.agentId) : { info: null }
+    const cached = idleView.info === null ? idleView.cachedInfo : undefined
+    const effort = cached?.thoughtLevel
+    if (
+      !cached ||
       !effort ||
       effort.id !== configId ||
       effort.modelId !== modelId ||
       !effort.options.some((option) => option.value === value)
     )
-      throw new Error('This session option is no longer available')
-    const info = await connection.setThoughtLevel(configId, value)
-    if (
-      this.localOptionConnection(sessionId) !== connection ||
-      info.thoughtLevel?.id !== configId ||
-      info.thoughtLevel.modelId !== modelId
-    )
-      throw new Error('This session option is no longer available')
-    if (info.thoughtLevel.currentValue === value)
-      this.saveLocalSessionOverride(sessionId, { thoughtLevel: { configId, value, modelId } })
-    return info
+      throw new Error('Local agent session is unavailable or busy')
+    this.saveLocalSessionOverride(sessionId, { thoughtLevel: { configId, value, modelId } })
+    const updatedView = this.localIdleView(sessionId, session?.agentId)
+    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
+    this._onLocalSessionUpdated.fire({ sessionId, view: updatedView })
+    return (updatedView.info === null ? updatedView.cachedInfo : updatedView.info) ?? cached
   }
 
   getLocalSessionView(sessionId: string): LocalAgentSessionView {
@@ -6330,11 +7052,20 @@ export class AgentSessionRuntimeService extends BaseService {
     options?: { restoreUnavailable: true }
   ): void {
     if (this.isShuttingDown || entry.agentType !== 'local') return
+    const nextLocalModelId = info?.activeModel?.id
+    if (nextLocalModelId) {
+      if (entry.activeLocalModelId && entry.activeLocalModelId !== nextLocalModelId) {
+        this.invalidateContextUsage(entry, { clearPersisted: true })
+      }
+      entry.activeLocalModelId = nextLocalModelId
+    }
     const prediction = entry.prediction
     if (prediction?.localModelId && prediction.localModelId !== info?.activeModel?.id) prediction.controller.abort()
-    const view = info
+    const rawView: LocalAgentSessionView = info
       ? { ...this.localViewMetadata(this.currentConnection(entry)?.localRuntime, info), info }
       : this.localIdleView(entry.sessionId, entry.agentId)
+    // oxlint-disable-next-line no-restricted-globals -- Retained publication payload must own an immutable snapshot so in-place connection mutations cannot mask updates.
+    const view = structuredClone(rawView)
     const payload = {
       sessionId: entry.sessionId,
       ...view,
@@ -6343,6 +7074,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (isDeepStrictEqual(entry.lastPublishedLocalSessionPayload, payload)) return
     entry.lastPublishedLocalSessionPayload = payload
     application.get('IpcApiService').broadcast('ai.local_agents.session_updated', payload)
+    this._onLocalSessionUpdated.fire({ sessionId: entry.sessionId, view })
   }
 
   private shouldRetainWhileIdle(entry: AgentSessionRuntimeEntry): boolean {
@@ -6394,6 +7126,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const sessionIds = new Set([...this.entries.keys(), ...this.closingSessions.keys()])
     const closings = [...sessionIds].map((sessionId) => this.closeSession(sessionId))
     for (const entry of this.secondaryRoots.values()) closings.push(this.closeSecondary(entry))
+    closings.push(closeLocalRuntimeWarmPools())
     return Promise.allSettled(closings).then(() => undefined)
   }
 

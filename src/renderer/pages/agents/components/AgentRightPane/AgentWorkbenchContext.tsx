@@ -1050,6 +1050,7 @@ export function AgentWorkbenchProvider({
     seq: -1
   })
   const prevActiveFileKeyRef = useRef<string | null>(null)
+  const prevTerminalShowSeqRef = useRef(terminal?.showSeq ?? 0)
 
   // Promote saved restorable tool tabs once async startup capabilities (developerMode, plugins) finish hydrating.
   useLayoutEffect(() => {
@@ -1317,7 +1318,11 @@ export function AgentWorkbenchProvider({
     const fileSelectionChanged = prevActiveFileKeyRef.current !== activeFileKey
     prevActiveFileKeyRef.current = activeFileKey
 
+    const terminalShowSeq = terminal?.showSeq ?? 0
     const sessionChanged = prevObservedPanelRef.current.sessionId !== sessionId
+    const terminalShowChanged = !sessionChanged && prevTerminalShowSeqRef.current !== terminalShowSeq
+    prevTerminalShowSeqRef.current = terminalShowSeq
+
     const prevObservedOpen = prevObservedPanelRef.current.open
     const panelChanged =
       prevObservedOpen !== panel.presentationOpen ||
@@ -1332,6 +1337,7 @@ export function AgentWorkbenchProvider({
 
     const expected = expectedPanelSyncRef.current
     if (
+      !terminalShowChanged &&
       panelChanged &&
       expected &&
       expected.open === panel.presentationOpen &&
@@ -1413,10 +1419,21 @@ export function AgentWorkbenchProvider({
 
       if (targetKey) {
         const next = ensureAndActivateWorkbenchTab(dockStateRef.current, targetKey, 'right')
+        if (getTabGroup(next, targetKey) === 'right') claimRightWorkbench()
         dockStateRef.current = next
         setDockState(next)
         persistDockState(next)
       }
+      return
+    }
+
+    if (terminalShowChanged && terminal?.tabs.selectedTerminalId) {
+      const targetKey = `terminal:${terminal.tabs.selectedTerminalId}`
+      const next = ensureAndActivateWorkbenchTab(dockStateRef.current, targetKey, 'right')
+      if (getTabGroup(next, targetKey) === 'right') claimRightWorkbench()
+      dockStateRef.current = next
+      setDockState(next)
+      persistDockState(next)
       return
     }
 
@@ -1434,6 +1451,7 @@ export function AgentWorkbenchProvider({
       }
     }
   }, [
+    claimRightWorkbench,
     fileTabs,
     pages,
     panel.activePanelId,

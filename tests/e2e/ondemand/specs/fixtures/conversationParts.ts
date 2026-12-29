@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import type { CherryMessagePart } from '../../../../../src/shared/data/types/message'
 import type { CherryDataPartTypes } from '../../../../../src/shared/data/types/uiParts'
 
-type PersistedDataKind = Exclude<keyof CherryDataPartTypes, 'retry' | 'prompt-progress'>
+type PersistedDataKind = Exclude<keyof CherryDataPartTypes, 'retry' | 'prompt-progress' | 'runtime-status'>
 
 export const catalogueReport = [
   '## Catalogue review',

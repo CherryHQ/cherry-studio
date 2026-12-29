@@ -1050,6 +1050,21 @@ class ModelService {
    * The `Tx` suffix and tx-first argument match the service-layer convention
    * for methods that may be composed inside another service's transaction.
    */
+  findByIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, Model> {
+    const result = new Map<string, Model>()
+    const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
+    if (ids.length === 0) return result
+
+    const rows = selectWithProviderIdentity(tx).where(inArray(userModelTable.id, ids)).all()
+    for (const model of this.enrichRowsFromRegistryTx(
+      tx,
+      rows.filter((row) => this.isAvailable(row.model)).map((row) => row.model)
+    )) {
+      result.set(model.id, model)
+    }
+    return result
+  }
+
   getNamesByUniqueIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, string> {
     const result = new Map<string, string>()
     const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))

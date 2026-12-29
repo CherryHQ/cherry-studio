@@ -309,6 +309,7 @@ export function AgentModelControl({
         key={agent.id}
         agent={agent}
         info={localView?.info}
+        cachedInfo={localView?.info === null ? localView.cachedInfo : undefined}
         connecting={localView?.connecting}
         providerId={localView?.providerId}
         presetId={localView?.presetId}

@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.6.1
+
+### Patch Changes
+
+- [#30809](https://github.com/CherryHQ/cherry-studio/pull/30809) [`2f368d5`](https://github.com/CherryHQ/cherry-studio/commit/2f368d52ccfc4507f2d8bd0966d5b9001a04dbc1) Thanks [@SiinXu](https://github.com/SiinXu)! - Keep an overflowing header toolbar scrollable from its first control, and let hosts pass a `className` to `FilePreviewToolbarPortalHost` to size the toolbar slot.
+
 ## 0.6.0
 
 ### Minor Changes
