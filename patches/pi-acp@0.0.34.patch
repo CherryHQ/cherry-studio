@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792036e07cd 100755
+index 64758f0..d7bcaaf 100755
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -720,6 +720,7 @@ function toToolCallLocations(args, cwd, line) {
@@ -244,16 +244,179 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792
        return;
      }
      if (method === "notify") {
-@@ -1887,7 +1965,7 @@ function mergeCommands(a, b) {
+@@ -1887,12 +1965,170 @@ function mergeCommands(a, b) {
    }
    return out;
  }
 -var pkg = readNearestPackageJson(import.meta.url);
-+var pkg = { name: "pi-acp", version: "0.0.34-cherry.2" };
++var pkg = { name: "pi-acp", version: "0.0.34-cherry.3" };
++function parsePiSessionEntries(sessionFile) {
++  const raw = readFileSync6(sessionFile, "utf-8");
++  const lines = raw.split(/\r?\n/);
++  let header = null;
++  const entries = [];
++  for (const line0 of lines) {
++    const line = line0.trim();
++    if (!line) continue;
++    let parsed;
++    try {
++      parsed = JSON.parse(line);
++    } catch {
++      continue;
++    }
++    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
++    if (!header) {
++      if (parsed.type !== "session") return null;
++      header = parsed;
++      continue;
++    }
++    entries.push(parsed);
++  }
++  return header ? { header, entries } : null;
++}
++function readPiSessionLeafId(sessionFile) {
++  if (!sessionFile || !existsSync4(sessionFile)) return null;
++  const doc = parsePiSessionEntries(sessionFile);
++  if (!doc) return null;
++  for (let i = doc.entries.length - 1; i >= 0; i--) {
++    const id = doc.entries[i]?.id;
++    if (typeof id === "string" && id.length > 0) return id;
++  }
++  return null;
++}
++function generatePiEntryId(existingIds) {
++  for (let i = 0; i < 100; i++) {
++    const id = crypto.randomUUID().slice(0, 8);
++    if (!existingIds.has(id)) return id;
++  }
++  return crypto.randomUUID().replaceAll("-", "");
++}
++function forkPiSessionFile({ sourceSessionFile, targetCwd, cursorId }) {
++  const doc = parsePiSessionEntries(sourceSessionFile);
++  if (!doc) {
++    throw RequestError3.invalidParams(`Invalid Pi session file: ${sourceSessionFile}`);
++  }
++  const { header, entries } = doc;
++  const byId = /* @__PURE__ */ new Map();
++  const labelsById = /* @__PURE__ */ new Map();
++  const labelTimestampsById = /* @__PURE__ */ new Map();
++  for (const entry of entries) {
++    if (typeof entry.id === "string" && entry.id.length > 0) {
++      byId.set(entry.id, entry);
++    }
++    if (entry.type === "label" && typeof entry.targetId === "string" && entry.targetId.length > 0) {
++      if (typeof entry.label === "string" && entry.label.length > 0) {
++        labelsById.set(entry.targetId, entry.label);
++        labelTimestampsById.set(entry.targetId, typeof entry.timestamp === "string" ? entry.timestamp : new Date().toISOString());
++      } else {
++        labelsById.delete(entry.targetId);
++        labelTimestampsById.delete(entry.targetId);
++      }
++    }
++  }
++  let targetLeafId = null;
++  if (typeof cursorId === "string" && cursorId.length > 0) {
++    if (!byId.has(cursorId)) {
++      throw RequestError3.invalidParams(`Unknown cursorId: ${cursorId}`);
++    }
++    targetLeafId = cursorId;
++  } else {
++    for (let i = entries.length - 1; i >= 0; i--) {
++      const id = entries[i]?.id;
++      if (typeof id === "string" && id.length > 0) {
++        targetLeafId = id;
++        break;
++      }
++    }
++  }
++  if (!targetLeafId) {
++    throw RequestError3.invalidParams("Cannot fork empty Pi session");
++  }
++  const branch = [];
++  const seen = /* @__PURE__ */ new Set();
++  let current = byId.get(targetLeafId);
++  while (current && !seen.has(current.id)) {
++    seen.add(current.id);
++    branch.push(current);
++    current = typeof current.parentId === "string" && current.parentId.length > 0 ? byId.get(current.parentId) : void 0;
++  }
++  branch.reverse();
++  if (branch.length === 0) {
++    throw RequestError3.invalidParams(`Entry ${targetLeafId} not found`);
++  }
++  const pathWithoutLabels = [];
++  const replacementByLabelId = /* @__PURE__ */ new Map();
++  const pendingLabelIds = [];
++  let pathParentId = null;
++  for (const entry of branch) {
++    if (entry.type === "label") {
++      pendingLabelIds.push(entry.id);
++      continue;
++    }
++    for (const labelId of pendingLabelIds) {
++      replacementByLabelId.set(labelId, entry.id);
++    }
++    pendingLabelIds.length = 0;
++    pathWithoutLabels.push(
++      entry.type === "compaction"
++        ? {
++            ...entry,
++            parentId: pathParentId,
++            firstKeptEntryId:
++              entry.firstKeptEntryId === entry.id
++                ? entry.id
++                : replacementByLabelId.get(entry.firstKeptEntryId) ?? entry.firstKeptEntryId
++          }
++        : { ...entry, parentId: pathParentId }
++    );
++    pathParentId = entry.id;
++  }
++  const newSessionId = crypto.randomUUID();
++  const timestamp = new Date().toISOString();
++  const fileTimestamp = timestamp.replace(/[:.]/g, "-");
++  const safePath = `--${resolve2(targetCwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
++  const sessionDir = join3(getPiSessionsDir(), safePath);
++  mkdirSync(sessionDir, { recursive: true });
++  const newSessionFile = join3(sessionDir, `${fileTimestamp}_${newSessionId}.jsonl`);
++  const nextHeader = {
++    type: "session",
++    version: typeof header.version === "number" ? header.version : 3,
++    id: newSessionId,
++    timestamp,
++    cwd: targetCwd,
++    parentSession: sourceSessionFile
++  };
++  const pathEntryIds = new Set(pathWithoutLabels.map((e) => e.id));
++  const labelEntries = [];
++  let labelParentId = pathWithoutLabels[pathWithoutLabels.length - 1]?.id ?? null;
++  for (const [targetId, label] of labelsById) {
++    if (!pathEntryIds.has(targetId)) continue;
++    const id = generatePiEntryId(pathEntryIds);
++    pathEntryIds.add(id);
++    labelEntries.push({
++      type: "label",
++      id,
++      parentId: labelParentId,
++      timestamp: labelTimestampsById.get(targetId) ?? timestamp,
++      targetId,
++      label
++    });
++    labelParentId = id;
++  }
++  const content = [nextHeader, ...pathWithoutLabels, ...labelEntries].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
++  writeFileSync(newSessionFile, content, "utf-8");
++  return { sessionId: newSessionId, sessionFile: newSessionFile };
++}
  var PiAcpAgent = class {
    conn;
    sessions = new SessionManager();
-@@ -1973,9 +2051,19 @@ var PiAcpAgent = class {
+   store = new SessionStore();
+   restoringSessions = /* @__PURE__ */ new Map();
++  clientSupportsCursors = false;
+   dispose() {
+     this.sessions.disposeAll();
+   }
+@@ -1973,9 +2209,20 @@ var PiAcpAgent = class {
        this.restoringSessions.delete(sessionId);
      }
    }
@@ -267,13 +430,14 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792
    async initialize(params) {
      const supportedVersion = 1;
      const requested = params.protocolVersion;
++    this.clientSupportsCursors = params.clientCapabilities?.session?.cursors != null || rawClientSupportsCursors;
 +    this.sessions.createElicitation = params.clientCapabilities?.elicitation?.form
 +      ? (request) => this.conn.unstable_createElicitation(request)
 +      : undefined;
      return {
        protocolVersion: requested === supportedVersion ? requested : supportedVersion,
        agentInfo: {
-@@ -1989,6 +2077,7 @@ var PiAcpAgent = class {
+@@ -1989,6 +2236,7 @@ var PiAcpAgent = class {
          supportsTerminalAuthMeta: params?.clientCapabilities?._meta?.["terminal-auth"] === true
        }),
        agentCapabilities: {
@@ -281,7 +445,17 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792
          loadSession: true,
          mcpCapabilities: { http: false, sse: false },
          promptCapabilities: {
-@@ -2140,6 +2229,20 @@ var PiAcpAgent = class {
+@@ -2000,7 +2248,8 @@ var PiAcpAgent = class {
+           // **UNSTABLE** ACP capability used by Zed's codex-acp adapter.
+           // Enables a native session picker in clients that support it.
+           list: {},
+-          delete: {}
++          delete: {},
++          fork: {}
+         }
+       }
+     };
+@@ -2140,6 +2389,20 @@ var PiAcpAgent = class {
          const r = res && typeof res === "object" ? res : null;
          const tokensBefore = typeof r?.tokensBefore === "number" ? r.tokensBefore : null;
          const summary = typeof r?.summary === "string" ? r.summary : null;
@@ -302,7 +476,7 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792
          const headerLines = [
            `Compaction completed.${customInstructions ? " (custom instructions applied)" : ""}`,
            tokensBefore !== null ? `Tokens before: ${tokensBefore}` : null
-@@ -2494,9 +2597,14 @@ ${JSON.stringify(stats, null, 2)}`;
+@@ -2494,9 +2757,94 @@ ${JSON.stringify(stats, null, 2)}`;
          return { stopReason: "end_turn" };
        }
      }
@@ -312,15 +486,95 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792
 +    const result = await session.prompt(message, images, params._meta?.piAcp?.reportLastRequest === true);
 +    const outcome = typeof result === "string" ? { stopReason: result } : result;
 +    const stopReason = outcome.stopReason === "error" ? session.wasCancelRequested() ? "cancelled" : "end_turn" : outcome.stopReason;
++    if (stopReason !== "cancelled" && this.clientSupportsCursors) {
++      const leafId = await this.readActiveLeafId(session);
++      if (leafId) {
++        await this.conn.sessionUpdate({
++          sessionId: session.sessionId,
++          update: {
++            sessionUpdate: "cursor_update",
++            cursorId: leafId,
++            anchor: {
++              type: "agent_message",
++              messageId: leafId,
++              position: "after"
++            },
++            capabilities: { fork: {} }
++          }
++        });
++      }
++    }
 +    return {
 +      stopReason,
 +      ...(outcome.usage ? { usage: outcome.usage } : {}),
 +      ...(outcome.lastRequest ? { _meta: { piAcp: { lastRequest: outcome.lastRequest } } } : {})
 +    };
++  }
++  async readActiveLeafId(session, knownSessionFile) {
++    try {
++      const res = await session.proc.request({ type: "get_entries" });
++      if (res?.success && typeof res.data?.leafId === "string" && res.data.leafId.length > 0) {
++        return res.data.leafId;
++      }
++    } catch {
++    }
++    let sessionFile = knownSessionFile ?? this.store.get(session.sessionId)?.sessionFile ?? null;
++    if (!sessionFile) {
++      try {
++        const state = await session.proc.getState();
++        if (typeof state?.sessionFile === "string" && state.sessionFile.trim()) {
++          sessionFile = state.sessionFile;
++          this.store.upsert({ sessionId: session.sessionId, cwd: session.cwd, sessionFile });
++        }
++      } catch {
++      }
++    }
++    return readPiSessionLeafId(sessionFile);
++  }
++  async unstable_forkSession(params) {
++    if (!isAbsolute3(params.cwd)) {
++      throw RequestError3.invalidParams(`cwd must be an absolute path: ${params.cwd}`);
++    }
++    let stored = this.findStoredSession(params.sessionId);
++    const live = this.sessions.maybeGet(params.sessionId);
++    if (!stored && live) {
++      try {
++        const state = await live.proc.getState();
++        if (typeof state?.sessionFile === "string" && state.sessionFile.trim()) {
++          stored = { cwd: live.cwd, sessionFile: state.sessionFile };
++          this.store.upsert({ sessionId: params.sessionId, cwd: live.cwd, sessionFile: state.sessionFile });
++        }
++      } catch {
++      }
++    }
++    if (!stored || !existsSync4(stored.sessionFile)) {
++      throw new RequestError3(-32002, `Unknown sessionId: ${params.sessionId}`);
++    }
++    const rawCursorId =
++      typeof params.cursorId === "string" && params.cursorId.length > 0
++        ? params.cursorId
++        : typeof params._meta?.__piAcpCursorId === "string" && params._meta.__piAcpCursorId.length > 0
++          ? params._meta.__piAcpCursorId
++          : null;
++    let cursorId = rawCursorId;
++    if (!cursorId && live) {
++      cursorId = await this.readActiveLeafId(live, stored.sessionFile);
++    }
++    const forked = forkPiSessionFile({
++      sourceSessionFile: stored.sessionFile,
++      targetCwd: params.cwd,
++      cursorId
++    });
++    this.store.upsert({
++      sessionId: forked.sessionId,
++      cwd: params.cwd,
++      sessionFile: forked.sessionFile
++    });
++    return { sessionId: forked.sessionId };
    }
    async cancel(params) {
      const session = this.sessions.maybeGet(params.sessionId);
-@@ -2820,6 +2928,7 @@ async function getModelState(proc, pre) {
+@@ -2820,6 +3168,7 @@ async function getModelState(proc, pre) {
      }
    })();
    const model = state?.model;
@@ -328,3 +582,39 @@ index 64758f027a38a7ecbe7d6e05e88edcc72ee9f193..c57f2b14eab7e3b0a91f562fc23e2792
    if (model && typeof model === "object") {
      const provider = String(model.provider ?? "").trim();
      const id = String(model.id ?? "").trim();
+@@ -3076,7 +3425,34 @@ var output = new ReadableStream({
+     process.stdin.on("error", (err) => controller.error(err));
+   }
+ });
+-var stream = ndJsonStream(input, output);
++var rawClientSupportsCursors = false;
++var rawStream = ndJsonStream(input, output);
++var stream = {
++  writable: rawStream.writable,
++  readable: rawStream.readable.pipeThrough(
++    new TransformStream({
++      transform(message, controller) {
++        if (message && typeof message === "object" && "method" in message && message.params && typeof message.params === "object") {
++          if (message.method === "initialize" && message.params.clientCapabilities?.session?.cursors != null) {
++            rawClientSupportsCursors = true;
++          } else if (message.method === "session/fork" && typeof message.params.cursorId === "string" && message.params.cursorId.length > 0) {
++            // Preserve standard ACP cursorId across @agentclientprotocol/sdk@0.26.0 Zod parsing.
++            const meta = message.params._meta && typeof message.params._meta === "object" && !Array.isArray(message.params._meta) ? message.params._meta : {};
++            controller.enqueue({
++              ...message,
++              params: {
++                ...message.params,
++                _meta: { ...meta, __piAcpCursorId: message.params.cursorId }
++              }
++            });
++            return;
++          }
++        }
++        controller.enqueue(message);
++      }
++    })
++  )
++};
+ var agent = new AgentSideConnection((conn) => new PiAcpAgent(conn), stream);
+ function shutdown() {
+   try {

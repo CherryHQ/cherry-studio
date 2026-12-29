@@ -1,8 +1,58 @@
 #!/usr/bin/env node
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
+
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 const model = { id: 'fixture', provider: 'test', name: 'Fixture', contextWindow: 16000 }
+
+const sessionArgIdx = process.argv.indexOf('--session')
+let sessionFile = sessionArgIdx >= 0 ? process.argv[sessionArgIdx + 1] : null
+let sessionId = 'pi-test'
+let entries = []
+
+function ensureSessionFile() {
+  if (sessionFile && existsSync(sessionFile)) {
+    const lines = readFileSync(sessionFile, 'utf8')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+    if (lines[0]?.type === 'session') {
+      sessionId = lines[0].id
+      entries = lines.slice(1)
+    }
+    return
+  }
+  const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(process.env.HOME || '/tmp', '.pi', 'agent')
+  const safePath = `--${path
+    .resolve(process.cwd())
+    .replace(/^[/\\]/, '')
+    .replace(/[/\\:]/g, '-')}--`
+  const dir = path.join(agentDir, 'sessions', safePath)
+  mkdirSync(dir, { recursive: true })
+  sessionId = 'pi-test-' + randomUUID().slice(0, 8)
+  const ts = new Date().toISOString()
+  sessionFile = path.join(dir, `${ts.replace(/[:.]/g, '-')}_${sessionId}.jsonl`)
+  writeFileSync(
+    sessionFile,
+    JSON.stringify({ type: 'session', version: 3, id: sessionId, timestamp: ts, cwd: process.cwd() }) + '\n',
+    'utf8'
+  )
+}
+
+function appendEntry(entry) {
+  ensureSessionFile()
+  const parentId = entries.length > 0 ? entries[entries.length - 1].id : null
+  const record = { ...entry, id: randomUUID().slice(0, 8), parentId, timestamp: new Date().toISOString() }
+  entries.push(record)
+  appendFileSync(sessionFile, JSON.stringify(record) + '\n', 'utf8')
+  return record
+}
+
+ensureSessionFile()
+
 for await (const line of createInterface({ input: process.stdin })) {
   const request = JSON.parse(line)
   if (request.type === 'extension_ui_response') {
@@ -25,16 +75,20 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   const data =
     request.type === 'get_state'
-      ? { sessionId: 'pi-test', model, thinkingLevel: 'off' }
-      : request.type === 'get_available_models'
-        ? { models: [model] }
-        : request.type === 'get_available_thinking_levels'
-          ? { levels: ['off'] }
-          : request.type === 'get_session_stats'
-            ? { contextUsage: { tokens: 7000, contextWindow: model.contextWindow } }
-            : request.type === 'compact'
-              ? { summary: '## Retained Pi workspace', tokensBefore: 8100 }
-              : {}
+      ? { sessionId, sessionFile, model, thinkingLevel: 'off' }
+      : request.type === 'get_entries'
+        ? { entries, leafId: entries.length > 0 ? entries[entries.length - 1].id : null }
+        : request.type === 'get_messages'
+          ? { messages: entries.filter((e) => e.type === 'message').map((e) => e.message) }
+          : request.type === 'get_available_models'
+            ? { models: [model] }
+            : request.type === 'get_available_thinking_levels'
+              ? { levels: ['off'] }
+              : request.type === 'get_session_stats'
+                ? { contextUsage: { tokens: 7000, contextWindow: model.contextWindow } }
+                : request.type === 'compact'
+                  ? { summary: '## Retained Pi workspace', tokensBefore: 8100 }
+                  : {}
   emit({ type: 'response', id: request.id, command: request.type, success: true, data })
   if (request.type === 'abort') emit({ type: 'agent_settled' })
   if (request.type === 'prompt') {
@@ -73,6 +127,10 @@ for await (const line of createInterface({ input: process.stdin })) {
           }
         ]
       })
+    if (outcome !== 'error' && outcome !== 'cancel') {
+      appendEntry({ type: 'message', message: { role: 'user', content: outcome } })
+      appendEntry({ type: 'message', message: { role: 'assistant', content: `Reply to: ${outcome}` } })
+    }
     if (outcome === 'retry-success') end('error')
     if (outcome === 'multiple') end('stop')
     end(outcome === 'error' || outcome === 'cancel' ? 'error' : outcome === 'length' ? 'length' : 'stop')
