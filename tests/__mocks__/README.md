@@ -353,6 +353,7 @@ Database service providing access to the mock SQLite database.
 |--------|-----------|
 | `getDb` | `() => MockDb` |
 | `withWriteTx` | `<T>(fn: (tx) => T) => T` (synchronous, mirrors production) |
+| `withDomainTx` | `<T>(fn: (tx) => DomainTxResult<T>) => T` (synchronous, buffers nested events, discards on rollback, flushes FIFO via `domainEventBus` after outermost commit) |
 | `isReady` | `boolean` (getter) |
 
 ```typescript
@@ -367,7 +368,7 @@ MockMainDbServiceUtils.getDefaultMockDb()
 MockMainDbServiceUtils.setDb(customMockDb)
 ```
 
-> **`withWriteTx`**: once a real DB is attached (`setupTestDatabase()` → `setDb()`), delegates to `db.transaction(fn, { behavior: 'immediate' })` for real transaction semantics (rollback on throw, etc.); in pure-mock mode (default db, no `setDb()`) falls through to `fn(this.db)` — no mutex / BUSY retry. Use `vi.spyOn(dbServiceInstance, 'withWriteTx')` to inject custom behavior. Hand-rolled DbService mocks MUST include this method or production code throws `TypeError: dbService.withWriteTx is not a function`.
+> **`withWriteTx` / `withDomainTx`**: once a real DB is attached (`setupTestDatabase()` → `setDb()`), delegates to `db.transaction(fn, { behavior: 'immediate' })` (and savepoints for nested `withDomainTx`) for real transaction semantics (rollback on throw, etc.); in pure-mock mode (default db, no `setDb()`) falls through to `fn(this.db)` — no mutex / BUSY retry. `withDomainTx` also mirrors `DbService`'s readiness guard and post-commit `domainEventBus` dispatch. Use `vi.spyOn(dbServiceInstance, 'withWriteTx')` or `'withDomainTx'` to inject custom behavior. Hand-rolled DbService mocks MUST include these methods or production code throws `TypeError`.
 
 ---
 

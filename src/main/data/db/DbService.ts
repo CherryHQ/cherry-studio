@@ -15,6 +15,7 @@ import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
 import { hasPendingDatabaseUpgrade, runDatabaseUpgrade } from './databaseUpgrade'
+import { type DomainEvent, domainEventBus, type DomainTxResult } from './domainEvents'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
 import { seeders } from './seeding/seederRegistry'
@@ -47,6 +48,9 @@ export class DbService extends BaseService {
   private sqlite: Database.Database
   private db: DbType
   private pragmasConfigured = false
+  private domainTxDepth = 0
+  private activeDomainTx: DbOrTx | null = null
+  private pendingDomainEvents: DomainEvent[] = []
 
   constructor() {
     super()
@@ -310,6 +314,50 @@ export class DbService extends BaseService {
       throw new Error('Database is not initialized, please call init() first!')
     }
     return this.db.transaction(fn, { behavior: 'immediate' })
+  }
+
+  /**
+   * Run a synchronous domain write transaction that declares its post-commit
+   * domain events. Events are buffered across nested `withDomainTx` calls,
+   * discarded on rollback, and published FIFO through `domainEventBus` only
+   * after the outermost SQLite transaction commits.
+   */
+  public withDomainTx<T>(fn: (tx: DbOrTx) => DomainTxResult<T>): T {
+    if (!this.isReady) {
+      throw new Error('Database is not initialized, please call init() first!')
+    }
+
+    const savedEventCount = this.pendingDomainEvents.length
+    const previousTx = this.activeDomainTx
+    this.domainTxDepth += 1
+
+    let outcome: DomainTxResult<T>
+    try {
+      const runInsideTx = (tx: DbOrTx): DomainTxResult<T> => {
+        this.activeDomainTx = tx
+        return fn(tx)
+      }
+      outcome = previousTx
+        ? (previousTx as DbType).transaction(runInsideTx)
+        : this.db.transaction(runInsideTx, { behavior: 'immediate' })
+
+      if (outcome.events.length > 0) {
+        this.pendingDomainEvents.push(...outcome.events)
+      }
+    } catch (error) {
+      this.pendingDomainEvents.length = savedEventCount
+      throw error
+    } finally {
+      this.activeDomainTx = previousTx
+      this.domainTxDepth -= 1
+    }
+
+    if (this.domainTxDepth === 0 && this.pendingDomainEvents.length > 0) {
+      const flushed = this.pendingDomainEvents.splice(0)
+      domainEventBus.publish(flushed)
+    }
+
+    return outcome.result
   }
 
   /**
