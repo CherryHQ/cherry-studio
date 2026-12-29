@@ -190,6 +190,7 @@ jobs:
       - name: Build Windows
         if: fromJSON(inputs.target).platform == 'windows'
         run: |
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
           pnpm exec electron-builder --win --x64 --arm64 --publish never
           node scripts/packaging/build-win-rust-installer.js --arch x64,arm64
         env:

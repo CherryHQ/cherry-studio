@@ -160,8 +160,15 @@ describe('release target uploads', () => {
             sha256: createHash('sha256').update(bundleData).digest('hex'),
             size: bundleData.length
           },
-          files: [],
-          signature: { alg: 'ed25519', keyId: 'k1', sig: 'c2ln' }
+          files: [
+            {
+              path: 'Cherry Studio.exe',
+              size: 16,
+              sha256: createHash('sha256').update('electron').digest('hex'),
+              range: [0, 16]
+            }
+          ],
+          signature: { alg: 'ed25519', keyId: 'k1', sig: Buffer.alloc(64, 0xab).toString('base64') }
         })
       )
     }

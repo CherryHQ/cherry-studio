@@ -139,8 +139,10 @@ jobs:
       - name: Build Windows
         if: matrix.os == 'windows-2022'
         run: |
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
           pnpm build:win
         env:
+          CHERRY_INSTALLER_ALLOW_EPHEMERAL_KEYS: "1"
           ELECTRON_BUILDER_7Z_FILTER: BCJ
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max-old-space-size=8192

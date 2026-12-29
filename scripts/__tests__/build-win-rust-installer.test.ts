@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -8,6 +9,7 @@ import {
   APP_LOCAL_MSVC_DLLS,
   auditPeRuntimeHygiene,
   bundleAppLocalMsvcRuntime,
+  discoverVcCrtDirs,
   parseCliArgs,
   parsePeImportedDlls
 } from '../packaging/build-win-rust-installer.js'
@@ -97,11 +99,106 @@ describe('build-win-rust-installer', () => {
       writeFileSync(path.join(redistDir, dll), `dll:${dll}`)
     }
 
-    const copied = bundleAppLocalMsvcRuntime(unpackedDir, [redistDir])
+    const copied = bundleAppLocalMsvcRuntime(unpackedDir, [redistDir], { requireAll: true })
     expect(copied).toEqual(APP_LOCAL_MSVC_DLLS)
     for (const dll of APP_LOCAL_MSVC_DLLS) {
       expect(readFileSync(path.join(unpackedDir, dll), 'utf8')).toBe(`dll:${dll}`)
     }
+
+    // Missing DLLs fail loudly when requireAll is enabled.
+    const emptyUnpacked = path.join(dir, 'empty-unpacked')
+    mkdirSync(emptyUnpacked, { recursive: true })
+    expect(() => bundleAppLocalMsvcRuntime(emptyUnpacked, [], { requireAll: true })).toThrow(
+      'Missing required App-local MSVC 14.x runtime DLL(s)'
+    )
+  })
+
+  it('discovers VS 18 Microsoft.VC145.CRT ahead of older VC14x redistributable folders', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-vc145-'))
+    tempDirs.push(dir)
+    mkdirSync(path.join(dir, 'arm64', 'Microsoft.VC143.CRT'), { recursive: true })
+    mkdirSync(path.join(dir, 'arm64', 'Microsoft.VC145.CRT'), { recursive: true })
+    expect(discoverVcCrtDirs(dir, 'arm64')).toEqual([
+      path.join(dir, 'arm64', 'Microsoft.VC145.CRT'),
+      path.join(dir, 'arm64', 'Microsoft.VC143.CRT')
+    ])
+  })
+
+  it('matches the real cherry-packager CLI for keygen --json, pack, and build-setup', () => {
+    const repoRoot = path.resolve(__dirname, '../..')
+    const workspaceDir = path.join(repoRoot, 'native', 'win-installer')
+    const ext = process.platform === 'win32' ? '.exe' : ''
+    const debugPackager = path.join(workspaceDir, 'target', 'debug', `cherry-packager${ext}`)
+    if (!statSync(debugPackager, { throwIfNoEntry: false })?.isFile()) {
+      execFileSync('cargo', ['build', '--bin', 'cherry-packager'], { cwd: workspaceDir, stdio: 'pipe' })
+    }
+
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-packager-cli-'))
+    tempDirs.push(dir)
+    const unpackedDir = path.join(dir, 'win-unpacked')
+    const distDir = path.join(dir, 'dist')
+    mkdirSync(path.join(unpackedDir, 'resources'), { recursive: true })
+    mkdirSync(distDir, { recursive: true })
+    writeFileSync(path.join(unpackedDir, 'Cherry Studio.exe'), 'electron-bin')
+    writeFileSync(path.join(unpackedDir, 'resources', 'app.asar'), 'asar-payload')
+    const launcherBin = path.join(dir, 'launcher.exe')
+    const updaterBin = path.join(dir, 'updater.exe')
+    const setupStub = path.join(dir, 'setup-stub.exe')
+    writeFileSync(launcherBin, 'stub-bin')
+    writeFileSync(updaterBin, 'updater-bin')
+    writeFileSync(setupStub, 'setup-stub-bin')
+
+    const keygenRaw = execFileSync(debugPackager, ['keygen', '--json'], { encoding: 'utf8' })
+    const keys = JSON.parse(keygenRaw)
+    expect(keys.publicKeyB64).toBeTruthy()
+    expect(keys.privateKeyB64).toBeTruthy()
+
+    const bundlePath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-update.csbundle')
+    const manifestPath = path.join(distDir, 'latest-win-x64-manifest.json')
+    const setupPath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-setup.exe')
+
+    execFileSync(debugPackager, [
+      'pack',
+      '--input-dir',
+      unpackedDir,
+      '--output-bundle',
+      bundlePath,
+      '--output-manifest',
+      manifestPath,
+      '--version',
+      '2.3.0',
+      '--arch',
+      'x64',
+      '--channel',
+      'latest',
+      '--launcher-bin',
+      launcherBin,
+      '--updater-bin',
+      updaterBin,
+      '--private-key-b64',
+      keys.privateKeyB64,
+      '--key-id',
+      'contract-test'
+    ])
+
+    execFileSync(debugPackager, [
+      'build-setup',
+      '--setup-stub',
+      setupStub,
+      '--bundle',
+      bundlePath,
+      '--manifest',
+      manifestPath,
+      '--output',
+      setupPath
+    ])
+
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    expect(manifest.schemaVersion).toBe(1)
+    expect(manifest.version).toBe('2.3.0')
+    expect(manifest.files.length).toBeGreaterThanOrEqual(2)
+    expect(Buffer.from(manifest.signature.sig, 'base64').length).toBe(64)
+    expect(statSync(setupPath).size).toBeGreaterThan(statSync(setupStub).size)
   })
 
   it('parses CLI architecture and preview options', () => {

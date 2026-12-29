@@ -146,45 +146,85 @@ function collectPeFiles(rootDir) {
   return results
 }
 
+function discoverVcCrtDirs(baseRedistDir, archDir) {
+  const archRoot = path.join(baseRedistDir, archDir)
+  if (!fs.statSync(archRoot, { throwIfNoEntry: false })?.isDirectory()) return []
+  return fs
+    .readdirSync(archRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^Microsoft\.VC14\d+\.CRT$/i.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    .map((name) => path.join(archRoot, name))
+}
+
 function defaultMsvcRedistSearchDirs(arch) {
   const dirs = []
+  const archDir = arch === 'arm64' ? 'arm64' : 'x64'
   const explicit = process.env.CHERRY_MSVC_REDIST_DIR?.trim()
   if (explicit) dirs.push(explicit)
 
   const vcToolsRedist = process.env.VCToolsRedistDir?.trim()
   if (vcToolsRedist) {
-    const archDir = arch === 'arm64' ? 'arm64' : 'x64'
-    dirs.push(path.join(vcToolsRedist, archDir, 'Microsoft.VC143.CRT'))
-    dirs.push(path.join(vcToolsRedist, archDir, 'Microsoft.VC142.CRT'))
+    dirs.push(...discoverVcCrtDirs(vcToolsRedist, archDir))
   }
 
-  if (process.platform === 'win32' && arch === process.arch) {
-    const systemRoot = process.env.SystemRoot || 'C:\\Windows'
-    dirs.push(path.join(systemRoot, 'System32'))
+  // Scan standard Visual Studio 18 / 2022 redistributable directories on Windows runners so
+  // both x64 and cross-compiled arm64 builds find VC145/VC144/VC143/VC142 CRT DLLs without vcvarsall.
+  if (process.platform === 'win32') {
+    const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
+    for (const vsVer of ['18', '2022']) {
+      for (const edition of ['Enterprise', 'Professional', 'Community', 'BuildTools']) {
+        const msvcRoot = path.join(programFiles, 'Microsoft Visual Studio', vsVer, edition, 'VC', 'Redist', 'MSVC')
+        if (!fs.statSync(msvcRoot, { throwIfNoEntry: false })?.isDirectory()) continue
+        const versions = fs
+          .readdirSync(msvcRoot, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && /^\d/.test(e.name))
+          .map((e) => e.name)
+          .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+        for (const ver of versions) {
+          dirs.push(...discoverVcCrtDirs(path.join(msvcRoot, ver), archDir))
+        }
+      }
+    }
+    if (arch === process.arch) {
+      const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+      dirs.push(path.join(systemRoot, 'System32'))
+    }
   }
-  return dirs
+  return [...new Set(dirs)]
 }
 
 /**
  * Copy App-local MSVC 14.x runtime DLLs next to `Cherry Studio.exe` inside `unpackedDir` so
  * native Node addons never depend on a machine-wide VC++ Redistributable installer.
  */
-function bundleAppLocalMsvcRuntime(unpackedDir, searchDirs) {
+function bundleAppLocalMsvcRuntime(unpackedDir, searchDirs, { requireAll = false } = {}) {
   const copied = []
+  const missing = []
   for (const dll of APP_LOCAL_MSVC_DLLS) {
     const dst = path.join(unpackedDir, dll)
     if (fs.existsSync(dst)) {
       copied.push(dll)
       continue
     }
+    let found = false
     for (const dir of searchDirs) {
       const candidate = path.join(dir, dll)
       if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
         fs.copyFileSync(candidate, dst)
         copied.push(dll)
+        found = true
         break
       }
     }
+    if (!found) missing.push(dll)
+  }
+  if (requireAll && missing.length > 0) {
+    throw new Error(
+      `Missing required App-local MSVC 14.x runtime DLL(s): ${missing.join(', ')}. ` +
+        `Searched: ${searchDirs.length > 0 ? searchDirs.join(', ') : '(none)'}. ` +
+        `Set CHERRY_MSVC_REDIST_DIR or VCToolsRedistDir to a directory containing the target architecture CRT DLLs.`
+    )
   }
   return copied
 }
@@ -196,17 +236,18 @@ function resolveSigningKeys({ preview = false, packagerBin }) {
   if (pub && priv) {
     return { publicKeyB64: pub, privateKeyB64: priv, keyId }
   }
-  if (!preview) {
+  const allowEphemeral = preview || process.env.CHERRY_INSTALLER_ALLOW_EPHEMERAL_KEYS === '1'
+  if (!allowEphemeral) {
     throw new Error(
-      'CHERRY_INSTALLER_PUBLIC_KEY_B64 and CHERRY_INSTALLER_PRIVATE_KEY_B64 are required for Windows release builds (pass --preview for ephemeral preview keys)'
+      'CHERRY_INSTALLER_PUBLIC_KEY_B64 and CHERRY_INSTALLER_PRIVATE_KEY_B64 are required for Windows release builds (pass --preview or set CHERRY_INSTALLER_ALLOW_EPHEMERAL_KEYS=1 for ephemeral keys)'
     )
   }
-  const output = execFileSync(packagerBin, ['keygen'], { encoding: 'utf8' })
+  const output = execFileSync(packagerBin, ['keygen', '--json'], { encoding: 'utf8' })
   const parsed = JSON.parse(output)
   return {
     publicKeyB64: parsed.publicKeyB64,
     privateKeyB64: parsed.privateKeyB64,
-    keyId: 'preview-ephemeral'
+    keyId: preview ? 'preview-ephemeral' : 'nightly-ephemeral'
   }
 }
 
@@ -270,7 +311,9 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
   for (const bin of [launcherBin, updaterBin, setupStubBin]) {
     auditPeRuntimeHygiene(bin, { requireStaticCrt: true })
   }
-  bundleAppLocalMsvcRuntime(unpackedDir, defaultMsvcRedistSearchDirs(arch))
+  bundleAppLocalMsvcRuntime(unpackedDir, defaultMsvcRedistSearchDirs(arch), {
+    requireAll: process.platform === 'win32'
+  })
   for (const peFile of collectPeFiles(unpackedDir)) {
     auditPeRuntimeHygiene(peFile, { requireStaticCrt: false })
   }
@@ -392,6 +435,8 @@ module.exports = {
   auditPeRuntimeHygiene,
   buildWindowsRustInstallerForArch,
   bundleAppLocalMsvcRuntime,
+  defaultMsvcRedistSearchDirs,
+  discoverVcCrtDirs,
   parseCliArgs,
   parsePeImportedDlls
 }
