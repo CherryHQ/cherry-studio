@@ -17,6 +17,7 @@ import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 
 import { resolveEffectiveEndpoint } from '../provider/endpoint'
+import { getCustomParameters } from '../utils/reasoning'
 
 const logger = loggerService.withContext('ai:outputReservation')
 
@@ -64,6 +65,21 @@ export function resolveRawCustomMaxOutputTokens(
 }
 
 /**
+ * Numeric output cap a model declares through its custom parameters: the
+ * standard `maxOutputTokens` slot wins, else a raw wire field (see
+ * {@link resolveRawCustomMaxOutputTokens}). This mirrors the extraction
+ * `buildAgentParams` performs, so paths that run before request construction
+ * (turn-start durable compaction) reserve the same room as the request the
+ * in-loop hook later budgets against. Callers that already hold the resolved
+ * request limit should prefer that instead of re-resolving from the model.
+ */
+export function resolveModelCustomMaxOutputTokens(model: Pick<Model, 'customParameters'>): number | undefined {
+  const customParameters = getCustomParameters(model)
+  if (typeof customParameters.maxOutputTokens === 'number') return customParameters.maxOutputTokens
+  return resolveRawCustomMaxOutputTokens(customParameters)
+}
+
+/**
  * The `max_tokens` this request will put on the wire, or `undefined` when it
  * will send none. Precedence: explicit call override → custom parameter →
  * the assistant's own limit when enabled → the model's ceiling, but only on the
@@ -95,9 +111,9 @@ export function resolveRequestedMaxOutputTokens(
  * ends. `undefined` only when no model would send `max_tokens`.
  *
  * Used by the durable compaction path, which runs before `buildAgentParams` and
- * so has to resolve the assistant and endpoint itself. Both lookups are
- * synchronous (better-sqlite3); a missing row degrades to "no reservation"
- * rather than failing the turn.
+ * so has to resolve the assistant, endpoint, and model custom limits itself. Both
+ * lookups are synchronous (better-sqlite3); a missing row degrades to "no
+ * reservation" rather than failing the turn.
  */
 export function resolveOutputReservation(
   assistantId: string | undefined,
@@ -106,7 +122,13 @@ export function resolveOutputReservation(
   const assistant = loadAssistant(assistantId)
   let largest: number | undefined
   for (const model of models) {
-    const reservation = resolveRequestedMaxOutputTokens(undefined, undefined, assistant, model, endpointTypeOf(model))
+    const reservation = resolveRequestedMaxOutputTokens(
+      undefined,
+      resolveModelCustomMaxOutputTokens(model),
+      assistant,
+      model,
+      endpointTypeOf(model)
+    )
     if (reservation !== undefined && (largest === undefined || reservation > largest)) largest = reservation
   }
   return largest

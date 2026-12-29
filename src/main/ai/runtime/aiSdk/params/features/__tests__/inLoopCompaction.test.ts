@@ -58,6 +58,7 @@ const scope = (overrides: {
   compressEnabled?: boolean
   thresholdPercent?: number
   requestedMaxOutputTokens?: number
+  customParameters?: Array<{ name: string; type: 'number'; value: number }>
   compressionModel?: unknown
   adapterFamily?: string
 }) =>
@@ -67,7 +68,7 @@ const scope = (overrides: {
       contextOwner: overrides.contextOwner
     },
     requestedMaxOutputTokens: overrides.requestedMaxOutputTokens,
-    model: { id: 'prov::model', contextWindow: overrides.contextWindow },
+    model: { id: 'prov::model', contextWindow: overrides.contextWindow, customParameters: overrides.customParameters },
     provider: provider(overrides.adapterFamily),
     contextSettings: {
       enabled: overrides.enabled ?? true,
@@ -329,6 +330,22 @@ describe('inLoopCompactionFeature', () => {
     )
 
     // 60k fits below 80% of the raw 100k window, but exceeds 80% of the 60k input room.
+    expect(await prepareStep({ messages: [userMessage(60_000)] } as any)).toEqual({ messages: compacted })
+  })
+
+  it('compacts against a raw custom max_tokens cap when no resolved request limit is carried', async () => {
+    compactModelMessages.mockClear()
+    const compacted = [userMessage(10)]
+    compactModelMessages.mockResolvedValue(compacted)
+    const prepareStep = getPrepareStep(
+      scope({
+        chatId: 'topic-1',
+        contextWindow: CONTEXT_WINDOW,
+        customParameters: [{ name: 'max_tokens', type: 'number', value: 40_000 }]
+      })
+    )
+
+    // Same 60k history: over 80% of the 60k input room the raw cap leaves.
     expect(await prepareStep({ messages: [userMessage(60_000)] } as any)).toEqual({ messages: compacted })
   })
 

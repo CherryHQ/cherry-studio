@@ -310,6 +310,21 @@ describe('resolveInFlightTruncateThreshold', () => {
   )
 })
 
+describe('buildContextOptions — output reservation', () => {
+  it('sizes the truncate threshold off the room a raw custom max_tokens leaves', () => {
+    const scope = makeScope({
+      contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, truncateThreshold: 100_000 },
+      model: {
+        contextWindow: 100_000,
+        customParameters: [{ name: 'max_tokens', type: 'number', value: 40_000 }]
+      }
+    })
+    // Input room is 60k, not the raw 100k window: 60k * 0.1 * 3 chars = 18k.
+    // Without the reservation this would be 30k of the full window.
+    expect(buildContextOptions(scope)!.truncate?.threshold).toBe(18_000)
+  })
+})
+
 describe('buildContextOptions — models without a contextWindow', () => {
   it('omits contextWindow and keeps the character threshold instead of emitting NaN', () => {
     const scope = makeScope({ model: { contextWindow: undefined } })

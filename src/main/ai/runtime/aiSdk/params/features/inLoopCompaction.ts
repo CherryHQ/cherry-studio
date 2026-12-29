@@ -42,7 +42,10 @@ import {
 } from '@main/ai/constants'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
-import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
+import {
+  resolveModelCustomMaxOutputTokens,
+  resolveRequestedMaxOutputTokens
+} from '@main/ai/contextBuild/resolveOutputReservation'
 import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { estimateModelMessagesSync } from '@main/ai/tokens/footprint'
@@ -255,7 +258,7 @@ export const inLoopCompactionFeature: RequestFeature = {
       scope.requestedMaxOutputTokens ??
       resolveRequestedMaxOutputTokens(
         scope.request.callOverrides?.maxOutputTokens,
-        undefined,
+        resolveModelCustomMaxOutputTokens(scope.model),
         scope.assistant,
         scope.model,
         scope.endpointType

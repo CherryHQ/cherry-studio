@@ -287,7 +287,7 @@ attempts for the same model call keep the corrected field.
 `maxOutputTokens` uses a separate raw-limit resolution before reasoning:
 
 1. `request.callOverrides.maxOutputTokens`
-2. `model.customParameters.maxOutputTokens`
+2. `model.customParameters.maxOutputTokens`, or — when no standard custom value is set — a numeric raw custom wire field (`max_completion_tokens`, `max_tokens`, or `max_output_tokens`)
 3. the enabled assistant max-token setting
 4. `model.maxOutputTokens`, only for an `anthropic-messages` endpoint
 5. `undefined`

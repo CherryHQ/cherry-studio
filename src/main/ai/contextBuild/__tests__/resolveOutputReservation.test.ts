@@ -16,6 +16,7 @@ vi.mock('../../provider/endpoint', () => ({ resolveEffectiveEndpoint: mockResolv
 
 const {
   boundAnthropicDefaultMaxOutputTokens,
+  resolveModelCustomMaxOutputTokens,
   resolveOutputReservation,
   resolveRawCustomMaxOutputTokens,
   resolveRequestedMaxOutputTokens
@@ -124,6 +125,46 @@ describe('resolveRawCustomMaxOutputTokens', () => {
   )
 })
 
+describe('resolveModelCustomMaxOutputTokens', () => {
+  it('reads the standard custom maxOutputTokens slot', () => {
+    expect(
+      resolveModelCustomMaxOutputTokens(
+        makeModel({ customParameters: [{ name: 'maxOutputTokens', type: 'number', value: 24_000 }] })
+      )
+    ).toBe(24_000)
+  })
+
+  it('reads a raw max_tokens wire cap when no standard slot is set', () => {
+    expect(
+      resolveModelCustomMaxOutputTokens(
+        makeModel({ customParameters: [{ name: 'max_tokens', type: 'number', value: 40_000 }] })
+      )
+    ).toBe(40_000)
+  })
+
+  it('prefers the standard slot over raw wire fields, matching buildAgentParams', () => {
+    expect(
+      resolveModelCustomMaxOutputTokens(
+        makeModel({
+          customParameters: [
+            { name: 'max_tokens', type: 'number', value: 40_000 },
+            { name: 'maxOutputTokens', type: 'number', value: 24_000 }
+          ]
+        })
+      )
+    ).toBe(24_000)
+  })
+
+  it('returns undefined without billable custom caps', () => {
+    expect(resolveModelCustomMaxOutputTokens(makeModel())).toBeUndefined()
+    expect(
+      resolveModelCustomMaxOutputTokens(
+        makeModel({ customParameters: [{ name: 'temperature', type: 'number', value: 0.5 }] })
+      )
+    ).toBeUndefined()
+  })
+})
+
 describe('resolveOutputReservation', () => {
   const endpoint = (endpointType: string | undefined) => mockResolveEndpoint.mockReturnValue({ endpointType })
 
@@ -132,6 +173,31 @@ describe('resolveOutputReservation', () => {
     mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: false }))
 
     expect(resolveOutputReservation('a1', [makeModel()])).toBeUndefined()
+  })
+
+  // Turn-start durable compaction runs before buildAgentParams, so it must read
+  // the model's custom cap itself — otherwise its trigger disagrees with the
+  // in-loop hook, which budgets against the resolved request limit.
+  it('reserves a raw custom max_tokens cap on a non-Anthropic endpoint', () => {
+    endpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: false }))
+
+    expect(
+      resolveOutputReservation('a1', [
+        makeModel({ customParameters: [{ name: 'max_tokens', type: 'number', value: 40_000 }] })
+      ])
+    ).toBe(40_000)
+  })
+
+  it('lets a custom cap beat the enabled assistant limit, matching request construction', () => {
+    endpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: true, maxTokens: 16_000 }))
+
+    expect(
+      resolveOutputReservation('a1', [
+        makeModel({ customParameters: [{ name: 'maxOutputTokens', type: 'number', value: 24_000 }] })
+      ])
+    ).toBe(24_000)
   })
 
   // Window is taken as the MIN across compared models, so the reservation has to
