@@ -62,6 +62,13 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
   })
 
+  it('keeps code identifiers searchable inside quoted fences', () => {
+    const text = '> ```jsx\n> <MCV_QuotedCheckout />\n> ```'
+
+    expect(stripMarkdownFormatting(text)).toContain('<MCV_QuotedCheckout />')
+    expect(buildSearchSnippet(text, ['MCV_QuotedCheckout'], 'substring')).toContain('<MCV_QuotedCheckout />')
+  })
+
   it('preserves literal markers and backticks in a multi-backtick span', () => {
     expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
   })
