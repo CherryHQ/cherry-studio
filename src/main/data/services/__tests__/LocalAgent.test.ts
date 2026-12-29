@@ -19,6 +19,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { createAgent } from '@main/ai/agents/createAgent'
+import { computeLocalAgentProfileSignature } from '@main/ai/agentSession/localContext'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -454,5 +455,158 @@ describe('local agents on migrated SQLite', () => {
       sourceModelId: undefined,
       sourceModelViaGateway: undefined
     })
+  })
+
+  it('merges per-agent env_vars into config, injects SOUL.md memory snapshot, and appends reply language', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    const agent = await createAgent({
+      type: 'local',
+      name: 'ACP Full Parity Test',
+      model: null,
+      instructions: 'Base instructions.',
+      localRuntime: {
+        enabled: true,
+        executableOverride: process.execPath,
+        nativeModel: 'native-fallback',
+        args: [],
+        env: { PROVIDER_ENV: 'from-provider', SHARED_ENV: 'provider' }
+      },
+      configuration: {
+        env_vars: { AGENT_ENV: 'from-agent', SHARED_ENV: 'agent' },
+        language: 'English'
+      }
+    })
+    const agentDir = path.join(directory, agent.id)
+    await mkdir(agentDir, { recursive: true })
+    await writeFile(path.join(agentDir, 'SOUL.md'), 'Always speak concisely.', 'utf8')
+    const session = agentSessionService.create({
+      name: 'Full Parity',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+
+    const get = application.getContainer().get.bind(application.getContainer())
+    using existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
+      if (name === 'PreferenceService') {
+        return { get: (key: string) => (key === 'agent.language' ? null : undefined) }
+      }
+      return get(name as Parameters<typeof get>[0])
+    }) as typeof application.getExisting)
+    using getSpy = vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'PreferenceService') {
+        return { get: (key: string) => (key === 'agent.language' ? null : undefined) }
+      }
+      return get(name as Parameters<typeof get>[0])
+    }) as typeof application.get)
+
+    const acpDriver = await import('@main/ai/runtime/acp/acpDriver')
+    let capturedPrompt: string | { mode: 'append' | 'override'; text: string } | undefined
+    let capturedConfig: LocalAgentConfiguration | undefined
+    using connectSpy = vi.spyOn(acpDriver, 'connect').mockImplementation(async (input, config) => {
+      capturedPrompt = input.systemPrompt
+      capturedConfig = config
+      return {} as never
+    })
+
+    const driver = new LocalRuntimeDriver()
+    await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}` })
+
+    expect(connectSpy).toHaveBeenCalledTimes(1)
+    expect(existingSpy).toHaveBeenCalled()
+    expect(getSpy).toHaveBeenCalled()
+    expect(capturedConfig?.env).toMatchObject({
+      PROVIDER_ENV: 'from-provider',
+      AGENT_ENV: 'from-agent',
+      SHARED_ENV: 'agent'
+    })
+    expect(typeof capturedPrompt).toBe('string')
+    expect(capturedPrompt).toContain('Base instructions.')
+    expect(capturedPrompt).toContain('<agent_identity>')
+    expect(capturedPrompt).toContain('Always speak concisely.')
+    expect(capturedPrompt).toContain('By default, respond in English.')
+  })
+
+  it('invalidates computeLocalAgentProfileSignature when local profile fields change', async () => {
+    const { agentGlobalSkillTable } = await import('@data/db/schemas/agentGlobalSkill')
+    const { knowledgeBaseTable } = await import('@data/db/schemas/knowledge')
+    const { mcpServerTable } = await import('@data/db/schemas/mcpServer')
+
+    const base = await createAgent({
+      type: 'local',
+      name: 'Signature Base',
+      model: null,
+      localRuntime: { presetId: 'codex', enabled: true, args: [], env: {} }
+    })
+    const custom = await createAgent({
+      type: 'local',
+      name: 'Signature Test',
+      model: null,
+      instructions: 'Initial prompt.',
+      localRuntime: { providerId: base.localRuntime!.providerId, presetId: 'codex', enabled: true },
+      configuration: { local_profile: true }
+    })
+
+    database.db
+      .insert(agentGlobalSkillTable)
+      .values({
+        id: 'sig-skill-1',
+        name: 'Sig Skill',
+        description: 'Tracks signature',
+        folderName: 'sig-skill',
+        source: 'local',
+        contentHash: 'hash-1',
+        isEnabled: true
+      })
+      .run()
+    database.db
+      .insert(mcpServerTable)
+      .values({
+        id: 'sig-mcp-1',
+        name: 'GitHub',
+        type: 'streamableHttp',
+        baseUrl: 'https://example.com/mcp',
+        isActive: true
+      })
+      .run()
+    database.db
+      .insert(knowledgeBaseTable)
+      .values({
+        id: 'sig-kb-1',
+        name: 'Docs',
+        status: 'completed',
+        chunkSize: 1000,
+        chunkOverlap: 200,
+        orderKey: 'a0'
+      })
+      .run()
+
+    const sig0 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig0).not.toBe('')
+
+    agentService.updateAgent(custom.id, { instructions: 'Updated prompt.' })
+    const sig1 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig1).not.toBe(sig0)
+
+    agentService.updateAgent(custom.id, { mcps: ['sig-mcp-1'] })
+    const sig2 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig2).not.toBe(sig1)
+
+    agentService.updateAgent(custom.id, { skillUpdates: [{ skillId: 'sig-skill-1', isEnabled: true }] })
+    const sig3 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig3).not.toBe(sig2)
+
+    agentService.updateAgent(custom.id, { knowledgeBaseIds: ['sig-kb-1'] })
+    const sig4 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig4).not.toBe(sig3)
+
+    agentService.updateAgent(custom.id, { disabledTools: ['mcp__web-search__web_search'] })
+    const sig5 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig5).not.toBe(sig4)
+
+    agentService.updateAgent(custom.id, {
+      configuration: { env_vars: { MY_VAR: '1' }, language: 'English' }
+    })
+    const sig6 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig6).not.toBe(sig5)
   })
 })

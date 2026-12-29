@@ -23,11 +23,15 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { executeCommand } from '@main/utils/processRunner'
+import type * as ProcessRunnerModule from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveLocalLaunch } from '../../../agentSession/localContext'
-import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
+import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../../mcp/localAgentBrowserBridge'
 import type * as BrowserBridgeModule from '../../../mcp/localAgentBrowserBridge'
+import { acquireLocalAgentCapabilityLeases } from '../../../mcp/localAgentCapabilityBridge'
+import type * as CapabilityBridgeModule from '../../../mcp/localAgentCapabilityBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent } from '../../types'
 import { LocalClaudeConnection } from '../LocalClaudeConnection'
@@ -47,6 +51,16 @@ vi.mock('../localClaudeLaunch', async (load) => ({
 vi.mock('../../../mcp/localAgentBrowserBridge', async (load) => ({
   ...(await load<typeof BrowserBridgeModule>()),
   acquireLocalAgentBrowserLease: vi.fn()
+}))
+
+vi.mock('../../../mcp/localAgentCapabilityBridge', async (load) => ({
+  ...(await load<typeof CapabilityBridgeModule>()),
+  acquireLocalAgentCapabilityLeases: vi.fn(async () => ({ leases: [], dispose: async () => {} }))
+}))
+
+vi.mock('@main/utils/processRunner', async (load) => ({
+  ...(await load<typeof ProcessRunnerModule>()),
+  executeCommand: vi.fn()
 }))
 
 const db = setupTestDatabase()
@@ -793,5 +807,142 @@ describe('LocalClaudeConnection', () => {
 
     linkTaskRunSession(sessionId, agentId)
     await expect(connection.reconcile({ headless: true })).resolves.toBe('rebuild')
+  })
+
+  it('passes custom local systemPrompt, claude-plugin mount, and merged MCP leases on start', async () => {
+    const workspaceId = randomUUID()
+    const sessionId = randomUUID()
+    const agentId = randomUUID()
+    const cwd = `/tmp/local-claude-custom-${workspaceId}`
+    db.db
+      .insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
+      .run()
+    db.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, type: 'conversation', workspaceId, name: 'Claude Custom', orderKey: 'a0' })
+      .run()
+    db.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'local',
+        name: 'Claude Custom',
+        instructions: 'Always cite lines.',
+        configuration: { local_profile: true },
+        orderKey: 'a0'
+      })
+      .run()
+
+    vi.mocked(resolveClaudeLaunch).mockResolvedValue({
+      installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
+      cwd,
+      args: ['--verbose'],
+      env: {}
+    })
+    vi.mocked(executeCommand).mockResolvedValue('2.1.327 (Claude Code)\n')
+    vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue({
+      url: 'http://127.0.0.1:4100/browser',
+      token: 'tok-browser',
+      headers: { authorization: 'Bearer tok-browser' },
+      dispose: async () => {}
+    })
+    vi.mocked(acquireLocalAgentCapabilityLeases).mockResolvedValue({
+      leases: [
+        {
+          name: 'cherry_github',
+          url: 'http://127.0.0.1:4100/github',
+          token: 'tok-gh',
+          headers: { authorization: 'Bearer tok-gh' },
+          dispose: async () => {}
+        }
+      ],
+      dispose: async () => {}
+    })
+    MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
+
+    let createdConfig: any
+    let observationSink: ClaudeObservationSink | undefined
+    const handle: ClaudeThreadHandle = {
+      thread: { id: 'thread-custom' as any, backendId: 'backend-1' as any },
+      claude: {
+        sessionId: 'claude-native-custom',
+        state: () => ({ active: false }),
+        relation: () => undefined,
+        openChild: vi.fn(),
+        start: () => ({ status: 'confirmed', value: undefined }),
+        supportedCommands: async () => ({ status: 'confirmed', value: [] }),
+        supportedModels: async () => ({ status: 'confirmed', value: [] }),
+        archive: async () => ({ status: 'confirmed', value: { content: [], legacy: {}, retracted: [] } }),
+        observe: async (sink) => {
+          observationSink = sink
+          return { status: 'confirmed', value: { drain: async () => {}, stop: async () => {} } }
+        }
+      }
+    } as unknown as ClaudeThreadHandle
+    vi.mocked(createClaudeCodeRuntime).mockReturnValue({
+      lookupInput: vi.fn(),
+      settled: async () => {},
+      shutdown: async () => {
+        await observationSink?.({ events: [{ type: 'closed', reason: 'shutdown' }], native: [], retracted: [] })
+        return { status: 'confirmed', value: undefined }
+      },
+      create: async (cfg) => {
+        createdConfig = cfg
+        return { status: 'confirmed', value: handle }
+      },
+      open: async () => ({ status: 'confirmed', value: handle })
+    } as unknown as ReturnType<typeof createClaudeCodeRuntime>)
+
+    const runtime = agentProviderService.setBindingTx(db.db, agentId, {
+      presetId: 'claude',
+      enabled: true,
+      args: [],
+      env: {}
+    })
+    const launch = localLaunch(runtime, runtime.providerId)
+    const connection = new LocalClaudeConnection(
+      {
+        sessionId,
+        agentId,
+        modelId: 'runtime:agent',
+        headless: false,
+        localTarget: launch.target,
+        systemPrompt: 'Always cite lines.',
+        localSkillMount: { mode: 'claude-plugin', pluginPath: '/tmp/cherry-skill-plugin' }
+      },
+      launch.config
+    )
+    const drainedEvents: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) {
+        drainedEvents.push(event)
+      }
+    })()
+    cleanups.push(async () => {
+      await connection.close()
+      await drained
+    })
+
+    await connection.start(cwd)
+
+    expect(createdConfig.systemPrompt).toEqual({
+      type: 'preset',
+      preset: 'claude_code',
+      append: 'Always cite lines.'
+    })
+    expect(createdConfig.plugins).toEqual([{ type: 'local', path: '/tmp/cherry-skill-plugin' }])
+    expect(createdConfig.mcpServers).toMatchObject({
+      [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
+        type: 'http',
+        url: 'http://127.0.0.1:4100/browser',
+        headers: { authorization: 'Bearer tok-browser' }
+      },
+      cherry_github: {
+        type: 'http',
+        url: 'http://127.0.0.1:4100/github',
+        headers: { authorization: 'Bearer tok-gh' }
+      }
+    })
   })
 })

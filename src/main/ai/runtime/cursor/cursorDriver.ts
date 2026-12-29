@@ -18,7 +18,14 @@ export function commands({ session }: RuntimeCommandContext) {
 
 export async function connect(input: LocalRuntimeConnectInput, config: LocalAgentRuntime, cwd: string) {
   const { CursorConnection } = await import('./CursorConnection')
-  const live = new CursorConnection(input.sessionId, input.agentId, config, input.localTarget, input.headless)
+  const live = new CursorConnection(input.sessionId, input.agentId, config, input.localTarget, input.headless, {
+    systemPrompt: input.systemPrompt,
+    knowledgeBaseIds: input.knowledgeBaseIds,
+    attachedSkills: input.attachedSkills,
+    useSkillBridge: input.useSkillBridge,
+    profileSignature: input.profileSignature,
+    profileSignatureWithoutFact: input.profileSignatureWithoutFact
+  })
   return withStartupSignal(
     AbortSignal.timeout(30_000),
     () => live.start(cwd, input.resumeToken),
