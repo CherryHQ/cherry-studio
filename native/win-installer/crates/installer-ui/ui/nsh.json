@@ -1,0 +1,19 @@
+{
+  "id": "com.kangfenmao.CherryStudio.installer",
+  "name": "Cherry Studio",
+  "version": "1.0.0",
+  "entry": "App.tsx",
+  "appearance": "system",
+  "theme": "./theme.json",
+  "window": {
+    "defaultPosition": "center",
+    "resizable": false
+  },
+  "capabilities": {
+    "host": ["startInstall", "confirmUninstall", "browseDir", "lockAction", "cancel"],
+    "windows": true,
+    "picker": {
+      "files": true
+    }
+  }
+}

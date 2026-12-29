@@ -30,13 +30,13 @@ Windows 分发域位于独立 Rust Cargo workspace `native/win-installer/` 中�
 - **ReleaseManifest（`manifest.json`）**：经 Ed25519 签名的版本清单，记录 `schemaVersion`、`version`、`arch`、`channel`、归档摘要、`launcher`/`updater` 字节区间以及每个文件的 `{ path, size, sha256, range: [offset, compressedSize] }`。
 - **IndexedBundle（`.csbundle`）**：将每个文件独立 zstd 压缩并顺序拼接的单文件归档，支持通过合并单段 HTTP `Range` 请求仅拉取变更文件（兼容 GitHub Releases 与 GitCode Releases）。
 - **InstallState（`state.json`）**：原子写入的权威状态文件，记录 `activeVersion`、`previousVersion`、`pendingVerification` 与 `bootFailures`。
-- **UiHost（`installer-ui`）**：基于稳定版 `longbridge/nsh`（`nsh-core` + `nsh-platform-windows`，Win32/Direct2D/DirectWrite，Apache-2.0）构建的薄 UI 适配层，与 `installer-core` 严格通过 trait/事件边界通信。
+- **UiHost（`installer-ui`）**：基于稳定版 `longbridge/nsh`（`0.11.1` + TSX + `nsh-shadcn` `0.1.8`，Win32/Direct2D/DirectWrite，Apache-2.0 / MIT）构建的 Cherry Studio 品牌化薄 UI 适配层，与 `installer-core` 严格通过 trait 与 `HostChannel` 边界通信。
 
 ## 所有权与边界
 
 - `native/win-installer/crates/installer-core`：纯 Rust 核心逻辑（安装、归档读写、验签与哈希校验、硬链接后台 staging、原子状态切换、进程占用检测、UAC 提权及 Windows Shell 注册），零 UI 依赖，可在 macOS、Linux 与 Windows 运行单元测试。
-- `native/win-installer/crates/installer-ui`：基于稳定版 `nsh-core` / `nsh-base` / `nsh-platform-windows`（`default-features = false`，Win32 + Direct2D）的纯 Rust UI，仅承载四个薄视图（安装选项、进度条、占用进程提示、卸载确认）。
-- `native/win-installer/crates/cherry-launcher`：极简 Windows Stub 启动器，仅依赖 `installer-core`（状态读取 + Win32 进程拉起），绝不依赖 `installer-ui`。
+- `native/win-installer/crates/installer-ui`：基于稳定版 `longbridge/nsh`（`0.11.1`）+ TSX + `nsh-shadcn`（`0.1.8`，Win32 + Direct2D，构建期通过 `nsh-bundler` 打包嵌入）的 Cherry 品牌原生 UI，承载安装向导、更新进度窗、占用进程提示与卸载确认四个薄视图。
+- `native/win-installer/crates/cherry-launcher`：极简 Windows Stub 启动器，仅依赖 `installer-core`（状态读取 + Win32 进程拉起 + 编译期注入 `CHERRY_WIN_UPDATER_PUBLIC_KEY` / `CHERRY_WIN_STATE_FILE` + 嵌入 `build/icon.ico`），绝不依赖 `installer-ui`。
 - `native/win-installer/crates/cherry-updater`：多模式可执行文件（`--stage`、`--apply`、`--migrate-nsis`、`--uninstall`、`--repair`），组合 `installer-core` 与 `installer-ui`。
 - `native/win-installer/crates/cherry-setup`：首次安装器，同一份二进制同时支持离线完整包（尾部拼接 `.csbundle`）与约 3 MB 在线安装包（从 `releases.cherry-ai.com` 拉取）。
 - `native/win-installer/crates/cherry-packager`：构建期 CLI，从 `win-unpacked` 生成 `manifest.json`、`.csbundle` 和离线 `setup.exe`，并在打包期执行 PE 导入表依赖检查。
@@ -46,7 +46,7 @@ Windows 分发域位于独立 Rust Cargo workspace `native/win-installer/` 中�
 
 - **INV-WININST-01（稳定的系统标识）**：桌面快捷方式、开始菜单快捷方式、任务栏 `RelaunchCommand`、`cherrystudio://` 协议注册、开机自启项、卸载项 `DisplayIcon`、`TrayService` GUID 派生以及 `boot-config.json` 的 `app.user_data_path` 键，必须全部指向 `<InstallRoot>\Cherry Studio.exe`（Stub）并使用统一 AUMID `com.kangfenmao.CherryStudio`，绝不指向带版本号的子目录。
 - **INV-WININST-02（激活前的密码学完整性）**：在清单通过 Ed25519 验签且每个目标文件通过 SHA-256 校验之前（正式发布通道同时对关键 PE 二进制执行 Authenticode `WinVerifyTrust` 校验），严禁将预备目录转正到 `versions/<version>/` 或写入 `state.json`。
-- **INV-WININST-03（原子版本切换与启动崩溃回滚）**：`state.json` 更新必须采用写临时文件 + fsync + 原子替换。新版本激活时标记 `pendingVerification = true`；若在 Electron 确认 `WhenReady` 前 10 秒内连续非零退出 2 次，`cherry-launcher` 自动回滚至 `previousVersion`。
+- **INV-WININST-03（原子版本切换与启动崩溃回滚）**：`state.json` 更新必须采用写临时文件 + fsync + 原子替换。用户可写的单用户安装将 `state.json` 置于 `<InstallRoot>\state.json`；受管理员保护的全机安装（`Program Files`）在提权安装/激活时将可变启动状态同步到专用用户可写目录 `%ProgramData%\Cherry Studio\state\<hash>\state.json`（并通过 `CHERRY_WIN_STATE_FILE` 传递给 Electron），同时保持 `<InstallRoot>\versions\` 仅管理员可写。新版本激活时标记 `pendingVerification = true`；若在 Electron 确认 `WhenReady` 前 10 秒内连续非零退出 2 次，`cherry-launcher` 自动回滚至 `previousVersion`。
 - **INV-WININST-04（零外部 VC++ 运行库依赖）**：所有 Rust 二进制启用 `+crt-static` 静态链接。Electron 与原生插件所需的 MSVC 14.x 运行库 DLL（`vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll`、`concrt140.dll`）以 App-local 方式随 `versions/<version>/` 内置分发，安装期不再下载 `vc_redist.*.exe`。
 - **INV-WININST-05（尊重用户快捷方式偏好）**：首次安装创建带 `System.AppUserModel.ID` 的桌面（默认勾选、可取消）与开始菜单快捷方式；就地更新不得重建用户主动删除的桌面快捷方式，仅在 `<InstallRoot>` 路径变更时刷新既有链接。
 - **INV-WININST-06（最小化 UAC 提权）**：用户可写目录的安装与更新全程免提权；仅当目标 `<InstallRoot>` 无写权限或选择全机安装（per-machine）时，才通过 `ShellExecuteW("runas")` 请求一次 UAC 提权。
