@@ -1,24 +1,31 @@
-import { AlarmClock, LoaderCircle, Pause } from 'lucide-react'
+import { AlarmClock, CircleDot, Clock3, Pause } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
+import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 
-import { formatRunWhen } from './ScheduledTaskRuns'
+import { useMinuteTick } from './ScheduledTaskRuns'
 
 const ROW_STATUS_CLASS =
   'pointer-events-none flex shrink-0 items-center gap-0.5 text-[11px] leading-4 tabular-nums group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
 
 const isPaused = ({ task }: TaskConversation) => task.status === 'paused' || task.status === 'missed'
 
-/** The task a row speaks for: one running, else the next to run, else a paused one, else an ended one. */
+/** The task a row speaks for: one running, else one queued, else the next to run, else a paused one, else an ended one. */
 function rowBinding(bindings: readonly TaskConversation[]): TaskConversation {
   const scheduled = bindings
     .filter((binding) => !isPaused(binding) && binding.task.status !== 'completed' && binding.task.nextRun)
     .sort((a, b) => new Date(a.task.nextRun!).getTime() - new Date(b.task.nextRun!).getTime())
-  return bindings.find((binding) => binding.run) ?? scheduled[0] ?? bindings.find(isPaused) ?? bindings[0]
+  return (
+    bindings.find(({ run }) => isTaskRunRunning(run)) ??
+    bindings.find(({ run }) => isTaskRunQueued(run)) ??
+    scheduled[0] ??
+    bindings.find(isPaused) ??
+    bindings[0]
+  )
 }
 
-/** The end of a bound conversation's row: its tasks' run in progress, next run, pause, or end. */
+/** The end of a bound conversation's row: its tasks' running or queued state, next run, pause, or end. */
 export function TaskConversationStatus({
   bindings,
   unread
@@ -27,19 +34,27 @@ export function TaskConversationStatus({
   unread?: boolean
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { task, run } = rowBinding(bindings)
-  const text = run
+  const running = isTaskRunRunning(run)
+  const queued = isTaskRunQueued(run)
+  useMinuteTick(Boolean(task.nextRun))
+  const text = running
     ? t('agent.tasks.runSummary.running')
-    : task.status === 'paused' || task.status === 'missed'
-      ? t('agent.tasks.status.paused')
-      : task.status === 'completed'
-        ? t('scheduledTasks.conversation.ended')
-        : task.nextRun
-          ? formatRunWhen(task.nextRun, t)
-          : null
+    : queued
+      ? t('scheduledTasks.conversation.queued')
+      : task.status === 'paused' || task.status === 'missed'
+        ? t('agent.tasks.status.paused')
+        : task.status === 'completed'
+          ? t('scheduledTasks.conversation.ended')
+          : task.nextRun
+            ? format.runWhen(task.nextRun)
+            : null
   if (!text) return null
-  const icon = run ? (
-    <LoaderCircle aria-hidden className="size-3 shrink-0 text-info motion-safe:animate-spin" />
+  const icon = running ? (
+    <CircleDot aria-hidden className="size-3 shrink-0 text-info" />
+  ) : queued ? (
+    <Clock3 aria-hidden className="size-3 shrink-0" />
   ) : task.status === 'paused' || task.status === 'missed' ? (
     <Pause aria-hidden className="size-3 shrink-0" />
   ) : !unread ? (
@@ -56,7 +71,7 @@ export function TaskConversationStatus({
         />
       )}
       {icon}
-      <span className="truncate text-foreground-tertiary">{text}</span>
+      <span className={`truncate text-foreground-tertiary${queued ? ' dark:text-foreground' : ''}`}>{text}</span>
     </span>
   )
 }

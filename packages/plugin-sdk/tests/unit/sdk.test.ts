@@ -29,16 +29,24 @@ import {
 import {
   appLaunchpadPageSlot,
   type AppLaunchpadPageSlotContribution,
+  normalizePluginLocale,
   PluginDiffView,
   type PluginDiffViewProps,
   resolvePluginSvgIconSrc,
   usePersistCache,
+  useSharedCache,
   usePluginContextKey,
+  usePluginEventSubscriber,
   usePluginRpcClient,
   usePluginTranslation,
   useWindow
 } from '../../src/ui'
-import { type AgentSessionActions, type DiffReviewTarget, useAgentSessionActions } from '../../src/ui/agent'
+import {
+  type AgentSessionActions,
+  type DiffReviewTarget,
+  formatWorkspaceEnvironmentName,
+  useAgentSessionActions
+} from '../../src/ui/agent'
 import { useOptionalBoundPluginScope } from '../../src/ui/scope'
 
 function stringObjectSchema<K extends string>(key: K): StandardSchemaV1<unknown, Record<K, string>> {
@@ -254,6 +262,14 @@ describe('AgentSessionPluginProvider', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
@@ -278,6 +294,14 @@ describe('AgentSessionPluginProvider', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
@@ -390,6 +414,14 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     const usePersistCacheHost = vi.fn(
       (_pluginId: string, _key: string, initial: unknown) => [initial, vi.fn()] as const
     )
+    const useSharedCacheHost = vi.fn((_pluginId: string, _key: string, initial: unknown) => [initial, vi.fn()] as const)
+    const useQueryHost = vi.fn(() => ({
+      data: undefined,
+      error: undefined,
+      isLoading: false,
+      isFetching: false,
+      refresh: vi.fn(async () => undefined)
+    }))
     const useTranslationHost = vi.fn((pluginId: string) => ({ t: (key: string) => `${pluginId}:${key}` }))
 
     const bridge: PluginUiHostBridge = {
@@ -397,6 +429,8 @@ describe('defineEvent and BoundPluginScope isolation', () => {
       invokeRpc,
       subscribeEvent,
       usePersistCache: usePersistCacheHost,
+      useSharedCache: useSharedCacheHost,
+      useQuery: useQueryHost,
       useContextKey,
       useTranslation: useTranslationHost
     }
@@ -406,6 +440,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     let betaWindow: ReturnType<typeof useWindow> = null
     let outsideWindow: ReturnType<typeof useWindow> = null
     let alphaClient!: { ping(): Promise<unknown> }
+    let alphaSubscribeEvent!: ReturnType<typeof usePluginEventSubscriber>
     let label = ''
 
     function OutsideProbe() {
@@ -417,7 +452,9 @@ describe('defineEvent and BoundPluginScope isolation', () => {
       boundScope = useOptionalBoundPluginScope()
       alphaWindow = useWindow()
       alphaClient = usePluginRpcClient()
+      alphaSubscribeEvent = usePluginEventSubscriber()
       usePersistCache('draft', 'hello')
+      useSharedCache('selected', 42)
       usePluginContextKey('ready', true)
       label = usePluginTranslation().t('title')
       return null
@@ -445,6 +482,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     expect(boundScope?.pluginId).toBe('fixture.alpha')
     expect(label).toBe('fixture.alpha:title')
     expect(usePersistCacheHost).toHaveBeenCalledWith('fixture.alpha', 'draft', 'hello')
+    expect(useSharedCacheHost).toHaveBeenCalledWith('fixture.alpha', 'selected', 42)
     expect(useContextKey).toHaveBeenCalledWith('plugin.fixture.alpha.ready', true)
 
     await alphaClient.ping()
@@ -464,5 +502,32 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     boundScope!.subscribeEvent(ownPrivateEvent, vi.fn())
     boundScope!.subscribeEvent(foreignPublicEvent, vi.fn())
     expect(subscribeEvent).toHaveBeenCalledTimes(2)
+
+    const unsubscribe = alphaSubscribeEvent(ownPrivateEvent, vi.fn())
+    expect(typeof unsubscribe).toBe('function')
+    expect(subscribeEvent).toHaveBeenCalledTimes(3)
+    expect(subscribeEvent).toHaveBeenLastCalledWith('fixture.alpha', 'internal', expect.any(Function))
+  })
+})
+
+describe('formatWorkspaceEnvironmentName', () => {
+  it('strips the legacy project prefix from combined environment names', () => {
+    expect(formatWorkspaceEnvironmentName('cherry-studio (cherry/worktree-f9a4e4)')).toBe('cherry/worktree-f9a4e4')
+    expect(formatWorkspaceEnvironmentName('feat/sidebar-show')).toBe('feat/sidebar-show')
+    expect(formatWorkspaceEnvironmentName('weird (name)')).toBe('name')
+  })
+})
+
+describe('normalizePluginLocale', () => {
+  it('normalizes base language and region casing', () => {
+    expect(normalizePluginLocale('en-us')).toBe('en-US')
+    expect(normalizePluginLocale('zh_CN')).toBe('zh-CN')
+    expect(normalizePluginLocale('zh')).toBe('zh-CN')
+    expect(normalizePluginLocale('ja-jp')).toBe('ja-JP')
+  })
+
+  it('does not resolve inherited object properties as locale defaults', () => {
+    expect(normalizePluginLocale('constructor')).toBe('constructor')
+    expect(normalizePluginLocale(' CONSTRUCTOR ')).toBe('constructor')
   })
 })

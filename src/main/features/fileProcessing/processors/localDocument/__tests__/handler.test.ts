@@ -197,7 +197,7 @@ describe('localDocumentToMarkdownHandler', () => {
       await expect(prepareBackground()).rejects.toThrow(
         expect.objectContaining({
           message:
-            'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+            'Local OCR model is not downloaded. Open Settings → Local Models → Local OCR to download it, then reindex. ' +
             'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
         })
       )

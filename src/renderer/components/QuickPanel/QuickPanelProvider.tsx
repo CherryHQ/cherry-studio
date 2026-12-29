@@ -52,6 +52,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
   const [isVisible, setIsVisible] = useState(false)
   const [symbol, setSymbol] = useState<string>('')
 
+  const [isLoading, setIsLoading] = useState(false)
   const [list, setList] = useState<QuickPanelListItem[]>([])
   const [footerActions, setFooterActions] = useState<QuickPanelFooterAction[]>([])
   const [{ title, footerTitle }, setTitles] = useState<Pick<QuickPanelOpenOptions, 'title' | 'footerTitle'>>({})
@@ -122,8 +123,9 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
   }, [])
 
   // 添加更新整个列表的方法
-  const updateList = useCallback(
-    (newList: QuickPanelListItem[]) => {
+  const updateList = useCallback<QuickPanelContextType['updateList']>(
+    (newList, options) => {
+      setIsLoading(Boolean(options?.isLoading))
       setList(ensureListItemIds(newList))
     },
     [ensureListItemIds]
@@ -136,6 +138,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
   }, [])
 
   const clearPanelState = useCallback(() => {
+    setIsLoading(false)
     setList([])
     setFooterActions([])
     setOnClose(undefined)
@@ -166,6 +169,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
       panelGenerationRef.current += 1
       setLastCloseAction(undefined)
       setTitles({ title: options.title, footerTitle: options.footerTitle })
+      setIsLoading(Boolean(options.isLoading))
       setList(ensureListItemIds(options.list))
       setFooterActions(options.footerActions ?? [])
       const nextDefaultIndex = typeof options.defaultIndex === 'number' ? Math.max(-1, options.defaultIndex) : -1
@@ -261,6 +265,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
       symbol,
 
       list,
+      isLoading,
       footerActions,
       title,
       footerTitle,
@@ -299,6 +304,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
       isVisible,
       symbol,
       list,
+      isLoading,
       footerActions,
       title,
       footerTitle,

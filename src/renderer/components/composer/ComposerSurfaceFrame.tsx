@@ -1,7 +1,62 @@
-import { type ComponentProps, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, use, type ComponentProps, useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
+
+import { DecisionToolbarTargetContext, useComposerLayerActive } from './ComposerContext'
+import { getComposerEditorMinHeight } from './composerSizing'
+
+export function ComposerTextInput({
+  fontSize,
+  className,
+  ...props
+}: ComponentProps<'textarea'> & { fontSize: number }) {
+  return (
+    <textarea
+      dir="auto"
+      rows={1}
+      data-ui="part:composer-input"
+      className={cn(
+        'box-border block field-sizing-content w-full min-w-0 resize-none bg-transparent text-foreground outline-none',
+        className
+      )}
+      style={{
+        minHeight: getComposerEditorMinHeight(fontSize),
+        padding: '6px 15px 0',
+        fontSize,
+        textAlign: 'start',
+        lineHeight: 1.4
+      }}
+      {...props}
+    />
+  )
+}
+
+export function ComposerTools({
+  left,
+  accessory,
+  children
+}: {
+  left: ReactNode
+  accessory: ReactNode
+  children: ReactNode
+}) {
+  const target = use(DecisionToolbarTargetContext)
+  if (!target) return children
+  return createPortal(
+    <>
+      <div data-composer-fit-group="" className="flex min-w-0 flex-1 items-center overflow-hidden">
+        {left}
+      </div>
+      <div data-composer-fit-group="" className="flex min-w-0 shrink items-center overflow-hidden">
+        {accessory}
+      </div>
+    </>,
+    target
+  )
+}
 
 type ComposerSurfaceFrameProps = Omit<ComponentProps<'div'>, 'ref'> & { embedded?: boolean }
 
@@ -56,7 +111,9 @@ function observeModelPickerFit(frame: HTMLElement, actions: HTMLElement) {
 }
 
 export function ComposerSurfaceFrame({ embedded, className, ...props }: ComposerSurfaceFrameProps) {
-  const transparent = useMacTransparentWindow() && !embedded
+  const active = useComposerLayerActive()
+  const minimalHome = useIsMinimalHome()
+  const transparent = useMacTransparentWindow() && !embedded && !minimalHome
   const frameRef = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
@@ -70,13 +127,13 @@ export function ComposerSurfaceFrame({ embedded, className, ...props }: Composer
     <div
       {...props}
       ref={frameRef}
-      id="inputbar"
+      id={active ? 'inputbar' : undefined}
       data-ui="chat.composer"
       data-composer-inputbar=""
       data-composer-transparent={transparent || undefined}
       className={cn(
         'inputbar-container group/composer relative',
-        !embedded && 'rounded-[20px] border-[0.5px] border-border shadow-sm',
+        !embedded && (minimalHome ? 'rounded-[20px] border-[0.5px] border-border' : 'rounded-2xl border border-border'),
         !embedded && (transparent ? 'bg-transparent backdrop-blur-lg' : 'bg-composer-surface'),
         className
       )}

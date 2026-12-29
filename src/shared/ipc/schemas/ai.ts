@@ -55,7 +55,9 @@ import {
 } from '@shared/data/api/schemas/agentSessions'
 import {
   AgentSessionWorkspaceSourceSchema,
+  AgentWorkspaceCreateDefaultsSchema,
   AgentWorkspaceEntitySchema,
+  CreateEmptyAgentWorkspaceSchema,
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
@@ -69,6 +71,11 @@ import {
   UniqueModelIdSchema
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
+import {
+  ContextHandoffAgentSchema,
+  ContextHandoffFromAgentSchema,
+  ContextHandoffModeSchema
+} from '@shared/data/types/uiParts'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
 import {
@@ -315,8 +322,6 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
 
 const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('inherit') }),
-  z.strictObject({ kind: z.literal('workspace-root') }),
-  z.strictObject({ kind: z.literal('existing'), environmentId: z.uuid() }),
   z.strictObject({
     kind: z.literal('provision'),
     pluginId: z.string().trim().min(1),
@@ -326,6 +331,14 @@ const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
 ])
 
 export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
+
+export const AgentSessionTransitionPreviewSchema = z.strictObject({
+  kind: z.enum(['none', ...ContextHandoffModeSchema.options]),
+  fromAgent: ContextHandoffFromAgentSchema.optional(),
+  toAgent: ContextHandoffAgentSchema.optional(),
+  deltaMessageCount: z.number().int().nonnegative().optional()
+})
+export type AgentSessionTransitionPreview = z.infer<typeof AgentSessionTransitionPreviewSchema>
 
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
@@ -612,7 +625,7 @@ export const aiRequestSchemas = {
     output: z.custom<LocalAgentSessionView>()
   }),
   'ai.local_agents.set_session_interactive': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean() }),
+    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean(), prewarmOnly: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.local_agents.detect': defineRoute({ input: z.object({}), output: z.custom<LocalAgentDetection[]>() }),
@@ -647,8 +660,13 @@ export const aiRequestSchemas = {
     output: LocalAgentUninstallResultSchema
   }),
   'ai.local_agents.version': defineRoute({
-    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
-    output: z.object({ current: z.string().optional(), latest: z.string().optional(), canUpgrade: z.boolean() })
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean(), autoUpgrade: z.boolean().optional() }),
+    output: z.object({
+      current: z.string().optional(),
+      latest: z.string().optional(),
+      canUpgrade: z.boolean(),
+      upgradeHint: z.string().optional()
+    })
   }),
   'ai.local_agents.install': defineRoute({
     input: z.object({
@@ -824,7 +842,18 @@ export const aiRequestSchemas = {
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
-    output: z.strictObject({ messageId: z.uuid(), version: z.string(), parts: z.array(z.custom<CherryMessagePart>()) })
+    output: z.strictObject({
+      messageId: z.uuid(),
+      version: z.string(),
+      parts: z.array(z.custom<CherryMessagePart>()),
+      replacementScope: z
+        .discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('none') }),
+          z.strictObject({ kind: z.literal('failed_reply'), messageId: z.string().min(1) }),
+          z.strictObject({ kind: z.literal('other') })
+        ])
+        .optional()
+    })
   }),
   'ai.agent.session.change_followups': defineRoute({
     input: z.strictObject({
@@ -894,6 +923,14 @@ export const aiRequestSchemas = {
     input: RegisterAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
   }),
+  'ai.agent.workspace.get_create_defaults': defineRoute({
+    input: z.void(),
+    output: AgentWorkspaceCreateDefaultsSchema
+  }),
+  'ai.agent.workspace.create_empty': defineRoute({
+    input: CreateEmptyAgentWorkspaceSchema,
+    output: AgentWorkspaceEntitySchema
+  }),
   'ai.agent.workspace.delete': defineRoute({
     input: z.strictObject({ workspaceId: z.string().min(1) }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
@@ -953,6 +990,13 @@ export const aiRequestSchemas = {
   'ai.agent.session.open_path': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1), path: z.string().min(1) }),
     output: z.void()
+  }),
+  'ai.agent.session.get_transition_preview': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      branchHeadId: z.string().min(1).optional()
+    }),
+    output: AgentSessionTransitionPreviewSchema
   }),
 
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──

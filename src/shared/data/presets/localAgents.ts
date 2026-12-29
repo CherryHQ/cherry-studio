@@ -217,6 +217,31 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     helpUrl: 'https://kilo.ai/'
   },
   {
+    id: 'mimocode',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'cli', invocation: 'slash' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    modelConfig: {
+      tool: 'mimocode',
+      target: 'mimocode-config',
+      overrides: ['MIMOCODE_CONFIG', 'MIMOCODE_CONFIG_DIR', 'MIMOCODE_HOME', 'MIMOCODE_CONFIG_CONTENT']
+    },
+    modelSupport: {
+      endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
+    },
+    launchBinding: { kind: 'config-content', variable: 'MIMOCODE_CONFIG_CONTENT' },
+    permissionMode: { values: { build: 'default', plan: 'plan' } },
+    terminalArgs: [],
+    loginArgs: ['auth', 'login'],
+    externalCredentialMethods: ['mimocode-login'],
+    name: 'MiMoCode',
+    protocol: 'acp',
+    executable: 'mimo',
+    args: ['acp'],
+    npmPackage: '@mimo-ai/cli',
+    helpUrl: 'https://platform.xiaomimimo.com'
+  },
+  {
     ...gooseCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP session creation did not expose a catalog' },
@@ -438,6 +463,20 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     executable: 'cortex',
     args: ['acp', 'serve'],
     helpUrl: 'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code'
+  },
+  {
+    id: 'maki',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    permissionMode: { values: { build: 'default', plan: 'plan' }, legacyPlan: true },
+    name: 'Maki',
+    protocol: 'acp',
+    executable: 'maki',
+    args: ['acp'],
+    terminalArgs: [],
+    loginArgs: ['auth', 'login'],
+    helpUrl: 'https://maki.sh/docs/acp/'
   },
   {
     ...poolsideCli,

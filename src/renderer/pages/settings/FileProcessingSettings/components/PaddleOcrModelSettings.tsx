@@ -14,11 +14,13 @@ const PADDLEOCR_OCR_MODEL_OPTIONS = [
   'PP-OCRv5',
   'PaddleOCR-VL-1.5',
   'PaddleOCR-VL-1.6',
+  'PaddleOCR-VL-1.8',
   'PaddleOCR-VL'
 ] as const
 const PADDLEOCR_DOCUMENT_MODEL_OPTIONS = [
   'PaddleOCR-VL-1.5',
   'PaddleOCR-VL-1.6',
+  'PaddleOCR-VL-1.8',
   'PaddleOCR-VL',
   'PP-StructureV3'
 ] as const

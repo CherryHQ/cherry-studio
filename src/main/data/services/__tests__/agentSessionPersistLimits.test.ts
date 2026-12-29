@@ -783,4 +783,155 @@ describe('agentSessionPersistLimits integration (#24453)', () => {
     expect(output.content.length).toBeGreaterThan(0)
     expect(output.content[0].type).toBe('image_ref')
   })
+
+  it('caps media-externalization rewrites of ACP-wrapped tool outputs within both budgets', async () => {
+    const longPath = 'p'.repeat(2048)
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'mcp_shot',
+              toolCallId: 'call-acp-media',
+              state: 'output-available',
+              input: { path: longPath },
+              output: Array.from({ length: 2500 }, () => ({
+                type: 'content',
+                content: { type: 'image', mimeType: 'image/png', data: 'AA==' }
+              }))
+            }
+          ]
+        }
+      }
+    })
+    const partRows = dbh.db
+      .select({ id: agentSessionMessagePartTable.id, payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, saved.id))
+      .all()
+    expect(partRows).toHaveLength(1)
+
+    const externalized = Array.from({ length: 2500 }, () => ({
+      type: 'content',
+      content: { type: 'image_ref', fileEntryId: 'file-entry-1', mimeType: 'image/png', bytes: 1, sourcePath: longPath }
+    }))
+    expect(Buffer.byteLength(JSON.stringify(externalized), 'utf8')).toBeGreaterThan(MAX_PERSISTED_MESSAGE_BYTES)
+    expect(
+      agentSessionMessageService.replaceToolOutputMedia(SESSION_ID, saved.id, [
+        { partId: partRows[0].id, toolCallId: 'call-acp-media', output: externalized }
+      ])
+    ).toBe(true)
+
+    const storedParts = dbh.db
+      .select({ payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, saved.id))
+      .all()
+      .map((row) => row.payload)
+    const sidecarRows = dbh.db
+      .select()
+      .from(agentSessionToolOutputTable)
+      .where(eq(agentSessionToolOutputTable.messageId, saved.id))
+      .all()
+    const sidecarBytes = sidecarRows.reduce((sum, row) => {
+      const serialized = typeof row.output === 'string' ? row.output : JSON.stringify(row.output)
+      return sum + Buffer.byteLength(serialized, 'utf8')
+    }, 0)
+    for (const row of sidecarRows) {
+      const serialized = typeof row.output === 'string' ? row.output : JSON.stringify(row.output)
+      expect(Buffer.byteLength(serialized, 'utf8')).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+    }
+    const total =
+      storedParts.reduce((sum, payload) => sum + Buffer.byteLength(JSON.stringify(payload), 'utf8'), 0) + sidecarBytes
+    expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+
+    const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, saved.id)
+    expect(hydrated.data.parts).toHaveLength(1)
+    const output = (hydrated.data.parts![0] as unknown as { output: unknown }).output
+    const blocks = (Array.isArray(output) ? output : [output]) as Array<{
+      type?: unknown
+      content?: { type?: unknown }
+    }>
+    expect(blocks.length).toBeGreaterThan(0)
+    expect(blocks[0].content?.type ?? blocks[0].type).toBe('image_ref')
+  })
+
+  it('caps media-externalization rewrites of archived outputs while preserving provider metadata', async () => {
+    const longPath = 'p'.repeat(2048)
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'mcp_shot',
+              toolCallId: 'call-archived-media',
+              state: 'output-available',
+              input: { path: longPath },
+              output: Array.from({ length: 2500 }, () => ({
+                type: 'image',
+                mimeType: 'image/png',
+                data: 'AA=='
+              })),
+              // Large enough that the archived `{ output, resultProviderMetadata }`
+              // wrapper itself exceeds the transport limit and is archived.
+              resultProviderMetadata: { pi: { model: 'test-model', blob: 'm'.repeat(40 * 1024) } }
+            }
+          ]
+        }
+      }
+    })
+    const sidecarsBefore = dbh.db
+      .select()
+      .from(agentSessionToolOutputTable)
+      .where(eq(agentSessionToolOutputTable.messageId, saved.id))
+      .all()
+    expect(sidecarsBefore).toHaveLength(1)
+    expect(sidecarsBefore[0].output).toMatchObject({ resultProviderMetadata: { pi: { model: 'test-model' } } })
+
+    const externalized = Array.from({ length: 2500 }, () => ({
+      type: 'image_ref',
+      fileEntryId: 'file-entry-1',
+      mimeType: 'image/png',
+      bytes: 1,
+      sourcePath: longPath
+    }))
+    expect(
+      agentSessionMessageService.replaceToolOutputMedia(SESSION_ID, saved.id, [
+        { partId: sidecarsBefore[0].partId, toolCallId: 'call-archived-media', output: externalized }
+      ])
+    ).toBe(true)
+
+    const sidecarRows = dbh.db
+      .select()
+      .from(agentSessionToolOutputTable)
+      .where(eq(agentSessionToolOutputTable.messageId, saved.id))
+      .all()
+    expect(sidecarRows).toHaveLength(1)
+    const sidecarSerialized =
+      typeof sidecarRows[0].output === 'string' ? sidecarRows[0].output : JSON.stringify(sidecarRows[0].output)
+    expect(Buffer.byteLength(sidecarSerialized, 'utf8')).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+    // The archived wrapper must survive the rewrite so hydration and the
+    // dedicated tool-output query keep resolving `$.output`.
+    const wrapper = JSON.parse(sidecarSerialized) as {
+      output: Array<{ type?: unknown }>
+      resultProviderMetadata?: { pi?: { model?: unknown; blob?: string } }
+    }
+    expect(wrapper.resultProviderMetadata?.pi?.model).toBe('test-model')
+    expect(wrapper.resultProviderMetadata?.pi?.blob).toHaveLength(40 * 1024)
+    expect(Array.isArray(wrapper.output)).toBe(true)
+    expect(wrapper.output[0]?.type).toBe('image_ref')
+
+    const toolOutput = agentSessionMessageService.getSessionToolOutput(SESSION_ID, saved.id, 'call-archived-media')
+    expect(toolOutput.found).toBe(true)
+    const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, saved.id)
+    expect(hydrated.data.parts).toHaveLength(1)
+  })
 })

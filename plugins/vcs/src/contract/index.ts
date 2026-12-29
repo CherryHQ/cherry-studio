@@ -1,8 +1,18 @@
 import { type CallOptions, defineEvent, defineProvider } from '@cherrystudio/plugin-sdk'
 
+export {
+  type CloneProgressStream,
+  type CloneProgressUpdate,
+  createCloneProgressStream,
+  parseCloneProgressPercent,
+  sanitizeCloneLogLine
+} from './cloneProgress'
+
 export interface VcsRemoteInfo {
   readonly name: string
   readonly url: string
+  /** Unexpanded repository-local `remote.<name>.url` when it differs from `url` (e.g. under `insteadOf`). */
+  readonly configuredUrl?: string
 }
 
 export interface VcsRepository {
@@ -281,7 +291,7 @@ export interface VcsProvider {
 export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 
 // The Git implementation owns its provisioner identity and branch collision policy.
-export const gitProviderId = 'builtin.vcs'
+export const gitProviderId = 'cherry.git'
 export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
   gitProviderId,
   'vcs.targetBranch.changed',

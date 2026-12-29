@@ -324,6 +324,7 @@ export type LocalAgentSessionView = {
 } & (
   | {
       info: LocalAgentSessionInfo
+      cachedInfo?: never
       connecting?: never
       permissionUnavailable?: never
       idleMode?: never
@@ -332,6 +333,7 @@ export type LocalAgentSessionView = {
     }
   | {
       info: null
+      cachedInfo?: LocalAgentSessionInfo
       connecting?: true
       permissionUnavailable?: true
       idleMode?: LocalAgentSelection
@@ -357,6 +359,8 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'unsupported',
       'missing_runtime',
       'managed_runtime',
+      'package_resolution',
+      'incompatible_runtime',
       'failed',
       'not_detected',
       'stopping'

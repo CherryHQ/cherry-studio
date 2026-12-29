@@ -9,11 +9,13 @@ import {
   Palette,
   Sparkles,
   Terminal,
+  ToolCase,
   Workflow,
   Wrench
 } from 'lucide-react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
+import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
@@ -37,7 +39,7 @@ export function MarketplaceSkillIcon({
   large = false,
   size
 }: {
-  skill: Pick<MarketplaceSkill, 'icon' | 'sourceUrl'>
+  skill: Pick<MarketplaceSkill, 'icon' | 'sourceUrl'> & { githubRepoUrl?: string | null }
   large?: boolean
   size?: 'sm' | 'md' | 'lg'
 }) {
@@ -45,13 +47,17 @@ export function MarketplaceSkillIcon({
   const boxClass =
     resolvedSize === 'sm' ? 'size-8 rounded-lg' : resolvedSize === 'lg' ? 'size-11 rounded-xl' : 'size-10 rounded-xl'
   const iconClass = resolvedSize === 'sm' ? 'size-4' : resolvedSize === 'lg' ? 'size-6' : 'size-5'
-  const Icon = skill.icon && Object.hasOwn(icons, skill.icon) ? icons[skill.icon as keyof typeof icons] : Sparkles
+  const Icon = skill.icon && Object.hasOwn(icons, skill.icon) ? icons[skill.icon as keyof typeof icons] : ToolCase
   const source = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
-  if (!skill.icon && (source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev')) {
-    const owner = source.installSource.slice(source.installSource.indexOf(':') + 1).split('/')[0]
+  const avatarUrl =
+    getSkillSourceAvatarUrl(skill.githubRepoUrl ?? null) ??
+    (source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev'
+      ? getSkillSourceAvatarUrl(skill.sourceUrl)
+      : null)
+  if (!skill.icon && avatarUrl) {
     return (
       <Avatar className={boxClass} aria-hidden="true">
-        <AvatarImage src={`https://github.com/${owner}.png?size=96`} alt="" />
+        <AvatarImage src={avatarUrl} alt="" />
         <AvatarFallback className="rounded-[inherit] bg-background-subtle text-muted-foreground">
           <Icon className={iconClass} strokeWidth={1.5} />
         </AvatarFallback>

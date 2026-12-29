@@ -29,7 +29,11 @@ export function useComposerMcpCatalog<TItem>(
   // Keep receiving server changes after first use. A quick reopen can reuse the
   // cached server list, but changes made while closed are not replayed.
   const [hasOpened, setHasOpened] = useState(isEnabled)
-  const { servers, isLoading } = useScopedMcpServers(boundServerIds(context), { enabled: isEnabled || hasOpened })
+  const boundIds = boundServerIds(context)
+  const hasBoundServers = boundIds === 'all' || (boundIds !== null && boundIds.length > 0)
+  const { servers, isLoading } = useScopedMcpServers(hasBoundServers ? boundIds : null, {
+    enabled: isEnabled || hasOpened
+  })
   const [catalog, setCatalog] = useState<{ servers: typeof servers; items: TItem[] }>()
 
   useEffect(() => {
@@ -57,7 +61,9 @@ export function useComposerMcpCatalog<TItem>(
     }
   }, [isEnabled, list, servers])
 
-  if (!isEnabled) return undefined
+  if (!hasBoundServers) return EMPTY
+  // The root opens with the closed launchers before its deferred session starts fetching.
+  if (!isEnabled) return hasOpened && !isLoading && !servers.length ? EMPTY : undefined
   if (!servers.length) return isLoading ? undefined : EMPTY
   return catalog?.servers === servers ? catalog.items : undefined
 }

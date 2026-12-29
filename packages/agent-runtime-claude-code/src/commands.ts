@@ -3,7 +3,13 @@ import type { RuntimeCommandCatalog } from '@cherrystudio/agent-runtime'
 export const claudeCommandCatalog = {
   liveCatalog: 'query',
   builtinCommands: [
-    { name: 'clear', description: 'Start a new conversation with empty context', argumentHint: '', builtin: true },
+    {
+      name: 'clear',
+      description: 'Start a new conversation with empty context',
+      argumentHint: '',
+      builtin: true,
+      requiresIdle: true
+    },
     {
       name: 'compact',
       description: 'Free up context by summarizing the conversation so far',

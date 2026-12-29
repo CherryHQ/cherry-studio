@@ -1,15 +1,27 @@
-import { mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
-import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
+import { PluginError, PluginErrorCode, type PluginEventEmitter } from '@cherrystudio/plugin-sdk'
 import {
+  createPluginCache,
+  type PluginCacheFactory,
+  type PluginCacheHandle,
+  type PluginCacheNamespaceOptions
+} from '@cherrystudio/plugin-sdk/server'
+import {
+  type CloneProgressUpdate,
+  createCloneProgressStream,
   parseTargetBranchRef,
+  sanitizeCloneLogLine,
   type VcsProvider,
   type VcsPushTarget,
   type VcsRemoteInfo
 } from '@cherrystudio/plugin-vcs/contract'
 
+import { githubEvents } from '../events'
+import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
   AccountIssueDetail,
@@ -25,11 +37,16 @@ import type {
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   AccountPullRequestItem,
+  AccountRepoItem,
+  AccountRepoList,
   ExpectedGitHubRepo,
   GhAuthStatus,
   IssueAssignee,
   IssueComment,
   MergePullRequestOutput,
+  PrArtifact,
+  PrArtifactsInput,
+  PrArtifactsResult,
   PrChangedFile,
   PrCommitSummary,
   PrDraftReviewComment,
@@ -69,7 +86,8 @@ export interface GitHubRemoteInfo {
 export interface StackedActionInput {
   readonly workspacePath: string
   readonly sessionId?: string
-  readonly action: 'commit' | 'push' | 'commit_push' | 'commit_push_pr'
+  readonly action: 'commit' | 'push' | 'commit_push' | 'commit_push_pr' | 'create_pr'
+  readonly expectedRepo?: GitHubRemoteInfo
   readonly expectedBranch?: string
   readonly commitMessage?: string
   readonly prTitle?: string
@@ -111,10 +129,14 @@ export interface WorkspaceStatusQueryOptions {
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly force?: boolean
+  /** Authorize each actual remote before reading its PR. Such reads cannot share a cached workspace result. */
+  readonly authForHost?: (host: string) => Promise<GhAuthStatus>
 }
 
 export interface GitHubAdapter {
-  getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
+  /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
+  getCacheIdentity(): string
+  getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
   getWorkspaceStatus(
     workspacePath: string,
     options?: AbortSignal | WorkspaceStatusQueryOptions
@@ -123,7 +145,7 @@ export interface GitHubAdapter {
     workspacePath: string,
     number?: number,
     signal?: AbortSignal,
-    opts?: { readonly sessionId?: string; readonly expectedRepo?: ExpectedGitHubRepo }
+    opts?: { readonly sessionId?: string; readonly expectedRepo?: ExpectedGitHubRepo; readonly force?: boolean }
   ): Promise<PullRequestDetail | null>
   listAccountIssues(input: AccountIssuesQuery, signal?: AbortSignal): Promise<AccountIssueList>
   getRepoIssueDetail(
@@ -174,7 +196,7 @@ export interface GitHubAdapter {
     commitOid?: string,
     signal?: AbortSignal,
     force?: boolean,
-    revision?: { readonly baseRefOid?: string; readonly headRefOid?: string }
+    revision?: { readonly baseRefOid?: string; readonly headRefOid?: string; readonly pinnedHost?: string }
   ): Promise<{ readonly diff: string; readonly truncated: boolean; readonly commitOid?: string }>
   submitRepoReview(
     owner: string,
@@ -218,7 +240,8 @@ export interface GitHubAdapter {
     headRefName?: string,
     signal?: AbortSignal,
     expectedHeadOid?: string,
-    explicitHost?: string
+    explicitHost?: string,
+    bypassBranchProtection?: boolean
   ): Promise<MergePullRequestOutput>
   setRepoPullRequestDraft(
     owner: string,
@@ -310,11 +333,26 @@ export interface GitHubAdapter {
     workspacePaths: readonly string[],
     signal?: AbortSignal
   ): Promise<Array<{ readonly path: string; readonly remoteName: string }>>
+  preflightCloneRepo(
+    owner: string,
+    repo: string,
+    signal?: AbortSignal,
+    host?: string
+  ): Promise<
+    { readonly status: 'ready'; readonly path: string } | { readonly status: 'clone'; readonly targetPath: string }
+  >
   cloneRepo(
     owner: string,
     repo: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: { readonly host?: string; readonly onProgress?: (update: CloneProgressUpdate) => void }
   ): Promise<{ readonly path: string; readonly reused: boolean }>
+  listAccountRepos(
+    input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
+    signal?: AbortSignal
+  ): Promise<AccountRepoList>
+  getPrArtifactCredential(host: string, signal?: AbortSignal): Promise<string>
+  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifactsResult>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -368,7 +406,8 @@ export interface GitHubAdapter {
     method: PrMergeMethod,
     deleteBranch?: boolean,
     signal?: AbortSignal,
-    expectedRepo?: ExpectedGitHubRepo
+    expectedRepo?: ExpectedGitHubRepo,
+    bypassBranchProtection?: boolean
   ): Promise<MergePullRequestOutput>
 }
 
@@ -575,7 +614,7 @@ export function parseGitHubRemoteUrl(remoteUrl: string, configuredHost?: string)
 
   if (!isAcceptedGitHubHost(host, configuredHost)) return null
 
-  const cleanPath = pathPart.replace(/\.git$/i, '').replace(/\/+$/, '')
+  const cleanPath = pathPart.replace(/\/+$/, '').replace(/\.git$/i, '')
   const segments = cleanPath.split('/').filter(Boolean)
   if (segments.length < 2) return null
 
@@ -710,15 +749,11 @@ function summarizePrChecks(checks: readonly PullRequestCheck[]): {
   let checksFailed = 0
   let checksPending = 0
   for (const check of checks) {
-    if (
-      check.normalizedState === 'SUCCESS' ||
-      check.normalizedState === 'SKIPPED' ||
-      check.normalizedState === 'NEUTRAL'
-    ) {
+    if (check.normalizedState === 'SUCCESS') {
       checksPassed += 1
     } else if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') {
       checksFailed += 1
-    } else {
+    } else if (check.normalizedState === 'PENDING') {
       checksPending += 1
     }
   }
@@ -771,7 +806,7 @@ function sanitizeGitHubErrorMessage(raw: string): string {
       : 'GitHub API returned an unexpected HTML error response. Please retry.'
   }
 
-  return trimmed
+  return sanitizeCloneLogLine(trimmed)
 }
 
 function isTransientGatewayError(error: unknown): boolean {
@@ -800,20 +835,35 @@ function waitWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function hasDuplicateRateLimitBody(stderr: string, stdout: string): boolean {
+  const summary = /^gh: (.+) \(HTTP (?:403|429)\)$/.exec(stderr)?.[1]
+  if (!summary || !/\brate limit\b/i.test(summary) || !stdout.trimStart().startsWith('{')) return false
+
+  try {
+    const body = JSON.parse(stdout) as { readonly message?: unknown }
+    return body.message === summary
+  } catch {
+    return false
+  }
+}
+
 function mapAdapterError(error: unknown, fallbackMessage: string): never {
   if (error instanceof PluginError) throw error
   if (error instanceof CliBinaryUnavailableError) {
     throw new PluginError(error.code, error.message, { outcome: 'response-received', cause: error })
   }
   if (error instanceof CliCommandError) {
-    const combined = sanitizeGitHubErrorMessage(`${error.stderr}\n${error.stdout}`.trim())
-    if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
-      throw new PluginError('GH_UNAUTHENTICATED', combined || 'GitHub CLI is not authenticated.', {
+    const stderr = error.stderr.trim()
+    const message = sanitizeGitHubErrorMessage(
+      hasDuplicateRateLimitBody(stderr, error.stdout) ? stderr : `${error.stderr}\n${error.stdout}`
+    )
+    if (/not logged into any github|authentication failed|gh auth login/i.test(message)) {
+      throw new PluginError('GH_UNAUTHENTICATED', message || 'GitHub CLI is not authenticated.', {
         outcome: 'response-received',
         cause: error
       })
     }
-    throw new PluginError(PluginErrorCode.INTERNAL, combined || fallbackMessage, {
+    throw new PluginError(PluginErrorCode.INTERNAL, message || fallbackMessage, {
       outcome: 'response-received',
       cause: error
     })
@@ -971,7 +1021,9 @@ const MAX_REVIEW_THREAD_PAGES = 5
 
 const PR_REVIEW_THREADS_QUERY = `
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
+    viewerPermission
     mergeCommitAllowed
     squashMergeAllowed
     rebaseMergeAllowed
@@ -1150,21 +1202,306 @@ const REACTION_GROUP_FIELDS = `
 
 const MAX_INBOX_DIFF_BYTES = 512 * 1024
 const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/
+const CLONE_LOCK_STALE_GRACE_MS = 5_000
+const RENAME_CONFLICT_CODES = new Set(['EEXIST', 'ENOTEMPTY', 'EPERM', 'ENOTDIR', 'EISDIR'])
+
+function isValidRepoSegment(segment: string): boolean {
+  return REPO_SEGMENT_RE.test(segment) && segment !== '.' && segment !== '..'
+}
+
+function parseGitHubRemoteInfo(remote: VcsRemoteInfo, targetHost: string): GitHubRemoteInfo | null {
+  return (
+    parseGitHubRemoteUrl(remote.url, targetHost) ??
+    (remote.configuredUrl ? parseGitHubRemoteUrl(remote.configuredUrl, targetHost) : null)
+  )
+}
+
+function findMatchingGitHubRemote(
+  remotes: readonly VcsRemoteInfo[],
+  owner: string,
+  repo: string,
+  targetHost: string
+): VcsRemoteInfo | null {
+  const targetOwner = owner.toLowerCase()
+  const targetRepo = repo.toLowerCase()
+  const origin = remotes.find((r) => r.name === 'origin')
+  const ordered = origin ? [origin, ...remotes.filter((r) => r.name !== 'origin')] : remotes
+  for (const remote of ordered) {
+    const parsed = parseGitHubRemoteInfo(remote, targetHost)
+    if (
+      parsed &&
+      parsed.host.toLowerCase() === targetHost &&
+      parsed.owner.toLowerCase() === targetOwner &&
+      parsed.repo.toLowerCase() === targetRepo
+    ) {
+      return remote
+    }
+  }
+  return null
+}
+
+function isWithinRoot(root: string, target: string): boolean {
+  const rel = path.relative(root, target)
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
+
+function isFilesystemRootPath(candidate: string): boolean {
+  const trimmed = candidate.trim()
+  if (!trimmed) return false
+  const resolved = path.resolve(trimmed)
+  if (path.parse(resolved).root === resolved) return true
+  if (/^[A-Za-z]:/.test(trimmed) || trimmed.startsWith('\\\\')) {
+    const winNorm = path.win32.normalize(trimmed)
+    return path.win32.parse(winNorm).root === winNorm
+  }
+  return false
+}
+
+async function canonicalizePath(target: string): Promise<string> {
+  const trailing: string[] = []
+  let current = path.resolve(target)
+  while (true) {
+    try {
+      const resolved = await realpath(current)
+      return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.reverse())
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) {
+        return trailing.length === 0 ? current : path.join(current, ...trailing.reverse())
+      }
+      trailing.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
+async function isSafeManagedRoot(candidate: string): Promise<boolean> {
+  const trimmed = candidate.trim()
+  if (!trimmed || isFilesystemRootPath(trimmed)) return false
+  const canonical = await canonicalizePath(path.resolve(trimmed))
+  return !isFilesystemRootPath(canonical)
+}
+
+async function assertSafeCloneDestination(reposRoot: string, targetDir: string): Promise<void> {
+  if (!(await isSafeManagedRoot(reposRoot))) {
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      'Repository storage directory must not be a filesystem root',
+      {
+        outcome: 'not-dispatched'
+      }
+    )
+  }
+  const resolvedRoot = path.resolve(reposRoot)
+  const resolvedTarget = path.resolve(targetDir)
+  if (!isWithinRoot(resolvedRoot, resolvedTarget)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Repository clone target escapes storage root', {
+      outcome: 'not-dispatched'
+    })
+  }
+
+  // Reject symlinked host, owner, or repo segments under reposRoot before writing or inspecting.
+  const segments = path.relative(resolvedRoot, resolvedTarget).split(path.sep).filter(Boolean)
+  let cursor = resolvedRoot
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment)
+    try {
+      const stats = await lstat(cursor)
+      if (stats.isSymbolicLink()) {
+        throw new PluginError(
+          PluginErrorCode.INVALID_ARGUMENT,
+          'Refusing to use symlinked path inside repository storage directory',
+          { outcome: 'not-dispatched' }
+        )
+      }
+    } catch (error) {
+      if (error instanceof PluginError) throw error
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') break
+      throw error
+    }
+  }
+
+  const [canonicalRoot, canonicalTarget] = await Promise.all([
+    canonicalizePath(resolvedRoot),
+    canonicalizePath(resolvedTarget)
+  ])
+  if (!isWithinRoot(canonicalRoot, canonicalTarget)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Repository clone target escapes storage root', {
+      outcome: 'not-dispatched'
+    })
+  }
+}
+
+function getCloneLockPath(targetDir: string): string {
+  return path.join(path.dirname(targetDir), `.${path.basename(targetDir)}.cherry-clone.lock`)
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+  }
+}
+
+async function inspectCloneLockFile(lockPath: string): Promise<'missing' | 'active' | 'stale'> {
+  let stats: Awaited<ReturnType<typeof lstat>>
+  try {
+    stats = await lstat(lockPath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    return 'active'
+  }
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    return 'active'
+  }
+  try {
+    const raw = await readFile(lockPath, 'utf8')
+    const parsed = JSON.parse(raw) as { readonly pid?: unknown }
+    if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
+      return isPidAlive(parsed.pid) ? 'active' : 'stale'
+    }
+  } catch {
+    // Fall through to age check when lockfile content is flushing or malformed.
+  }
+  return Date.now() - stats.mtimeMs < CLONE_LOCK_STALE_GRACE_MS ? 'active' : 'stale'
+}
+
+async function acquireCloneLock(lockPath: string, targetDir: string): Promise<() => Promise<void>> {
+  const token = randomUUID()
+  const tryCreate = async (): Promise<() => Promise<void>> => {
+    const handle = await open(lockPath, 'wx')
+    try {
+      await handle.writeFile(JSON.stringify({ pid: process.pid, token }), 'utf8')
+    } finally {
+      await handle.close()
+    }
+    return async () => {
+      try {
+        const stats = await lstat(lockPath)
+        if (!stats.isFile()) return
+        const current = await readFile(lockPath, 'utf8')
+        const parsed = JSON.parse(current) as { readonly token?: unknown }
+        if (parsed.token === token) {
+          await unlink(lockPath).catch(() => undefined)
+        }
+      } catch {
+        // Ignore missing/unreadable lockfile on release.
+      }
+    }
+  }
+
+  try {
+    return await tryCreate()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw error
+    }
+    if ((await inspectCloneLockFile(lockPath)) === 'stale') {
+      const stats = await lstat(lockPath).catch(() => null)
+      if (stats?.isFile()) {
+        await unlink(lockPath).catch(() => undefined)
+      }
+      try {
+        return await tryCreate()
+      } catch (retryError) {
+        if ((retryError as NodeJS.ErrnoException).code !== 'EEXIST') {
+          throw retryError
+        }
+      }
+    }
+    throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
+      outcome: 'not-dispatched'
+    })
+  }
+}
+
+async function renameCheckoutAtomically(sourceDir: string, targetDir: string): Promise<void> {
+  const maxAttempts = process.platform === 'win32' ? 3 : 1
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const existing = await lstat(targetDir).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    })
+    if (existing) {
+      const err = new Error(`Target already exists: ${targetDir}`) as NodeJS.ErrnoException
+      err.code = 'EEXIST'
+      throw err
+    }
+    try {
+      await rename(sourceDir, targetDir)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (process.platform === 'win32' && (code === 'EBUSY' || code === 'EACCES') && attempt < maxAttempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        continue
+      }
+      throw error
+    }
+  }
+}
 
 function assertValidOwnerRepo(owner: string, repo: string): void {
-  if (
-    !REPO_SEGMENT_RE.test(owner) ||
-    owner === '.' ||
-    owner === '..' ||
-    !REPO_SEGMENT_RE.test(repo) ||
-    repo === '.' ||
-    repo === '..'
-  ) {
+  if (!isValidRepoSegment(owner) || !isValidRepoSegment(repo)) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository identifier: "${owner}/${repo}"`, {
       outcome: 'response-received'
     })
   }
 }
+
+function resolveNormalizedGitHubHost(rawHost: string): string {
+  const targetHost = normalizeGitHubHost(rawHost)
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${rawHost}"`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  return targetHost
+}
+
+function resolveRepoTargetDir(reposRoot: string, targetHost: string, owner: string, repo: string): string {
+  const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
+  return isDefaultHost
+    ? path.join(reposRoot, owner, repo)
+    : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
+}
+
+function normalizeCloneDirKey(targetDir: string): string {
+  return path.resolve(targetDir).toLowerCase()
+}
+
+const DEFAULT_ACCOUNT_REPOS_LIMIT = 50
+const REPO_LIST_MEMORY_TTL_MS = 300_000
+const REPO_LIST_PERSIST_TTL_MS = 86_400_000
+const PERSIST_REPO_LIST_KEY_PREFIX = 'repoList:v1:'
+
+const ACCOUNT_REPOS_QUERY = `
+query($limit: Int!, $cursor: String) {
+  viewer {
+    login
+    repositories(first: $limit, after: $cursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: { field: PUSHED_AT, direction: DESC }) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        name
+        nameWithOwner
+        description
+        isPrivate
+        isArchived
+        pushedAt
+        url
+        owner { login avatarUrl(size: 64) }
+      }
+    }
+  }
+}
+`
 
 const ACCOUNT_PR_CARD_FIELDS = `
   ... on PullRequest {
@@ -1721,6 +2058,7 @@ function summarizeRollupCounts(contexts: RawRollupContextsCounts | null | undefi
   let checksPassed = 0
   let checksFailed = 0
   let checksPending = 0
+  let checksSkipped = 0
 
   for (const entry of countBuckets) {
     const count = entry.count ?? 0
@@ -1743,18 +2081,14 @@ function summarizeRollupCounts(contexts: RawRollupContextsCounts | null | undefi
       state === 'WAITING'
     ) {
       checksPending += count
-    } else if (
-      state === 'SUCCESS' ||
-      state === 'SKIPPED' ||
-      state === 'NEUTRAL' ||
-      state === 'COMPLETED' ||
-      state === 'STALE'
-    ) {
+    } else if (state === 'SKIPPED' || state === 'NEUTRAL') {
+      checksSkipped += count
+    } else if (state === 'SUCCESS' || state === 'COMPLETED' || state === 'STALE') {
       checksPassed += count
     }
   }
 
-  const summed = checksPassed + checksFailed + checksPending
+  const summed = checksPassed + checksFailed + checksPending + checksSkipped
   return {
     checksTotal: contexts.totalCount ?? summed,
     checksPassed,
@@ -1940,9 +2274,8 @@ function buildFeatureBranchName(slugSource: string, branchPrefix?: string): stri
   return `${normalizeBranchPrefix(branchPrefix)}${slugifyBranchSegment(slugSource)}`
 }
 
-const AUTH_CACHE_TTL_MS = 15_000
-const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000
-const CACHE_EPOCH_KEY = '__cache_epoch__'
+const AUTH_CACHE_TTL_MS = 30_000
+const WORKSPACE_STATUS_CACHE_TTL_MS = 30_000
 
 function createInMemoryCacheHandle(): PluginCacheHandle {
   const store = new Map<string, { value: unknown; expiresAt?: number }>()
@@ -1965,6 +2298,11 @@ function createInMemoryCacheHandle(): PluginCacheHandle {
     },
     clear(): void {
       store.clear()
+    },
+    deletePrefix(prefix: string): void {
+      for (const key of [...store.keys()]) {
+        if (key.startsWith(prefix)) store.delete(key)
+      }
     }
   }
 }
@@ -2157,6 +2495,16 @@ interface DetectedRepoContext {
   readonly hasConflicts: boolean
 }
 
+function hasPublishedBranch(repo: DetectedRepoContext, remote: GitHubRemoteInfo): boolean {
+  if (!repo.branch || repo.ahead || repo.behind) return false
+  if (repo.headBranch !== repo.branch || repo.headOwner?.toLowerCase() !== remote.owner.toLowerCase()) return false
+  // Ahead and behind describe the tracking branch, which can differ from the push target.
+  const upstream = parseRemoteBranchRef(repo.upstream, repo.remotes)
+  if (!upstream || upstream.remoteBranch !== repo.branch) return false
+  const tracked = parseGitHubRemoteUrl(upstream.remoteEntry.url, remote.host)
+  return !!tracked && formatRepoSpec(tracked).toLowerCase() === formatRepoSpec(remote).toLowerCase()
+}
+
 interface ActionPushPlan {
   readonly remoteName: string
   readonly remoteBranch?: string
@@ -2249,192 +2597,215 @@ function resolveActionPushPlan(opts: {
   }
 }
 
-function withAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise
-  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? new Error('Aborted'))
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(value)
-      },
-      (err) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(err)
-      }
-    )
-  })
-}
-
 export function createGhCliGitHubAdapter(
   cli: GhCliRunner,
   opts: {
     readonly getVcsProvider: () => VcsProvider | null
     readonly getSettings?: () => Promise<GitHubPluginSettings>
+    readonly cache?: PluginCacheFactory
+    readonly events?: PluginEventEmitter
     readonly memoryCache?: PluginCacheHandle
+    readonly persistCache?: PluginCacheHandle
     readonly dataDir?: string
     readonly reposDir?: string
   }
 ): GitHubAdapter {
-  const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
-  let cacheEpochSeq = 0
-  let activeEpoch: string | null = null
-  const authInFlight = new Map<string, Promise<GhAuthStatus>>()
-  const workspaceInFlight = new Map<string, Promise<WorkspaceGitHubStatus>>()
-  const lastAuthIdentityByHost = new Map<string, string>()
+  // When standalone callers pass raw handles without ctx.cache, observe external clear() out-of-band
+  // while keeping internal invalidateBefore() clears separate from external host Clear Cache bumps.
+  let fallbackEpoch = 0
+  let internalMemoryCache = opts.memoryCache
+  if (!opts.cache && opts.memoryCache) {
+    const rawMemory = opts.memoryCache
+    const originalClear = rawMemory.clear.bind(rawMemory)
+    internalMemoryCache = {
+      get: <T>(key: string) => rawMemory.get<T>(key),
+      set: <T>(key: string, value: T, setOpts?: { ttlMs?: number }) => rawMemory.set(key, value, setOpts),
+      delete: (key: string) => rawMemory.delete(key),
+      clear: () => originalClear(),
+      ...(rawMemory.deletePrefix ? { deletePrefix: (prefix: string) => rawMemory.deletePrefix!(prefix) } : {})
+    }
+    try {
+      rawMemory.clear = () => {
+        fallbackEpoch += 1
+        originalClear()
+      }
+    } catch {
+      // Ignore frozen test handles.
+    }
+  }
+  const pluginCache: PluginCacheFactory =
+    opts.cache ??
+    createPluginCache({
+      memoryCache: internalMemoryCache ?? createInMemoryCacheHandle(),
+      persistCache: opts.persistCache,
+      getEpoch: () => fallbackEpoch
+    })
+
+  let cacheInvalidationSeq = 0
+  let lastObservedEpoch = pluginCache.getEpoch()
+  const lastAuthIdentityByHost = new Map<string, { readonly identity: string; readonly seq: number }>()
+  const activeCloneDirs = new Set<string>()
+
+  interface ManagedFlightContext {
+    readonly seq: number
+    readonly isCurrent: () => boolean
+    readonly invalidate: () => void
+    readonly syncAuthIdentity: (host: string, username: string | null | undefined, authenticated: boolean) => boolean
+  }
+
+  interface ManagedReadOptions<T> {
+    readonly shouldCache?: (value: T) => boolean
+    readonly shouldPersist?: (value: T) => boolean
+    readonly shouldUsePersisted?: (value: T) => boolean
+    readonly persistKey?: string
+    readonly persistTtlMs?: number
+    readonly onCommit?: (value: T, flight: ManagedFlightContext) => void
+    readonly onError?: (error: unknown, flight: ManagedFlightContext) => void
+    readonly overrideSeq?: number
+  }
 
   interface ManagedCacheNamespace<T> {
     readonly getEntry: (key: string) => T | undefined
     readonly setEntry: (key: string, value: T, ttlMs: number) => void
-    readonly delete: (key: string) => void
+    readonly delete: (
+      key: string,
+      beforeSeq?: number,
+      deleteOpts?: { readonly persist?: boolean; readonly persistKey?: string }
+    ) => void
     readonly clear: () => void
+    readonly clearPersist: () => void
     readonly read: (
       key: string,
       ttlMs: number,
       force: boolean | undefined,
       signal: AbortSignal | undefined,
-      loader: (loadSignal?: AbortSignal) => Promise<T>,
-      opts?: { readonly shouldCache?: (value: T) => boolean }
+      loader: (loadSignal: AbortSignal | undefined, flight: ManagedFlightContext) => Promise<T>,
+      opts?: ManagedReadOptions<T>
     ) => Promise<T>
-  }
-
-  const namespaceCleanups: Array<() => void> = []
-
-  const clearLocalMirrorState = (): void => {
-    authInFlight.clear()
-    workspaceInFlight.clear()
-    lastAuthIdentityByHost.clear()
-    for (const cleanup of namespaceCleanups) cleanup()
-  }
-
-  const getCacheEpoch = (): string => {
-    const existing = memoryCache.get<string>(CACHE_EPOCH_KEY)
-    if (existing && existing === activeEpoch) return existing
-    if (existing) {
-      activeEpoch = existing
-      return existing
-    }
-    if (activeEpoch !== null) {
-      clearLocalMirrorState()
-    }
-    cacheEpochSeq += 1
-    const next = `epoch-${cacheEpochSeq}`
-    activeEpoch = next
-    memoryCache.set(CACHE_EPOCH_KEY, next)
-    return next
-  }
-
-  const invalidateCaches = (): void => {
-    memoryCache.clear()
-    activeEpoch = null
-    clearLocalMirrorState()
-  }
-
-  function createManagedCacheNamespace<T>(namespace: string, maxEntries: number): ManagedCacheNamespace<T> {
-    const prefix = `${namespace}\0`
-    const keys = new Set<string>()
-    const inFlight = new Map<string, Promise<T>>()
-
-    namespaceCleanups.push(() => {
-      keys.clear()
-      inFlight.clear()
-    })
-
-    const fullKeyOf = (key: string): string => `${prefix}${key}`
-
-    const getEntry = (key: string): T | undefined => {
-      getCacheEpoch()
-      const fullKey = fullKeyOf(key)
-      const boxed = memoryCache.get<{ readonly value: T }>(fullKey)
-      if (!boxed) {
-        keys.delete(fullKey)
-        return undefined
-      }
-      keys.delete(fullKey)
-      keys.add(fullKey)
-      return boxed.value
-    }
-
-    const setEntry = (key: string, value: T, ttlMs: number): void => {
-      const fullKey = fullKeyOf(key)
-      if (keys.has(fullKey)) {
-        keys.delete(fullKey)
-      } else {
-        while (keys.size >= maxEntries) {
-          const oldest = keys.values().next().value
-          if (oldest === undefined) break
-          keys.delete(oldest)
-          memoryCache.delete(oldest)
-        }
-      }
-      keys.add(fullKey)
-      memoryCache.set(fullKey, { value }, { ttlMs })
-    }
-
-    const deleteKey = (key: string): void => {
-      const fullKey = fullKeyOf(key)
-      keys.delete(fullKey)
-      memoryCache.delete(fullKey)
-    }
-
-    const clear = (): void => {
-      for (const fullKey of keys) {
-        memoryCache.delete(fullKey)
-      }
-      keys.clear()
-      inFlight.clear()
-    }
-
-    const read = async (
+    readonly readWithSource: (
       key: string,
       ttlMs: number,
       force: boolean | undefined,
       signal: AbortSignal | undefined,
-      loader: (loadSignal?: AbortSignal) => Promise<T>,
-      readOpts?: { readonly shouldCache?: (value: T) => boolean }
-    ): Promise<T> => {
-      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
-      const epoch = getCacheEpoch()
-      const fullKey = fullKeyOf(key)
-      if (!force) {
-        const boxed = memoryCache.get<{ readonly value: T }>(fullKey)
-        if (boxed) {
-          keys.delete(fullKey)
-          keys.add(fullKey)
-          return boxed.value
-        }
-        keys.delete(fullKey)
-        const existingFlight = inFlight.get(`${epoch}\0${key}`)
-        if (existingFlight) {
-          return withAbortSignal(existingFlight, signal)
-        }
-      }
-
-      const flightKey = `${epoch}\0${key}`
-      const pending = loader(force ? signal : undefined)
-        .then((value) => {
-          if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && (readOpts?.shouldCache?.(value) ?? true)) {
-            setEntry(key, value, ttlMs)
-          }
-          return value
-        })
-        .finally(() => {
-          if (inFlight.get(flightKey) === pending) {
-            inFlight.delete(flightKey)
-          }
-        })
-
-      if (!force) {
-        inFlight.set(flightKey, pending)
-      }
-      return withAbortSignal(pending, signal)
-    }
-
-    return { getEntry, setEntry, delete: deleteKey, clear, read }
+      loader: (loadSignal: AbortSignal | undefined, flight: ManagedFlightContext) => Promise<T>,
+      opts?: ManagedReadOptions<T>
+    ) => Promise<{ readonly value: T; readonly source: 'memory' | 'persist' | 'loader' }>
   }
 
+  const persistedOriginRepoListKeys = new Set<string>()
+
+  const syncEpochBoundary = (): number => {
+    const epoch = pluginCache.getEpoch()
+    if (epoch !== lastObservedEpoch) {
+      lastObservedEpoch = epoch
+      cacheInvalidationSeq += 1
+      lastAuthIdentityByHost.clear()
+      persistedOriginRepoListKeys.clear()
+    }
+    return epoch
+  }
+
+  const invalidateCaches = (): void => {
+    syncEpochBoundary()
+    cacheInvalidationSeq += 1
+    pluginCache.invalidateAll({ persist: false })
+    // Align lastObservedEpoch with our own local invalidation so lastAuthIdentityByHost
+    // is cleared only on out-of-band host Clear Cache (which also clears persisted disk snapshots).
+    lastObservedEpoch = pluginCache.getEpoch()
+  }
+
+  // Clear cached entries and fence older flights without revoking newer concurrent refreshes.
+  const invalidateCachesBefore = (beforeSeq: number): void => {
+    syncEpochBoundary()
+    cacheInvalidationSeq += 1
+    pluginCache.invalidateBefore(beforeSeq)
+  }
+
+  function createManagedCacheNamespace<T>(
+    namespace: string,
+    maxEntries: number,
+    nsOptions?: Omit<PluginCacheNamespaceOptions, 'maxEntries'> & { readonly coalesceForced?: boolean }
+  ): ManagedCacheNamespace<T> {
+    const { coalesceForced, ...cacheNsOptions } = nsOptions ?? {}
+    const ns = pluginCache.namespace<T>(namespace, { maxEntries, ...cacheNsOptions })
+    const wrapFlight = (rawFlight: {
+      readonly seq: number
+      isCurrent(): boolean
+      invalidate(): void
+    }): ManagedFlightContext => ({
+      seq: rawFlight.seq,
+      isCurrent: () => rawFlight.isCurrent(),
+      invalidate: () => rawFlight.invalidate(),
+      syncAuthIdentity: (host, username, authenticated) =>
+        syncAuthIdentityForSeq(host, username, authenticated, rawFlight.seq, () => {
+          rawFlight.invalidate()
+        })
+    })
+
+    const readWithSource: ManagedCacheNamespace<T>['readWithSource'] = async (
+      key,
+      ttlMs,
+      force,
+      signal,
+      loader,
+      readOpts
+    ) => {
+      syncEpochBoundary()
+      // Coalesce equivalent concurrent forced reads when opted in (e.g. auth status fan-out across windows),
+      // while preserving distinct forced flights for account-switch / explicit refresh ordering elsewhere.
+      const overrideSeq = readOpts?.overrideSeq ?? (force && !coalesceForced ? pluginCache.allocateSeq() : undefined)
+      return ns.read(key, (loadSignal, rawFlight) => loader(loadSignal, wrapFlight(rawFlight)), {
+        ttlMs,
+        force,
+        signal,
+        overrideSeq,
+        persistKey: readOpts?.persistKey,
+        persistTtlMs: readOpts?.persistTtlMs,
+        shouldCache: readOpts?.shouldCache,
+        shouldPersist: readOpts?.shouldPersist,
+        shouldUsePersisted: readOpts?.shouldUsePersisted,
+        onCommit: readOpts?.onCommit
+          ? (value, rawFlight) => readOpts.onCommit!(value, wrapFlight(rawFlight))
+          : undefined,
+        onError: readOpts?.onError ? (err, rawFlight) => readOpts.onError!(err, wrapFlight(rawFlight)) : undefined
+      })
+    }
+
+    return {
+      getEntry: (key) => {
+        syncEpochBoundary()
+        return ns.get(key)
+      },
+      setEntry: (key, value, ttlMs) => {
+        syncEpochBoundary()
+        ns.set(key, value, { ttlMs })
+      },
+      delete: (key, beforeSeq, deleteOpts) => {
+        syncEpochBoundary()
+        ns.delete(key, {
+          ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+          ...(deleteOpts?.persist !== undefined ? { persist: deleteOpts.persist } : {}),
+          ...(deleteOpts?.persistKey !== undefined ? { persistKey: deleteOpts.persistKey } : {})
+        })
+      },
+      clear: () => {
+        syncEpochBoundary()
+        ns.clear()
+      },
+      clearPersist: () => {
+        syncEpochBoundary()
+        ns.clearPersist()
+      },
+      read: async (key, ttlMs, force, signal, loader, readOpts) => {
+        const result = await readWithSource(key, ttlMs, force, signal, loader, readOpts)
+        return result.value
+      },
+      readWithSource
+    }
+  }
+
+  const authStatusCache = createManagedCacheNamespace<GhAuthStatus>('auth', 20, { coalesceForced: true })
+  const workspaceStatusCache = createManagedCacheNamespace<WorkspaceGitHubStatus>('workspace', 30)
   const prInboxCache = createManagedCacheNamespace<AccountPullRequestInbox>('prInbox', 20)
   const prDetailCache = createManagedCacheNamespace<AccountPullRequestDetail | null>('prDetail', 50)
   const prDiffCache = createManagedCacheNamespace<{
@@ -2443,26 +2814,143 @@ export function createGhCliGitHubAdapter(
     readonly commitOid?: string
   }>('prDiff', 30)
   const issueListCache = createManagedCacheNamespace<AccountIssueList>('issueList', 20)
+  interface CachedRepoListEntry {
+    readonly viewerLogin: string | null
+    readonly host: string
+    readonly reposRoot: string
+    readonly items: readonly Omit<AccountRepoItem, 'isCloned'>[]
+    readonly hasMore: boolean
+    readonly endCursor: string | null
+  }
+
+  const repoListCache = createManagedCacheNamespace<CachedRepoListEntry>('repoList', 10, {
+    persist: true,
+    persistTtlMs: REPO_LIST_PERSIST_TTL_MS,
+    persistKeyPrefix: 'repoList:v1:'
+  })
   const issueDetailCache = createManagedCacheNamespace<AccountIssueDetail | null>('issueDetail', 50)
+
+  const isValidPersistedRepoItem = (item: unknown): item is Omit<AccountRepoItem, 'isCloned'> => {
+    if (!item || typeof item !== 'object') return false
+    const candidate = item as Record<string, unknown>
+    return (
+      typeof candidate.owner === 'string' &&
+      typeof candidate.repo === 'string' &&
+      typeof candidate.nameWithOwner === 'string' &&
+      (candidate.ownerAvatarUrl === undefined ||
+        candidate.ownerAvatarUrl === null ||
+        typeof candidate.ownerAvatarUrl === 'string') &&
+      (candidate.description === null || typeof candidate.description === 'string') &&
+      typeof candidate.isPrivate === 'boolean' &&
+      typeof candidate.isArchived === 'boolean' &&
+      (candidate.defaultBranch === null || typeof candidate.defaultBranch === 'string') &&
+      (candidate.pushedAt === null || typeof candidate.pushedAt === 'string') &&
+      typeof candidate.url === 'string' &&
+      typeof candidate.localPath === 'string'
+    )
+  }
+
+  const isValidPersistedRepoListSnapshot = (
+    raw: unknown,
+    expectedHost: string,
+    expectedReposRoot: string
+  ): raw is CachedRepoListEntry => {
+    if (!raw || typeof raw !== 'object') return false
+    const candidate = raw as Record<string, unknown>
+    if (
+      (candidate.viewerLogin !== null && typeof candidate.viewerLogin !== 'string') ||
+      candidate.host !== expectedHost ||
+      candidate.reposRoot !== expectedReposRoot ||
+      typeof candidate.hasMore !== 'boolean' ||
+      (candidate.endCursor !== null && typeof candidate.endCursor !== 'string') ||
+      !Array.isArray(candidate.items)
+    ) {
+      return false
+    }
+    return candidate.items.every((item) => isValidPersistedRepoItem(item))
+  }
+
+  const clearPersistedRepoLists = (): void => {
+    persistedOriginRepoListKeys.clear()
+    repoListCache.clearPersist()
+    if (!opts.cache && opts.persistCache && !opts.persistCache.deletePrefix) {
+      try {
+        opts.persistCache.clear()
+      } catch {
+        // Ignore persist cache clear failures.
+      }
+    }
+  }
+
+  const resolveReposTargetRoot = (): string => {
+    const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
+    if (!reposRoot) {
+      throw new PluginError(
+        'GITHUB_DATA_DIR_UNAVAILABLE',
+        'Plugin data directory is unavailable for repository clone',
+        {
+          outcome: 'not-dispatched'
+        }
+      )
+    }
+    return reposRoot
+  }
   const prNodeCache = createManagedCacheNamespace<{ readonly id: string; readonly headRefOid: string }>('prNode', 100)
   const reviewerCandidateCache = createManagedCacheNamespace<PrUserCandidate[]>('reviewerCandidates', 40)
   const labelCandidateCache = createManagedCacheNamespace<PrLabelCandidate[]>('labelCandidates', 40)
 
-  const syncAuthIdentity = (host: string, username: string | null | undefined, authenticated: boolean): void => {
+  const hydrateAuthIdentity = (host: string, username: string): void => {
+    const normalizedHost = normalizeGitHubHost(host)
+    const normalizedUser = username.trim().toLowerCase()
+    if (!normalizedUser || lastAuthIdentityByHost.has(normalizedHost)) return
+    lastAuthIdentityByHost.set(normalizedHost, { identity: normalizedUser, seq: 0 })
+  }
+
+  const syncAuthIdentityForSeq = (
+    host: string,
+    username: string | null | undefined,
+    authenticated: boolean,
+    sourceSeq: number,
+    invalidateSelf?: () => void
+  ): boolean => {
     const normalizedHost = normalizeGitHubHost(host)
     const nextIdentity = authenticated && username?.trim() ? username.trim().toLowerCase() : '__unauthenticated__'
-    const prevIdentity = lastAuthIdentityByHost.get(normalizedHost)
-    if (prevIdentity !== undefined && prevIdentity !== nextIdentity) {
-      invalidateCaches()
-      getCacheEpoch()
+    const prev = lastAuthIdentityByHost.get(normalizedHost)
+    if (prev !== undefined && sourceSeq < prev.seq) {
+      if (prev.identity !== nextIdentity) {
+        invalidateSelf?.()
+        return false
+      }
+      return true
     }
-    lastAuthIdentityByHost.set(normalizedHost, nextIdentity)
+    const identityChanged = prev !== undefined && prev.identity !== nextIdentity
+    if (identityChanged || (!authenticated && prev?.identity !== nextIdentity)) {
+      invalidateCachesBefore(sourceSeq)
+    }
+    if (!authenticated || identityChanged) {
+      clearPersistedRepoLists()
+    }
+    lastAuthIdentityByHost.set(normalizedHost, { identity: nextIdentity, seq: sourceSeq })
+    if (opts.events && (identityChanged || (!authenticated && prev?.identity !== nextIdentity))) {
+      githubEvents.emit(
+        opts.events,
+        'github.auth.changed',
+        {
+          host: normalizedHost,
+          authenticated,
+          username: authenticated ? (username?.trim() ?? null) : null
+        },
+        { source: 'poll' }
+      )
+    }
+    return true
   }
 
   const runGhWithRetry = async (
     args: readonly string[],
     runOpts?: {
       readonly cwd?: string
+      readonly env?: Readonly<Record<string, string>>
       readonly host?: string
       readonly signal?: AbortSignal
       readonly timeoutMs?: number
@@ -2492,10 +2980,35 @@ export function createGhCliGitHubAdapter(
     return (await opts.getSettings?.()) ?? DEFAULT_GITHUB_SETTINGS
   }
 
+  // Keep the last observed credential per host. The renderer receives only its opaque ID.
+  const artifactCredentials = new Map<string, { token: string; id: string }>()
+  async function readArtifactCredential(host: string, signal?: AbortSignal) {
+    let token: string
+    try {
+      const { stdout } = await cli.runGh(['auth', 'token', '--hostname', host], { host, signal })
+      token = stdout.trim()
+    } catch {
+      // Never forward stdout or an error containing credential lookup output.
+      signal?.throwIfAborted()
+      artifactCredentials.delete(host)
+      throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'Cannot read the active GitHub CLI credential.')
+    }
+    signal?.throwIfAborted()
+    if (!token) {
+      artifactCredentials.delete(host)
+      throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'No active GitHub CLI credential.')
+    }
+    const current = artifactCredentials.get(host)
+    if (current?.token === token) return current
+    const credential = { token, id: randomUUID() }
+    artifactCredentials.set(host, credential)
+    return credential
+  }
+
   const requireVcs = (): VcsProvider => {
     const vcs = opts.getVcsProvider()
     if (!vcs) {
-      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin (builtin.vcs) is disabled or unavailable', {
+      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin is disabled or unavailable', {
         outcome: 'response-received'
       })
     }
@@ -2632,7 +3145,7 @@ export function createGhCliGitHubAdapter(
     const githubRemotes: DetectedGitHubRemote[] = []
     const seenRemotes = new Set<string>()
     for (const candidateRemote of repository.remotes) {
-      const parsed = parseGitHubRemoteUrl(candidateRemote.url, configuredHost)
+      const parsed = parseGitHubRemoteInfo(candidateRemote, configuredHost)
       if (!parsed) continue
       const key = `${normalizeGitHubHost(parsed.host)}\0${parsed.owner.toLowerCase()}\0${parsed.repo.toLowerCase()}`
       if (seenRemotes.has(key)) continue
@@ -2663,11 +3176,16 @@ export function createGhCliGitHubAdapter(
     const source = repository.isLinkedWorktree ? status.fetchSource : null
     const reviewNumber = source && /^refs\/pull\/([1-9]\d*)\/head$/.exec(source.ref)?.[1]
     const provisionedPr = reviewNumber && Number.isSafeInteger(Number(reviewNumber)) ? Number(reviewNumber) : null
+    // Named fetch sources must survive identity dedup so existing review worktrees keep their remote.
+    const sourceRemote = source ? repository.remotes.find((remote) => remote.name === source.remote) : undefined
+    const sourceInfo = sourceRemote ? parseGitHubRemoteInfo(sourceRemote, configuredHost) : null
     // A missing source remote must not silently redirect the same PR number to a fork.
     const primaryMatch =
       preferredMatch ??
       (provisionedPr
-        ? githubRemotes.find((entry) => entry.remoteName === source?.remote)
+        ? sourceRemote && sourceInfo
+          ? { remoteName: sourceRemote.name, info: sourceInfo }
+          : undefined
         : (githubRemotes.find((entry) => entry.remoteName === 'origin') ?? githubRemotes[0]))
     const remote = primaryMatch?.info ?? null
     const remoteName = primaryMatch?.remoteName ?? null
@@ -2785,40 +3303,26 @@ export function createGhCliGitHubAdapter(
     host: string,
     ghExecutablePath: string,
     signal?: AbortSignal,
-    force?: boolean
+    force?: boolean,
+    parentFlight?: { readonly seq: number; readonly invalidate: () => void }
   ): Promise<GhAuthStatus> {
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
     const normalizedHost = normalizeGitHubHost(host)
-    const cacheKey = `auth:${normalizedHost}\0${ghExecutablePath.trim()}`
-    const epoch = getCacheEpoch()
-    const flightKey = `${epoch}\0${cacheKey}`
-    if (!force) {
-      const cached = memoryCache.get<GhAuthStatus>(cacheKey)
-      if (cached) {
-        return Promise.resolve(cached)
-      }
-      const existingFlight = authInFlight.get(flightKey)
-      if (existingFlight) {
-        return withAbortSignal(existingFlight, signal)
-      }
-    }
-    const pending = readAuthStatus(normalizedHost, force ? signal : undefined)
-      .then((status) => {
-        if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch) {
-          syncAuthIdentity(normalizedHost, status.username, status.authenticated)
-          memoryCache.set(cacheKey, status, { ttlMs: AUTH_CACHE_TTL_MS })
+    const cacheKey = `${normalizedHost}\0${ghExecutablePath.trim()}`
+    return authStatusCache.read(
+      cacheKey,
+      AUTH_CACHE_TTL_MS,
+      force,
+      signal,
+      (loadSignal) => readAuthStatus(normalizedHost, loadSignal),
+      {
+        overrideSeq: parentFlight?.seq,
+        onCommit: (status, flight) => {
+          if (!flight.syncAuthIdentity(normalizedHost, status.username, status.authenticated)) {
+            parentFlight?.invalidate()
+          }
         }
-        return status
-      })
-      .finally(() => {
-        if (authInFlight.get(flightKey) === pending) {
-          authInFlight.delete(flightKey)
-        }
-      })
-    if (!force) {
-      authInFlight.set(flightKey, pending)
-    }
-    return withAbortSignal(pending, signal)
+      }
+    )
   }
 
   async function resolvePullRequestByHead(opts: {
@@ -2982,7 +3486,9 @@ export function createGhCliGitHubAdapter(
     workspacePath: string,
     configuredHost: string,
     ghExecutablePath: string,
-    opts?: { readonly signal?: AbortSignal; readonly sessionId?: string }
+    opts?: WorkspaceStatusQueryOptions & {
+      readonly parentFlight?: { readonly seq: number; readonly invalidate: () => void }
+    }
   ): Promise<WorkspaceGitHubStatus> {
     const signal = opts?.signal
     const repo = await detectRepoContext(workspacePath, configuredHost, signal, opts?.sessionId)
@@ -3028,7 +3534,10 @@ export function createGhCliGitHubAdapter(
 
     const remote = repo.remote
     const host = remote.host
-    const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal)
+    const authenticate =
+      opts?.authForHost ??
+      ((host: string) => cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight))
+    const auth = await authenticate(host)
     let effectiveRemote = remote
     let effectiveAuth = auth
 
@@ -3065,10 +3574,7 @@ export function createGhCliGitHubAdapter(
           const sources = repo.provisionedPr ? [{ info: remote }] : repo.githubRemotes
           for (const entry of sources) {
             const candidateHost = normalizeGitHubHost(entry.info.host)
-            const candidateAuth =
-              candidateHost === normalizeGitHubHost(host)
-                ? auth
-                : await cachedReadAuthStatus(candidateHost, ghExecutablePath, signal)
+            const candidateAuth = candidateHost === normalizeGitHubHost(host) ? auth : await authenticate(candidateHost)
             if (!candidateAuth.installed || !candidateAuth.authenticated) continue
             try {
               const res = await cli.runGh(
@@ -3126,6 +3632,7 @@ export function createGhCliGitHubAdapter(
       owner: effectiveRemote.owner,
       repo: effectiveRemote.repo,
       branch: repo.branch,
+      publishedBranch: hasPublishedBranch(repo, effectiveRemote),
       defaultBranch: repo.defaultBranch,
       targetBranch: repo.targetBranch,
       isDefaultBranch: repo.isDefaultBranch,
@@ -3144,9 +3651,14 @@ export function createGhCliGitHubAdapter(
   }
 
   return {
-    async getAuthStatus(signal, force) {
+    getCacheIdentity() {
+      return `epoch-${syncEpochBoundary()}:${cacheInvalidationSeq}`
+    },
+
+    async getAuthStatus(signal, force, host) {
       const settings = await getSettings()
-      return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
+      if (host && !isAcceptedGitHubHost(host, settings.githubHost)) throw new Error('Unknown GitHub host')
+      return cachedReadAuthStatus(host ?? settings.githubHost, settings.ghExecutablePath, signal, force)
     },
 
     async getWorkspaceStatus(workspacePath, signalOrOpts) {
@@ -3155,44 +3667,34 @@ export function createGhCliGitHubAdapter(
       const { signal, sessionId, force } = queryOpts
       if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
       const settings = await getSettings()
-      const cacheKey = `workspace:${workspacePath}\0${sessionId ?? ''}\0${settings.githubHost}\0${settings.ghExecutablePath.trim()}`
-      const epoch = getCacheEpoch()
+      const cacheKey = `${workspacePath}\0${sessionId ?? ''}\0${settings.githubHost}\0${settings.ghExecutablePath.trim()}`
       const withSettingDefaults = (status: WorkspaceGitHubStatus): WorkspaceGitHubStatus => ({
         ...status,
         prDefaultDraft: settings.prDefaultDraft,
         prDefaultMergeMethod: settings.prDefaultMergeMethod
       })
 
-      const cached = memoryCache.get<WorkspaceGitHubStatus>(cacheKey)
-      if (!force && cached) {
-        return withSettingDefaults(cached)
+      if (queryOpts.authForHost) {
+        return withSettingDefaults(
+          await computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, queryOpts)
+        )
       }
-      const flightKey = `${epoch}\0${cacheKey}`
-      const existingFlight = workspaceInFlight.get(flightKey)
-      if (!force && existingFlight) {
-        return withAbortSignal(existingFlight, signal).then(withSettingDefaults)
-      }
-      const pending = computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, {
+      const status = await workspaceStatusCache.read(
+        cacheKey,
+        WORKSPACE_STATUS_CACHE_TTL_MS,
+        force,
         signal,
-        sessionId
-      })
-        .then((status) => {
-          if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch) {
-            memoryCache.set(cacheKey, status, { ttlMs: WORKSPACE_STATUS_CACHE_TTL_MS })
-          }
-          if (workspaceInFlight.get(flightKey) === pending) {
-            workspaceInFlight.delete(flightKey)
-          }
-          return status
-        })
-        .catch((err) => {
-          if (workspaceInFlight.get(flightKey) === pending) {
-            workspaceInFlight.delete(flightKey)
-          }
-          throw err
-        })
-      workspaceInFlight.set(flightKey, pending)
-      return withAbortSignal(pending, signal).then(withSettingDefaults)
+        (loadSignal, flight) =>
+          computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, {
+            signal: loadSignal,
+            sessionId,
+            parentFlight: {
+              seq: flight.seq,
+              invalidate: () => flight.invalidate()
+            }
+          })
+      )
+      return withSettingDefaults(status)
     },
 
     async getPullRequestDetail(workspacePath, number, signal, detailOpts) {
@@ -3237,7 +3739,7 @@ export function createGhCliGitHubAdapter(
         '-R',
         formatRepoSpec(repo.remote),
         '--json',
-        'number,title,body,state,isDraft,url,headRefName,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
+        'number,title,body,state,isDraft,url,headRefName,headRefOid,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
       ]
 
       let raw: {
@@ -3248,6 +3750,7 @@ export function createGhCliGitHubAdapter(
         isDraft?: boolean
         url: string
         headRefName: string
+        headRefOid?: string
         baseRefName: string
         author?: { login?: string } | null
         additions?: number
@@ -3273,6 +3776,8 @@ export function createGhCliGitHubAdapter(
       let reviewThreadsError: string | undefined
       let reviewThreadsTruncated: boolean | undefined
       let allowedMergeMethods: PrMergeMethod[] | undefined
+      let viewerIsAdmin = false
+      let viewerLogin: string | null = null
       try {
         let afterCursor: string | null = null
         let page = 0
@@ -3297,7 +3802,9 @@ export function createGhCliGitHubAdapter(
           }
           const gqlRes = await cli.runGh(gqlArgs, { cwd: repo.root, host, signal })
           const gqlPayload = parseGraphqlPayload<{
+            readonly viewer?: { readonly login?: string } | null
             readonly repository?: {
+              readonly viewerPermission?: string | null
               readonly mergeCommitAllowed?: boolean
               readonly squashMergeAllowed?: boolean
               readonly rebaseMergeAllowed?: boolean
@@ -3314,6 +3821,8 @@ export function createGhCliGitHubAdapter(
             const gqlError = extractGraphqlErrorMessage(gqlPayload.errors)
             throw new Error(gqlError ?? 'GitHub GraphQL review thread response was empty')
           }
+          viewerLogin = gqlPayload.data?.viewer?.login ?? null
+          if (repoData.viewerPermission === 'ADMIN') viewerIsAdmin = true
           if (
             allowedMergeMethods === undefined &&
             (typeof repoData.squashMergeAllowed === 'boolean' ||
@@ -3356,6 +3865,7 @@ export function createGhCliGitHubAdapter(
         isDraft: Boolean(raw.isDraft),
         url: raw.url,
         headRefName: raw.headRefName,
+        headRefOid: raw.headRefOid,
         baseRefName: raw.baseRefName,
         author: raw.author?.login ?? 'ghost',
         additions: raw.additions ?? 0,
@@ -3370,7 +3880,73 @@ export function createGhCliGitHubAdapter(
         ...(reviewThreadsError ? { reviewThreadsError } : {}),
         ...(reviewThreadsTruncated ? { reviewThreadsTruncated } : {}),
         ...(allowedMergeMethods !== undefined ? { allowedMergeMethods } : {}),
+        viewerIsAdmin,
+        viewerLogin,
         comments
+      }
+    },
+
+    async getPrArtifactCredential(host, signal) {
+      return (await readArtifactCredential(resolveNormalizedGitHubHost(host), signal)).id
+    },
+
+    async listPrArtifacts({ host, owner, repo, number, headRefOid, credential }, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const hostname = resolveNormalizedGitHubHost(host)
+      const active = await readArtifactCredential(hostname, signal)
+      if (active.id !== credential) {
+        throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'The active GitHub CLI credential changed.')
+      }
+      // Both queries use the credential we checked, even if the CLI account changes during the read.
+      const env = { GH_TOKEN: active.token, GH_ENTERPRISE_TOKEN: active.token }
+      const listVersions = async (commitOid: string): Promise<PrArtifact[]> => {
+        const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100&commit_oid=${encodeURIComponent(commitOid)}`
+        const { stdout } = await runGhWithRetry(['api', '--hostname', hostname, endpoint, '--paginate', '--slurp'], {
+          host: hostname,
+          env,
+          signal
+        })
+        const pages: Array<
+          Array<{
+            number: number
+            name: string
+            type?: string | null
+            body: string
+            commit_oid?: string | null
+            creator?: { login: string } | null
+          }>
+        > = JSON.parse(stdout)
+        return pages.flat().map(({ number, name, type, body, commit_oid, creator }) => ({
+          number,
+          name,
+          type: type || 'generic',
+          body,
+          commitOid: commit_oid ?? null,
+          author: creator?.login ?? null
+        }))
+      }
+
+      try {
+        // `all` returns one version per artifact, which may differ from the version for the displayed head.
+        const [revision, latest] = await Promise.allSettled([
+          listVersions(headRefOid ?? 'current'),
+          listVersions('all')
+        ])
+        const scoped = revision.status === 'fulfilled' ? revision.value : []
+        const all = latest.status === 'fulfilled' ? latest.value : []
+        if (revision.status === 'rejected' && !all.length) throw revision.reason
+        if (latest.status === 'rejected' && !scoped.length) throw latest.reason
+
+        // A commit-scoped read can include unlinked fallbacks. Prefer the latest version for those.
+        const preferred = scoped.filter((item) =>
+          headRefOid ? item.commitOid === headRefOid : item.commitOid !== null
+        )
+        return {
+          reports: selectPrArtifacts(headRefOid, preferred, all, scoped),
+          failedQuery: revision.status === 'rejected' ? 'revision' : latest.status === 'rejected' ? 'all' : undefined
+        }
+      } catch (err) {
+        mapAdapterError(err, 'Failed to fetch pull request artifacts')
       }
     },
 
@@ -3468,6 +4044,28 @@ export function createGhCliGitHubAdapter(
         )
       }
 
+      if (input.action === 'create_pr') {
+        const expected = input.expectedRepo
+        if (
+          !expected ||
+          !repo.remote ||
+          !input.expectedBranch ||
+          input.featureBranch ||
+          !hasPublishedBranch(repo, repo.remote) ||
+          repo.isDefaultBranch ||
+          !input.baseBranch ||
+          input.baseBranch === repo.branch ||
+          input.baseBranch !== (repo.targetBranch || repo.defaultBranch)
+        ) {
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            'Refresh the published branch before creating the pull request',
+            { outcome: 'not-dispatched' }
+          )
+        }
+        assertExpectedRepo(repo.remote, expected)
+      }
+
       const willPush = input.action === 'push' || input.action === 'commit_push' || input.action === 'commit_push_pr'
       if (willPush && !repo.branch && !input.featureBranch) {
         throw new PluginError('GIT_DETACHED_HEAD', 'Cannot push from a detached HEAD', {
@@ -3514,7 +4112,7 @@ export function createGhCliGitHubAdapter(
         }
 
         let committed = false
-        if (input.action !== 'push' && repo.dirtyCount > 0) {
+        if (input.action !== 'push' && input.action !== 'create_pr' && repo.dirtyCount > 0) {
           const message = input.commitMessage?.trim() || input.prTitle?.trim() || 'chore: save changes'
           await vcs.stage(repo.root, [], { signal })
           await vcs.commit(repo.root, { message }, { signal })
@@ -3539,7 +4137,7 @@ export function createGhCliGitHubAdapter(
 
         let prUrl: string | undefined
         let prNumber: number | undefined
-        if (input.action === 'commit_push_pr') {
+        if (input.action === 'commit_push_pr' || input.action === 'create_pr') {
           const remote = repo.remote
           if (!remote) {
             throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
@@ -3549,19 +4147,21 @@ export function createGhCliGitHubAdapter(
           const host = normalizeGitHubHost(remote.host)
           const repoSpec = formatRepoSpec(remote)
           const headOwner =
-            pushPlan?.githubRemote?.owner ?? (createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
+            pushPlan?.githubRemote?.owner ??
+            (input.action === 'create_pr' || createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
           const headBranch = effectiveRemoteBranch
-          const explicitBase = input.baseBranch?.trim()
-          const normalizedInputBase = explicitBase
-            ? parseTargetBranchRef(
-                explicitBase,
-                null,
-                repo.remotes.map((remote) => remote.name)
-              ).branchName
-            : undefined
+          let normalizedInputBase = input.baseBranch?.trim()
+          // The page already approved a resolved branch name, including any literal refs/heads/ prefix.
+          if (input.action === 'commit_push_pr' && normalizedInputBase) {
+            normalizedInputBase = parseTargetBranchRef(
+              normalizedInputBase,
+              null,
+              repo.remotes.map((remote) => remote.name)
+            ).branchName
+          }
           const effectiveBaseBranch = normalizedInputBase || repo.targetBranch || repo.defaultBranch || undefined
 
-          // Reuse existing OPEN PR only when head owner/branch AND effective base branch match.
+          // A standalone creation must apply the approved form. Only commit-and-push can reuse an open PR.
           const existing = await resolvePullRequestByHead({
             cwd: repo.root,
             remote,
@@ -3572,6 +4172,13 @@ export function createGhCliGitHubAdapter(
             signal
           })
           if (existing) {
+            if (input.action === 'create_pr') {
+              throw new PluginError(
+                PluginErrorCode.CONFLICT,
+                `Pull request #${existing.summary.number} is already open for this branch. Refresh to view it.`,
+                { outcome: 'not-dispatched' }
+              )
+            }
             prUrl = existing.summary.url
             prNumber = existing.summary.number
           }
@@ -3743,7 +4350,7 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async mergePullRequest(workspacePath, number, method, deleteBranch, signal, expectedRepo) {
+    async mergePullRequest(workspacePath, number, method, deleteBranch, signal, expectedRepo, bypassBranchProtection) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal, undefined, expectedRepo)
       if (!repo?.remote) {
@@ -3784,6 +4391,7 @@ export function createGhCliGitHubAdapter(
 
       // Never pass `--delete-branch` to `gh pr merge`: keep merge submission separate from best-effort deletion on all checkouts and merge queues.
       const args = ['pr', 'merge', String(number), '-R', repoSpec, `--${method}`]
+      if (bypassBranchProtection) args.push('--admin')
       try {
         await cli.runGh(args, { cwd: repo.root, host, signal, timeoutMs: 45_000 })
       } catch (err) {
@@ -4127,10 +4735,6 @@ export function createGhCliGitHubAdapter(
               }
             }
 
-            if (viewer?.login) {
-              syncAuthIdentity(host, viewer.login, true)
-            }
-
             const rawItems = [...byKey.values()]
             const sortedItems =
               fulfilled.length <= 1
@@ -4161,7 +4765,14 @@ export function createGhCliGitHubAdapter(
             mapAdapterError(err, 'Failed to load GitHub pull request inbox')
           }
         },
-        { shouldCache: (val) => !val.partialFailures?.length }
+        {
+          shouldCache: (val) => !val.partialFailures?.length,
+          onCommit: (val, flight) => {
+            if (val.viewerLogin) {
+              flight.syncAuthIdentity(host, val.viewerLogin, true)
+            }
+          }
+        }
       )
     },
 
@@ -4178,312 +4789,335 @@ export function createGhCliGitHubAdapter(
       const host = normalizeGitHubHost(explicitHost?.trim() || settings.githubHost)
       const cacheKey = `${host}:${owner}/${repo}#${number}`
 
-      return prDetailCache.read(cacheKey, 30_000, force, signal, async (loadSignal) => {
-        try {
-          const res = await runGhWithRetry(
-            [
-              'api',
-              'graphql',
-              '-f',
-              `query=${REPO_PR_DETAIL_QUERY}`,
-              '-f',
-              `owner=${owner}`,
-              '-f',
-              `name=${repo}`,
-              '-F',
-              `number=${number}`
-            ],
-            { host, signal: loadSignal, timeoutMs: 30_000 }
-          )
-          const payload = JSON.parse(res.stdout) as {
-            data?: {
-              viewer?: { login?: string } | null
-              repository?: {
-                nameWithOwner?: string
-                viewerPermission?: string | null
-                mergeCommitAllowed?: boolean
-                squashMergeAllowed?: boolean
-                rebaseMergeAllowed?: boolean
-                pullRequest?: {
-                  id?: string
-                  number?: number
-                  title?: string
-                  body?: string
-                  state?: string
-                  isDraft?: boolean
-                  url?: string
-                  updatedAt?: string
-                  headRefName?: string
-                  baseRefOid?: string
-                  headRefOid?: string
-                  headRef?: { id?: string } | null
-                  isCrossRepository?: boolean
-                  baseRefName?: string
-                  additions?: number
-                  deletions?: number
-                  changedFiles?: number
-                  mergeable?: string
-                  mergeStateStatus?: string
-                  reviewDecision?: string | null
-                  viewerCanUpdate?: boolean
-                  viewerCanUpdateBranch?: boolean
-                  viewerCanEnableAutoMerge?: boolean
-                  viewerCanDisableAutoMerge?: boolean
-                  autoMergeRequest?: { mergeMethod?: string; enabledBy?: { login?: string } | null } | null
-                  author?: { login?: string; avatarUrl?: string | null } | null
-                  labels?: { nodes?: unknown[] }
-                  reviewRequests?: { nodes?: unknown[] }
-                  commits?: {
-                    nodes?: Array<{
-                      commit?: {
-                        statusCheckRollup?: {
-                          state?: string | null
-                          contexts?: RawRollupContextsCounts & {
-                            readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
-                          }
-                        } | null
-                      }
-                    }>
-                  }
-                  commitList?: {
-                    nodes?: Array<{
-                      commit?: {
-                        oid?: string
-                        messageHeadline?: string
-                        committedDate?: string
-                        author?: { name?: string | null; user?: { login?: string } | null } | null
-                      }
-                    }>
-                  }
-                  reviews?: { nodes?: Array<Record<string, unknown>> }
-                  comments?: { nodes?: unknown[] }
-                  files?: {
-                    nodes?: Array<{
-                      path?: string
-                      additions?: number
-                      deletions?: number
-                      changeType?: string
-                      viewerViewedState?: string
-                    }>
-                  }
-                } | null
-              } | null
-            }
-          }
-          const repository = payload.data?.repository
-          const pr = repository?.pullRequest
-          if (!pr?.number) return null
-          if (payload.data?.viewer?.login) {
-            syncAuthIdentity(host, payload.data.viewer.login, true)
-          }
-          if (pr.id) prNodeCache.setEntry(cacheKey, { id: pr.id, headRefOid: pr.headRefOid ?? '' }, 300_000)
-
-          const rawRollup = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup
-          const initialContexts = rawRollup?.contexts
-          const allCheckNodes: unknown[] = [...(initialContexts?.nodes ?? [])]
-          let hasMoreChecks = Boolean(initialContexts?.pageInfo?.hasNextPage)
-          let checkCursor = initialContexts?.pageInfo?.endCursor ?? null
-          let rollupState = rawRollup?.state ?? null
-
-          for (let checkPage = 1; hasMoreChecks && checkCursor && checkPage < MAX_CHECK_CONTEXT_PAGES; checkPage += 1) {
-            const checkRes = await runGhWithRetry(
+      return prDetailCache.read(
+        cacheKey,
+        30_000,
+        force,
+        signal,
+        async (loadSignal, flight) => {
+          try {
+            const res = await runGhWithRetry(
               [
                 'api',
                 'graphql',
                 '-f',
-                `query=${PR_CHECK_CONTEXTS_PAGE_QUERY}`,
+                `query=${REPO_PR_DETAIL_QUERY}`,
                 '-f',
                 `owner=${owner}`,
                 '-f',
                 `name=${repo}`,
                 '-F',
-                `number=${number}`,
-                '-f',
-                `after=${checkCursor}`
+                `number=${number}`
               ],
               { host, signal: loadSignal, timeoutMs: 30_000 }
             )
-            const checkPayload = parseGraphqlPayload<{
-              readonly repository?: {
-                readonly pullRequest?: {
-                  readonly commits?: {
-                    readonly nodes?: ReadonlyArray<{
-                      readonly commit?: { readonly statusCheckRollup?: unknown } | null
-                    }>
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                viewer?: { login?: string } | null
+                repository?: {
+                  nameWithOwner?: string
+                  viewerPermission?: string | null
+                  mergeCommitAllowed?: boolean
+                  squashMergeAllowed?: boolean
+                  rebaseMergeAllowed?: boolean
+                  pullRequest?: {
+                    id?: string
+                    number?: number
+                    title?: string
+                    body?: string
+                    state?: string
+                    isDraft?: boolean
+                    url?: string
+                    updatedAt?: string
+                    headRefName?: string
+                    baseRefOid?: string
+                    headRefOid?: string
+                    headRef?: { id?: string } | null
+                    isCrossRepository?: boolean
+                    baseRefName?: string
+                    additions?: number
+                    deletions?: number
+                    changedFiles?: number
+                    mergeable?: string
+                    mergeStateStatus?: string
+                    reviewDecision?: string | null
+                    viewerCanUpdate?: boolean
+                    viewerCanUpdateBranch?: boolean
+                    viewerCanEnableAutoMerge?: boolean
+                    viewerCanDisableAutoMerge?: boolean
+                    autoMergeRequest?: { mergeMethod?: string; enabledBy?: { login?: string } | null } | null
+                    author?: { login?: string; avatarUrl?: string | null } | null
+                    labels?: { nodes?: unknown[] }
+                    reviewRequests?: { nodes?: unknown[] }
+                    commits?: {
+                      nodes?: Array<{
+                        commit?: {
+                          statusCheckRollup?: {
+                            state?: string | null
+                            contexts?: RawRollupContextsCounts & {
+                              readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
+                            }
+                          } | null
+                        }
+                      }>
+                    }
+                    commitList?: {
+                      nodes?: Array<{
+                        commit?: {
+                          oid?: string
+                          messageHeadline?: string
+                          committedDate?: string
+                          author?: { name?: string | null; user?: { login?: string } | null } | null
+                        }
+                      }>
+                    }
+                    reviews?: { nodes?: Array<Record<string, unknown>> }
+                    comments?: { nodes?: unknown[] }
+                    files?: {
+                      nodes?: Array<{
+                        path?: string
+                        additions?: number
+                        deletions?: number
+                        changeType?: string
+                        viewerViewedState?: string
+                      }>
+                    }
                   } | null
                 } | null
-              } | null
-            }>(checkRes.stdout)
-            const nextRollup = extractGraphqlCheckRollup(
-              checkPayload.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit?.statusCheckRollup
-            )
-            allCheckNodes.push(...nextRollup.nodes)
-            hasMoreChecks = nextRollup.hasNextPage
-            checkCursor = nextRollup.endCursor
-            if (nextRollup.state) rollupState = nextRollup.state
-          }
-
-          const checks = mapRawChecks(allCheckNodes)
-          const hasCountBuckets = Boolean(
-            (initialContexts?.checkRunCountsByState?.length ?? 0) > 0 ||
-            (initialContexts?.statusContextCountsByState?.length ?? 0) > 0
-          )
-          const rollupCounts = hasCountBuckets
-            ? summarizeRollupCounts(initialContexts)
-            : {
-                ...summarizePrChecks(checks),
-                checksTotal: initialContexts?.totalCount ?? checks.length
               }
-          let { checksTotal, checksFailed, checksPending } = rollupCounts
-          const { checksPassed } = rollupCounts
-          if (hasMoreChecks && !hasCountBuckets) {
-            const stateUpper = rollupState?.toUpperCase()
-            if ((stateUpper === 'FAILURE' || stateUpper === 'ERROR') && checksFailed === 0) {
-              checksFailed += 1
-              checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
-            } else if ((stateUpper === 'PENDING' || stateUpper === 'EXPECTED') && checksPending === 0) {
-              checksPending += 1
-              checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
+            }
+            const viewerLogin = payload.data?.viewer?.login?.trim() || null
+            // Record viewer identity before check pagination so a later page failure still purges prior-account caches.
+            if (viewerLogin && flight.isCurrent()) {
+              flight.syncAuthIdentity(host, viewerLogin, true)
+            }
+            const repository = payload.data?.repository
+            const pr = repository?.pullRequest
+            if (!pr?.number) return null
+
+            const rawRollup = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup
+            const initialContexts = rawRollup?.contexts
+            const allCheckNodes: unknown[] = [...(initialContexts?.nodes ?? [])]
+            let hasMoreChecks = Boolean(initialContexts?.pageInfo?.hasNextPage)
+            let checkCursor = initialContexts?.pageInfo?.endCursor ?? null
+            let rollupState = rawRollup?.state ?? null
+
+            for (
+              let checkPage = 1;
+              hasMoreChecks && checkCursor && checkPage < MAX_CHECK_CONTEXT_PAGES;
+              checkPage += 1
+            ) {
+              const checkRes = await runGhWithRetry(
+                [
+                  'api',
+                  'graphql',
+                  '-f',
+                  `query=${PR_CHECK_CONTEXTS_PAGE_QUERY}`,
+                  '-f',
+                  `owner=${owner}`,
+                  '-f',
+                  `name=${repo}`,
+                  '-F',
+                  `number=${number}`,
+                  '-f',
+                  `after=${checkCursor}`
+                ],
+                { host, signal: loadSignal, timeoutMs: 30_000 }
+              )
+              const checkPayload = parseGraphqlPayload<{
+                readonly repository?: {
+                  readonly pullRequest?: {
+                    readonly commits?: {
+                      readonly nodes?: ReadonlyArray<{
+                        readonly commit?: { readonly statusCheckRollup?: unknown } | null
+                      }>
+                    } | null
+                  } | null
+                } | null
+              }>(checkRes.stdout)
+              const nextRollup = extractGraphqlCheckRollup(
+                checkPayload.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit?.statusCheckRollup
+              )
+              allCheckNodes.push(...nextRollup.nodes)
+              hasMoreChecks = nextRollup.hasNextPage
+              checkCursor = nextRollup.endCursor
+              if (nextRollup.state) rollupState = nextRollup.state
+            }
+
+            const checks = mapRawChecks(allCheckNodes)
+            const hasCountBuckets = Boolean(
+              (initialContexts?.checkRunCountsByState?.length ?? 0) > 0 ||
+              (initialContexts?.statusContextCountsByState?.length ?? 0) > 0
+            )
+            const rollupCounts = hasCountBuckets
+              ? summarizeRollupCounts(initialContexts)
+              : {
+                  ...summarizePrChecks(checks),
+                  checksTotal: initialContexts?.totalCount ?? checks.length
+                }
+            let { checksTotal, checksFailed, checksPending } = rollupCounts
+            const { checksPassed } = rollupCounts
+            if (hasMoreChecks && !hasCountBuckets) {
+              const stateUpper = rollupState?.toUpperCase()
+              if ((stateUpper === 'FAILURE' || stateUpper === 'ERROR') && checksFailed === 0) {
+                checksFailed += 1
+                checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
+              } else if ((stateUpper === 'PENDING' || stateUpper === 'EXPECTED') && checksPending === 0) {
+                checksPending += 1
+                checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
+              }
+            }
+            const summaryTotal = Math.max(checksTotal, checks.length)
+            const summaryState = normalizeRollupChecksState(
+              { state: rollupState ?? undefined, contexts: { totalCount: summaryTotal } },
+              { checksTotal: summaryTotal, checksFailed, checksPending }
+            )
+            const checksSummary =
+              summaryTotal > 0
+                ? {
+                    state: summaryState,
+                    total: summaryTotal,
+                    passed: checksPassed,
+                    failed: checksFailed,
+                    pending: checksPending,
+                    ...(checks.length < summaryTotal || hasMoreChecks ? { truncated: true } : {})
+                  }
+                : undefined
+
+            const reviewThreads = mapGraphqlReviewThreads(payload)
+            const reviews = mapRawReviews(pr.reviews?.nodes)
+            const comments = mapRawComments(pr.comments?.nodes)
+
+            const requestedReviewers = mapRequestedReviewers(pr.reviewRequests?.nodes)
+            // Merge latest non-pending reviewer states with still-pending requested reviewers.
+            const reviewerMap = new Map<string, PrReviewer>()
+            for (const req of requestedReviewers) {
+              reviewerMap.set(req.login, req)
+            }
+            for (const revNode of pr.reviews?.nodes ?? []) {
+              const r = revNode as { author?: { login?: string; avatarUrl?: string | null } | null; state?: string }
+              const login = r.author?.login
+              if (!login) continue
+              reviewerMap.set(login, {
+                login,
+                avatarUrl: r.author?.avatarUrl ?? reviewerMap.get(login)?.avatarUrl ?? null,
+                state: r.state ?? null
+              })
+            }
+
+            const files: PrChangedFile[] = (pr.files?.nodes ?? [])
+              .filter(
+                (
+                  f
+                ): f is {
+                  path: string
+                  additions?: number
+                  deletions?: number
+                  changeType?: string
+                  viewerViewedState?: string
+                } => Boolean(f?.path)
+              )
+              .map((f) => ({
+                path: f.path,
+                additions: f.additions ?? 0,
+                deletions: f.deletions ?? 0,
+                changeType: f.changeType ?? 'MODIFIED',
+                viewerViewedState:
+                  f.viewerViewedState === 'VIEWED' || f.viewerViewedState === 'DISMISSED'
+                    ? (f.viewerViewedState as PrFileViewedState)
+                    : 'UNVIEWED'
+              }))
+
+            const commits: PrCommitSummary[] = (pr.commitList?.nodes ?? [])
+              .map((entry) => entry.commit)
+              .filter((c): c is NonNullable<typeof c> => Boolean(c?.oid))
+              .map((c) => ({
+                oid: c.oid!,
+                messageHeadline: c.messageHeadline ?? '',
+                committedDate: c.committedDate ?? '',
+                author: c.author?.user?.login ?? c.author?.name ?? 'ghost'
+              }))
+
+            const permission = repository?.viewerPermission ?? null
+            const allowedMergeMethods: PrMergeMethod[] = [
+              ...(repository?.mergeCommitAllowed === false ? [] : (['merge'] as const)),
+              ...(repository?.squashMergeAllowed === false ? [] : (['squash'] as const)),
+              ...(repository?.rebaseMergeAllowed === false ? [] : (['rebase'] as const))
+            ]
+            const autoMergeMethod = pr.autoMergeRequest?.mergeMethod?.toLowerCase()
+
+            return {
+              host,
+              owner,
+              repo,
+              nameWithOwner: repository?.nameWithOwner ?? `${owner}/${repo}`,
+              number: pr.number,
+              title: pr.title ?? '',
+              body: pr.body ?? '',
+              state: normalizePrState(pr.state),
+              isDraft: Boolean(pr.isDraft),
+              url: pr.url ?? '',
+              headRefName: pr.headRefName ?? '',
+              baseRefName: pr.baseRefName ?? '',
+              author: pr.author?.login ?? 'ghost',
+              authorAvatarUrl: pr.author?.avatarUrl ?? null,
+              updatedAt: pr.updatedAt ?? '',
+              additions: pr.additions ?? 0,
+              deletions: pr.deletions ?? 0,
+              changedFiles: pr.changedFiles ?? 0,
+              mergeable: pr.mergeable ?? 'UNKNOWN',
+              mergeStateStatus: pr.mergeStateStatus ?? 'UNKNOWN',
+              reviewDecision: normalizeReviewDecision(pr.reviewDecision),
+              labels: mapRawLabels(pr.labels?.nodes),
+              reviewers: [...reviewerMap.values()],
+              requestedReviewers,
+              ...(checksSummary ? { checksSummary } : {}),
+              files,
+              commits,
+              checks,
+              reviews,
+              reviewThreads,
+              comments,
+              id: pr.id ?? '',
+              baseRefOid: pr.baseRefOid ?? '',
+              headRefOid: pr.headRefOid ?? '',
+              headRefExists: pr.headRef !== null,
+              isCrossRepository: Boolean(pr.isCrossRepository),
+              viewerLogin: payload.data?.viewer?.login ?? null,
+              viewerCanWrite: permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE',
+              viewerIsAdmin: permission === 'ADMIN',
+              viewerCanUpdate: Boolean(pr.viewerCanUpdate),
+              viewerCanUpdateBranch: Boolean(pr.viewerCanUpdateBranch),
+              viewerCanEnableAutoMerge: Boolean(pr.viewerCanEnableAutoMerge),
+              viewerCanDisableAutoMerge: Boolean(pr.viewerCanDisableAutoMerge),
+              autoMerge: pr.autoMergeRequest
+                ? {
+                    method:
+                      autoMergeMethod === 'merge' || autoMergeMethod === 'squash' || autoMergeMethod === 'rebase'
+                        ? autoMergeMethod
+                        : null,
+                    enabledBy: pr.autoMergeRequest.enabledBy?.login ?? null
+                  }
+                : null,
+              allowedMergeMethods: allowedMergeMethods.length > 0 ? allowedMergeMethods : ['merge', 'squash', 'rebase']
+            }
+          } catch (err) {
+            if (isNoPrFoundError(err)) return null
+            mapAdapterError(err, `Failed to load pull request #${number} in ${owner}/${repo}`)
+          }
+        },
+        {
+          onCommit: (detail, flight) => {
+            if (!detail) return
+            if (detail.viewerLogin && !flight.syncAuthIdentity(host, detail.viewerLogin, true)) {
+              return
+            }
+            if (detail.id) {
+              prNodeCache.setEntry(cacheKey, { id: detail.id, headRefOid: detail.headRefOid }, 300_000)
             }
           }
-          const summaryTotal = Math.max(checksTotal, checks.length)
-          const summaryState = normalizeRollupChecksState(
-            { state: rollupState ?? undefined, contexts: { totalCount: summaryTotal } },
-            { checksTotal: summaryTotal, checksFailed, checksPending }
-          )
-          const checksSummary =
-            summaryTotal > 0
-              ? {
-                  state: summaryState,
-                  total: summaryTotal,
-                  passed: checksPassed,
-                  failed: checksFailed,
-                  pending: checksPending,
-                  ...(checks.length < summaryTotal || hasMoreChecks ? { truncated: true } : {})
-                }
-              : undefined
-
-          const reviewThreads = mapGraphqlReviewThreads(payload)
-          const reviews = mapRawReviews(pr.reviews?.nodes)
-          const comments = mapRawComments(pr.comments?.nodes)
-
-          const requestedReviewers = mapRequestedReviewers(pr.reviewRequests?.nodes)
-          // Merge latest non-pending reviewer states with still-pending requested reviewers.
-          const reviewerMap = new Map<string, PrReviewer>()
-          for (const req of requestedReviewers) {
-            reviewerMap.set(req.login, req)
-          }
-          for (const revNode of pr.reviews?.nodes ?? []) {
-            const r = revNode as { author?: { login?: string; avatarUrl?: string | null } | null; state?: string }
-            const login = r.author?.login
-            if (!login) continue
-            reviewerMap.set(login, {
-              login,
-              avatarUrl: r.author?.avatarUrl ?? reviewerMap.get(login)?.avatarUrl ?? null,
-              state: r.state ?? null
-            })
-          }
-
-          const files: PrChangedFile[] = (pr.files?.nodes ?? [])
-            .filter(
-              (
-                f
-              ): f is {
-                path: string
-                additions?: number
-                deletions?: number
-                changeType?: string
-                viewerViewedState?: string
-              } => Boolean(f?.path)
-            )
-            .map((f) => ({
-              path: f.path,
-              additions: f.additions ?? 0,
-              deletions: f.deletions ?? 0,
-              changeType: f.changeType ?? 'MODIFIED',
-              viewerViewedState:
-                f.viewerViewedState === 'VIEWED' || f.viewerViewedState === 'DISMISSED'
-                  ? (f.viewerViewedState as PrFileViewedState)
-                  : 'UNVIEWED'
-            }))
-
-          const commits: PrCommitSummary[] = (pr.commitList?.nodes ?? [])
-            .map((entry) => entry.commit)
-            .filter((c): c is NonNullable<typeof c> => Boolean(c?.oid))
-            .map((c) => ({
-              oid: c.oid!,
-              messageHeadline: c.messageHeadline ?? '',
-              committedDate: c.committedDate ?? '',
-              author: c.author?.user?.login ?? c.author?.name ?? 'ghost'
-            }))
-
-          const permission = repository?.viewerPermission ?? null
-          const allowedMergeMethods: PrMergeMethod[] = [
-            ...(repository?.mergeCommitAllowed === false ? [] : (['merge'] as const)),
-            ...(repository?.squashMergeAllowed === false ? [] : (['squash'] as const)),
-            ...(repository?.rebaseMergeAllowed === false ? [] : (['rebase'] as const))
-          ]
-          const autoMergeMethod = pr.autoMergeRequest?.mergeMethod?.toLowerCase()
-
-          return {
-            host,
-            owner,
-            repo,
-            nameWithOwner: repository?.nameWithOwner ?? `${owner}/${repo}`,
-            number: pr.number,
-            title: pr.title ?? '',
-            body: pr.body ?? '',
-            state: normalizePrState(pr.state),
-            isDraft: Boolean(pr.isDraft),
-            url: pr.url ?? '',
-            headRefName: pr.headRefName ?? '',
-            baseRefName: pr.baseRefName ?? '',
-            author: pr.author?.login ?? 'ghost',
-            authorAvatarUrl: pr.author?.avatarUrl ?? null,
-            updatedAt: pr.updatedAt ?? '',
-            additions: pr.additions ?? 0,
-            deletions: pr.deletions ?? 0,
-            changedFiles: pr.changedFiles ?? 0,
-            mergeable: pr.mergeable ?? 'UNKNOWN',
-            mergeStateStatus: pr.mergeStateStatus ?? 'UNKNOWN',
-            reviewDecision: normalizeReviewDecision(pr.reviewDecision),
-            labels: mapRawLabels(pr.labels?.nodes),
-            reviewers: [...reviewerMap.values()],
-            requestedReviewers,
-            ...(checksSummary ? { checksSummary } : {}),
-            files,
-            commits,
-            checks,
-            reviews,
-            reviewThreads,
-            comments,
-            id: pr.id ?? '',
-            baseRefOid: pr.baseRefOid ?? '',
-            headRefOid: pr.headRefOid ?? '',
-            headRefExists: pr.headRef !== null,
-            isCrossRepository: Boolean(pr.isCrossRepository),
-            viewerLogin: payload.data?.viewer?.login ?? null,
-            viewerCanWrite: permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE',
-            viewerCanUpdate: Boolean(pr.viewerCanUpdate),
-            viewerCanUpdateBranch: Boolean(pr.viewerCanUpdateBranch),
-            viewerCanEnableAutoMerge: Boolean(pr.viewerCanEnableAutoMerge),
-            viewerCanDisableAutoMerge: Boolean(pr.viewerCanDisableAutoMerge),
-            autoMerge: pr.autoMergeRequest
-              ? {
-                  method:
-                    autoMergeMethod === 'merge' || autoMergeMethod === 'squash' || autoMergeMethod === 'rebase'
-                      ? autoMergeMethod
-                      : null,
-                  enabledBy: pr.autoMergeRequest.enabledBy?.login ?? null
-                }
-              : null,
-            allowedMergeMethods: allowedMergeMethods.length > 0 ? allowedMergeMethods : ['merge', 'squash', 'rebase']
-          }
-        } catch (err) {
-          if (isNoPrFoundError(err)) return null
-          mapAdapterError(err, `Failed to load pull request #${number} in ${owner}/${repo}`)
         }
-      })
+      )
     },
 
     async getRepoPullRequestDiff(owner, repo, number, commitOid, signal, force, revision) {
@@ -4495,8 +5129,10 @@ export function createGhCliGitHubAdapter(
       const host = settings.githubHost
       const pinnedHead = commitOid === undefined ? revision?.headRefOid : undefined
       const pinnedBase = commitOid === undefined ? revision?.baseRefOid : undefined
+      if (revision?.pinnedHost !== undefined && (!pinnedBase || !pinnedHead || revision.pinnedHost !== host))
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected a fixed comparison on the configured host')
       const cacheRevision = commitOid ?? (pinnedBase && pinnedHead ? `compare:${pinnedBase}...${pinnedHead}` : 'all')
-      const cacheKey = `${host}:${owner}/${repo}#${number}@${cacheRevision}`
+      const cacheKey = `${host}:${owner}/${repo}#${number}@${cacheRevision}${revision?.pinnedHost ? ':exact' : ''}`
 
       return prDiffCache.read(
         cacheKey,
@@ -4526,7 +5162,8 @@ export function createGhCliGitHubAdapter(
                 )
                 resolvedCommitOid = pinnedHead
               } catch (compareErr) {
-                if (loadSignal?.aborted || !(compareErr instanceof CliCommandError)) throw compareErr
+                if (revision?.pinnedHost || loadSignal?.aborted || !(compareErr instanceof CliCommandError))
+                  throw compareErr
                 prNodeCache.delete(`${host}:${owner}/${repo}#${number}`)
                 const liveNode = await resolvePullRequestNode(owner, repo, number, host, loadSignal)
                 resolvedCommitOid = liveNode.headRefOid || undefined
@@ -4543,10 +5180,14 @@ export function createGhCliGitHubAdapter(
                 timeoutMs: 30_000
               })
             }
-            const truncated = res.stdout.length > MAX_INBOX_DIFF_BYTES
+            // Each UTF-16 unit needs at most three UTF-8 bytes. Avoid allocating a buffer for small patches.
+            const limit =
+              res.stdout.length * 3 <= MAX_INBOX_DIFF_BYTES
+                ? res.stdout.length
+                : new TextEncoder().encodeInto(res.stdout, new Uint8Array(MAX_INBOX_DIFF_BYTES)).read
             return {
-              diff: truncated ? res.stdout.slice(0, MAX_INBOX_DIFF_BYTES) : res.stdout,
-              truncated,
+              diff: res.stdout.slice(0, limit),
+              truncated: limit < res.stdout.length,
               ...(resolvedCommitOid ? { commitOid: resolvedCommitOid } : {})
             }
           } catch (err) {
@@ -4686,7 +5327,8 @@ export function createGhCliGitHubAdapter(
       _headRefName,
       signal,
       expectedHeadOid,
-      explicitHost
+      explicitHost,
+      bypassBranchProtection
     ) {
       assertValidOwnerRepo(owner, repo)
       if (expectedHeadOid !== undefined) assertValidCommitOid(expectedHeadOid)
@@ -4746,6 +5388,7 @@ export function createGhCliGitHubAdapter(
       if (expectedHeadOid) {
         args.push('--match-head-commit', expectedHeadOid)
       }
+      if (bypassBranchProtection) args.push('--admin')
       try {
         await cli.runGh(args, {
           host,
@@ -5088,8 +5731,6 @@ export function createGhCliGitHubAdapter(
       if (!vcs || workspacePaths.length === 0) return []
       const settings = await getSettings()
       const targetHost = normalizeGitHubHost(settings.githubHost)
-      const targetOwner = owner.toLowerCase()
-      const targetRepo = repo.toLowerCase()
 
       const results = await Promise.all(
         workspacePaths.map(async (workspacePath) => {
@@ -5098,64 +5739,408 @@ export function createGhCliGitHubAdapter(
             return null
           })
           if (!detected || detected.remotes.length === 0) return null
-          const origin = detected.remotes.find((r) => r.name === 'origin')
-          const ordered = origin ? [origin, ...detected.remotes.filter((r) => r.name !== 'origin')] : detected.remotes
-          for (const remote of ordered) {
-            const parsed = parseGitHubRemoteUrl(remote.url, targetHost)
-            if (
-              parsed &&
-              parsed.host.toLowerCase() === targetHost &&
-              parsed.owner.toLowerCase() === targetOwner &&
-              parsed.repo.toLowerCase() === targetRepo
-            ) {
-              return { path: workspacePath, remoteName: remote.name }
-            }
+          const matched = findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost)
+          let sourceRemote: VcsRemoteInfo | null = null
+          if (detected.isLinkedWorktree) {
+            const source = await vcs.getStatus(detected.root, { signal }).catch((err) => {
+              if (signal?.aborted) throw err
+              return null
+            })
+            sourceRemote = source?.fetchSource
+              ? (detected.remotes.find((remote) => remote.name === source.fetchSource?.remote) ?? null)
+              : null
           }
-          return null
+          const preferred = sourceRemote
+            ? (findMatchingGitHubRemote([sourceRemote], owner, repo, targetHost) ?? matched)
+            : matched
+          return preferred ? { path: workspacePath, remoteName: preferred.name } : null
         })
       )
       return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)
     },
 
-    async cloneRepo(owner, repo, signal) {
-      assertValidOwnerRepo(owner, repo)
-      const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
-      if (!reposRoot) {
-        throw new PluginError(
-          'GITHUB_DATA_DIR_UNAVAILABLE',
-          'Plugin data directory is unavailable for repository clone',
-          {
-            outcome: 'not-dispatched'
-          }
-        )
-      }
-      const settings = await getSettings()
-      const targetHost = normalizeGitHubHost(settings.githubHost)
-      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${settings.githubHost}"`, {
+    async preflightCloneRepo(owner, repo, signal, host) {
+      if (signal?.aborted) {
+        throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
           outcome: 'not-dispatched'
         })
       }
-      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
-      const targetDir = isDefaultHost
-        ? path.join(reposRoot, owner, repo)
-        : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
-      const existing = await this.matchLocalWorkspaces(owner, repo, [targetDir], signal)
-      if (existing.length > 0) {
-        return { path: targetDir, reused: true }
-      }
-      await mkdir(path.dirname(targetDir), { recursive: true })
-      const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
-      try {
-        await cli.runGh(['repo', 'clone', repoSpec, targetDir], {
-          host: targetHost,
-          signal,
-          timeoutMs: 180_000
+      assertValidOwnerRepo(owner, repo)
+      const reposRoot = resolveReposTargetRoot()
+      const targetHost = resolveNormalizedGitHubHost(host ?? (await getSettings()).githubHost)
+      const targetDir = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
+      await assertSafeCloneDestination(reposRoot, targetDir)
+
+      const lockKey = normalizeCloneDirKey(targetDir)
+      const lockPath = getCloneLockPath(targetDir)
+      if (activeCloneDirs.has(lockKey) || (await inspectCloneLockFile(lockPath)) === 'active') {
+        throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
+          outcome: 'not-dispatched'
         })
-      } catch (err) {
-        mapAdapterError(err, `Failed to clone ${repoSpec}`)
       }
-      return { path: targetDir, reused: false }
+
+      const inspectExistingTarget = async (): Promise<'missing' | 'ready'> => {
+        let existingLstat: Awaited<ReturnType<typeof lstat>>
+        try {
+          existingLstat = await lstat(targetDir)
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+          throw err
+        }
+        if (existingLstat.isSymbolicLink()) {
+          throw new PluginError(
+            PluginErrorCode.INVALID_ARGUMENT,
+            'Refusing to use symlinked path inside repository storage directory',
+            { outcome: 'not-dispatched' }
+          )
+        }
+        const existingStat = await stat(targetDir)
+        if (!existingStat.isDirectory()) {
+          throw new PluginError(PluginErrorCode.CONFLICT, `Target path "${targetDir}" exists and is not a directory`, {
+            outcome: 'not-dispatched'
+          })
+        }
+        const vcs = opts.getVcsProvider()
+        if (vcs) {
+          const detected = await vcs.detectRepository(targetDir, { signal }).catch((err) => {
+            if (signal?.aborted) throw err
+            return null
+          })
+          if (!detected) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Target path "${targetDir}" already exists for another repository`,
+              { outcome: 'not-dispatched' }
+            )
+          }
+          const [canonicalTarget, canonicalRoot] = await Promise.all([
+            canonicalizePath(targetDir),
+            canonicalizePath(detected.root)
+          ])
+          const rootsEqual =
+            process.platform === 'win32'
+              ? canonicalTarget.toLowerCase() === canonicalRoot.toLowerCase()
+              : canonicalTarget === canonicalRoot
+          if (!rootsEqual) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Target directory "${targetDir}" already exists inside another Git repository`,
+              { outcome: 'not-dispatched' }
+            )
+          }
+          if (findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost)) {
+            return 'ready'
+          }
+        }
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Target path "${targetDir}" already exists for another repository`,
+          { outcome: 'not-dispatched' }
+        )
+      }
+
+      try {
+        if ((await inspectExistingTarget()) === 'ready') {
+          return { status: 'ready', path: targetDir }
+        }
+        const ghPath = await cli.findGh(signal)
+        if (!ghPath) {
+          throw new PluginError('GH_NOT_INSTALLED', 'GitHub CLI (gh) is not installed or not found on PATH', {
+            outcome: 'not-dispatched'
+          })
+        }
+        return { status: 'clone', targetPath: targetDir }
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
+            outcome: 'not-dispatched',
+            cause: err
+          })
+        }
+        throw err
+      }
+    },
+
+    async cloneRepo(owner, repo, signal, options) {
+      const targetHost = resolveNormalizedGitHubHost(options?.host ?? (await getSettings()).githubHost)
+      const preflight = await this.preflightCloneRepo(owner, repo, signal, targetHost)
+      if (preflight.status === 'ready') {
+        return { path: preflight.path, reused: true }
+      }
+      const targetDir = preflight.targetPath
+      const reposRoot = resolveReposTargetRoot()
+      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
+      const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
+      const lockKey = normalizeCloneDirKey(targetDir)
+      if (activeCloneDirs.has(lockKey)) {
+        throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
+          outcome: 'not-dispatched'
+        })
+      }
+      activeCloneDirs.add(lockKey)
+
+      const parentDir = path.dirname(targetDir)
+      const lockPath = getCloneLockPath(targetDir)
+      const progressStream = options?.onProgress ? createCloneProgressStream(options.onProgress) : null
+      let releaseLock: (() => Promise<void>) | null = null
+      let stagingRoot: string | null = null
+
+      const checkExistingAfterRace = async (): Promise<boolean> => {
+        const vcs = opts.getVcsProvider()
+        const existingStat = await stat(targetDir).catch(() => null)
+        if (!existingStat?.isDirectory() || !vcs) return false
+        const detected = await vcs.detectRepository(targetDir, { signal }).catch(() => null)
+        if (!detected) return false
+        const [canonicalTarget, canonicalRoot] = await Promise.all([
+          canonicalizePath(targetDir),
+          canonicalizePath(detected.root)
+        ])
+        const rootsEqual =
+          process.platform === 'win32'
+            ? canonicalTarget.toLowerCase() === canonicalRoot.toLowerCase()
+            : canonicalTarget === canonicalRoot
+        return rootsEqual && Boolean(findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost))
+      }
+
+      try {
+        await assertSafeCloneDestination(reposRoot, targetDir)
+        await mkdir(parentDir, { recursive: true })
+        await assertSafeCloneDestination(reposRoot, targetDir)
+
+        releaseLock = await acquireCloneLock(lockPath, targetDir)
+
+        const targetExists = await lstat(targetDir).then(
+          () => true,
+          (err) => ((err as NodeJS.ErrnoException).code === 'ENOENT' ? false : true)
+        )
+        if (targetExists) {
+          if (await checkExistingAfterRace()) {
+            return { path: targetDir, reused: true }
+          }
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            `Target path "${targetDir}" already exists for another repository`,
+            { outcome: 'not-dispatched' }
+          )
+        }
+
+        stagingRoot = await mkdtemp(path.join(parentDir, '.cherry-clone-'))
+        const stagingCheckout = path.join(stagingRoot, 'checkout')
+
+        if (cli.runGhStreaming) {
+          await cli.runGhStreaming(['repo', 'clone', repoSpec, stagingCheckout, '--', '--progress'], {
+            host: targetHost,
+            signal,
+            stallTimeoutMs: 90_000,
+            timeoutMs: 15 * 60_000,
+            onStderrChunk: progressStream ? (chunk) => progressStream.push(chunk) : undefined
+          })
+        } else {
+          await cli.runGh(['repo', 'clone', repoSpec, stagingCheckout], {
+            host: targetHost,
+            signal,
+            timeoutMs: 180_000
+          })
+        }
+        progressStream?.flush()
+
+        if (signal?.aborted) {
+          throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
+            outcome: 'unknown'
+          })
+        }
+
+        await assertSafeCloneDestination(reposRoot, targetDir)
+        try {
+          await renameCheckoutAtomically(stagingCheckout, targetDir)
+        } catch (renameError) {
+          const code = (renameError as NodeJS.ErrnoException).code
+          if (code && RENAME_CONFLICT_CODES.has(code)) {
+            if (await checkExistingAfterRace()) {
+              return { path: targetDir, reused: true }
+            }
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Target path "${targetDir}" already exists for another repository`,
+              { outcome: 'unknown', cause: renameError }
+            )
+          }
+          throw renameError
+        }
+
+        return { path: targetDir, reused: false }
+      } catch (err) {
+        if (err instanceof PluginError) throw err
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
+            outcome: 'unknown',
+            cause: err
+          })
+        }
+        if (err instanceof CliCommandError && err.timedOut) {
+          const sanitized = sanitizeCloneLogLine(err.stderr || err.message)
+          throw new PluginError(PluginErrorCode.TIMEOUT, sanitized || `Timed out cloning ${repoSpec}`, {
+            outcome: 'unknown',
+            cause: err
+          })
+        }
+        mapAdapterError(err, `Failed to clone ${repoSpec}`)
+      } finally {
+        if (stagingRoot) {
+          await rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined)
+        }
+        if (releaseLock) {
+          await releaseLock().catch(() => undefined)
+        }
+        progressStream?.dispose()
+        activeCloneDirs.delete(lockKey)
+      }
+    },
+
+    async listAccountRepos(input, signal): Promise<AccountRepoList> {
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
+      const reposRoot = resolveReposTargetRoot()
+      const settings = await getSettings()
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
+      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const limit = Math.min(Math.max(input.limit ?? DEFAULT_ACCOUNT_REPOS_LIMIT, 1), 100)
+      const cursor = input.cursor?.trim() || undefined
+      const cacheKey = JSON.stringify([targetHost, reposRoot, limit, cursor ?? null])
+      const persistKey = `${PERSIST_REPO_LIST_KEY_PREFIX}${targetHost}:${reposRoot}:${limit}`
+
+      const formatRepoListResponse = (entry: CachedRepoListEntry, stale: boolean): AccountRepoList => {
+        const q = input.query?.trim().toLowerCase() ?? ''
+        const filteredItems = (
+          q
+            ? entry.items.filter(
+                (item) =>
+                  item.nameWithOwner.toLowerCase().includes(q) || (item.description?.toLowerCase().includes(q) ?? false)
+              )
+            : entry.items
+        ).map((item) => ({
+          ...item,
+          isCloned: existsSync(path.join(item.localPath, '.git'))
+        }))
+
+        return {
+          viewerLogin: entry.viewerLogin,
+          host: entry.host,
+          reposRoot: entry.reposRoot,
+          items: filteredItems,
+          ...(entry.hasMore ? { hasMore: true } : {}),
+          ...(entry.endCursor ? { endCursor: entry.endCursor } : {}),
+          ...(stale ? { stale: true } : {})
+        }
+      }
+
+      const { value: cached, source } = await repoListCache.readWithSource(
+        cacheKey,
+        REPO_LIST_MEMORY_TTL_MS,
+        input.force,
+        signal,
+        async (loadSignal) => {
+          try {
+            const ghArgs = ['api', 'graphql', '-f', `query=${ACCOUNT_REPOS_QUERY}`, '-F', `limit=${limit}`]
+            if (cursor) {
+              ghArgs.push('-f', `cursor=${cursor}`)
+            }
+            const res = await runGhWithRetry(ghArgs, {
+              host: targetHost,
+              signal: loadSignal,
+              timeoutMs: 30_000
+            })
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                viewer?: {
+                  login?: string
+                  repositories?: {
+                    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null
+                    nodes?: Array<{
+                      name?: string
+                      nameWithOwner?: string
+                      description?: string | null
+                      isPrivate?: boolean
+                      isArchived?: boolean
+                      pushedAt?: string | null
+                      url?: string
+                      owner?: { login?: string; avatarUrl?: string | null } | null
+                    }>
+                  }
+                } | null
+              }
+            }
+            const viewer = payload.data?.viewer
+            const viewerLogin = viewer?.login?.trim() || null
+
+            const items: Array<Omit<AccountRepoItem, 'isCloned'>> = []
+            for (const node of viewer?.repositories?.nodes ?? []) {
+              if (!node) continue
+              const owner = node.owner?.login?.trim()
+              const repo = node.name?.trim()
+              if (!owner || !repo || !isValidRepoSegment(owner) || !isValidRepoSegment(repo)) continue
+              const localPath = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
+              items.push({
+                owner,
+                repo,
+                nameWithOwner: node.nameWithOwner?.trim() || `${owner}/${repo}`,
+                ownerAvatarUrl: node.owner?.avatarUrl?.trim() || null,
+                description: node.description ?? null,
+                isPrivate: Boolean(node.isPrivate),
+                isArchived: Boolean(node.isArchived),
+                defaultBranch: null,
+                pushedAt: node.pushedAt ?? null,
+                url: node.url ?? '',
+                localPath
+              })
+            }
+
+            const entry: CachedRepoListEntry = {
+              viewerLogin,
+              host: targetHost,
+              reposRoot,
+              items,
+              hasMore: Boolean(viewer?.repositories?.pageInfo?.hasNextPage),
+              endCursor: viewer?.repositories?.pageInfo?.endCursor?.trim() || null
+            }
+
+            return entry
+          } catch (err) {
+            mapAdapterError(err, 'Failed to load GitHub repositories')
+          }
+        },
+        {
+          persistKey: !cursor ? persistKey : undefined,
+          persistTtlMs: !cursor ? REPO_LIST_PERSIST_TTL_MS : undefined,
+          shouldUsePersisted: (raw) => !cursor && isValidPersistedRepoListSnapshot(raw, targetHost, reposRoot),
+          shouldPersist: () => !cursor,
+          onCommit: (entry, flight) => {
+            if (entry.viewerLogin && !flight.syncAuthIdentity(targetHost, entry.viewerLogin, true)) {
+              return
+            }
+            persistedOriginRepoListKeys.delete(cacheKey)
+          },
+          onError: (err, flight) => {
+            const code = err instanceof PluginError ? err.code : undefined
+            if (code === 'GH_UNAUTHENTICATED') {
+              if (!flight.syncAuthIdentity(targetHost, null, false)) return
+              repoListCache.delete(cacheKey, flight.seq, { persist: true, persistKey })
+            } else if (code === 'GH_NOT_INSTALLED') {
+              const latestIdentity = lastAuthIdentityByHost.get(targetHost)
+              if (latestIdentity && latestIdentity.seq > flight.seq) return
+              repoListCache.delete(cacheKey, flight.seq, { persist: true, persistKey })
+            }
+          }
+        }
+      )
+
+      if (source === 'persist') {
+        persistedOriginRepoListKeys.add(cacheKey)
+        if (!lastAuthIdentityByHost.has(targetHost) && cached.viewerLogin) {
+          hydrateAuthIdentity(targetHost, cached.viewerLogin)
+        }
+      }
+
+      return formatRepoListResponse(cached, source === 'persist' || persistedOriginRepoListKeys.has(cacheKey))
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {
@@ -5165,82 +6150,92 @@ export function createGhCliGitHubAdapter(
       const q = buildIssueSearchString(input)
       const cacheKey = JSON.stringify([host, limit, q])
 
-      return issueListCache.read(cacheKey, 30_000, input.force, signal, async (loadSignal) => {
-        try {
-          const res = await runGhWithRetry(
-            ['api', 'graphql', '-f', `query=${ACCOUNT_ISSUES_QUERY}`, '-f', `q=${q}`, '-F', `limit=${limit}`],
-            { host, signal: loadSignal, timeoutMs: 30_000 }
-          )
-          const payload = JSON.parse(res.stdout) as {
-            data?: {
-              viewer?: {
-                login?: string
-                avatarUrl?: string | null
-                repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
-              } | null
-              issues?: { issueCount?: number; nodes?: unknown[] }
+      return issueListCache.read(
+        cacheKey,
+        30_000,
+        input.force,
+        signal,
+        async (loadSignal) => {
+          try {
+            const res = await runGhWithRetry(
+              ['api', 'graphql', '-f', `query=${ACCOUNT_ISSUES_QUERY}`, '-f', `q=${q}`, '-F', `limit=${limit}`],
+              { host, signal: loadSignal, timeoutMs: 30_000 }
+            )
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                viewer?: {
+                  login?: string
+                  avatarUrl?: string | null
+                  repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
+                } | null
+                issues?: { issueCount?: number; nodes?: unknown[] }
+              }
+            }
+            const viewer = payload.data?.viewer
+            const repositories = (viewer?.repositories?.nodes ?? [])
+              .map((r) => r?.nameWithOwner)
+              .filter((name): name is string => Boolean(name))
+
+            const items: AccountIssueItem[] = []
+            for (const rawNode of payload.data?.issues?.nodes ?? []) {
+              const node = (rawNode ?? {}) as {
+                id?: string
+                number?: number
+                title?: string
+                url?: string
+                state?: string
+                stateReason?: string | null
+                createdAt?: string
+                updatedAt?: string
+                repository?: { nameWithOwner?: string; name?: string; owner?: { login?: string } }
+                author?: { login?: string; avatarUrl?: string | null } | null
+                assignees?: { nodes?: unknown[] }
+                labels?: { nodes?: unknown[] }
+                comments?: { totalCount?: number }
+              }
+              const owner = node.repository?.owner?.login
+              const repo = node.repository?.name
+              if (!node.number || !owner || !repo) continue
+              const nameWithOwner = node.repository?.nameWithOwner ?? `${owner}/${repo}`
+              items.push({
+                id: node.id ?? `${nameWithOwner}#${node.number}`,
+                owner,
+                repo,
+                nameWithOwner,
+                number: node.number,
+                title: node.title ?? '',
+                url: node.url ?? '',
+                state: node.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+                stateReason: node.stateReason ?? null,
+                createdAt: node.createdAt ?? '',
+                updatedAt: node.updatedAt ?? '',
+                author: node.author?.login ?? 'ghost',
+                authorAvatarUrl: node.author?.avatarUrl ?? null,
+                assignees: mapIssueAssignees(node.assignees?.nodes),
+                labels: mapRawLabels(node.labels?.nodes),
+                commentsCount: node.comments?.totalCount ?? 0
+              })
+            }
+
+            return {
+              viewerLogin: viewer?.login ?? null,
+              viewerAvatarUrl: viewer?.avatarUrl ?? null,
+              repositories,
+              totalCount: payload.data?.issues?.issueCount ?? items.length,
+              items
+            }
+          } catch (err) {
+            mapAdapterError(err, 'Failed to load GitHub issues')
+          }
+        },
+        {
+          onCommit: (list, flight) => {
+            if (list.viewerLogin) {
+              flight.syncAuthIdentity(host, list.viewerLogin, true)
             }
           }
-          const viewer = payload.data?.viewer
-          if (viewer?.login) {
-            syncAuthIdentity(host, viewer.login, true)
-          }
-          const repositories = (viewer?.repositories?.nodes ?? [])
-            .map((r) => r?.nameWithOwner)
-            .filter((name): name is string => Boolean(name))
-
-          const items: AccountIssueItem[] = []
-          for (const rawNode of payload.data?.issues?.nodes ?? []) {
-            const node = (rawNode ?? {}) as {
-              id?: string
-              number?: number
-              title?: string
-              url?: string
-              state?: string
-              stateReason?: string | null
-              createdAt?: string
-              updatedAt?: string
-              repository?: { nameWithOwner?: string; name?: string; owner?: { login?: string } }
-              author?: { login?: string; avatarUrl?: string | null } | null
-              assignees?: { nodes?: unknown[] }
-              labels?: { nodes?: unknown[] }
-              comments?: { totalCount?: number }
-            }
-            const owner = node.repository?.owner?.login
-            const repo = node.repository?.name
-            if (!node.number || !owner || !repo) continue
-            const nameWithOwner = node.repository?.nameWithOwner ?? `${owner}/${repo}`
-            items.push({
-              id: node.id ?? `${nameWithOwner}#${node.number}`,
-              owner,
-              repo,
-              nameWithOwner,
-              number: node.number,
-              title: node.title ?? '',
-              url: node.url ?? '',
-              state: node.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
-              stateReason: node.stateReason ?? null,
-              createdAt: node.createdAt ?? '',
-              updatedAt: node.updatedAt ?? '',
-              author: node.author?.login ?? 'ghost',
-              authorAvatarUrl: node.author?.avatarUrl ?? null,
-              assignees: mapIssueAssignees(node.assignees?.nodes),
-              labels: mapRawLabels(node.labels?.nodes),
-              commentsCount: node.comments?.totalCount ?? 0
-            })
-          }
-
-          return {
-            viewerLogin: viewer?.login ?? null,
-            viewerAvatarUrl: viewer?.avatarUrl ?? null,
-            repositories,
-            totalCount: payload.data?.issues?.issueCount ?? items.length,
-            items
-          }
-        } catch (err) {
-          mapAdapterError(err, 'Failed to load GitHub issues')
         }
-      })
+      )
     },
 
     async getRepoIssueDetail(owner, repo, number, signal, force): Promise<AccountIssueDetail | null> {

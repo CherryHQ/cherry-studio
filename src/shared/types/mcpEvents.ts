@@ -18,6 +18,11 @@ export type McpEventPermissionProfile = z.infer<typeof McpEventPermissionProfile
 export const McpEventSubscriptionStatusSchema = z.enum(['active', 'paused', 'circuit_open', 'error', 'completed'])
 export type McpEventSubscriptionStatus = z.infer<typeof McpEventSubscriptionStatusSchema>
 
+export const MCP_EVENTS_CIRCUIT_BREAKER_LIMIT = 15
+
+export const McpEventSubscriptionReasonCodeSchema = z.enum(['kill_switch', 'server_changed', 'circuit_breaker'])
+export type McpEventSubscriptionReasonCode = z.infer<typeof McpEventSubscriptionReasonCodeSchema>
+
 export const McpEventSubscriptionSummarySchema = z.object({
   id: z.string(),
   scope: McpEventSubscriptionScopeSchema,
@@ -36,6 +41,7 @@ export const McpEventSubscriptionSummarySchema = z.object({
   consecutiveAutoFires: z.number().int().nonnegative(),
   status: McpEventSubscriptionStatusSchema,
   lastError: z.string().nullable(),
+  lastErrorCode: McpEventSubscriptionReasonCodeSchema.nullable(),
   lastFiredAt: z.number().int().nullable(),
   createdAt: z.number().int(),
   updatedAt: z.number().int()

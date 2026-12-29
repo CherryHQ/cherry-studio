@@ -42,6 +42,8 @@ describe('getKnowledgeItemFailureReason', () => {
 
   it('translates stored OCR codes and legacy guidance in the active language without changing other diagnostics', async () => {
     const english =
+      'Local OCR model is not downloaded. Open Settings → Local Models → Local OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+    const originalEnglish =
       'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
     const chinese =
       '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
@@ -86,8 +88,10 @@ describe('getKnowledgeItemFailureReason', () => {
     ]) {
       const translate = i18n.getFixedT(locale)
       for (const error of [
+        originalEnglish,
         english,
         chinese,
+        `Failed to schedule reindex after reset: ${originalEnglish}`,
         originalGreek,
         `Failed to schedule reindex after reset: ${originalGreek}`,
         ...reindexPrefixes.map((prefix) => prefix + originalPortuguese),

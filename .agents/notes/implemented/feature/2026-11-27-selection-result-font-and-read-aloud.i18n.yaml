@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-27-selection-result-font-and-read-aloud.md
+2026-11-27-selection-result-font-and-read-aloud.md: cac64f4720e285c4cc4399409346e3e841ca3701
+2026-11-27-selection-result-font-and-read-aloud.zh.md: 0908fc858131d783e8080bb629df15282b3fdfe3

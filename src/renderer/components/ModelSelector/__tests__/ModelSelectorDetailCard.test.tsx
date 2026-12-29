@@ -42,6 +42,9 @@ vi.mock('react-i18next', () => ({
         'assistants.settings.reasoning_effort.label': 'Reasoning Effort',
         'assistants.settings.reasoning_effort.low': 'Low',
         'assistants.settings.reasoning_effort.max': 'Max',
+        'assistants.settings.reasoning_effort.medium': 'Medium',
+        'assistants.settings.reasoning_effort.minimal': 'Minimal',
+        'assistants.settings.reasoning_effort.off': 'Off',
         'assistants.settings.reasoning_effort.ultra': 'Ultra',
         'assistants.settings.reasoning_effort.xhigh': 'Extra High',
         'models.detail.context_window': 'Context window',
@@ -212,6 +215,28 @@ describe('ModelSelectorDetailCard', () => {
     expect(screen.getByText('Reasoning Effort')).toBeInTheDocument()
     expect(screen.getByText('Max')).toBeInTheDocument()
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+  })
+
+  it('wraps all seven reasoning efforts so Extra High and Max remain readable', () => {
+    const model = makeModel({
+      reasoning: { selectableEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name="Inkling 2 Small"
+        modelIdentifier="inkling-2-small"
+        providerName="AiHubMix"
+        tags={[]}
+        model={model}
+      />
+    )
+
+    const efforts = screen.getByText('Off, Minimal, Low, Medium, High, Extra High, Max', { selector: 'dd' })
+    expect(efforts).toHaveClass('whitespace-normal', 'break-words')
+    expect(efforts).not.toHaveClass('truncate')
+    expect(screen.getByText('AiHubMix', { selector: 'dd' })).toHaveClass('truncate')
+    expect(screen.getByText('inkling-2-small')).toHaveAttribute('title', 'inkling-2-small')
   })
 
   it('renders the localized Ultra effort for GPT-6 Astra', () => {

@@ -82,10 +82,30 @@ describe('server-tool model eligibility', () => {
         modelToolsPreferred: true,
         clientSearchAvailable: false,
         clientFetchAvailable: false,
+        hasFunctionToolSignals: true,
         endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
       })
     ).toMatchObject({ webSearch: 'server', webFetch: 'server' })
   })
+
+  it.each(['gemini-4-carbon', 'gemini-helium', 'gemini-4-helium'])(
+    'serves Gemini native tools alongside function calls for %s',
+    (apiModelId) => {
+      const gemini = bundledProviders.providers.find((entry) => entry.id === 'gemini')! as unknown as Provider
+      const selected = model(apiModelId, { providerId: 'gemini', capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+      expect(
+        resolveWebToolRoutes(selected, gemini, {
+          webSearchEnabled: true,
+          modelToolsPreferred: true,
+          clientSearchAvailable: true,
+          clientFetchAvailable: true,
+          hasFunctionToolSignals: true,
+          endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+        })
+      ).toMatchObject({ webSearch: 'server', webFetch: 'server' })
+    }
+  )
 
   it.each(['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon'])(
     'serves Vertex native search and URL context for %s on GenerateContent',

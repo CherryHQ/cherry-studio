@@ -2,6 +2,7 @@ import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
@@ -26,6 +27,7 @@ vi.mock('../../params/buildAgentParams', () => ({
   buildAgentParams: (...a: unknown[]) => buildAgentParams(...a)
 }))
 
+const { modelRouterRegistry } = await import('@main/ai/routing')
 const { buildFallbackModels } = await import('../buildFallbackModels')
 
 const usagePlugin = { name: 'usage' }
@@ -76,6 +78,14 @@ const baseArgs = {
 describe('buildFallbackModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => sessionId,
+      route: async () => {
+        throw new Error('unused')
+      }
+    })
     getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic' }))
     resolveLanguageModel.mockImplementation(async (_pid, _settings, modelId) => ({ modelId, _resolved: true }))
   })
@@ -151,6 +161,7 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
+    expect(fallback).toMatchObject({ providerId: 'anthropic', modelId: 'claude-x' })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })
@@ -391,6 +402,25 @@ describe('buildFallbackModels', () => {
     expect(await resolveSupported()).not.toBeNull()
   })
 
+  it.each([
+    ['audio/ogg', false],
+    ['audio/wav', true]
+  ] as const)('checks replayed %s before choosing a Chat Completions fallback', async (mediaType, supported) => {
+    getByKey.mockReturnValue(makeModel({ capabilities: [AUDIO] }))
+    stubBuildAgentParams('gpt-audio')
+    buildAgentParams.mockResolvedValue({
+      ...(await buildAgentParams()),
+      nativeFileSupport: { ...ALL_NATIVE_SUPPORT, audioInputPolicy: 'openai-chat' }
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini',
+      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, audio: true, audioMediaTypes: [mediaType] },
+      retryPolicy: policy(['openai::gpt-audio'])
+    })
+    expect((await resolve()) !== null).toBe(supported)
+  })
+
   it('gates native PDF support after resolving fallback provider parameters', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::pdf', providerId: 'anthropic' }))
     stubBuildAgentParams('pdf-model')
@@ -433,6 +463,16 @@ describe('buildFallbackModels', () => {
       retryPolicy: policy(['anthropic::fallback'])
     })
     await expect(resolveAbort()).rejects.toBe(abort)
+  })
+
+  it('skips Cherry Cloud Auto, which has no model of its own to call', () => {
+    expect(
+      buildFallbackModels({
+        ...baseArgs,
+        primaryUniqueModelId: 'openai::gpt-4',
+        retryPolicy: policy([CHERRY_CLOUD_AUTO_MODEL_ID])
+      })
+    ).toEqual([])
   })
 
   it('drops invalid, active, and duplicate fallback ids deterministically', () => {

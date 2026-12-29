@@ -126,7 +126,7 @@ describe('ChatConversationControls', () => {
     expect(speedTrigger).toBeInTheDocument()
 
     await user.click(speedTrigger)
-    await user.click(screen.getByRole('button', { name: /high|高/i }))
+    await user.click(screen.getByRole('radio', { name: /high|高/i }))
     expect(onReasoningEffortChange).toHaveBeenCalledWith('high')
   })
 })

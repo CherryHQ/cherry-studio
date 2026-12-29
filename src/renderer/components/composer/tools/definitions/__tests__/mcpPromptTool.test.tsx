@@ -52,6 +52,7 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
       </Wrapper>
     )
   })
+  const currentLauncher = () => registerLaunchers.mock.calls.at(-1)?.[0][0]
   const open = () =>
     act(() =>
       registerLaunchers.mock.calls.at(-1)?.[0][0].action?.({ quickPanel: result.current, source: 'root-panel' })
@@ -59,12 +60,23 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
   open()
   await waitFor(() => expect(result.current.list[0]?.label).toBe('chat.input.mcp_prompts.empty'))
   act(() => result.current.close('esc'))
+  expect(currentLauncher()?.rootSearchLoading).toBe(false)
 
   MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [{ ...server, isActive: true }] })
   act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/mcp-servers', kind: 'membership', entityIds: ['s1'] }]))
   open()
   await waitFor(() => expect(result.current.list[0]?.label).toBe('Summarize'))
 
+  act(() => result.current.close('esc'))
+  const pending = Promise.withResolvers<{ serverId: string; serverName: string; name: string }[]>()
+  request.mockReturnValueOnce(pending.promise)
+  open()
+  expect(currentLauncher()?.rootSearchLoading).toBe(true)
+  expect(currentLauncher()?.rootSearchItems).toMatchObject([{ disabled: true, label: 'common.loading' }])
+  expect(result.current.isLoading).toBe(true)
+  await act(async () => pending.resolve([{ serverId: 's1', serverName: 'Docs', name: 'Summarize' }]))
+  expect(currentLauncher()?.rootSearchLoading).toBe(false)
+  expect(result.current.isLoading).toBe(false)
   const item = result.current.list[0]
   const inputAdapter = { insertText: vi.fn(), deleteTriggerRange: vi.fn(), getText: vi.fn(), focus: vi.fn() }
   act(() => item.action?.({ context: result.current, action: 'enter', item, inputAdapter }))

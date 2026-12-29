@@ -935,6 +935,21 @@ export class GhosttyTerminalCore {
     return { x, y: y + (origin?.y ?? 0) }
   }
 
+  cursorPendingWrap(): boolean {
+    this.ensureActive()
+    this.runtime.bytes(this.scratch, 1)[0] = 0
+    this.assertSuccess(
+      'CURSOR_PENDING_WRAP',
+      this.runtime.call(
+        'ghostty_terminal_get',
+        this.terminal,
+        this.runtime.enumValue('GhosttyTerminalData', 'CURSOR_PENDING_WRAP'),
+        this.scratch
+      )
+    )
+    return this.runtime.bytes(this.scratch, 1)[0] !== 0
+  }
+
   track(id: string, position = this.cursorPoint()): void {
     this.dropAnchor(id)
     const layout = this.runtime.layout('GhosttyPoint')

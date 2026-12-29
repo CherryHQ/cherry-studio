@@ -17,17 +17,11 @@ import type {
   ServerCapabilities,
   Tool
 } from '@modelcontextprotocol/client'
+import type { EventSubscription, SubscribeOptions } from '@modelcontextprotocol/client/ext/events'
 
 import type { McpSkill } from '@shared/types/mcpSkills'
 
-import type {
-  EventDescriptor,
-  McpEventStreamNotification,
-  OpenEventStreamHandle,
-  PollEventsParams,
-  PollEventsResult,
-  StreamEventsParams
-} from '../extensions/events'
+import type { EventDescriptor } from '../extensions/events'
 import type { CreateTaskResult, DetailedTask } from '../extensions/tasks'
 
 export interface McpInteractionContext {
@@ -51,7 +45,6 @@ export interface McpConnectionEvents {
   resourceUpdated(uri: string): void
   taskUpdated?(task: DetailedTask): void
   eventsChanged?(error: Error | null): void
-  eventStreamNotification?(notification: McpEventStreamNotification): void
   log(level: string, logger: string | undefined, data: unknown): void
 }
 
@@ -81,8 +74,6 @@ export type McpForwardMethod = 'tools/call' | 'prompts/get' | 'resources/read'
 export type McpForwardResult = CallToolResult | GetPromptResult | ReadResourceResult | InputRequiredResult
 export interface McpForwardOptions extends McpCallToolOptions {
   capabilities: ClientCapabilities
-  /** Known definition of the forwarded tool; saves a tools/list round trip per call. */
-  toolDefinition?: Tool
   /** Gateway caller fingerprint binding opaque task continuation state to its originating client. */
   callerKey?: string
 }
@@ -101,8 +92,7 @@ export interface McpConnection {
   readonly supportsEvents: boolean
 
   listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]>
-  pollEvents(params: PollEventsParams, options?: McpRequestOptions): Promise<PollEventsResult>
-  openEventStream(params: StreamEventsParams, options?: McpRequestOptions): Promise<OpenEventStreamHandle>
+  subscribeEvents(params: SubscribeOptions): Promise<EventSubscription>
   listSkills(options?: McpRequestOptions): Promise<McpSkill[]>
   getSkill(uri: string, options?: McpRequestOptions): Promise<McpSkill>
   listTools(cacheMode?: CacheMode, signal?: AbortSignal): Promise<Tool[]>

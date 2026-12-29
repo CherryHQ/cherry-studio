@@ -2,6 +2,7 @@ import { net } from 'electron'
 import { fileTypeFromBuffer } from 'file-type'
 import WebSocket from 'ws'
 
+import { t } from '@main/i18n'
 import {
   type FileAttachment,
   type ImageAttachment,
@@ -535,6 +536,7 @@ class QqAdapter extends ChannelAdapter {
     // Passive reply is the default path and needs no group-owner opt-in; active group push works
     // only when the owner enables it (reopened 2026-06-22, rate-limited).
     this.recordInbound(chatId, msg.id)
+    using delivery = this.reserveInbound(chatId)
 
     const text = this.parseContent(msg.content)
 
@@ -543,12 +545,25 @@ class QqAdapter extends ChannelAdapter {
         await this.sendWhoami(chatId, msg.id)
         return
       }
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emitCommand(chatId, userId, userName, text, msg.id)
       return
     }
 
-    const { images, files } = await this.downloadAttachments(msg.attachments)
-    if (!text && !images && !files) return
+    const { images, files, hasDroppedAttachments } = await this.downloadAttachments(msg.attachments)
+    if (delivery.previous) await delivery.previous
+    if (this.shouldStop) return
+    const hasContent = !!(text || images || files)
+    if (hasDroppedAttachments) {
+      const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+      try {
+        await this.sendMessage(chatId, notice, { replyToMessageId: msg.id })
+      } catch (error) {
+        this.log.warn('Failed to send QQ attachment notice', { chatId, messageId: msg.id, error: String(error) })
+      }
+    }
+    if (!hasContent) return
 
     this.emit('message', {
       chatId,
@@ -577,14 +592,12 @@ class QqAdapter extends ChannelAdapter {
    */
   private async downloadAttachments(
     attachments?: QqAttachment[]
-  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[] }> {
+  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[]; hasDroppedAttachments?: boolean }> {
     if (!attachments || attachments.length === 0) return {}
 
-    const images: ImageAttachment[] = []
-    const files: FileAttachment[] = []
     const token = await this.getAccessToken()
 
-    await Promise.all(
+    const downloaded: (ImageAttachment | FileAttachment | undefined)[] = await Promise.all(
       attachments
         .filter((att) => !att.size || att.size <= MAX_FILE_SIZE_BYTES)
         .map(async (att) => {
@@ -598,40 +611,45 @@ class QqAdapter extends ChannelAdapter {
             })
             // Retry without auth header (some CDN URLs are public)
             const download = response.ok ? response : await net.fetch(safeUrl)
-            if (!download.ok) return
+            if (!download.ok) return undefined
             // `att.size` is attacker-supplied metadata; cap on the real downloaded bytes.
             const buffer = await readResponseBytes(download, MAX_FILE_SIZE_BYTES)
-            if (!buffer) return
-            await this.pushAttachment(att, buffer, images, files)
+            if (!buffer) return undefined
+            return await this.toAttachment(att, buffer)
           } catch {
             this.log.warn('Failed to download QQ attachment', { filename: att.filename, url: att.url })
+            return undefined
           }
         })
     )
 
+    // Promise.all preserves the sender's order even when a download needs a retry.
+    const images: ImageAttachment[] = []
+    const files: FileAttachment[] = []
+    for (const attachment of downloaded) {
+      if (!attachment) continue
+      if ('filename' in attachment) files.push(attachment)
+      else images.push(attachment)
+    }
+
     return {
       ...(images.length > 0 ? { images } : {}),
-      ...(files.length > 0 ? { files } : {})
+      ...(files.length > 0 ? { files } : {}),
+      hasDroppedAttachments: images.length + files.length < attachments.length
     }
   }
 
-  private async pushAttachment(
-    att: QqAttachment,
-    buffer: Buffer,
-    images: ImageAttachment[],
-    files: FileAttachment[]
-  ): Promise<void> {
+  private async toAttachment(att: QqAttachment, buffer: Buffer): Promise<ImageAttachment | FileAttachment> {
     // `att.content_type` is attacker-supplied metadata; route on the sniffed bytes instead.
     const sniffedType = (await fileTypeFromBuffer(buffer))?.mime
     if (sniffedType?.startsWith('image/')) {
-      images.push({ data: buffer.toString('base64'), media_type: sniffedType })
-    } else {
-      files.push({
-        filename: att.filename || 'file',
-        data: buffer.toString('base64'),
-        media_type: sniffedType || att.content_type || 'application/octet-stream',
-        size: buffer.length
-      })
+      return { data: buffer.toString('base64'), media_type: sniffedType }
+    }
+    return {
+      filename: att.filename || 'file',
+      data: buffer.toString('base64'),
+      media_type: sniffedType || att.content_type || 'application/octet-stream',
+      size: buffer.length
     }
   }
 

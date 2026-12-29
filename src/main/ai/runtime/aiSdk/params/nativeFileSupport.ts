@@ -10,6 +10,7 @@
  * modality; model metadata describes intrinsic capability, not wire compatibility.
  */
 
+import { usesOpenAIChatAudio } from '@shared/ai/nativeAudio'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
@@ -29,7 +30,12 @@ export interface NativeFileSupport {
   readonly pdf: boolean
   readonly audio: boolean
   readonly video: boolean
-  readonly audioInputPolicy?: 'openai-responses'
+  readonly audioInputPolicy?: 'openai-responses' | 'openai-chat'
+}
+
+/** Native file parts left in the primary request and reused unchanged on retry. */
+export interface RequiredNativeFileSupport extends NativeFileSupport {
+  readonly audioMediaTypes?: string[]
 }
 
 /** Resolved request routing needed to identify the actual AI SDK converter. */
@@ -92,7 +98,7 @@ const NO_NATIVE_AUDIO_VIDEO_PROVIDER_IDS = new Set<AppProviderId>([
 ])
 
 /** AI SDK converters with native support for both audio and video file parts. */
-const NATIVE_AUDIO_VIDEO_PROVIDER_IDS = new Set<AppProviderId>(['google', 'google-vertex', 'openrouter'])
+const NATIVE_AUDIO_VIDEO_PROVIDER_IDS = new Set<AppProviderId>(['google', 'google-vertex', 'openrouter', 'local-llm'])
 
 /** OpenAI chat-compatible converters: partial audio support, no video file parts. */
 const OPENAI_CHAT_MEDIA_PROVIDER_IDS = new Set<AppProviderId>([
@@ -123,9 +129,6 @@ function resolveNativeAudioVideoSupport(
   // Multi-backend providers retain their own provider id, so their resolved
   // endpoint is the source of truth for which converter they select internally.
   if (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
-    // Chat-completions supports a subset of audio MIME types, but no video.
-    // Keep the existing boolean audio contract permissive rather than rejecting
-    // working WAV/MP3 input; MIME-aware routing is a separate concern.
     return { audio: true, video: false }
   }
   if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
@@ -178,6 +181,7 @@ export function resolveNativeFileSupport(
       : resolveNativeAudioVideoSupport(routing.runtimeProviderId, routing.endpointType)
   return {
     ...(openaiMedia || aihubmixAudio ? { audioInputPolicy: 'openai-responses' as const } : {}),
+    ...(usesOpenAIChatAudio(model, provider, routing) ? { audioInputPolicy: 'openai-chat' as const } : {}),
     image: isVisionModel(model),
     pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
     audio: mediaSupport.audio && isAudioModel(model),

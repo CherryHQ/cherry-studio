@@ -7,6 +7,7 @@ import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
 import type { FallbackResolver } from './createRetryableWrap'
@@ -18,6 +19,7 @@ export interface BuildApiKeyFallbackModelsArgs {
   model: Model
   assistant: Assistant | undefined
   signal: AbortSignal | undefined
+  promptProgressSink?: PromptProgressSink
   extraFeatures: readonly RequestFeature[]
   primaryCredentialReceipt: ServingCredentialReceipt
   createUsagePlugin: (credentialReceipt: ServingCredentialReceipt) => AiPlugin
@@ -39,6 +41,7 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
       model: args.model,
       assistant: args.assistant,
       extraFeatures: args.extraFeatures,
+      promptProgressSink: args.promptProgressSink,
       getRepairUsagePlugins: () => repairUsagePlugins.current ?? [],
       compactionSink: args.request.compactionSink
     })
@@ -50,6 +53,11 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
       built.sdkConfig.modelId,
       [...built.plugins, usagePlugin]
     )
-    return { model: resolved, repairToolCall: built.options.repairToolCall }
+    return {
+      model: resolved,
+      providerId: args.provider.id,
+      modelId: args.model.apiModelId ?? args.model.id,
+      repairToolCall: built.options.repairToolCall
+    }
   })
 }

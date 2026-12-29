@@ -5,6 +5,7 @@ import { tool } from 'ai'
 
 import { application } from '@application'
 import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
+import { chatResource } from '@main/ai/toolApproval/chatGate'
 import { isPathInside, openReadableFileSnapshot, realpath } from '@main/utils/file'
 import {
   MCP_RESOURCE_READ_CHAR_CAP,
@@ -17,7 +18,7 @@ import {
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { getToolCallContext } from '../context'
-import { isMcpResourceReadForcePrompt, resolveMcpResourceServers } from '../mcp/resolveAssistantMcpTools'
+import { resolveMcpResourceServers } from '../mcp/resolveAssistantMcpTools'
 import { readScopedMcpResource } from '../mcp/scopedResources'
 import type { ToolEntry } from '../types'
 
@@ -69,43 +70,46 @@ export async function mcpResourceReadModelOutput(output: McpResourceReadResult):
 }
 
 const mcpResourceReadTool = tool({
+  title: 'Read MCP resource',
   description: MCP_RESOURCE_READ_DESCRIPTION,
   inputSchema: mcpResourceReadInputSchema,
   outputSchema: mcpResourceReadResultSchema,
   needsApproval: async (input, options) => {
-    // Wildcard-gated servers prompt for every tool call; reading their resources must not be the one
-    // silent path. The policy is read off the server this call addresses — one gated server must not
-    // make reads from every other server prompt. Fail closed: no context, or a server the scope
-    // cannot resolve, means prompt (the execute below rejects it anyway).
     try {
       const { request } = getToolCallContext(options)
       const { serverId, uri } = input as { serverId: string; uri: string }
       // Embedded bytes were already delivered by an authorized tool call; no server read occurs.
       if (request.mcpToolResources?.has(mcpToolResourceKey(serverId, uri))) return false
       const server = resolveMcpResourceServers(request.assistant, request.mcpResourceServerIds).find(
-        (candidate) => candidate.id === (input as { serverId?: string }).serverId
+        (candidate) => candidate.id === serverId
       )
-      return server ? isMcpResourceReadForcePrompt(server) : true
+      return server ? (chatResource(server).needsApproval ?? true) : true
     } catch {
       return true
     }
   },
   toModelOutput: ({ output }) => mcpResourceReadModelOutput(output),
-  execute: async ({ serverId, uri, offset }, options) => {
+  execute: async (input, options) => {
+    const { serverId, uri, offset } = input
     const { request } = getToolCallContext(options)
-    return readScopedMcpResource(resolveMcpResourceServers(request.assistant, request.mcpResourceServerIds), {
+    const servers = () => resolveMcpResourceServers(request.assistant, request.mcpResourceServerIds)
+    return readScopedMcpResource(servers(), {
       serverId,
       uri,
       embeddedResources: request.mcpToolResources,
       offset,
       charCap: request.toolOutputCharCap ?? MCP_RESOURCE_READ_CHAR_CAP,
       signal: request.abortSignal,
-      interactionContext: {
-        windowId: request.windowId,
-        topicId: request.topicId,
-        requestId: options.toolCallId,
-        model: request.model,
-        roots: request.roots
+      read() {
+        const server = servers().find((candidate) => candidate.id === serverId)
+        if (!server) throw new Error('MCP resource server unavailable')
+        return chatResource(server).read(input, options, request.abortSignal, {
+          windowId: request.windowId,
+          topicId: request.topicId,
+          requestId: options.toolCallId,
+          model: request.model,
+          roots: request.roots
+        })
       }
     })
   }

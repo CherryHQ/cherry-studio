@@ -41,6 +41,7 @@ import { type CherryFileMeta, readCherryCallMeta, readCherryMeta } from '@shared
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { SerializedError } from '@shared/types/error'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
@@ -338,6 +339,14 @@ export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?
   }
 }
 
+/** Batch-friendly projection entrypoint for paginated session lists; extend here to avoid per-row N+1 lookups. */
+export function buildSessionSummaries(
+  sessions: readonly AgentSessionEntity[],
+  resolveActiveExecutionId: (sessionId: string) => string | undefined
+): AgentSession[] {
+  return sessions.flatMap((session) => toSessionSummary(session, resolveActiveExecutionId(session.id)) ?? [])
+}
+
 export function getSession(sessionId: string): AgentSessionEntity {
   return notFound(() => agentSessionService.getConversationById(sessionId))
 }
@@ -492,16 +501,14 @@ function defaultInlineFileName(mediaType: string | undefined): string {
 }
 
 export function decodeInlineDataUrl(url: string | undefined): Uint8Array | undefined {
-  if (!url || !url.startsWith('data:')) return undefined
-  const comma = url.indexOf(',')
-  if (comma < 0) return undefined
-  const header = url.slice(5, comma)
-  const payload = url.slice(comma + 1)
-  if (header.split(';').includes('base64')) {
-    return new Uint8Array(Buffer.from(payload, 'base64'))
+  if (!url) return undefined
+  const parsed = parseDataUrl(url)
+  if (!parsed) return undefined
+  if (parsed.isBase64) {
+    return new Uint8Array(Buffer.from(parsed.data, 'base64'))
   }
   try {
-    return utf8(decodeURIComponent(payload))
+    return utf8(decodeURIComponent(parsed.data))
   } catch {
     return undefined
   }
@@ -638,13 +645,16 @@ export function projectMessagePart(
 export function toMessageModel(
   message: Partial<Pick<AgentSessionMessageEntity, 'modelId' | 'messageSnapshot'>>
 ): AgentMessage['model'] {
-  const snapshot = message.messageSnapshot?.model
+  const answered = message.messageSnapshot?.answeredModel
+  const snapshot = answered ?? message.messageSnapshot?.model
   const parsedId = UniqueModelIdSchema.safeParse(message.modelId)
-  const identity = parsedId.success
-    ? parseUniqueModelId(parsedId.data)
-    : snapshot
-      ? { modelId: snapshot.id, providerId: snapshot.provider }
-      : undefined
+  const identity = answered
+    ? { modelId: answered.id, providerId: answered.provider }
+    : parsedId.success
+      ? parseUniqueModelId(parsedId.data)
+      : snapshot
+        ? { modelId: snapshot.id, providerId: snapshot.provider }
+        : undefined
   if (!identity) return undefined
   const name =
     snapshot?.id === identity.modelId && snapshot.provider === identity.providerId
