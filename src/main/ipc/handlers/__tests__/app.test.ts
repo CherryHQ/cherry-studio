@@ -8,6 +8,7 @@ const {
   appGetPathMock,
   appRelaunchMock,
   cleanSafeEnvironments,
+  removeOrphanDirectory,
   cacheCleanupInspectMock,
   cacheCleanupRunMock,
   inspectTargetMock,
@@ -18,6 +19,7 @@ const {
   appGetPathMock: vi.fn(),
   appRelaunchMock: vi.fn(),
   cleanSafeEnvironments: vi.fn(),
+  removeOrphanDirectory: vi.fn(),
   cacheCleanupInspectMock: vi.fn(),
   cacheCleanupRunMock: vi.fn(),
   inspectTargetMock: vi.fn(),
@@ -39,7 +41,7 @@ vi.mock('@main/services/userDataRelocation', () => ({
   inspectUserDataRelocationTarget: inspectTargetMock,
   requestUserDataRelocation: requestRelocationMock
 }))
-vi.mock('@main/services/localStorage', () => ({ cleanSafeEnvironments }))
+vi.mock('@main/services/localStorage', () => ({ cleanSafeEnvironments, removeOrphanDirectory }))
 vi.mock('@main/services/cacheCleanup', () => ({
   cacheCleanupService: { inspect: cacheCleanupInspectMock, run: cacheCleanupRunMock }
 }))
@@ -193,5 +195,20 @@ describe('appHandlers', () => {
     cleanSafeEnvironments.mockResolvedValue(result)
     await expect(appHandlers[operation](input.parse({ environmentIds: ['a', 'b'] }), ctx)).resolves.toEqual(result)
     expect(cleanSafeEnvironments).toHaveBeenCalledWith(['a', 'b'])
+  })
+
+  it('only dispatches an orphan removal for a specific path and owner', async () => {
+    const operation = 'app.local_storage.remove_orphan_directory'
+    const { input } = appRequestSchemas[operation]
+    const target = { path: tmpdir(), pluginId: 'plugin', providerId: 'storage' }
+    for (const invalid of [
+      { ...target, providerId: '' },
+      { ...target, pluginId: '' },
+      { ...target, force: true }
+    ]) {
+      expect(input.safeParse(invalid).success).toBe(false)
+    }
+    await appHandlers[operation](input.parse(target), ctx)
+    expect(removeOrphanDirectory).toHaveBeenCalledWith(target)
   })
 })

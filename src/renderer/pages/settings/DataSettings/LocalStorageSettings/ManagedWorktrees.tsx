@@ -147,7 +147,7 @@ export function ManagedWorktrees({
   overview: LocalStorageOverview | null
   onBack: () => void
   refreshAll: () => void
-  onRelease: (env: LocalStorageManagedEnvironment) => void
+  onRelease: (env: LocalStorageManagedEnvironment | LocalStorageOrphanDirectory) => void
   onCleanSafe: (items: readonly LocalStorageManagedEnvironment[]) => Promise<void>
   cleaningSafe: boolean
   refreshTick: number
@@ -310,7 +310,17 @@ export function ManagedWorktrees({
           </div>
           <StoragePath path={dir.path} home={homePath} />
         </div>
-        <InventoryActions size={sizeText} path={dir.path} />
+        <InventoryActions size={sizeText} path={dir.path}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8"
+            disabled={actionsDisabled}
+            onClick={() => onRelease(dir)}>
+            {t('settings.data.local_storage.action.review')}
+          </Button>
+        </InventoryActions>
       </div>
     )
   }

@@ -125,7 +125,12 @@ export interface AgentWorkspaceStorageProvider {
     ctx: CallContext
   ): Promise<readonly string[]>
   removeOrphanDirectory(
-    input: { readonly path: string; readonly protectedPaths: readonly string[] },
+    input: {
+      readonly path: string
+      readonly protectedPaths: readonly string[]
+      /** Recheck live claims and provider identity immediately before removal. */
+      readonly assertCurrent?: () => void
+    },
     ctx: CallContext
   ): Promise<void>
 }

@@ -5,8 +5,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as EnvironmentModule from '@data/services/AgentWorkspaceEnvironmentService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { BaseService } from '@main/core/lifecycle'
+import { localStorageErrorCodes } from '@shared/ipc/errors/localStorage'
 
 import { listRepos } from '../repositoryInventory'
+import { removeOrphanDirectory } from '../storageRemoval'
 import { listEnvironments } from '../workspaceInventory'
 
 const {
@@ -55,11 +59,13 @@ describe('managed directory inventory', () => {
   const providers = [{ pluginId: 'test.storage', provider }]
   const repositories: { pluginId: string; provider: unknown }[] = []
   const registry = {
-    getProviderEntries: ({ id }: { id: string }) => (id === 'agent.workspace.storage' ? providers : repositories),
+    getProviderEntries: ({ id }: { id: string }) =>
+      id === 'agent.workspace.storage' ? [...providers] : [...repositories],
     runPluginOperation: async (_id: string, run: (ctx: unknown) => unknown) =>
       run({ signal: new AbortController().signal })
   }
   beforeEach(async () => {
+    BaseService.resetInstances()
     vi.clearAllMocks()
     root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'storage-inventory-')))
     worktreesRoot = path.join(root, 'worktrees')
@@ -72,7 +78,7 @@ describe('managed directory inventory', () => {
       if (name === 'AgentWorkspaceStorageService') return { hasRemovalConflict: hasRemovalConflictMock }
       throw new Error(name)
     })
-    providers.length = 1
+    providers.splice(0, providers.length, { pluginId: 'test.storage', provider })
     repositories.length = 0
     provider.getRoots.mockResolvedValue({
       defaultEnvironmentsRoot: worktreesRoot,
@@ -212,4 +218,101 @@ describe('managed directory inventory', () => {
     registerRepo(reposRoot, 'other.plugin')
     expect(await listRepos()).toEqual({ repos: [], completeness: 'partial' })
   })
+
+  function removalFixture(storage: AgentWorkspaceStorageService) {
+    const broadcast = vi.fn()
+    appGetMock.mockImplementation((name: string) => {
+      if (name === 'AgentWorkspaceStorageService') return storage
+      if (name === 'PluginRegistryService') return registry
+      if (name === 'IpcApiService') return { broadcast }
+      throw new Error(name)
+    })
+    return broadcast
+  }
+
+  const terminal = (storage: AgentWorkspaceStorageService, cwd: string) =>
+    storage.acquireUsage({
+      sessionId: 'other',
+      cwd,
+      owner: { kind: 'terminal', resourceId: crypto.randomUUID(), generation: crypto.randomUUID() }
+    })
+
+  it('checks path ownership, reservations and workspace claims before dispatching orphan removal', async () => {
+    const storage = new AgentWorkspaceStorageService()
+    const broadcast = removalFixture(storage)
+    const target = path.join(worktreesRoot, 'empty')
+    const input = { path: target, pluginId: 'test.storage', providerId: provider.id }
+    const remove = vi.fn(async () => fs.rmdir(target))
+    Object.assign(provider, { removeOrphanDirectory: remove })
+    const run = () => removeOrphanDirectory(input)
+    await expect(run()).rejects.toMatchObject({ code: localStorageErrorCodes.TARGET_NOT_FOUND })
+    await fs.mkdir(target)
+    for (const request of [
+      { ...input, path: root },
+      { ...input, providerId: 'different' },
+      { ...input, path: worktreesRoot },
+      { ...input, path: reposRoot }
+    ]) {
+      await expect(removeOrphanDirectory(request)).rejects.toMatchObject({ code: localStorageErrorCodes.UNSAFE_TARGET })
+    }
+    const finish = storage.reserveEnvironmentPath(target)
+    await expect(run()).rejects.toMatchObject({ code: localStorageErrorCodes.TARGET_IN_USE })
+    finish()
+    listStorageClaims.mockReturnValue([{ path: path.join(target, 'nested') }])
+    await expect(run()).rejects.toMatchObject({ code: localStorageErrorCodes.TARGET_IN_USE })
+    listStorageClaims.mockReturnValue([])
+    listStoragePaths.mockReturnValue([{ id: 'kept', path: target, releasedAt: 1 }])
+    await expect(run()).rejects.toMatchObject({ code: localStorageErrorCodes.TARGET_IN_USE })
+    listStoragePaths.mockReturnValue([])
+    const id = await terminal(storage, target)
+    await expect(run()).rejects.toMatchObject({ code: localStorageErrorCodes.TARGET_IN_USE })
+    storage.releaseUsage(id)
+    expect(remove).not.toHaveBeenCalled()
+    await run()
+    expect(await fs.readdir(worktreesRoot)).toEqual([])
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'orphan_removed' })
+    expect(storage.hasRemovalConflict(target)).toBe(false)
+  })
+
+  it.each(['failed root', 'overlap', 'replacement', 'terminal'])(
+    'revokes orphan deletion while work is pending (%s)',
+    async (mode) => {
+      const storage = new AgentWorkspaceStorageService()
+      const broadcast = removalFixture(storage)
+      const target = path.join(worktreesRoot, 'dir')
+      await fs.mkdir(target)
+      const id = await terminal(storage, root)
+      const remove = vi.fn(async ({ assertCurrent }: { assertCurrent: () => void }) => {
+        if (mode === 'terminal') storage.observeUsageCwd(id, target)
+        assertCurrent()
+        await fs.rmdir(target)
+      })
+      Object.assign(provider, { removeOrphanDirectory: remove })
+      if (mode === 'replacement') {
+        const original = fs.lstat
+        const stat = vi.spyOn(fs, 'lstat').mockImplementationOnce(async (path) => {
+          const result = await original(path)
+          providers[0] = { pluginId: 'test.storage', provider: { ...provider } }
+          stat.mockRestore()
+          return result
+        })
+      } else if (mode !== 'terminal') {
+        const getRoots = vi
+          .fn()
+          .mockResolvedValue({ defaultEnvironmentsRoot: reposRoot, activeEnvironmentsRoot: target })
+        if (mode === 'failed root') getRoots.mockRejectedValueOnce(new Error('offline'))
+        providers.push({ pluginId: 'other', provider: { ...provider, getRoots } })
+      }
+      await expect(
+        removeOrphanDirectory({ path: target, pluginId: 'test.storage', providerId: provider.id })
+      ).rejects.toMatchObject({
+        code: mode === 'terminal' ? localStorageErrorCodes.TARGET_IN_USE : localStorageErrorCodes.UNSAFE_TARGET
+      })
+      if (mode !== 'terminal') expect(remove).not.toHaveBeenCalled()
+      expect(await fs.readdir(worktreesRoot)).toEqual(['dir'])
+      expect(broadcast).not.toHaveBeenCalled()
+      storage.releaseUsage(id)
+      expect(storage.hasRemovalConflict(target)).toBe(false)
+    }
+  )
 })

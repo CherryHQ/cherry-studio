@@ -13,7 +13,6 @@ import {
   isContainedInAny,
   overlapsAny,
   hasGitMarker,
-  pruneEmptyParents,
   assertRemovableManagedChild
 } from './storagePaths'
 
@@ -82,7 +81,7 @@ export function createWorkspaceStorageProvider({
       return scanOrphanWorktreeDirs(defaultWorktreesRoot, exclusions)
     },
 
-    async removeOrphanDirectory({ path: targetPath, protectedPaths }) {
+    async removeOrphanDirectory({ path: targetPath, protectedPaths, assertCurrent }, { signal }) {
       const safeTarget = await assertRemovableManagedChild(defaultWorktreesRoot, targetPath, 'worktrees')
       const targetVariants = await resolvePathVariantsSafe(safeTarget)
       if (!targetVariants.canonical) {
@@ -101,6 +100,8 @@ export function createWorkspaceStorageProvider({
       ) {
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Not a managed checkout directory')
       }
+      signal.throwIfAborted()
+      assertCurrent?.()
       try {
         await fs.rmdir(safeTarget)
       } catch (error) {
@@ -108,7 +109,6 @@ export function createWorkspaceStorageProvider({
           throw new PluginError(PluginErrorCode.CONFLICT, 'Directory is no longer empty')
         throw error
       }
-      await pruneEmptyParents(bucket, defaultWorktreesRoot)
       logger.info('Removed orphan worktree directory', { path: safeTarget })
     }
   }

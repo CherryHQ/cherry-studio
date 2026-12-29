@@ -26,6 +26,7 @@ import type { CacheCleanupGroup } from '@shared/types/cacheCleanup'
 import type {
   LocalStorageCategoryKey,
   LocalStorageOverview,
+  LocalStorageOrphanDirectory,
   LocalStorageManagedEnvironment
 } from '@shared/types/localStorage'
 
@@ -34,6 +35,7 @@ import type { LocalStorageSubview } from '../dataPanels'
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
 import { ClonedRepositories } from './ClonedRepositories'
 import { ManagedWorktrees } from './ManagedWorktrees'
+import { StorageDirectoryRemovalDialog } from './StorageDirectoryRemovalDialog'
 import { formatBytes, handleOpenPath, shortenHome } from './storageDisplay'
 import { initialInventory } from './StorageInventory'
 import { WorkspaceEnvironmentReleaseModal } from './WorkspaceEnvironmentReleaseModal'
@@ -85,7 +87,9 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
   const [worktrees, setWorktrees] = useState(initialInventory)
   const [hoveredSegment, setHoveredSegment] = useState<OverviewBarKey | null>(null)
   const [overviewRefreshTick, setOverviewRefreshTick] = useState(0)
-  const [releaseTarget, setReleaseTarget] = useState<LocalStorageManagedEnvironment | null>(null)
+  const [releaseTarget, setReleaseTarget] = useState<
+    LocalStorageManagedEnvironment | LocalStorageOrphanDirectory | null
+  >(null)
   const [cleaningSafe, setCleaningSafe] = useState(false)
   const cleaningSafeRef = useRef(false)
   const mountedRef = useRef(true)
@@ -636,14 +640,21 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
           </SettingGroup>
         </>
       )}
-      {releaseTarget && (
-        <WorkspaceEnvironmentReleaseModal
-          key={releaseTarget.id}
-          environment={releaseTarget}
-          onClose={() => setReleaseTarget(null)}
-          onCompleted={refreshAll}
-        />
-      )}
+      {releaseTarget &&
+        ('status' in releaseTarget ? (
+          <WorkspaceEnvironmentReleaseModal
+            key={releaseTarget.id}
+            environment={releaseTarget}
+            onClose={() => setReleaseTarget(null)}
+            onCompleted={refreshAll}
+          />
+        ) : (
+          <StorageDirectoryRemovalDialog
+            target={releaseTarget}
+            onClose={() => setReleaseTarget(null)}
+            onCompleted={refreshAll}
+          />
+        ))}
     </>
   )
 }

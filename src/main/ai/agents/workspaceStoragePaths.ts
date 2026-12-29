@@ -77,6 +77,7 @@ export async function resolveStorageRoots() {
         return {
           pluginId,
           provider,
+          kind: 'workspace' as const,
           root: absolute(roots.defaultEnvironmentsRoot),
           active: absolute(roots.activeEnvironmentsRoot)
         }
@@ -85,7 +86,7 @@ export async function resolveStorageRoots() {
     Promise.allSettled(
       repositories.map(async ({ pluginId, provider }) => {
         const root = await registry.runPluginOperation(pluginId, (ctx) => provider.getRoot(ctx))
-        return { pluginId, provider, root: absolute(root) }
+        return { kind: 'repository' as const, pluginId, provider, root: absolute(root) }
       })
     )
   ])
