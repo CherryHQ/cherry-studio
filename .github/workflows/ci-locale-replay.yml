@@ -1,0 +1,103 @@
+name: Experimental locale test replay (non-blocking)
+
+on:
+  push:
+    branches: ["cherry/ci-locale-replay-20261229"]
+    paths: [".github/workflows/ci-locale-replay.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Locale replay (${{ matrix.sample.label }}, ${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        variant: [baseline, candidate]
+        sample:
+          - label: Web Search
+            sha: 366adbcfb79df67361a11aeb9ae5aa12315468b8
+          - label: Agent UI
+            sha: 4b187d524c73f588e09d6de3d20a8e00cd62fea3
+          - label: Sign-in fallback
+            sha: 88cec44434bdd57eb7ac822420bb503cf323df02
+          - label: Local storage A
+            sha: b50443019a08255de37843c9dd0bd3350cdfe63d
+          - label: Local storage B
+            sha: 8f45fbf5002a2cdd616dd9b078b0a3f7c8ae380f
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sample.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+      - name: Install zsh
+        run: |
+          if ! command -v zsh >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq zsh
+          fi
+      - name: Select candidate test files
+        if: matrix.variant == 'candidate'
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process'
+          import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+          import { relative, resolve } from 'node:path'
+          import { createVitest } from 'vitest/node'
+
+          const changed = execFileSync('git', ['diff', '--name-only', '-z', 'HEAD^1...HEAD'], { encoding: 'utf8' }).split('\0').filter(Boolean)
+          const isCatalog = (path) => /^src\/renderer\/i18n\/locales\/[^/]+\.json$/.test(path)
+          const code = changed.filter((path) => !isCatalog(path))
+          if (!code.length || code.length === changed.length) throw new Error('Expected a code plus renderer catalog diff')
+
+          const ctx = await createVitest('test', { watch: false, run: true })
+          try {
+            const list = async (paths) => {
+              ctx.config.related = paths.map((path) => resolve(path))
+              return (await ctx.getRelevantTestSpecifications()).map((spec) => relative(process.cwd(), spec.moduleId))
+            }
+            const original = await list(changed)
+            const selected = new Set(await list(code))
+            for (const file of original) {
+              if (/(?:\bfrom |\bimport\()["'][^"'\n]*\/locales\/[^"']+\.json/.test(readFileSync(file, 'utf8'))) selected.add(file)
+            }
+            for (const file of [
+              'src/renderer/i18n/__tests__/resolver.test.ts',
+              'src/renderer/i18n/__tests__/label.test.ts',
+              'src/main/features/apiGateway/__tests__/bindError.test.ts',
+              'src/main/services/__tests__/TopicNamingService.test.ts',
+              'src/main/ai/runtime/aiSdk/loop/__tests__/toolLoopTermination.test.ts'
+            ]) {
+              if (!existsSync(file)) throw new Error(`Expected locale test missing: ${file}`)
+              selected.add(file)
+            }
+            const missing = changed.filter((file) => /\.(?:test|spec)\.tsx?$/.test(file) && existsSync(file) && !selected.has(file))
+            if (missing.length) throw new Error(`Candidate missed changed tests: ${missing.join(', ')}`)
+            writeFileSync(`${process.env.RUNNER_TEMP}/locale-replay-files.json`, JSON.stringify([...selected].sort()))
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Original selection: ${original.length}; candidate files: ${selected.size}.\n`)
+          } finally {
+            await ctx.close()
+          }
+          JS
+      - name: Run baseline tests
+        if: matrix.variant == 'baseline'
+        run: pnpm exec vitest run --changed HEAD^1 --maxWorkers=3 --silent=passed-only
+      - name: Run candidate tests
+        if: matrix.variant == 'candidate'
+        run: |
+          node --input-type=module <<'JS'
+          import { spawnSync } from 'node:child_process'
+          import { readFileSync } from 'node:fs'
+          const files = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/locale-replay-files.json`, 'utf8'))
+          const result = spawnSync('pnpm', ['exec', 'vitest', 'run', '--maxWorkers=3', '--silent=passed-only', ...files], { stdio: 'inherit' })
+          if (result.error) throw result.error
+          process.exitCode = result.status ?? 1
+          JS
+      - name: Check translation catalogs
+        run: pnpm i18n:check
