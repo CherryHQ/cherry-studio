@@ -4195,6 +4195,63 @@ describe('ChatComposer', () => {
     })
   })
 
+  it('keeps the restore seed paired when the surface syncs a knowledge chip itself', async () => {
+    // A quote chip lives only in the editor until the next rebuild. When a knowledge base is
+    // picked, the managed sync prepends its chip and reports the new document without an
+    // onTokensChange report. The published snapshot must carry the moved quote at its new
+    // offset, otherwise a later rebuild restores the knowledge prompt sentence as visible
+    // prose next to the re-synced chip (#26416).
+    mocks.knowledgeBases = [{ id: 'base-1', name: 'Base 1' } as KnowledgeBase]
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.surfaceProps?.draftTokens).toEqual([])
+
+    const quoteToken = {
+      id: 'quote-1',
+      kind: 'quote',
+      label: 'Quote',
+      promptText: 'quoted text',
+      index: 0,
+      textOffset: 0
+    } as ComposerSerializedToken
+    act(() => {
+      mocks.surfaceProps?.onDraftChange?.({ text: 'quoted text', tokens: [quoteToken] })
+    })
+    await waitFor(() => {
+      expect(mocks.surfaceProps?.draftTokens).toEqual([quoteToken])
+    })
+
+    const knowledgePrompt = 'The user attached knowledge base "Base 1" (id: base-1).'
+    const knowledgeToken = {
+      id: 'knowledge:base-1',
+      kind: 'knowledge',
+      label: 'Base 1',
+      promptText: knowledgePrompt,
+      index: 0,
+      textOffset: 0
+    } as ComposerSerializedToken
+    const movedQuoteToken = {
+      ...quoteToken,
+      index: 1,
+      textOffset: `${knowledgePrompt} `.length
+    }
+    const mixedText = `${knowledgePrompt} quoted text`
+    // No onTokensChange call: the managed sync suppresses it, exactly as the runtime does
+    // while it prepends the knowledge chip.
+    act(() => {
+      mocks.surfaceProps?.onDraftChange?.({ text: mixedText, tokens: [knowledgeToken, movedQuoteToken] })
+    })
+
+    await waitFor(() => {
+      expect(mocks.surfaceProps?.text).toBe(mixedText)
+      expect(mocks.surfaceProps?.draftTokens).toEqual([knowledgeToken, movedQuoteToken])
+    })
+    expect(cacheService.set).toHaveBeenLastCalledWith(
+      'chat.composer_draft.topic-1',
+      expect.objectContaining({ text: mixedText, tokens: [knowledgeToken, movedQuoteToken] }),
+      undefined
+    )
+  })
+
   it('does not let an unedited composer overwrite a newer draft from another tab on unmount', () => {
     const store = new Map<string, unknown>()
     vi.mocked(cacheService.get).mockImplementation((key: string) => store.get(key) as never)

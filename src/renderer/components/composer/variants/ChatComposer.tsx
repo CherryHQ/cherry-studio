@@ -1423,6 +1423,10 @@ const ChatComposerInner = ({
 
   // Editor→state reconciliation owned by the tools: attachmentTool prunes+dedupes files,
   // knowledgeBaseTool prunes+re-adds knowledge bases (against the injected selectableKnowledgeBases).
+  // The restore seed needs no update here: every editor document change already published one
+  // coherent { text, tokens } snapshot via handleDocumentChange — including managed syncs that
+  // suppress this callback — so a rebuild restores each chip from the same serialization instead
+  // of materializing its folded prompt text as plain prose (#26416, #25845).
   const reconcileTokens = useComposerTokenReconcile({ scope, assistant: displayAssistant, model: runtimeModel })
   const handleTokensChange = useCallback(
     (nextDraftTokens: readonly ComposerSerializedToken[]) => {

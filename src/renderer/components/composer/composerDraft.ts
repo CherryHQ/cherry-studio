@@ -163,10 +163,12 @@ export function createComposerDraftContent(
 }
 
 /**
- * Tokens for rebuilding editor content from `text`. `draftTokens` is the persisted seed, but it is
- * only read once at mount, so a rebuilt editor can hold the current text — which already embeds a
- * live token's folded prompt text — with an empty seed, materializing that prompt text as plain
- * prose. Live tokens whose prompt text is present in the text fill the gap where it appears.
+ * Tokens for rebuilding editor content from `text`. `draftTokens` is the restore seed, published
+ * as one snapshot with the text it was serialized with (see `ChatComposer`'s
+ * `handleDocumentChange`): with a fresh seed the rebuild restores every input chip, including
+ * quote/reference/link kinds the managed-only `tokens` prop never reports. Only when the seed is
+ * empty does the fallback below apply — live tokens whose prompt text is present in the text fill
+ * the gap where they appear.
  */
 export function resolveComposerRestoreTokens(
   text: string,
