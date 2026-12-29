@@ -154,6 +154,105 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await i18n.changeLanguage('en-US')
   })
 
+  it('shows a busy update in settings and retries the approved version without downloading it again', async () => {
+    const user = userEvent.setup()
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    let updated = false
+    const pluginId = 'cherry.github'
+    const item = () => ({
+      id: pluginId,
+      version: updated ? '1.1.0' : base.version,
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: updated ? 2 : 1,
+      source: 'remote',
+      display: { displayName: 'GitHub' },
+      skills: [],
+      mcpServers: [],
+      official: {
+        digest: updated ? 'a'.repeat(128) : base.digest,
+        hostAccess: ['agent.context.provide'],
+        denied: ['agent.context.provide'],
+        pending: updated ? undefined : { version: '1.1.0', timing: 'busy' }
+      }
+    })
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [item()]
+      if (route === 'plugin.get') return item()
+      if (route === 'plugin.official.retry_update') {
+        updated = true
+        return item()
+      }
+      if (route === 'plugin.settings.get') return { generation: 1, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+    const list = renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+    expect(await screen.findByText(/Update pending.*1\.1\.0/)).toBeVisible()
+    expect(screen.getByText('v1.0.0')).toBeVisible()
+    list.unmount()
+    renderWithSWR(<PluginSettingsDetail pluginId={pluginId} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByText(/Update pending.*1\.1\.0/)).toBeVisible()
+    expect(screen.getByText(/Close plugin pages/)).toBeVisible()
+    const access = screen.getByRole('switch', { name: 'Provide context to the agent' })
+    expect(access).not.toBeChecked()
+    await user.click(access)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.official.set_access', {
+      pluginId,
+      ...base,
+      key: 'agent.context.provide',
+      allowed: true
+    })
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.official.retry_update', { pluginId, version: '1.1.0', base })
+    await waitFor(() => expect(screen.queryByText(/Update pending/)).toBeNull())
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.official.preview_update', expect.anything())
+  })
+
+  it('keeps a pending update from another window when an older read of the same version finishes late', async () => {
+    const pluginId = 'cherry.github'
+    const current = {
+      id: pluginId,
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      display: { displayName: 'GitHub' },
+      skills: [],
+      mcpServers: [],
+      official: { digest: 'f'.repeat(128), hostAccess: [], denied: [] }
+    }
+    const stale = Promise.withResolvers<typeof current>()
+    let reads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.settings.get') return { generation: 1, values: {} }
+      if (route === 'plugin.get') {
+        reads++
+        if (reads === 1) return current
+        if (reads === 2) return stale.promise
+        return { ...current, official: { ...current.official, pending: { version: '1.1.0', timing: 'restart' } } }
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+    renderWithSWR(<PluginSettingsDetail pluginId={pluginId} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('button', { name: 'Check for updates' })).toBeVisible()
+    const changed = () =>
+      emitIpcEvent('plugin.state_changed', {
+        id: pluginId,
+        version: current.version,
+        installState: current.installState,
+        runtimeState: current.runtimeState
+      })
+    await act(async () => {
+      changed()
+      changed()
+    })
+    expect(await screen.findByText(/Update pending.*1\.1\.0/)).toBeVisible()
+    await act(async () => stale.resolve(current))
+    expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
+  })
+
   it('shows a disabled official plugin without loading its UI or resuming a bundled setup card', async () => {
     const user = userEvent.setup()
     const item = {
