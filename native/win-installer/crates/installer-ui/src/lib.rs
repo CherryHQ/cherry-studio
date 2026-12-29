@@ -1,3 +1,7 @@
+mod app;
+mod i18n;
+mod icon_data;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
@@ -9,9 +13,9 @@ use installer_core::ui_contract::{
     ProgressPhase, UiHost, UninstallChoice,
 };
 use installer_core::win_shell::default_install_dir;
-use nsh_engine::{Bundle, HostChannel};
+use nsh_engine::{HostChannel, Root};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 #[cfg(target_os = "linux")]
 use nsh_platform_linux as platform;
@@ -20,7 +24,8 @@ use nsh_platform_macos as platform;
 #[cfg(target_os = "windows")]
 use nsh_platform_windows as platform;
 
-const UI_BUNDLE_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/bundle.js"));
+pub use crate::app::InitialUiProps;
+
 const UI_MAIN_WINDOW_JSON: &str = r#"{"defaultPosition":"center","resizable":false}"#;
 const UI_CAPABILITIES_JSON: &str =
     r#"{"host":["startInstall","confirmUninstall","browseDir","lockAction","cancel","close"],"windows":true,"picker":{"files":true}}"#;
@@ -145,14 +150,14 @@ fn global_snapshot_store() -> &'static Arc<Mutex<UiSnapshot>> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct JsBlockingProcess<'a> {
+struct HostBlockingProcess<'a> {
     pid: u32,
     name: &'a str,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct JsProgressPayload<'a> {
+struct HostProgressPayload<'a> {
     phase: &'static str,
     fraction: Option<f32>,
     message: &'a str,
@@ -160,30 +165,22 @@ struct JsProgressPayload<'a> {
     is_done: bool,
     is_error: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    blocking_processes: Option<Vec<JsBlockingProcess<'a>>>,
+    blocking_processes: Option<Vec<HostBlockingProcess<'a>>>,
 }
 
-/// Build the trusted embedded `nsh` TSX bundle with centered, non-resizable window defaults.
-pub fn build_ui_bundle() -> Bundle {
-    let mut bundle = Bundle::source(UI_BUNDLE_JS.to_owned())
-        .with_capabilities_json(Some(UI_CAPABILITIES_JSON))
-        .expect("installer-ui capabilities JSON must be valid")
-        .with_main_window(Some(UI_MAIN_WINDOW_JSON));
-    bundle.app_id = Some(APP_ID.to_owned());
-    bundle
-}
-
-fn ensure_ui_sets_registered() {
-    static REGISTERED: OnceLock<()> = OnceLock::new();
-    REGISTERED.get_or_init(|| {
-        platform::set_ui_sets(vec![nsh_base::registry(), nsh_shadcn::registry()]);
-    });
+/// Build the pure-Rust `nsh` + `nsh-shadcn` UI root with centered, non-resizable window defaults.
+/// Never calls `nsh_shadcn::registry()` so LTO dead-code-eliminates all unused components.
+pub fn build_ui_root(initial: InitialUiProps) -> Root {
+    Root::new::<app::InstallerRoot>(move || app::InstallerRootProps::from(initial.clone()))
+        .app_id(APP_ID)
+        .capabilities_json(UI_CAPABILITIES_JSON)
+        .main_window_json(UI_MAIN_WINDOW_JSON)
 }
 
 fn send_progress_event(channel: &HostChannel, event: &ProgressEvent) {
     let is_done = event.phase == ProgressPhase::Completed;
     let is_error = event.phase == ProgressPhase::Failed;
-    let payload = JsProgressPayload {
+    let payload = HostProgressPayload {
         phase: phase_key(event.phase),
         fraction: if is_error { None } else { event.fraction },
         message: &event.message,
@@ -257,8 +254,7 @@ fn post_wm_close_to_process_windows() {
     }
 }
 
-/// Request a clean native window teardown from the Rust host side when the TSX frontend cannot
-/// rely on `currentWindow()?.close()` (notably Windows `nsh` where `run_app` owns process exit).
+/// Request clean native window teardown when running inside a live Windows `nsh` GUI session.
 fn close_live_window(exit_code: i32) {
     #[cfg(windows)]
     post_wm_close_to_process_windows();
@@ -321,16 +317,16 @@ fn install_common_handlers(
 fn run_nsh_window(
     title: &str,
     size: (i32, i32),
+    initial: InitialUiProps,
     channel: HostChannel,
     bridge: &Arc<(Mutex<SharedBridgeState>, Condvar)>,
 ) -> bool {
-    ensure_ui_sets_registered();
     if let Ok(mut g) = bridge.0.lock() {
         g.window_active = true;
     }
 
     let _ = platform::run_app(
-        platform::AppSource::Bundle(build_ui_bundle()),
+        platform::AppSource::Rust(build_ui_root(initial)),
         platform::AppOptions {
             title: title.to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -392,47 +388,28 @@ where
     } else {
         "Install Cherry Studio"
     };
-    let channel = HostChannel::new();
-    let mut params = Map::new();
-    params.insert("mode".into(), json!("setup"));
-    params.insert("operation".into(), json!("install"));
-    params.insert("locale".into(), json!(locale));
-    if let Some(ref v) = version {
-        params.insert("version".into(), json!(v));
-    }
-    params.insert(
-        "installDir".into(),
-        json!(defaults.install_dir.to_string_lossy()),
-    );
-    params.insert(
-        "defaultPerUserDir".into(),
-        json!(default_install_dir(InstallScope::PerUser).to_string_lossy()),
-    );
-    params.insert(
-        "defaultPerMachineDir".into(),
-        json!(default_install_dir(InstallScope::PerMachine).to_string_lossy()),
-    );
-    params.insert(
-        "scope".into(),
-        json!(match defaults.scope {
-            InstallScope::PerUser => "per_user",
-            InstallScope::PerMachine => "per_machine",
-        }),
-    );
-    params.insert(
-        "createDesktopShortcut".into(),
-        json!(defaults.create_desktop_shortcut),
-    );
-    params.insert(
-        "createStartMenuShortcut".into(),
-        json!(defaults.create_start_menu_shortcut),
-    );
-    params.insert(
-        "launchAfterInstall".into(),
-        json!(defaults.launch_after_install),
-    );
-    channel.set_params(params);
+    let initial = InitialUiProps {
+        mode: "setup".into(),
+        operation: "install".into(),
+        locale: locale.into(),
+        version: version.unwrap_or_default(),
+        install_dir: defaults.install_dir.to_string_lossy().into_owned(),
+        default_per_user_dir: default_install_dir(InstallScope::PerUser)
+            .to_string_lossy()
+            .into_owned(),
+        default_per_machine_dir: default_install_dir(InstallScope::PerMachine)
+            .to_string_lossy()
+            .into_owned(),
+        scope: match defaults.scope {
+            InstallScope::PerUser => "per_user".into(),
+            InstallScope::PerMachine => "per_machine".into(),
+        },
+        create_desktop_shortcut: defaults.create_desktop_shortcut,
+        create_start_menu_shortcut: defaults.create_start_menu_shortcut,
+        launch_after_install: defaults.launch_after_install,
+    };
 
+    let channel = HostChannel::new();
     let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
     install_common_handlers(&channel, Arc::clone(&bridge));
 
@@ -477,7 +454,7 @@ where
         });
     });
 
-    let ok = run_nsh_window(title, (520, 460), channel, &bridge);
+    let ok = run_nsh_window(title, (520, 460), initial, channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -508,14 +485,15 @@ where
     } else {
         "Uninstall Cherry Studio"
     };
-    let channel = HostChannel::new();
-    let mut params = Map::new();
-    params.insert("mode".into(), json!("uninstall"));
-    params.insert("operation".into(), json!("uninstall"));
-    params.insert("locale".into(), json!(locale));
-    params.insert("installDir".into(), json!(install_dir.to_string_lossy()));
-    channel.set_params(params);
+    let initial = InitialUiProps {
+        mode: "uninstall".into(),
+        operation: "uninstall".into(),
+        locale: locale.into(),
+        install_dir: install_dir.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
 
+    let channel = HostChannel::new();
     let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
     install_common_handlers(&channel, Arc::clone(&bridge));
 
@@ -547,7 +525,7 @@ where
         });
     });
 
-    let ok = run_nsh_window(title, (500, 360), channel, &bridge);
+    let ok = run_nsh_window(title, (500, 360), initial, channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -582,16 +560,15 @@ where
 
     let locale = detect_locale_code();
     let window_title = operation.window_title(locale);
-    let channel = HostChannel::new();
-    let mut params = Map::new();
-    params.insert("mode".into(), json!("progress"));
-    params.insert("operation".into(), json!(operation.as_str()));
-    params.insert("locale".into(), json!(locale));
-    if let Some(ref v) = version {
-        params.insert("version".into(), json!(v));
-    }
-    channel.set_params(params);
+    let initial = InitialUiProps {
+        mode: "progress".into(),
+        operation: operation.as_str().into(),
+        locale: locale.into(),
+        version: version.unwrap_or_default(),
+        ..Default::default()
+    };
 
+    let channel = HostChannel::new();
     let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
     if let Ok(mut g) = bridge.0.lock() {
         g.window_active = true;
@@ -603,7 +580,6 @@ where
     let worker_channel = channel.clone();
     let worker_bridge = Arc::clone(&bridge);
 
-    // HostChannel buffers events sent before JS subscribes, so fast completions/errors are never lost.
     let handle = std::thread::spawn(move || {
         let host = NshUiHost::with_channel(worker_channel, Arc::clone(&worker_bridge));
         let outcome = work(&host);
@@ -640,7 +616,7 @@ where
         }
     });
 
-    run_nsh_window(window_title, (480, 330), channel, &bridge);
+    run_nsh_window(window_title, (480, 330), initial, channel, &bridge);
     let _ = handle.join();
 
     result_slot
@@ -650,8 +626,8 @@ where
         .unwrap_or(Err(InstallerError::Cancelled))
 }
 
-/// `UiHost` backed by the `longbridge/nsh` + `nsh-shadcn` TSX UI over `HostChannel`,
-/// with automatic headless fallback when running silently (`--silent` / `--stage` / CI).
+/// `UiHost` backed by pure-Rust `longbridge/nsh` + `nsh-shadcn` UI over `HostChannel`,
+/// with automatic headless fallback when running silently (`--silent` / `stage` / CI).
 pub struct NshUiHost {
     headless: bool,
     channel: Option<HostChannel>,
@@ -730,7 +706,7 @@ impl UiHost for NshUiHost {
         }
         guard.lock_action = None;
 
-        let payload = JsProgressPayload {
+        let payload = HostProgressPayload {
             phase: "waitingForExit",
             fraction: None,
             message: "Waiting for blocking processes",
@@ -740,7 +716,7 @@ impl UiHost for NshUiHost {
             blocking_processes: Some(
                 processes
                     .iter()
-                    .map(|p| JsBlockingProcess {
+                    .map(|p| HostBlockingProcess {
                         pid: p.pid,
                         name: &p.name,
                     })
@@ -781,13 +757,11 @@ mod tests {
 
     use super::*;
 
-    fn start_headless_ui(params: Map<String, Value>) -> (Headless, HostChannel) {
+    fn start_headless_ui(initial: InitialUiProps) -> (Headless, HostChannel) {
         let channel = HostChannel::new();
-        channel.set_params(params);
-        let mut config = EngineConfig::new(build_ui_bundle());
-        config.ui_sets = vec![nsh_base::registry(), nsh_shadcn::registry()];
+        let mut config = EngineConfig::new(build_ui_root(initial));
         config.host = channel.clone();
-        let app = Headless::start(config).expect("headless nsh TSX app must start cleanly");
+        let app = Headless::start(config).expect("headless pure-Rust nsh app must start cleanly");
         (app, channel)
     }
 
@@ -826,17 +800,19 @@ mod tests {
     }
 
     #[test]
-    fn setup_wizard_tsx_supports_one_click_custom_route_and_host_close() {
-        let mut params = Map::new();
-        params.insert("mode".into(), json!("setup"));
-        params.insert("operation".into(), json!("install"));
-        params.insert("locale".into(), json!("zh"));
-        params.insert("version".into(), json!("2.3.0"));
-        params.insert("installDir".into(), json!(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio"));
-        params.insert("defaultPerUserDir".into(), json!(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio"));
-        params.insert("defaultPerMachineDir".into(), json!(r"C:\Program Files\Cherry Studio"));
+    fn setup_wizard_supports_one_click_custom_route_and_host_close() {
+        let init = InitialUiProps {
+            mode: "setup".into(),
+            operation: "install".into(),
+            locale: "zh".into(),
+            version: "2.3.0".into(),
+            install_dir: r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio".into(),
+            default_per_user_dir: r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio".into(),
+            default_per_machine_dir: r"C:\Program Files\Cherry Studio".into(),
+            ..Default::default()
+        };
 
-        let (mut app, channel) = start_headless_ui(params);
+        let (mut app, channel) = start_headless_ui(init);
         let started_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
         let start_slot = Arc::clone(&started_payload);
         channel.handle("startInstall", move |call| {
@@ -850,18 +826,15 @@ mod tests {
             call.resolve(json!({ "ok": true }));
         });
 
-        // Default landing page is clean One-Click Install with Custom Install secondary entry.
         app.wait_for("欢迎安装 Cherry Studio").unwrap();
         app.wait_for("您的全能 AI 工作站").unwrap();
         app.wait_for("立即安装").unwrap();
 
-        // Enter Custom Install route and return back cleanly.
         app.press("自定义安装").unwrap();
         app.wait_for("安装目录").unwrap();
         app.press("返回").unwrap();
         app.wait_for("欢迎安装 Cherry Studio").unwrap();
 
-        // Switch language toggle to English and start One-Click Install.
         app.press("EN").unwrap();
         app.wait_for("Install Cherry Studio").unwrap();
         app.press("Install Now").unwrap();
@@ -877,7 +850,6 @@ mod tests {
             Some(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio")
         );
 
-        // Stream completion from host -> must display Done button and trigger host close on press.
         channel
             .send(
                 "progress",
@@ -903,13 +875,15 @@ mod tests {
 
     #[test]
     fn progress_error_keeps_partial_progress_and_shows_localized_close_button() {
-        let mut params = Map::new();
-        params.insert("mode".into(), json!("progress"));
-        params.insert("operation".into(), json!("update"));
-        params.insert("locale".into(), json!("zh"));
-        params.insert("version".into(), json!("2.3.1"));
+        let init = InitialUiProps {
+            mode: "progress".into(),
+            operation: "update".into(),
+            locale: "zh".into(),
+            version: "2.3.1".into(),
+            ..Default::default()
+        };
 
-        let (mut app, channel) = start_headless_ui(params);
+        let (mut app, channel) = start_headless_ui(init);
         let closed_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
         let close_slot = Arc::clone(&closed_payload);
         channel.handle("close", move |call| {
@@ -959,13 +933,15 @@ mod tests {
 
     #[test]
     fn uninstall_dialog_uses_unambiguous_unchecked_delete_copy_and_posts_choice() {
-        let mut params = Map::new();
-        params.insert("mode".into(), json!("uninstall"));
-        params.insert("operation".into(), json!("uninstall"));
-        params.insert("locale".into(), json!("zh"));
-        params.insert("installDir".into(), json!(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio"));
+        let init = InitialUiProps {
+            mode: "uninstall".into(),
+            operation: "uninstall".into(),
+            locale: "zh".into(),
+            install_dir: r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio".into(),
+            ..Default::default()
+        };
 
-        let (mut app, channel) = start_headless_ui(params);
+        let (mut app, channel) = start_headless_ui(init);
         let choice_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&choice_payload);
         channel.handle("confirmUninstall", move |call| {
@@ -991,6 +967,38 @@ mod tests {
             payload.get("removeUserData").and_then(Value::as_bool),
             Some(false)
         );
+    }
+
+    #[test]
+    fn blocking_process_prompt_unblocks_worker_when_ui_submits_action() {
+        let init = InitialUiProps {
+            mode: "progress".into(),
+            operation: "update".into(),
+            locale: "zh".into(),
+            version: "2.3.1".into(),
+            ..Default::default()
+        };
+
+        let (mut app, channel) = start_headless_ui(init);
+        let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
+        bridge.0.lock().unwrap().window_active = true;
+        install_common_handlers(&channel, Arc::clone(&bridge));
+
+        let host = NshUiHost::with_channel(channel, Arc::clone(&bridge));
+        let worker = std::thread::spawn(move || {
+            host.prompt_blocking_processes(&[BlockingProcess {
+                pid: 4242,
+                name: "Cherry Studio.exe".to_string(),
+            }])
+        });
+
+        app.wait_for("请先关闭以下占用进程").unwrap();
+        app.wait_for("检测到以下进程正在占用安装目录中的文件，关闭后即可继续。\n• Cherry Studio.exe (PID 4242)")
+            .unwrap();
+        app.press("重试").unwrap();
+
+        let action = worker.join().unwrap().expect("worker must receive user lockAction");
+        assert_eq!(action, LockAction::Retry);
     }
 
     #[test]
@@ -1021,34 +1029,5 @@ mod tests {
         })
         .unwrap();
         assert!(*ran_uninstall.lock().unwrap());
-    }
-
-    #[test]
-    fn blocking_process_prompt_unblocks_worker_when_ui_submits_action() {
-        let mut params = Map::new();
-        params.insert("mode".into(), json!("progress"));
-        params.insert("operation".into(), json!("update"));
-        params.insert("locale".into(), json!("zh"));
-
-        let (mut app, channel) = start_headless_ui(params);
-        let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
-        bridge.0.lock().unwrap().window_active = true;
-        install_common_handlers(&channel, Arc::clone(&bridge));
-
-        let worker_ch = channel.clone();
-        let worker_br = Arc::clone(&bridge);
-        let worker = std::thread::spawn(move || {
-            let host = NshUiHost::with_channel(worker_ch, worker_br);
-            host.prompt_blocking_processes(&[BlockingProcess {
-                pid: 4242,
-                name: "Cherry Studio.exe".to_string(),
-            }])
-        });
-
-        app.wait_for("请先关闭以下占用进程").unwrap();
-        app.press("强制关闭并继续").unwrap();
-
-        let action = worker.join().unwrap().unwrap();
-        assert_eq!(action, LockAction::ForceClose);
     }
 }

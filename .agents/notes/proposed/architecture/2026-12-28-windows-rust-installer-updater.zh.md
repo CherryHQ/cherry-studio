@@ -30,16 +30,15 @@ Windows 分发域位于独立 Rust Cargo workspace `native/win-installer/` 中�
 - **ReleaseManifest（`manifest.json`）**：经 Ed25519 签名的版本清单，记录 `schemaVersion`、`version`、`arch`、`channel`、归档摘要、`launcher`/`updater` 字节区间以及每个文件的 `{ path, size, sha256, range: [offset, compressedSize] }`。
 - **IndexedBundle（`.csbundle`）**：将每个文件独立 zstd 压缩并顺序拼接的单文件归档，支持通过合并单段 HTTP `Range` 请求仅拉取变更文件（兼容 GitHub Releases 与 GitCode Releases）。
 - **InstallState（`state.json`）**：原子写入的权威状态文件，记录 `activeVersion`、`previousVersion`、`pendingVerification` 与 `bootFailures`。
-- **UiHost（`installer-ui`）**：基于稳定版 `longbridge/nsh`（`0.11.1` + TSX + `nsh-shadcn` `0.1.8`，Win32/Direct2D/DirectWrite，Apache-2.0 / MIT）构建的 Cherry Studio 品牌化薄 UI 适配层，与 `installer-core` 严格通过 trait 与 `HostChannel` 边界通信。
+- **UiHost（`installer-ui`）**：基于稳定版 `longbridge/nsh`（`0.11.1`）+ `nsh-shadcn`（`0.1.8`，Win32/Direct2D/DirectWrite，Apache-2.0 / MIT，纯 Rust 零 QuickJS/TSX 运行时）构建的 Cherry Studio 品牌化薄 UI 适配层，与 `installer-core` 严格通过 trait 与 `HostChannel` 边界通信。
 
 ## 所有权与边界
 
 - `native/win-installer/crates/installer-core`：纯 Rust 核心逻辑（安装、归档读写、验签与哈希校验、硬链接后台 staging、原子状态切换、进程占用检测、UAC 提权及 Windows Shell 注册），零 UI 依赖，可在 macOS、Linux 与 Windows 运行单元测试。
-- `native/win-installer/crates/installer-ui`：基于稳定版 `longbridge/nsh`（`0.11.1`）+ TSX + `nsh-shadcn`（`0.1.8`，Win32 + Direct2D，构建期通过 `nsh-bundler` 打包嵌入）的 Cherry 品牌原生 UI，承载安装向导、更新进度窗、占用进程提示与卸载确认四个薄视图。
+- `native/win-installer/crates/installer-ui`：基于稳定版 `longbridge/nsh`（`0.11.1`）+ `nsh-shadcn`（`0.1.8`，Win32 + Direct2D）的纯 Rust Cherry 品牌原生 UI，不引入 QuickJS 与全量动态组件注册，承载一键/自定义安装向导、更新进度窗、占用进程提示与卸载确认四个薄视图。
 - `native/win-installer/crates/cherry-launcher`：极简 Windows Stub 启动器，仅依赖 `installer-core`（状态读取 + Win32 进程拉起 + 编译期注入 `CHERRY_WIN_UPDATER_PUBLIC_KEY` / `CHERRY_WIN_STATE_FILE` + 嵌入 `build/icon.ico`），绝不依赖 `installer-ui`。
-- `native/win-installer/crates/cherry-updater`：多模式可执行文件（`--stage`、`--apply`、`--migrate-nsis`、`--uninstall`、`--repair`），组合 `installer-core` 与 `installer-ui`。
-- `native/win-installer/crates/cherry-setup`：首次安装器，同一份二进制同时支持离线完整包（尾部拼接 `.csbundle`）与约 23–25 MB 独立 `nsh` + `nsh-shadcn` 在线安装包（从 `releases.cherry-ai.com` 拉取）。
-- `native/win-installer/crates/cherry-packager`：构建期 CLI，从 `win-unpacked` 生成 `manifest.json`、`.csbundle` 和离线 `setup.exe`，并在打包期执行 PE 导入表依赖检查。
+- `native/win-installer/crates/cherry-updater`：统一多模式安装器/更新器单二进制（独立体积约 7–8 MB），组合 `installer-core` 与 `installer-ui`；无子命令或传入 NSIS 参数时作为首次安装器 `Cherry-Studio-<ver>-<arch>-setup.exe`（支持尾部拼接 `.csbundle` 离线包与在线安装），传入子命令时作为 `<InstallRoot>\updater.exe`（`stage`、`apply`、`migrate-nsis`、`uninstall`、`gc`）。
+- `native/win-installer/crates/cherry-packager`：构建期 CLI，从 `win-unpacked` 生成 `manifest.json`、`.csbundle` 和离线 `setup.exe`（复用 `cherry-updater.exe` 作为壳体拼接归档尾部），并在打包期执行 PE 导入表依赖检查。
 - Electron 主进程（`src/main/`）：在 `userDataLocation.ts`、`pathRegistry.ts`、`AppService.ts`、`ProtocolService.ts`、`WindowManager`（`win.setAppDetails`）、`Application.ts` 与 `AppUpdaterService.ts` 中消费 `CHERRY_LAUNCHER_EXE` 与 `CHERRY_INSTALL_DIR`。
 
 ## 不变量
@@ -61,7 +60,7 @@ Windows 分发域位于独立 Rust Cargo workspace `native/win-installer/` 中�
 ## 可证伪假设与重审条件
 
 - **假设 1**：GitHub Releases 与 GitCode Releases 持续支持对 `.csbundle` 资产的单段 HTTP `Range: bytes=start-end` 请求。若镜像不支持 `Range`，`bundle.rs` 自动回退为整包下载 `.csbundle`。
-- **假设 2**：稳定版 `nsh-platform-windows`（`0.11.1`，Win32 + Direct2D，`default-features = false`）+ `nsh-js` + `nsh-shadcn`（`0.1.8`）在 `x86_64-pc-windows-msvc` 与 `aarch64-pc-windows-msvc` 上可配合 `+crt-static` 正常编译，生成约 23–25 MB 的独立 UI 可执行文件（`cherry-updater.exe` / 在线版 `cherry-setup.exe`；零 UI 且嵌入 `.ico` 的 `cherry-launcher.exe` 约 445–465 KB）。若后续需要进一步瘦身或遇到 Direct2D 兼容性回退，可在保持 `UiHost` trait 不变的前提下替换 `installer-ui`，不影响 `installer-core` 与 `cherry-launcher`。
+- **假设 2**：稳定版纯 Rust `nsh-platform-windows`（`0.11.1`，Win32 + Direct2D，`default-features = false`）+ `nsh-shadcn`（`0.1.8`，不含 `nsh-js`/QuickJS）在 `x86_64-pc-windows-msvc` 与 `aarch64-pc-windows-msvc` 上可配合 `+crt-static` 与 `lto = "fat"` 正常编译，使统一单二进制 `cherry-updater` / 在线版 `setup.exe` 体积控制在约 7–8 MB（零 UI 且嵌入 `.ico` 的 `cherry-launcher.exe` 约 360–465 KB）。若后续需要进一步瘦身或遇到 Direct2D 兼容性回退，可在保持 `UiHost` trait 不变的前提下替换 `installer-ui`，不影响 `installer-core` 与 `cherry-launcher`。
 - **假设 3**：在版本化子目录间保持同一生产 Authenticode 证书与稳定 `TrayService` GUID 可维持 Windows Explorer 系统托盘常驻设置。需在正式下线 NSIS 前通过真实 Windows 10/11 升级实测验证。
 
 ## 考虑过的替代方案
@@ -74,8 +73,8 @@ Windows 分发域位于独立 Rust Cargo workspace `native/win-installer/` 中�
 
 ## 方案
 
-1. 新增 `native/win-installer/` Cargo workspace，包含 `installer-core`、`installer-ui`（稳定版 `nsh` `0.11.1`）、`cherry-launcher`、`cherry-updater`、`cherry-setup` 与 `cherry-packager`。
-2. 以离线完整安装包为主（`cherry-setup.exe` 尾部拼接 `.csbundle`），同一套二进制同时支持在线极速安装包（独立 UI 二进制约 23–25 MB）。
+1. 新增 `native/win-installer/` Cargo workspace，包含 `installer-core`、`installer-ui`（纯 Rust `nsh` `0.11.1` + `nsh-shadcn` `0.1.8`）、`cherry-launcher`、统一多模式 `cherry-updater`（安装 + 更新 + 卸载）与 `cherry-packager`。
+2. 以离线完整安装包为主（统一 `cherry-updater.exe` 尾部拼接 `.csbundle`），同一套二进制同时支持在线极速安装包（独立 UI 二进制约 7–8 MB）。
 3. 通过现有 `https://releases.cherry-ai.com` 渠道/区域/灰度网关分发经 Ed25519 签名的 `manifest.json` 与 Indexed Zstd `.csbundle`，结合后台 NTFS 硬链接 staging 与 `state.json` 原子切换实现极速更新。
 4. 在每个版本目录内置 App-local MSVC 14.x DLL，并在 CI 中增加 PE 导入表检查，彻底消除在线安装 VC++ Redistributable 及意外 VC++ 8.0 依赖。
 5. 对齐 Electron 主进程（`userDataLocation.ts`、`pathRegistry.ts`、`TrayService.ts`、`AppService.ts`、`ProtocolService.ts`、`WindowManager`、`Application.ts`）对 `CHERRY_LAUNCHER_EXE`、`CHERRY_INSTALL_DIR` 与 `win.setAppDetails` 的支持，保证快捷方式、开始菜单、任务栏固定、托盘、开机自启、协议链接与自定义 `userData` 路径跨版本一致。

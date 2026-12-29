@@ -30,16 +30,15 @@ The Windows distribution domain lives in `native/win-installer/` as a dedicated 
 - **ReleaseManifest (`manifest.json`)**: Ed25519-signed release descriptor containing `schemaVersion`, `version`, `arch`, `channel`, bundle digest, `launcher`/`updater` ranges, and per-file `{ path, size, sha256, range: [offset, compressedSize] }` entries.
 - **IndexedBundle (`.csbundle`)**: Single release archive concatenating independently zstd-compressed file payloads so any subset of changed files can be fetched via coalesced single-range HTTP `Range` requests (compatible with GitHub Releases and GitCode Releases).
 - **InstallState (`state.json`)**: Authoritative atomic JSON state recording `activeVersion`, `previousVersion`, `pendingVerification`, and `bootFailures`.
-- **UiHost (`installer-ui`)**: Thin Cherry-branded native UI adapter built on stable `longbridge/nsh` (`0.11.1` + TSX + `nsh-shadcn` `0.1.8`, Win32/Direct2D/DirectWrite, Apache-2.0 / MIT) communicating with `installer-core` strictly through a trait + `HostChannel` boundary.
+- **UiHost (`installer-ui`)**: Thin Cherry-branded native UI adapter written in pure Rust on stable `longbridge/nsh` (`0.11.1`) + `nsh-shadcn` (`0.1.8`, Win32/Direct2D/DirectWrite, Apache-2.0 / MIT, zero QuickJS/TSX runtime) communicating with `installer-core` strictly through a trait + `HostChannel` boundary.
 
 ## Ownership and boundaries
 
 - `native/win-installer/crates/installer-core`: Pure Rust installation, bundle, verification, hardlink staging, atomic state switching, process-lock inspection, elevation, and Windows Shell registration logic. Has zero UI dependencies and runs unit tests on macOS, Linux, and Windows.
-- `native/win-installer/crates/installer-ui`: Cherry-branded native UI built on stable `longbridge/nsh` (`0.11.1`) + TSX + `nsh-shadcn` (`0.1.8`, Win32 + Direct2D, compiled via `nsh-bundler` at build time) rendering the setup wizard, progress window, blocking-process prompt, and uninstall confirmation.
+- `native/win-installer/crates/installer-ui`: Cherry-branded native UI written in pure Rust on stable `longbridge/nsh` (`0.11.1`) + `nsh-shadcn` (`0.1.8`, Win32 + Direct2D) rendering the one-click/custom setup wizard, progress window, blocking-process prompt, and uninstall confirmation without QuickJS or dynamic full-registry linking.
 - `native/win-installer/crates/cherry-launcher`: Minimal Windows stub launcher depending only on `installer-core` (state reading + Win32 process launch + compile-time `CHERRY_WIN_UPDATER_PUBLIC_KEY` / `CHERRY_WIN_STATE_FILE` forwarding + embedded `build/icon.ico`). Never depends on `installer-ui`.
-- `native/win-installer/crates/cherry-updater`: Multi-mode executable (`--stage`, `--apply`, `--migrate-nsis`, `--uninstall`, `--repair`) combining `installer-core` and `installer-ui`.
-- `native/win-installer/crates/cherry-setup`: First-time installer supporting both offline mode (appended `.csbundle` trailer in the same executable) and thin online mode (~23–25 MB standalone `nsh` + `nsh-shadcn` binary fetching from `releases.cherry-ai.com`).
-- `native/win-installer/crates/cherry-packager`: Build-time CLI producing `manifest.json`, `.csbundle`, and offline `setup.exe` from `win-unpacked`, plus PE import verification for runtime DLL hygiene.
+- `native/win-installer/crates/cherry-updater`: Unified multi-mode installer/updater binary (~7–8 MB standalone) combining `installer-core` and `installer-ui`. Serves both as first-time `Cherry-Studio-<ver>-<arch>-setup.exe` (offline mode with appended `.csbundle` trailer or thin online mode when launched without a subcommand) and as `<InstallRoot>\updater.exe` (`stage`, `apply`, `migrate-nsis`, `uninstall`, `gc`).
+- `native/win-installer/crates/cherry-packager`: Build-time CLI producing `manifest.json`, `.csbundle`, and offline `setup.exe` (wrapping `cherry-updater.exe` + trailer) from `win-unpacked`, plus PE import verification for runtime DLL hygiene.
 - Electron main process (`src/main/`): Consumes `CHERRY_LAUNCHER_EXE` and `CHERRY_INSTALL_DIR` in `userDataLocation.ts`, `pathRegistry.ts`, `AppService.ts`, `ProtocolService.ts`, `WindowManager` (`win.setAppDetails`), `Application.ts`, and `AppUpdaterService.ts`.
 
 ## Invariants
@@ -61,7 +60,7 @@ The Windows distribution domain lives in `native/win-installer/` as a dedicated 
 ## Falsifiable assumptions and revisit conditions
 
 - **Assumption 1**: GitHub Releases and GitCode Releases continue to support single-range HTTP `Range: bytes=start-end` requests on `.csbundle` assets. If a mirror drops `Range` support, `bundle.rs` automatically falls back to full `.csbundle` download.
-- **Assumption 2**: Stable `nsh-platform-windows` (`0.11.1`, Win32 + Direct2D, `default-features = false`) + `nsh-js` + `nsh-shadcn` (`0.1.8`) compiles cleanly with `+crt-static` on `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, producing standalone ~23–25 MB UI executables (`cherry-updater.exe` / thin `cherry-setup.exe`; ~445–465 KB for zero-UI `cherry-launcher.exe` with embedded `.ico`). If binary size needs reduction later or Direct2D compatibility regresses on target Windows 10/11 builds, swap `installer-ui` behind the `UiHost` trait without modifying `installer-core` or `cherry-launcher`.
+- **Assumption 2**: Stable pure-Rust `nsh-platform-windows` (`0.11.1`, Win32 + Direct2D, `default-features = false`) + `nsh-shadcn` (`0.1.8`, zero `nsh-js`/QuickJS) compiles cleanly with `+crt-static` and `lto = "fat"` on `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, keeping the single unified `cherry-updater` / thin `setup.exe` UI binary around ~7–8 MB (~360–465 KB for zero-UI `cherry-launcher.exe` with embedded `.ico`). If binary size needs further reduction or Direct2D compatibility regresses on target Windows 10/11 builds, swap `installer-ui` behind the `UiHost` trait without modifying `installer-core` or `cherry-launcher`.
 - **Assumption 3**: Keeping the same production Authenticode certificate and `TrayService` GUID across versioned subdirectories preserves Windows Explorer notification-area pinning. Revalidate on real Windows 10 and Windows 11 before retiring NSIS.
 
 ## Alternatives considered
@@ -74,8 +73,8 @@ The Windows distribution domain lives in `native/win-installer/` as a dedicated 
 
 ## Proposal
 
-1. Introduce the `native/win-installer/` Cargo workspace containing `installer-core`, `installer-ui` (stable `nsh` `0.11.1`), `cherry-launcher`, `cherry-updater`, `cherry-setup`, and `cherry-packager`.
-2. Ship offline full installers (`cherry-setup.exe` with appended `.csbundle`) and support thin online installers (~23–25 MB standalone UI executable) from the same binary.
+1. Introduce the `native/win-installer/` Cargo workspace containing `installer-core`, `installer-ui` (pure-Rust `nsh` `0.11.1` + `nsh-shadcn` `0.1.8`), `cherry-launcher`, unified `cherry-updater` (setup + updater + uninstaller), and `cherry-packager`.
+2. Ship offline full installers (unified `cherry-updater.exe` with appended `.csbundle`) and support thin online installers (~7–8 MB standalone UI executable) from the exact same binary.
 3. Deliver updates via Ed25519-signed `manifest.json` + Indexed Zstd `.csbundle` assets through the existing `https://releases.cherry-ai.com` channel/region/rollout gateway, with NTFS hardlink background staging and atomic `state.json` switching.
 4. Bundle App-local MSVC 14.x DLLs inside each version directory and enforce PE import hygiene in CI so no external VC++ Redistributable download or VC++ 8.0 dependency can block installation.
 5. Align Electron main process (`userDataLocation.ts`, `pathRegistry.ts`, `TrayService.ts`, `AppService.ts`, `ProtocolService.ts`, `WindowManager`, `Application.ts`) with `CHERRY_LAUNCHER_EXE` / `CHERRY_INSTALL_DIR` and `win.setAppDetails` so shortcuts, Start Menu, Taskbar pins, System Tray, launch-on-boot, protocol links, and custom `userData` paths stay consistent across updates.
