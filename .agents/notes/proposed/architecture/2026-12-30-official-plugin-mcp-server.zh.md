@@ -100,6 +100,8 @@ sequenceDiagram
 
 保留 `ctx.registerMcpServer(key, factory)`。宿主和插件 SDK 共用[协议包](../../../../packages/protocol/README.md)中的服务工厂和服务模块类型契约。六项能力的通信结构均由上游 SDK 定义。协议包不引入运行时依赖，不复制协议，也不为插件另设一组方法。工厂每次返回一个新的标准 `McpServer` 或 `Server`，由进程内传输直接接入。服务及官方 `ext/events`、`ext/skills`、`ext/tasks` 入口与宿主使用同一份上游 SDK，在正式包链接时验证这些导入。删除三份平行的 SDK 接口和代理服务。注册、激活操作计数和请求检查归宿主传输侧负责。按宿主的通用校验和大小限制保留标准结果类型及结构化内容。
 
+Cherry 在 `@cherrystudio/protocol/domain/mcp` 中定义业务类型。主进程、渲染进程和插件 SDK 共用服务的公开身份、来源、说明、工具、提示词、资源与模板、Skill 条目、事件目录与订阅摘要、任务摘要与详情。这些类型组合上游描述和 Cherry 字段，包括稳定的服务 ID、智能体与会话归属、投递状态和本地任务 ID。SDK 向插件导出这些类型，宿主在运行时校验同一套数据。配置密钥、本地文件引用、授权凭据和活动连接留在宿主内部。持有类型不会授予服务或任务的访问权。
+
 - **工具。** 宿主在调用处理函数前复验具体工具、参数、开关和审批。GitHub 只在评审处理函数内请求 MCP 根目录。宿主根据绑定会话及其环境确定实际工作树。根目录缺失、不唯一或已失效时拒绝。定义服务和工具无需提供工作区字段。
 - **Events。** 注册标准 `EventsExtension`，复用[普通 MCP Events](../../implemented/feature/2026-12-16-mcp-events-agent-native.md) 的发现、外部订阅显式审批、流式或轮询投递、去重、取消和唤醒。按挂载归属限制发现和订阅。收到唤醒不会给后续工具调用授权。
 - **Skills。** 一起注册标准 `SkillsExtension` 和 Resources。沿用 [MCP Skills](../../implemented/feature/2026-10-21-mcp-skills-client.md) 的分页、直接查找、来源标注、清单校验、文件上限和附件范围检查。文件按需读取。没有 Resources 能力时不展示 Skills。撤销后即使知道 URI 也不能读取。
@@ -122,6 +124,7 @@ sequenceDiagram
 - AC7 — 有效的结构化工具结果能完整返回。伪造调用方元数据或只读注解无法跳过宿主的常规策略。 (verification: unit)
 - AC8 — 支持任务的工具可以立即完成或转入后台。只有所属会话可以跟踪进度、响应输入、取得校验后的输出或取消任务。挂载撤销或替换后不再投递迟到的结果。 (verification: unit)
 - AC9 — 已挂载客户端能列出资源、模板和提示词，读取静态与模板资源，接收支持的变更通知并按参数生成提示词。未知目标、已撤销的挂载和没有作用域的调用方无法取得内容。 (verification: unit)
+- AC10 — SDK 与宿主共用 Cherry 的 MCP 业务类型。宿主校验结构与公开类型双向一致。插件无需导入桌面端内部代码或取得连接密钥即可使用这些类型。 (verification: unit)
 
 ## 风险
 
