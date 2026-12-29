@@ -854,9 +854,9 @@ export async function readSessionHistoryWithManifest(
       handoffSuppressed = row.data.handoffSuppressed === true
     }
     if (isDelta && boundary + 1 + index <= afterIndex) return false
-    if (handoffSuppressed || row.data.handoffSuppressed === true) return false
+    if (row.data.handoffSuppressed === true) return false
     if (row.role === 'system' && row.data.parts?.some(isCompactionCheckpointPart)) return true
-    return !locallyHandled
+    return !locallyHandled && !handoffSuppressed
   })
   if (!isDelta && prefix.some((row) => Boolean(row.contextId || row.inputContextId)) && !hasPendingHandoff) {
     return

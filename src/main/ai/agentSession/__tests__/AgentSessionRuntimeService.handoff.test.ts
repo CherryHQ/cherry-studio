@@ -2583,13 +2583,13 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     .where(eq(agentSessionTable.id, 'roll-session'))
     .run()
 
-  // 3. Switch to Claude (brand-new pending full handoff) and send `/compact`: full handoff is NOT silently dropped;
-  // it stays at byte 0 (`contextPlacement: 'append'`) with defanged history so `handoffStatus: 'delivered'` stays truthful (AC5).
+  // 3. Switch to Claude (brand-new pending full handoff) and send `/compact`: full handoff is NOT silently dropped
+  // or appended as ignored command args; it prepends defanged history (`contextPlacement: 'prepend'`) so `handoffStatus: 'delivered'` stays truthful (AC5).
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
   const compactFullTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact')
   expect(sentInputs[2].input.context).toBeDefined()
   expect(sentInputs[2].input.contextMode).toBe('seed')
-  expect(sentInputs[2].input.contextPlacement).toBe('append')
+  expect(sentInputs[2].input.contextPlacement).toBe('prepend')
   const fullCompactContextText = JSON.stringify(sentInputs[2].input.context)
   expect(fullCompactContextText).toContain('/\u2060compact')
   expect(fullCompactContextText).toContain('/usr/bin/node')

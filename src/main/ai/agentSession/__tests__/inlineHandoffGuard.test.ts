@@ -1,7 +1,16 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { PassThrough } from 'node:stream'
+import { pathToFileURL } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
+import { CodexSession, listCodexBuiltinCommands } from '@cherrystudio/agent-runtime-codex'
+import { connectCodexAppServer, type CodexClientHandlers } from '@cherrystudio/agent-runtime-codex/app-server-client'
 import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
-import { buildLocalPromptContent } from '@main/ai/runtime/localContent'
+import { buildLocalPromptContent, localContent } from '@main/ai/runtime/localContent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -23,6 +32,37 @@ function makeMessage(parts: CherryMessagePart[]): AgentSessionMessageEntity {
     updatedAt: Date.now(),
     data: { parts }
   } as unknown as AgentSessionMessageEntity
+}
+
+function createCodexTestPeer() {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const lines = createInterface({ input: stdin })[Symbol.asyncIterator]()
+  async function read(): Promise<Record<string, unknown>> {
+    const { value, done } = await lines.next()
+    if (done) throw new Error('Codex client closed before writing frame')
+    return JSON.parse(value) as Record<string, unknown>
+  }
+  function send(message: object) {
+    stdout.write(JSON.stringify(message) + '\n')
+  }
+  let wire: ReturnType<typeof connectCodexAppServer> | undefined
+  function connect(handlers?: CodexClientHandlers) {
+    wire = connectCodexAppServer(stdin, stdout, { name: 'test', title: null, version: '1' }, handlers)
+    return { ready: wire.ready, close: async () => close() }
+  }
+  async function handshake() {
+    const init = await read()
+    expect(init.method).toBe('initialize')
+    send({ id: init.id, result: { userAgent: 'codex-test-server' } })
+    expect(await read()).toEqual({ method: 'initialized' })
+  }
+  function close() {
+    wire?.close()
+    stdin.end()
+    stdout.end()
+  }
+  return { connect, handshake, read, send, close }
 }
 
 describe('inlineHandoffGuard (AC5)', () => {
@@ -65,9 +105,23 @@ describe('inlineHandoffGuard (AC5)', () => {
     expect(defanged).not.toContain('/\u2060next')
   })
 
-  it('classifies maintenance vs prompt slash commands using supportedCommands and ignores paths, root dirs, or unrecognized slash chat', () => {
+  it('classifies maintenance vs prompt slash commands using supportedCommands, arguments, and attachments', () => {
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/compact' }])).toBe('maintenance')
-    expect(classifyInlineSlashCommand([{ type: 'text', text: '  /CLEAR now' }])).toBe('maintenance')
+    expect(classifyInlineSlashCommand([{ type: 'text', text: '  /CLEAR  ' }])).toBe('maintenance')
+    // `/clear` with arguments or file attachments is NOT a bare context reset (falls through on Codex).
+    expect(classifyInlineSlashCommand([{ type: 'text', text: '  /CLEAR now' }])).toBe('none')
+    expect(
+      classifyInlineSlashCommand([
+        { type: 'text', text: '/clear' },
+        { type: 'file', url: 'file:///tmp/notes.txt', mediaType: 'text/plain', filename: 'notes.txt' }
+      ])
+    ).toBe('none')
+    expect(
+      classifyInlineSlashCommand([
+        { type: 'text', text: '/compact' },
+        { type: 'file', url: 'file:///tmp/notes.txt', mediaType: 'text/plain', filename: 'notes.txt' }
+      ])
+    ).toBe('none')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/review src/app.ts' }])).toBe('prompt')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/status' }])).toBe('prompt')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/Users/suyao/file.ts please read' }])).toBe('none')
@@ -92,16 +146,17 @@ describe('inlineHandoffGuard (AC5)', () => {
         supportedCommands: new Set(['compact', 'clear'])
       })
     ).toBe('maintenance')
-    // On a one-shot full handoff (`allowCompactSuppress: false`), `/compact` stays at byte 0 with appended context.
+    // On a one-shot full handoff (`allowCompactSuppress: false`), `/compact` prepends full history so
+    // drivers whose native `/compact` discards arguments (e.g. Codex) never swallow the handoff.
     expect(
       classifyInlineSlashCommand([{ type: 'text', text: '/compact focus on tests' }], {
         supportedCommands: new Set(['compact', 'clear']),
         allowCompactSuppress: false
       })
-    ).toBe('prompt')
+    ).toBe('none')
   })
 
-  it('suppresses inline handoff only on recognized /clear or delta /compact and preserves handoff on full /compact, unrecognized slash text, or prompt commands', () => {
+  it('suppresses inline handoff only on bare /clear or attachment-free delta /compact and preserves full handoffs, attachments, and prompt commands', () => {
     const historyContext: CherryMessagePart[] = [
       { type: 'text', text: 'Previous history:\n{"role":"user","parts":[{"type":"text","text":"/compact"}]}' },
       { type: 'file', url: 'file:///Users/suyao/img.png', mediaType: 'image/png', filename: 'img.png' }
@@ -112,14 +167,14 @@ describe('inlineHandoffGuard (AC5)', () => {
     })
     expect(maintenance).toEqual({ context: undefined, placement: 'suppressed', suppressed: true, command: 'compact' })
 
-    // On a brand-new pending full handoff (`allowCompactSuppress: false`), `/compact` appends defanged history
-    // instead of suppressing it, while `/clear` still suppresses prior history.
+    // On a brand-new pending full handoff (`allowCompactSuppress: false`), `/compact` prepends defanged history
+    // so Codex/ACP/Claude never discard it as ignored `/compact` args, while bare `/clear` still suppresses history.
     const fullCompact = applyInlineHandoffGuard([{ type: 'text', text: '/compact focus' }], historyContext, {
       supportedCommands: new Set(['compact', 'clear']),
       allowCompactSuppress: false
     })
     expect(fullCompact.suppressed).toBe(false)
-    expect(fullCompact.placement).toBe('append')
+    expect(fullCompact.placement).toBe('prepend')
     expect(fullCompact.context).toHaveLength(2)
 
     const fullClear = applyInlineHandoffGuard([{ type: 'text', text: '/clear' }], historyContext, {
@@ -127,6 +182,18 @@ describe('inlineHandoffGuard (AC5)', () => {
       allowCompactSuppress: false
     })
     expect(fullClear).toEqual({ context: undefined, placement: 'suppressed', suppressed: true, command: 'clear' })
+
+    // Attachment-bearing `/compact` and `/clear` always prepend defanged history so neither history nor file is lost.
+    const attachedClear = applyInlineHandoffGuard(
+      [
+        { type: 'text', text: '/clear' },
+        { type: 'file', url: 'file:///tmp/spec.txt', mediaType: 'text/plain', filename: 'spec.txt' }
+      ],
+      historyContext,
+      { supportedCommands: new Set(['compact', 'clear']), allowCompactSuppress: true }
+    )
+    expect(attachedClear.suppressed).toBe(false)
+    expect(attachedClear.placement).toBe('prepend')
 
     // Unrecognized /model on a runtime that does not advertise /model keeps full handoff prepended.
     const unrecognizedModel = applyInlineHandoffGuard([{ type: 'text', text: '/model explain this' }], historyContext, {
@@ -197,5 +264,101 @@ describe('inlineHandoffGuard (AC5)', () => {
     const prependedText = prependedBlocks.find((block) => block.type === 'text')
     expect(prependedText?.type === 'text' ? prependedText.text : '').toMatch(/^Previous history:/)
     expect(prependedText?.type === 'text' ? prependedText.text : '').toContain('/model explain this')
+  })
+
+  it('delivers full handoff history and file attachment through the real CodexSession dispatcher for /compact and /clear with attachments', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'codex-handoff-guard-'))
+    const attachmentPath = join(dir, 'design-notes.txt')
+    writeFileSync(attachmentPath, 'Important design notes for Codex handoff.')
+
+    const peer = createCodexTestPeer()
+    const codexSupported = new Set(
+      listCodexBuiltinCommands().flatMap((cmd) => [
+        cmd.name.toLowerCase(),
+        ...(cmd.aliases ?? []).map((alias) => alias.toLowerCase())
+      ])
+    )
+    const historyContext: CherryMessagePart[] = [
+      {
+        type: 'text',
+        text: 'Previous conversation history:\n{"role":"user","parts":[{"type":"text","text":"MIGRATE_TOKEN_123"}]}'
+      }
+    ]
+
+    try {
+      const opened = CodexSession.open(
+        { cwd: dir, headless: false, signal: new AbortController().signal },
+        {
+          connect: (_args, handlers) => peer.connect(handlers),
+          approve: async () => ({ approved: false }),
+          emit: () => {}
+        }
+      )
+      await peer.handshake()
+      const models = await peer.read()
+      peer.send({ id: models.id, result: { data: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex' }] } })
+      const thread = await peer.read()
+      peer.send({ id: thread.id, result: { thread: { id: 'codex-thread-1' }, model: 'gpt-5-codex' } })
+      const session = await opened
+
+      // 1. Fresh full handoff with `/compact` + regular non-image file attachment must reach Codex `turn/start`
+      // with BOTH prior conversation history and attachment manifest (never swallowed by Codex's arg-ignoring `/compact`).
+      const compactMsg = makeMessage([
+        { type: 'text', text: '/compact' },
+        { type: 'file', url: pathToFileURL(attachmentPath).href, mediaType: 'text/plain', filename: 'design-notes.txt' }
+      ])
+      const compactGuard = applyInlineHandoffGuard(compactMsg.data.parts, historyContext, {
+        supportedCommands: codexSupported,
+        allowCompactSuppress: false
+      })
+      expect(compactGuard.suppressed).toBe(false)
+      expect(compactGuard.placement).toBe('prepend')
+      const compactBlocks = await localContent(
+        { message: compactMsg, context: compactGuard.context, contextPlacement: 'prepend' },
+        false
+      )
+      const compactSent = session.send(compactBlocks)
+      const compactRpc = await peer.read()
+      expect(compactRpc.method).toBe('turn/start')
+      const compactParams = compactRpc.params as { input: Array<{ type: string; text?: string }> }
+      const compactWireText = compactParams.input.map((item) => item.text ?? '').join('\n')
+      expect(compactWireText).toContain('MIGRATE_TOKEN_123')
+      expect(compactWireText).toContain(attachmentPath)
+      peer.send({ id: compactRpc.id, result: { turn: { id: 'turn-compact-1' } } })
+      await compactSent
+      peer.send({
+        method: 'turn/completed',
+        params: { threadId: 'codex-thread-1', turn: { id: 'turn-compact-1', status: 'completed' } }
+      })
+
+      // 2. Handoff with `/clear` + file attachment must NOT suppress history because Codex's arg-free `/clear`
+      // falls through to ordinary `turn/start` when attachment manifests are present.
+      const clearMsg = makeMessage([
+        { type: 'text', text: '/clear' },
+        { type: 'file', url: pathToFileURL(attachmentPath).href, mediaType: 'text/plain', filename: 'design-notes.txt' }
+      ])
+      const clearGuard = applyInlineHandoffGuard(clearMsg.data.parts, historyContext, {
+        supportedCommands: codexSupported,
+        allowCompactSuppress: true
+      })
+      expect(clearGuard.suppressed).toBe(false)
+      expect(clearGuard.placement).toBe('prepend')
+      const clearBlocks = await localContent(
+        { message: clearMsg, context: clearGuard.context, contextPlacement: 'prepend' },
+        false
+      )
+      const clearSent = session.send(clearBlocks)
+      const clearRpc = await peer.read()
+      expect(clearRpc.method).toBe('turn/start')
+      const clearParams = clearRpc.params as { input: Array<{ type: string; text?: string }> }
+      const clearWireText = clearParams.input.map((item) => item.text ?? '').join('\n')
+      expect(clearWireText).toContain('MIGRATE_TOKEN_123')
+      expect(clearWireText).toContain(attachmentPath)
+      peer.send({ id: clearRpc.id, result: { turn: { id: 'turn-clear-1' } } })
+      await clearSent
+    } finally {
+      peer.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
