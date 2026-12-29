@@ -1742,6 +1742,91 @@ describe('CodeCliService', () => {
         realFs.rmSync(dir, { recursive: true, force: true })
       }
     })
+    it('restores YAML and TOML masked credentials by structured path rather than positional index', async () => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const { application } = await import('@application')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-nonjson-restore-'))
+      const origImpl = vi.mocked(application.getPath).getMockImplementation()
+      vi.mocked(application.getPath).mockImplementation((_key, filename) => (filename ? path.join(dir, filename) : dir))
+      try {
+        realFs.mkdirSync(path.join(dir, '.minimax'), { recursive: true })
+        realFs.writeFileSync(
+          path.join(dir, '.minimax', 'config.yaml'),
+          [
+            '# keep comment',
+            'custom_provider:',
+            '  cherry-old:',
+            '    options:',
+            '      apiKey: sk-cherry-old',
+            '  my-other:',
+            '    options:',
+            '      apiKey: sk-other-real',
+            ''
+          ].join('\n')
+        )
+        const { codeCliService } = await loadModules()
+        await codeCliService.writeConfigFiles({
+          cliTool: CodeCli.MINIMAX_CODE,
+          files: [
+            {
+              target: 'minimax-config',
+              content: [
+                '# keep comment',
+                'custom_provider:',
+                '  my-other:',
+                '    options:',
+                '      apiKey: "••••••••"',
+                '  cherry-new:',
+                '    options:',
+                '      apiKey: sk-cherry-new',
+                ''
+              ].join('\n')
+            }
+          ]
+        })
+        const writtenYaml = realFs.readFileSync(path.join(dir, '.minimax', 'config.yaml'), 'utf8')
+        expect(writtenYaml).toContain('# keep comment')
+        expect(writtenYaml).toContain('sk-other-real')
+        expect(writtenYaml).toContain('sk-cherry-new')
+        expect(writtenYaml).not.toContain('sk-cherry-old')
+        expect(writtenYaml).not.toContain('••••••••')
+
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.MINIMAX_CODE,
+            files: [
+              {
+                target: 'minimax-config',
+                content: 'custom_provider:\n  injected:\n    options:\n      apiKey: "••••••••"\n'
+              }
+            ]
+          })
+        ).rejects.toThrow(/configuration has changed/)
+
+        realFs.mkdirSync(path.join(dir, '.kimi-code'), { recursive: true })
+        realFs.writeFileSync(
+          path.join(dir, '.kimi-code', 'config.toml'),
+          '[providers.cherry-old]\napi_key = "sk-toml-old"\n\n[providers.my-other]\napi_key = "sk-toml-other"\n'
+        )
+        await codeCliService.writeConfigFiles({
+          cliTool: CodeCli.KIMI_CODE,
+          files: [
+            {
+              target: 'kimi-config',
+              content: '[providers.my-other]\napi_key = "••••••••"\n\n[providers.cherry-new]\napi_key = "sk-toml-new"\n'
+            }
+          ]
+        })
+        const writtenToml = realFs.readFileSync(path.join(dir, '.kimi-code', 'config.toml'), 'utf8')
+        expect(writtenToml).toContain('api_key = "sk-toml-other"')
+        expect(writtenToml).toContain('api_key = "sk-toml-new"')
+        expect(writtenToml).not.toContain('sk-toml-old')
+      } finally {
+        if (origImpl) vi.mocked(application.getPath).mockImplementation(origImpl)
+        realFs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
     it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
       'enforces the %s service write guard before touching files',
       async (tool) => {

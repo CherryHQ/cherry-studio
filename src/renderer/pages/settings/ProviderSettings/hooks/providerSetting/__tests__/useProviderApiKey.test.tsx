@@ -85,6 +85,33 @@ describe('useProviderApiKey', () => {
     ])
   })
 
+  it('preserves other enabled rotation keys when inline editing replaces the primary key', async () => {
+    apiKeysData = {
+      keys: [
+        { id: 'k1', key: '••••••••1111', isEnabled: true, label: 'Primary' },
+        { id: 'k2', key: '••••••••2222', isEnabled: true, label: 'Secondary' },
+        { id: 'k3', key: '••••••••3333', isEnabled: false, label: 'Disabled' }
+      ]
+    }
+
+    const { result } = renderHook(() => useProviderApiKey('openai'))
+
+    act(() => {
+      result.current.setInputApiKey('sk-replacement')
+    })
+
+    await act(async () => {
+      vi.runAllTimers()
+    })
+
+    expect(updateApiKeysMock).toHaveBeenCalledTimes(1)
+    expect(updateApiKeysMock.mock.calls[0][0]).toEqual([
+      { id: 'k1', key: 'sk-replacement', isEnabled: true, label: 'Primary' },
+      { id: 'k2', key: '••••••••2222', isEnabled: true, label: 'Secondary' },
+      { id: 'k3', key: '••••••••3333', isEnabled: false, label: 'Disabled' }
+    ])
+  })
+
   it('filters blank and duplicate inline keys before persisting', async () => {
     apiKeysData = {
       keys: [{ id: 'k1', key: '••••••••3333', isEnabled: true, label: 'Primary' }]

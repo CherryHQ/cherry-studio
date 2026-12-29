@@ -323,11 +323,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
           throw new Error('API key contains characters unsupported by HTTP headers')
         }
 
-        const merged = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
-        const mergedIds = new Set(merged.map((entry) => entry.id))
-        // Keep unshown enabled rotation keys when replacing from the empty masked input.
-        const preservedEnabled = storedApiKeyEntries.filter((entry) => entry.isEnabled && !mergedIds.has(entry.id))
-        const nextEntries = [...merged, ...preservedEnabled]
+        const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
         await updateApiKeys(nextEntries)
         setSavedApiKeyEntries(
           nextEntries.map((entry) =>

@@ -77,8 +77,9 @@ export function mergeProviderApiKeyEntries(value: string, existingKeys: readonly
     nextEntries.push({ id: uuidv4(), key, isEnabled: true })
   }
 
-  const untouchedDisabledEntries = existingKeys.filter((item) => !item.isEnabled && !usedEntryIds.has(item.id))
-  return [...nextEntries, ...untouchedDisabledEntries]
+  // Preserve untouched keys (including other enabled rotation keys not shown in the masked input).
+  const untouchedEntries = existingKeys.filter((item) => !usedEntryIds.has(item.id))
+  return [...nextEntries, ...untouchedEntries]
 }
 
 function createApiKeyValue(serverApiKey: string): ApiKeyValue {
