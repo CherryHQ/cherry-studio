@@ -561,10 +561,12 @@ describe('local agents on migrated SQLite', () => {
     }
 
     const attached = await reconnect(true)
+    expect(attached).toContain('Dispatch handbook')
     expect(attached).toContain('dispatch-guide')
     expect(attached).not.toContain('gate 17')
     const detached = await reconnect(false)
     expect(detached).toContain('[]')
+    expect(detached).not.toContain('Dispatch handbook')
     expect(detached).not.toContain('dispatch-guide')
   })
 

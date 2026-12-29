@@ -129,7 +129,8 @@ import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import {
   buildLocalAgentSkillPromptAppendix,
   expandCustomLocalSkillPrompt,
-  isLocalAgentSystemWorkspace
+  isLocalAgentSystemWorkspace,
+  mountedSkillsDirectory
 } from '../localAgentSkillMount'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import type {
@@ -677,6 +678,7 @@ export class AcpConnection extends LocalConnection {
   private readonly injectedMcpServerAliases = new Map<string, string>()
   private pendingFallbackSystemPrompt?: PlannedFallbackSystemPrompt
   private attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+  private mountedSkillsDir?: string
   private useSkillBridge = false
   private readonly process = new AcpProcess()
   private activeProcess: AcpProcess = this.process
@@ -1095,6 +1097,7 @@ export class AcpConnection extends LocalConnection {
           })
         : Promise.resolve(undefined)
     this.attachedSkills = options?.attachedSkills
+    this.mountedSkillsDir = mountedSkillsDirectory(options?.localSkillMount, launch.env)
     this.useSkillBridge =
       Boolean(options?.useSkillBridge) ||
       Boolean(skillMountFallback && preset?.sessionMcp !== 'unsupported' && options?.attachedSkills?.length)
@@ -3453,7 +3456,12 @@ export class AcpConnection extends LocalConnection {
   }
 
   private async userPrompt(input: AgentRuntimeUserInput) {
-    const expanded = await expandCustomLocalSkillPrompt(input.message, this.attachedSkills, this.useSkillBridge)
+    const expanded = await expandCustomLocalSkillPrompt(
+      input.message,
+      this.attachedSkills,
+      this.useSkillBridge,
+      this.mountedSkillsDir
+    )
     if (expanded !== input.message) {
       return acpContent({ ...input, message: expanded }, this.promptCapabilities)
     }

@@ -331,6 +331,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       agent?.type === 'local'
         ? await prepareLocalAgentSkillMount({
             agentId: agent.id,
+            sessionId: input.sessionId,
             presetId: config.presetId,
             baseEnv: mergeEnvironment(shellEnv, getLocalAgentPreset(config.presetId)?.env, config.env),
             skills: attachedSkills,
@@ -364,10 +365,13 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       getLocalAgentSkillMountSpec(config.presetId)
     ) {
       // Native resumes and handoffs can retain paths to skills that the user detached.
-      const folders = attachedSkills.map((skill) => skill.folderName)
+      const skills = attachedSkills.map(({ name, folderName }) =>
+        name === folderName ? name : `${name} (${folderName})`
+      )
       const currentSkills = [
-        `The complete list of current Cherry Studio skill folders is ${JSON.stringify(folders)}.`,
-        'This replaces all previous Cherry skill attachments. Never use a removed skill or read its files via paths in conversation history.',
+        `Current Cherry Studio skills (folder aliases in parentheses): ${JSON.stringify(skills)}.`,
+        'This list replaces prior attachments. Use the current catalog even if a previous attempt failed.',
+        'Do not use detached skills or follow old skill paths from conversation history.',
         'Native user and project skills remain available through the current CLI catalog.'
       ].join(' ')
       instructions = instructions ? `${instructions}\n\n${currentSkills}` : currentSkills

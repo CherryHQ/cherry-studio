@@ -11,6 +11,7 @@ import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSe
 import {
   buildLocalAgentSkillPromptAppendix,
   expandCustomLocalSkillPrompt,
+  mountedSkillsDirectory,
   prepareLocalAgentSkillMount
 } from '../localAgentSkillMount'
 
@@ -41,6 +42,7 @@ describe('prepareLocalAgentSkillMount', () => {
     await expect(
       prepareLocalAgentSkillMount({
         agentId: 'agent-1',
+        sessionId: 'empty',
         presetId: 'claude',
         baseEnv: {},
         skills: [],
@@ -48,6 +50,31 @@ describe('prepareLocalAgentSkillMount', () => {
         homeDir
       })
     ).resolves.toEqual({ mode: 'none' })
+    await expect(fs.stat(path.join(agentsDataRoot, 'agent-1', 'skill-mounts'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    })
+  })
+
+  it('withdraws only links from the previous shared mount layout when resuming without skills', async () => {
+    const mounts = path.join(agentsDataRoot, 'dispatch', 'skill-mounts')
+    const old = path.join(mounts, 'claude-1234567890abcdef', 'skills')
+    const sibling = path.join(mounts, 'other')
+    for (const dir of [old, sibling]) {
+      await fs.mkdir(dir, { recursive: true })
+      await fs.symlink(cherrySkillDir, path.join(dir, 'review'), process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    await fs.writeFile(path.join(old, 'keep.txt'), 'keep')
+    await prepareLocalAgentSkillMount({
+      agentId: 'dispatch',
+      sessionId: 'first',
+      presetId: 'claude',
+      skills: [],
+      baseEnv: {},
+      agentsDataRoot,
+      homeDir
+    })
+    await expect(fs.readdir(old)).resolves.toEqual(['keep.txt'])
+    await expect(fs.readFile(path.join(sibling, 'review', 'SKILL.md'), 'utf8')).resolves.toBe('# Cherry React Review')
   })
 
   it('only skips an attached Claude skill when project discovery can actually load its local copy', async () => {
@@ -59,6 +86,7 @@ describe('prepareLocalAgentSkillMount', () => {
       vi.mocked(application.getPath).mockReturnValueOnce(systemRoot)
       return prepareLocalAgentSkillMount({
         agentId: 'agent-claude',
+        sessionId: 'project',
         presetId: 'claude',
         baseEnv: {},
         skills: [
@@ -82,6 +110,7 @@ describe('prepareLocalAgentSkillMount', () => {
   it('stages content-addressed Claude local plugin directories so concurrent sessions do not clobber symlinks', async () => {
     const first = await prepareLocalAgentSkillMount({
       agentId: 'agent-claude',
+      sessionId: 'one',
       presetId: 'claude',
       baseEnv: {},
       skills: [
@@ -98,6 +127,7 @@ describe('prepareLocalAgentSkillMount', () => {
     })
     const second = await prepareLocalAgentSkillMount({
       agentId: 'agent-claude',
+      sessionId: 'two',
       presetId: 'claude',
       baseEnv: {},
       skills: [
@@ -127,6 +157,37 @@ describe('prepareLocalAgentSkillMount', () => {
     )
   })
 
+  it('withdraws Claude skill files on replacement and detach without invalidating a concurrent session', async () => {
+    const review = { id: 's1', name: 'Review', folderName: 'react-review', description: '', directory: cherrySkillDir }
+    const other = { id: 's2', name: 'Shared', folderName: 'shared-skill', description: '', directory: overrideSkillDir }
+    const mount = (sessionId: string, skills: (typeof review)[]) =>
+      prepareLocalAgentSkillMount({
+        agentId: 'dispatch',
+        presetId: 'claude',
+        sessionId,
+        skills,
+        baseEnv: {},
+        agentsDataRoot,
+        homeDir
+      })
+    const file = async (sessionId: string, skill: typeof review) => {
+      const result = await mount(sessionId, [skill])
+      if (result.mode !== 'claude-plugin') throw new Error('Expected a Claude plugin')
+      return path.join(result.pluginPath, 'skills', skill.folderName, 'SKILL.md')
+    }
+    const oldFile = await file('first', review)
+    const concurrentFile = await file('second', review)
+    await expect(fs.readFile(oldFile, 'utf8')).resolves.toBe('# Cherry React Review')
+
+    const newFile = await file('first', other)
+    await expect(fs.readFile(oldFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.readFile(newFile, 'utf8')).resolves.toBe('# Cherry Override')
+    await expect(mount('first', [])).resolves.toEqual({ mode: 'none' })
+    await expect(fs.readFile(newFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.readFile(concurrentFile, 'utf8')).resolves.toBe('# Cherry React Review')
+    await expect(fs.readFile(await file('first', review), 'utf8')).resolves.toBe('# Cherry React Review')
+  })
+
   it('produces declarative CODEX_HOME overlay links that materialize cleanly via buildLaunchOverlay with Cherry override precedence', async () => {
     const realCodexHome = path.join(homeDir, '.codex')
     const nativeSharedSkill = path.join(realCodexHome, 'skills', 'shared-skill')
@@ -139,6 +200,7 @@ describe('prepareLocalAgentSkillMount', () => {
 
     const result = await prepareLocalAgentSkillMount({
       agentId: 'agent-codex',
+      sessionId: 'codex',
       presetId: 'codex',
       baseEnv: {},
       skills: [
@@ -183,7 +245,19 @@ describe('prepareLocalAgentSkillMount', () => {
       '# Cherry Override'
     )
 
+    const message = {
+      data: { parts: [{ type: 'text', text: '/skill:shared-skill run' }] }
+    } as AgentSessionMessageEntity
+    const expanded = await expandCustomLocalSkillPrompt(
+      message,
+      [{ id: 's2', name: 'Shared Skill', folderName: 'shared-skill', description: '', directory: overrideSkillDir }],
+      false,
+      mountedSkillsDirectory(result, { CODEX_HOME: overlayHome })
+    )
+    const mountedFile = path.join(overlayHome, 'skills', 'shared-skill', 'SKILL.md')
+    expect(expanded.data.parts?.[0]).toMatchObject({ text: expect.stringContaining(JSON.stringify(mountedFile)) })
     await reconcileLaunchOverlay(overlayDir)
+    await expect(fs.readFile(mountedFile)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await fs.readFile(path.join(realCodexHome, 'skills', 'shared-skill', 'SKILL.md'), 'utf8')).toBe(
       '# Native Shared'
     )
@@ -192,6 +266,7 @@ describe('prepareLocalAgentSkillMount', () => {
   it('falls back to MCP skills bridge for presets without a native skillMount spec', async () => {
     const result = await prepareLocalAgentSkillMount({
       agentId: 'agent-acp',
+      sessionId: 'acp',
       presetId: 'devin',
       baseEnv: {},
       skills: [
@@ -254,12 +329,21 @@ describe('prepareLocalAgentSkillMount', () => {
     expect(firstText(slashBridge)).toContain('"react-review"')
     expect(firstText(slashBridge)).toContain('check hooks')
 
+    const mounted = path.join(root, 'overlay', 'skills')
+    await fs.mkdir(mounted, { recursive: true })
+    await fs.symlink(
+      cherrySkillDir,
+      path.join(mounted, 'react-review'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
+    const mountedFile = JSON.stringify(path.join(mounted, 'react-review', 'SKILL.md'))
     const slashNative = await expandCustomLocalSkillPrompt(
       makeMessage('/skill:react-review check hooks'),
       attached,
-      false
+      false,
+      mounted
     )
-    expect(firstText(slashNative)).toContain(JSON.stringify(path.join(cherrySkillDir, 'SKILL.md')))
+    expect.soft(firstText(slashNative)).toContain(mountedFile)
     expect(firstText(slashNative)).toContain('check hooks')
 
     const chipMessage = makeMessage('Use /react-review here', {
@@ -284,8 +368,9 @@ describe('prepareLocalAgentSkillMount', () => {
     expect(firstText(chipBridge)).toContain('Use ')
     expect(firstText(chipBridge)).toContain(' here')
 
-    const chipNative = await expandCustomLocalSkillPrompt(chipMessage, attached, false)
-    expect(firstText(chipNative)).toContain(JSON.stringify(path.join(cherrySkillDir, 'SKILL.md')))
+    const chipNative = await expandCustomLocalSkillPrompt(chipMessage, attached, false, mounted)
+    expect(firstText(chipNative)).toContain(mountedFile)
+    expect(firstText(chipNative)).not.toContain(JSON.stringify(path.join(cherrySkillDir, 'SKILL.md')))
 
     const unmatched = makeMessage('/skill:workspace-only run')
     await expect(expandCustomLocalSkillPrompt(unmatched, attached, true)).resolves.toBe(unmatched)

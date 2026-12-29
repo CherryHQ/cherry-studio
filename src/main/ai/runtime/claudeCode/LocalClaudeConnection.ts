@@ -49,7 +49,11 @@ import {
   type LocalAgentCapabilityLeases
 } from '../../mcp/localAgentCapabilityBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
-import { expandCustomLocalSkillPrompt, isLocalAgentSystemWorkspace } from '../localAgentSkillMount'
+import {
+  expandCustomLocalSkillPrompt,
+  isLocalAgentSystemWorkspace,
+  mountedSkillsDirectory
+} from '../localAgentSkillMount'
 import type {
   AgentRuntimeCommand,
   AgentRuntimeEvent,
@@ -442,7 +446,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           const message = await expandCustomLocalSkillPrompt(
             draft.message,
             this.input.attachedSkills,
-            Boolean(this.input.useSkillBridge)
+            Boolean(this.input.useSkillBridge),
+            mountedSkillsDirectory(this.input.localSkillMount)
           )
           return baseSteer.submit({ ...draft, message })
         }
@@ -458,7 +463,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return expandCustomLocalSkillPrompt(
       input.message,
       this.input.attachedSkills,
-      Boolean(this.input.useSkillBridge)
+      Boolean(this.input.useSkillBridge),
+      mountedSkillsDirectory(this.input.localSkillMount)
     ).then((message) => super.send({ ...input, message }))
   }
 

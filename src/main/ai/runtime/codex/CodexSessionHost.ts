@@ -47,7 +47,8 @@ import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import {
   buildLocalAgentSkillPromptAppendix,
   expandCustomLocalSkillPrompt,
-  type LocalAgentSkillMountResult
+  type LocalAgentSkillMountResult,
+  mountedSkillsDirectory
 } from '../localAgentSkillMount'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
@@ -217,6 +218,7 @@ export class CodexSessionHost extends LocalConnection {
   private capabilityLeases?: LocalAgentCapabilityLeases
   private modelBinding?: { dispose(): Promise<void> }
   private skillOverlayLease?: { dispose(): Promise<void> }
+  private mountedSkillsDir?: string
   private effectiveUseSkillBridge: boolean
   private effectiveSystemPrompt: LocalRuntimeConnectInput['systemPrompt']
   private readonly hostExtras: {
@@ -341,6 +343,7 @@ export class CodexSessionHost extends LocalConnection {
       )
       this.modelBinding = modelBinding
       this.skillOverlayLease = skillOverlayLease
+      this.mountedSkillsDir = mountedSkillsDirectory(this.hostExtras.localSkillMount, launch.env)
       if (skillMountFallback && !this.effectiveUseSkillBridge && this.hostExtras.attachedSkills?.length) {
         this.effectiveUseSkillBridge = true
         const appendix = buildLocalAgentSkillPromptAppendix(this.hostExtras.attachedSkills)
@@ -1112,7 +1115,8 @@ export class CodexSessionHost extends LocalConnection {
     const message = await expandCustomLocalSkillPrompt(
       input.message,
       this.hostExtras.attachedSkills,
-      this.effectiveUseSkillBridge
+      this.effectiveUseSkillBridge,
+      this.mountedSkillsDir
     )
     return localContent({ ...input, message }, allowImages)
   }

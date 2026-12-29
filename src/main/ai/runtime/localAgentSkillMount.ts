@@ -1,13 +1,20 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
 import { buildSkillCommandPrompt, skillCommand, type RuntimeSkillCommand } from '@cherrystudio/agent-runtime'
 import { loggerService } from '@logger'
+import {
+  agentDataDirectoryPath,
+  assertAgentStoragePath,
+  ensureAgentStorageDirectory
+} from '@main/ai/agents/agentDataDirectory'
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import type { OverlayLink } from '@main/ai/runtime/cli/launchOverlay'
 import { skillService } from '@main/ai/skills/SkillService'
+import { getEnvironmentValue } from '@main/utils/env'
 import { isSameOrInside } from '@main/utils/file'
 import { findSkillMdPath } from '@main/utils/markdownParser'
 import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
@@ -57,6 +64,19 @@ export type LocalAgentSkillMountResult =
   | { mode: 'config-content'; envOverrides: Record<string, string>; skillsDir: string }
   | { mode: 'home-overlay'; envVar: string; realHome: string; links: OverlayLink[] }
   | { mode: 'fallback'; reason: string }
+
+/** Use the CLI's temporary view in the transcript so a detached task cannot reuse an install path. */
+export function mountedSkillsDirectory(
+  mount?: LocalAgentSkillMountResult,
+  env?: NodeJS.ProcessEnv
+): string | undefined {
+  if (mount?.mode === 'claude-plugin') return path.join(mount.pluginPath, 'skills')
+  if (mount?.mode === 'config-content') return mount.skillsDir
+  if (mount?.mode !== 'home-overlay' || !env || !mount.links.length) return
+  const home = getEnvironmentValue(env, mount.envVar)
+  if (!home || home === mount.realHome) return
+  return path.join(home, path.dirname(mount.links[0].relativePath))
+}
 
 function symlinkType(isDirectory: boolean): 'junction' | 'dir' | 'file' {
   if (process.platform === 'win32') return isDirectory ? 'junction' : 'file'
@@ -109,6 +129,41 @@ export function computeMountedSkillsDigest(skills: readonly AttachedLocalSkillDe
   return createHash('sha256').update(canonical).digest('hex').slice(0, 16)
 }
 
+async function retireSharedSkillLinks(mounts: string): Promise<void> {
+  // Previous builds used one directory per digest, shared by every task. Only unlink the old mounts.
+  for (const entry of await fs.readdir(mounts, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^(claude|config)-[a-f0-9]{16}$/.test(entry.name)) continue
+    const dir = path.join(mounts, entry.name, entry.name.startsWith('claude-') ? 'skills' : '')
+    if (!existsSync(dir) || !(await fs.lstat(dir)).isDirectory()) continue
+    for (const link of await fs.readdir(dir, { withFileTypes: true })) {
+      if (link.isSymbolicLink()) await fs.rm(path.join(dir, link.name), { force: true })
+    }
+  }
+}
+
+async function prepareSessionMountDirectory(
+  dataRoot: string,
+  agentId: string,
+  sessionId: string,
+  kind: 'claude' | 'config',
+  skills: readonly AttachedLocalSkillDescriptor[]
+): Promise<string | undefined> {
+  // A resumed CLI can remember old file paths. Only retire snapshots owned by this task.
+  const scope = createHash('sha256').update(sessionId).digest('hex').slice(0, 16)
+  const mounts = path.join(agentDataDirectoryPath(dataRoot, agentId), 'skill-mounts')
+  const root = path.join(mounts, scope)
+  if (!skills.length) {
+    if (!existsSync(mounts)) return
+    await assertAgentStoragePath(dataRoot, root)
+  } else {
+    await ensureAgentStorageDirectory(dataRoot, root)
+  }
+  await retireSharedSkillLinks(mounts)
+  const name = `${kind}-${computeMountedSkillsDigest(skills)}`
+  await pruneManagedEntries(root, new Set(skills.length ? [name] : []))
+  return skills.length ? path.join(root, name) : undefined
+}
+
 /** Resolve all globally-enabled and agent-enabled Cherry skills for a custom local Agent. */
 export async function resolveCustomLocalAgentSkills(agentId: string): Promise<AttachedLocalSkillDescriptor[]> {
   const skills = await skillService.list({ agentId })
@@ -126,6 +181,7 @@ export async function resolveCustomLocalAgentSkills(agentId: string): Promise<At
 /** Stage native skill mounts (Claude plugin or declarative launch-overlay links) or fall back to the MCP skills bridge. */
 export async function prepareLocalAgentSkillMount({
   agentId,
+  sessionId,
   presetId,
   baseEnv,
   skills,
@@ -136,6 +192,7 @@ export async function prepareLocalAgentSkillMount({
   platform = process.platform
 }: {
   agentId: string
+  sessionId: string
   presetId: string | undefined
   baseEnv: Readonly<Record<string, string | undefined>>
   skills: readonly AttachedLocalSkillDescriptor[]
@@ -145,8 +202,8 @@ export async function prepareLocalAgentSkillMount({
   homeDir?: string
   platform?: NodeJS.Platform
 }): Promise<LocalAgentSkillMountResult> {
-  if (skills.length === 0) return { mode: 'none' }
   const spec = getLocalAgentSkillMountSpec(presetId)
+  if (skills.length === 0 && spec?.kind !== 'claude-plugin' && spec?.kind !== 'config-content') return { mode: 'none' }
   if (!spec) return { mode: 'fallback', reason: 'no-native-mount-spec' }
 
   const dataRoot = agentsDataRoot ?? application.getPath('feature.agents.data')
@@ -175,9 +232,8 @@ export async function prepareLocalAgentSkillMount({
         }
         pluginSkills = filtered
       }
-      if (pluginSkills.length === 0) return { mode: 'none' }
-      const digest = computeMountedSkillsDigest(pluginSkills)
-      const pluginPath = path.join(dataRoot, agentId, 'skill-mounts', `claude-${digest}`)
+      const pluginPath = await prepareSessionMountDirectory(dataRoot, agentId, sessionId, 'claude', pluginSkills)
+      if (!pluginPath) return { mode: 'none' }
       const manifestDir = path.join(pluginPath, '.claude-plugin')
       const skillsDir = path.join(pluginPath, 'skills')
       await fs.mkdir(manifestDir, { recursive: true })
@@ -295,14 +351,20 @@ export async function listCustomLocalAgentSkillCommands(agentId: string): Promis
 export async function expandCustomLocalSkillPrompt(
   message: AgentSessionMessageEntity,
   attachedSkills: readonly AttachedLocalSkillDescriptor[] | undefined,
-  useSkillBridge: boolean
+  useSkillBridge: boolean,
+  mountedDir?: string
 ): Promise<AgentSessionMessageEntity> {
   if (!attachedSkills?.length || message.delivery || !message.data.parts?.length) return message
 
   const byFolderName = new Map(attachedSkills.map((skill) => [skill.folderName, skill]))
+  const descriptorPath = async (skill: AttachedLocalSkillDescriptor) => {
+    // A Claude skill already provided by the native catalog may be omitted from the plugin.
+    const mounted = mountedDir && (await findSkillMdPath(path.join(mountedDir, skill.folderName)))
+    return mounted || findSkillMdPath(skill.directory)
+  }
   const formatForSkill = async (skill: AttachedLocalSkillDescriptor, args: string): Promise<string | undefined> => {
     if (useSkillBridge) return buildCustomLocalSkillBridgePrompt(skill.folderName, args)
-    const skillMdPath = await findSkillMdPath(skill.directory)
+    const skillMdPath = await descriptorPath(skill)
     return skillMdPath ? buildSkillCommandPrompt(skillMdPath, args) : undefined
   }
 
@@ -329,7 +391,7 @@ export async function expandCustomLocalSkillPrompt(
       const skill = byFolderName.get(folderName)
       if (!skill) return undefined
       if (useSkillBridge) return skill.folderName
-      return (await findSkillMdPath(skill.directory)) ?? undefined
+      return (await descriptorPath(skill)) ?? undefined
     },
     (descriptor) =>
       useSkillBridge ? buildCustomLocalSkillBridgePrompt(descriptor, '') : buildSkillCommandPrompt(descriptor, '')
