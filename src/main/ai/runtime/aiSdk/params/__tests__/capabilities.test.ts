@@ -61,4 +61,18 @@ describe('resolveCapabilities — provider-builtin web search config key', () =>
 
     expect(capabilities.webSearchPluginConfig).toBeUndefined()
   })
+
+  it('applies streamOutputOverride in both directions over assistant.settings.streamOutput', () => {
+    const streamingAssistant = { id: 'a1', settings: { streamOutput: true } } as unknown as Assistant
+    const nonStreamingAssistant = { id: 'a2', settings: { streamOutput: false } } as unknown as Assistant
+
+    expect(resolveCapabilities(model, provider, streamingAssistant).streamOutput).toBe(true)
+    expect(resolveCapabilities(model, provider, streamingAssistant, { streamOutputOverride: false }).streamOutput).toBe(
+      false
+    )
+    expect(resolveCapabilities(model, provider, nonStreamingAssistant).streamOutput).toBe(false)
+    expect(
+      resolveCapabilities(model, provider, nonStreamingAssistant, { streamOutputOverride: true }).streamOutput
+    ).toBe(true)
+  })
 })

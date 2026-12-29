@@ -142,4 +142,33 @@ describe('assembleSystemPrompt', () => {
       expect(out).toBe('base')
     })
   })
+
+  describe('systemPromptOverride', () => {
+    it('replaces assistant.prompt and resolves template variables', async () => {
+      const out = await assembleSystemPrompt({
+        assistant: makeAssistant({ prompt: 'Assistant base prompt' }),
+        systemPromptOverride: 'Session override {{date}}',
+        model
+      })
+      expect(out).toBe('Session override 2026-04-20')
+    })
+
+    it('explicitly clears assistant.prompt when systemPromptOverride is an empty string', async () => {
+      const out = await assembleSystemPrompt({
+        assistant: makeAssistant({ prompt: 'Assistant base prompt' }),
+        systemPromptOverride: '',
+        model
+      })
+      expect(out).toBeUndefined()
+    })
+
+    it('inherits assistant.prompt when systemPromptOverride is undefined', async () => {
+      const out = await assembleSystemPrompt({
+        assistant: makeAssistant({ prompt: 'Assistant base prompt' }),
+        systemPromptOverride: undefined,
+        model
+      })
+      expect(out).toBe('Assistant base prompt')
+    })
+  })
 })

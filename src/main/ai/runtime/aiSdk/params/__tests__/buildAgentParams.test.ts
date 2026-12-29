@@ -6573,3 +6573,170 @@ describe('buildAgentParams — post-override reasoning precedence across adapter
     expect(built.options.temperature).toBe(0.7)
   })
 })
+
+describe('buildAgentParams — per-conversation topicSettings overrides', () => {
+  it('overrides assistant temperature and model customParameters.temperature without mutating assistant', async () => {
+    const provider = makeProvider({ id: 'openai', presetProviderId: 'openai' })
+    const model = makeModel({
+      id: 'openai::gpt-4o',
+      providerId: 'openai',
+      apiModelId: 'gpt-4o',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      customParameters: [{ name: 'temperature', type: 'number', value: 0.9 }]
+    })
+    const assistant = makeAssistant({
+      prompt: 'Assistant base prompt',
+      settings: { enableTemperature: true, temperature: 0.8, streamOutput: true }
+    })
+
+    const overridden = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        topicSettings: { enableTemperature: true, temperature: 0.2 }
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+    expect(overridden.options.temperature).toBe(0.2)
+    expect(assistant.settings.temperature).toBe(0.8)
+
+    const disabled = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        topicSettings: { enableTemperature: false }
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+    expect(disabled.options.temperature).toBeUndefined()
+    expect(assistant.settings.enableTemperature).toBe(true)
+
+    const inherited = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+    expect(inherited.options.temperature).toBe(0.9)
+  })
+
+  it('still strips temperature on unsupported models even when topicSettings enables temperature', async () => {
+    const provider = makeProvider({ id: 'google', presetProviderId: 'google' })
+    const gemini3 = makeModel({
+      id: 'google::gemini-3-flash-preview',
+      providerId: 'google',
+      apiModelId: 'gemini-3-flash-preview',
+      endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+    })
+    const assistant = makeAssistant({ settings: { enableTemperature: false, temperature: 0.5 } })
+
+    const built = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        topicSettings: { enableTemperature: true, temperature: 0.2 }
+      },
+      signal: undefined,
+      provider,
+      model: gemini3,
+      assistant
+    })
+    expect(built.options.temperature).toBeUndefined()
+  })
+
+  it('activates simulate-streaming when topicSettings.streamOutput is false (with and without assistant) and preserves plugin order', async () => {
+    const provider = makeProvider({ id: 'openai', presetProviderId: 'openai' })
+    const model = makeModel({
+      id: 'openai::gpt-4o',
+      providerId: 'openai',
+      apiModelId: 'gpt-4o',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const streamingAssistant = makeAssistant({ settings: { streamOutput: true } })
+    const nonStreamingAssistant = makeAssistant({ settings: { streamOutput: false } })
+
+    const disabledWithAssistant = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        topicSettings: { streamOutput: false }
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: streamingAssistant
+    })
+    const pluginNames = disabledWithAssistant.plugins.map((plugin) => plugin.name)
+    expect(pluginNames).toContain('simulate-streaming')
+    const reasoningIdx = pluginNames.indexOf('reasoning-extraction')
+    const simIdx = pluginNames.indexOf('simulate-streaming')
+    expect(reasoningIdx).toBeGreaterThanOrEqual(0)
+    expect(reasoningIdx).toBeLessThan(simIdx)
+
+    const disabledWithoutAssistant = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        topicSettings: { streamOutput: false }
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: undefined
+    })
+    expect(disabledWithoutAssistant.plugins.map((plugin) => plugin.name)).toContain('simulate-streaming')
+
+    const enabledOverNonStreaming = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        topicSettings: { streamOutput: true }
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: nonStreamingAssistant
+    })
+    expect(enabledOverNonStreaming.plugins.map((plugin) => plugin.name)).not.toContain('simulate-streaming')
+  })
+
+  it('overrides and explicitly clears system prompt via topicSettings.prompt', async () => {
+    const provider = makeProvider({ id: 'openai', presetProviderId: 'openai' })
+    const model = makeModel({
+      id: 'openai::gpt-4o',
+      providerId: 'openai',
+      apiModelId: 'gpt-4o',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const assistant = makeAssistant({ prompt: 'Assistant base prompt' })
+
+    const overridden = await buildAgentParams({
+      request: { conversation: CONVERSATION, topicSettings: { prompt: 'Session override prompt' } },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+    expect(overridden.system).toBe('Session override prompt')
+    expect(assistant.prompt).toBe('Assistant base prompt')
+
+    const cleared = await buildAgentParams({
+      request: { conversation: CONVERSATION, topicSettings: { prompt: '' } },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+    expect(cleared.system).toBeUndefined()
+
+    const fallback = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+    expect(fallback.system).toBe('Assistant base prompt')
+  })
+})

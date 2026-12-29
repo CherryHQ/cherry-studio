@@ -19,8 +19,10 @@ import { VOLATILE_PROMPT_VARIABLES } from '@shared/ai/promptVariables'
 import type { Assistant } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { AnthropicCacheTtl, Provider } from '@shared/data/types/provider'
+import type { TopicSettings } from '@shared/data/types/topic'
 
 import type { RequestFeature } from '../feature'
+import { resolveEffectiveSystemPrompt } from '../topicSettings'
 
 const MAX_CACHE_BREAKPOINTS = 4
 
@@ -28,8 +30,8 @@ function getCacheControl(ttl: AnthropicCacheTtl) {
   return ttl === '1h' ? ({ type: 'ephemeral', ttl } as const) : ({ type: 'ephemeral' } as const)
 }
 
-function hasVolatilePromptVariables(assistant: Assistant | undefined): boolean {
-  const prompt = assistant?.prompt
+function hasVolatilePromptVariables(assistant: Assistant | undefined, topicSettings?: TopicSettings): boolean {
+  const prompt = resolveEffectiveSystemPrompt(assistant, topicSettings)
   return Boolean(prompt && VOLATILE_PROMPT_VARIABLES.some((variable) => prompt.includes(variable)))
 }
 
@@ -259,7 +261,8 @@ export async function transformAnthropicCacheParams(
   params: LanguageModelV3CallOptions,
   provider: Provider,
   assistant: Assistant | undefined,
-  callerOwned = false
+  callerOwned = false,
+  topicSettings?: TopicSettings
 ): Promise<LanguageModelV3CallOptions> {
   if (
     callerOwned &&
@@ -281,7 +284,7 @@ export async function transformAnthropicCacheParams(
   const messages = [...params.prompt]
   const budget = createCacheBreakpointBudget()
   const cacheControl = getCacheControl(settings.ttl)
-  const volatileSystemPrompt = hasVolatilePromptVariables(assistant)
+  const volatileSystemPrompt = hasVolatilePromptVariables(assistant, topicSettings)
   const sortedTools = sortToolsForCache(params.tools)
   const toolPrefix = estimateToolsPrefix(sortedTools)
 
@@ -349,21 +352,28 @@ export async function transformAnthropicCacheParams(
 function anthropicCacheMiddleware(
   provider: Provider,
   assistant: Assistant | undefined,
-  callerOwned: boolean
+  callerOwned: boolean,
+  topicSettings?: TopicSettings
 ): LanguageModelMiddleware {
   return {
     specificationVersion: 'v3',
-    transformParams: async ({ params }) => transformAnthropicCacheParams(params, provider, assistant, callerOwned)
+    transformParams: async ({ params }) =>
+      transformAnthropicCacheParams(params, provider, assistant, callerOwned, topicSettings)
   }
 }
 
-function createAnthropicCachePlugin(provider: Provider, assistant: Assistant | undefined, callerOwned: boolean) {
+function createAnthropicCachePlugin(
+  provider: Provider,
+  assistant: Assistant | undefined,
+  callerOwned: boolean,
+  topicSettings?: TopicSettings
+) {
   return definePlugin({
     name: 'anthropic-cache',
     enforce: 'pre',
     configureContext: (context) => {
       context.middlewares = context.middlewares || []
-      context.middlewares.push(anthropicCacheMiddleware(provider, assistant, callerOwned))
+      context.middlewares.push(anthropicCacheMiddleware(provider, assistant, callerOwned, topicSettings))
     }
   })
 }
@@ -373,6 +383,11 @@ export const anthropicCacheFeature: RequestFeature = {
   applies: (scope) =>
     scope.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES && resolveAnthropicCacheSettings(scope.provider).enabled,
   contributeModelAdapters: (scope) => [
-    createAnthropicCachePlugin(scope.provider, scope.assistant, scope.request.contextOwner === 'caller')
+    createAnthropicCachePlugin(
+      scope.provider,
+      scope.assistant,
+      scope.request.contextOwner === 'caller',
+      scope.request.topicSettings
+    )
   ]
 }

@@ -17,6 +17,48 @@ export const TopicNameSchema = z.string().min(1).max(TOPIC_NAME_MAX_LENGTH)
 export const TopicNameEntitySchema = z.string().max(TOPIC_NAME_MAX_LENGTH)
 
 /**
+ * Sparse per-conversation overrides stored as a single nullable JSON column on `topic`.
+ * Omitted fields inherit the assistant's settings; when all active override flags are
+ * absent, the normalized value is `undefined` (DB `NULL`).
+ */
+export const TopicSettingsSchema = z.strictObject({
+  /** Tri-state: undefined = inherit assistant; false = explicitly disable (use model default); true = explicitly enable */
+  enableTemperature: z.boolean().optional(),
+  /** Saved alongside enableTemperature so toggling retains the chosen value */
+  temperature: z.number().min(0).max(2).optional(),
+  /** Tri-state: undefined = inherit assistant prompt; string (including "") = override session system prompt */
+  prompt: z.string().optional(),
+  /** Tri-state: undefined = inherit assistant streamOutput; boolean = override streaming toggle */
+  streamOutput: z.boolean().optional()
+})
+export type TopicSettings = z.infer<typeof TopicSettingsSchema>
+
+export function normalizeTopicSettings(settings: TopicSettings | null | undefined): TopicSettings | undefined {
+  if (!settings) return undefined
+  const hasActiveOverride =
+    settings.enableTemperature !== undefined || settings.prompt !== undefined || settings.streamOutput !== undefined
+  if (!hasActiveOverride) return undefined
+  const normalized: TopicSettings = {}
+  if (settings.enableTemperature !== undefined) {
+    normalized.enableTemperature = settings.enableTemperature
+    if (settings.temperature !== undefined) {
+      normalized.temperature = settings.temperature
+    }
+  }
+  if (settings.prompt !== undefined) {
+    normalized.prompt = settings.prompt
+  }
+  if (settings.streamOutput !== undefined) {
+    normalized.streamOutput = settings.streamOutput
+  }
+  return normalized
+}
+
+export function hasTopicSettingsOverrides(settings: TopicSettings | null | undefined): boolean {
+  return normalizeTopicSettings(settings) !== undefined
+}
+
+/**
  * Complete topic entity as stored in database.
  *
  * Pin state lives in the polymorphic `pin` table (entityType='topic'); the
@@ -36,6 +78,8 @@ export const TopicSchema = z.strictObject({
   groupId: GroupIdSchema.optional(),
   /** Active node ID in the message tree */
   activeNodeId: z.string().optional(),
+  /** Sparse per-conversation parameter overrides (temperature, system prompt, streamOutput). */
+  settings: TopicSettingsSchema.optional(),
   /** Container-level OTel trace id */
   traceId: TraceIdSchema.optional(),
   /** Global fractional-indexing order key. */

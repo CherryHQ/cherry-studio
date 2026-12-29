@@ -493,7 +493,8 @@ const ChatContentInner: FC<InnerProps> = ({
       suggestSubscriptionModel,
       chatTarget: runtime.composerChatTarget,
       assistantContext,
-      providers
+      providers,
+      topicSettings: topic.settings
     }),
     [
       assistantContext,
@@ -504,7 +505,8 @@ const ChatContentInner: FC<InnerProps> = ({
       providerQuotaExhausted,
       providers,
       runtime.composerChatTarget,
-      suggestSubscriptionModel
+      suggestSubscriptionModel,
+      topic.settings
     ]
   )
   const composer = (

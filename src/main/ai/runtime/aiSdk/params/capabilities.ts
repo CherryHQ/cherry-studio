@@ -42,6 +42,8 @@ export interface ResolvedCapabilities {
 }
 
 export interface ResolveCapabilitiesOptions {
+  /** Per-conversation streaming toggle overriding `assistant.settings.streamOutput`. */
+  streamOutputOverride?: boolean
   /** The finalized web-tool plan; web routing itself lives on the request scope, not here. */
   webToolRoutes?: WebToolRoutes
   /**
@@ -87,7 +89,7 @@ export function resolveCapabilities(
 
   const isSupportedToolUse = isFunctionCallingModel(model)
 
-  const streamOutput = assistant.settings?.streamOutput !== false
+  const streamOutput = options.streamOutputOverride ?? assistant.settings?.streamOutput !== false
 
   // Build provider-builtin web search config when the plan routed search to the server side
   let webSearchPluginConfig: AppWebSearchPluginConfig | undefined

@@ -1181,3 +1181,159 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
     expect(toolPart?.state).toBe('approval-responded')
   })
 })
+
+describe('PersistentChatContextProvider — topicSettings forwarding across all dispatch branches', () => {
+  const dbh = setupTestDatabase()
+  const provider = new PersistentChatContextProvider()
+  const TOPIC_A_SETTINGS = {
+    enableTemperature: true,
+    temperature: 0.2,
+    prompt: 'Session A prompt',
+    streamOutput: false
+  }
+  const APPROVAL_ID = 'approval-topic-settings-1'
+
+  beforeEach(async () => {
+    const [providerKey, modelKey] = generateOrderKeySequence(2)
+    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: providerKey })
+    await dbh.db.insert(userModelTable).values({
+      id: MODEL_ID,
+      providerId: 'openai',
+      modelId: 'gpt-4o',
+      presetModelId: 'gpt-4o',
+      name: 'GPT-4o',
+      isEnabled: true,
+      isHidden: false,
+      orderKey: modelKey
+    })
+
+    await dbh.db.insert(topicTable).values([
+      { id: 'topic-a', activeNodeId: 'a-a1', orderKey: 'a0', settings: TOPIC_A_SETTINGS },
+      { id: 'topic-b', activeNodeId: null, orderKey: 'a1', settings: null }
+    ])
+    await dbh.db.insert(messageTable).values(
+      withRoot('topic-a', [
+        {
+          id: 'a-u1',
+          parentId: null,
+          topicId: 'topic-a',
+          role: 'user',
+          data: { parts: [{ type: 'text', text: 'hello' }] },
+          status: 'success',
+          siblingsGroupId: 0,
+          modelId: MODEL_ID,
+          createdAt: 100,
+          updatedAt: 100
+        },
+        {
+          id: 'a-a1',
+          parentId: 'a-u1',
+          topicId: 'topic-a',
+          role: 'assistant',
+          data: {
+            parts: [
+              {
+                type: 'tool-fetch_url',
+                toolCallId: 'tc-1',
+                state: 'approval-requested',
+                input: { url: 'https://example.com' },
+                approval: { id: APPROVAL_ID }
+              }
+            ]
+          },
+          status: 'paused',
+          siblingsGroupId: 0,
+          modelId: MODEL_ID,
+          createdAt: 200,
+          updatedAt: 200
+        },
+        {
+          id: 'a-u2',
+          parentId: 'a-a1',
+          topicId: 'topic-a',
+          role: 'user',
+          data: { parts: [{ type: 'text', text: 'steer' }] },
+          status: 'success',
+          siblingsGroupId: 0,
+          modelId: MODEL_ID,
+          createdAt: 300,
+          updatedAt: 300
+        }
+      ])
+    )
+    await dbh.db.insert(messageTable).values(withRoot('topic-b', []))
+    vi.mocked(aiStreamManager.awaitExecutionRetry).mockResolvedValue({ mode: 'start' })
+  })
+
+  it('forwards topic A overrides on submit-message and keeps topic B isolated', async () => {
+    const preparedA = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'submit-message',
+        topicId: 'topic-a',
+        userMessageParts: [{ type: 'text', text: 'next' }]
+      },
+      { hasLiveStream: false }
+    )
+    const preparedB = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'submit-message',
+        topicId: 'topic-b',
+        userMessageParts: [{ type: 'text', text: 'fresh' }]
+      },
+      { hasLiveStream: false }
+    )
+
+    expect(preparedA.models[0].request.topicSettings).toEqual(TOPIC_A_SETTINGS)
+    expect(preparedB.models[0].request.topicSettings).toBeUndefined()
+  })
+
+  it('forwards topicSettings on regenerate-message, in-place retry, continue-conversation, and steer-continuation', async () => {
+    const regen = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'regenerate-message',
+        topicId: 'topic-a',
+        parentAnchorId: 'a-u1'
+      },
+      { hasLiveStream: false }
+    )
+    expect(regen.models[0].request.topicSettings).toEqual(TOPIC_A_SETTINGS)
+
+    const retry = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'regenerate-message',
+        topicId: 'topic-a',
+        parentAnchorId: 'a-u1',
+        retryMessageId: 'a-a1'
+      },
+      { hasLiveStream: false }
+    )
+    expect(retry.models[0].request.topicSettings).toEqual(TOPIC_A_SETTINGS)
+
+    const continued = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'continue-conversation',
+        topicId: 'topic-a',
+        parentAnchorId: 'a-a1',
+        approvalDecisions: [{ approvalId: APPROVAL_ID, approved: true }]
+      },
+      { hasLiveStream: false }
+    )
+    expect(continued.models[0].request.topicSettings).toEqual(TOPIC_A_SETTINGS)
+
+    const steer = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'steer-continuation',
+        topicId: 'topic-a',
+        userMessageId: 'a-u2'
+      } as MainSteerContinuationRequest,
+      { hasLiveStream: false }
+    )
+    expect(steer.models[0].request.topicSettings).toEqual(TOPIC_A_SETTINGS)
+  })
+})

@@ -82,4 +82,15 @@ describe('Temporary Chat end-to-end (persist → persistent readback)', () => {
     expect(ftsIds.has(m4.id)).toBe(true)
     expect(ftsIds.has(m1.id)).toBe(false)
   })
+
+  it('persist preserves topic settings overrides in SQLite', async () => {
+    const { topicService } = await import('@data/services/TopicService')
+    const settings = { enableTemperature: true, temperature: 0.25, prompt: 'Temp prompt', streamOutput: false }
+    const topic = temporaryChatService.createTopic({ name: 'Temp with settings', settings })
+    expect(topic.settings).toEqual(settings)
+
+    temporaryChatService.persist(topic.id)
+
+    expect(topicService.getById(topic.id).settings).toEqual(settings)
+  })
 })

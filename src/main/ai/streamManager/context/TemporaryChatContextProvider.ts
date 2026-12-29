@@ -140,7 +140,8 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       reasoningEffort: req.trigger === 'submit-message' ? req.reasoningEffort : undefined,
       serviceTier: req.trigger === 'submit-message' ? req.serviceTier : undefined,
       ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
-      ...(req.trigger === 'submit-message' && req.oneShot ? { oneShot: true } : {})
+      ...(req.trigger === 'submit-message' && req.oneShot ? { oneShot: true } : {}),
+      ...(topic.settings ? { topicSettings: topic.settings } : {})
     }
 
     temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)

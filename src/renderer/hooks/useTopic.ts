@@ -109,6 +109,7 @@ export function mapApiTopicToRendererTopic(t: Topic): RendererTopic {
     activeNodeId: t.activeNodeId,
     orderKey: t.orderKey,
     traceId: t.traceId,
+    settings: t.settings,
     messages: [],
     pinned: false,
     isNameManuallyEdited: t.isNameManuallyEdited

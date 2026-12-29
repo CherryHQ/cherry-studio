@@ -1,3 +1,5 @@
+import type { TopicSettings } from '@shared/data/types/topic'
+
 import type { Message } from './newMessage'
 
 export enum TopicType {
@@ -31,6 +33,6 @@ export type Topic = {
   traceId?: string
   messages: Message[]
   pinned?: boolean
-  prompt?: string
+  settings?: TopicSettings
   isNameManuallyEdited?: boolean
 }

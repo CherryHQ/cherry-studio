@@ -795,3 +795,29 @@ describe('caller-owned cache policy', () => {
     expect(countCacheMarkers(result)).toBeGreaterThan(0)
   })
 })
+
+describe('per-conversation prompt override volatile check', () => {
+  it('skips cache markers when topicSettings.prompt contains a volatile variable even if assistant prompt is static', async () => {
+    const staticAssistant = { prompt: 'You are a helpful assistant.' } as Assistant
+    const result = await transformAnthropicCacheParams(
+      { prompt: [textMessage('system', 'system'), textMessage('user', 'hello')] },
+      makeProvider({ enabled: true, tokenThreshold: 1 }),
+      staticAssistant,
+      false,
+      { prompt: 'Current time is {{time}}' }
+    )
+    expect(countCacheMarkers(result)).toBe(0)
+  })
+
+  it('allows cache markers when topicSettings.prompt is static even if assistant prompt contains a volatile variable', async () => {
+    const volatileAssistant = { prompt: 'Current time is {{time}}' } as Assistant
+    const result = await transformAnthropicCacheParams(
+      { prompt: [textMessage('system', 'system'), textMessage('user', 'hello')] },
+      makeProvider({ enabled: true, tokenThreshold: 1 }),
+      volatileAssistant,
+      false,
+      { prompt: 'Static session override prompt' }
+    )
+    expect(countCacheMarkers(result)).toBeGreaterThan(0)
+  })
+})

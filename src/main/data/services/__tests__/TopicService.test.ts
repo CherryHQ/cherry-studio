@@ -2462,4 +2462,132 @@ describe('TopicService', () => {
       ).toThrowError(DataApiError)
     })
   })
+
+  describe('per-conversation topic settings', () => {
+    it('persists, updates, partially clears, and resets topic settings without touching the assistant', async () => {
+      const assistantSettings = {
+        ...DEFAULT_ASSISTANT_SETTINGS,
+        enableTemperature: true,
+        temperature: 0.8,
+        streamOutput: true
+      }
+      await dbh.db.insert(assistantTable).values({
+        id: 'asst-topic-settings',
+        name: 'Settings Assistant',
+        emoji: '⚙️',
+        prompt: 'Assistant default prompt',
+        settings: assistantSettings,
+        orderKey: 'a0'
+      })
+
+      const created = topicService.create({ name: 'Topic Settings Test', assistantId: 'asst-topic-settings' })
+      expect(created.settings).toBeUndefined()
+
+      // Full override write
+      const updated = topicService.update(created.id, {
+        settings: {
+          enableTemperature: true,
+          temperature: 0.2,
+          prompt: 'Be concise',
+          streamOutput: false
+        }
+      })
+      expect(updated.settings).toEqual({
+        enableTemperature: true,
+        temperature: 0.2,
+        prompt: 'Be concise',
+        streamOutput: false
+      })
+      expect(topicService.getById(created.id).settings).toEqual(updated.settings)
+
+      // Assistant row remains untouched
+      const [assistantRow] = await dbh.db
+        .select()
+        .from(assistantTable)
+        .where(eq(assistantTable.id, 'asst-topic-settings'))
+      expect(assistantRow.prompt).toBe('Assistant default prompt')
+      expect(assistantRow.settings).toEqual(assistantSettings)
+
+      // Explicit empty string prompt is preserved (clears assistant prompt)
+      const clearedPrompt = topicService.update(created.id, {
+        settings: { prompt: '', streamOutput: false }
+      })
+      expect(clearedPrompt.settings).toEqual({ prompt: '', streamOutput: false })
+
+      // Switching assistant retains existing topic overrides
+      await dbh.db.insert(assistantTable).values({
+        id: 'asst-topic-settings-2',
+        name: 'Other Assistant',
+        emoji: '🔧',
+        prompt: 'Other prompt',
+        settings: DEFAULT_ASSISTANT_SETTINGS,
+        orderKey: 'a1'
+      })
+      const switched = topicService.update(created.id, { assistantId: 'asst-topic-settings-2' })
+      expect(switched.assistantId).toBe('asst-topic-settings-2')
+      expect(switched.settings).toEqual({ prompt: '', streamOutput: false })
+
+      // Empty object normalizes to DB NULL / undefined
+      const emptyNormalized = topicService.update(created.id, { settings: { temperature: 0.5 } })
+      expect(emptyNormalized.settings).toBeUndefined()
+      const [rawAfterEmpty] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, created.id))
+      expect(rawAfterEmpty.settings).toBeNull()
+
+      // Explicit null resets all overrides
+      topicService.update(created.id, { settings: { streamOutput: false } })
+      const reset = topicService.update(created.id, { settings: null })
+      expect(reset.settings).toBeUndefined()
+      const [rawAfterNull] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, created.id))
+      expect(rawAfterNull.settings).toBeNull()
+    })
+
+    it('never reuses an empty placeholder topic that already has settings overrides', async () => {
+      await dbh.db.insert(assistantTable).values({
+        id: 'asst-placeholder-settings',
+        name: 'Placeholder Assistant',
+        emoji: '🧪',
+        settings: DEFAULT_ASSISTANT_SETTINGS,
+        orderKey: 'a0'
+      })
+
+      const first = topicService.reuseOrCreatePlaceholder({ assistantId: 'asst-placeholder-settings' })
+      expect(first.created).toBe(true)
+
+      topicService.update(first.topic.id, { settings: { streamOutput: false } })
+
+      const second = topicService.reuseOrCreatePlaceholder({ assistantId: 'asst-placeholder-settings' })
+      expect(second.created).toBe(true)
+      expect(second.topic.id).not.toBe(first.topic.id)
+      expect(second.topic.settings).toBeUndefined()
+
+      // Resetting settings makes the empty placeholder reusable again
+      topicService.update(first.topic.id, { settings: null })
+      const reused = topicService.reuseOrCreatePlaceholder({
+        assistantId: 'asst-placeholder-settings',
+        excludeTopicId: second.topic.id
+      })
+      expect(reused.created).toBe(false)
+      expect(reused.topic.id).toBe(first.topic.id)
+    })
+
+    it('copies topic settings when duplicating a topic path', async () => {
+      const source = topicService.create({
+        name: 'Source Topic',
+        settings: { enableTemperature: true, temperature: 0.3, prompt: 'Custom', streamOutput: false }
+      })
+      const msg = messageService.create(source.id, {
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'hi' }] },
+        status: 'success'
+      })
+
+      const copied = topicService.duplicate(source.id, { nodeId: msg.id, name: 'Copied Topic' })
+      expect(copied.settings).toEqual({
+        enableTemperature: true,
+        temperature: 0.3,
+        prompt: 'Custom',
+        streamOutput: false
+      })
+    })
+  })
 })

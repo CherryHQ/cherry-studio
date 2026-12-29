@@ -73,6 +73,7 @@ import {
   type UniqueModelId
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import type { TopicSettings } from '@shared/data/types/topic'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts, videoExts } from '@shared/utils/file'
@@ -114,6 +115,7 @@ import {
   restoreChatDraft,
   writeChatDraftCache
 } from './chat/chatDraftCache'
+import { ConversationParametersPopover } from './chat/ConversationParametersPopover'
 import {
   createEditableMessageDraft,
   getEditableKnowledgeBases,
@@ -192,6 +194,7 @@ export interface ChatComposerProps {
   providerQuotaExhausted?: boolean
   scopeKey?: string
   topicId?: string
+  topicSettings?: TopicSettings
   assistantId?: string
   resolvedContext?: ChatComposerResolvedContext
   resolvedProviders?: Provider[]
@@ -367,6 +370,7 @@ const ChatComposerRoot = ({
   providerQuotaExhausted,
   scopeKey,
   topicId,
+  topicSettings,
   assistantId,
   resolvedContext,
   resolvedProviders,
@@ -416,6 +420,7 @@ const ChatComposerRoot = ({
           <ChatComposerInner
             scopeKey={resolvedScopeKey}
             topicId={resolvedTopicId}
+            topicSettings={topicSettings ?? topic?.settings}
             contextUsage={contextUsage}
             lastUsedModelId={lastUsedModelId}
             lastUsedModelPending={lastUsedModelPending}
@@ -460,6 +465,7 @@ interface ChatComposerInnerProps extends Omit<ChatComposerProps, 'scopeKey'>, Ch
 const ChatComposerInner = ({
   scopeKey,
   topicId,
+  topicSettings: topicSettingsProp,
   contextUsage,
   lastUsedModelId: lastUsedModelIdProp,
   lastUsedModelPending: lastUsedModelPendingProp,
@@ -497,6 +503,8 @@ const ChatComposerInner = ({
   )
   const storeAssistantContext = useChatComposerStateSelector((state) => state?.assistantContext, Object.is)
   const storeProviders = useChatComposerStateSelector((state) => state?.providers, Object.is)
+  const storeTopicSettings = useChatComposerStateSelector((state) => state?.topicSettings)
+  const effectiveTopicSettings = topicSettingsProp !== undefined ? topicSettingsProp : storeTopicSettings
   const lastUsedModelId = lastUsedModelIdProp !== undefined ? lastUsedModelIdProp : storeLastUsedModel.id
   const lastUsedModelPending =
     lastUsedModelPendingProp !== undefined ? lastUsedModelPendingProp : storeLastUsedModel.pending
@@ -2303,6 +2311,14 @@ const ChatComposerInner = ({
     ]
   )
 
+  const handleUpdateTopicSettings = useCallback(
+    async (nextSettings: TopicSettings | null) => {
+      if (!topicId) return
+      await updateTopic(topicId, { settings: nextSettings })
+    },
+    [topicId, updateTopic]
+  )
+
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
     (inputAdapter) => (
       <>
@@ -2325,16 +2341,31 @@ const ChatComposerInner = ({
           onMentionedModelMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
           onMentionedModelSelectorRestore={handleMentionedModelSelectorRestore}
         />
+        {topicId && chatWrite ? (
+          <ConversationParametersPopover
+            topicId={topicId}
+            topicSettings={effectiveTopicSettings}
+            assistant={assistant}
+            model={runtimeModel}
+            side="top"
+            align="end"
+            onUpdateTopicSettings={handleUpdateTopicSettings}
+          />
+        ) : null}
         <ChatComposerContextUsage usage={contextUsage} />
         <ComposerDictationButton inputAdapter={inputAdapter} />
       </>
     ),
     [
+      assistant,
+      chatWrite,
       contextUsage,
+      effectiveTopicSettings,
       handleMentionedModelMultiSelectModeChange,
       handleMentionedModelSelectorRestore,
       handleMentionedModelsSelect,
       handleModelSelect,
+      handleUpdateTopicSettings,
       lockedMentionedModels,
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,
@@ -2344,6 +2375,7 @@ const ChatComposerInner = ({
       runtimeModelPending,
       speedControlConfig,
       t,
+      topicId,
       useMentionedModelSelector
     ]
   )

@@ -26,6 +26,7 @@ export const simulateStreamingFeature: RequestFeature = {
   name: 'simulate-streaming',
   applies: (scope) =>
     scope.capabilities?.streamOutput === false ||
+    scope.request.topicSettings?.streamOutput === false ||
     (scope.provider.id === LOCAL_LLM_PROVIDER_ID && scope.model.supportsStreaming === false),
   contributeModelAdapters: () => [createSimulateStreamingPlugin()]
 }

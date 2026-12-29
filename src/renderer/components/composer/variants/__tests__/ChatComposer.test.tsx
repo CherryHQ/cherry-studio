@@ -9484,4 +9484,21 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.sendDisabled).toBe(false)
     reopened.unmount()
   })
+
+  it('renders conversation parameters trigger and reflects topic overrides without mutating assistant', () => {
+    const { rerender } = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    const trigger = screen.getByRole('button', { name: 'chat.conversation_params.title' })
+    expect(trigger).toHaveAttribute('data-has-overrides', 'false')
+    expect(mocks.updateAssistant).not.toHaveBeenCalled()
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+
+    rerender(<ChatComposer topic={{ ...topic, settings: { streamOutput: false } }} onSend={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'chat.conversation_params.title' })).toHaveAttribute(
+      'data-has-overrides',
+      'true'
+    )
+    expect(mocks.updateAssistant).not.toHaveBeenCalled()
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+  })
 })

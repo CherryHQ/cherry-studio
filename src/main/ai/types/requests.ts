@@ -6,6 +6,7 @@ import type { RetainedContext } from '@main/ai/messages/retainedContext'
 import type { AgentRuntimeTraceContext } from '@main/ai/observability'
 import type { ProviderExchangeAttempt } from '@main/ai/observability'
 import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
+import type { TopicSettings } from '@shared/data/types/topic'
 import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -127,6 +128,8 @@ export interface AiChatRequest extends AiRequest {
   allowCallerFallbacks?: boolean
   /** Per-request overrides (in-process only; assistant-less callers like the API gateway). */
   callOverrides?: CallOverrides
+  /** Per-conversation sparse overrides loaded from the Topic row (main-internal). */
+  topicSettings?: TopicSettings
   /** In-process caller identity used only for targeted embedded MCP authorization. */
   interactionWindowId?: WindowId
   /** In-process safety switch for MCP sampling; prevents tool recursion. */

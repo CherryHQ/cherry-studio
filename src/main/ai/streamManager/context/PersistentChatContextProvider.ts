@@ -37,6 +37,7 @@ import {
 } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import type { TopicSettings } from '@shared/data/types/topic'
 import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/types/uiParts'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
@@ -241,21 +242,22 @@ export class PersistentChatContextProvider implements ChatContextProvider {
 
     // 1. Resolve context
     const topic = topicService.getById(req.topicId)
+    const topicSettings = topic?.settings
     // A failed assistant retry is identity-preserving: reset and rerun the exact row so its
     // sibling position, descendants, and the topic's active branch remain untouched.
     if (req.trigger === 'regenerate-message' && req.retryMessageId) {
-      return this.prepareAssistantRetry(subscriber, req, topic?.assistantId ?? undefined)
+      return this.prepareAssistantRetry(subscriber, req, topic?.assistantId ?? undefined, topicSettings)
     }
 
     // continue-conversation reuses the existing assistant anchor — no new placeholder, no multi-model.
     if (req.trigger === 'continue-conversation') {
-      return this.prepareContinueDispatch(subscriber, req, topic?.assistantId ?? undefined)
+      return this.prepareContinueDispatch(subscriber, req, topic?.assistantId ?? undefined, topicSettings)
     }
 
     // steer-continuation answers a steer user message persisted while a turn was live — a fresh
     // assistant placeholder under that user row (no new user row), single model.
     if (req.trigger === 'steer-continuation') {
-      return this.prepareSteerContinuation(subscriber, req, topic?.assistantId ?? undefined)
+      return this.prepareSteerContinuation(subscriber, req, topic?.assistantId ?? undefined, topicSettings)
     }
 
     const selectedModelId = req.mentionedModelIds?.[0]
@@ -501,7 +503,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           turnOptions.serviceTier,
           turnOptions.fastMode === true,
           retainedContext,
-          clearContextMarkerId
+          clearContextMarkerId,
+          topicSettings
         ),
         rootSpan
       }))
@@ -534,7 +537,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   private async prepareAssistantRetry(
     subscriber: StreamListener,
     req: Extract<MainDispatchRequest, { trigger: 'regenerate-message' }>,
-    assistantId: string | undefined
+    assistantId: string | undefined,
+    topicSettings?: TopicSettings
   ): Promise<PreparedDispatch> {
     const target = messageService.getById(req.retryMessageId as string)
     if (target.role !== 'assistant') {
@@ -597,7 +601,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         turnOptions.serviceTier,
         turnOptions.fastMode === true,
         retainedContext,
-        clearContextMarkerId
+        clearContextMarkerId,
+        topicSettings
       )
       applyTurnInputAttributes(rootSpan, {
         modelId: model.id,
@@ -676,7 +681,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   private async prepareContinueDispatch(
     subscriber: StreamListener,
     req: MainContinueConversationRequest,
-    assistantId: string | undefined
+    assistantId: string | undefined,
+    topicSettings?: TopicSettings
   ): Promise<PreparedDispatch> {
     const anchor = messageService.getById(req.parentAnchorId)
     if (anchor.role !== 'assistant') {
@@ -756,7 +762,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               anchor.data.turnOptions?.serviceTier,
               anchor.data.turnOptions?.fastMode === true,
               retainedContext,
-              clearContextMarkerId
+              clearContextMarkerId,
+              topicSettings
             ),
             rootSpan
           }
@@ -778,7 +785,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   private async prepareSteerContinuation(
     subscriber: StreamListener,
     req: MainSteerContinuationRequest,
-    assistantId: string | undefined
+    assistantId: string | undefined,
+    topicSettings?: TopicSettings
   ): Promise<PreparedDispatch> {
     const userMessage = messageService.getById(req.userMessageId)
     if (userMessage.role !== 'user') {
@@ -864,7 +872,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               req.serviceTier,
               req.fastMode,
               retainedContext,
-              clearContextMarkerId
+              clearContextMarkerId,
+              topicSettings
             ),
             rootSpan
           }
@@ -1151,7 +1160,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     serviceTier: AiStreamRequest['serviceTier'],
     fastMode: boolean,
     retainedContext?: RetainedContext,
-    clearContextMarkerId?: string
+    clearContextMarkerId?: string,
+    topicSettings?: TopicSettings
   ): AiStreamRequest {
     return {
       conversation: {
@@ -1168,7 +1178,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       reasoningEffort,
       serviceTier,
       fastMode,
-      ...(retainedContext ? { retainedContext } : {})
+      ...(retainedContext ? { retainedContext } : {}),
+      ...(topicSettings ? { topicSettings } : {})
     }
   }
 }

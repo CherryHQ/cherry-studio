@@ -10,7 +10,7 @@ import * as z from 'zod'
 import { AssistantIdSchema } from '../../types/assistant'
 import { ConversationListSortBySchema, ConversationListSortLocaleSchema } from '../../types/conversationList'
 import { GroupIdSchema } from '../../types/group'
-import { type Topic, TopicNameSchema, TopicSchema } from '../../types/topic'
+import { type Topic, TopicNameSchema, TopicSchema, TopicSettingsSchema } from '../../types/topic'
 import type { CursorPaginationResponse } from '../types'
 import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
 
@@ -25,6 +25,7 @@ export const CreateTopicSchema = TopicSchema.pick({
   name: true,
   assistantId: true,
   groupId: true,
+  settings: true,
   createdAt: true,
   lastActivityAt: true
 }).partial()
@@ -44,7 +45,8 @@ export const UpdateTopicSchema = TopicSchema.pick({
   .partial()
   .extend({
     assistantId: z.string().nullable().optional(),
-    groupId: GroupIdSchema.nullable().optional()
+    groupId: GroupIdSchema.nullable().optional(),
+    settings: TopicSettingsSchema.nullable().optional()
   })
 export type UpdateTopicDto = z.infer<typeof UpdateTopicSchema>
 

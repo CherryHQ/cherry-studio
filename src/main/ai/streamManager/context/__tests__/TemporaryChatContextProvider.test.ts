@@ -246,4 +246,13 @@ describe('TemporaryChatContextProvider', () => {
     )
     expect(retainAvatarMock).not.toHaveBeenCalled()
   })
+
+  it('forwards topic.settings onto streamRequest.topicSettings', async () => {
+    const settings = { enableTemperature: true, temperature: 0.4, prompt: 'Temp sys', streamOutput: false }
+    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: 'asst_1', settings })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
+
+    expect(prepared.models[0].request.topicSettings).toEqual(settings)
+  })
 })

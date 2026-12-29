@@ -127,6 +127,7 @@ import {
   routeRetryPolicy,
   withAnsweredModelMetadata
 } from './routing'
+import { resolveEffectiveSystemPrompt } from './runtime/aiSdk'
 import type {
   AgentLoopHooks,
   NativeFileSupport,
@@ -2426,7 +2427,11 @@ export class AiService extends BaseService {
     return router.route({
       conversationId: request.conversation.topicId ?? request.conversation.id,
       agent: request.tokenUsageSource === 'agent',
-      content: measureTurnMessages(content.messages, content.prompt, content.system ?? assistant?.prompt),
+      content: measureTurnMessages(
+        content.messages,
+        content.prompt,
+        content.system ?? resolveEffectiveSystemPrompt(assistant, request.topicSettings)
+      ),
       usesTools,
       reasoningEffort: request.reasoningEffort ?? settings?.reasoning_effort,
       maxOutputTokens:

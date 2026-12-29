@@ -24,7 +24,7 @@ import type { CreateMessageDto } from '@shared/data/api/schemas/messages'
 import type { CreateTopicDto } from '@shared/data/api/schemas/topics'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { Message, MessageRole, MessageRuntimeStatsInput, MessageStatus } from '@shared/data/types/message'
-import type { Topic } from '@shared/data/types/topic'
+import { normalizeTopicSettings, type Topic } from '@shared/data/types/topic'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
 import { aiUsageRecordService, mergeMessageUsageProjection } from './AiUsageRecordService'
@@ -99,6 +99,7 @@ export class TemporaryChatService {
       name: dto.name ?? '',
       isNameManuallyEdited: false,
       assistantId: dto.assistantId,
+      settings: normalizeTopicSettings(dto.settings),
       activeNodeId: undefined,
       // In-memory store has no real ordering — temp topics are scoped per
       // session and never reordered or paginated like persistent ones.
@@ -242,6 +243,7 @@ export class TemporaryChatService {
             id: topic.id,
             name: topic.name ?? undefined,
             assistantId,
+            settings: normalizeTopicSettings(topic.settings) ?? null,
             lastActivityAt: topic.lastActivityAt,
             createdAt: topic.createdAt,
             updatedAt: topic.updatedAt

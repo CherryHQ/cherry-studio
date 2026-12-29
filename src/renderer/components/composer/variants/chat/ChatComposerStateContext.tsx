@@ -5,6 +5,7 @@ import type { useAssistant } from '@renderer/hooks/useAssistant'
 import type { ComposerChatTarget } from '@shared/ai/transport'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import type { TopicSettings } from '@shared/data/types/topic'
 
 export interface ChatContextUsageSource {
   contextTokens: number | 'pending'
@@ -25,6 +26,7 @@ export interface ChatComposerState {
   chatTarget: ComposerChatTarget | undefined
   assistantContext: ChatComposerResolvedContext | undefined
   providers: Provider[] | undefined
+  topicSettings?: TopicSettings
 }
 
 export interface ChatComposerStateStore {
@@ -54,7 +56,8 @@ function isSameChatComposerState(a: ChatComposerState, b: ChatComposerState): bo
     a.suggestSubscriptionModel === b.suggestSubscriptionModel &&
     isSameChatTarget(a.chatTarget, b.chatTarget) &&
     a.assistantContext === b.assistantContext &&
-    a.providers === b.providers
+    a.providers === b.providers &&
+    isEqual(a.topicSettings, b.topicSettings)
   )
 }
 

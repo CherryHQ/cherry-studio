@@ -33,7 +33,7 @@ import type {
   UpdateTopicDto
 } from '@shared/data/api/schemas/topics'
 import type { CursorPaginationResponse, DataApiDataChangeEffect } from '@shared/data/api/types'
-import type { Topic } from '@shared/data/types/topic'
+import { normalizeTopicSettings, type Topic } from '@shared/data/types/topic'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
@@ -68,6 +68,7 @@ function rowToTopic(row: TopicRow): Topic {
   const clean = nullsToUndefined(row)
   return {
     ...clean,
+    settings: normalizeTopicSettings(clean.settings),
     lastActivityAt: timestampToISO(row.lastActivityAt),
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt),
@@ -249,6 +250,7 @@ export class TopicService {
             dto.assistantId ? eq(assistantTable.id, dto.assistantId) : isNull(topicTable.assistantId),
             dto.excludeTopicId ? notInArray(topicTable.id, [dto.excludeTopicId]) : undefined,
             isNull(topicTable.activeNodeId),
+            isNull(topicTable.settings),
             eq(topicTable.isNameManuallyEdited, false),
             sql`trim(${topicTable.name}) = ''`
           )
@@ -327,6 +329,7 @@ export class TopicService {
         name: dto.name,
         assistantId: dto.assistantId,
         groupId: dto.groupId ?? null,
+        settings: normalizeTopicSettings(dto.settings) ?? null,
         activeNodeId: null,
         lastActivityAt: dto.lastActivityAt ? Math.max(createdAt, Date.parse(dto.lastActivityAt)) : createdAt,
         createdAt,
@@ -364,6 +367,7 @@ export class TopicService {
           name: dto.name ?? sourceTopic.name,
           isNameManuallyEdited: dto.name !== undefined ? true : sourceTopic.isNameManuallyEdited,
           assistantId: sourceTopic.assistantId,
+          settings: normalizeTopicSettings(sourceTopic.settings) ?? null,
           activeNodeId: null
         },
         {
@@ -438,6 +442,9 @@ export class TopicService {
       if (dto.groupId !== undefined) {
         validateTopicGroupTx(tx, dto.groupId)
         updates.groupId = dto.groupId
+      }
+      if (dto.settings !== undefined) {
+        updates.settings = dto.settings === null ? null : (normalizeTopicSettings(dto.settings) ?? null)
       }
 
       const [row] = tx.update(topicTable).set(updates).where(eq(topicTable.id, id)).returning().all()

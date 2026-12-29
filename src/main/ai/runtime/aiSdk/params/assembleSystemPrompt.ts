@@ -17,6 +17,8 @@ import { getDeferredToolsSystemPrompt } from '../prompts/deferredTools'
 
 export interface AssembleSystemPromptInput {
   assistant?: Assistant
+  /** Per-conversation system prompt overriding `assistant.prompt` (including `""` to clear it). */
+  systemPromptOverride?: string
   model: Model
   /** Final tool set going to the model — checked for `tool_search` membership. */
   tools?: ToolSet
@@ -36,9 +38,10 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
 
   const sections: string[] = []
 
-  // `anthropic-cache` checks the original assistant prompt for volatile time variables before caching.
-  if (assistant?.prompt) {
-    const resolved = await replacePromptVariables(assistant.prompt, model.name)
+  // `anthropic-cache` checks the effective prompt for volatile time variables before caching.
+  const rawPrompt = input.systemPromptOverride !== undefined ? input.systemPromptOverride : assistant?.prompt
+  if (rawPrompt) {
+    const resolved = await replacePromptVariables(rawPrompt, model.name)
     if (resolved) sections.push(resolved)
   }
 

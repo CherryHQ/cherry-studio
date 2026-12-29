@@ -118,6 +118,7 @@ import { INTERNAL_FEATURES } from './features/internalFeatures'
 import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
+import { resolveEffectiveTopicSampling } from './topicSettings'
 
 const logger = loggerService.withContext('buildAgentParams')
 const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' }
@@ -261,6 +262,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const finalWebToolRoutes = finalizeWebToolRoutes(webToolRoutes, model, provider, hasFunctionTools)
   const capabilities = assistant
     ? resolveCapabilities(model, provider, assistant, {
+        streamOutputOverride: request.topicSettings?.streamOutput,
         webToolRoutes: finalWebToolRoutes,
         runtimeProviderId: sdkConfig.providerId,
         serving: sdkConfig.providerSettings
@@ -442,6 +444,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
         ? [request.system, mcpInstructions].filter(Boolean).join('\n\n')
         : await assembleSystemPrompt({
             assistant,
+            systemPromptOverride: request.topicSettings?.prompt,
             model,
             tools,
             deferredEntries,
@@ -947,11 +950,15 @@ function buildAgentOptions(
       enableReasoning ? reasoning.kind : 'omit'
     )
   }
-  const {
-    temperature = assistant && getTemperature(assistant.settings, invocationModel, effectiveReasoning),
-    topP = assistant && getTopP(assistant.settings, invocationModel, effectiveReasoning),
-    ...customRest
-  } = customParameters.standardParams
+  const effectiveSampling = resolveEffectiveTopicSampling(assistant, request.topicSettings)
+  const hasTopicTemperatureOverride = request.topicSettings?.enableTemperature !== undefined
+  const resolvedTemperature = effectiveSampling
+    ? getTemperature(effectiveSampling, invocationModel, effectiveReasoning)
+    : undefined
+  const resolvedTopP = effectiveSampling ? getTopP(effectiveSampling, invocationModel, effectiveReasoning) : undefined
+  const { temperature: customTemperature, topP: customTopP, ...customRest } = customParameters.standardParams
+  const temperature = hasTopicTemperatureOverride ? resolvedTemperature : (customTemperature ?? resolvedTemperature)
+  const topP = customTopP ?? resolvedTopP
   let standardParams: Partial<Record<string, unknown>> = applyCallOverrideStandardParams(
     {
       ...customRest,

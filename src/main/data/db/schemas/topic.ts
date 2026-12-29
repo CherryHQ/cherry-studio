@@ -1,6 +1,8 @@
 import { asc, desc, sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
+import type { TopicSettings } from '@shared/data/types/topic'
+
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
 import { assistantTable } from './assistant'
 import { groupTable } from './group'
@@ -24,6 +26,9 @@ export const topicTable = sqliteTable(
     groupId: text().references(() => groupTable.id, { onDelete: 'set null' }),
     // Active node ID in the message tree
     activeNodeId: text(),
+    // Sparse per-conversation overrides (temperature, system prompt, streamOutput).
+    // Nullable with no DB DEFAULT so migration stays an in-place ALTER TABLE.
+    settings: text({ mode: 'json' }).$type<TopicSettings | null>(),
 
     traceId: text(),
 
