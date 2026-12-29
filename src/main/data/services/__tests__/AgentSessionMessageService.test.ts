@@ -4705,6 +4705,21 @@ describe('AgentSessionMessageService', () => {
     expect(result.items[0].snippet).toContain('unique needle')
   })
 
+  it('finds code in an inline example by type name', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'Use `std::vector<order_item>`.' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'order_item' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: 'Use std::vector<order_item>.' }
+    ])
+  })
+
   it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
     const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
     agentSessionMessageService.saveMessage({

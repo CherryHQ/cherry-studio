@@ -20,6 +20,13 @@ parts calculate their own length. Producers read `part.append` offsets through t
 not inherit the streaming snapshot's cache. Older snapshots remain independently usable
 for atomic recovery; their weakly held cache entries disappear with those objects.
 
+## Protocol evolution and connection.hello flags
+
+- Do not add per-feature flat `connection.hello.*Version` or boolean capability flags for purely additive RPC methods, optional response fields, or opt-in subscriptions.
+- Clients render additive response metadata from field presence and degrade missing new methods via JSON-RPC `METHOD_NOT_FOUND`.
+- Reserve `connection.hello` version flags strictly for wire-level framing or existing-channel semantic changes that must be known before the first domain call (such as binary upload framing or server-pushed interaction payloads).
+- If broad upfront capability discovery is ever needed, introduce one consolidated mechanism rather than more per-slice `*Version` keys.
+
 ## Connection addresses
 
 `connection.hello.connectionEndpointsVersion: 1` advertises `connection.endpoints`.

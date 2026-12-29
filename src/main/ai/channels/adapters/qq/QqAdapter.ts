@@ -536,6 +536,7 @@ class QqAdapter extends ChannelAdapter {
     // Passive reply is the default path and needs no group-owner opt-in; active group push works
     // only when the owner enables it (reopened 2026-06-22, rate-limited).
     this.recordInbound(chatId, msg.id)
+    using delivery = this.reserveInbound(chatId)
 
     const text = this.parseContent(msg.content)
 
@@ -544,11 +545,15 @@ class QqAdapter extends ChannelAdapter {
         await this.sendWhoami(chatId, msg.id)
         return
       }
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emitCommand(chatId, userId, userName, text, msg.id)
       return
     }
 
     const { images, files, hasDroppedAttachments } = await this.downloadAttachments(msg.attachments)
+    if (delivery.previous) await delivery.previous
+    if (this.shouldStop) return
     const hasContent = !!(text || images || files)
     if (hasDroppedAttachments) {
       const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')

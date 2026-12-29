@@ -777,6 +777,23 @@ describe('QqAdapter discarded attachment notices', () => {
     expect(mockNetFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   })
 
+  it('keeps inbound order across group messages without blocking another group', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const download = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(download.promise)
+    const order: string[] = []
+    adapter.on('message', ({ messageId }: { messageId: string }) => order.push(messageId))
+    adapter.on('command', ({ command }: { command: string }) => order.push(command))
+
+    const first = adapter.handleGroupMessage({ ...groupMessage('file'), attachments: [fileAttachment] })
+    const next = adapter.handleGroupMessage(groupMessage('command', 'g1', '/compact'))
+    await adapter.handleGroupMessage(groupMessage('other', 'g2'))
+    download.resolve(mockBinaryResponse(Buffer.from('report'), 'text/plain'))
+    await Promise.all([first, next])
+    expect(order).toEqual(['other', 'file', 'compact'])
+  })
+
   it('delivers an attachment recovered by the existing unauthenticated retry without warning', async () => {
     const adapter = createAdapter()
     vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')

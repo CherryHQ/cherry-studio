@@ -680,13 +680,8 @@ export class PluginManagerService extends BaseService {
     const pkg = await this.officialClient().download(pluginId, version, options)
     options?.signal?.throwIfAborted()
     this.assertAcceptingChanges()
-    if (pkg.archive.manifest.extension.contributes) throw new Error('Hosted MCP requires a native projection')
     const previous = pluginInstallationService.getById(pluginId)
-    if (
-      options?.installOnly &&
-      (previous || !pkg.archive.manifest.extension.native.server || pkg.archive.manifest.extension.native.ui)
-    )
-      throw new Error('Expected a new server-only plugin')
+    if (options?.installOnly && previous) throw new Error('Plugin already installed')
     if (findBuiltin(pluginId) || (previous && previous.source !== 'official'))
       throw new Error('Plugin identity already occupied')
     if (previous && (!previous.version || !semver.gt(version, previous.version)))

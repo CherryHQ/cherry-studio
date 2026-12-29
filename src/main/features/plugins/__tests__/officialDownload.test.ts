@@ -132,7 +132,7 @@ it('uses the host transport exclusively for both the signed catalog and the sele
 it.each([
   { platform: 'win32-arm64' as const },
   { channel: 'preview' as const },
-  { engines: { cherry: '>=4', sdk: '^1.2.0' } },
+  { engines: { cherry: '>=4', sdk: '^1.0.0' } },
   { engines: { cherry: '>=2', sdk: '^3.0.0' } }
 ])('hides incompatible releases before downloading %o', async (patch) => {
   const { client, publish, releases, fetch, id } = await fixture()
