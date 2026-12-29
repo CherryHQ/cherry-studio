@@ -26,6 +26,11 @@ nsh-testing.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-platform-windows.workspace = true
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging"
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos.workspace = true

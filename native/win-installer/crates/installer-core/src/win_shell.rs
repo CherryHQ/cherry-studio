@@ -2,13 +2,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::error::{InstallerError, Result};
+#[cfg(not(windows))]
+use crate::error::InstallerError;
+use crate::error::Result;
 use crate::state::InstallScope;
 use crate::ui_contract::BlockingProcess;
-use crate::{
-    APP_DESCRIPTION, APP_ID, APP_NAME, LAUNCHER_EXE_NAME, PROTOCOL_SCHEME, UNINSTALL_REG_GUID,
-    UPDATER_EXE_NAME,
-};
+use crate::{APP_NAME, LAUNCHER_EXE_NAME, UPDATER_EXE_NAME};
+#[cfg(not(windows))]
+use crate::{APP_DESCRIPTION, APP_ID, PROTOCOL_SCHEME, UNINSTALL_REG_GUID};
 
 #[derive(Debug, Clone)]
 pub struct ShellRegistrationOptions {
