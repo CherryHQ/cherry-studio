@@ -36,7 +36,11 @@ import { type ClaudeControl, type ClaudeObservation } from '@cherrystudio/agent-
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { serializeError } from '@main/ai/utils/serializeError'
-import { PROXY_413_ERROR_MESSAGE, stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
+import {
+  PROXY_403_ERROR_MESSAGE,
+  PROXY_413_ERROR_MESSAGE,
+  stripClaudeCodeRejectionPrefix
+} from '@shared/ai/providerError'
 import { AsyncEventQueue } from '@shared/utils/async/AsyncEventQueue'
 
 import { ClaudeControlState } from '../../../../../../packages/agent-runtime-claude-code/src/control'
@@ -819,6 +823,26 @@ it('keeps the image and cleans the synthetic status after a proxy rejection', as
     expect(error.errors).toEqual([PROXY_413_ERROR_MESSAGE])
     expect(error.statusCode).toBeUndefined()
     expect(serializeError(error)).toMatchObject({ message: PROXY_413_ERROR_MESSAGE, statusCode: null })
+  } finally {
+    await probe.close()
+  }
+})
+
+// The gateway relies on this wording: only `authentication_error` makes the CLI blame the credentials.
+it.each([
+  ['permission_error', `API Error: 403 ${PROXY_403_ERROR_MESSAGE}`],
+  ['authentication_error', `Failed to authenticate. API Error: 403 ${PROXY_403_ERROR_MESSAGE}`]
+])('words an HTTP 403 by its %s type and does not resend it', async (type, expected) => {
+  const probe = await nativeProbe({}, (res) => {
+    res.writeHead(403, { 'Content-Type': 'application/json', Connection: 'close' })
+    res.end(JSON.stringify({ type: 'error', error: { type, message: PROXY_403_ERROR_MESSAGE } }))
+    return true
+  })
+  try {
+    const id = probe.send([{ type: 'text', text: 'Describe this image.' }, proxyRejectionImage])
+    const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === id)
+    expect(result).toMatchObject({ is_error: true, api_error_status: 403, result: expected })
+    expect(probe.requestBodies).toHaveLength(1)
   } finally {
     await probe.close()
   }

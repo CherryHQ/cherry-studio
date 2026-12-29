@@ -1,5 +1,8 @@
 import type { ScanRule } from '../types'
 
+/** A gateway's own 403 page, or the message Cherry replaces it with (`PROXY_403_ERROR_MESSAGE`). */
+const GATEWAY_403_REJECTION = /<(?:title|h1)>\s*403 Forbidden\s*<|Upstream gateway rejected the request \(HTTP 403/i
+
 /** Model-provider API failures: credentials, quota, throttling, endpoints, request shape. */
 export const providerRules: readonly ScanRule[] = [
   {
@@ -12,7 +15,16 @@ export const providerRules: readonly ScanRule[] = [
     // (`"outputTokens":401`) and timestamp milliseconds, whose neighbours satisfy the tail.
     anchors: [
       /(?:(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)40[13]\b|unauthorized|forbidden)[\s\S]*(?:api|key|token|auth|provider|model|request)|invalid.{0,3}api.{0,3}key|incorrect api key|authentication fail|invalid token/i
-    ]
+    ],
+    exclude: [GATEWAY_403_REJECTION]
+  },
+  {
+    id: 'provider-gateway-rejected',
+    domain: 'provider',
+    attribution: 'user-fixable',
+    devMessage:
+      'A gateway or firewall in front of the provider blocked the request with its own 403 page instead of a provider API error; this does not indicate an invalid API key. An oversized request body is a common cause: reduce images or attachments, or start a new session.',
+    anchors: [GATEWAY_403_REJECTION]
   },
   {
     id: 'provider-payment-required',

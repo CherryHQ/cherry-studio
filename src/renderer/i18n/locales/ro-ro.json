@@ -2075,6 +2075,8 @@
   "error.diagnosis.dsh": "Runtime-ul agentului nu a pornit. Reîncearcă sau repornește aplicația dacă problema persistă",
   "error.diagnosis.dsh_route_conflict": "O rută DeepSeek Harness intră în conflict cu configurația locală. Verificați setările DeepSeek Harness sau selectați un model direct de la un furnizor.",
   "error.diagnosis.free_model_unavailable": "Diagnosticul AI este temporar indisponibil",
+  "error.diagnosis.gateway_rejected": "Un gateway sau un firewall aflat în fața furnizorului a blocat această cerere (HTTP 403). De obicei, nu este o problemă legată de cheia API. Verificați rețeaua sau proxy-ul ori contactați furnizorul.",
+  "error.diagnosis.gateway_rejected_too_large": "Un gateway aflat în fața furnizorului a blocat această cerere (HTTP 403), cel mai probabil pentru că este prea mare. De obicei, nu este o problemă legată de cheia API. Eliminați câteva imagini sau atașamente ori începeți o conversație nouă.",
   "error.diagnosis.go_to_settings": "Mergi la setări",
   "error.diagnosis.image_aspect_ratio": "O imagine atașată este prea lată sau prea înaltă pentru modelul selectat. Identificați imaginea în detaliile erorii, apoi decupați-o sau împărțiți-o înainte de a reîncerca.",
   "error.diagnosis.image_input_rejected": "Furnizorul a respins imaginea pentru acest model. Alegeți un model care acceptă imagini, eliminați imaginea sau trimiteți textul acesteia.",

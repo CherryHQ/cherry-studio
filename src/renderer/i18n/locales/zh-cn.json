@@ -2072,6 +2072,8 @@
   "error.diagnosis.dsh": "智能体运行时启动失败。请重试；若仍失败，请重启应用",
   "error.diagnosis.dsh_route_conflict": "DeepSeek Harness 路由与本地配置冲突。请检查 DeepSeek Harness 设置，或选择直连提供商的模型。",
   "error.diagnosis.free_model_unavailable": "AI 诊断暂时不可用",
+  "error.diagnosis.gateway_rejected": "服务商前面的网关或防火墙拦截了此请求（HTTP 403），通常不是 API 密钥的问题。请检查网络或代理设置，或联系服务商。",
+  "error.diagnosis.gateway_rejected_too_large": "服务商前面的网关拦截了此请求（HTTP 403），很可能是因为请求过大，通常不是 API 密钥的问题。请减少图片或附件，或新建对话后重试。",
   "error.diagnosis.go_to_settings": "前往设置",
   "error.diagnosis.image_aspect_ratio": "有张附件图片对所选模型来说过宽或过高。请在错误详情中定位该图片，裁剪或分割后重试。",
   "error.diagnosis.image_input_rejected": "服务商拒绝了此模型的图片输入。请选择支持视觉的模型、移除图片，或改为发送图片中的文字。",

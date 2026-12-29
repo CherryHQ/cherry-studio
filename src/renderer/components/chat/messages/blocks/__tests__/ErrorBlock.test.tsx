@@ -197,6 +197,26 @@ describe('ErrorBlock', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    ['a gateway HTML page', '<html><h1>403 Forbidden</h1></html>', 'error.diagnosis.gateway_rejected', false],
+    ['a provider JSON error', '{"error":{"message":"No access"}}', 'error.diagnosis.permission', true]
+  ])('matches the HTTP 403 guidance to %s', (_label, responseBody, heading, hasAdvice) => {
+    const failure = new APICallError({
+      message: 'Forbidden',
+      url: 'https://relay.example/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 403,
+      responseBody
+    })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(heading)).toBeInTheDocument()
+    expect(
+      screen.queryAllByText('HTTP 403', { exact: false }).some((node) => node.textContent.startsWith('HTTP 403 '))
+    ).toBe(hasAdvice)
+  })
+
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
     const navigateErrorTarget = vi.fn()

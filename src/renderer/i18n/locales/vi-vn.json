@@ -2072,6 +2072,8 @@
   "error.diagnosis.dsh": "Runtime của agent không khởi động được. Thử lại, hoặc khởi động lại ứng dụng nếu vẫn lỗi",
   "error.diagnosis.dsh_route_conflict": "Một tuyến của DeepSeek Harness xung đột với cấu hình cục bộ. Hãy kiểm tra cài đặt DeepSeek Harness hoặc chọn mô hình trực tiếp từ nhà cung cấp.",
   "error.diagnosis.free_model_unavailable": "Chẩn đoán AI tạm thời không khả dụng",
+  "error.diagnosis.gateway_rejected": "Một cổng hoặc tường lửa phía trước nhà cung cấp đã chặn yêu cầu này (HTTP 403). Thường đây không phải là vấn đề về khóa API. Hãy kiểm tra mạng hoặc proxy, hoặc liên hệ với nhà cung cấp.",
+  "error.diagnosis.gateway_rejected_too_large": "Một cổng phía trước nhà cung cấp đã chặn yêu cầu này (HTTP 403), rất có thể vì yêu cầu quá lớn. Thường đây không phải là vấn đề về khóa API. Hãy bớt hình ảnh hoặc tệp đính kèm, hoặc bắt đầu cuộc trò chuyện mới.",
   "error.diagnosis.go_to_settings": "Đi tới Cài đặt",
   "error.diagnosis.image_aspect_ratio": "Ảnh đính kèm quá rộng hoặc quá cao đối với mô hình đã chọn. Xem chi tiết lỗi để xác định ảnh, sau đó cắt hoặc chia ảnh trước khi thử lại.",
   "error.diagnosis.image_input_rejected": "Nhà cung cấp đã từ chối hình ảnh đầu vào cho mô hình này. Hãy chọn mô hình hỗ trợ hình ảnh, xóa hình ảnh hoặc gửi văn bản trong ảnh thay thế.",

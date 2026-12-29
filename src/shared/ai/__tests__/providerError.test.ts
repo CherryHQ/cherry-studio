@@ -8,6 +8,8 @@ import {
   extractProviderErrorFromValidationValue,
   getSafeProviderErrorMessage,
   parseClaudeCodeSyntheticRefusal,
+  PROXY_403_ERROR_MESSAGE,
+  PROXY_403_LARGE_REQUEST_ERROR_MESSAGE,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
   stripAnthropicAupAttribution,
@@ -1258,5 +1260,46 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
         message: 'not an error'
       })
     ).toBeUndefined()
+  })
+})
+
+describe('serializeNestedProviderError for HTTP 403', () => {
+  const html = '<!DOCTYPE html><html><body><h1>403 Forbidden</h1></body></html>'
+  const serialize = (responseBody: string, requestBodyValues: unknown = {}) =>
+    serializeNestedProviderError(
+      new APICallError({
+        message: 'Forbidden',
+        url: 'https://private.invalid',
+        requestBodyValues,
+        statusCode: 403,
+        responseBody
+      })
+    )
+
+  it('names the gateway for an HTML page and the size only when the request was large', () => {
+    expect(serialize(html)).toMatchObject({
+      statusCode: 403,
+      message: PROXY_403_ERROR_MESSAGE,
+      providerErrorCategory: 'permission'
+    })
+    expect(serialize(html, { image: 'a'.repeat(1024 * 1024) })).toMatchObject({
+      statusCode: 403,
+      message: PROXY_403_LARGE_REQUEST_ERROR_MESSAGE,
+      providerErrorCategory: 'payload'
+    })
+  })
+
+  it('names the gateway when the request size cannot be measured', () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    expect(serialize(html, circular)).toMatchObject({ message: PROXY_403_ERROR_MESSAGE })
+  })
+
+  it('keeps a provider JSON 403 after a large request', () => {
+    expect(serialize('{"error":{"message":"Invalid API key"}}', { image: 'a'.repeat(1024 * 1024) })).toMatchObject({
+      statusCode: 403,
+      message: 'Invalid API key',
+      providerErrorCategory: 'auth'
+    })
   })
 })

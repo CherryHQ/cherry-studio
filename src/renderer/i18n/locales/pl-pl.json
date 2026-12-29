@@ -2110,6 +2110,8 @@
   "error.diagnosis.dsh": "Nie udało się uruchomić środowiska agenta. Spróbuj ponownie lub uruchom ponownie aplikację, jeśli problem nadal występuje",
   "error.diagnosis.dsh_route_conflict": "Trasa DeepSeek Harness jest w konflikcie z konfiguracją lokalną. Sprawdź ustawienia DeepSeek Harness lub wybierz model bezpośrednio u dostawcy.",
   "error.diagnosis.free_model_unavailable": "Diagnoza AI jest tymczasowo niedostępna",
+  "error.diagnosis.gateway_rejected": "Brama lub zapora sieciowa przed dostawcą zablokowała to żądanie (HTTP 403). Zwykle nie jest to problem z kluczem API. Sprawdź sieć lub serwer proxy albo skontaktuj się z dostawcą.",
+  "error.diagnosis.gateway_rejected_too_large": "Brama przed dostawcą zablokowała to żądanie (HTTP 403), najprawdopodobniej dlatego, że jest zbyt duże. Zwykle nie jest to problem z kluczem API. Usuń część obrazów lub załączników albo rozpocznij nową rozmowę.",
   "error.diagnosis.go_to_settings": "Przejdź do Ustawień",
   "error.diagnosis.image_aspect_ratio": "Załączony obraz jest zbyt szeroki lub zbyt wysoki dla wybranego modelu. Znajdź obraz w szczegółach błędu, a następnie przytnij go lub podziel przed ponowną próbą.",
   "error.diagnosis.image_input_rejected": "Dostawca odrzucił obraz jako dane wejściowe dla tego modelu. Wybierz model obsługujący obrazy, usuń obraz lub wyślij jego tekst.",

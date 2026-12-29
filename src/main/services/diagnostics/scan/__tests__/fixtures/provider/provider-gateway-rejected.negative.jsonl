@@ -1,0 +1,2 @@
+{"level":"error","message":"API gateway request error","error":{"name":"AI_APICallError","message":"API key has no access to this model","statusCode":403,"responseBody":"{\"error\":{\"message\":\"API key has no access to this model\"}}"},"module":"ApiGatewayErrors","process":"main","timestamp":"2026-12-20 10:02:00"}
+{"level":"error","message":"Preview failed for <h1>404 Not Found</h1>","module":"Preview","process":"renderer","timestamp":"2026-12-20 10:03:00"}

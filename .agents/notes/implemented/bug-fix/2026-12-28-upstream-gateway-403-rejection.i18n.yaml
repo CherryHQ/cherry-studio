@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-28-upstream-gateway-403-rejection.md
+2026-12-28-upstream-gateway-403-rejection.md: bc1d30ffb3974d404878d318426123fef7279caf
+2026-12-28-upstream-gateway-403-rejection.zh.md: 4c4f9f25ca74a854246e6362b466ec3a73558e72

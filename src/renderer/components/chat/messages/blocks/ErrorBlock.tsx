@@ -20,7 +20,8 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
-  isUnattributedClaudeCodeExit
+  isUnattributedClaudeCodeExit,
+  isUpstreamGatewayRejection
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
@@ -154,6 +155,7 @@ const ErrorMessage: React.FC<{
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
+    !isUpstreamGatewayRejection(error) &&
     !(errorStatus === 429 && category === 'quota') &&
     !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
   ) {

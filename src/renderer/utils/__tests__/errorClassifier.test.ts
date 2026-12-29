@@ -2,6 +2,7 @@ import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
+import { PROXY_403_ERROR_MESSAGE, PROXY_403_LARGE_REQUEST_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
@@ -1145,6 +1146,27 @@ required service tier.`
   it('classifies 401 as auth with providerId in navTarget', () => {
     const result = classifyError(makeError({ statusCode: 401 }), 'openai')
     expect(result.category).toBe('auth')
+  })
+
+  it.each([
+    ['direct chat', (message: string) => makeError({ statusCode: 403, message })],
+    ['Claude Code', (message: string) => makeError({ statusCode: 403, message: `API Error: 403 ${message}` })],
+    ['a runtime that drops the status', (message: string) => makeError({ message: `403: ${message}` })],
+    [
+      'a retry wrapper',
+      (message: string) => makeRetryError({ message: `Failed after 2 attempts. Last error: ${message}` })
+    ]
+  ])('explains an upstream gateway 403 relayed by %s', (_label, relay) => {
+    expect(classifyError(relay(PROXY_403_ERROR_MESSAGE), 'custom')).toEqual({
+      category: 'permission',
+      i18nKey: 'error.diagnosis.gateway_rejected',
+      navTarget: null
+    })
+    expect(classifyError(relay(PROXY_403_LARGE_REQUEST_ERROR_MESSAGE), 'custom')).toEqual({
+      category: 'payload',
+      i18nKey: 'error.diagnosis.gateway_rejected_too_large',
+      navTarget: null
+    })
   })
 
   // Permission — 403 means the key was accepted, so it must not read as "invalid API key".

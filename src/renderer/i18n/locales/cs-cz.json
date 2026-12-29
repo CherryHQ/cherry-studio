@@ -2075,6 +2075,8 @@
   "error.diagnosis.dsh": "Spuštění runtime agenta se nezdařilo. Zkuste to znovu; pokud se chyba opakuje, restartujte aplikaci",
   "error.diagnosis.dsh_route_conflict": "Trasa DeepSeek Harness je v konfliktu s místní konfigurací. Zkontrolujte nastavení DeepSeek Harness nebo vyberte model přímo od poskytovatele.",
   "error.diagnosis.free_model_unavailable": "Diagnóza pomocí AI je dočasně nedostupná",
+  "error.diagnosis.gateway_rejected": "Brána nebo firewall před poskytovatelem zablokovaly tento požadavek (HTTP 403). Obvykle nejde o problém s klíčem API. Zkontrolujte síť nebo proxy, případně kontaktujte poskytovatele.",
+  "error.diagnosis.gateway_rejected_too_large": "Brána před poskytovatelem zablokovala tento požadavek (HTTP 403), nejspíše proto, že je příliš velký. Obvykle nejde o problém s klíčem API. Odeberte některé obrázky nebo přílohy, případně zahajte novou konverzaci.",
   "error.diagnosis.go_to_settings": "Přejít do Nastavení",
   "error.diagnosis.image_aspect_ratio": "Přiložený obrázek je pro vybraný model příliš široký nebo vysoký. V podrobnostech chyby zjistěte, o který obrázek jde, a před opakováním jej ořízněte nebo rozdělte.",
   "error.diagnosis.image_input_rejected": "Poskytovatel u tohoto modelu odmítl obrazový vstup. Vyberte model podporující obrázky, odeberte obrázek nebo místo něj odešlete jeho text.",

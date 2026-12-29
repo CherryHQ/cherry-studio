@@ -2072,6 +2072,8 @@
   "error.diagnosis.dsh": "Die Agent-Laufzeit konnte nicht gestartet werden. Erneut versuchen oder die App neu starten, falls der Fehler weiterhin auftritt",
   "error.diagnosis.dsh_route_conflict": "Eine DeepSeek-Harness-Route steht im Konflikt mit der lokalen Konfiguration. Prüfen Sie die Einstellungen von DeepSeek Harness oder wählen Sie ein Modell direkt beim Anbieter.",
   "error.diagnosis.free_model_unavailable": "Die KI-Diagnose ist vorübergehend nicht verfügbar.",
+  "error.diagnosis.gateway_rejected": "Ein Gateway oder eine Firewall vor dem Anbieter hat diese Anfrage blockiert (HTTP 403). In der Regel liegt das nicht am API-Schlüssel. Prüfen Sie Ihre Netzwerk- oder Proxy-Einstellungen oder wenden Sie sich an den Anbieter.",
+  "error.diagnosis.gateway_rejected_too_large": "Ein Gateway vor dem Anbieter hat diese Anfrage blockiert (HTTP 403), höchstwahrscheinlich weil sie zu groß ist. In der Regel liegt das nicht am API-Schlüssel. Entfernen Sie einige Bilder oder Anhänge oder beginnen Sie eine neue Unterhaltung.",
   "error.diagnosis.go_to_settings": "Zu Einstellungen",
   "error.diagnosis.image_aspect_ratio": "Ein angehängtes Bild ist für das ausgewählte Modell zu breit oder zu hoch. Suchen Sie das Bild anhand der Fehlerdetails und schneiden oder teilen Sie es, bevor Sie es erneut versuchen.",
   "error.diagnosis.image_input_rejected": "Der Anbieter hat die Bildeingabe für dieses Modell abgelehnt. Wählen Sie ein Modell mit Bildunterstützung, entfernen Sie das Bild oder senden Sie stattdessen dessen Text.",

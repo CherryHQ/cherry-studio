@@ -2072,6 +2072,8 @@
   "error.diagnosis.dsh": "エージェントランタイムを起動できませんでした。再試行するか、問題が解決しない場合はアプリを再起動してください",
   "error.diagnosis.dsh_route_conflict": "DeepSeek Harness のルートがローカル設定と競合しています。DeepSeek Harness の設定を確認するか、プロバイダーのモデルを直接選択してください。",
   "error.diagnosis.free_model_unavailable": "AI診断は一時的に利用できません",
+  "error.diagnosis.gateway_rejected": "プロバイダーの手前にあるゲートウェイまたはファイアウォールがこのリクエストをブロックしました（HTTP 403）。通常、API キーの問題ではありません。ネットワークやプロキシの設定を確認するか、プロバイダーにお問い合わせください。",
+  "error.diagnosis.gateway_rejected_too_large": "プロバイダーの手前にあるゲートウェイがこのリクエストをブロックしました（HTTP 403）。リクエストが大きすぎることが原因と考えられ、通常、API キーの問題ではありません。画像や添付ファイルを減らすか、新しい会話を開始してください。",
   "error.diagnosis.go_to_settings": "設定へ移動",
   "error.diagnosis.image_aspect_ratio": "添付画像が選択したモデルには横長または縦長すぎます。エラーの詳細で該当する画像を確認し、切り抜くか分割してから再試行してください。",
   "error.diagnosis.image_input_rejected": "プロバイダーがこのモデルへの画像入力を拒否しました。画像対応モデルを選択するか、画像を削除するか、画像の代わりにそのテキストを送信してください。",

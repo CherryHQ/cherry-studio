@@ -2072,6 +2072,8 @@
   "error.diagnosis.dsh": "Il runtime dell'agente non è riuscito ad avviarsi. Riprova o riavvia l'app se il problema persiste",
   "error.diagnosis.dsh_route_conflict": "Una route di DeepSeek Harness è in conflitto con la configurazione locale. Controlla le impostazioni di DeepSeek Harness o seleziona un modello direttamente da un provider.",
   "error.diagnosis.free_model_unavailable": "La diagnosi IA è temporaneamente non disponibile",
+  "error.diagnosis.gateway_rejected": "Un gateway o un firewall davanti al provider ha bloccato questa richiesta (HTTP 403). Di solito non dipende dalla chiave API. Controlla la rete o il proxy, oppure contatta il provider.",
+  "error.diagnosis.gateway_rejected_too_large": "Un gateway davanti al provider ha bloccato questa richiesta (HTTP 403), molto probabilmente perché è troppo grande. Di solito non dipende dalla chiave API. Rimuovi alcune immagini o alcuni allegati, oppure avvia una nuova conversazione.",
   "error.diagnosis.go_to_settings": "Vai alle impostazioni",
   "error.diagnosis.image_aspect_ratio": "Un’immagine allegata è troppo larga o troppo alta per il modello selezionato. Individua l’immagine nei dettagli dell’errore, quindi ritagliala o dividila prima di riprovare.",
   "error.diagnosis.image_input_rejected": "Il fornitore ha rifiutato le immagini per questo modello. Scegli un modello che supporta le immagini, rimuovi l’immagine o invia il suo testo.",

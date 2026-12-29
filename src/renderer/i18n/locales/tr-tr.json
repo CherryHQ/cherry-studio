@@ -2072,6 +2072,8 @@
   "error.diagnosis.dsh": "Aracı çalışma zamanı başlatılamadı. Yeniden deneyin; sorun devam ederse uygulamayı yeniden başlatın",
   "error.diagnosis.dsh_route_conflict": "Bir DeepSeek Harness rotası yerel yapılandırmayla çakışıyor. DeepSeek Harness ayarlarını kontrol edin veya doğrudan bir sağlayıcı modeli seçin.",
   "error.diagnosis.free_model_unavailable": "Yapay zekâ tanılaması geçici olarak kullanılamıyor",
+  "error.diagnosis.gateway_rejected": "Sağlayıcının önündeki bir ağ geçidi veya güvenlik duvarı bu isteği engelledi (HTTP 403). Bu genellikle bir API anahtarı sorunu değildir. Ağınızı veya proxy ayarlarınızı kontrol edin ya da sağlayıcıyla iletişime geçin.",
+  "error.diagnosis.gateway_rejected_too_large": "Sağlayıcının önündeki bir ağ geçidi, büyük olasılıkla çok büyük olduğu için bu isteği engelledi (HTTP 403). Bu genellikle bir API anahtarı sorunu değildir. Bazı görselleri veya ekleri kaldırın ya da yeni bir sohbet başlatın.",
   "error.diagnosis.go_to_settings": "Ayarlara Git",
   "error.diagnosis.image_aspect_ratio": "Ekli bir görsel seçilen model için çok geniş veya çok uzun. Hata ayrıntılarından görseli bulun, ardından yeniden denemeden önce kırpın ya da bölün.",
   "error.diagnosis.image_input_rejected": "Sağlayıcı bu model için görsel girdisini reddetti. Görselleri destekleyen bir model seçin, görseli kaldırın veya onun yerine görseldeki metni gönderin.",

@@ -5,7 +5,9 @@ import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
   isAutoToolChoiceUnsupported,
-  isCompactionContentFilterError
+  isCompactionContentFilterError,
+  PROXY_403_ERROR_MESSAGE,
+  PROXY_403_LARGE_REQUEST_ERROR_MESSAGE
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -297,6 +299,11 @@ function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit
   return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
 
+/** A gateway in front of the provider refused the request; the API key was never judged. */
+export function isUpstreamGatewayRejection(error?: SerializedError): boolean {
+  return !!error?.message?.includes(PROXY_403_ERROR_MESSAGE)
+}
+
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
   const authentication = getProviderAuthenticationFailure(error)
   if (authentication) {
@@ -331,6 +338,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       i18nKey: 'error.diagnosis.compaction_content_filtered',
       navTarget: null
     }
+  }
+  // Agent runtimes and retry wrappers relay only the message text, so it is the one signal every path keeps.
+  if (isUpstreamGatewayRejection(error)) {
+    return error.message?.includes(PROXY_403_LARGE_REQUEST_ERROR_MESSAGE)
+      ? { category: 'payload', i18nKey: 'error.diagnosis.gateway_rejected_too_large', navTarget: null }
+      : { category: 'permission', i18nKey: 'error.diagnosis.gateway_rejected', navTarget: null }
   }
   if (
     providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
