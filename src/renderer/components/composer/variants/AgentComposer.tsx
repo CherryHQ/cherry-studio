@@ -405,9 +405,11 @@ const AgentComposerRoot = ({
     launchSeedRef.current = { instanceKey: scopedComposerInstanceKey, draft }
   }
   const { draft: launchSeed } = launchSeedRef.current
-  // The submitting composer stays read-only so clearing the launch cannot erase the ordinary cache;
-  // a remount that restores that ordinary draft may persist it again while the launch remains queued.
-  const draftPersistenceEnabled = launchOptions === undefined || launchIdentityRef.current.ordinaryDraftRestored
+  // Once a non-editing launch is queued, hand ownership back to the ordinary draft cache.
+  const draftPersistenceEnabled =
+    launchOptions === undefined ||
+    launchIdentityRef.current.ordinaryDraftRestored ||
+    (launchIdentityRef.current.queued && !launchOptions.editing)
 
   useEffect(() => {
     if (!draftPersistenceEnabled) return
@@ -1004,7 +1006,7 @@ const AgentComposerInner = ({
   )
   const [shouldValidateSkills, setShouldValidateSkills] = useState(initialDraft.shouldValidateSkills)
   const [hasUnsentLaunch, setHasUnsentLaunch] = useState(!mayEditOrdinaryDraft)
-  const draftPersistenceEnabled = mayEditOrdinaryDraft && !hasUnsentLaunch
+  const draftPersistenceEnabled = !hasUnsentLaunch && !launchOptions?.editing
   const {
     temporaryDraft,
     setTemporaryDraft,
@@ -1383,7 +1385,7 @@ const AgentComposerInner = ({
 
   const handleDocumentChange = useCallback(
     (draft: ComposerSerializedDraft) => {
-      if (isInputHistoryActive && !draftBinding.isCurrent()) {
+      if (ordinaryDraftPersistenceEnabled && isInputHistoryActive && !draftBinding.isCurrent()) {
         setTemporaryDraft(draft)
         return
       }
@@ -1701,11 +1703,13 @@ const AgentComposerInner = ({
     topicId: sessionTopicId,
     enabled: !launchOptions?.editing,
     replaceDraft: (nextText) => {
-      if (queuedEdit && draftPersistenceEnabled) {
-        if (composerDraftService.read(draftCacheKey) !== revision) return
-        releaseFollowupEditRef.current()
-        resetHistoryIndex()
-        writeAgentDraftCache(draftCacheKey, {
+      cancelGeneratedText()
+      releaseFollowupEditRef.current()
+      resetHistoryIndex()
+      inputHistoryToolsRef.current = null
+      if (draftPersistenceEnabled) {
+        if (queuedEdit && composerDraftService.read(draftCacheKey) !== revision) return
+        const nextDraft = {
           text: nextText,
           tokens: [],
           files: [],
@@ -1713,15 +1717,18 @@ const AgentComposerInner = ({
           commandIntent: commandIntentFor(nextText),
           agentId,
           workspaceKey
-        })
+        }
+        draftBinding.acknowledge(writeAgentDraftCache(draftCacheKey, nextDraft))
+        applyOrdinaryDraft(restoreAgentDraft(nextDraft, { workspaceKey, agentId }))
         return
       }
-      cancelGeneratedText()
-      releaseFollowupEditRef.current()
       actionsRef.current.replaceDraft({ text: nextText, tokens: [] })
       handleDocumentChange({ text: nextText, tokens: [] })
       setFiles([])
       setSelectedSkills([])
+      resetKnowledgeBaseDraftScope([])
+      setSelectedKnowledgeBases([])
+      setShouldValidateSkills(false)
     }
   })
 
@@ -2094,24 +2101,33 @@ const AgentComposerInner = ({
     if (!composerMountedRef.current) return
     if (queuedEditRef.current) {
       consumeFollowupEditRef.current()
-    } else if (draftPersistenceEnabled) {
+    } else if (!launchOptions?.editing) {
+      setHasUnsentLaunch(false)
+      draftBinding.acknowledge(composerDraftService.read(draftCacheKey))
       applyOrdinaryDraft(readAgentDraftCache(draftCacheKey, { workspaceKey, agentId }))
     } else {
       setHasUnsentLaunch(false)
+      actionsRef.current.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false, resetHistory: true })
       setTemporaryDraft({ text: '', tokens: [] })
       setFiles([])
       setSelectedSkills([])
+      resetKnowledgeBaseDraftScope([])
+      setSelectedKnowledgeBases([])
       setShouldValidateSkills(false)
       resetHistoryIndex()
       inputHistoryToolsRef.current = null
     }
   }, [
+    actionsRef,
     agentId,
     applyOrdinaryDraft,
+    draftBinding,
     draftCacheKey,
-    draftPersistenceEnabled,
+    launchOptions?.editing,
     resetHistoryIndex,
+    resetKnowledgeBaseDraftScope,
     setFiles,
+    setSelectedKnowledgeBases,
     workspaceKey,
     setTemporaryDraft,
     queuedEditRef
@@ -2340,6 +2356,8 @@ const AgentComposerInner = ({
       const knowledgeBaseIds = supportsKnowledgeBases
         ? (submitted?.knowledgeBaseIds ?? selectedKnowledgeBasesInScope.map((base) => base.id))
         : []
+      let optimisticClearExecuted = false
+      let optimisticClearedRevision: AgentComposerDraftCache | undefined
       const accept = () =>
         composerDraftService.afterComposition(draftCacheKey, () => {
           if (!ordinary) {
@@ -2347,7 +2365,8 @@ const AgentComposerInner = ({
             return
           }
           if (composerDraftService.read(draftCacheKey) !== submitted) return
-          writeAgentDraftCache(draftCacheKey, {
+          optimisticClearExecuted = true
+          optimisticClearedRevision = writeAgentDraftCache(draftCacheKey, {
             text: '',
             tokens: [],
             files: [],
@@ -2435,7 +2454,6 @@ const AgentComposerInner = ({
           ? readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
           : undefined
       if (backup) accept()
-      const cleared = backup && composerDraftService.read(draftCacheKey)
       let sent = false
       directSendInFlightRef.current = true
       setIsDirectSending(!backup)
@@ -2445,11 +2463,31 @@ const AgentComposerInner = ({
       } finally {
         if (!sent && backup)
           composerDraftService.afterComposition(draftCacheKey, () => {
+            if (!optimisticClearExecuted) return
+            const currentRaw = composerDraftService.read(draftCacheKey)
             const current = readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
-            writeAgentDraftCache(
-              draftCacheKey,
-              composerDraftService.read(draftCacheKey) === cleared ? backup : appendAgentDraft(current, backup)
+            const nonKbCurrent = excludeComposerDraftTokens(current, (token) => token.kind === 'knowledge')
+            const untouchedAfterClear =
+              currentRaw === optimisticClearedRevision ||
+              (!nonKbCurrent.text.trim() && nonKbCurrent.tokens.length === 0 && current.files.length === 0)
+            if (untouchedAfterClear) {
+              writeAgentDraftCache(draftCacheKey, backup)
+              return
+            }
+            const currentKbTokenIds = new Set(
+              current.tokens.filter((token) => token.kind === 'knowledge').map((token) => token.id)
             )
+            const dedupedBackup =
+              currentKbTokenIds.size > 0
+                ? {
+                    ...backup,
+                    ...excludeComposerDraftTokens(
+                      backup,
+                      (token) => token.kind === 'knowledge' && currentKbTokenIds.has(token.id)
+                    )
+                  }
+                : backup
+            writeAgentDraftCache(draftCacheKey, appendAgentDraft(current, dedupedBackup))
           })
         if (!sent) reject()
         directSendInFlightRef.current = false

@@ -1,4 +1,13 @@
-import { use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
+import {
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore
+} from 'react'
 
 import { ActivityLifecycleContext } from '@renderer/components/layout/KeepAliveActivity'
 import { type ComposerDraftKey, composerDraftService } from '@renderer/services/ComposerDraftService'
@@ -28,24 +37,27 @@ export function useComposerDraftBinding<K extends ComposerDraftKey>(
   }, [activity, key])
 
   const read = useCallback(() => composerDraftService.read(key), [key])
-  const binding = useMemo(() => {
-    let projected = read()
-    let finishComposition: (() => void) | undefined
-    return {
-      isCurrent: () => projected === read(),
+  const projectedRef = useRef<{ key: K; value: InferUseCacheValue<K> | undefined }>({ key, value: read() })
+  if (projectedRef.current.key !== key) projectedRef.current = { key, value: read() }
+  const finishCompositionRef = useRef<(() => void) | undefined>(undefined)
+
+  const binding = useMemo(
+    () => ({
+      isCurrent: () => projectedRef.current.key === key && projectedRef.current.value === read(),
       onCompositionChange(composing: boolean) {
-        if (composing) finishComposition ??= composerDraftService.beginComposition(key)
+        if (composing) finishCompositionRef.current ??= composerDraftService.beginComposition(key)
         else {
-          const finish = finishComposition
-          finishComposition = undefined
+          const finish = finishCompositionRef.current
+          finishCompositionRef.current = undefined
           finish?.()
         }
       },
       acknowledge: (stored: InferUseCacheValue<K> | undefined) => {
-        projected = stored
+        projectedRef.current = { key, value: stored }
       }
-    }
-  }, [key, read])
+    }),
+    [key, read]
+  )
   useLayoutEffect(() => () => binding.onCompositionChange(false), [binding])
 
   const projectLatest = useEffectEvent(project)

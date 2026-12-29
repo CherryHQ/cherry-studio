@@ -76,6 +76,8 @@ export function useComposerKnowledgeBaseScope({
   const effectiveDraftScopeKey = draftScopeKey ?? scopeKey
   const effectiveDraftScopeKeyRef = useRef(effectiveDraftScopeKey)
   effectiveDraftScopeKeyRef.current = effectiveDraftScopeKey
+  const scopeKeyRef = useRef(scopeKey)
+  scopeKeyRef.current = scopeKey
   const selectedKnowledgeBasesScopeKeyRef = useRef<string | null>(remountsOnScopeChange ? scopeKey : null)
   const lastDraftScopeKeyRef = useRef(effectiveDraftScopeKey)
   const knowledgeBaseIdsRef = useRef([...initialKnowledgeBaseIds])
@@ -160,6 +162,8 @@ export function useComposerKnowledgeBaseScope({
    */
   const restoreKnowledgeBaseSelection = useCallback(
     (baseIds: readonly string[]) => {
+      // Mark the current scope synchronized so the passive scope-change effect does not wipe this restore.
+      selectedKnowledgeBasesScopeKeyRef.current = scopeKeyRef.current
       const wanted = new Set(baseIds)
       setSelectedKnowledgeBases(selectableKnowledgeBases.filter((base) => wanted.has(base.id)))
     },

@@ -84,6 +84,7 @@ class ComposerDraftService {
       pending.revision = revision
       pending.images.add(fileId)
     }
+    return revision
   }
 
   protectEdit(key: ComposerDraftKey) {

@@ -27,6 +27,7 @@ import type * as ChatWriteContextModule from '@renderer/hooks/chat/ChatWriteCont
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
@@ -7168,6 +7169,29 @@ describe('ChatComposer', () => {
       expect(dock().items).toEqual(originals)
     })
 
+    it('exits input history preview when a leased queued item is removed', async () => {
+      seedInputHistory(['history item'])
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('ordinary draft'))
+      await edit(originals[0].id)
+      act(() => {
+        expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
+      })
+      expect(mocks.surfaceProps?.text).toBe('history item')
+
+      act(() => {
+        dock().onRemove(originals[0].id)
+      })
+
+      await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+      let navigated = true
+      act(() => {
+        navigated = mocks.surfaceProps?.onInputHistoryNavigate?.('down') ?? false
+      })
+      expect(navigated).toBe(false)
+      expect(mocks.surfaceProps?.text).toBe('ordinary draft')
+    })
+
     it('discards a generated image when its queued edit has been replaced during the read', async () => {
       mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
       const { originals, edit } = await setup()
@@ -8625,5 +8649,268 @@ describe('ChatComposer', () => {
       reasoningEffort: 'high',
       compact: true
     })
+  })
+
+  it('clears selected knowledge bases when profile prefill replaces an ordinary draft', async () => {
+    const kb = { id: 'kb-prefill', name: 'Prefill KB' } as KnowledgeBase
+    const kbToken: ComposerSerializedToken = {
+      id: `knowledge:${kb.id}`,
+      kind: 'knowledge',
+      label: kb.name,
+      index: 0,
+      textOffset: 0
+    }
+    mocks.knowledgeBases = [kb]
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
+            text: 'old draft',
+            tokens: [kbToken],
+            files: [],
+            knowledgeBaseIds: [kb.id],
+            mentionedModelIds: [],
+            modelMultiSelectMode: false
+          }
+        ]
+      ]
+    })
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([kb]))
+
+    vi.mocked(popup.confirm).mockClear().mockResolvedValueOnce(true)
+    await act(async () => {
+      mocks.eventListeners.get('PREFILL_COMPOSER')?.({ topicId: topic.id, text: 'prefilled prompt' })
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('prefilled prompt')
+    expect(mocks.selectedKnowledgeBases).toEqual([])
+    expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: 'prefilled prompt',
+      tokens: [],
+      knowledgeBaseIds: []
+    })
+  })
+
+  it('preserves destination knowledge bases when switching topics in place out of history preview', async () => {
+    const kb2 = { id: 'kb-2', name: 'KB Two' } as KnowledgeBase
+    const kb2Token: ComposerSerializedToken = {
+      id: `knowledge:${kb2.id}`,
+      kind: 'knowledge',
+      label: kb2.name,
+      index: 0,
+      textOffset: 0
+    }
+    mocks.knowledgeBases = [kb2]
+    mocks.knowledgeBasesLoading = false
+    seedInputHistory(['recalled prompt'])
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-2',
+          {
+            text: 'topic two draft',
+            tokens: [kb2Token],
+            files: [],
+            knowledgeBaseIds: [kb2.id],
+            mentionedModelIds: [],
+            modelMultiSelectMode: false
+          }
+        ]
+      ]
+    })
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    act(() => {
+      mocks.surfaceProps?.onInputHistoryNavigate?.('up')
+    })
+    expect(mocks.surfaceProps?.text).toBe('recalled prompt')
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([kb2]))
+    expect(mocks.surfaceProps?.text).toBe('topic two draft')
+    expect(cacheService.get('chat.composer_draft.topic-2')).toMatchObject({
+      text: 'topic two draft',
+      knowledgeBaseIds: [kb2.id]
+    })
+  })
+
+  it('preserves identical saved mentionedModelIds when switching topics in place', async () => {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-1',
+          {
+            text: 'draft one',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [modelB.id],
+            modelMultiSelectMode: false
+          }
+        ],
+        [
+          'chat.composer_draft.topic-2',
+          {
+            text: 'draft two',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [modelB.id],
+            modelMultiSelectMode: false
+          }
+        ]
+      ]
+    })
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+
+    view.rerender(<ChatHomeComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft two'))
+    await waitFor(() => expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B'))
+  })
+
+  it('exits input history when editing a recalled entry inside a message edit after a peer ordinary update', async () => {
+    seedInputHistory(['history line'])
+    const message = { id: 'edit-peer', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
+    render(
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'original edit' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    act(() => mocks.surfaceProps?.onTextChange('ordinary one'))
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    expect(mocks.surfaceProps?.text).toBe('original edit')
+
+    // Peer tab updates the ordinary draft while message edit is active.
+    act(() => {
+      composerDraftService.write('chat.composer_draft.topic-1', {
+        text: 'peer ordinary update',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        mentionedModelIds: [],
+        modelMultiSelectMode: false
+      })
+    })
+
+    act(() => {
+      mocks.surfaceProps?.onInputHistoryNavigate?.('up')
+    })
+    expect(mocks.surfaceProps?.text).toBe('history line')
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('history line edited')
+    })
+    expect(mocks.surfaceProps?.text).toBe('history line edited')
+
+    // History mode must have exited so ArrowDown does not discard the edit.
+    let navigated = true
+    act(() => {
+      navigated = mocks.surfaceProps?.onInputHistoryNavigate?.('down') ?? false
+    })
+    expect(navigated).toBe(false)
+    expect(mocks.surfaceProps?.text).toBe('history line edited')
+  })
+
+  it('keeps an in-flight generated image during history preview typing and preserves undo on ordinary image append', async () => {
+    mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    seedInputHistory(['history item'])
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.eventListeners.has('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')).toBe(true))
+
+    // Ordinary-mode image append should not reset ProseMirror undo history.
+    mocks.replaceDraft.mockClear()
+    const addOrdinaryReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')! as (
+      payload: unknown
+    ) => Promise<void>
+    await act(async () => {
+      await addOrdinaryReference({
+        topicId: topic.id,
+        url: 'data:image/png;base64,AAAA',
+        name: 'ordinary.png'
+      })
+    })
+    expect(mocks.files).toMatchObject([{ origin_name: 'ordinary.png' }])
+    expect(mocks.replaceDraft).toHaveBeenLastCalledWith(expect.anything(), { emitUpdate: false, resetHistory: false })
+
+    // History-preview in-flight image read should survive typing inside the preview.
+    const read = createDeferred<{ content: Uint8Array; mime: string }>()
+    const prevImpl = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation((route: string, input: unknown) =>
+      route === 'file.read' ? read.promise : prevImpl?.(route, input)
+    )
+    act(() => {
+      expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
+    })
+    expect(mocks.surfaceProps?.text).toBe('history item')
+    const addReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')! as (
+      payload: unknown
+    ) => Promise<void>
+    let pending!: Promise<void>
+    act(() => {
+      pending = addReference({
+        topicId: topic.id,
+        url: 'file:///tmp/preview.png',
+        name: 'preview.png'
+      })
+    })
+    // Simulate typing in a peer-diverged history preview before the file read completes.
+    act(() => {
+      composerDraftService.write('chat.composer_draft.topic-1', {
+        text: 'peer change',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        mentionedModelIds: [],
+        modelMultiSelectMode: false
+      })
+    })
+    expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('peer change')
+    act(() => {
+      mocks.surfaceProps?.onTextChange('history item + typed')
+    })
+    expect(mocks.surfaceProps?.text).toBe('history item + typed')
+    expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('peer change')
+    await act(async () => {
+      read.resolve({ content: new Uint8Array([137, 80, 78, 71]), mime: 'image/png' })
+      await pending
+    })
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(ipcRequestMock).toHaveBeenCalledWith('file.read', expect.anything())
+    expect(mocks.files).toEqual([expect.objectContaining({ origin_name: 'preview.png' })])
+  })
+
+  it('keeps modelMultiSelectMode ON/OFF consistent between originating and reopened views', async () => {
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1'))
+    act(() => mocks.surfaceProps?.onTextChange('hello'))
+
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    view.unmount()
+
+    const reopened = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+
+    fireEvent.click(screen.getByText('clear model selection'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '0')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    reopened.unmount()
   })
 })

@@ -29,6 +29,7 @@ import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -8512,5 +8513,270 @@ describe('AgentComposer', () => {
     })
 
     expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears selected knowledge bases when profile prefill replaces an ordinary Agent draft', async () => {
+    mocks.knowledgeBases = [knowledgeBaseOne]
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_session-1',
+          {
+            text: 'old agent draft',
+            tokens: [knowledgeBaseToken(knowledgeBaseOne)],
+            files: [],
+            knowledgeBaseIds: [knowledgeBaseOne.id],
+            workspaceKey: '',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
+    })
+
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBaseOne]))
+
+    vi.mocked(popup.confirm).mockClear().mockResolvedValueOnce(true)
+    await act(async () => {
+      await EventEmitter.emit(EVENT_NAMES.PREFILL_COMPOSER, {
+        topicId: 'agent-session:session-1',
+        text: 'prefilled agent prompt'
+      })
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('prefilled agent prompt')
+    expect(mocks.selectedKnowledgeBases).toEqual([])
+    expect(cacheService.get('agent.composer_draft.session_session-1')).toMatchObject({
+      text: 'prefilled agent prompt',
+      tokens: [],
+      knowledgeBaseIds: []
+    })
+  })
+
+  it('does not duplicate knowledge base tokens or peer IME text on workspace provisioning rollback', async () => {
+    mocks.knowledgeBases = [knowledgeBaseOne]
+    const kbPrompt = 'KB1_PROMPT'
+    const kbTok = { ...knowledgeBaseToken(knowledgeBaseOne), promptText: kbPrompt, textOffset: 0, index: 0 }
+
+    // Case A: Untouched after optimistic clear where runtime re-materializes the retained KB chip.
+    const acceptanceA = createDeferred<boolean>()
+    mocks.sendMessage.mockImplementationOnce(() => acceptanceA.promise)
+    agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
+      pluginId: 'example',
+      provisionerId: 'example',
+      labelKey: 'label',
+      options: {}
+    })
+    try {
+      const view = render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      act(() => {
+        mocks.setSelectedKnowledgeBases([knowledgeBaseOne])
+        mocks.surfaceProps?.onDraftChange?.({ text: `${kbPrompt} first`, tokens: [kbTok] })
+      })
+
+      let submitted!: Promise<void>
+      act(() => {
+        submitted = mocks.surfaceProps!.onSendDraft({ text: `${kbPrompt} first`, tokens: [kbTok] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+
+      // Simulate ComposerSurfaceRuntime re-inserting the retained KB chip into the cleared editor.
+      act(() => {
+        mocks.surfaceProps?.onDraftChange?.({ text: kbPrompt, tokens: [kbTok] })
+      })
+
+      await act(async () => {
+        acceptanceA.resolve(false)
+        await submitted
+      })
+
+      expect(mocks.surfaceProps?.text).toBe(`${kbPrompt} first`)
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.tokens).toHaveLength(1)
+
+      // Case B: User types new text alongside the retained KB chip during provisioning failure.
+      const acceptanceB = createDeferred<boolean>()
+      mocks.sendMessage.mockImplementationOnce(() => acceptanceB.promise)
+      let submittedB!: Promise<void>
+      act(() => {
+        submittedB = mocks.surfaceProps!.onSendDraft({ text: `${kbPrompt} first`, tokens: [kbTok] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(2))
+      act(() => {
+        mocks.surfaceProps?.onDraftChange?.({ text: `${kbPrompt} new edits`, tokens: [kbTok] })
+      })
+      await act(async () => {
+        acceptanceB.resolve(false)
+        await submittedB
+      })
+
+      expect(mocks.surfaceProps?.text).toBe(`${kbPrompt} new edits\nfirst`)
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.tokens).toHaveLength(1)
+
+      // Case C: Peer tab IME-composing defers optimistic clear and commits newer text; failure must not duplicate.
+      const acceptanceC = createDeferred<boolean>()
+      mocks.sendMessage.mockImplementationOnce(() => acceptanceC.promise)
+      act(() => {
+        mocks.setSelectedKnowledgeBases([])
+        mocks.surfaceProps?.onDraftChange?.({ text: 'orig', tokens: [] })
+      })
+      const endPeerComposition = composerDraftService.beginComposition('agent.composer_draft.session_session-1')
+      let submittedC!: Promise<void>
+      act(() => {
+        submittedC = mocks.surfaceProps!.onSendDraft({ text: 'orig', tokens: [] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(3))
+      act(() => {
+        composerDraftService.write('agent.composer_draft.session_session-1', {
+          text: 'orig peer',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          workspaceKey: '',
+          agentId: 'agent-1'
+        })
+        endPeerComposition()
+      })
+      await act(async () => {
+        acceptanceC.resolve(false)
+        await submittedC
+      })
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('orig peer')
+      view.unmount()
+    } finally {
+      agentWorkspaceProvisioningService.reset()
+    }
+  })
+
+  it('reveals ordinary draft and preserves typing when a non-editing launch is queued while streaming', async () => {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_feedback-session',
+          {
+            text: 'existing ordinary draft',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            workspaceKey: '',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
+    })
+    const initialDraft = { text: 'Launch instruction', tokens: [] }
+    const onSent = vi.fn()
+    const Harness = () => {
+      const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
+      const [sent, setSent] = useState(false)
+      return (
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="feedback-session"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={!sent}
+          launchOptions={
+            !sent
+              ? {
+                  initialDraft,
+                  queuedItemId,
+                  onQueued: setQueuedItemId,
+                  onSent: () => {
+                    onSent()
+                    setSent(true)
+                  }
+                }
+              : undefined
+          }
+        />
+      )
+    }
+
+    render(<Harness />)
+    expect(mocks.surfaceProps?.text).toBe('Launch instruction')
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'Launch instruction', tokens: [] })
+    })
+
+    // Ordinary draft is revealed immediately after queuing the launch.
+    expect(mocks.surfaceProps?.text).toBe('existing ordinary draft')
+
+    // User types while launch is still queued; typing must persist and survive drain/onSent.
+    act(() => {
+      mocks.surfaceProps?.onTextChange('existing ordinary draft + follow-up typing')
+    })
+    expect(cacheService.get('agent.composer_draft.session_feedback-session')?.text).toBe(
+      'existing ordinary draft + follow-up typing'
+    )
+
+    await act(async () => {
+      await followupQueue.drain('agent-session:feedback-session')
+    })
+    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1))
+    expect(mocks.surfaceProps?.text).toBe('existing ordinary draft + follow-up typing')
+  })
+
+  it('exits input history when editing a recalled entry inside a queued edit after a peer ordinary update', async () => {
+    seedInputHistory(['history entry'])
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming
+      />
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued row', tokens: [] })
+    })
+    const dock = getQueueDock()
+    await act(async () => {
+      await dock.props.onEdit(dock.props.items[0].id)
+    })
+    expect(mocks.surfaceProps?.text).toBe('queued row')
+
+    act(() => {
+      composerDraftService.write('agent.composer_draft.session_session-1', {
+        text: 'peer ordinary draft',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        workspaceKey: '',
+        agentId: 'agent-1'
+      })
+    })
+
+    act(() => {
+      mocks.surfaceProps?.onInputHistoryNavigate?.('up')
+    })
+    expect(mocks.surfaceProps?.text).toBe('history entry')
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('history entry edited')
+    })
+    let navigated = true
+    act(() => {
+      navigated = mocks.surfaceProps?.onInputHistoryNavigate?.('down') ?? false
+    })
+    expect(navigated).toBe(false)
+    expect(mocks.surfaceProps?.text).toBe('history entry edited')
   })
 })

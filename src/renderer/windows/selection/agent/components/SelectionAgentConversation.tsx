@@ -45,11 +45,12 @@ import { SelectionAgentHeader } from './SelectionAgentHeader'
 const logger = loggerService.withContext('SelectionAgentConversation')
 
 const NO_RESERVED_MESSAGES: CherryUIMessage[] = []
-// Even with the composer's bottom margin, so the small window has one inset on every edge.
+
 function hasDraftContent(draft: AgentComposerDraftCache | undefined) {
   return Boolean(draft && (draft.text.trim() || draft.tokens.length || draft.files.length))
 }
 
+// Even with the composer's bottom margin, so the small window has one inset on every edge.
 const SIDE_PADDING_PX = 12
 // Ends message text at the composer's send button, balancing the avatar column on the left.
 const MESSAGE_END_INSET_PX = 12

@@ -153,14 +153,22 @@ export function useChatMentionedModels({
       setMentionedModelMultiSelectMode(nextEnabled)
 
       if (nextEnabled) {
+        if (mentionedModelsRef.current.length === 0 && mentionedModelSelectorValueRef.current.length > 0) {
+          setMentionedModels(mentionedModelSelectorValueRef.current)
+        }
         return
       }
 
       const collapsedModels = mentionedModelSelectorValueRef.current.slice(0, 1)
-      setMentionedModelSelectorValue(collapsedModels)
-      setMentionedModels(collapsedModels)
+      if (collapsedModels.length > 0) {
+        setMentionedModelSelectorValue(collapsedModels)
+        setMentionedModels(collapsedModels)
+      } else {
+        setMentionedModelSelectorValue(runtimeModel ? [runtimeModel] : [])
+        setMentionedModels([])
+      }
     },
-    [setMentionedModels, topicId, selectedAssistantId]
+    [runtimeModel, setMentionedModels, topicId, selectedAssistantId]
   )
 
   const handleMentionedModelSelectorRestore = useCallback(() => {

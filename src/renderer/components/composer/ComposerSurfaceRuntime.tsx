@@ -1750,7 +1750,10 @@ export default function ComposerSurfaceRuntime({
       COMPOSITION_END_NOTIFY_TIMER_KEY,
       () => {
         const editor = editorRef.current
-        if (!editor || editor.isDestroyed) return
+        if (!editor || editor.isDestroyed) {
+          compositionChangeRef.current?.(false)
+          return
+        }
         // Typing fast enough starts the next composition before this fires; announcing "not composing"
         // then would run the close checks against a half-typed pinyin.
         if (editor.view.composing) return
@@ -1762,6 +1765,9 @@ export default function ComposerSurfaceRuntime({
       COMPOSITION_END_SETTLE_MS
     )
   }, [compositionChangeRef, setTimeoutTimer])
+
+  // Release any active composition lock if the runtime remounts mid-composition (e.g. preview toggle).
+  useEffect(() => () => compositionChangeRef.current?.(false), [compositionChangeRef])
 
   const memoizedEditorProps = useMemo(
     () => ({

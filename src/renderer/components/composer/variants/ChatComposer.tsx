@@ -848,7 +848,7 @@ const ChatComposerInner = ({
   }, [])
 
   const projectDraft = useCallback(
-    (nextDraft: ChatComposerDraftCache) => {
+    (nextDraft: ChatComposerDraftCache, options?: { scopeChanged?: boolean }) => {
       resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
       restoreKnowledgeBaseSelection(nextDraft.knowledgeBaseIds)
       const selection = mentionedModelDraftRef.current
@@ -860,7 +860,7 @@ const ChatComposerInner = ({
         mentionedModelIds: nextDraft.mentionedModelIds,
         modelMultiSelectMode: nextDraft.modelMultiSelectMode
       }
-      if (useMentionedModelSelector && (changed || queuedEditId || editingMessage)) {
+      if (useMentionedModelSelector && (changed || options?.scopeChanged || queuedEditId || editingMessage)) {
         if (nextDraft.mentionedModelIds.length || nextDraft.modelMultiSelectMode)
           setIsMentionedModelDraftHydrated(false)
         else restoreMentionedModelSelector()
@@ -954,18 +954,12 @@ const ChatComposerInner = ({
     (enabled: boolean) => {
       if (!isInputHistoryActive)
         storeModelSelection(
-          enabled ? mentionedModelsRef.current : mentionedModelSelectorValueRef.current.slice(0, 1),
+          enabled ? mentionedModelSelectorValueRef.current : mentionedModelSelectorValueRef.current.slice(0, 1),
           enabled
         )
       changeMentionedModelMultiSelectMode(enabled)
     },
-    [
-      changeMentionedModelMultiSelectMode,
-      isInputHistoryActive,
-      mentionedModelsRef,
-      mentionedModelSelectorValueRef,
-      storeModelSelection
-    ]
+    [changeMentionedModelMultiSelectMode, isInputHistoryActive, mentionedModelSelectorValueRef, storeModelSelection]
   )
   const handleMentionedModelSelectorRestore = useCallback(() => {
     storeModelSelection([], false)
@@ -1002,6 +996,7 @@ const ChatComposerInner = ({
             : EMPTY_MODELS
   const supportsImageInput = effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(isVisionModel)
   const supportsImageInputRef = useLatest(supportsImageInput)
+  const tRef = useLatest(t)
   const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined
   // Multi-select submits to every selected model, so any Codex model in the set can hit the sign-in wall (#26931).
   const codexProvider =
@@ -1243,7 +1238,7 @@ const ChatComposerInner = ({
 
   const handleDocumentChange = useCallback(
     (draft: ComposerSerializedDraft) => {
-      if (isInputHistoryActive && !draftBinding.isCurrent()) {
+      if (isInputHistoryActive && !editingMessage && !queuedEditId && !draftBinding.isCurrent()) {
         setTemporaryDraft(draft)
         return
       }
@@ -1297,7 +1292,7 @@ const ChatComposerInner = ({
     setIsExpanded(false)
     setFastMode(false)
 
-    projectDraft(readChatDraftCache(nextScopeKey))
+    projectDraft(readChatDraftCache(nextScopeKey), { scopeChanged: true })
   })
 
   useLayoutEffect(() => {
@@ -1594,7 +1589,7 @@ const ChatComposerInner = ({
   }, [actionsRef, layerActive, streamScopeKey])
 
   const imageEditTarget = isInputHistoryActive
-    ? temporaryDraft
+    ? 'history'
     : (editingMessageForCurrentTopic?.editingSessionId ?? queuedEditId)
   useLayoutEffect(() => {
     if (!layerActive) return
@@ -1643,19 +1638,24 @@ const ChatComposerInner = ({
             index: current.tokens.length,
             textOffset: current.text.length
           }
-          composerDraftService.appendChatImage(
-            draftCacheKey,
-            {
-              ...current,
-              files: [...current.files, attachment],
-              tokens: [...current.tokens, token]
-            },
-            attachment.fileTokenSourceId
-          )
+          const nextDraft = {
+            ...current,
+            files: [...current.files, attachment],
+            tokens: [...current.tokens, token]
+          }
+          const stored = composerDraftService.appendChatImage(draftCacheKey, nextDraft, attachment.fileTokenSourceId)
+          if (active && composerMountedRef.current && activeDraftScopeKeyRef.current === draftCacheScopeKey) {
+            draftBinding.acknowledge(stored)
+            setFiles(nextDraft.files)
+            actionsRef.current.replaceDraft(
+              { text: nextDraft.text, tokens: nextDraft.tokens },
+              { emitUpdate: false, resetHistory: false }
+            )
+          }
         })
       } catch (error) {
         logger.error('Failed to add generated image as a composer reference', error as Error)
-        toast.error(t('common.error'))
+        toast.error(tRef.current('common.error'))
       }
     })
     return () => {
@@ -1663,6 +1663,8 @@ const ChatComposerInner = ({
       unsubscribe()
     }
   }, [
+    actionsRef,
+    draftBinding,
     draftCacheKey,
     draftCacheScopeKey,
     imageEditTarget,
@@ -1670,7 +1672,7 @@ const ChatComposerInner = ({
     setFiles,
     streamScopeKey,
     supportsImageInputRef,
-    t
+    tRef
   ])
 
   useEffect(() => {
@@ -1684,23 +1686,18 @@ const ChatComposerInner = ({
     topicId: streamScopeKey,
     enabled: !editingMessageForCurrentTopic,
     replaceDraft: (nextText) => {
-      if (queuedEditId) {
-        if (composerDraftService.read(draftCacheKey) !== revision) return
-        releaseFollowupEditRef.current()
-        exitInputHistoryPreview()
-        writeChatDraftCache(draftCacheScopeKey, {
-          ...ordinaryDraft,
-          text: nextText,
-          tokens: [],
-          files: [],
-          knowledgeBaseIds: []
-        })
-        return
-      }
+      if (queuedEditId && composerDraftService.read(draftCacheKey) !== revision) return
       releaseFollowupEditRef.current()
-      actionsRef.current.replaceDraft({ text: nextText, tokens: [] })
-      handleDocumentChange({ text: nextText, tokens: [] })
-      setFiles([])
+      exitInputHistoryPreview()
+      const nextDraft = {
+        ...readChatDraftCache(draftCacheScopeKey),
+        text: nextText,
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: []
+      }
+      draftBinding.acknowledge(writeChatDraftCache(draftCacheScopeKey, nextDraft))
+      projectDraft(nextDraft)
     }
   })
 
@@ -1850,8 +1847,16 @@ const ChatComposerInner = ({
   useEffect(() => {
     if (!shouldReleaseQueuedEdit(queuedFollowups)) return
     setQueuedEdit(null)
+    exitInputHistoryPreview()
     projectDraft(readChatDraftCache(draftCacheScopeKey))
-  }, [draftCacheScopeKey, projectDraft, shouldReleaseQueuedEdit, queuedFollowups, setQueuedEdit])
+  }, [
+    draftCacheScopeKey,
+    exitInputHistoryPreview,
+    projectDraft,
+    shouldReleaseQueuedEdit,
+    queuedFollowups,
+    setQueuedEdit
+  ])
 
   const settleFailedRetainedEdit = useCallback(
     (lease: FollowupEditLease | null) => {
