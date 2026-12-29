@@ -9,6 +9,7 @@ import {
   getFileExtension,
   getFileMetadataByPath,
   isBrowserPreviewableImageExt,
+  isBrowserPreviewableImageMediaType,
   isSupportedExtension,
   isSupportedFile,
   removeFileExtension,
@@ -330,6 +331,29 @@ describe('file', () => {
     it('rejects HEIC, HEIF, and TIFF formats Chromium cannot decode', () => {
       for (const ext of ['.heic', 'HEIF', '.tif', '.TIFF', '', null, undefined]) {
         expect(isBrowserPreviewableImageExt(ext)).toBe(false)
+      }
+    })
+  })
+
+  describe('isBrowserPreviewableImageMediaType', () => {
+    it('accepts browser-decodable image MIME types', () => {
+      for (const mediaType of ['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/svg+xml; charset=utf-8']) {
+        expect(isBrowserPreviewableImageMediaType(mediaType)).toBe(true)
+      }
+    })
+
+    it('rejects non-image, empty, HEIC, HEIF, and TIFF MIME types', () => {
+      for (const mediaType of [
+        'image/heic',
+        'IMAGE/HEIF',
+        'image/tiff',
+        'image/tif',
+        'audio/mp3',
+        '',
+        null,
+        undefined
+      ]) {
+        expect(isBrowserPreviewableImageMediaType(mediaType)).toBe(false)
       }
     })
   })

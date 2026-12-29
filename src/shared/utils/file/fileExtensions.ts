@@ -2,9 +2,9 @@ import { codeLanguages } from '@shared/utils/codeLanguages'
 
 /**
  * Unambiguous consumer media catalogs, verified against `mime` in `fileExtensions.test.ts`.
- * Extensions that collide with source/text formats (such as `.ts`, `.mts`, `.svg`, `.svgz`,
- * `.dts`, `.mid`, `.asf`, `.caf`, `.amr`, `.jxl`, `.ra`, `.aif`, `.au`) stay excluded so
- * extension-first classification never blocks text attachments before content sniffing runs.
+ * Extensions that collide with source/text formats (`.ts`, `.mts`, `.svg`, `.svgz`, `.dts`,
+ * `.mid`, `.asf`, `.caf`, `.amr`, `.jxl`, `.ra`, `.aif`, `.au`) or lack native LLM audio
+ * input support (`.midi`, `.wma`) stay excluded so text/file fallbacks remain intact.
  */
 export const imageExts = [
   '.apng',
@@ -35,20 +35,7 @@ export const videoExts = [
   '.webm',
   '.wmv'
 ]
-export const audioExts = [
-  '.aac',
-  '.aiff',
-  '.flac',
-  '.m4a',
-  '.m4b',
-  '.midi',
-  '.mp3',
-  '.oga',
-  '.ogg',
-  '.opus',
-  '.wav',
-  '.wma'
-]
+export const audioExts = ['.aac', '.aiff', '.flac', '.m4a', '.m4b', '.mp3', '.oga', '.ogg', '.opus', '.wav']
 export const documentExts = ['.pdf', '.doc', '.docx', '.pptx', '.xlsx', '.xls', '.odt', '.odp', '.ods']
 export const archiveExts = ['.zip', '.rar', '.7z', '.tar', '.gz', '.tgz', '.bz2', '.xz'] as const
 export const knowledgeSupportedFileExts = [

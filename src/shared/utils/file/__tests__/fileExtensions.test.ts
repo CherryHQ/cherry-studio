@@ -71,7 +71,7 @@ describe('media file-extension catalog invariants', () => {
   })
 
   it('covers common consumer formats while excluding ambiguous text-colliding extensions', () => {
-    expect(audioExts).toEqual(expect.arrayContaining(['.m4a', '.opus', '.wma', '.aiff', '.midi']))
+    expect(audioExts).toEqual(expect.arrayContaining(['.m4a', '.opus', '.aiff', '.flac', '.aac']))
     expect(imageExts).toEqual(expect.arrayContaining(['.heic', '.heif', '.avif', '.ico', '.tiff', '.apng']))
     expect(videoExts).toEqual(expect.arrayContaining(['.webm', '.m4v', '.mov', '.3gp', '.mpeg']))
 
@@ -83,13 +83,15 @@ describe('media file-extension catalog invariants', () => {
       '.mts',
       '.dts',
       '.mid',
+      '.midi',
       '.asf',
       '.caf',
       '.amr',
       '.jxl',
       '.ra',
       '.aif',
-      '.au'
+      '.au',
+      '.wma'
     ]) {
       expect(allMedia.has(excluded)).toBe(false)
     }

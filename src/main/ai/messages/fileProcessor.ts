@@ -315,6 +315,8 @@ export async function materializeNativeFilePart(
       return null
     }
     try {
+      // Prebuilt sharp/libvips decodes AVIF, TIFF, and PNG/APNG to PNG here;
+      // undecodable inputs (HEVC-HEIC, BMP, ICO) throw and degrade to null.
       const pngBytes = await transcodeToPng(bytes)
       const transcodedPart: FileUIPart = {
         ...normalized,
