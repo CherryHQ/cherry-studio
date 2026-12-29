@@ -37,6 +37,33 @@ const GATEWAY_MODEL_PREFIX = 'gateway-model:'
 
 export type LocalAgentModelSourceRestrictions = Partial<Record<'native' | 'gateway', string>>
 
+/** Bare Cherry-written gateway profile aliases (`cherry-gateway`, Grok's `-session-summary` twin). */
+const GATEWAY_PROFILE_ALIASES = new Set(['cherry-gateway', 'cherry-gateway-session-summary'])
+
+/**
+ * Whether an id is only a Cherry gateway profile alias with no underlying provider
+ * segment — Grok Build's launch binding advertises its bound model by profile name
+ * (`cherry-gateway`, Junie as `custom:cherry-gateway`) instead of embedding the
+ * gateway address, so such a row cannot be classified from the id alone beyond
+ * "Cherry-written profile". `useLocalAgentModelSelection` annotates these rows with
+ * the bound gateway model's `providerId`, which the classifier below treats as
+ * authoritative, so an alias bound to a non-Cherry model stays visible.
+ */
+function isCherryGatewayProfileAliasId(id: string): boolean {
+  const rawId = id.startsWith(GATEWAY_MODEL_PREFIX) ? id.slice(GATEWAY_MODEL_PREFIX.length) : id
+  const segments = rawId.split(/[^A-Za-z0-9-]+/).filter(Boolean)
+  return (
+    segments.length > 0 &&
+    segments.every((segment) => segment === 'custom' || GATEWAY_PROFILE_ALIASES.has(segment)) &&
+    segments.some((segment) => GATEWAY_PROFILE_ALIASES.has(segment))
+  )
+}
+
+/** Cherry-written direct profile for a managed provider, keyed by its display name (`cherry-CherryAI`). */
+function isManagedCherryProfileSegment(segment: string): boolean {
+  return /^cherry-cherryai(?:-subscription)?(?:-session-summary)?$/i.test(segment)
+}
+
 /**
  * Whether a local-agent picker option belongs to a built-in CherryAI provider.
  * Gateway options carry `providerId` directly; persisted gateway selections use the
@@ -48,13 +75,19 @@ export type LocalAgentModelSourceRestrictions = Partial<Record<'native' | 'gatew
  * `gemini-api://<provider>/models/<model>` — so the bare-address prefix check misses
  * them. Matching a whole managed-provider segment split on every separator those
  * shapes use covers them all while a non-Cherry gateway model
- * (`cherry-gateway/openai:<model>`) stays visible.
+ * (`cherry-gateway/openai:<model>`) stays visible. A bare gateway profile alias
+ * (`cherry-gateway`, Grok's launch-bound row) carries no provider segment at all;
+ * with no annotated `providerId` it is treated as Cherry-written, and the hook
+ * annotates it with the bound model's provider so a non-Cherry alias stays visible.
  */
 export function isManagedCherryLocalAgentModel(model: Pick<LocalAgentModelOption, 'id' | 'providerId'>): boolean {
-  if (model.providerId && isManagedCherryProviderId(model.providerId)) return true
+  if (model.providerId) return isManagedCherryProviderId(model.providerId)
   const rawId = model.id.startsWith(GATEWAY_MODEL_PREFIX) ? model.id.slice(GATEWAY_MODEL_PREFIX.length) : model.id
   if (isUniqueModelId(rawId)) return isManagedCherryProviderId(parseUniqueModelId(rawId).providerId)
-  return rawId.split(/[^A-Za-z0-9-]+/).some((segment) => isManagedCherryProviderId(segment))
+  if (isCherryGatewayProfileAliasId(model.id)) return true
+  return rawId
+    .split(/[^A-Za-z0-9-]+/)
+    .some((segment) => isManagedCherryProviderId(segment) || isManagedCherryProfileSegment(segment))
 }
 
 export function useLocalAgentModelSelection(
@@ -118,6 +151,8 @@ export function useLocalAgentModelSelection(
       ? config.sourceModelId
       : undefined
   const nativeModel = isCursor ? resolveCursorModelId(config?.nativeModel) : config?.nativeModel
+  const gatewayProviderId =
+    gatewayModelId && isUniqueModelId(gatewayModelId) ? parseUniqueModelId(gatewayModelId).providerId : undefined
   const cursorAuto = isCursor
     ? nativeModels.find((model) => resolveCursorModelId(model.id) === CURSOR_AUTO_MODEL_ID)
     : undefined
@@ -133,7 +168,17 @@ export function useLocalAgentModelSelection(
       .map((model) => {
         const tags: ModelDisplayTag[] = model.registryModel ? getModelDisplayCapabilityTags(model.registryModel) : []
         if (/free/i.test(`${model.id} ${model.name}`)) tags.push('free')
-        return { ...model, source: 'native' as const, tags }
+        // A launch-bound gateway selection reaches Grok/Junie session receipts only as
+        // the bare profile alias; annotate it with the bound model's provider so the
+        // CherryAI visibility filter can classify that duplicate native row precisely.
+        const boundGatewayProviderId =
+          gatewayProviderId && isCherryGatewayProfileAliasId(model.id) ? gatewayProviderId : undefined
+        return {
+          ...model,
+          ...(boundGatewayProviderId ? { providerId: boundGatewayProviderId } : {}),
+          source: 'native' as const,
+          tags
+        }
       }),
     ...gatewayModels.map((model) => {
       const sourceProvider = providerById.get(model.providerId)

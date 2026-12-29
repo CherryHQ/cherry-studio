@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import { CherryCloudModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { useHasCurrentPaidPlan } from '@renderer/hooks/cherryCloud/useHasCurrentPaidPlan'
@@ -28,7 +29,10 @@ export function SubscriptionModelNotice({
   onSelect
 }: Props) {
   const { t } = useTranslation()
-  const suggested = providerFailed && currentModel?.providerId !== CHERRY_CLOUD_PROVIDER_ID
+  // Hidden CherryAI models are removed from pickers, so this notice's subscription-only
+  // picker would open empty; respect the hide choice instead of offering a dead-end action.
+  const [isCherryAIHidden] = usePersistCache('ui.model_selector.cherryai_hidden')
+  const suggested = providerFailed && currentModel?.providerId !== CHERRY_CLOUD_PROVIDER_ID && !isCherryAIHidden
   const hasPaidPlan = useHasCurrentPaidPlan(suggested)
   const [pickerMounted, setPickerMounted] = useState(false)
   const [open, setOpen] = useState(false)

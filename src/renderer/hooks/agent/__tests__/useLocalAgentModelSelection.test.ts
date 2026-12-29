@@ -110,6 +110,14 @@ it.each([
   // Qwen gateway alias suffix and Antigravity gateway path.
   [{ id: 'cherryai-subscription:deepseek-chat(openai)' }, true],
   [{ id: 'gemini-api://cherryai-subscription/models/deepseek-chat' }, true],
+  // Grok Build launch binding advertises the bound model by bare gateway profile alias.
+  [{ id: 'cherry-gateway' }, true],
+  [{ id: 'cherry-gateway-session-summary' }, true],
+  [{ id: 'custom:cherry-gateway' }, true],
+  [{ id: 'cherry-CherryAI' }, true],
+  // The hook annotates a bare alias with its bound model's providerId, which is authoritative.
+  [{ id: 'cherry-gateway', providerId: 'cherryai-subscription' }, true],
+  [{ id: 'cherry-gateway', providerId: 'openai' }, false],
   [{ id: 'cherry-gateway/openai:gpt-5' }, false],
   [{ id: 'gateway-model:openai::gpt-5', providerId: 'openai' }, false],
   [{ id: 'openai:gpt-5' }, false],
@@ -118,6 +126,33 @@ it.each([
 ] as const)('classifies local-agent model %j as managed Cherry: %s', (model, expected) => {
   expect(isManagedCherryLocalAgentModel(model)).toBe(expected)
 })
+
+it.each([
+  ['CherryAI subscription', createUniqueModelId('cherryai-subscription', 'deepseek-chat'), true],
+  ['a non-Cherry provider', model.id, false]
+] as const)(
+  'annotates the Grok gateway profile alias with the bound %s provider for visibility filtering',
+  (_label, sourceModelId, managed) => {
+    const config = {
+      ...agent.localRuntime!,
+      presetId: 'grok-build',
+      sourceModelViaGateway: true,
+      sourceModelId
+    }
+    const { result } = renderHook(() =>
+      useLocalAgentModelSelection(config, [
+        { id: 'cherry-gateway', name: 'Bound model' },
+        { id: 'grok-4.6', name: 'Grok 4.6' }
+      ])
+    )
+    const alias = result.current.models.find((option) => option.id === 'cherry-gateway')!
+    expect(alias.providerId).toBe(sourceModelId.split('::')[0])
+    expect(isManagedCherryLocalAgentModel(alias)).toBe(managed)
+    expect(isManagedCherryLocalAgentModel(result.current.models.find((option) => option.id === 'grok-4.6')!)).toBe(
+      false
+    )
+  }
+)
 
 it('offers only native models and Cherry models through the gateway', () => {
   const { result } = renderHook(() =>

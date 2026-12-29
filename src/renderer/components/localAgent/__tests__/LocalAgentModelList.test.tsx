@@ -513,6 +513,30 @@ describe('local agent model search', () => {
     expect(onSelect).toHaveBeenCalledWith('cherry-gateway/openai:gpt-5')
   })
 
+  it('hides the Grok gateway profile alias row when hidden', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn(async () => true)
+    MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[
+          { id: 'cherry-gateway', name: 'Bound Subscription DeepSeek', source: 'native' },
+          { id: 'grok-4.6', name: 'Grok 4.6', source: 'native' }
+        ]}
+        value="cherry-gateway"
+        loaded
+        onLoad={async () => {}}
+        onSelect={onSelect}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.queryByRole('option', { name: 'Bound Subscription DeepSeek' })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Grok 4.6' })).toBeVisible()
+    await user.click(screen.getByRole('option', { name: 'Grok 4.6' }))
+    expect(onSelect).toHaveBeenCalledWith('grok-4.6')
+  })
+
   it('does not offer capability tags carried only by hidden CherryAI models', async () => {
     const user = userEvent.setup()
     MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true)
