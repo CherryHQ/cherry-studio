@@ -44,6 +44,8 @@ import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
   type CachedDiffSessionSnapshot,
+  clearCachedSession,
+  getCachedSessionFiles,
   getRegistryDiffCache,
   saveCachedSessionFiles
 } from '@renderer/services/agentDiff'
@@ -389,13 +391,15 @@ function SessionDiffReviewPanel({
       !targetRequest?.target && cached.selectedScopeKey
         ? (primary.find((entry) => entry.key === cached.selectedScopeKey) ?? null)
         : null
-    const cachedFiles = initialScope ? cached.filesByScopeKey.get(initialScope.key) : undefined
+    const cachedFilesEntry =
+      initialScope && sessionStorageKey
+        ? getCachedSessionFiles(registryCache, sessionStorageKey, initialScope.key)
+        : undefined
+    const cachedFiles = cachedFilesEntry?.files
     const initialLoadedFiles =
       initialScope && cachedFiles ? { scopeKey: initialScope.key, owner: initialScope, files: cachedFiles } : null
     const initialSelectedFile =
-      initialScope && cachedFiles
-        ? (cached.selectedFileByScopeKey.get(initialScope.key) ?? cachedFiles[0]?.path ?? null)
-        : null
+      initialScope && cachedFiles ? (cachedFilesEntry?.selectedFilePath ?? cachedFiles[0]?.path ?? null) : null
     return {
       primaryScopes: primary,
       selectedScope: initialScope,
@@ -482,7 +486,18 @@ function SessionDiffReviewPanel({
   const scopesSeqRef = useRef(0)
   const historySeqRef = useRef(0)
   const filesSeqRef = useRef(0)
-  const lastScopesBySourceKeyRef = useRef(new Map<string, LoadedScopeEntry[]>())
+  const lastScopesBySourceKeyRef = useRef<Map<string, LoadedScopeEntry[]> | null>(null)
+  if (!lastScopesBySourceKeyRef.current) {
+    // Seed per-source cache from warm hydration so 150ms grace publishes preserve pending VCS scopes during SWR.
+    const seeded = new Map<string, LoadedScopeEntry[]>()
+    for (const entry of initialHydration.primaryScopes) {
+      const sourceKey = makeScopeKey(entry.pluginId ?? '', entry.source.id)
+      const list = seeded.get(sourceKey) ?? []
+      list.push(entry)
+      seeded.set(sourceKey, list)
+    }
+    lastScopesBySourceKeyRef.current = seeded
+  }
   const lastHistoryBySourceKeyRef = useRef(new Map<string, LoadedScopeEntry[]>())
   const selectedFilePathRef = useRef<string | null>(null)
   selectedFilePathRef.current = selectedFilePath
@@ -500,9 +515,7 @@ function SessionDiffReviewPanel({
     if (!snapshot) {
       snapshot = {
         primaryScopes: [],
-        selectedScopeKey: null,
-        filesByScopeKey: new Map(),
-        selectedFileByScopeKey: new Map()
+        selectedScopeKey: null
       }
       registryCache.sessions.set(sessionStorageKey, snapshot)
     }
@@ -517,7 +530,7 @@ function SessionDiffReviewPanel({
     lastHistoryBySourceKeyRef.current.clear()
     setHistoryScopes([])
     fetchScheduler.clear()
-    if (sessionStorageKey) registryCache.sessions.delete(sessionStorageKey)
+    if (sessionStorageKey) clearCachedSession(registryCache, sessionStorageKey)
     previews.clearPrefix(sessionCachePrefix)
     contexts.clearPrefix(sessionCachePrefix)
     setRefreshSeq((prev) => prev + 1)
@@ -729,7 +742,7 @@ function SessionDiffReviewPanel({
     } else {
       setUnmatchedTargetScopeId(null)
     }
-    const cache = lastScopesBySourceKeyRef.current
+    const cache = lastScopesBySourceKeyRef.current!
     const sources = orderedSources.map(({ pluginId, contribution }) => ({
       pluginId,
       contribution,
@@ -789,7 +802,7 @@ function SessionDiffReviewPanel({
       if (!complete && !graceElapsed && !matched) return
       setPrimaryScopes(flatPrimary)
       setScopesLoaded(complete || timedOut || flatPrimary.length > 0)
-      if (complete || flatPrimary.length > 0) {
+      if (complete) {
         const snapshot = getOrCreateSessionSnapshot()
         if (snapshot) {
           snapshot.primaryScopes = flatPrimary.map((entry) => ({
@@ -982,7 +995,9 @@ function SessionDiffReviewPanel({
           }
         }
         setSelectedFilePath(resolved?.path ?? null)
-        if (snapshot) saveCachedSessionFiles(snapshot, selectedScope.key, nextFiles, resolved?.path ?? null)
+        if (sessionStorageKey) {
+          saveCachedSessionFiles(registryCache, sessionStorageKey, selectedScope.key, nextFiles, resolved?.path ?? null)
+        }
       } catch (error) {
         if (controller.signal.aborted || seq !== filesSeqRef.current) return
         logger.warn(`Diff source "${selectedScope.source.id}" listFiles failed`, {
@@ -997,7 +1012,16 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq, getOrCreateSessionSnapshot])
+  }, [
+    active,
+    awaitingTarget,
+    selectedScope,
+    createSourceContext,
+    refreshSeq,
+    getOrCreateSessionSnapshot,
+    registryCache,
+    sessionStorageKey
+  ])
 
   // Classify workspace-ignored files for built-in session/turn scopes when `hideIgnored` is enabled.
   const isBuiltInScope = Boolean(selectedScope && !selectedScope.pluginId)

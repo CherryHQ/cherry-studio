@@ -63,7 +63,13 @@ function makeSourceContext(overrides?: {
 }
 
 function makeStatus(
-  partial?: Partial<{ dirtyCount: number; stagedCount: number; unstagedCount: number; untrackedCount: number }>
+  partial?: Partial<{
+    head: { kind: 'branch'; name: string } | { kind: 'detached'; sha: string } | { kind: 'unborn'; name: string }
+    dirtyCount: number
+    stagedCount: number
+    unstagedCount: number
+    untrackedCount: number
+  }>
 ) {
   return {
     head: { kind: 'branch' as const, name: 'main' },

@@ -23,12 +23,12 @@ Status: proposed
 
 | 领域 | 当前基线 | 观察到的缺陷 |
 | --- | --- | --- |
-| 范围收敛 | [`DiffReviewPanel.tsx`](../../../../src/renderer/components/diff/DiffReviewPanel.tsx) 写死 `SCOPE_INITIAL_SETTLE_GRACE_MS = 150`。[`vcsDiffSource.ts`](../../../../plugins/vcs/src/ui/vcsDiffSource.ts)（`order: 10`）串行执行 3 轮 RPC（`status` → `Promise.all([resolveTargetBranch, getCurrentBranch, turns])` → `commits(limit: 50)`），而内置 `host.session-turns`（`order: 100`）同步返回。 | 只要 VCS `listScopes` 超过 150ms，`graceTimer` 就会先发布 `session:all` 并锁定 `selectedScope`；随后 VCS 返回时 `flatScopes.find((item) => item.key === current?.key)` 会继续保留 `session:all`。 |
+| 范围收敛 | [`DiffReviewPanel.tsx`](../../../../src/renderer/components/diff/DiffReviewPanel.tsx) 写死 `SCOPE_INITIAL_SETTLE_GRACE_MS = 150`。[`vcsDiffSource.ts`](../../../../src/renderer/components/plugins/versionControl/vcsDiffSource.ts)（`order: 10`）串行执行 3 轮 RPC（`status` → `Promise.all([resolveTargetBranch, getCurrentBranch, turns])` → `commits(limit: 50)`），而内置 `host.session-turns`（`order: 100`）同步返回。 | 只要 VCS `listScopes` 超过 150ms，`graceTimer` 就会先发布 `session:all` 并锁定 `selectedScope`；随后 VCS 返回时 `flatScopes.find((item) => item.key === current?.key)` 会继续保留 `session:all`。 |
 | 状态持久化 | `SessionDiffReviewPanel` 以 `[sessionId, workspaceId, workspacePath]` 为 key，并将 `selectedScope`、`searchQuery`、`showTree`、`diffStyle`、`overflow` 存在组件 `useState` 中。 | 每次切换会话、关闭重开面板或重启都会清空范围、过滤条件、布局与视图选项。 |
-| 对比顶栏 | [`vcsDiffSource.ts`](../../../../plugins/vcs/src/ui/vcsDiffSource.ts) 将对比范围 `label` 设为 `${t('changes.compare_prefix')} ${displayRef}`，[`VcsDiffHeaderActions.tsx`](../../../../plugins/vcs/src/ui/VcsDiffHeaderActions.tsx) 又在右侧渲染 `${t('changes.compare_prefix')}` + `GitRefPicker`。 | 两个独立控件同时显示 `对比 main ⌄`，无法直观区分哪个切范围模式、哪个切对比基准分支。 |
+| 对比顶栏 | [`vcsDiffSource.ts`](../../../../src/renderer/components/plugins/versionControl/vcsDiffSource.ts) 将对比范围 `label` 设为 `${t('changes.compare_prefix')} ${displayRef}`，[`VcsDiffHeaderActions.tsx`](../../../../src/renderer/components/plugins/versionControl/VcsDiffHeaderActions.tsx) 又在右侧渲染 `${t('changes.compare_prefix')}` + `GitRefPicker`。 | 两个独立控件同时显示 `对比 main ⌄`，无法直观区分哪个切范围模式、哪个切对比基准分支。 |
 | 文件页面对齐 | [`ArtifactPane.tsx`](../../../../src/renderer/components/chat/panes/ArtifactPane.tsx) 与 [`ArtifactPaneSettingsMenu.tsx`](../../../../src/renderer/components/chat/panes/ArtifactPaneSettingsMenu.tsx) 使用 `List` 图标、`SPLIT_MIN_WIDTH_PX = 672`、`ResizablePanelGroup`（`ui.agent.file_pane.tree_width`）、`ui.agent.file_pane.unpinned_tree_workspaces`、`feature.agent.file_pane.tree_position`（`left` / `right`）、`feature.agent.file_pane.word_wrap` 及工作台 `renderHeaderMenu`。 | `DiffReviewPanel` 使用 `PanelLeft`、`540px` 断点、固定 `w-64` 仅左侧文件树、内联不持久化的 `WrapText`，且缺少设置菜单与工作台头部菜单集成。 |
 | 过滤与忽略文件 | [`DiffFileTree.tsx`](../../../../src/renderer/components/diff/DiffFileTree.tsx) 仅在内部调用 `filterDiffFiles(files, searchQuery)`；[`DiffReviewPanel.tsx`](../../../../src/renderer/components/diff/DiffReviewPanel.tsx) 直接把原始 `files` 映射为 `<DiffFileSection>`。[`agentTurnDiffModel.ts`](../../../../src/renderer/pages/agents/diff/agentTurnDiffModel.ts) 投影全部 `Write`/`Edit`/`MultiEdit` 工具调用且不做忽略检查。 | 搜索时文件树与 Diff 正文不一致；被 `.gitignore` 忽略的临时文件混入会话 Diff；缺少隐藏测试、生成文件、忽略文件与已审阅文件的开关。 |
-| 已审阅跟踪 | 不存在已审阅状态或内容敏感摘要。[`vcsDiffSource.ts`](../../../../plugins/vcs/src/ui/vcsDiffSource.ts) 仅用 `${kind}:${previousPath}:${additions}:${deletions}:${binary}` 生成 `fingerprint`。 | 用户无法记录按区块的审阅进度；基于行数的指纹无法检测增删行数相同的修改。 |
+| 已审阅跟踪 | 不存在已审阅状态或内容敏感摘要。[`vcsDiffSource.ts`](../../../../src/renderer/components/plugins/versionControl/vcsDiffSource.ts) 仅用 `${kind}:${previousPath}:${additions}:${deletions}:${binary}` 生成 `fingerprint`。 | 用户无法记录按区块的审阅进度；基于行数的指纹无法检测增删行数相同的修改。 |
 | 单文件 Diff 拉取与缓存 | [`diff.ts`](../../../../plugins/vcs/src/server/diff.ts) 的 `readFileDiff` 对每个文件请求都重跑 `resolveRevision`（`git merge-base`）、未过滤的全仓库 `git diff --find-renames --name-status -z` 和 `readUntrackedPaths`（`git status --porcelain=v1`）。[`DiffReviewPanel.tsx`](../../../../src/renderer/components/diff/DiffReviewPanel.tsx) 只要 `owner.pluginId` 存在就跳过 `DiffFileCache`。 | 滚动 50 个文件会触发 150+ 个无限流 git 子进程，且渲染端完全不复用缓存。 |
 | 渲染 DOM 与滚动联动 | [`DiffFileSection.tsx`](../../../../src/renderer/components/diff/DiffFileSection.tsx) 将 `activated` 单向锁存（`false → true`），离屏后永不卸载 `<StyledDiffView>`。`content-visibility: auto` 因 Chromium ShadowDOM 崩溃已在 `#30286` 移除。`syncSelectionToScroll` 滚动时循环对各 section 调用 `getBoundingClientRect()`。 | 大型 Diff 会持续累积数十棵活跃的 Pierre ShadowDOM 树并造成滚动卡顿。 |
 
@@ -136,7 +136,7 @@ export interface DiffSessionReviewRecord {
 ### 1. 确定性范围收敛与延迟历史范围
 
 1. 在 [`packages/plugin-sdk/src/ui/agent/index.ts`](../../../../packages/plugin-sdk/src/ui/agent/index.ts) 的 `AgentDiffSourceContribution` 上增加可选 `listHistoryScopes?(ctx)`。
-2. 重构 [`vcsDiffSource.ts`](../../../../plugins/vcs/src/ui/vcsDiffSource.ts)：
+2. 重构 [`vcsDiffSource.ts`](../../../../src/renderer/components/plugins/versionControl/vcsDiffSource.ts)：
    - `listScopes(ctx)` 在单次 `Promise.all` 中并行执行 `status`、`resolveTargetBranch` 与 `getCurrentBranch`，只返回主范围（`comparison`、`working`、`staged`、`unstaged`）。
    - `listHistoryScopes(ctx)` 在用户展开范围下拉菜单（或直接请求某个历史范围）时延迟加载 `turns` 与 `commits`。
 3. 更新 [`DiffReviewPanel.tsx`](../../../../src/renderer/components/diff/DiffReviewPanel.tsx) 的范围收敛逻辑：
@@ -147,7 +147,7 @@ export interface DiffSessionReviewRecord {
 ### 2. 无歧义对比顶栏（`triggerLabel` + `scopeAdornment`）
 
 1. 在 [`packages/protocol/src/ui/diff.ts`](../../../../packages/protocol/src/ui/diff.ts) 的 `DiffScopeDescriptor` 增加可选 `triggerLabel?: string`，在 `AgentDiffSourceContribution` 增加可选 `scopeAdornment?: ComponentType<AgentDiffHeaderActionProps>`。
-2. [`vcsDiffSource.ts`](../../../../plugins/vcs/src/ui/vcsDiffSource.ts) 对分支对比范围提供 `triggerLabel: t('changes.scope.compare_branch')` 与 `label: `${t('changes.compare_prefix')} ${displayRef}``。
+2. [`vcsDiffSource.ts`](../../../../src/renderer/components/plugins/versionControl/vcsDiffSource.ts) 对分支对比范围提供 `triggerLabel: t('changes.scope.compare_branch')` 与 `label: `${t('changes.compare_prefix')} ${displayRef}``。
 3. 将 `VcsDiffHeaderActions` 中的基准分支 `GitRefPicker` 迁至 `scopeAdornment`，紧邻左侧范围选择器触发器渲染，并**移除**冗余的 `对比` 前缀文本，使顶栏清晰呈现为 `[对比分支 ⌄] [⎇ main ⌄]`。
 
 ### 3. 对齐文件页面的布局、可拖拽分栏与设置菜单

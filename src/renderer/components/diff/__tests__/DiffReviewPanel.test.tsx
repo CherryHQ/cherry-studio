@@ -2109,6 +2109,11 @@ describe('DiffReviewPanel', () => {
     expect(screen.getByText(/cached-instant/)).toBeInTheDocument()
     expect(loadFileDiff).toHaveBeenCalledTimes(1)
 
+    // Wait past the 150ms grace window while VCS listScopes is still pending; warm VCS scope and diff must stay intact.
+    await new Promise((resolve) => setTimeout(resolve, 220))
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch')
+    expect(screen.getByText(/cached-instant/)).toBeInTheDocument()
+
     // Resolve background revalidation cleanly.
     revalidateScopes.resolve([
       {
@@ -2120,5 +2125,41 @@ describe('DiffReviewPanel', () => {
       }
     ])
     await waitFor(() => expect(screen.getByText(/cached-instant/)).toBeInTheDocument())
+  })
+
+  it('bounds diffPanelSessionCache scope file summaries by per-scope file cap and byte budget', async () => {
+    const { getCachedSessionFiles, getRegistryDiffCache, MAX_CACHED_FILES_PER_SCOPE, saveCachedSessionFiles } =
+      await import('@renderer/services/agentDiff')
+    const cache = getRegistryDiffCache({})
+
+    // Oversized scope exceeding MAX_CACHED_FILES_PER_SCOPE must be skipped rather than cached.
+    const hugeFiles: DiffFileSummary[] = Array.from({ length: MAX_CACHED_FILES_PER_SCOPE + 1 }, (_, i) => ({
+      path: `src/huge-${i}.ts`,
+      previousPath: null,
+      kind: 'modified',
+      additions: 1,
+      deletions: 1,
+      binary: false
+    }))
+    saveCachedSessionFiles(cache, 'sess:huge', 'vcs:working', hugeFiles, null)
+    expect(getCachedSessionFiles(cache, 'sess:huge', 'vcs:working')).toBeUndefined()
+
+    // Large valid scopes must evict oldest entries once the global 2 MiB budget is exceeded.
+    const longSegment = 'segment-'.repeat(40)
+    const makeLargeScope = (tag: number): DiffFileSummary[] =>
+      Array.from({ length: 400 }, (_, i) => ({
+        path: `src/${tag}/${longSegment}/${i}.ts`,
+        previousPath: null,
+        kind: 'modified',
+        additions: 1,
+        deletions: 1,
+        binary: false,
+        contentDigest: `digest-${tag}-${i}`
+      }))
+    for (let i = 0; i < 12; i++) {
+      saveCachedSessionFiles(cache, `sess:${i}`, 'vcs:working', makeLargeScope(i), null)
+    }
+    expect(getCachedSessionFiles(cache, 'sess:0', 'vcs:working')).toBeUndefined()
+    expect(getCachedSessionFiles(cache, 'sess:11', 'vcs:working')).toBeDefined()
   })
 })
