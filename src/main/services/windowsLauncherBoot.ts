@@ -44,8 +44,16 @@ export function confirmWindowsLauncherBoot(
     state.pendingVerification = false
     state.bootFailures = 0
 
+    // Write-temp + fsync + atomic replace per INV-WININST-03 durability contract.
     const tmpPath = `${context.stateFile}.tmp.${process.pid}`
-    fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8')
+    const payload = JSON.stringify(state, null, 2)
+    const fd = fs.openSync(tmpPath, 'w')
+    try {
+      fs.writeSync(fd, payload, 0, 'utf8')
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
     fs.renameSync(tmpPath, context.stateFile)
     logger.info('Confirmed Windows Rust launcher boot', {
       activeVersion: state.activeVersion,

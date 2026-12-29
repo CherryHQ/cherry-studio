@@ -1,17 +1,6 @@
-//! Native pure-Rust UI built on stable `longbridge/nsh` (`0.11.1`, Win32 + Direct2D on Windows).
-//!
-//! All `nsh` imports are strictly isolated inside this crate behind the `installer_core::ui_contract::UiHost`
-//! boundary so `installer-core` and `cherry-launcher` stay completely UI-agnostic.
-//!
-//! Note: `nsh-platform-windows` terminates the process when `run_app` finishes, so interactive
-//! setup and uninstall flows run their confirmed work inside the SAME `nsh` session on a worker
-//! thread (transitioning the window from Wizard/Confirm → Running Progress) before closing.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 use installer_core::APP_ID;
 use installer_core::error::{InstallerError, Result};
 use installer_core::state::InstallScope;
@@ -19,9 +8,10 @@ use installer_core::ui_contract::{
     BlockingProcess, HeadlessUiHost, InstallChoice, InstallDefaults, LockAction, ProgressEvent,
     ProgressPhase, UiHost, UninstallChoice,
 };
-use nsh_base::{button, input, progress, theme};
-use nsh_core::element::desktop::{main_window, window as app_window};
-use nsh_core::prelude::*;
+use installer_core::win_shell::default_install_dir;
+use nsh_engine::{Bundle, HostChannel};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
 
 #[cfg(target_os = "linux")]
 use nsh_platform_linux as platform;
@@ -30,231 +20,209 @@ use nsh_platform_macos as platform;
 #[cfg(target_os = "windows")]
 use nsh_platform_windows as platform;
 
-type SetupWorkerFn = Box<dyn FnOnce(InstallChoice, &NshUiHost) -> Result<()> + Send>;
-type UninstallWorkerFn = Box<dyn FnOnce(UninstallChoice, &NshUiHost) -> Result<()> + Send>;
+const UI_BUNDLE_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/bundle.js"));
+const UI_MAIN_WINDOW_JSON: &str = r#"{"defaultPosition":"center","resizable":false}"#;
+const UI_CAPABILITIES_JSON: &str =
+    r#"{"host":["startInstall","confirmUninstall","browseDir","lockAction","cancel"],"windows":true,"picker":{"files":true}}"#;
 
-#[derive(Debug, Clone, Copy)]
-pub struct UiCopy {
-    pub install_title: &'static str,
-    pub install_subtitle: &'static str,
-    pub install_location: &'static str,
-    pub browse: &'static str,
-    pub choose_folder_title: &'static str,
-    pub desktop_shortcut: &'static str,
-    pub start_menu_shortcut: &'static str,
-    pub launch_after_install: &'static str,
-    pub install_btn: &'static str,
-    pub cancel_btn: &'static str,
-    pub close_btn: &'static str,
-    pub preparing: &'static str,
-    pub blocking_title: &'static str,
-    pub blocking_subtitle: &'static str,
-    pub retry_btn: &'static str,
-    pub force_close_btn: &'static str,
-    pub uninstall_title: &'static str,
-    pub uninstall_subtitle: &'static str,
-    pub keep_user_data: &'static str,
-    pub remove_user_data: &'static str,
-    pub uninstall_btn: &'static str,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationKind {
+    Install,
+    Update,
+    Migrate,
+    Uninstall,
 }
 
-const COPY_EN: UiCopy = UiCopy {
-    install_title: "Install Cherry Studio",
-    install_subtitle: "Choose an installation directory. Updates reuse unchanged files automatically.",
-    install_location: "Install Location",
-    browse: "Browse...",
-    choose_folder_title: "Select Cherry Studio Install Folder",
-    desktop_shortcut: "Desktop shortcut",
-    start_menu_shortcut: "Start Menu shortcut",
-    launch_after_install: "Launch Cherry Studio after installation",
-    install_btn: "Install",
-    cancel_btn: "Cancel",
-    close_btn: "Close",
-    preparing: "Preparing...",
-    blocking_title: "Close Running Applications",
-    blocking_subtitle: "The following processes are locking Cherry Studio files:",
-    retry_btn: "Retry",
-    force_close_btn: "Force Close",
-    uninstall_title: "Uninstall Cherry Studio",
-    uninstall_subtitle: "Your chats and settings are kept unless you choose to remove user data.",
-    keep_user_data: "Keep user data and chats",
-    remove_user_data: "Also remove user data and chats",
-    uninstall_btn: "Uninstall",
-};
+impl OperationKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::Update => "update",
+            Self::Migrate => "migrate",
+            Self::Uninstall => "uninstall",
+        }
+    }
 
-const COPY_ZH: UiCopy = UiCopy {
-    install_title: "安装 Cherry Studio",
-    install_subtitle: "选择安装目录。后续更新将自动复用未变更文件以提升更新速度。",
-    install_location: "安装路径",
-    browse: "浏览...",
-    choose_folder_title: "选择 Cherry Studio 安装目录",
-    desktop_shortcut: "创建桌面快捷方式",
-    start_menu_shortcut: "创建开始菜单快捷方式",
-    launch_after_install: "安装完成后启动 Cherry Studio",
-    install_btn: "立即安装",
-    cancel_btn: "取消",
-    close_btn: "关闭",
-    preparing: "正在准备...",
-    blocking_title: "需要关闭正在运行的应用",
-    blocking_subtitle: "以下进程正在占用 Cherry Studio 文件：",
-    retry_btn: "重试",
-    force_close_btn: "强制关闭",
-    uninstall_title: "卸载 Cherry Studio",
-    uninstall_subtitle: "默认保留您的聊天记录与配置，除非勾选一并删除用户数据。",
-    keep_user_data: "保留用户数据与聊天记录",
-    remove_user_data: "同时删除用户数据与聊天记录",
-    uninstall_btn: "确认卸载",
-};
+    fn from_title(title: &str) -> Self {
+        let lower = title.to_ascii_lowercase();
+        if lower.contains("uninstall") || title.contains("卸载") {
+            Self::Uninstall
+        } else if lower.contains("migrat") || title.contains("升级") {
+            Self::Migrate
+        } else if lower.contains("install") || title.contains("安装") {
+            Self::Install
+        } else {
+            Self::Update
+        }
+    }
 
-pub fn copy_for_locale(tag: &str) -> UiCopy {
-    if tag.to_ascii_lowercase().starts_with("zh") {
-        COPY_ZH
-    } else {
-        COPY_EN
+    fn window_title(self, locale: &str) -> &'static str {
+        match (self, locale) {
+            (Self::Install, "zh") => "正在安装 Cherry Studio",
+            (Self::Update, "zh") => "正在更新 Cherry Studio",
+            (Self::Migrate, "zh") => "正在升级 Cherry Studio",
+            (Self::Uninstall, "zh") => "正在卸载 Cherry Studio",
+            (Self::Install, _) => "Installing Cherry Studio",
+            (Self::Update, _) => "Updating Cherry Studio",
+            (Self::Migrate, _) => "Upgrading Cherry Studio",
+            (Self::Uninstall, _) => "Uninstalling Cherry Studio",
+        }
     }
 }
 
-fn detect_system_copy() -> UiCopy {
-    for key in ["CHERRY_UI_LANG", "LC_ALL", "LANG"] {
+fn phase_key(phase: ProgressPhase) -> &'static str {
+    match phase {
+        ProgressPhase::Preparing => "preparing",
+        ProgressPhase::Downloading => "downloading",
+        ProgressPhase::Verifying => "verifying",
+        ProgressPhase::Staging => "staging",
+        ProgressPhase::WaitingForExit => "waitingForExit",
+        ProgressPhase::Activating => "activating",
+        ProgressPhase::RegisteringShell => "registeringShell",
+        ProgressPhase::Completed => "completed",
+        ProgressPhase::Failed => "failed",
+    }
+}
+
+/// Detect whether the host OS locale prefers Simplified Chinese or English.
+pub fn detect_locale_code() -> &'static str {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(val) = std::env::var(key)
             && !val.trim().is_empty()
         {
-            return copy_for_locale(&val);
+            return locale_for_tag(&val);
         }
     }
-    COPY_EN
+    #[cfg(windows)]
+    {
+        if let Some(tag) = windows_user_locale_name() {
+            return locale_for_tag(&tag);
+        }
+    }
+    "en"
 }
 
-#[derive(Debug, Clone)]
+pub fn locale_for_tag(tag: &str) -> &'static str {
+    let lower = tag.to_ascii_lowercase();
+    if lower.starts_with("zh") { "zh" } else { "en" }
+}
+
+#[cfg(windows)]
+fn windows_user_locale_name() -> Option<String> {
+    unsafe extern "system" {
+        fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+    }
+    let mut buf = [0u16; 85];
+    let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    if len > 1 {
+        Some(String::from_utf16_lossy(&buf[..(len as usize - 1)]))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct UiSnapshot {
-    pub title: String,
     pub subtitle: String,
+    pub detail: Option<String>,
     pub progress_fraction: f32,
-    pub indeterminate: bool,
-    pub detail: String,
-    pub is_error: bool,
     pub is_done: bool,
-    pub install_dir: String,
-    pub scope: InstallScope,
-    pub create_desktop_shortcut: bool,
-    pub create_start_menu_shortcut: bool,
-    pub launch_after_install: bool,
-    pub remove_user_data: bool,
-    pub blocking_processes: Vec<BlockingProcess>,
+    pub is_error: bool,
 }
 
-impl Default for UiSnapshot {
-    fn default() -> Self {
-        let copy = detect_system_copy();
-        Self {
-            title: "Cherry Studio".to_string(),
-            subtitle: copy.preparing.to_string(),
-            progress_fraction: 0.0,
-            indeterminate: true,
-            detail: String::new(),
-            is_error: false,
-            is_done: false,
-            install_dir: String::new(),
-            scope: InstallScope::PerUser,
-            create_desktop_shortcut: true,
-            create_start_menu_shortcut: true,
-            launch_after_install: true,
-            remove_user_data: false,
-            blocking_processes: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowMode {
-    SetupWizard,
-    UpdateProgress,
-    UninstallConfirm,
-}
-
-struct SharedUiState {
-    mode: WindowMode,
+#[derive(Default)]
+struct SharedBridgeState {
     window_active: bool,
-    snapshot: UiSnapshot,
-    setup_worker: Option<SetupWorkerFn>,
-    uninstall_worker: Option<UninstallWorkerFn>,
-    lock_action: Option<LockAction>,
     outcome_ok: bool,
+    lock_action: Option<LockAction>,
+    snapshot: UiSnapshot,
 }
 
-static SHARED_STATE: OnceLock<Arc<(Mutex<SharedUiState>, Condvar)>> = OnceLock::new();
-
-fn state_handle() -> &'static Arc<(Mutex<SharedUiState>, Condvar)> {
-    SHARED_STATE.get_or_init(|| {
-        Arc::new((
-            Mutex::new(SharedUiState {
-                mode: WindowMode::UpdateProgress,
-                window_active: false,
-                snapshot: UiSnapshot::default(),
-                setup_worker: None,
-                uninstall_worker: None,
-                lock_action: None,
-                outcome_ok: true,
-            }),
-            Condvar::new(),
-        ))
-    })
+fn global_snapshot_store() -> &'static Arc<Mutex<UiSnapshot>> {
+    static STORE: OnceLock<Arc<Mutex<UiSnapshot>>> = OnceLock::new();
+    STORE.get_or_init(|| Arc::new(Mutex::new(UiSnapshot::default())))
 }
 
-/// Update the live snapshot rendered by the `nsh` progress window.
-pub fn publish_progress(event: &ProgressEvent) {
-    let (lock, _cvar) = &**state_handle();
-    if let Ok(mut guard) = lock.lock() {
-        guard.snapshot.subtitle = event.message.clone();
-        guard.snapshot.detail = event.detail.clone().unwrap_or_default();
-        match event.fraction {
-            Some(f) => {
-                guard.snapshot.progress_fraction = f.clamp(0.0, 1.0);
-                guard.snapshot.indeterminate = false;
-            }
-            None => {
-                guard.snapshot.indeterminate = true;
-            }
-        }
-        guard.snapshot.is_error = event.phase == ProgressPhase::Failed;
-        guard.snapshot.is_done = event.phase == ProgressPhase::Completed;
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsBlockingProcess<'a> {
+    pid: u32,
+    name: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsProgressPayload<'a> {
+    phase: &'static str,
+    fraction: Option<f32>,
+    message: &'a str,
+    detail: Option<&'a str>,
+    is_done: bool,
+    is_error: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocking_processes: Option<Vec<JsBlockingProcess<'a>>>,
+}
+
+/// Build the trusted embedded `nsh` TSX bundle with centered, non-resizable window defaults.
+pub fn build_ui_bundle() -> Bundle {
+    let mut bundle = Bundle::source(UI_BUNDLE_JS.to_owned())
+        .with_capabilities_json(Some(UI_CAPABILITIES_JSON))
+        .expect("installer-ui capabilities JSON must be valid")
+        .with_main_window(Some(UI_MAIN_WINDOW_JSON));
+    bundle.app_id = Some(APP_ID.to_owned());
+    bundle
+}
+
+fn ensure_ui_sets_registered() {
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        platform::set_ui_sets(vec![nsh_base::registry(), nsh_shadcn::registry()]);
+    });
+}
+
+fn send_progress_event(channel: &HostChannel, event: &ProgressEvent) {
+    let is_done = event.phase == ProgressPhase::Completed;
+    let is_error = event.phase == ProgressPhase::Failed;
+    let payload = JsProgressPayload {
+        phase: phase_key(event.phase),
+        fraction: if is_error { None } else { event.fraction },
+        message: &event.message,
+        detail: event.detail.as_deref(),
+        is_done,
+        is_error,
+        blocking_processes: None,
+    };
+    if let Ok(val) = serde_json::to_value(payload) {
+        let _ = channel.send("progress", val);
     }
 }
 
-/// Resolve an active Restart Manager blocking-process prompt from the UI thread.
-pub fn submit_lock_action(action: LockAction) {
-    let (lock, cvar) = &**state_handle();
-    if let Ok(mut guard) = lock.lock() {
-        guard.lock_action = Some(action);
-        guard.snapshot.blocking_processes.clear();
-        cvar.notify_all();
-    }
-}
-
-fn format_blocking_summary(processes: &[BlockingProcess]) -> String {
-    processes
-        .iter()
-        .map(|p| format!("{} (PID {})", p.name, p.pid))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn finish_worker_result(res: Result<()>, host: &NshUiHost) {
-    let (lock, _) = &**state_handle();
+fn publish_worker_result(
+    res: Result<()>,
+    host: &NshUiHost,
+    bridge: &Arc<(Mutex<SharedBridgeState>, Condvar)>,
+) {
     match res {
         Ok(()) => {
-            if let Ok(mut guard) = lock.lock() {
-                guard.outcome_ok = true;
-                guard.snapshot.is_done = true;
+            if let Ok(mut g) = bridge.0.lock() {
+                g.outcome_ok = true;
             }
+            host.on_progress(ProgressEvent {
+                phase: ProgressPhase::Completed,
+                fraction: Some(1.0),
+                message: "Completed".to_string(),
+                detail: None,
+                transferred_bytes: None,
+                total_bytes: None,
+            });
         }
         Err(err) => {
-            if let Ok(mut guard) = lock.lock() {
-                guard.outcome_ok = false;
+            if let Ok(mut g) = bridge.0.lock() {
+                g.outcome_ok = false;
             }
             host.on_progress(ProgressEvent {
                 phase: ProgressPhase::Failed,
-                fraction: Some(1.0),
+                fraction: None,
                 message: err.to_string(),
                 detail: None,
                 transferred_bytes: None,
@@ -264,455 +232,85 @@ fn finish_worker_result(res: Result<()>, host: &NshUiHost) {
     }
 }
 
-/// Root `nsh` component rendering the active Cherry Studio installer / updater / uninstaller screen.
-#[component]
-pub fn InstallerApp() -> impl IntoElement {
-    let copy = {
-        let loc = locale();
-        let detected = loc.language();
-        if detected.is_empty() {
-            detect_system_copy()
-        } else {
-            copy_for_locale(detected)
+fn install_common_handlers(
+    channel: &HostChannel,
+    bridge: Arc<(Mutex<SharedBridgeState>, Condvar)>,
+) {
+    let cancel_bridge = Arc::clone(&bridge);
+    channel.handle("cancel", move |call| {
+        if let Ok(mut g) = cancel_bridge.0.lock() {
+            g.outcome_ok = false;
+            g.lock_action = Some(LockAction::Cancel);
+            cancel_bridge.1.notify_all();
         }
-    };
-
-    let (initial_mode, initial_snap) = {
-        let (lock, _) = &**state_handle();
-        lock.lock()
-            .map(|s| (s.mode, s.snapshot.clone()))
-            .unwrap_or((WindowMode::UpdateProgress, UiSnapshot::default()))
-    };
-
-    let mode_sig = signal(initial_mode);
-    let dir_sig = signal(initial_snap.install_dir.clone());
-    let scope_val = initial_snap.scope;
-    let desktop_sig = signal(initial_snap.create_desktop_shortcut);
-    let start_menu_sig = signal(initial_snap.create_start_menu_shortcut);
-    let launch_sig = signal(initial_snap.launch_after_install);
-    let remove_data_sig = signal(initial_snap.remove_user_data);
-
-    let title_sig = signal(initial_snap.title.clone());
-    let status_sig = signal(initial_snap.subtitle.clone());
-    let detail_sig = signal(initial_snap.detail.clone());
-    let pct_sig = signal((initial_snap.progress_fraction * 100.0).clamp(0.0, 100.0));
-    let indeterminate_sig = signal(initial_snap.indeterminate);
-    let error_sig = signal(initial_snap.is_error);
-    let blocking_text_sig = signal(format_blocking_summary(&initial_snap.blocking_processes));
-    let has_blocking_sig = signal(!initial_snap.blocking_processes.is_empty());
-    let close_scheduled = signal(false);
-
-    // Poll shared worker state whenever the window is in UpdateProgress mode.
-    let _poller = set_interval(Duration::from_millis(60), move || {
-        if mode_sig.get_untracked() != WindowMode::UpdateProgress {
-            return;
-        }
-        let (lock, _) = &**state_handle();
-        if let Ok(guard) = lock.lock() {
-            let s = &guard.snapshot;
-            title_sig.set(s.title.clone());
-            status_sig.set(s.subtitle.clone());
-            detail_sig.set(s.detail.clone());
-            pct_sig.set((s.progress_fraction * 100.0).clamp(0.0, 100.0));
-            indeterminate_sig.set(s.indeterminate);
-            error_sig.set(s.is_error);
-            has_blocking_sig.set(!s.blocking_processes.is_empty());
-            blocking_text_sig.set(format_blocking_summary(&s.blocking_processes));
-
-            if s.is_done && !s.is_error && !close_scheduled.get_untracked() {
-                close_scheduled.set(true);
-                let _ = set_timeout(Duration::from_millis(350), || {
-                    main_window().close();
-                });
-            }
-        }
+        call.resolve(json!({ "ok": true }));
     });
 
-    let body = move || match mode_sig.get() {
-        WindowMode::SetupWizard => view()
-            .flex_1()
-            .p_6()
-            .gap_4()
-            .bg(move || theme().background)
-            .child(text(copy.install_title).text_color(move || theme().foreground))
-            .child(text(copy.install_subtitle).text_color(move || theme().muted_foreground))
-            .child(
-                view()
-                    .gap_2()
-                    .child(text(copy.install_location).text_color(move || theme().foreground))
-                    .child(
-                        view()
-                            .flex_row()
-                            .gap_2()
-                            .child(
-                                input()
-                                    .flex_1()
-                                    .value(move || dir_sig.get())
-                                    .on_change(move |v: &str| dir_sig.set(v.to_owned()))
-                                    .placeholder("C:\\Users\\...\\Cherry Studio")
-                                    .px_3()
-                                    .py_2()
-                                    .border_1()
-                                    .border_color(move || theme().input)
-                                    .rounded(move || theme().radius)
-                                    .text_color(move || theme().foreground),
-                            )
-                            .child(
-                                button()
-                                    .on_press(move || {
-                                        let current_dir = PathBuf::from(dir_sig.get_untracked());
-                                        let dialog_title = copy.choose_folder_title;
-                                        let _ = spawn(async move {
-                                            let mut dlg = file_dialog().title(dialog_title);
-                                            if current_dir.is_dir() {
-                                                dlg = dlg.directory(current_dir);
-                                            } else if let Some(parent) = current_dir.parent()
-                                                && parent.is_dir()
-                                            {
-                                                dlg = dlg.directory(parent.to_path_buf());
-                                            }
-                                            if let Ok(Some(picked)) = dlg.open_folder().await {
-                                                dir_sig.set(picked.to_string_lossy().into_owned());
-                                            }
-                                        });
-                                    })
-                                    .px_3()
-                                    .py_2()
-                                    .border_1()
-                                    .border_color(move || theme().border)
-                                    .rounded(move || theme().radius)
-                                    .child(text(copy.browse).text_color(move || theme().foreground)),
-                            ),
-                    ),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .gap_3()
-                    .child(
-                        button()
-                            .on_press(move || desktop_sig.set(!desktop_sig.get_untracked()))
-                            .px_3()
-                            .py_2()
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .rounded(move || theme().radius)
-                            .child(
-                                text(move || {
-                                    let mark = if desktop_sig.get() { "[x]" } else { "[ ]" };
-                                    format!("{mark} {}", copy.desktop_shortcut)
-                                })
-                                .text_color(move || theme().foreground),
-                            ),
-                    )
-                    .child(
-                        button()
-                            .on_press(move || start_menu_sig.set(!start_menu_sig.get_untracked()))
-                            .px_3()
-                            .py_2()
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .rounded(move || theme().radius)
-                            .child(
-                                text(move || {
-                                    let mark = if start_menu_sig.get() { "[x]" } else { "[ ]" };
-                                    format!("{mark} {}", copy.start_menu_shortcut)
-                                })
-                                .text_color(move || theme().foreground),
-                            ),
-                    ),
-            )
-            .child(
-                button()
-                    .on_press(move || launch_sig.set(!launch_sig.get_untracked()))
-                    .px_3()
-                    .py_2()
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .rounded(move || theme().radius)
-                    .child(
-                        text(move || {
-                            let mark = if launch_sig.get() { "[x]" } else { "[ ]" };
-                            format!("{mark} {}", copy.launch_after_install)
-                        })
-                        .text_color(move || theme().foreground),
-                    ),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        button()
-                            .on_press(move || main_window().close())
-                            .px_4()
-                            .py_2()
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .rounded(move || theme().radius)
-                            .child(text(copy.cancel_btn).text_color(move || theme().foreground)),
-                    )
-                    .child(
-                        button()
-                            .on_press(move || {
-                                let choice = InstallChoice {
-                                    install_dir: PathBuf::from(dir_sig.get_untracked()),
-                                    scope: scope_val,
-                                    create_desktop_shortcut: desktop_sig.get_untracked(),
-                                    create_start_menu_shortcut: start_menu_sig.get_untracked(),
-                                    launch_after_install: launch_sig.get_untracked(),
-                                };
-                                let worker = {
-                                    let (lock, _) = &**state_handle();
-                                    lock.lock().ok().and_then(|mut g| {
-                                        g.mode = WindowMode::UpdateProgress;
-                                        g.snapshot.subtitle = copy.preparing.to_string();
-                                        g.snapshot.is_done = false;
-                                        g.snapshot.is_error = false;
-                                        g.setup_worker.take()
-                                    })
-                                };
-                                mode_sig.set(WindowMode::UpdateProgress);
-                                if let Some(run_fn) = worker {
-                                    std::thread::spawn(move || {
-                                        let host = NshUiHost::new(false);
-                                        let res = run_fn(choice, &host);
-                                        finish_worker_result(res, &host);
-                                    });
-                                } else {
-                                    main_window().close();
-                                }
-                            })
-                            .px_4()
-                            .py_2()
-                            .rounded(move || theme().radius)
-                            .bg(move || theme().primary)
-                            .child(
-                                text(copy.install_btn)
-                                    .text_color(move || theme().primary_foreground),
-                            ),
-                    ),
-            ),
-
-        WindowMode::UpdateProgress => view()
-            .flex_1()
-            .p_6()
-            .gap_4()
-            .justify_center()
-            .bg(move || theme().background)
-            .child(text(move || title_sig.get()).text_color(move || theme().foreground))
-            .child(text(move || status_sig.get()).text_color(move || theme().muted_foreground))
-            .child(
-                progress()
-                    .value(move || pct_sig.get())
-                    .indeterminate(move || indeterminate_sig.get())
-                    .track_class("h-2 w-full rounded bg-secondary overflow-hidden")
-                    .indicator_class("h-full bg-primary"),
-            )
-            .child(
-                text(move || {
-                    let detail = detail_sig.get();
-                    if detail.is_empty() {
-                        format!("{:.0}%", pct_sig.get())
-                    } else {
-                        format!("{:.0}%  {detail}", pct_sig.get())
-                    }
-                })
-                .text_color(move || theme().foreground),
-            )
-            .child(when(move || has_blocking_sig.get(), move || {
-                view()
-                    .gap_2()
-                    .p_3()
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .rounded(move || theme().radius)
-                    .child(text(copy.blocking_subtitle).text_color(move || theme().foreground))
-                    .child(
-                        text(move || blocking_text_sig.get())
-                            .text_color(move || theme().muted_foreground),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                button()
-                                    .on_press(move || submit_lock_action(LockAction::Cancel))
-                                    .px_3()
-                                    .py_1()
-                                    .border_1()
-                                    .border_color(move || theme().border)
-                                    .rounded(move || theme().radius)
-                                    .child(
-                                        text(copy.cancel_btn)
-                                            .text_color(move || theme().foreground),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .on_press(move || submit_lock_action(LockAction::ForceClose))
-                                    .px_3()
-                                    .py_1()
-                                    .border_1()
-                                    .border_color(move || theme().border)
-                                    .rounded(move || theme().radius)
-                                    .child(
-                                        text(copy.force_close_btn)
-                                            .text_color(move || theme().foreground),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .on_press(move || submit_lock_action(LockAction::Retry))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded(move || theme().radius)
-                                    .bg(move || theme().primary)
-                                    .child(
-                                        text(copy.retry_btn)
-                                            .text_color(move || theme().primary_foreground),
-                                    ),
-                            ),
-                    )
-            }))
-            .child(when(move || error_sig.get(), move || {
-                view().flex_row().justify_end().child(
-                    button()
-                        .on_press(move || main_window().close())
-                        .px_4()
-                        .py_2()
-                        .rounded(move || theme().radius)
-                        .bg(move || theme().primary)
-                        .child(
-                            text(copy.close_btn).text_color(move || theme().primary_foreground),
-                        ),
-                )
-            })),
-
-        WindowMode::UninstallConfirm => view()
-            .flex_1()
-            .p_6()
-            .gap_4()
-            .bg(move || theme().background)
-            .child(text(copy.uninstall_title).text_color(move || theme().foreground))
-            .child(text(copy.uninstall_subtitle).text_color(move || theme().muted_foreground))
-            .child(
-                button()
-                    .on_press(move || remove_data_sig.set(!remove_data_sig.get_untracked()))
-                    .px_3()
-                    .py_2()
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .rounded(move || theme().radius)
-                    .child(
-                        text(move || {
-                            if remove_data_sig.get() {
-                                format!("[x] {}", copy.remove_user_data)
-                            } else {
-                                format!("[ ] {}", copy.keep_user_data)
-                            }
-                        })
-                        .text_color(move || theme().foreground),
-                    ),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        button()
-                            .on_press(move || main_window().close())
-                            .px_4()
-                            .py_2()
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .rounded(move || theme().radius)
-                            .child(text(copy.cancel_btn).text_color(move || theme().foreground)),
-                    )
-                    .child(
-                        button()
-                            .on_press(move || {
-                                let choice = UninstallChoice {
-                                    confirmed: true,
-                                    remove_user_data: remove_data_sig.get_untracked(),
-                                };
-                                let worker = {
-                                    let (lock, _) = &**state_handle();
-                                    lock.lock().ok().and_then(|mut g| {
-                                        g.mode = WindowMode::UpdateProgress;
-                                        g.snapshot.subtitle = copy.preparing.to_string();
-                                        g.snapshot.is_done = false;
-                                        g.snapshot.is_error = false;
-                                        g.uninstall_worker.take()
-                                    })
-                                };
-                                mode_sig.set(WindowMode::UpdateProgress);
-                                if let Some(run_fn) = worker {
-                                    std::thread::spawn(move || {
-                                        let host = NshUiHost::new(false);
-                                        let res = run_fn(choice, &host);
-                                        finish_worker_result(res, &host);
-                                    });
-                                } else {
-                                    main_window().close();
-                                }
-                            })
-                            .px_4()
-                            .py_2()
-                            .rounded(move || theme().radius)
-                            .bg(move || theme().primary)
-                            .child(
-                                text(copy.uninstall_btn)
-                                    .text_color(move || theme().primary_foreground),
-                            ),
-                    ),
-            ),
-    };
-
-    app_window().id("cherry-installer").content(body)
+    let lock_bridge = Arc::clone(&bridge);
+    channel.handle("lockAction", move |call| {
+        let action = match call.data().get("action").and_then(Value::as_str) {
+            Some("force_close") => LockAction::ForceClose,
+            Some("retry") => LockAction::Retry,
+            _ => LockAction::Cancel,
+        };
+        if let Ok(mut g) = lock_bridge.0.lock() {
+            g.lock_action = Some(action);
+            lock_bridge.1.notify_all();
+        }
+        call.resolve(json!({ "ok": true }));
+    });
 }
 
-fn launch_native_window(mode: WindowMode, title: &str, snapshot: UiSnapshot) -> bool {
-    let (lock, cvar) = &**state_handle();
-    if let Ok(mut guard) = lock.lock() {
-        guard.mode = mode;
-        guard.window_active = true;
-        guard.snapshot = snapshot;
-        guard.lock_action = None;
-        guard.outcome_ok = true;
+fn run_nsh_window(
+    title: &str,
+    size: (i32, i32),
+    channel: HostChannel,
+    bridge: &Arc<(Mutex<SharedBridgeState>, Condvar)>,
+) -> bool {
+    ensure_ui_sets_registered();
+    if let Ok(mut g) = bridge.0.lock() {
+        g.window_active = true;
     }
 
     let _ = platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<InstallerApp>()),
+        platform::AppSource::Bundle(build_ui_bundle()),
         platform::AppOptions {
             title: title.to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app_id: APP_ID.to_owned(),
-            size: (540, 360),
+            size,
+            host: channel,
             ..Default::default()
         },
     );
 
-    if let Ok(mut guard) = lock.lock() {
-        guard.window_active = false;
-        if guard.lock_action.is_none() && !guard.snapshot.blocking_processes.is_empty() {
-            guard.lock_action = Some(LockAction::Cancel);
-            guard.snapshot.blocking_processes.clear();
-            cvar.notify_all();
+    if let Ok(mut g) = bridge.0.lock() {
+        g.window_active = false;
+        if g.lock_action.is_none() {
+            g.lock_action = Some(LockAction::Cancel);
+            bridge.1.notify_all();
         }
-        return guard.outcome_ok;
+        return g.outcome_ok;
     }
     true
 }
 
-/// Run the Setup Wizard and execute `on_confirm` inside the same `nsh` app session so Windows'
-/// `nsh-platform-windows` process exit at window teardown happens only AFTER installation finishes.
+/// Run the Cherry-branded Setup Wizard and execute `on_confirm` inside the same `nsh` session so
+/// Windows process teardown occurs only after installation finishes.
 pub fn run_setup_wizard_and_install<F>(
     defaults: InstallDefaults,
+    headless: bool,
+    on_confirm: F,
+) -> Result<()>
+where
+    F: FnOnce(InstallChoice, &NshUiHost) -> Result<()> + Send + 'static,
+{
+    run_setup_wizard_with_version(defaults, None, headless, on_confirm)
+}
+
+pub fn run_setup_wizard_with_version<F>(
+    defaults: InstallDefaults,
+    version: Option<String>,
     headless: bool,
     on_confirm: F,
 ) -> Result<()>
@@ -731,23 +329,98 @@ where
         return on_confirm(choice, &host);
     }
 
-    let copy = detect_system_copy();
-    let snapshot = UiSnapshot {
-        title: copy.install_title.to_string(),
-        install_dir: defaults.install_dir.to_string_lossy().into_owned(),
-        scope: defaults.scope,
-        create_desktop_shortcut: defaults.create_desktop_shortcut,
-        create_start_menu_shortcut: defaults.create_start_menu_shortcut,
-        launch_after_install: defaults.launch_after_install,
-        ..Default::default()
+    let locale = detect_locale_code();
+    let title = if locale == "zh" {
+        "安装 Cherry Studio"
+    } else {
+        "Install Cherry Studio"
     };
-    {
-        let (lock, _) = &**state_handle();
-        if let Ok(mut guard) = lock.lock() {
-            guard.setup_worker = Some(Box::new(on_confirm));
-        }
+    let channel = HostChannel::new();
+    let mut params = Map::new();
+    params.insert("mode".into(), json!("setup"));
+    params.insert("operation".into(), json!("install"));
+    params.insert("locale".into(), json!(locale));
+    if let Some(ref v) = version {
+        params.insert("version".into(), json!(v));
     }
-    let ok = launch_native_window(WindowMode::SetupWizard, copy.install_title, snapshot);
+    params.insert(
+        "installDir".into(),
+        json!(defaults.install_dir.to_string_lossy()),
+    );
+    params.insert(
+        "defaultPerUserDir".into(),
+        json!(default_install_dir(InstallScope::PerUser).to_string_lossy()),
+    );
+    params.insert(
+        "defaultPerMachineDir".into(),
+        json!(default_install_dir(InstallScope::PerMachine).to_string_lossy()),
+    );
+    params.insert(
+        "scope".into(),
+        json!(match defaults.scope {
+            InstallScope::PerUser => "per_user",
+            InstallScope::PerMachine => "per_machine",
+        }),
+    );
+    params.insert(
+        "createDesktopShortcut".into(),
+        json!(defaults.create_desktop_shortcut),
+    );
+    params.insert(
+        "createStartMenuShortcut".into(),
+        json!(defaults.create_start_menu_shortcut),
+    );
+    params.insert(
+        "launchAfterInstall".into(),
+        json!(defaults.launch_after_install),
+    );
+    channel.set_params(params);
+
+    let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
+    install_common_handlers(&channel, Arc::clone(&bridge));
+
+    let worker_slot: Arc<Mutex<Option<F>>> = Arc::new(Mutex::new(Some(on_confirm)));
+    let install_channel = channel.clone();
+    let install_bridge = Arc::clone(&bridge);
+    channel.handle("startInstall", move |call| {
+        let data = call.data().clone();
+        call.resolve(json!({ "started": true }));
+        let Some(run_fn) = worker_slot.lock().ok().and_then(|mut s| s.take()) else {
+            return;
+        };
+        let choice = InstallChoice {
+            install_dir: PathBuf::from(
+                data.get("installDir")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ),
+            scope: match data.get("scope").and_then(Value::as_str) {
+                Some("per_machine") => InstallScope::PerMachine,
+                _ => InstallScope::PerUser,
+            },
+            create_desktop_shortcut: data
+                .get("createDesktopShortcut")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            create_start_menu_shortcut: data
+                .get("createStartMenuShortcut")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            launch_after_install: data
+                .get("launchAfterInstall")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        };
+        let ch = install_channel.clone();
+        let br = Arc::clone(&install_bridge);
+        std::thread::spawn(move || {
+            let host = NshUiHost::with_channel(ch, Arc::clone(&br));
+            let res = run_fn(choice, &host);
+            publish_worker_result(res, &host, &br);
+        });
+    });
+
+    let ok = run_nsh_window(title, (560, 500), channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -755,7 +428,8 @@ where
     }
 }
 
-/// Run the Uninstall confirmation dialog and execute `on_confirm` inside the same `nsh` session.
+/// Run the Cherry-branded Uninstall confirmation dialog and execute `on_confirm` inside the same
+/// `nsh` session.
 pub fn run_uninstall_flow<F>(install_dir: PathBuf, headless: bool, on_confirm: F) -> Result<()>
 where
     F: FnOnce(UninstallChoice, &NshUiHost) -> Result<()> + Send + 'static,
@@ -771,19 +445,52 @@ where
         );
     }
 
-    let copy = detect_system_copy();
-    let snapshot = UiSnapshot {
-        title: copy.uninstall_title.to_string(),
-        install_dir: install_dir.to_string_lossy().into_owned(),
-        ..Default::default()
+    let locale = detect_locale_code();
+    let title = if locale == "zh" {
+        "卸载 Cherry Studio"
+    } else {
+        "Uninstall Cherry Studio"
     };
-    {
-        let (lock, _) = &**state_handle();
-        if let Ok(mut guard) = lock.lock() {
-            guard.uninstall_worker = Some(Box::new(on_confirm));
-        }
-    }
-    let ok = launch_native_window(WindowMode::UninstallConfirm, copy.uninstall_title, snapshot);
+    let channel = HostChannel::new();
+    let mut params = Map::new();
+    params.insert("mode".into(), json!("uninstall"));
+    params.insert("operation".into(), json!("uninstall"));
+    params.insert("locale".into(), json!(locale));
+    params.insert("installDir".into(), json!(install_dir.to_string_lossy()));
+    channel.set_params(params);
+
+    let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
+    install_common_handlers(&channel, Arc::clone(&bridge));
+
+    let worker_slot: Arc<Mutex<Option<F>>> = Arc::new(Mutex::new(Some(on_confirm)));
+    let uninstall_channel = channel.clone();
+    let uninstall_bridge = Arc::clone(&bridge);
+    channel.handle("confirmUninstall", move |call| {
+        let data = call.data().clone();
+        call.resolve(json!({ "started": true }));
+        let Some(run_fn) = worker_slot.lock().ok().and_then(|mut s| s.take()) else {
+            return;
+        };
+        let choice = UninstallChoice {
+            confirmed: data
+                .get("confirmed")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            remove_user_data: data
+                .get("removeUserData")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
+        let ch = uninstall_channel.clone();
+        let br = Arc::clone(&uninstall_bridge);
+        std::thread::spawn(move || {
+            let host = NshUiHost::with_channel(ch, Arc::clone(&br));
+            let res = run_fn(choice, &host);
+            publish_worker_result(res, &host, &br);
+        });
+    });
+
+    let ok = run_nsh_window(title, (540, 390), channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -791,9 +498,22 @@ where
     }
 }
 
-/// Run a fallible update workflow on a worker thread while streaming live progress into a native
-/// `nsh` progress window (or inline when `headless` is true).
+/// Run a fallible update or migration workflow on a worker thread while streaming live progress
+/// into the Cherry-branded `nsh` progress window (or inline when `headless` is true).
 pub fn run_with_progress_window<T, F>(title: &str, headless: bool, work: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&NshUiHost) -> Result<T> + Send + 'static,
+{
+    run_with_operation_progress(OperationKind::from_title(title), None, headless, work)
+}
+
+pub fn run_with_operation_progress<T, F>(
+    operation: OperationKind,
+    version: Option<String>,
+    headless: bool,
+    work: F,
+) -> Result<T>
 where
     T: Send + 'static,
     F: FnOnce(&NshUiHost) -> Result<T> + Send + 'static,
@@ -803,34 +523,67 @@ where
         return work(&host);
     }
 
-    let copy = detect_system_copy();
-    let initial = UiSnapshot {
-        title: title.to_string(),
-        subtitle: copy.preparing.to_string(),
-        ..Default::default()
-    };
+    let locale = detect_locale_code();
+    let window_title = operation.window_title(locale);
+    let channel = HostChannel::new();
+    let mut params = Map::new();
+    params.insert("mode".into(), json!("progress"));
+    params.insert("operation".into(), json!(operation.as_str()));
+    params.insert("locale".into(), json!(locale));
+    if let Some(ref v) = version {
+        params.insert("version".into(), json!(v));
+    }
+    channel.set_params(params);
+
+    let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
+    if let Ok(mut g) = bridge.0.lock() {
+        g.window_active = true;
+    }
+    install_common_handlers(&channel, Arc::clone(&bridge));
+
     let result_slot: Arc<Mutex<Option<Result<T>>>> = Arc::new(Mutex::new(None));
     let worker_slot = Arc::clone(&result_slot);
+    let worker_channel = channel.clone();
+    let worker_bridge = Arc::clone(&bridge);
 
+    // HostChannel buffers events sent before JS subscribes, so fast completions/errors are never lost.
     let handle = std::thread::spawn(move || {
-        let host = NshUiHost::new(false);
+        let host = NshUiHost::with_channel(worker_channel, Arc::clone(&worker_bridge));
         let outcome = work(&host);
-        if let Err(ref err) = outcome {
-            host.on_progress(ProgressEvent {
-                phase: ProgressPhase::Failed,
-                fraction: Some(1.0),
-                message: err.to_string(),
-                detail: None,
-                transferred_bytes: None,
-                total_bytes: None,
-            });
+        match outcome {
+            Ok(_) => {
+                if let Ok(mut g) = worker_bridge.0.lock() {
+                    g.outcome_ok = true;
+                }
+                host.on_progress(ProgressEvent {
+                    phase: ProgressPhase::Completed,
+                    fraction: Some(1.0),
+                    message: "Completed".to_string(),
+                    detail: None,
+                    transferred_bytes: None,
+                    total_bytes: None,
+                });
+            }
+            Err(ref err) => {
+                if let Ok(mut g) = worker_bridge.0.lock() {
+                    g.outcome_ok = false;
+                }
+                host.on_progress(ProgressEvent {
+                    phase: ProgressPhase::Failed,
+                    fraction: None,
+                    message: err.to_string(),
+                    detail: None,
+                    transferred_bytes: None,
+                    total_bytes: None,
+                });
+            }
         }
         if let Ok(mut slot) = worker_slot.lock() {
             *slot = Some(outcome);
         }
     });
 
-    launch_native_window(WindowMode::UpdateProgress, title, initial);
+    run_nsh_window(window_title, (540, 340), channel, &bridge);
     let _ = handle.join();
 
     result_slot
@@ -840,10 +593,12 @@ where
         .unwrap_or(Err(InstallerError::Cancelled))
 }
 
-/// `UiHost` backed by the `longbridge/nsh` native UI state store, with automatic headless
-/// fallback when running silently (e.g. `--silent` / `--stage` / CI).
+/// `UiHost` backed by the `longbridge/nsh` + `nsh-shadcn` TSX UI over `HostChannel`,
+/// with automatic headless fallback when running silently (`--silent` / `--stage` / CI).
 pub struct NshUiHost {
     headless: bool,
+    channel: Option<HostChannel>,
+    bridge: Option<Arc<(Mutex<SharedBridgeState>, Condvar)>>,
     fallback: HeadlessUiHost,
 }
 
@@ -851,6 +606,20 @@ impl NshUiHost {
     pub fn new(headless: bool) -> Self {
         Self {
             headless,
+            channel: None,
+            bridge: None,
+            fallback: HeadlessUiHost::default(),
+        }
+    }
+
+    fn with_channel(
+        channel: HostChannel,
+        bridge: Arc<(Mutex<SharedBridgeState>, Condvar)>,
+    ) -> Self {
+        Self {
+            headless: false,
+            channel: Some(channel),
+            bridge: Some(bridge),
             fallback: HeadlessUiHost::default(),
         }
     }
@@ -858,7 +627,31 @@ impl NshUiHost {
 
 impl UiHost for NshUiHost {
     fn on_progress(&self, event: ProgressEvent) {
-        publish_progress(&event);
+        let is_done = event.phase == ProgressPhase::Completed;
+        let is_error = event.phase == ProgressPhase::Failed;
+        let update_snap = |snap: &mut UiSnapshot| {
+            snap.subtitle = event.message.clone();
+            snap.detail = event.detail.clone();
+            if !is_error
+                && let Some(frac) = event.fraction
+            {
+                snap.progress_fraction = frac.clamp(0.0, 1.0);
+            }
+            snap.is_done = is_done;
+            snap.is_error = is_error;
+        };
+
+        if let Ok(mut snap) = global_snapshot_store().lock() {
+            update_snap(&mut snap);
+        }
+        if let Some(ref br) = self.bridge
+            && let Ok(mut g) = br.0.lock()
+        {
+            update_snap(&mut g.snapshot);
+        }
+        if let Some(ref ch) = self.channel {
+            send_progress_event(ch, &event);
+        }
         self.fallback.on_progress(event);
     }
 
@@ -870,17 +663,39 @@ impl UiHost for NshUiHost {
         if self.headless {
             return self.fallback.prompt_blocking_processes(processes);
         }
-        let (lock, cvar) = &**state_handle();
-        let in_live_window = lock.lock().map(|g| g.window_active).unwrap_or(false);
-        if !in_live_window {
+        let (Some(ch), Some(br)) = (&self.channel, &self.bridge) else {
+            return self.fallback.prompt_blocking_processes(processes);
+        };
+
+        let mut guard = br.0.lock().map_err(|_| InstallerError::Cancelled)?;
+        if !guard.window_active {
             return self.fallback.prompt_blocking_processes(processes);
         }
-
-        let mut guard = lock.lock().map_err(|_| InstallerError::Cancelled)?;
         guard.lock_action = None;
-        guard.snapshot.blocking_processes = processes.to_vec();
+
+        let payload = JsProgressPayload {
+            phase: "waitingForExit",
+            fraction: None,
+            message: "Waiting for blocking processes",
+            detail: None,
+            is_done: false,
+            is_error: false,
+            blocking_processes: Some(
+                processes
+                    .iter()
+                    .map(|p| JsBlockingProcess {
+                        pid: p.pid,
+                        name: &p.name,
+                    })
+                    .collect(),
+            ),
+        };
+        if let Ok(val) = serde_json::to_value(payload) {
+            let _ = ch.send("progress", val);
+        }
+
         while guard.lock_action.is_none() && guard.window_active {
-            guard = cvar.wait(guard).map_err(|_| InstallerError::Cancelled)?;
+            guard = br.1.wait(guard).map_err(|_| InstallerError::Cancelled)?;
         }
         Ok(guard.lock_action.take().unwrap_or(LockAction::Cancel))
     }
@@ -890,9 +705,9 @@ impl UiHost for NshUiHost {
     }
 
     fn show_error(&self, title: &str, message: &str) {
-        publish_progress(&ProgressEvent {
+        self.on_progress(ProgressEvent {
             phase: ProgressPhase::Failed,
-            fraction: Some(1.0),
+            fraction: None,
             message: title.to_string(),
             detail: Some(message.to_string()),
             transferred_bytes: None,
@@ -904,31 +719,192 @@ impl UiHost for NshUiHost {
 
 #[cfg(test)]
 mod tests {
+    use nsh_engine::EngineConfig;
+    use nsh_testing::Headless;
+
     use super::*;
 
+    fn start_headless_ui(params: Map<String, Value>) -> (Headless, HostChannel) {
+        let channel = HostChannel::new();
+        channel.set_params(params);
+        let mut config = EngineConfig::new(build_ui_bundle());
+        config.ui_sets = vec![nsh_base::registry(), nsh_shadcn::registry()];
+        config.host = channel.clone();
+        let app = Headless::start(config).expect("headless nsh TSX app must start cleanly");
+        (app, channel)
+    }
+
     #[test]
-    fn headless_nsh_ui_host_updates_shared_progress_snapshot() {
+    fn headless_nsh_ui_host_updates_shared_progress_snapshot_without_filling_error() {
         let host = NshUiHost::new(true);
         host.on_progress(ProgressEvent {
             phase: ProgressPhase::Downloading,
-            fraction: Some(0.5),
+            fraction: Some(0.45),
             message: "Downloading 2.3.1".to_string(),
             detail: Some("4.2 / 8.4 MB".to_string()),
             transferred_bytes: Some(4_200_000),
             total_bytes: Some(8_400_000),
         });
-        let (lock, _) = &**state_handle();
-        let snap = lock.lock().unwrap().snapshot.clone();
-        assert_eq!(snap.subtitle, "Downloading 2.3.1");
-        assert!((snap.progress_fraction - 0.5).abs() < 0.01);
-        assert!(!snap.is_error);
+        {
+            let snap = global_snapshot_store().lock().unwrap().clone();
+            assert_eq!(snap.subtitle, "Downloading 2.3.1");
+            assert!((snap.progress_fraction - 0.45).abs() < 0.01);
+            assert!(!snap.is_error);
+        }
+
+        host.show_error("Update Failed", "Signature invalid");
+        let snap = global_snapshot_store().lock().unwrap().clone();
+        assert!(snap.is_error);
+        assert!(
+            (snap.progress_fraction - 0.45).abs() < 0.01,
+            "error must NOT jump progress bar to 100%"
+        );
     }
 
     #[test]
-    fn selects_chinese_and_english_copy_by_locale_tag() {
-        assert_eq!(copy_for_locale("zh-CN").install_btn, "立即安装");
-        assert_eq!(copy_for_locale("zh_Hans").force_close_btn, "强制关闭");
-        assert_eq!(copy_for_locale("en-US").install_btn, "Install");
+    fn selects_chinese_and_english_locale_codes() {
+        assert_eq!(locale_for_tag("zh-CN"), "zh");
+        assert_eq!(locale_for_tag("zh_Hans"), "zh");
+        assert_eq!(locale_for_tag("en-US"), "en");
+    }
+
+    #[test]
+    fn setup_wizard_tsx_renders_cherry_brand_switches_locale_and_transitions_to_progress() {
+        let mut params = Map::new();
+        params.insert("mode".into(), json!("setup"));
+        params.insert("operation".into(), json!("install"));
+        params.insert("locale".into(), json!("zh"));
+        params.insert("version".into(), json!("2.3.0"));
+        params.insert("installDir".into(), json!(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio"));
+        params.insert("defaultPerUserDir".into(), json!(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio"));
+        params.insert("defaultPerMachineDir".into(), json!(r"C:\Program Files\Cherry Studio"));
+
+        let (mut app, channel) = start_headless_ui(params);
+        let started_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&started_payload);
+        channel.handle("startInstall", move |call| {
+            *slot.lock().unwrap() = Some(call.data().clone());
+            call.resolve(json!({ "started": true }));
+        });
+
+        app.wait_for("安装 Cherry Studio").unwrap();
+        app.wait_for("v2.3.0").unwrap();
+        app.wait_for("Cherry Studio · CherryHQ").unwrap();
+
+        // Switch language toggle to English and verify brand copy updates live.
+        app.press("EN").unwrap();
+        app.wait_for("Install Cherry Studio").unwrap();
+
+        // Click Install Now -> must transition immediately to Progress view & notify host.
+        app.press("Install Now").unwrap();
+        app.wait_for("Installing Cherry Studio").unwrap();
+
+        let payload = started_payload
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("clicking Install Now must post startInstall to HostChannel");
+        assert_eq!(
+            payload.get("installDir").and_then(Value::as_str),
+            Some(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio")
+        );
+
+        // Stream completion from host -> must display Done button & 100% badge.
+        channel
+            .send(
+                "progress",
+                json!({
+                    "phase": "completed",
+                    "fraction": 1.0,
+                    "message": "Done",
+                    "detail": null,
+                    "isDone": true,
+                    "isError": false
+                }),
+            )
+            .unwrap();
+        app.wait_for("Cherry Studio Installed").unwrap();
+        app.wait_for("Done").unwrap();
+    }
+
+    #[test]
+    fn progress_error_keeps_partial_progress_and_shows_localized_close_button() {
+        let mut params = Map::new();
+        params.insert("mode".into(), json!("progress"));
+        params.insert("operation".into(), json!("update"));
+        params.insert("locale".into(), json!("zh"));
+        params.insert("version".into(), json!("2.3.1"));
+
+        let (mut app, channel) = start_headless_ui(params);
+        app.wait_for("正在更新 Cherry Studio").unwrap();
+
+        channel
+            .send(
+                "progress",
+                json!({
+                    "phase": "verifying",
+                    "fraction": 0.35,
+                    "message": "Verifying...",
+                    "detail": null,
+                    "isDone": false,
+                    "isError": false
+                }),
+            )
+            .unwrap();
+        app.wait_for("35%").unwrap();
+
+        channel
+            .send(
+                "progress",
+                json!({
+                    "phase": "failed",
+                    "fraction": null,
+                    "message": "Manifest signature mismatch",
+                    "detail": null,
+                    "isDone": false,
+                    "isError": true
+                }),
+            )
+            .unwrap();
+        app.wait_for("更新未能完成").unwrap();
+        app.wait_for("Manifest signature mismatch").unwrap();
+        app.wait_for("关闭").unwrap();
+    }
+
+    #[test]
+    fn uninstall_dialog_uses_unambiguous_unchecked_delete_copy_and_posts_choice() {
+        let mut params = Map::new();
+        params.insert("mode".into(), json!("uninstall"));
+        params.insert("operation".into(), json!("uninstall"));
+        params.insert("locale".into(), json!("zh"));
+        params.insert("installDir".into(), json!(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio"));
+
+        let (mut app, channel) = start_headless_ui(params);
+        let choice_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&choice_payload);
+        channel.handle("confirmUninstall", move |call| {
+            *slot.lock().unwrap() = Some(call.data().clone());
+            call.resolve(json!({ "started": true }));
+        });
+
+        app.wait_for("卸载 Cherry Studio").unwrap();
+        app.wait_for("同时删除本地用户数据与聊天记录").unwrap();
+        app.wait_for("默认保留您的聊天记录、模型配置与知识库数据，重新安装后可继续使用。")
+            .unwrap();
+
+        app.press("确认卸载").unwrap();
+        app.wait_for("正在卸载 Cherry Studio").unwrap();
+
+        let payload = choice_payload
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("confirmUninstall must be sent to HostChannel");
+        assert_eq!(payload.get("confirmed").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            payload.get("removeUserData").and_then(Value::as_bool),
+            Some(false)
+        );
     }
 
     #[test]
@@ -963,32 +939,30 @@ mod tests {
 
     #[test]
     fn blocking_process_prompt_unblocks_worker_when_ui_submits_action() {
-        let (lock, _) = &**state_handle();
-        {
-            let mut guard = lock.lock().unwrap();
-            guard.window_active = true;
-            guard.lock_action = None;
-            guard.snapshot.blocking_processes.clear();
-        }
+        let mut params = Map::new();
+        params.insert("mode".into(), json!("progress"));
+        params.insert("operation".into(), json!("update"));
+        params.insert("locale".into(), json!("zh"));
 
-        let worker = std::thread::spawn(|| {
-            let host = NshUiHost::new(false);
+        let (mut app, channel) = start_headless_ui(params);
+        let bridge = Arc::new((Mutex::new(SharedBridgeState::default()), Condvar::new()));
+        bridge.0.lock().unwrap().window_active = true;
+        install_common_handlers(&channel, Arc::clone(&bridge));
+
+        let worker_ch = channel.clone();
+        let worker_br = Arc::clone(&bridge);
+        let worker = std::thread::spawn(move || {
+            let host = NshUiHost::with_channel(worker_ch, worker_br);
             host.prompt_blocking_processes(&[BlockingProcess {
                 pid: 4242,
                 name: "Cherry Studio.exe".to_string(),
             }])
         });
 
-        for _ in 0..50 {
-            if !lock.lock().unwrap().snapshot.blocking_processes.is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        submit_lock_action(LockAction::ForceClose);
+        app.wait_for("请先关闭以下占用进程").unwrap();
+        app.press("强制关闭并继续").unwrap();
 
         let action = worker.join().unwrap().unwrap();
         assert_eq!(action, LockAction::ForceClose);
-        lock.lock().unwrap().window_active = false;
     }
 }

@@ -8,7 +8,13 @@ use std::time::{Duration, Instant};
 use installer_core::staging::installed_version_dir;
 use installer_core::state::{CrashDecision, InstallState};
 use installer_core::switch::gc_stale_versions;
-use installer_core::{ENV_INSTALL_DIR, ENV_LAUNCHER_EXE, LAUNCHER_EXE_NAME};
+use installer_core::{
+    ENV_INSTALL_DIR, ENV_LAUNCHER_EXE, ENV_STATE_FILE, ENV_UPDATER_PUBLIC_KEY, LAUNCHER_EXE_NAME,
+};
+
+/// Trusted release verification public key baked into the launcher stub at CI build time
+/// and forwarded to Electron via `CHERRY_WIN_UPDATER_PUBLIC_KEY`.
+const BUILTIN_PUBLIC_KEY_B64: Option<&str> = option_env!("CHERRY_INSTALLER_PUBLIC_KEY_B64");
 
 const EARLY_CRASH_WINDOW: Duration = Duration::from_secs(10);
 const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -25,10 +31,17 @@ fn spawn_version(
 ) -> std::io::Result<std::process::Child> {
     let target_exe = installed_version_dir(install_root, version).join(LAUNCHER_EXE_NAME);
     let launcher_exe = install_root.join(LAUNCHER_EXE_NAME);
+    let state_file = InstallState::resolve_writable_path(install_root);
     let mut cmd = Command::new(&target_exe);
     cmd.args(args)
         .env(ENV_LAUNCHER_EXE, &launcher_exe)
-        .env(ENV_INSTALL_DIR, install_root);
+        .env(ENV_INSTALL_DIR, install_root)
+        .env(ENV_STATE_FILE, &state_file);
+    if env::var_os(ENV_UPDATER_PUBLIC_KEY).is_none()
+        && let Some(key) = BUILTIN_PUBLIC_KEY_B64.map(str::trim).filter(|k| !k.is_empty())
+    {
+        cmd.env(ENV_UPDATER_PUBLIC_KEY, key);
+    }
     cmd.spawn()
 }
 
