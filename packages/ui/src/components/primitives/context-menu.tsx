@@ -1,9 +1,9 @@
 'use client'
 
-import * as ContextMenuPrimitive from '@radix-ui/react-context-menu'
-import { useControllableState } from '@radix-ui/react-use-controllable-state'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react'
+import * as ContextMenuPrimitive from 'radix-ui/context-menu'
+import { useControllableState } from 'radix-ui/internal'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

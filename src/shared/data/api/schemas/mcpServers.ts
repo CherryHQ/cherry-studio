@@ -45,6 +45,7 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   args: true,
   env: true,
   headers: true,
+  oauth: true,
   provider: true,
   providerUrl: true,
   logoUrl: true,

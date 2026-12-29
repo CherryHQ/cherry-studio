@@ -247,4 +247,42 @@ describe('routeToEndpoint', () => {
       endpoint: 'predict'
     })
   })
+
+  it('handles trailing slash before # and requires a segment boundary before endpoint name (#30331)', () => {
+    expect(routeToEndpoint('https://api.deepseek.com/v1/chat/completions/#')).toEqual({
+      baseURL: 'https://api.deepseek.com/v1',
+      endpoint: 'chat/completions'
+    })
+    expect(routeToEndpoint('https://api.example.com/my-chat/completions#')).toEqual({
+      baseURL: 'https://api.example.com/my-chat/completions',
+      endpoint: ''
+    })
+  })
+
+  it('scopes suffix matching by endpointType, strips full Gemini model resource segments, and never matches hostnames (#30331)', () => {
+    // OpenAI-compatible chat base path ending in /messages# must not be stripped.
+    expect(routeToEndpoint('https://relay.example/tenant/messages#', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toEqual({
+      baseURL: 'https://relay.example/tenant/messages',
+      endpoint: ''
+    })
+    // Hostname alone must never be matched as an endpoint path.
+    expect(routeToEndpoint('http://responses#', ENDPOINT_TYPE.OPENAI_RESPONSES)).toEqual({
+      baseURL: 'http://responses',
+      endpoint: ''
+    })
+    expect(routeToEndpoint('http://responses#')).toEqual({
+      baseURL: 'http://responses',
+      endpoint: ''
+    })
+    // Native Gemini strips /models/<id>:generateContent so @ai-sdk/google does not duplicate /models/<id>.
+    expect(
+      routeToEndpoint(
+        'https://relay.example/v1beta/models/gemini-2.5-flash:generateContent#',
+        ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      )
+    ).toEqual({
+      baseURL: 'https://relay.example/v1beta',
+      endpoint: 'generateContent'
+    })
+  })
 })

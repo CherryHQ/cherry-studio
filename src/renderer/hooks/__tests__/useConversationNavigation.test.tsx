@@ -28,7 +28,7 @@ const ipcMock = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcMock.request }, useIpcOn: vi.fn() }))
 
 function makeCtx(tabs: Array<{ id: string; type: string; url: string; metadata?: Record<string, unknown> }>) {
-  return { tabs, openTab: vi.fn(), setActiveTab: vi.fn() }
+  return { tabs, openTab: vi.fn(), replaceActiveRoute: vi.fn(), setActiveTab: vi.fn() }
 }
 
 beforeEach(() => {

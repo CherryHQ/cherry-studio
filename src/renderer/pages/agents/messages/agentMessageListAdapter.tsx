@@ -53,7 +53,7 @@ import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
-import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import { type ContextHandoffPartData, getContextHandoffPart, stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
@@ -242,6 +242,11 @@ export function locateAgentMessageInList(topicId: string, messageId: string, hig
 /** In-place navigation a routed host supplies; without it the fork-source link is hidden. */
 export type NavigateToForkSource = (input: { sourceSessionId: string; returnSessionId?: string }) => Promise<void>
 
+export interface InFlightContextHandoff {
+  messageId: string
+  handoff: ContextHandoffPartData
+}
+
 interface AgentMessageListParams {
   forkSource?: ForkSource
   topic: Topic
@@ -288,6 +293,7 @@ interface AgentMessageListParams {
   workspacePath?: string
   messageTail?: MessageListState['messageTail']
   firstTurnActivity?: { messageId: string; content: ReactNode }
+  inFlightHandoff?: InFlightContextHandoff
   afterMessages?: MessageListState['afterMessages']
 }
 
@@ -372,6 +378,7 @@ export function useAgentMessageListProviderValue({
   workspacePath,
   messageTail,
   firstTurnActivity,
+  inFlightHandoff,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
   const { t } = useTranslation()
@@ -388,6 +395,7 @@ export function useAgentMessageListProviderValue({
       AgentTimelineRow,
       {
         assistantId?: string
+        inFlightHandoff?: ContextHandoffPartData
         item: MessageListItem
         topicId: string
       }
@@ -476,16 +484,22 @@ export function useAgentMessageListProviderValue({
     () =>
       visibleRows.map((row) => {
         const waitingForModel = row.message.role === 'user' && pendingSteerIds?.includes(row.id)
+        const optimisticHandoff =
+          row.message.role === 'user' && inFlightHandoff?.messageId === row.id ? inFlightHandoff.handoff : undefined
         const cached = messageItemCacheRef.current.get(row)
         if (
           cached &&
           cached.assistantId === resolvedAgentId &&
           cached.topicId === topic.id &&
+          cached.inFlightHandoff === optimisticHandoff &&
           cached.item.waitingForModel === waitingForModel
         )
           return cached.item
+        const baseItem = toMessageListItem(row.message, { assistantId: resolvedAgentId, topicId: topic.id })
+        const contextHandoff = baseItem.contextHandoff ?? getContextHandoffPart(row.parts)?.data ?? optimisticHandoff
         const item: MessageListItem = {
-          ...toMessageListItem(row.message, { assistantId: resolvedAgentId, topicId: topic.id }),
+          ...baseItem,
+          ...(contextHandoff ? { contextHandoff } : {}),
           id: row.id,
           partIds: row.partIds,
           ...(row.kind !== undefined && { presentation: row.kind }),
@@ -499,10 +513,15 @@ export function useAgentMessageListProviderValue({
           ...(row.isRunBoundary === false && { stats: undefined })
         }
         if (row.message.role === 'assistant' && row.message.metadata?.provenance) item.messageSnapshot = undefined
-        messageItemCacheRef.current.set(row, { assistantId: resolvedAgentId, item, topicId: topic.id })
+        messageItemCacheRef.current.set(row, {
+          assistantId: resolvedAgentId,
+          inFlightHandoff: optimisticHandoff,
+          item,
+          topicId: topic.id
+        })
         return item
       }),
-    [resolvedAgentId, visibleRows, topic.id, pendingSteerIds]
+    [inFlightHandoff, pendingSteerIds, resolvedAgentId, topic.id, visibleRows]
   )
 
   const getDoctorSubject = useCallback(

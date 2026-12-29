@@ -15,7 +15,8 @@ interface TextRange {
 }
 
 const BOUNDARY_MIN_RATIO = 0.5
-const PREFERRED_BOUNDARIES = ['\n\n', '\n', '。', '！', '？', '. ', '! ', '? ', '；', '; ', '，', ', ', ' ']
+const PARAGRAPH_BOUNDARY = /(?:\r?\n){2,}/g
+const PREFERRED_BOUNDARIES = ['\n', '。', '！', '？', '. ', '! ', '? ', '；', '; ', '，', ', ', ' ']
 
 export async function refineChunksByTokenLimit(
   chunked: ChunkedKnowledgeContent,
@@ -118,6 +119,10 @@ async function findTokenLimitedEnd(
 
 function findPreferredBoundary(contentText: string, start: number, hardEnd: number): number {
   const minEnd = start + Math.max(1, Math.floor((hardEnd - start) * BOUNDARY_MIN_RATIO))
+  const paragraph = [...contentText.slice(minEnd, hardEnd).matchAll(PARAGRAPH_BOUNDARY)].at(-1)
+  if (paragraph) {
+    return minEnd + paragraph.index + paragraph[0].length
+  }
   for (const boundary of PREFERRED_BOUNDARIES) {
     const index = contentText.lastIndexOf(boundary, hardEnd - boundary.length)
     if (index >= minEnd && index >= start) {

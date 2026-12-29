@@ -2785,6 +2785,7 @@ const AgentComposerInner = ({
           editable={!isDirectSending}
           tokens={tokens}
           draftTokens={draftTokens}
+          editingFollowup={queuedEdit !== null || queuedFollowups.some((item) => item.editing)}
           managedTokenKinds={
             isKnowledgeBaseDraftHydrated
               ? AGENT_MANAGED_TOKEN_KINDS
