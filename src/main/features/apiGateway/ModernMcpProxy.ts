@@ -57,7 +57,10 @@ export class ModernMcpProxy {
     )
     server.setRequestHandler('tools/list', async () => ({
       // The route warms the catalog before tools/list, and list_changed keeps it fresh.
-      tools: application.get('McpCatalogService').listTools(config.id).map(stripCatalogFields),
+      tools: application
+        .get('McpCatalogService')
+        .listTools(config.id, { audience: 'all', includeDisabled: false })
+        .map(stripCatalogFields),
       ttlMs: 0,
       cacheScope: 'private'
     }))

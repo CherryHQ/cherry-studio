@@ -198,6 +198,54 @@ describe('writeCliConfigFiles', () => {
     await expect(stat(`${filename}c`)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('resolves MiMoCode config precedence across env overrides and existing filenames', async () => {
+    const configHome = path.join(home, 'custom-mimo-xdg')
+    const mimoHome = path.join(home, 'custom-mimo-home')
+    const mimoConfigDir = path.join(home, 'custom-mimo-dir')
+    const explicitFile = path.join(home, 'explicit', 'custom.jsonc')
+    const xdgJson = path.join(configHome, 'mimocode', 'mimocode.json')
+    await mkdir(path.dirname(xdgJson), { recursive: true })
+    await writeFile(xdgJson, '{"theme":"dark"}')
+
+    vi.mocked(getRawShellEnv).mockResolvedValue({ XDG_CONFIG_HOME: configHome })
+    const [xdgFile] = await readCliConfigFiles(['mimocode-config'])
+    expect(xdgFile.path).toBe(xdgJson)
+
+    vi.mocked(getRawShellEnv).mockResolvedValue({ XDG_CONFIG_HOME: configHome, MIMOCODE_HOME: mimoHome })
+    const [homeFile] = await readCliConfigFiles(['mimocode-config'])
+    expect(homeFile.path).toBe(path.join(mimoHome, 'config', 'mimocode.jsonc'))
+
+    vi.mocked(getRawShellEnv).mockResolvedValue({
+      XDG_CONFIG_HOME: configHome,
+      MIMOCODE_HOME: mimoHome,
+      MIMOCODE_CONFIG_DIR: mimoConfigDir
+    })
+    const [dirFile] = await readCliConfigFiles(['mimocode-config'])
+    expect(dirFile.path).toBe(path.join(mimoConfigDir, 'mimocode.jsonc'))
+
+    vi.mocked(getRawShellEnv).mockResolvedValue({
+      XDG_CONFIG_HOME: configHome,
+      MIMOCODE_HOME: mimoHome,
+      MIMOCODE_CONFIG_DIR: mimoConfigDir,
+      MIMOCODE_CONFIG: explicitFile
+    })
+    const [overrideFile] = await readCliConfigFiles(['mimocode-config'])
+    expect(overrideFile.path).toBe(explicitFile)
+  })
+
+  it('falls back to LOCALAPPDATA\\mimocode on Windows when XDG config directory has no MiMoCode file', async () => {
+    const configHome = path.join(home, 'empty-xdg')
+    const localAppData = path.join(home, 'local-app-data')
+    const localFile = path.join(localAppData, 'mimocode', 'mimocode.jsonc')
+    await mkdir(path.dirname(localFile), { recursive: true })
+    await writeFile(localFile, '{"theme":"dark"}')
+    vi.mocked(getRawShellEnv).mockResolvedValue({ XDG_CONFIG_HOME: configHome, LOCALAPPDATA: localAppData })
+    const [file] = await readCliConfigFiles(['mimocode-config'])
+    expect(file.path).toBe(
+      process.platform === 'win32' ? localFile : path.join(configHome, 'mimocode', 'mimocode.jsonc')
+    )
+  })
+
   it('honors agent home overrides for raw configuration files', async () => {
     const configHome = path.join(home, 'custom-kiro')
     vi.mocked(getRawShellEnv).mockResolvedValue({ KIRO_HOME: configHome })
