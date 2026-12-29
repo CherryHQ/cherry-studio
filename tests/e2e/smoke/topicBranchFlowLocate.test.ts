@@ -140,11 +140,13 @@ async function seedBranchFlow(page: Page) {
       }
 
       const activeId = chain[chain.length - 1]
+      const parentOfActiveId = chain[chain.length - 2]
       await req('p-active', 'PUT', `/topics/${topic.id}/active-node`, { nodeId: activeId })
       const tree = await req('p-tree', 'GET', `/topics/${topic.id}/tree`)
       return {
         topicId: topic.id,
         activeId,
+        parentOfActiveId,
         shortBranchId,
         nodeCount: tree.nodes.length,
         activeNodeId: tree.activeNodeId
@@ -274,4 +276,87 @@ test('branch flow centers the shorter branch selected while the pane is hidden',
   const screenshotPath = testInfo.outputPath('hidden-branch-reopened-centered.png')
   await page.screenshot({ path: screenshotPath })
   await testInfo.attach('hidden-branch-reopened-centered', { path: screenshotPath, contentType: 'image/png' })
+})
+
+test('branch flow renders on Canvas 2D with zero idle rAF, hover dismiss on context menu, and keyboard navigation', async ({
+  mainWindow: page
+}) => {
+  await page.evaluate(async (privacyVersion) => {
+    await window.api.preference.set('app.language', 'en-US')
+    await window.api.preference.set('app.onboarding.provider_setup.status', 'skipped')
+    await window.api.preference.set('app.privacy.policy_version', privacyVersion)
+  }, LATEST_PRIVACY_POLICY_VERSION)
+  await page.reload()
+  await selectSidebarApp(page, 'Chat')
+
+  const seeded = await seedBranchFlow(page)
+  await page.evaluate(async (topicId: string) => {
+    await window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/chat?topicId=${topicId}` })
+  }, seeded.topicId)
+
+  const branchButton = page.getByRole('button', { name: 'Branch Management', exact: true }).first()
+  await branchButton.click()
+  const flow = page.locator('[data-testid="topic-message-flow-canvas"]:visible').first()
+  await expectActiveCentered(page, flow, seeded.activeId)
+
+  await expect(page.locator('.react-flow')).toHaveCount(0)
+  const canvas = flow.locator('canvas[data-graph-pane="true"]')
+  await expect(canvas).toBeVisible()
+  const canvasSize = await canvas.evaluate((el: HTMLCanvasElement) => ({ width: el.width, height: el.height }))
+  expect(canvasSize.width).toBeGreaterThan(0)
+  expect(canvasSize.height).toBeGreaterThan(0)
+
+  // Verify #20874: no animation frames are scheduled while the branch flow panel stays open and idle.
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(350)
+  const idleRafCount = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0
+        const originalRaf = window.requestAnimationFrame.bind(window)
+        window.requestAnimationFrame = (callback) => {
+          count += 1
+          return originalRaf(callback)
+        }
+        window.setTimeout(() => {
+          window.requestAnimationFrame = originalRaf
+          resolve(count)
+        }, 1200)
+      })
+  )
+  expect(idleRafCount).toBe(0)
+
+  // Verify 300ms hover preview Popover opens and is dismissed immediately when opening the node context menu.
+  const activeNode = flow.locator(`[data-active="true"][data-message-id="${seeded.activeId}"]`)
+  const activeBox = await activeNode.boundingBox()
+  expect(activeBox).not.toBeNull()
+  await page.mouse.move(activeBox!.x + activeBox!.width / 2, activeBox!.y + activeBox!.height / 2)
+  const popover = page.locator('[data-slot="popover-content"]').first()
+  await expect(popover).toBeVisible()
+  await expect(popover).toContainText(`CHAIN_${CHAIN_LENGTH - 1}_assistant`)
+
+  await activeNode.click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'Copy as New Conversation', exact: true })).toBeVisible()
+  await expect(popover).toBeHidden()
+  await page.keyboard.press('Escape')
+  await page.mouse.move(2, 2)
+
+  // Verify directional keyboard navigation on visible node proxies.
+  await activeNode.focus()
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-message-id')))
+    .toBe(seeded.activeId)
+  await page.keyboard.press('ArrowUp')
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-message-id')))
+    .toBe(seeded.parentOfActiveId)
+
+  // Verify Fit View zooms out to fit the 76-node branch tree and Enter activates an inactive branch.
+  await flow.getByRole('button', { name: 'Fit View', exact: true }).click()
+  await expect.poll(async () => (await readViewport(flow)).zoom).toBeLessThan(0.85)
+  const shortBranchNode = flow.locator(`[data-message-id="${seeded.shortBranchId}"]`)
+  await expect(shortBranchNode).toBeVisible()
+  await shortBranchNode.focus()
+  await page.keyboard.press('Enter')
+  await expect(flow.locator(`[data-active="true"][data-message-id="${seeded.shortBranchId}"]`)).toBeVisible()
 })

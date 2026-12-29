@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   clampZoom,
@@ -121,9 +121,13 @@ describe('graphCanvas textLayout and themeTokens', () => {
 
   it('resolves CSS custom properties from the host element and preserves literal oklch values', () => {
     const host = document.createElement('div')
-    host.style.setProperty('--background', 'oklch(0.98 0 0)')
-    host.style.setProperty('--success', 'oklch(0.62 0.17 145)')
-    document.body.appendChild(host)
+    const tokenValues: Record<string, string> = {
+      background: 'oklch(0.98 0 0)',
+      success: 'oklch(0.62 0.17 145)'
+    }
+    const spy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      getPropertyValue: (name: string) => tokenValues[name.replace(/^--/, '')] ?? ''
+    } as CSSStyleDeclaration)
 
     try {
       const theme = resolveGraphThemePalette(host)
@@ -131,7 +135,7 @@ describe('graphCanvas textLayout and themeTokens', () => {
       expect(theme.resolveColor('var(--success)')).toBe('oklch(0.62 0.17 145)')
       expect(theme.resolveColor('oklch(0.71 0.02 261)')).toBe('oklch(0.71 0.02 261)')
     } finally {
-      host.remove()
+      spy.mockRestore()
     }
   })
 })
