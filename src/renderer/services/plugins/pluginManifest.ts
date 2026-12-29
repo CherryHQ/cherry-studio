@@ -1,35 +1,19 @@
-import * as z from 'zod'
-
-import {
-  COMMAND_REPLACEMENT_SETTING,
-  assertValidPluginId,
-  PLUGIN_ID_PATTERN,
-  PluginError,
-  PluginErrorCode
-} from '@cherrystudio/plugin-sdk'
+import { COMMAND_REPLACEMENT_SETTING, assertValidPluginId, PLUGIN_ID_PATTERN } from '@cherrystudio/plugin-sdk'
 import { defineExtensionPoint, type ExtensionPoint } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { PluginExtension } from '@renderer/types/plugin'
 import { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 
-const pluginManifestSchema = createPluginManifestSchema(PLUGIN_ID_PATTERN)
+const pluginManifestSchema = createPluginManifestSchema(PLUGIN_ID_PATTERN, COMMAND_REPLACEMENT_SETTING)
 export const pluginThemePoint = defineExtensionPoint<{ id: string; label: string; colors: Record<string, string> }>(
   'theme',
   { maxPerPlugin: 8 }
 )
-export function getPluginManifestJsonSchema() {
-  return z.toJSONSchema(pluginManifestSchema)
-}
 
 export function parseUiManifest(source: unknown) {
   const manifest = pluginManifestSchema.parse(source)
   const { id, execution, contributes } = manifest
   assertValidPluginId(id)
-  if (
-    execution !== 'trusted-worker' &&
-    contributes.settings?.schema.some((field) => field.key === COMMAND_REPLACEMENT_SETTING)
-  )
-    throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Static plugins cannot request executable capabilities')
   const extensions: PluginExtension[] = []
   function add<T>(point: ExtensionPoint<T>, contribution: T) {
     extensions.push({ point, contribution })
@@ -55,35 +39,6 @@ export function parseUiManifest(source: unknown) {
     execution,
     settings: contributes.settings,
     i18n: { resources: contributes.i18n },
-    extensions,
-    actions: manifest.execution === 'trusted-worker' ? compileEntries(manifest.contributes, id) : undefined
-  }
-}
-
-type TrustedManifest = Extract<z.output<typeof pluginManifestSchema>, { execution: 'trusted-worker' }>
-function compileEntries(
-  { commands = [], menus = [], submenus = [], keybindings = [] }: TrustedManifest['contributes'],
-  pluginId: string
-) {
-  const withCondition = <T extends { command: string; when?: string }>(entry: T) => {
-    const declaration = commands.find((def) => def.id === entry.command)
-    if (!declaration) throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Undeclared command "${entry.command}"`)
-    if (!declaration.when) return entry
-    return { ...entry, when: entry.when ? `(${declaration.when}) && (${entry.when})` : declaration.when }
-  }
-
-  return {
-    commands,
-    menus: [
-      ...menus.map(({ location, ...entry }) => ({
-        location,
-        descriptor: { type: 'command' as const, ...withCondition(entry) }
-      })),
-      ...submenus.map(({ location, submenu, ...entry }) => ({
-        location,
-        descriptor: { type: 'submenu' as const, submenu: `plugin.${pluginId}.${submenu}` as const, ...entry }
-      }))
-    ],
-    keybindings: keybindings.map(withCondition)
+    extensions
   }
 }
