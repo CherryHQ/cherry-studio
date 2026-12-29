@@ -3,7 +3,6 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { Mutex } from 'async-mutex'
-import semver from 'semver'
 
 import { application } from '@application'
 import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
@@ -12,7 +11,6 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
-import { pluginService } from '@data/services/PluginService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
@@ -34,7 +32,12 @@ import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcpServer'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
-import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
+import type {
+  OfficialUpdateBase,
+  PluginCatalogItem,
+  PluginInstallPreview,
+  PluginInstallSourceRequest
+} from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 import type {
   SkillImportSystemOptions,
@@ -52,15 +55,10 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
-import type { Release } from './package/official/contracts'
-import { readOfficialDisplay, readPayload, writePayload } from './package/official/installed'
-import {
-  OfficialActivation,
-  type PrepareOfficialPlugin,
-  readPending,
-  writePending
-} from './package/official/OfficialActivation'
-import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
+import { readOfficialDisplay } from './package/official/installed'
+import { OfficialActivation, type PrepareOfficialPlugin, readPending } from './package/official/OfficialActivation'
+import { OfficialInstaller, officialOffers } from './package/official/OfficialInstaller'
+import type { DownloadOptions, OfficialPluginClient } from './package/official/OfficialPluginClient'
 import { createOfficialClient, prepareOfficialServer } from './package/official/runtime'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import {
@@ -387,16 +385,7 @@ function buildCatalogItem(row: InstalledPlugin, metadata: ResolvedPackageMetadat
 export class PluginManagerService extends BaseService {
   private activation?: OfficialActivation
   private official?: OfficialPluginClient
-  private readonly officialPreviews = new Map<
-    string,
-    {
-      sender: WindowId
-      expires: number
-      pkg: Pick<VerifiedPackage, 'release' | 'bytes'>
-      digest: string
-      base?: string
-    }
-  >()
+  private installer?: OfficialInstaller
   private catalogRevision = 0
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly skillRepositoryCheckout = new SkillRepositoryCheckout()
@@ -439,6 +428,11 @@ export class PluginManagerService extends BaseService {
       if (client) this.configureOfficialPlugins(client, prepareOfficialServer)
     }
     this.official?.reopen()
+    const windows = application.get('WindowManager')
+    const drop = ({ id }: { id: WindowId }) => this.installer?.discard((p) => p.sender === id)
+    this.registerDisposable(windows.onWindowDestroyed(drop))
+    this.registerDisposable(windows.onWindowRendererReset(drop))
+    this.registerDisposable(windows.onWindowReleasedToPool(drop))
     await this.recoverPendingUninstalls()
     initializeBuiltinPlugins(getBuiltinServerPlugins().map((mod) => mod.id))
     this.registerDisposable(
@@ -504,7 +498,7 @@ export class PluginManagerService extends BaseService {
 
   protected async onStop(): Promise<void> {
     this.official?.close()
-    this.officialPreviews.clear()
+    this.installer?.discard(() => true)
     await this.pruneTask
     await Promise.all([...this.pluginLocks.values()].map((lock) => lock.waitForUnlock()))
     await this.activation?.stop()
@@ -604,6 +598,7 @@ export class PluginManagerService extends BaseService {
     if (this.official) throw new Error('Official client already configured')
     this.official = client
     this.activation = new OfficialActivation(client, prepare)
+    this.installer = new OfficialInstaller(client, PREVIEW_TTL_MS)
   }
 
   private officialClient() {
@@ -650,14 +645,7 @@ export class PluginManagerService extends BaseService {
 
   async listOfficialPlugins() {
     const releases = await this.refreshOfficialCatalog()
-    const installed = new Set(this.listPlugins().map(({ id }) => id))
-    const latest = new Map<string, Release>()
-    for (const release of releases) {
-      if (installed.has(release.pluginId)) continue
-      const previous = latest.get(release.pluginId)
-      if (!previous || semver.gt(release.version, previous.version)) latest.set(release.pluginId, release)
-    }
-    return [...latest.values()].map(({ pluginId, version, tarballLength }) => ({ pluginId, version, tarballLength }))
+    return officialOffers(releases, new Set(availableBuiltins().map((mod) => mod.id)))
   }
 
   async pendingOfficialVersion(id: string) {
@@ -673,104 +661,43 @@ export class PluginManagerService extends BaseService {
     pluginId: string,
     version: string,
     sender: WindowId,
-    options?: DownloadOptions & { installOnly?: boolean }
+    options?: DownloadOptions & { base?: OfficialUpdateBase }
   ) {
-    if (!sender) throw new Error('Missing preview sender')
-    if (options?.installOnly && pluginInstallationService.getById(pluginId)) throw new Error('Plugin already installed')
-    const pkg = await this.officialClient().download(pluginId, version, options)
-    options?.signal?.throwIfAborted()
     this.assertAcceptingChanges()
-    const previous = pluginInstallationService.getById(pluginId)
-    if (options?.installOnly && previous) throw new Error('Plugin already installed')
-    if (findBuiltin(pluginId) || (previous && previous.source !== 'official'))
-      throw new Error('Plugin identity already occupied')
-    if (previous && (!previous.version || !semver.gt(version, previous.version)))
-      throw new Error('Expected a newer official release')
-    if (this.officialPreviews.size >= 4) throw new Error('Too many outstanding official previews')
-    const previewId = randomUUID()
-    this.officialPreviews.set(previewId, {
-      pkg: { release: pkg.release, bytes: pkg.bytes },
-      digest: pkg.archive.digest,
-      sender,
-      base: previous?.digest,
-      expires: Date.now() + PREVIEW_TTL_MS
-    })
-    return {
-      previewId,
-      pluginId,
-      version,
-      existingVersion: previous?.version ?? null,
-      digest: pkg.archive.digest,
-      capabilityDigest: pkg.release.capabilityDigest,
-      hostAccess: [...pkg.archive.manifest.extension.hostAccess]
-    }
+    if (!this.installer || findBuiltin(pluginId)) throw new Error('Official plugin is unavailable')
+    return this.installer.preview(pluginId, version, sender, options)
   }
 
   cancelOfficialInstall(previewId: string, sender: WindowId) {
-    const preview = this.officialPreviews.get(previewId)
-    if (!preview) return
-    if (preview.sender !== sender) throw new Error('Invalid preview sender')
-    this.officialPreviews.delete(previewId)
+    this.installer?.cancel(previewId, sender)
   }
 
-  async confirmOfficialInstall(previewId: string, sender: WindowId, capabilityDigest: string) {
-    const preview = this.officialPreviews.get(previewId)
-    if (!preview || preview.sender !== sender || preview.pkg.release.capabilityDigest !== capabilityDigest)
-      throw new Error('Invalid official consent')
-    const { pkg } = preview
-    const { pluginId, version, sourceSha, assetUrl } = pkg.release
+  async confirmOfficialInstall(
+    previewId: string,
+    sender: WindowId,
+    capabilityDigest: string,
+    acceptAdditionalAccess?: boolean,
+    signal?: AbortSignal
+  ) {
+    const installer = this.installer
+    if (!installer) throw new Error('Official plugin trust is unavailable')
+    const preview = installer.consent(previewId, sender, capabilityDigest, acceptAdditionalAccess)
+    const { pluginId } = preview.release
     return this.getPluginLock(pluginId).runExclusive(async () => {
-      if (!this.officialPreviews.delete(previewId) || preview.expires <= Date.now())
-        throw new Error('Expired official preview')
-      await this.recoverUninstall(pluginId)
-      const existing = pluginInstallationService.getById(pluginId)
-      if (existing?.digest !== preview.base || findBuiltin(pluginId) || (existing && existing.source !== 'official'))
-        throw new Error('Official preview base changed')
-      if (existing) {
-        if (await readPending(existing)) throw new Error('An official update is already pending')
-      } else if (
-        (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) &&
-        !(await application.get('PluginRegistryService').hasOnlyProtectedData(pluginId))
-      ) {
-        throw new Error('Plugin identity already occupied')
-      }
-      const { digest } = preview
-      const createdFile = await writePayload(pluginId, digest, pkg.bytes, existing ? 'update' : 'install')
-      let saved: InstalledPlugin
       try {
-        const payload = await readPayload(pluginId, digest)
-        saved = await this.officialClient().withVerified(pluginId, version, payload, async (verified) => {
-          this.assertAcceptingChanges()
-          if (verified.archive.digest !== digest || preview.expires <= Date.now())
-            throw new Error('Stale official preview')
-          if (existing) {
-            await writePending(pluginId, {
-              base: existing.digest,
-              candidate: digest,
-              version,
-              grant: capabilityDigest,
-              phase: 'approved'
-            })
-            return existing
-          }
-          return application.get('DbService').withWriteTx((tx) => {
-            if (pluginService.existsTx(tx, pluginId)) throw new Error('Plugin identity already occupied')
-            return pluginInstallationService.upsertTx(tx, {
-              id: pluginId,
-              version,
-              source: 'official',
-              sourceUrl: assetUrl,
-              commitSha: sourceSha,
-              digest,
-              installState: 'installed-disabled'
-            })
-          })
-        })
-      } catch (error) {
-        if (createdFile) await fs.promises.rm(createdFile, { force: true })
-        throw error
+        await this.recoverUninstall(pluginId)
+        if (
+          findBuiltin(pluginId) ||
+          (!preview.base &&
+            (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) &&
+            !(await application.get('PluginRegistryService').hasOnlyProtectedData(pluginId)))
+        )
+          throw new Error('Plugin identity already occupied')
+        const saved = await installer.commit(previewId, preview, signal)
+        return this.broadcastStateChanged(this.installedSummary(saved))
+      } finally {
+        installer.cancel(previewId, sender)
       }
-      return this.broadcastStateChanged(this.installedSummary(saved))
     })
   }
 
@@ -1525,8 +1452,7 @@ export class PluginManagerService extends BaseService {
 
     application.get('PluginRegistryService').assertProtectedDataPathsReady()
     if (existing.source === 'official') await this.activation?.disable(pluginId)
-    for (const [key, preview] of this.officialPreviews)
-      if (preview.pkg.release.pluginId === pluginId) this.officialPreviews.delete(key)
+    this.installer?.discard((p) => p.release.pluginId === pluginId)
     await application
       .get('McpRuntimeService')
       .removePluginServers(pluginId, () =>
@@ -2008,7 +1934,7 @@ export class PluginManagerService extends BaseService {
 
   private async expirePendingPreviews(): Promise<void> {
     const now = Date.now()
-    for (const [id, entry] of this.officialPreviews) if (entry.expires <= now) this.officialPreviews.delete(id)
+    this.installer?.discard((p) => p.expires <= now)
     for (const [previewId, entry] of this.pendingPreviews.entries()) {
       if (now - entry.createdAt > PREVIEW_TTL_MS) {
         this.pendingPreviews.delete(previewId)

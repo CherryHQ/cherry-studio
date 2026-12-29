@@ -139,14 +139,29 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     withSendingWindow(ctx.senderId, () => application.get('PluginManagerService').listOfficialPlugins()),
   'plugin.official.preview': async ({ pluginId, version }, ctx) =>
     withSendingWindow(ctx.senderId, async (sender, signal) => {
-      const { previewId, capabilityDigest, hostAccess } = await application
+      const { previewId, capabilityDigest, hostAccess, denied } = await application
         .get('PluginManagerService')
-        .previewOfficialInstall(pluginId, version, sender, { signal, installOnly: true })
-      return { pluginId, version, previewId, capabilityDigest, hostAccess }
+        .previewOfficialInstall(pluginId, version, sender, { signal })
+      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied }
     }),
+  'plugin.official.preview_update': async ({ pluginId, version, base }, ctx) =>
+    withSendingWindow(ctx.senderId, async (sender, signal) => {
+      const { previewId, capabilityDigest, hostAccess, denied, update } = await application
+        .get('PluginManagerService')
+        .previewOfficialInstall(pluginId, version, sender, { signal, base })
+      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied, update }
+    }),
+  'plugin.official.confirm_update': async ({ previewId, capabilityDigest, acceptAdditionalAccess }, ctx) =>
+    withSendingWindow(ctx.senderId, (sender, signal) =>
+      application
+        .get('PluginManagerService')
+        .confirmOfficialInstall(previewId, sender, capabilityDigest, acceptAdditionalAccess, signal)
+    ),
   'plugin.official.confirm': async ({ previewId, capabilityDigest }, ctx) =>
-    withSendingWindow(ctx.senderId, (sender) =>
-      application.get('PluginManagerService').confirmOfficialInstall(previewId, sender, capabilityDigest)
+    withSendingWindow(ctx.senderId, (sender, signal) =>
+      application
+        .get('PluginManagerService')
+        .confirmOfficialInstall(previewId, sender, capabilityDigest, undefined, signal)
     ),
   'plugin.official.cancel': async ({ previewId }, ctx) =>
     withSendingWindow(ctx.senderId, async (sender) =>
