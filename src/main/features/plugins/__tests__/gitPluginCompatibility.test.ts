@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest'
 
 import type { ServerPluginModule, ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 import {
+  agentRepositoryStorageProviderToken,
   agentWorkspaceProvisionerToken,
   agentWorkspaceStorageProviderToken,
   type AgentWorkspaceStorageProvider
@@ -34,6 +35,7 @@ it('loads the shipped Git entry on SDK 1.0 hosts with and without storage provid
       if (legacy) {
         const previous = { ...serverHostModules[key] }
         Reflect.deleteProperty(previous, 'agentWorkspaceStorageProviderToken')
+        Reflect.deleteProperty(previous, 'agentRepositoryStorageProviderToken')
         modules.set(key, previous)
       }
       const plugin = instantiatePluginModule(entry, modules) as ServerPluginModule
@@ -54,6 +56,7 @@ it('loads the shipped Git entry on SDK 1.0 hosts with and without storage provid
       expect(providers.get(agentWorkspaceProvisionerToken)).toMatchObject({ provision: expect.any(Function) })
       expect(providers.has(undefined)).toBe(false)
       expect(providers.has(agentWorkspaceStorageProviderToken)).toBe(!legacy)
+      expect(providers.has(agentRepositoryStorageProviderToken)).toBe(!legacy)
       if (!legacy) {
         const storage = providers.get(agentWorkspaceStorageProviderToken) as AgentWorkspaceStorageProvider
         await expect(

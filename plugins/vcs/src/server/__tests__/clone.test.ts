@@ -14,7 +14,13 @@ import {
 } from '@cherrystudio/plugin-vcs/contract'
 
 import { isValidGitBranchName, parseGitRemoteUrl } from '../../contract/remoteUrl'
-import { cloneGitRepository, getCloneLockPath, preflightGitClone } from '../clone'
+import {
+  cloneGitRepository,
+  getCloneLockPath,
+  hasActiveCloneReservation,
+  isCloneLockActive,
+  preflightGitClone
+} from '../clone'
 import { createGit, GitCommandError } from '../git'
 
 const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-clone-xdg-'))
@@ -478,6 +484,58 @@ describe('cloneGitRepository', () => {
     } finally {
       await rm(lockPath, { force: true })
     }
+  })
+
+  it('rejects a clone when an ancestor clone lock appears after the initial preflight check', async () => {
+    const { reposRoot } = await createBareRepo('vcs-clone-ancestor-preflight-')
+    const url = 'https://git.example/org/.cherry-clone-x/inner.git'
+    const outerDir = path.join(reposRoot, 'git.example', 'org')
+    const outerLockPath = getCloneLockPath(outerDir)
+    const targetDir = path.join(outerDir, '.cherry-clone-x', 'inner')
+    await mkdir(path.dirname(outerLockPath), { recursive: true })
+
+    const git = makeGit()
+    vi.spyOn(git, 'getEnvironmentStatus').mockImplementation(async () => {
+      await writeFile(outerLockPath, JSON.stringify({ pid: process.pid }))
+      return { installed: true, version: '2.40.0', binaryPath: gitPath }
+    })
+
+    await expect(cloneGitRepository(git, { url, reposRoot })).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+    expect(existsSync(targetDir)).toBe(false)
+    expect(existsSync(path.dirname(targetDir))).toBe(false)
+    expect(existsSync(getCloneLockPath(targetDir))).toBe(false)
+  })
+
+  it('discards a staged checkout when an ancestor clone lock appears before promotion', async () => {
+    const { reposRoot } = await createBareRepo('vcs-clone-ancestor-promote-')
+    const url = 'https://git.example/org/.cherry-clone-x/inner.git'
+    const outerDir = path.join(reposRoot, 'git.example', 'org')
+    const outerLockPath = getCloneLockPath(outerDir)
+    const targetDir = path.join(outerDir, '.cherry-clone-x', 'inner')
+    const parentDir = path.dirname(targetDir)
+    const git = makeGit()
+    const activeCloneDirs = new Set<string>()
+    const customGit = {
+      ...git,
+      runStreaming: vi.fn(async (args: readonly string[]) => {
+        const stagingTarget = args[args.length - 1]
+        await mkdir(stagingTarget, { recursive: true })
+        expect(await hasActiveCloneReservation(stagingTarget, activeCloneDirs)).toBe(true)
+        expect(await isCloneLockActive(getCloneLockPath(stagingTarget))).toBe(true)
+        await writeFile(outerLockPath, JSON.stringify({ pid: process.pid }))
+        return ''
+      })
+    }
+
+    await expect(cloneGitRepository(customGit, { url, reposRoot, activeCloneDirs })).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+    expect(activeCloneDirs.size).toBe(0)
+    expect(existsSync(targetDir)).toBe(false)
+    const entries = await readdir(parentDir)
+    expect(entries.filter((entry) => entry.startsWith('.cherry-clone'))).toEqual([])
   })
 
   it('rejects symlinked segments beneath reposRoot without writing or deleting outside reposRoot', async () => {
