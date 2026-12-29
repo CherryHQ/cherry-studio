@@ -42,8 +42,9 @@ const SHOW_SIDEBAR = 'Show Sidebar'
  * "Session" picker, which defaults to "Create one on the first run" and lists only the chosen Agent's own
  * conversations by name (an untitled one as "Unnamed"); another Agent's conversation is absent. Choosing one and
  * saving stores it as the task's `reuseSessionId`, and the task follows the conversation's project, which locks
- * the Project selector while a conversation is chosen. Choosing a different project clears the chosen
- * conversation, and the task then saves with `reuseSession` on and no `reuseSessionId`.
+ * the Project selector while any conversation is chosen, a project-less one included ("No project"). Picking
+ * another project therefore starts back at "Create one on the first run", which frees the selector, and the task
+ * then saves with `reuseSession` on, no `reuseSessionId` and the picked project.
  */
 export async function scheduledTaskBoundConversation(
   app: RegressionApp,
@@ -264,22 +265,29 @@ export async function scheduledTaskBoundConversation(
       ).toEqual([expect.objectContaining({ id: task.id, agentId: ownerId, reuseSessionId: hubId })])
     })
 
-    await test.step('4) Choosing another project clears the chosen conversation; the saved task keeps reuse without a binding', async () => {
+    await test.step('4) Unbinding the conversation frees the Project selector; another project keeps reuse without a binding', async () => {
       await openCreateForm()
       await existingRadio.click()
       await sessionPicker.click()
       await sessionOptions().getByRole('option', { name: inboxName, exact: true }).click()
       await expect(sessionPicker).toHaveText(inboxName)
-      await expect(projectTrigger, 'a conversation without a project leaves the selector free').toHaveText(NO_PROJECT)
-      await expect(projectTrigger).toBeEnabled()
-      await screenshot('MP-222 conversation without a project keeps the selector enabled')
+      await expect(projectTrigger, 'a conversation without a project works in no project').toHaveText(NO_PROJECT)
+      await expect(projectTrigger, 'a chosen conversation locks the selector even without a project').toBeDisabled()
+      await screenshot('MP-222 conversation without a project shows no project and keeps the selector locked')
+
+      await sessionPicker.click()
+      await sessionOptions().getByRole('option', { name: CREATE_ON_FIRST_RUN, exact: true }).click()
+      await expect(sessionPicker, 'create on the first run unbinds the conversation').toHaveText(CREATE_ON_FIRST_RUN)
+      await expect(projectTrigger, 'unbinding leaves the task where the conversation worked').toHaveText(NO_PROJECT)
+      await expect(projectTrigger, 'no chosen conversation leaves the selector free').toBeEnabled()
+      await screenshot('MP-222 create on the first run frees the project selector')
 
       await projectTrigger.click()
       await page.locator(`[data-option-id="${workspaceId}"]`).first().click()
       await expect(projectTrigger).toHaveText(app.workspaceName)
-      await expect(sessionPicker, 'another project leaves the chosen conversation').toHaveText(CREATE_ON_FIRST_RUN)
-      await expect(projectTrigger).toBeEnabled()
-      await screenshot('MP-222 another project clears the chosen conversation')
+      await expect(sessionPicker, 'another project keeps no conversation chosen').toHaveText(CREATE_ON_FIRST_RUN)
+      await expect(projectTrigger, 'without a chosen conversation the picked project stays editable').toBeEnabled()
+      await screenshot('MP-222 another project is picked with the conversation unbound')
 
       await fillAndSave(clearedTaskName, promptOf('cleared'))
       const task = await findTask(clearedTaskName)
