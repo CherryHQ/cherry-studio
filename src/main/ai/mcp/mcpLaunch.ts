@@ -1,6 +1,7 @@
 import type { LoggerService } from '@logger'
 import { getBinaryPath, isBinaryExists } from '@main/utils/binaryResolver'
 import { findCommandInShellEnv, findExecutableInEnv } from '@main/utils/commandResolver'
+import { mergeEnvironment, sanitizeSpawnEnv } from '@main/utils/env'
 
 type Runner = {
   /** Bundled binary to fall back on when the command is missing from PATH; defaults to the command. */
@@ -80,7 +81,7 @@ export async function resolveLaunchCommand({
     throw new Error('MCP stdio command cannot be empty')
   }
 
-  const runner = RUNNERS[normalizedCommand]
+  const runner = Object.hasOwn(RUNNERS, normalizedCommand) ? RUNNERS[normalizedCommand] : undefined
   const env = runner?.registryEnv && registryUrl ? runner.registryEnv(registryUrl) : {}
 
   const resolve = async (): Promise<CommandResolution> => {
@@ -112,11 +113,11 @@ export async function resolveLaunchCommand({
   try {
     resolution = await pending
   } catch (error) {
-    if (runner) throw error
-    signal?.throwIfAborted()
     if (resolutionCache?.get(key) === pending) {
       resolutionCache.delete(key)
     }
+    if (runner) throw error
+    signal?.throwIfAborted()
     logger.warn('Failed to resolve stdio command; attempting the configured command', {
       command: normalizedCommand,
       error
@@ -136,21 +137,5 @@ export function buildStdioEnvironment(
   loginShellEnv: Record<string, string>,
   serverEnv: Record<string, string>
 ): Record<string, string> {
-  const env = { ...loginShellEnv, ...serverEnv }
-  if (process.platform !== 'win32') return env
-
-  const serverPathKey = Object.keys(serverEnv)
-    .filter((key) => key.toLowerCase() === 'path')
-    .at(-1)
-  const shellPathKey = Object.keys(loginShellEnv)
-    .filter((key) => key.toLowerCase() === 'path')
-    .at(-1)
-  const pathValue = serverPathKey ? serverEnv[serverPathKey] : shellPathKey ? loginShellEnv[shellPathKey] : undefined
-
-  for (const key of Object.keys(env)) {
-    if (key.toLowerCase() === 'path') delete env[key]
-  }
-  if (pathValue !== undefined) env.PATH = pathValue
-
-  return env
+  return sanitizeSpawnEnv(mergeEnvironment(loginShellEnv, serverEnv))
 }

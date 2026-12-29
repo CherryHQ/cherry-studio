@@ -418,6 +418,8 @@ export const ModelSchema = z.object({
   endpointTypes: z.array(z.enum(objectValues(ENDPOINT_TYPE))).optional(),
   /** Whether streaming is supported */
   supportsStreaming: z.boolean(),
+  /** Runtime chat eligibility for this provider and model. */
+  supportsChat: z.boolean().optional(),
   /** Reasoning configuration */
   reasoning: RuntimeReasoningSchema.optional(),
   /** User-row provenance for request defaults; never persisted as model metadata. */

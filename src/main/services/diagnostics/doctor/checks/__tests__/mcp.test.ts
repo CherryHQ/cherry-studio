@@ -95,9 +95,20 @@ describe('mcp-servers-connected', () => {
 
   it('restarts only the targeted active server', async () => {
     mcpServers.getById.mockReturnValue(server('broken'))
+    cache.getShared.mockReturnValue({ state: 'connected', lastCheckedAt: 1 })
 
     await expect(mcpServersConnected.fixes.restart({ ...ctx, target: 'broken' })).resolves.toEqual({ status: 'fixed' })
     expect(runtime.restartServer).toHaveBeenCalledWith('broken')
+  })
+
+  it('reports restart fix as failed when restart resolves without leaving the server connected', async () => {
+    mcpServers.getById.mockReturnValue(server('broken'))
+    cache.getShared.mockReturnValue({ state: 'connecting', lastCheckedAt: 1 })
+
+    await expect(mcpServersConnected.fixes.restart({ ...ctx, target: 'broken' })).resolves.toEqual({
+      status: 'failed',
+      message: 'MCP server restart did not complete'
+    })
   })
 })
 
@@ -131,7 +142,7 @@ describe('mcp-launch-commands', () => {
       status: 'warn',
       attribution: 'transient',
       detail: { variant: 'query_failed', params: { count: 1 } },
-      actions: [{ kind: 'navigate', target: '/settings/mcp' }],
+      actions: [{ kind: 'navigate', target: '/app/marketplace/mcp' }],
       devMessage: '0 enabled stdio MCP command(s) could not be resolved',
       evidence: [
         {
@@ -159,7 +170,7 @@ describe('mcp-launch-commands', () => {
       status: 'fail',
       attribution: 'user-fixable',
       detail: { variant: 'unresolved', params: { count: 1 } },
-      actions: [{ kind: 'navigate', target: '/settings/mcp' }],
+      actions: [{ kind: 'navigate', target: '/app/marketplace/mcp' }],
       devMessage: '1 enabled stdio MCP command(s) could not be resolved',
       evidence: [
         {
@@ -198,7 +209,7 @@ describe('mcp-launch-commands', () => {
         status: 'warn',
         attribution: 'transient',
         detail: { variant: 'query_failed', params: { count: 1 } },
-        actions: [{ kind: 'navigate', target: '/settings/mcp' }],
+        actions: [{ kind: 'navigate', target: '/app/marketplace/mcp' }],
         devMessage: '1 enabled stdio MCP command(s) could not be resolved',
         evidence: [
           {
@@ -258,7 +269,7 @@ describe('mcp-launch-commands', () => {
     expect(result).toMatchObject({
       status: 'fail',
       detail: { variant: 'unresolved', params: { count: 1 } },
-      actions: [{ kind: 'navigate', target: '/settings/mcp' }]
+      actions: [{ kind: 'navigate', target: '/app/marketplace/mcp' }]
     })
     expect(JSON.stringify(result)).not.toContain('/private/path')
     expect(launch.resolveStdioLaunch).toHaveBeenCalledTimes(2)

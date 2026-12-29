@@ -6,6 +6,7 @@
 import type { UIMessageChunk } from 'ai'
 import { isToolUIPart } from 'ai'
 
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import {
   CITATION_SNIPPET_MAX_CHARS,
   KB_READ_TOOL_NAME,
@@ -19,6 +20,7 @@ import {
   webSearchOutputSchema
 } from '@shared/ai/builtinTools'
 import type { LivePartPatch, NonTextPartWrite, PartPlacement } from '@shared/ai/messageProjection'
+import { hasPersistedToolMediaRef } from '@shared/ai/toolMediaRef'
 import {
   type DeferredToolOutput,
   type DeferredToolResultRef,
@@ -28,8 +30,13 @@ import {
   toolResultValue
 } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { withCherryCallMeta } from '@shared/data/types/uiParts'
 import { hasMcpAppResult } from '@shared/types/mcpApp'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isPlainRecord } from '@shared/utils/type'
+
+import { getFailedTaskPlanCanonicalTool } from './taskPlanProjection'
+import { hasProjectableInlineToolMedia, projectToolResultMediaForRenderer } from './toolResultMediaProjection'
 
 /** Serialized UTF-8 size at or below which a result travels inline. */
 export const DEFER_TOOL_OUTPUT_BYTES = 32 * 1024
@@ -62,7 +69,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function toCitationSnippet(content: string): string {
   const trimmed = content.trim()
   if (trimmed.length <= CITATION_SNIPPET_MAX_CHARS) return trimmed
-  return `${trimmed.slice(0, CITATION_SNIPPET_MAX_CHARS)}…`
+  return `${trimmed.slice(0, clampSurrogateBoundary(trimmed, CITATION_SNIPPET_MAX_CHARS))}…`
 }
 
 /** Keep grep matches in order until their joined citation preview reaches its text budget. */
@@ -81,7 +88,10 @@ function toCitationGrepMatches(matches: KbGrepMatch[]): KbGrepMatch[] {
     remainingChars -= separatorChars
     const snippet = match.snippet.trim()
     if (snippet.length > remainingChars) {
-      projected.push({ ...match, snippet: `${snippet.slice(0, remainingChars)}…` })
+      projected.push({
+        ...match,
+        snippet: `${snippet.slice(0, clampSurrogateBoundary(snippet, remainingChars))}…`
+      })
       break
     }
 
@@ -255,7 +265,8 @@ function withCitationSkeleton(deferred: DeferredToolOutput, output: unknown): De
 function projectToolOutputForRenderer(
   output: unknown,
   ref: DeferredToolResultRef,
-  acceptedSerialized?: string
+  acceptedSerialized?: string,
+  projectInlineMedia = true
 ): unknown {
   if (isDeferredToolOutput(output)) {
     const stored = output.$deferredToolResult
@@ -281,8 +292,24 @@ function projectToolOutputForRenderer(
     acceptedSerialized === undefined
       ? exceedsToolOutputTransportLimit(output)
       : Buffer.byteLength(acceptedSerialized) > DEFER_TOOL_OUTPUT_BYTES
-  if (!oversized) return output
-  return withCitationSkeleton({ $deferredToolResult: ref, ...(hasMcpAppResult(output) && { hasMcpApp: true }) }, output)
+  if (!oversized) {
+    return hasPersistedToolMediaRef(output) ? projectToolResultMediaForRenderer(output, ref) : output
+  }
+  const hasMedia = hasProjectableInlineToolMedia(output)
+  if (projectInlineMedia && hasMedia) {
+    const projectedMedia = projectToolResultMediaForRenderer(output, ref)
+    if (!exceedsToolOutputTransportLimit(projectedMedia)) {
+      return projectedMedia
+    }
+  }
+  return withCitationSkeleton(
+    {
+      $deferredToolResult: ref,
+      ...(hasMcpAppResult(output) && { hasMcpApp: true }),
+      ...(hasMedia && { hasToolMedia: true })
+    },
+    output
+  )
 }
 
 export function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
@@ -332,7 +359,8 @@ function stripCanonicalOutputFromMeta<T>(meta: T): T {
 function projectResult<T extends Extract<CherryMessagePart, { state: 'output-error' | 'output-available' }>>(
   part: T,
   ref: DeferredToolResultRef,
-  serialized?: string
+  serialized?: string,
+  projectInlineMedia = true
 ): T {
   const callMeta = stripCanonicalOutputFromMeta(part.callProviderMetadata)
   const resultMeta = stripCanonicalOutputFromMeta(part.resultProviderMetadata)
@@ -345,25 +373,34 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     : undefined
 
   if (part.state === 'output-available') {
-    const output = projectToolOutputForRenderer(part.output, ref, serialized)
-    if (
+    const output = projectToolOutputForRenderer(part.output, ref, serialized, projectInlineMedia)
+    const archiveMeta =
       resultMeta &&
       ref.topicId.startsWith('agent-session:') &&
       exceedsToolOutputTransportLimit({ output, resultProviderMetadata: resultMeta })
-    ) {
-      return {
-        ...part,
-        ...metaPatch,
-        resultProviderMetadata: undefined,
-        output: {
+    const nextOutput = archiveMeta
+      ? {
           ...(isDeferredToolOutput(output) ? output : withCitationSkeleton({ $deferredToolResult: ref }, output)),
           archivedProviderMetadata: true
         }
+      : output
+    if (nextOutput === part.output && !metaPatch) return part
+    const becomesDeferred = isDeferredToolOutput(nextOutput) && !isDeferredToolOutput(part.output)
+    let nextPart = {
+      ...part,
+      ...metaPatch,
+      ...(archiveMeta && { resultProviderMetadata: undefined }),
+      ...(nextOutput !== part.output && { output: nextOutput })
+    }
+    if (becomesDeferred) {
+      const failedCanonical = getFailedTaskPlanCanonicalTool(part)
+      if (failedCanonical && failedCanonical.status !== 'failed') {
+        nextPart = withCherryCallMeta(nextPart, {
+          canonicalTool: { ...stripCanonicalToolOutput(failedCanonical), status: 'failed' }
+        })
       }
     }
-    return output === part.output && !metaPatch
-      ? part
-      : { ...part, ...metaPatch, ...(output !== part.output && { output }) }
+    return nextPart
   }
   const body = toolResultValue(part)
   if (
@@ -405,6 +442,27 @@ export function projectMessagePartForRenderer(
     part,
     { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },
     acceptedSerialized
+  )
+}
+
+/**
+ * Projects a tool part for SQLite sidecar offloading without replacing inline media
+ * with `cherry-media://` links, so raw oversized media still offloads and externalizes.
+ */
+export function projectMessagePartForStorageOffload(
+  part: CherryMessagePart,
+  topicId: string,
+  messageId: string,
+  acceptedSerialized?: string,
+  partId?: string
+): CherryMessagePart {
+  if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
+  if (part.state === 'output-error' && !topicId.startsWith('agent-session:')) return part
+  return projectResult(
+    part,
+    { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },
+    acceptedSerialized,
+    false
   )
 }
 

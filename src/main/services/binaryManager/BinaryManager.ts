@@ -268,7 +268,11 @@ type IsolatedEnvSnapshot = {
 
 // The Windows ARM64 Claude install uses mise's HTTP backend, which lists it as
 // `http:claude` while the recipe identity is `claude`.
-const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([['http:claude', 'claude']])
+const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([
+  ['http:claude', 'claude'],
+  // The retired RTK preset used the short name that mise still lists for existing installs.
+  ['rtk', 'aqua:rtk-ai/rtk']
+])
 
 // Code-owned catalog of the fixed tools Cherry ships: every Dependencies preset
 // executable and every Code CLI executable mapped to its canonical mise recipe.
@@ -562,21 +566,99 @@ export class BinaryManager extends BaseService {
     return found
   }
 
-  private async listMiseInstalls(signal?: AbortSignal): Promise<Record<string, MiseInstallEntry[]>> {
-    const { stdout } = await this.runMise(['ls', '--json'], { signal })
-    const parsed: unknown = JSON.parse(stdout)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('mise ls --json returned a non-object shape')
+  private activeMiseMutations = 0
+  private miseInstallsCache: {
+    miseBin: string
+    value: Record<string, MiseInstallEntry[]>
+    expiresAt: number
+  } | null = null
+  private miseInstallsInflight: {
+    miseBin: string
+    promise: Promise<Record<string, MiseInstallEntry[]>>
+  } | null = null
+
+  /** Clears the short-lived `mise ls --json` cache so manual re-detect reads fresh state. */
+  public invalidateMiseInstallsCache(): void {
+    this.miseInstallsCache = null
+    this.miseInstallsInflight = null
+  }
+
+  private async withMiseMutation<T>(fn: () => Promise<T>): Promise<T> {
+    this.activeMiseMutations++
+    this.bumpMutationRevision()
+    try {
+      return await fn()
+    } finally {
+      this.activeMiseMutations = Math.max(0, this.activeMiseMutations - 1)
+      this.bumpMutationRevision()
     }
-    for (const [spec, entries] of Object.entries(parsed)) {
-      if (!Array.isArray(entries)) throw new Error(`mise ls --json returned invalid entries for ${spec}`)
-      for (const entry of entries) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-          throw new Error(`mise ls --json returned an invalid install for ${spec}`)
+  }
+
+  private async listMiseInstalls(
+    signal?: AbortSignal,
+    options?: { allowCache?: boolean }
+  ): Promise<Record<string, MiseInstallEntry[]>> {
+    signal?.throwIfAborted()
+    const miseBin = this.miseBin ?? ''
+    const allowCache = options?.allowCache === true
+    if (
+      allowCache &&
+      this.activeMiseMutations === 0 &&
+      this.miseInstallsCache &&
+      this.miseInstallsCache.miseBin === miseBin &&
+      this.miseInstallsCache.expiresAt > Date.now()
+    ) {
+      return { ...this.miseInstallsCache.value }
+    }
+    const fetchFresh = async (): Promise<Record<string, MiseInstallEntry[]>> => {
+      const startRevision = this.mutationRevision
+      const { stdout } = await this.runMise(['ls', '--json'])
+      const parsed: unknown = JSON.parse(stdout)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('mise ls --json returned a non-object shape')
+      }
+      for (const [spec, entries] of Object.entries(parsed)) {
+        if (!Array.isArray(entries)) throw new Error(`mise ls --json returned invalid entries for ${spec}`)
+        for (const entry of entries) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new Error(`mise ls --json returned an invalid install for ${spec}`)
+          }
         }
       }
+      const value = parsed as Record<string, MiseInstallEntry[]>
+      // Never cache snapshots captured before or during a mise mutation.
+      if (this.activeMiseMutations === 0 && this.mutationRevision === startRevision) {
+        this.miseInstallsCache = { miseBin, value, expiresAt: Date.now() + 30_000 }
+      }
+      return value
     }
-    return parsed as Record<string, MiseInstallEntry[]>
+
+    if (!allowCache) {
+      return { ...(await fetchFresh()) }
+    }
+    if (!this.miseInstallsInflight || this.miseInstallsInflight.miseBin !== miseBin) {
+      const promise = fetchFresh().finally(() => {
+        if (this.miseInstallsInflight?.promise === promise) this.miseInstallsInflight = null
+      })
+      this.miseInstallsInflight = { miseBin, promise }
+    }
+    const shared = this.miseInstallsInflight.promise
+    if (!signal) return { ...(await shared) }
+    const result = await new Promise<Record<string, MiseInstallEntry[]>>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      shared.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        }
+      )
+    })
+    return { ...result }
   }
 
   /**
@@ -932,7 +1014,7 @@ export class BinaryManager extends BaseService {
     let queryFailed = false
     if (this.miseBin) {
       try {
-        Object.assign(installed, await this.listMiseInstalls(signal))
+        Object.assign(installed, await this.listMiseInstalls(signal, { allowCache: true }))
       } catch (err) {
         signal?.throwIfAborted()
         queryFailed = true
@@ -1703,8 +1785,9 @@ export class BinaryManager extends BaseService {
   }
 
   /**
-   * mise reads win32/win64 as OS tokens only, so a release shipping both scores
-   * them equally and the tie-break installs the 32-bit build (#24608).
+   * @quirk mise-windows-64bit-asset-regex: Inspect PE bitness after Windows github: installs and reinstall once with 64-bit matching_regex if i386 was picked
+   * @why Bundled mise 2026.7.14 treats win32/win64 as OS tokens rather than architecture tokens, installing 32-bit binaries that fail with STATUS_DLL_NOT_FOUND
+   * @revisit Remove once bundled mise distinguishes win32 vs win64 architectures in asset_matcher.rs
    */
   private async prefer64BitWindowsAsset(
     definition: InstallableToolDefinition,
@@ -1951,6 +2034,8 @@ export class BinaryManager extends BaseService {
    */
   private bumpMutationRevision() {
     this.mutationRevision++
+    this.miseInstallsCache = null
+    this.miseInstallsInflight = null
     try {
       application.get('CacheService').deleteShared('feature.binary.latest_versions')
     } catch (err) {
@@ -2211,10 +2296,8 @@ export class BinaryManager extends BaseService {
 
           // Name-only installs never persist the resolved version into Preference.
           const definitions = await this.appliedRuntimeDefinitions(this.getCustomDefinitions())
-          // Invalidate before invoking mise: a failed command may still have made a
-          // partial backend change, which must also stale any in-flight latest batch.
-          this.bumpMutationRevision()
-          await this.applyDefinition(definition, targetVersion, definitions)
+          // Invalidate before and after invoking mise so concurrent snapshots never outlive a mutation.
+          await this.withMiseMutation(() => this.applyDefinition(definition, targetVersion, definitions))
           return { kind: 'done' }
         } catch (err) {
           return { kind: 'failed', error: err instanceof Error ? err.message : String(err) }
@@ -2337,11 +2420,8 @@ export class BinaryManager extends BaseService {
           // resolved version.
           try {
             const definitions = await this.appliedRuntimeDefinitions(this.getCustomDefinitions())
-            // Persistence already invalidated earlier batches; bump again before
-            // backend work so a batch started after that write cannot survive a
-            // partial or successful mise mutation.
-            this.bumpMutationRevision()
-            await this.applyDefinition(definition, undefined, definitions)
+            // Invalidate before and after backend work so concurrent snapshots cannot survive a mutation.
+            await this.withMiseMutation(() => this.applyDefinition(definition, undefined, definitions))
             return { ok: true }
           } catch (err) {
             return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -2709,17 +2789,18 @@ export class BinaryManager extends BaseService {
       }
 
       try {
-        // Invalidate before destructive commands because a later failure can leave
-        // the backend partially changed.
-        this.bumpMutationRevision()
-        await this.runMise(['unuse', '-g', definition.tool])
-        await this.runMise(['uninstall', '--all', definition.tool])
-        const legacySpecs = await this.listLegacyInstalledSpecs(definition.tool)
-        for (const spec of legacySpecs) {
-          await this.runMise(['unuse', '-g', spec])
-          await this.runMise(['uninstall', '--all', spec])
-        }
-        await this.runMise(['reshim'])
+        // Invalidate before and after destructive commands because partial failures change backend state.
+        const legacySpecs = await this.withMiseMutation(async () => {
+          await this.runMise(['unuse', '-g', definition.tool])
+          await this.runMise(['uninstall', '--all', definition.tool])
+          const specs = await this.listLegacyInstalledSpecs(definition.tool)
+          for (const spec of specs) {
+            await this.runMise(['unuse', '-g', spec])
+            await this.runMise(['uninstall', '--all', spec])
+          }
+          await this.runMise(['reshim'])
+          return specs
+        })
         const specs = [definition.tool, ...legacySpecs]
         for (const spec of specs) {
           if (await this.isMiseToolAbsent(spec)) continue

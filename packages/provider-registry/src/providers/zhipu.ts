@@ -86,6 +86,7 @@ export default openaiCompatible({
       }
     })),
     {
+      endpointTypes: ['openai-image-generation'],
       imageGeneration: {
         modes: {
           generate: {
@@ -107,6 +108,7 @@ export default openaiCompatible({
       apiModelId: 'cogview-4'
     },
     {
+      endpointTypes: ['openai-image-generation'],
       imageGeneration: {
         modes: {
           generate: {

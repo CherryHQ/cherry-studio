@@ -17,6 +17,8 @@ import type { SqliteDriver, SqliteReclaimOutcome, SqliteTransaction, SqlQueryRes
  */
 const VACUUM_MIN_FREELIST_RATIO = 0.2
 const VACUUM_MIN_FREED_BYTES = 8 * 1024 * 1024
+/** Cap prepared-statement cache so dynamic-arity queries cannot grow it unboundedly. */
+const STMT_CACHE_MAX_SIZE = 128
 
 /** A value better-sqlite3 will accept as a bound statement parameter. */
 type Bindable = string | number | bigint | Buffer | null
@@ -66,8 +68,18 @@ export class BetterSqlite3Driver implements SqliteDriver {
   execute(sql: string, args: SqlValue[] = []): SqlQueryResult {
     this.assertOpen()
     let stmt = this.stmtCache.get(sql)
-    if (!stmt) {
+    if (stmt) {
+      // Refresh LRU recency by moving the hit to the tail of Map insertion order.
+      this.stmtCache.delete(sql)
+      this.stmtCache.set(sql, stmt)
+    } else {
       stmt = this.db.prepare(sql)
+      if (this.stmtCache.size >= STMT_CACHE_MAX_SIZE) {
+        const oldestKey = this.stmtCache.keys().next().value
+        if (oldestKey !== undefined) {
+          this.stmtCache.delete(oldestKey)
+        }
+      }
       this.stmtCache.set(sql, stmt)
     }
     const bound = args.map(toBindable)
@@ -142,6 +154,12 @@ export class BetterSqlite3Driver implements SqliteDriver {
       return
     }
     this.closed = true
+    this.stmtCache.clear()
+    try {
+      this.db.pragma('optimize')
+    } catch {
+      // Best-effort planner stats refresh before closing.
+    }
     this.db.close()
   }
 
@@ -172,10 +190,18 @@ export function openBetterSqlite3IndexDriver(filePath: string): BetterSqlite3Dri
     db.pragma('synchronous = NORMAL')
     db.pragma('foreign_keys = ON')
     db.pragma('journal_mode = WAL')
+    db.pragma('cache_size = -32000')
+    db.pragma('temp_store = MEMORY')
+    db.pragma('mmap_size = 268435456')
     // sqlite-vec ships per-platform prebuilt extensions; getLoadablePath() resolves the
     // current platform's vec0.<dylib|so|dll>, and toAsarUnpackedPath rewrites the asar
     // path to its unpacked copy so dlopen sees a real on-disk file in the packaged app.
     db.loadExtension(toAsarUnpackedPath(getLoadablePath()))
+    try {
+      db.pragma('optimize = 0x10002')
+    } catch {
+      // Best-effort planner stats initialization on open.
+    }
   } catch (error) {
     // Close the just-opened connection so a failed open never leaks the file handle
     // (on Windows a leaked handle would later block deleting the base directory).

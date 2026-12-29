@@ -1,7 +1,9 @@
+import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import type { UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
+import { CITATION_SNIPPET_MAX_CHARS } from '@shared/ai/builtinTools'
 import { applyMessageProjectionUpdate, type TopicProjectionState } from '@shared/ai/messageProjection'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -10,6 +12,7 @@ import {
   DEFER_TOOL_OUTPUT_BYTES,
   projectAgentNonTextPart,
   projectMessagePartForRenderer,
+  projectMessagePartForStorageOffload,
   projectStreamChunkForRenderer
 } from '../messageOutputProjection'
 
@@ -43,6 +46,7 @@ const largeAgentWebSearch = {
   content: [
     {
       id: '70536f0b-1',
+      webProviderId: 'tavily',
       title: 'Entertainment news',
       url: 'https://example.com/news',
       content: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1)
@@ -205,6 +209,15 @@ describe('message tool-output projection', () => {
     if (!deferred) expect(projected.output).toBe(output)
   })
 
+  it('keeps a redirected page associated with its input in a deferred fetch preview', () => {
+    const fetch = {
+      metadata: { ...largeAgentWebSearch.metadata, name: 'web_fetch' },
+      content: [{ ...largeAgentWebSearch.content[0], sourceUrlIndex: 1 }]
+    }
+    const projected = projectMessagePartForRenderer(partWith(fetch), TOPIC_ID, MESSAGE_ID)
+    expect(projected).toMatchObject({ output: { skeleton: { content: [{ sourceUrlIndex: 1 }] } } })
+  })
+
   it('keeps a bounded citation skeleton for an oversized agent lookup', () => {
     const projected = projectMessagePartForRenderer(partWith(largeAgentWebSearch), TOPIC_ID, MESSAGE_ID) as unknown as {
       output: {
@@ -215,7 +228,7 @@ describe('message tool-output projection', () => {
       }
     }
 
-    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1' })
+    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1', webProviderId: 'tavily' })
     expect(projected.output.skeleton?.content[0].content.length).toBeLessThan(
       largeAgentWebSearch.content[0].content.length
     )
@@ -256,6 +269,45 @@ describe('message tool-output projection', () => {
     ) as unknown as { output: { skeleton?: unknown } }
 
     expect(projected.output.skeleton).toBeUndefined()
+  })
+
+  it('keeps a well-formed citation snippet when the boundary splits a surrogate pair', () => {
+    const content = `${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}😀${'x'.repeat(DEFER_TOOL_OUTPUT_BYTES)}`
+    const output = {
+      metadata: { ...largeAgentWebSearch.metadata, name: 'web_fetch' },
+      content: [{ ...largeAgentWebSearch.content[0], content }]
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: { skeleton?: { content: Array<{ content: string }> } }
+    }
+
+    const snippet = projected.output.skeleton?.content[0]?.content
+    expect(snippet).toBe(`${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}…`)
+    expect(snippet?.isWellFormed()).toBe(true)
+  })
+
+  it('keeps a well-formed citation grep snippet when the budget boundary splits a surrogate pair', () => {
+    const first = 'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 4)
+    const output = {
+      conceptId: 'concept-1',
+      title: 'Doc',
+      type: 'note',
+      totalMatches: 3,
+      matches: [
+        { line: 1, charStart: 0, charEnd: first.length, snippet: first },
+        { line: 2, charStart: 0, charEnd: 12, snippet: `😀${'b'.repeat(10)}` },
+        { line: 3, charStart: 0, charEnd: DEFER_TOOL_OUTPUT_BYTES, snippet: 'c'.repeat(DEFER_TOOL_OUTPUT_BYTES) }
+      ]
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: { skeleton?: { matches: Array<{ snippet: string }> } }
+    }
+
+    const snippets = projected.output.skeleton?.matches.map((match) => match.snippet) ?? []
+    expect(snippets).toHaveLength(2)
+    expect(snippets[0]).toBe(first)
+    expect(snippets[1]).toBe('…')
+    expect(snippets.every((snippet) => snippet.isWellFormed())).toBe(true)
   })
 
   it('trims derived citation entities from the tail to fit the transport budget', () => {
@@ -447,5 +499,246 @@ describe('message tool-output projection', () => {
       filePath: '/repo/large.txt'
     })
     expect(JSON.stringify(projected).length).toBeLessThan(2048)
+  })
+})
+
+describe('deferred plan outcomes', () => {
+  const longText = 'x'.repeat(33 * 1024)
+  const base = {
+    type: 'dynamic-tool',
+    toolCallId: TOOL_CALL_ID,
+    state: 'output-available',
+    input: { todos: [{ content: 'Step', status: 'pending' }] }
+  } as const
+  it.each([
+    { toolName: 'TodoWrite', output: { isError: true, content: [{ type: 'text', text: longText }] } },
+    { toolName: 'todo_write', output: { isError: true, content: longText } },
+    {
+      toolName: 'TaskUpdate',
+      input: { taskId: '1', status: 'completed' },
+      output: { success: false, error: longText }
+    },
+    { toolName: 'TaskGet', input: { taskId: '1' }, output: { content: { isError: true, error: longText } } },
+    { toolName: 'TaskList', output: { isError: true }, resultProviderMetadata: { provider: { text: longText } } }
+  ])('retains $toolName failure metadata for history and live updates', (fields) => {
+    const part = { ...base, ...fields }
+    const history = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID)
+    const live = projectAgentNonTextPart(TOPIC_ID, {
+      type: 'part-put',
+      archiveMessageId: MESSAGE_ID,
+      partId: 'part',
+      part
+    }).patch.part
+    for (const projected of [history, live]) {
+      expect(projected).toMatchObject({
+        output: { $deferredToolResult: { toolCallId: TOOL_CALL_ID } },
+        callProviderMetadata: { cherry: { canonicalTool: { status: 'failed' } } }
+      })
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.output')
+      expect(JSON.stringify(projected)).not.toContain(longText)
+    }
+  })
+  it('retains builtin todo_write failure metadata without transport metadata', () => {
+    const projected = projectMessagePartForRenderer(
+      { ...base, type: 'tool-todo_write', output: { isError: true, content: longText } },
+      TOPIC_ID,
+      MESSAGE_ID
+    )
+    expect(projected).toHaveProperty('output.$deferredToolResult')
+    expect(projected).toHaveProperty('callProviderMetadata.cherry.canonicalTool', {
+      kind: 'todo_write',
+      rawName: 'todo_write',
+      todos: [],
+      status: 'failed'
+    })
+  })
+  it.each([
+    { toolName: 'TodoWrite', preliminary: false },
+    { toolName: 'TodoWrite', preliminary: true },
+    { toolName: 'todo_write', preliminary: false },
+    { toolName: 'todo_write', preliminary: true }
+  ])(
+    'does not stamp $toolName success or preliminary results (preliminary $preliminary)',
+    ({ toolName, preliminary }) => {
+      const projected = projectMessagePartForRenderer(
+        { ...base, toolName, preliminary, output: { isError: preliminary, content: longText } },
+        TOPIC_ID,
+        MESSAGE_ID
+      )
+      expect(projected).toHaveProperty('output.$deferredToolResult')
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.status', 'failed')
+    }
+  )
+
+  it('projects ordinary saved MCP media markers to valid preview resources while preserving structuredContent (Findings #2 & #6)', () => {
+    const structuredSentinel = { type: 'image', mimeType: 'image/png', data: 'keep-me' }
+    const part = {
+      type: 'dynamic-tool',
+      state: 'output-available',
+      toolName: 'mcp_shot',
+      toolCallId: TOOL_CALL_ID,
+      input: {},
+      output: {
+        content: [
+          { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 64 },
+          {
+            type: 'resource',
+            resource: {
+              uri: 'memory://report.pdf',
+              mimeType: 'application/pdf',
+              blobRef: { fileEntryId: 'fe-pdf', mimeType: 'application/pdf', bytes: 128 }
+            }
+          }
+        ],
+        structuredContent: structuredSentinel
+      }
+    } as unknown as CherryMessagePart
+
+    const projected = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: Record<string, unknown>
+    }
+    expect(CallToolResultSchema.safeParse(projected.output).success).toBe(true)
+    expect(projected.output).toMatchObject({
+      content: [
+        {
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
+          name: 'image',
+          mimeType: 'image/png'
+        },
+        {
+          type: 'resource',
+          resource: { uri: 'memory://report.pdf', mimeType: 'application/pdf', text: '' }
+        }
+      ],
+      structuredContent: structuredSentinel
+    })
+  })
+
+  it.each(['image/png', 'image/jpeg'] as const)(
+    'projects oversized inline %s Read outputs to compact resource links across stored, agent, and live paths',
+    (mimeType) => {
+      const largeBase64 = 'A'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1024)
+      const output = {
+        content: [
+          { type: 'image', data: largeBase64, mimeType },
+          { type: 'text', text: `[info] Read image file [${mimeType}].` }
+        ],
+        isError: false
+      }
+      const part: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+        type: 'dynamic-tool',
+        state: 'output-available',
+        toolName: 'read',
+        toolCallId: TOOL_CALL_ID,
+        input: { path: '/workspace/sample.img' },
+        output
+      }
+      const expectedUri = `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`
+      const expectedOutput = {
+        content: [
+          { type: 'resource_link', uri: expectedUri, name: 'image', mimeType },
+          { type: 'text', text: `[info] Read image file [${mimeType}].` }
+        ],
+        isError: false
+      }
+
+      const fromPart = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as { output: unknown }
+      const fromAgent = projectAgentNonTextPart(TOPIC_ID, {
+        type: 'part-put',
+        archiveMessageId: MESSAGE_ID,
+        partId: 'part-1',
+        part
+      }).patch.part as { output: unknown }
+      const fromChunk = projectStreamChunkForRenderer(chunkWith(output), TOPIC_ID, MESSAGE_ID) as { output: unknown }
+
+      expect(fromPart.output).toEqual(expectedOutput)
+      expect(fromChunk.output).toEqual(expectedOutput)
+      expect(fromAgent.output).toEqual({
+        content: [
+          { type: 'resource_link', uri: `${expectedUri}?part=part-1`, name: 'image', mimeType },
+          { type: 'text', text: `[info] Read image file [${mimeType}].` }
+        ],
+        isError: false
+      })
+      for (const projected of [fromPart.output, fromAgent.output, fromChunk.output]) {
+        const serialized = JSON.stringify(projected)
+        expect(serialized).not.toContain(largeBase64)
+        expect(Buffer.byteLength(serialized)).toBeLessThan(DEFER_TOOL_OUTPUT_BYTES)
+      }
+    }
+  )
+
+  it('projects oversized Anthropic source.base64 image outputs to resource links for renderer', () => {
+    const largeBase64 = 'B'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1024)
+    const part = partWith([
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: largeBase64 } },
+      { type: 'text', text: 'image caption' }
+    ])
+    const projected = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as unknown as { output: unknown }
+    expect(projected.output).toEqual([
+      {
+        type: 'resource_link',
+        uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
+        name: 'image',
+        mimeType: 'image/jpeg'
+      },
+      { type: 'text', text: 'image caption' }
+    ])
+  })
+
+  it('keeps oversized inline images deferred with hasToolMedia when projecting for storage offload', () => {
+    const largeBase64 = 'C'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1024)
+    const output = {
+      content: [{ type: 'image', data: largeBase64, mimeType: 'image/png' }],
+      isError: false
+    }
+    const projected = projectMessagePartForStorageOffload(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+    }
+    expect(isDeferredToolOutput(projected.output)).toBe(true)
+    expect(projected.output).toEqual({
+      $deferredToolResult: {
+        topicId: TOPIC_ID,
+        messageId: MESSAGE_ID,
+        toolCallId: TOOL_CALL_ID
+      },
+      hasToolMedia: true
+    })
+  })
+
+  it('defers oversized output with both inline image and oversized text using hasToolMedia', () => {
+    const output = {
+      content: [
+        { type: 'image', data: 'QUJD', mimeType: 'image/png' },
+        { type: 'text', text: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1) }
+      ]
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+    }
+    expect(isDeferredToolOutput(projected.output)).toBe(true)
+    expect(projected.output).toEqual({
+      $deferredToolResult: {
+        topicId: TOPIC_ID,
+        messageId: MESSAGE_ID,
+        toolCallId: TOOL_CALL_ID
+      },
+      hasToolMedia: true
+    })
+  })
+
+  it('does not stamp hasToolMedia on plain oversized text output', () => {
+    const projected = projectMessagePartForRenderer(partWith(large), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+    }
+    expect(projected.output).toEqual({
+      $deferredToolResult: {
+        topicId: TOPIC_ID,
+        messageId: MESSAGE_ID,
+        toolCallId: TOOL_CALL_ID
+      }
+    })
+    expect(projected.output).not.toHaveProperty('hasToolMedia')
   })
 })

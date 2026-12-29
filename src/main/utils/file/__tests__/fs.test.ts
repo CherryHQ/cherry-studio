@@ -524,6 +524,26 @@ describe('atomicWriteFile', () => {
     expect((await fsStatPromise(target)).mode & 0o777).toBe((await fsStatPromise(reference)).mode & 0o777)
   })
 
+  it('keeps a pre-existing target mode when options.mode is omitted', async () => {
+    if (process.platform === 'win32') return
+    // 0o700: the owner-x bit survives every common umask, so the 0o666 & ~umask default can never match it.
+    const target = path.join(tmp, 'private.txt') as AbsoluteFilePath
+    await writeFile(target, 'old', { mode: 0o700 })
+    await atomicWriteFile(target, 'new')
+    expect(await readFile(target, 'utf-8')).toBe('new')
+    expect((await fsStatPromise(target)).mode & 0o777).toBe(0o700)
+  })
+
+  it('keeps a pre-existing target mode through the unchanged-version path', async () => {
+    if (process.platform === 'win32') return
+    const target = path.join(tmp, 'private-occ.txt') as AbsoluteFilePath
+    await writeFile(target, 'old', { mode: 0o700 })
+    const before = await fsStatPromise(target)
+    await atomicWriteIfUnchanged(target, 'new', { mtime: Math.floor(before.mtimeMs), size: before.size })
+    expect(await readFile(target, 'utf-8')).toBe('new')
+    expect((await fsStatPromise(target)).mode & 0o777).toBe(0o700)
+  })
+
   it('cleans up the tmp file when rename fails', async () => {
     // Make the target directory read-only after pre-creating an existing file there,
     // then attempt to overwrite — rename(tmp → target) cannot succeed because the

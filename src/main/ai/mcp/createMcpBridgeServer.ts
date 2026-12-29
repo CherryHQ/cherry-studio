@@ -11,13 +11,22 @@ import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { McpResource, McpTool } from '@shared/types/mcp'
 
 import type { McpInteractionContext, McpResourceObservation } from './connections/McpConnection'
+import type { McpToolListAudience } from './mcpAppTool'
 import { mcpLegacyResult } from './toolResult'
 
 const logger = loggerService.withContext('McpBridge')
 
+declare const WIRE_STRIPPED_BRAND: unique symbol
+
+/** Compile-time proof that Cherry-internal catalog fields (`id`, `serverId`, `serverName`, `type`) were removed. */
+export type StrippedCatalogEntry<T extends object> = Omit<T, (typeof CATALOG_FIELDS)[number]> & {
+  readonly [WIRE_STRIPPED_BRAND]?: true
+}
+
 export interface McpBridgeOptions {
   interactionContext?: McpInteractionContext
-  audience?: 'model'
+  /** Explicit audience filter (`'model'` for agent runtimes, `'all'` for external MCP proxies). */
+  audience: McpToolListAudience
   /**
    * Declare `tools.listChanged` and relay cache updates as `tools/list_changed`.
    *
@@ -32,10 +41,10 @@ export interface McpBridgeOptions {
 const CATALOG_FIELDS = ['id', 'serverId', 'serverName', 'type'] as const
 
 /** Drops Cherry's catalog bookkeeping before a tool/prompt/resource goes on the wire. */
-export function stripCatalogFields<T extends object>(entry: T): Omit<T, (typeof CATALOG_FIELDS)[number]> {
+export function stripCatalogFields<T extends object>(entry: T): StrippedCatalogEntry<T> {
   const result: Record<string, unknown> = { ...(entry as Record<string, unknown>) }
   for (const field of CATALOG_FIELDS) delete result[field]
-  return result as Omit<T, (typeof CATALOG_FIELDS)[number]>
+  return result as StrippedCatalogEntry<T>
 }
 
 function toSdkTool(tool: McpTool): Tool {
@@ -83,9 +92,10 @@ function toSdkResourceContents(content: McpResource): ReadResourceResult['conten
  */
 export function createMcpBridgeServer(
   mcpId: string,
-  serverSnapshot?: McpServerEntity,
-  { listChanged = true, interactionContext, audience }: McpBridgeOptions = {}
+  serverSnapshot: McpServerEntity | undefined,
+  { listChanged = true, interactionContext, audience }: McpBridgeOptions
 ): Server {
+  const callAudience = audience === 'all' ? undefined : audience
   const serverConfig = serverSnapshot ?? mcpServerService.findByIdOrName(mcpId)
   if (!serverConfig) {
     throw new Error(`MCP server not found: ${mcpId}`)
@@ -132,7 +142,13 @@ export function createMcpBridgeServer(
     })
     catalogSubscription ??= application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
       if (serverId !== serverConfig.id) return
-      const notification = kind === 'prompts' ? server.sendPromptListChanged() : server.sendResourceListChanged()
+      const notification =
+        kind === 'prompts'
+          ? server.sendPromptListChanged()
+          : kind === 'resources'
+            ? server.sendResourceListChanged()
+            : undefined
+      if (!notification) return
       void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
     })
     toolsCacheSubscription ??= application.get('McpCatalogService').onToolsCacheUpdated(({ serverId }) => {
@@ -258,15 +274,26 @@ export function createMcpBridgeServer(
 
     try {
       logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
-      const result = await application.get('McpRuntimeService').callTool({
-        serverId: serverConfig.id,
-        name: request.params.name,
-        args: request.params.arguments,
-        audience,
-        onProgress,
-        signal,
-        interactionContext
-      })
+      const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
+      const result = taskService
+        ? await taskService.callToolWithTaskSupport({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience: callAudience,
+            onProgress,
+            signal,
+            interactionContext
+          })
+        : await application.get('McpRuntimeService').callTool({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience: callAudience,
+            onProgress,
+            signal,
+            interactionContext
+          })
       return mcpLegacyResult(result)
     } catch (error) {
       if (isMcpCancellation(error, signal)) {

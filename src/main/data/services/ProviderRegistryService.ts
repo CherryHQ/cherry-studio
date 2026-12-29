@@ -172,7 +172,8 @@ export interface ReasoningProviderContext {
 function isEmptyPricingEcho(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const pricing = value as Partial<RuntimeModelPricing>
-  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) => tier?.perMillionTokens === null
+  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) =>
+    tier?.perMillionTokens === null && (tier.currency ?? CURRENCY.USD) === CURRENCY.USD
   return (
     isEmptyTier(pricing.input) &&
     isEmptyTier(pricing.output) &&
@@ -212,7 +213,8 @@ function normalizePricingForComparison(pricing: RuntimeModelPricing): RuntimeMod
 }
 
 /**
- * Only unknown token rates are equivalent to an absent registry price.
+ * Unknown token rates in the default currency are equivalent to an absent registry price
+ * only when there is no additional pricing.
  */
 export function matchesModelPricingBaseline(value: unknown, baseline: unknown): boolean {
   if (baseline === undefined && isEmptyPricingEcho(value)) return true
@@ -369,7 +371,8 @@ const MODEL_NAME_ACRONYMS: Record<string, string> = {
 
 /** Title-case a single id token: acronyms upper-case, a leading lowercase letter capitalized, existing casing preserved. */
 function titleCaseIdToken(token: string): string {
-  const acronym = MODEL_NAME_ACRONYMS[token.toLowerCase()]
+  const key = token.toLowerCase()
+  const acronym = Object.hasOwn(MODEL_NAME_ACRONYMS, key) ? MODEL_NAME_ACRONYMS[key] : undefined
   if (acronym) return acronym
   if (/^[a-z]/.test(token)) return token.charAt(0).toUpperCase() + token.slice(1)
   return token
@@ -545,6 +548,17 @@ export function mergePresetModel(
 // Internal helpers (not exported)
 // ─────────────────────────────────────────────────────────────────────────────
 
+function mergeCatalogPricing(base: ProtoModelConfig['pricing'], override: ProtoProviderModelOverride | null) {
+  const offer = override?.pricing
+  if (!offer) return base
+  if (!base || override.providerId === 'cherryin') return offer
+
+  // Free offers and different currencies cannot inherit the base model's cache rates or tiers.
+  const free = offer.input?.perMillionTokens === 0 && offer.output?.perMillionTokens === 0
+  const currencyChanged = offer.input?.currency && base.input.currency && offer.input.currency !== base.input.currency
+  return free || currencyChanged ? offer : { ...base, ...offer }
+}
+
 /** Apply preset → override to all non-reasoning fields. */
 function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: ProtoProviderModelOverride | null) {
   let capabilities: ModelCapability[] = [...(presetModel.capabilities ?? [])]
@@ -560,9 +574,7 @@ function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: 
   let contextWindow = presetModel.contextWindow
   let maxOutputTokens = presetModel.maxOutputTokens
   let maxInputTokens = presetModel.maxInputTokens
-  const mergedPricing = presetModel.pricing
-    ? { ...presetModel.pricing, ...catalogOverride?.pricing }
-    : catalogOverride?.pricing
+  const mergedPricing = mergeCatalogPricing(presetModel.pricing, catalogOverride)
   let pricing: RuntimeModelPricing | undefined
   const parameterSupport = presetModel.parameterSupport
     ? { ...presetModel.parameterSupport, ...catalogOverride?.parameterSupport }
@@ -620,6 +632,7 @@ function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: 
     if (catalogOverride.limits?.contextWindow != null) contextWindow = catalogOverride.limits.contextWindow
     if (catalogOverride.limits?.maxOutputTokens != null) maxOutputTokens = catalogOverride.limits.maxOutputTokens
     if (catalogOverride.limits?.maxInputTokens != null) maxInputTokens = catalogOverride.limits.maxInputTokens
+    if (contextWindow != null && maxInputTokens != null) maxInputTokens = Math.min(maxInputTokens, contextWindow)
     if (catalogOverride.endpointTypes?.length) endpointTypes = [...catalogOverride.endpointTypes]
     if (catalogOverride.inputModalities?.length) inputModalities = [...catalogOverride.inputModalities]
     if (catalogOverride.outputModalities?.length) outputModalities = [...catalogOverride.outputModalities]
@@ -647,11 +660,25 @@ function mergeReasoningSupport(
   override: ProtoReasoningSupport | undefined
 ): ProtoReasoningSupport | undefined {
   if (!preset && !override) return undefined
+  const presetDerived = preset?.controls ? deriveLegacyReasoningFields(preset.controls) : undefined
+  const overrideDerived = override?.controls ? deriveLegacyReasoningFields(override.controls) : undefined
   return {
     controls: override?.controls ?? preset?.controls,
-    supportedEfforts: override?.supportedEfforts ?? preset?.supportedEfforts,
-    thinkingTokenLimits: override?.thinkingTokenLimits ?? preset?.thinkingTokenLimits,
-    defaultEffort: override?.defaultEffort ?? preset?.defaultEffort,
+    supportedEfforts:
+      override?.supportedEfforts ??
+      overrideDerived?.supportedEfforts ??
+      preset?.supportedEfforts ??
+      presetDerived?.supportedEfforts,
+    thinkingTokenLimits:
+      override?.thinkingTokenLimits ??
+      overrideDerived?.thinkingTokenLimits ??
+      preset?.thinkingTokenLimits ??
+      presetDerived?.thinkingTokenLimits,
+    defaultEffort:
+      override?.defaultEffort ??
+      overrideDerived?.defaultEffort ??
+      preset?.defaultEffort ??
+      presetDerived?.defaultEffort,
     wireDialect: override?.wireDialect ?? preset?.wireDialect
   }
 }
@@ -699,12 +726,13 @@ export function projectRuntimeReasoning(
   reasoning: ProtoReasoningSupport,
   profile: ReasoningWireProfile
 ): RuntimeReasoning {
+  const derived = reasoning.controls ? deriveLegacyReasoningFields(reasoning.controls) : undefined
   return {
     controls: reasoning.controls,
     selectableEfforts: deriveSelectableEfforts(reasoning, profile),
     summaryOptions: deriveSummaryOptions(profile),
-    thinkingTokenLimits: reasoning.thinkingTokenLimits,
-    defaultEffort: reasoning.defaultEffort
+    thinkingTokenLimits: reasoning.thinkingTokenLimits ?? derived?.thinkingTokenLimits,
+    defaultEffort: reasoning.defaultEffort ?? derived?.defaultEffort
   }
 }
 
@@ -787,6 +815,7 @@ class ProviderRegistryService {
         {
           models,
           providers: paths.providers,
+          localModels: application.getPath('feature.provider_registry.data', 'local-models.json'),
           providerModels: application.getPath('feature.provider_registry.data', 'provider-models.json')
         },
         'bundled'
@@ -801,12 +830,16 @@ class ProviderRegistryService {
     if (!paths || Date.now() < this.retryOverrideAt) return bundled
 
     const override = (this.overrideLoader ??= this.createLoader(paths, 'override'))
-    // Load both files before exposing either one to model lookups.
+    // Activate the complete snapshot together.
     override.loadModels()
     override.loadProviderModels()
+    if (paths.localRuntimes) override.loadLocalRuntimes()
+    if (paths.localModels) override.loadLocalModels()
     if (
       this.registryFallbacks.has(paths.models) ||
       this.registryFallbacks.has(paths.providerModels) ||
+      (paths.localRuntimes && this.registryFallbacks.has(paths.localRuntimes)) ||
+      (paths.localModels && this.registryFallbacks.has(paths.localModels)) ||
       (this.retryOverrideAt !== 0 && resolveRegistryPaths().models !== paths.models)
     ) {
       override.invalidate()
@@ -842,6 +875,10 @@ class ProviderRegistryService {
   getCatalogVersion(file: RegistryFileName): string | null {
     try {
       switch (file) {
+        case 'local-runtimes.json':
+          return this.getModelLoader().loadLocalRuntimes()?.version ?? null
+        case 'local-models.json':
+          return this.getLocalModels()?.version ?? null
         case 'models.json':
           return this.getModelLoader().getModelsVersion()
         case 'providers.json':
@@ -852,6 +889,14 @@ class ProviderRegistryService {
     } catch {
       return null
     }
+  }
+
+  getLocalRuntimes() {
+    return this.getModelLoader().loadLocalRuntimes()
+  }
+
+  getLocalModels() {
+    return this.getModelLoader().loadLocalModels()
   }
 
   private findRegistryProvider(providerId: string): ProtoProviderConfig | undefined {
@@ -999,7 +1044,8 @@ class ProviderRegistryService {
     return result
   }
 
-  private getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
+  /** Resolve effective provider context once so batch callers can reuse it across `resolveModel` calls. */
+  getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
     const registryProvider = this.findRegistryProvider(providerId)
     try {
       const provider = getDataService('ProviderService').getByProviderId(providerId)

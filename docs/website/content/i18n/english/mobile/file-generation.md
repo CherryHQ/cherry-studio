@@ -14,7 +14,7 @@ Request a saved result with a filename:
 
 > Create budget.xlsx from the attached shopping list, with category totals and a separate detail worksheet.
 
-Wait for the tool to finish and open the returned file card, or find it under **Files**. Streaming text or a code block is not proof that a file was saved.
+Wait for the tool to finish and open the returned file card, or find it under **More → Files**. Streaming text or a code block is not proof that a file was saved.
 
 ## Which format should I choose?
 

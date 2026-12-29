@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import path, { basename, resolve as resolvePath } from 'node:path'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
@@ -12,6 +13,7 @@ import type {
   StartedFileProcessingTask
 } from '@main/features/fileProcessing'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
@@ -63,6 +65,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock,
   fsLstatMock,
   fsStatMock,
+  deleteMaterialsMock,
   listMaterialUnitsMock,
   storeSearchMock,
   getMaterialByRelativePathMock,
@@ -109,6 +112,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
   fsLstatMock: vi.fn(),
   fsStatMock: vi.fn(),
+  deleteMaterialsMock: vi.fn(),
   listMaterialUnitsMock: vi.fn(),
   storeSearchMock: vi.fn(),
   getMaterialByRelativePathMock: vi.fn(),
@@ -137,6 +141,7 @@ vi.mock('@application', async () => {
     },
     KnowledgeVectorStoreService: {
       getIndexStore: getIndexStoreMock,
+      getIndexStoreIfExists: getIndexStoreMock,
       deleteStore: deleteStoreMock
     },
     AiService: {
@@ -414,6 +419,7 @@ describe('KnowledgeService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     createdItemBaseIds.clear()
     knowledgeBaseCreateMock.mockReturnValue(createBase())
     knowledgeBaseDeleteMock.mockReturnValue(undefined)
@@ -477,11 +483,13 @@ describe('KnowledgeService', () => {
     getJobMock.mockResolvedValue(null)
     listMock.mockResolvedValue([])
     getIndexStoreMock.mockReturnValue({
+      deleteMaterials: deleteMaterialsMock,
       search: storeSearchMock,
       listMaterialUnits: listMaterialUnitsMock,
       getMaterialByRelativePath: getMaterialByRelativePathMock,
       readMaterialContent: readMaterialContentMock
     })
+    deleteMaterialsMock.mockResolvedValue(undefined)
     listMaterialUnitsMock.mockReturnValue([])
     storeSearchMock.mockResolvedValue([])
     getMaterialByRelativePathMock.mockResolvedValue(null)
@@ -786,7 +794,7 @@ describe('KnowledgeService', () => {
     expect(knowledgeBaseCreateMock).toHaveBeenCalledWith(expect.objectContaining({ threshold: 0.42 }))
   })
 
-  it('skips a root item whose source is gone and restores the rest (partial restore)', async () => {
+  it('skips roots missing a required copy and restores the rest (partial restore)', async () => {
     // M4: a failed base often holds an item whose source no longer exists — a v1-migrated directory
     // child has a virtual path with no raw/ file, and a deleted file has no material to copy. Because
     // addItems is atomic, one such item used to abort the whole restore. Restore now probes each root
@@ -799,10 +807,22 @@ describe('KnowledgeService', () => {
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
       createNoteItem('keep-note', 'source-kb'),
-      createFileItem('gone-file', 'source-kb', resolvePath('/docs/gone.pdf'))
+      createFileItem('gone-file', 'source-kb', resolvePath('/docs/gone.pdf')),
+      createFileItem(
+        'processed',
+        'source-kb',
+        resolvePath('/docs/report.pdf'),
+        'completed',
+        'report.md' as PosixRelativeFilePath
+      ),
+      {
+        ...createNoteItem('captured', 'source-kb'),
+        type: 'url',
+        data: { source: 'https://example.com', url: 'https://example.com', relativePath: 'page.md' }
+      }
     ])
-    // The file's material is gone; a note never probes the filesystem (always rebuildable).
-    probeKnowledgeFileMock.mockResolvedValue('missing')
+    // Only the processed Markdown survives. Restore also needs its PDF and the captured URL needs its snapshot.
+    probeKnowledgeFileMock.mockImplementation(async (_baseId, path) => (path === 'report.md' ? 'readable' : 'missing'))
 
     await expect(
       service.restoreBase({
@@ -811,11 +831,10 @@ describe('KnowledgeService', () => {
         embeddingModelId: 'provider::new',
         dimensions: 6
       })
-    ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 1 })
+    ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 3 })
 
-    // The note is restored into the new base; the missing-source file is skipped, not restored.
     expect(createdItemBaseIds.get('keep-note')).toBe('restored-kb')
-    expect(createdItemBaseIds.has(resolvePath('/docs/gone.pdf'))).toBe(false)
+    expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
   })
 
   it('keeps an unverifiable source during restore instead of skipping it (restore is not reindex)', async () => {
@@ -1117,6 +1136,31 @@ describe('KnowledgeService', () => {
     expect(knowledgeItemSetSubtreeStatusTxMock).toHaveBeenCalledWith(expect.anything(), 'kb-1', ['note-1'], 'deleting')
   })
 
+  it('stores a language-independent missing OCR failure and propagates other scheduling errors', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'local-document' }))
+    knowledgeItemGetByIdMock.mockReturnValue(
+      createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    )
+    const schedule = () => ingestionOf(service).scheduleItem('kb-1', 'file-1')
+    const error = Object.assign(new Error('Missing OCR model'), {
+      code: FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+    })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(error)
+    await schedule()
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('file-1', 'failed', {
+      error: 'local_ocr_model_not_downloaded'
+    })
+
+    const other = new Error(error.message)
+    fileProcessingStartTaskMock.mockRejectedValueOnce(other)
+    await expect(schedule()).rejects.toBe(other)
+
+    const unknown = Object.assign(new Error(error.message), { code: 'unknown' })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(unknown)
+    await expect(schedule()).rejects.toBe(unknown)
+  })
+
   it("checks a copied document's file-processing result once its task settles, without polling", async () => {
     const service = new KnowledgeService()
     const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
@@ -1385,6 +1429,40 @@ describe('KnowledgeService', () => {
     )
   })
 
+  describe.each([
+    ['zh-CN', '知识库文件已存在：'],
+    ['en-US', 'Knowledge file already exists: ']
+  ] as const)('processed file conflicts in %s', (language, prefix) => {
+    beforeEach(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+      knowledgeItemGetByIdMock.mockReturnValueOnce(
+        createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+      )
+    })
+
+    it('reports the relative path reserved by another item', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+        createFileItem('file-2', 'kb-1', resolvePath('/docs/source.md'), 'completed')
+      ])
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + 'source.md'
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('reports the full path of an existing file on disk', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([])
+      fsLstatMock.mockResolvedValueOnce({})
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + knowledgeDataPath('kb-1', 'raw', 'source.md')
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+  })
+
   it('throws when a file’s processed-markdown name collides with an existing note snapshot', async () => {
     const service = new KnowledgeService()
     const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
@@ -1594,6 +1672,7 @@ describe('KnowledgeService', () => {
     ).ingestionService
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
+    expect(deleteMaterialsMock).toHaveBeenCalledWith(['file-1'])
     expect(knowledgeItemClearIndexedRelativePathMock).toHaveBeenCalledWith('file-1')
     // Nothing reserves source.md once the pin is gone, so its bytes must go too or a later
     // import of that name collides with an orphan.
@@ -1633,7 +1712,9 @@ describe('KnowledgeService', () => {
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
     // The processor rewrites source.md in place, so the pin still describes the refreshed file;
-    // clearing it here would strand the check handler's availability guard on a live artifact.
+    // clearing it here would strand the check handler's availability guard on a live artifact,
+    // and its stored vectors must remain available for reuse.
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(knowledgeItemClearIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({

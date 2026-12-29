@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { type LocalModelCapability } from '@shared/data/presets/localModel'
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import { FILE_TYPE, FileTypeSchema } from '@shared/types/file'
 import { GB, MB } from '@shared/utils/constants'
 
@@ -17,6 +17,8 @@ import {
   type FileProcessorOverrides,
   type FileProcessorType
 } from '../preference/preferenceTypes'
+
+export const MINICPM_DEFAULT_MODEL = 'minicpm-ocr'
 
 export const FileProcessorTypeSchema = z.enum(FILE_PROCESSOR_TYPES)
 
@@ -259,6 +261,18 @@ export const FILE_PROCESSOR_PRESET_MAP = {
       }
     ]
   },
+  minicpm: {
+    type: 'api',
+    capabilities: [
+      {
+        feature: 'image_to_text',
+        inputs: ['image'],
+        output: 'text',
+        apiHost: 'http://127.0.0.1:8000/v1',
+        modelId: MINICPM_DEFAULT_MODEL
+      }
+    ]
+  },
   mistral: {
     type: 'api',
     capabilities: [
@@ -277,6 +291,12 @@ export const FILE_PROCESSOR_PRESET_MAP = {
         apiHost: 'https://api.mistral.ai',
         modelId: 'mistral-ocr-latest'
       }
+    ]
+  },
+  jina: {
+    type: 'api',
+    capabilities: [
+      { feature: 'document_to_markdown', inputs: ['document'], output: 'markdown', apiHost: 'https://r.jina.ai' }
     ]
   },
   'open-mineru': {
@@ -307,7 +327,7 @@ export const PRESETS_FILE_PROCESSORS: readonly FileProcessorPreset[] = FILE_PROC
  * two apart: main refuses the job with a message that says which one it is, and
  * the renderer keeps the processor selectable and offers the download.
  */
-export const FILE_PROCESSOR_LOCAL_MODEL: Partial<Record<FileProcessorId, LocalModelCapability>> = {
+export const FILE_PROCESSOR_LOCAL_MODEL: Partial<Record<FileProcessorId, ModelTask>> = {
   'local-paddleocr': 'ocr',
   'local-document': 'ocr'
 }

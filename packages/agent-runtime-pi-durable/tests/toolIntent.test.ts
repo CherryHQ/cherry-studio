@@ -70,24 +70,14 @@ async function callWithIntent(modelId?: string) {
   }
 }
 
-it('offers a DeepSeek agent’s tools an intent and runs, gates and validates the call without it', async () => {
-  const run = await callWithIntent('deepseek-v4.1-flash')
-
-  expect(run.declared).toMatchObject({ properties: { path: { type: 'string' }, intent: { type: 'string' } } })
-  expect(run.system).toContain('`intent`')
-  expect(run.executed).toEqual([{ path: 'a.ts' }])
-  expect(run.gated).toEqual([{ path: 'a.ts' }])
-  expect(run.call).toMatchObject({ arguments: { path: 'a.ts', intent: 'find where the key is loaded' } })
-  expect(run.result).toMatchObject({ isError: false })
-  expect(run.errors).toEqual([])
-})
-
-it('offers other agents no intent, yet still runs a call that carries one', async () => {
-  const run = await callWithIntent()
-
+it.each(['deepseek-v4.1-flash', undefined])('runs legacy calls without advertising intent for %s', async (modelId) => {
+  const run = await callWithIntent(modelId)
+  expect(run.declared).toMatchObject({ properties: { path: { type: 'string' } } })
   expect(run.declared).not.toHaveProperty('properties.intent')
   expect(run.system).not.toContain('`intent`')
   expect(run.executed).toEqual([{ path: 'a.ts' }])
+  expect(run.gated).toEqual([{ path: 'a.ts' }])
+  expect(run.call).toMatchObject({ arguments: { path: 'a.ts', intent: 'find where the key is loaded' } })
   expect(run.result).toMatchObject({ isError: false })
   expect(run.errors).toEqual([])
 })

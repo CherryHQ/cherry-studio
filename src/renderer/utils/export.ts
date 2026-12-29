@@ -38,6 +38,71 @@ export function getTitleFromString(str: string, length: number = 80): string {
   return title
 }
 
+interface MarkdownSegment {
+  text: string
+  isCode: boolean
+}
+
+const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
+const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+
+/**
+ * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
+ * so nested, empty, and unclosed code fences keep their exact contents untouched.
+ */
+function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
+  const lines = content.match(/[^\n]*\n|[^\n]+$/g)
+  if (!lines) return [{ text: content, isCode: false }]
+
+  const segments: MarkdownSegment[] = []
+  let buffer = ''
+  let openFence: { char: '`' | '~'; length: number } | null = null
+
+  const flush = (isCode: boolean) => {
+    if (!buffer) return
+    segments.push({ text: buffer, isCode })
+    buffer = ''
+  }
+
+  for (const line of lines) {
+    const lineBreakIndex = line.endsWith('\r\n') ? line.length - 2 : line.endsWith('\n') ? line.length - 1 : line.length
+    const lineBody = line.slice(0, lineBreakIndex)
+    const lineBreak = line.slice(lineBreakIndex)
+
+    if (!openFence) {
+      const match = FENCE_OPEN_REGEX.exec(lineBody)
+      if (match) {
+        const [, fence, info] = match
+        const char = fence[0] as '`' | '~'
+        // Backtick fence info strings cannot contain backticks (keeps line-leading inline code intact).
+        if (char === '~' || !info.includes('`')) {
+          flush(false)
+          openFence = { char, length: fence.length }
+          buffer = line
+          continue
+        }
+      }
+      buffer += line
+      continue
+    }
+
+    const closeMatch = FENCE_CLOSE_REGEX.exec(lineBody)
+    if (closeMatch && closeMatch[1][0] === openFence.char && closeMatch[1].length >= openFence.length) {
+      buffer += lineBody
+      flush(true)
+      openFence = null
+      // Keep the trailing line break in prose so adjacent lines normalize unchanged.
+      buffer = lineBreak
+      continue
+    }
+
+    buffer += line
+  }
+
+  flush(openFence !== null)
+  return segments
+}
+
 /**
  * 处理文本中的引用标记
  * @param content 原始文本内容
@@ -49,13 +114,8 @@ export const processCitations = (
   mode: 'remove' | 'normalize' = 'remove',
   formatFootnoteLabel: (num: string) => string = (num) => num
 ): string => {
-  // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[\w+#.-]*[ \t]*\r?\n[\s\S]*?\r?\n```)/g
-  const parts = content.split(codeBlockRegex)
-
-  const processedParts = parts.map((part, index) => {
-    // 如果是代码块(奇数索引),则原样返回
-    if (index % 2 === 1) {
+  const processedParts = splitMarkdownCodeFences(content).map(({ text: part, isCode }) => {
+    if (isCode) {
       return part
     }
 
@@ -92,7 +152,7 @@ export const processCitations = (
     const processedLines = lines.map((line) => {
       // 如果是引用块或其他特殊格式，不要修改空格
       if (line.match(/^>|^#{1,6}\s|^\s*[-*+]\s|^\s*\d+\.\s|^\s{4,}/)) {
-        return line.replace(/[ ]+/g, ' ').replace(/[ ]+$/g, '')
+        return line.replace(/(?<=\S)[ ]+/g, ' ').replace(/[ ]+$/g, '')
       }
       // 普通文本行，清理多余空格但保留基本格式
       return line.replace(/[ ]+/g, ' ').trim()
@@ -156,6 +216,13 @@ function createPastedTextTokenTextResolver(
   }
 }
 
+/**
+ * `markdownToPlainText` takes `[1][2]` for a reference link and keeps only `1`, so the numbers
+ * `copyableTextContent` produces are masked while it runs. A linked `[1](url)` is not masked.
+ */
+const citedTextToPlainText = (content: string): string =>
+  markdownToPlainText(content.replace(/\[(\d+)\](?![(:])/g, '\uE001$1\uE002')).replace(/\uE001(\d+)\uE002/g, '[$1]')
+
 const formatMessageAsPlainText = (
   message: ExportableMessage,
   getTokenText?: (token: ComposerMessageToken, index: number) => string
@@ -163,7 +230,7 @@ const formatMessageAsPlainText = (
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  const plainTextContent = markdownToPlainText(copyableTextContent(message, getTokenText)).trim()
+  const plainTextContent = citedTextToPlainText(copyableTextContent(message, getTokenText)).trim()
   return `${roleText}\n${plainTextContent}`
 }
 
@@ -186,7 +253,7 @@ const copyableTextContent = (
 
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
   const contents = await readPastedTextFileContents([message])
-  return markdownToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
+  return citedTextToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
 }
 
 export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {

@@ -157,6 +157,39 @@ describe('CherryAiDefaultModelSeeder', () => {
     expect(model?.id).toBe(CHERRYAI_DEFAULT_UNIQUE_MODEL_ID)
   })
 
+  it('re-enables disabled managed Cherry providers without touching other providers', async () => {
+    const firstKey = generateOrderKeyBetween(null, null)
+    const secondKey = generateOrderKeyBetween(firstKey, null)
+    const thirdKey = generateOrderKeyBetween(secondKey, null)
+    await dbh.db.insert(userProviderTable).values([
+      { providerId: CHERRYAI_PROVIDER_ID, name: 'Renamed CherryAI', isEnabled: false, orderKey: firstKey },
+      { providerId: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI', isEnabled: false, orderKey: secondKey },
+      { providerId: 'deepseek', name: 'DeepSeek', isEnabled: false, orderKey: thirdKey }
+    ])
+
+    new CherryAiDefaultModelSeeder().run(dbh.db)
+
+    const providers = await dbh.db
+      .select({
+        providerId: userProviderTable.providerId,
+        name: userProviderTable.name,
+        isEnabled: userProviderTable.isEnabled
+      })
+      .from(userProviderTable)
+    const byId = new Map(providers.map((provider) => [provider.providerId, provider]))
+
+    expect(byId.get(CHERRYAI_PROVIDER_ID)).toEqual({
+      providerId: CHERRYAI_PROVIDER_ID,
+      name: 'Renamed CherryAI',
+      isEnabled: true
+    })
+    expect(byId.get(CHERRY_CLOUD_PROVIDER_ID)?.isEnabled).toBe(true)
+    expect(byId.get('deepseek')?.isEnabled).toBe(false)
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('Self-healed disabled managed Cherry providers', {
+      providerIds: expect.arrayContaining([CHERRYAI_PROVIDER_ID, CHERRY_CLOUD_PROVIDER_ID])
+    })
+  })
+
   async function insertDefaultModel(contextWindow: number | null) {
     new CherryAiDefaultModelSeeder().run(dbh.db)
     await dbh.db

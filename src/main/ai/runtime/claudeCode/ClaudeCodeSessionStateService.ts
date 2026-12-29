@@ -59,6 +59,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
         dispose: () => {
           nextHolder.emit = undefined
           nextHolder.emitInput = undefined
+          nextHolder.resolveParentToolCallId = undefined
           toolApprovalRegistry.abort(sessionId, 'stream-ended')
           // Evict so the map doesn't grow unbounded across sessions;
           // the holder is rebuilt lazily on the next settings build.
@@ -95,6 +96,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
       return existing
     }
     const snapshot = await createClaudeAgentToolPolicySnapshot(agent, options)
+    snapshot.permissionModePending = 'startup'
     this.toolPolicySnapshots.set(sessionId, snapshot)
     return snapshot
   }

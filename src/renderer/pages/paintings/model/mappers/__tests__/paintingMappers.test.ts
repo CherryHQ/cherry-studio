@@ -77,9 +77,10 @@ describe('paintingMappers', () => {
   })
 
   it('hydrates a Painting record into PaintingData with resolved files', async () => {
-    const result = await recordToPaintingData(record)
+    const result = await recordToPaintingData({ ...record, requestedSize: '1792x1024' })
 
     expect(result).toEqual({
+      requestedSize: '1792x1024',
       id: 'painting-1',
       providerId: 'silicon',
       mode: 'generate',

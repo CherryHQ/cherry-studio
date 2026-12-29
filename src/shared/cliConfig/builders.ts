@@ -233,12 +233,34 @@ export function buildOpenCodeConfig(
 
 // Kilo 7.x still loads the V1 AI SDK schema. Keep its persisted config distinct
 // from OpenCode V2, including config-only edits and reasoning provider options.
+// V1-schema builders for OpenCode-derived tools that still load the V1 AI SDK schema.
 export function buildKiloConfig(
   existing: Record<string, any>,
   provider: OpenCodeProviderIdentity,
   npmInfo: OpenCodeNpmInfo,
   resolved: { apiKey: string; baseUrl: string; model: string; modelLabel?: string },
   options: Record<string, any>
+): Record<string, any> {
+  return buildLegacyOpenCodeConfig(existing, provider, npmInfo, resolved, options, 'https://app.kilo.ai/config.json')
+}
+
+export function buildMimocodeConfig(
+  existing: Record<string, any>,
+  provider: OpenCodeProviderIdentity,
+  npmInfo: OpenCodeNpmInfo,
+  resolved: { apiKey: string; baseUrl: string; model: string; modelLabel?: string },
+  options: Record<string, any>
+): Record<string, any> {
+  return buildLegacyOpenCodeConfig(existing, provider, npmInfo, resolved, options, OPENCODE_SCHEMA)
+}
+
+function buildLegacyOpenCodeConfig(
+  existing: Record<string, any>,
+  provider: OpenCodeProviderIdentity,
+  npmInfo: OpenCodeNpmInfo,
+  resolved: { apiKey: string; baseUrl: string; model: string; modelLabel?: string },
+  options: Record<string, any>,
+  defaultSchema: string
 ): Record<string, any> {
   const generated = buildOpenCodeConfig(existing, provider, npmInfo, resolved, options)
   const providerKey = `${CHERRY_PROVIDER_PREFIX}${cliProviderKeyName(provider)}`
@@ -255,7 +277,7 @@ export function buildKiloConfig(
   const npm = `@ai-sdk/${npmInfo.providerType}`
   const legacy: Record<string, any> = {
     ...generated,
-    $schema: existing.$schema ?? 'https://app.kilo.ai/config.json',
+    $schema: existing.$schema ?? defaultSchema,
     provider: {
       ...omitKeysByPrefix(asRecord(existing.provider), CHERRY_PROVIDER_PREFIX),
       [providerKey]: {
