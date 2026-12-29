@@ -7,6 +7,11 @@ sources:
   - plugins/github/build.mjs
   - plugins/github/plugin.json
   - plugins/github/src/server/official.ts
+  - plugins/github/src/server/reviewMcp.ts
+  - plugins/github/src/routes.json
+  - packages/plugin-sdk/src/server/index.ts
+  - src/main/services/plugins/HostedMcpServer.ts
+  - src/main/ai/mcp/hostedMount.ts
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
   - src/shared/utils/pluginSurfaces.ts
@@ -62,17 +67,21 @@ Declare plugin-specific libraries in the plugin manifest. Use the [Plugin SDK](.
 
 ## What the host loads
 
-Git and GitHub install independently from the [signed catalog](publishing.md). Both packages require a desktop with the official installer and host SDK `^1.0.0`. GitHub can read remote pull requests without Git. Enable Git for local branches, changes, worktrees and review diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns existing built-in worktree records to `cherry.git` when ownership is unambiguous. It preserves paths and sessions. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) applies the same ownership checks to pending rollbacks and retries when Git activates. Users choose whether to install and enable Git, then configure it again.
+Git and GitHub install separately from the [signed catalog](publishing.md) with the official installer and host SDK `^1.0.0`. Remote PR pages work without Git. Enable Git for branches, changes, worktrees and diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) preserves paths and sessions, transferring unambiguous worktree ownership to `cherry.git`. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) retries pending rollbacks with the same checks when Git activates. Reconfigure Git after installation.
 
-Open **Plugins → Install Plugin → Official** for a first install or **Check for updates** in the plugin’s settings. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) lists compatible releases. Download and review permissions before confirming. New installations start disabled. See [update verification](publishing.md#verify-an-update) for pending updates, retries and offline recovery.
+The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) offers compatible packages under **Plugins → Install Plugin → Official** and **Check for updates**. Review permissions before confirming. Installations start disabled. See [update recovery](publishing.md#verify-an-update).
 
-The [GitHub build](../../../../plugins/github/vite.config.ts) bundles private dependencies into one server entry. The host supplies the SDK and GenUI JSX runtime. The [server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and live summaries.
+The [build](../../../../plugins/github/vite.config.ts) bundles private dependencies. Cherry supplies the SDK and GenUI JSX runtime. GitHub's sole [Server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and summaries.
 
-The manifest and verified package assets supply the name, description and icons even while disabled. [Slot defaults](../../../../plugins/github/src/slots.ts) belong to the package. Users choose shortcuts and badges again. Existing repositories stay in place. Use the [slot API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) to declare each placement.
+Verified names, descriptions and icons survive disabling. Packages declare [defaults](../../../../plugins/github/src/slots.ts) and [placements](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge). Users reselect shortcuts and badges. Repositories stay put.
 
-Plugins compose the sidebar badge, Overview header and summary in server TSX from the same snapshot. The host renders the components with the current theme and validates each `actionRef`. Each `routes` entry declares only a page ID. Declare `launchpad` entries separately. A fixed shortcut needs a `panel` and a `header.route` that names a declared page. Omit `header.route` to return `SurfaceSnapshot.header`. Set `summaryCount` to display the number of items next to the summary title.
+Server TSX composes the badge, Overview header and summary from one snapshot. Cherry applies the theme and validates `actionRef`. The build and Server share [page IDs](../../../../plugins/github/src/routes.json). Declare `launchpad` placements separately. A fixed shortcut requires `panel` and a declared `header.route`. Otherwise return `SurfaceSnapshot.header`. Use `summaryCount` for counts.
 
-Detail pages load local HTML from `com.cherryai.studio/apps/` in isolated WebViews. Keep custom CSS inside the page. Official packages reject `native.ui`, separate renderer stylesheets and hosted MCP declarations.
+Isolated WebViews load HTML with local CSS from `com.cherryai.studio/apps/`. Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
+
+### Mount a plugin's MCP tools
+
+Enable GitHub and Git, sign in with `gh` and select `cherry.github / review` for one Agent. Its main session can [read a PR by number](../../../../plugins/github/src/server/reviewMcp.ts) in that workspace with the page closed. [Registration](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server) grants no mount. See [approval rules](../ai/tool-approval.md#mcp-approval-contract).
 
 ### Interactive plugin slots
 
