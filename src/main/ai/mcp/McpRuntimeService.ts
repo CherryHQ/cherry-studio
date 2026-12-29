@@ -72,7 +72,8 @@ import type { McpResourceObservationState } from './connections/McpConnection'
 import type { EventDescriptor } from './extensions/events'
 import type { DetailedTask } from './extensions/tasks'
 import { classifyMcpFailure, McpConfigurationError } from './failureFacts'
-import { createHostedMcpEndpoint, hostedRegistration } from './hostedMcp'
+import { createHostedMcpEndpoint, hostedDispatch, hostedRegistration } from './hostedMcp'
+import type { HostedMount } from './hostedMount'
 import { isMcpCancellation } from './mcpAbort'
 import { getMcpAppResourceUri, isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 import { mcpPackageService } from './McpPackageService'
@@ -85,6 +86,7 @@ import { ServerLogBuffer } from './ServerLogBuffer'
 import { forgetStdioLegacyHint } from './stdioLegacyHint'
 
 type CallToolArgs = {
+  mount?: HostedMount
   serverId: string
   name: string
   args: unknown
@@ -1166,6 +1168,7 @@ export class McpRuntimeService extends BaseService {
       args,
       audience,
       onAppResult,
+      mount,
       callId,
       scope,
       signal,
@@ -1177,7 +1180,15 @@ export class McpRuntimeService extends BaseService {
     const toolCallId = callId || uuidv4()
     const registrationKey = toolCallKey(toolCallId, scope)
     const controller = new AbortController()
-    const effectiveSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
+    if (isHostedMcpServer(server) && (!mount || mode !== 'complete' || audience !== 'model'))
+      throw new McpConfigurationError('Hosted MCP requires an Agent mount')
+    if (mount && (mount.serverId !== server.id || !mount.current(name)))
+      throw new McpConfigurationError('Invalid MCP mount')
+    const effectiveSignal = AbortSignal.any([
+      controller.signal,
+      ...(signal ? [signal] : []),
+      ...(mount ? [mount.scope.signal] : [])
+    ])
     const activeCall = { serverId: server.id, controller }
     const activeCalls = this.activeToolCalls.get(registrationKey) ?? new Set<ActiveToolCall>()
     activeCalls.add(activeCall)
@@ -1204,7 +1215,9 @@ export class McpRuntimeService extends BaseService {
         getServerLogger(server, { tool: name, callId: toolCallId }).debug('Calling tool', {
           args: redactSensitive(normalizedArgs)
         })
-        const host = this.resolveInteractionContext(server.id, { ...interactionContext, requestId: toolCallId })
+        const host = mount
+          ? undefined
+          : this.resolveInteractionContext(server.id, { ...interactionContext, requestId: toolCallId })
         const connection = await this.getOrCreateConnection(server, host ?? null, effectiveSignal)
         let appResourceUri: string | undefined
         if (audience) {
@@ -1258,7 +1271,27 @@ export class McpRuntimeService extends BaseService {
           }
         }
 
-        const response = await connection.callTool(name, normalizedArgs, callOptions)
+        const invoke = () => connection.callTool(name, normalizedArgs, callOptions)
+        if (mount) {
+          const check = () => {
+            effectiveSignal.throwIfAborted()
+            if (!mount.current(name)) throw new McpConfigurationError('Hosted MCP mount expired')
+            checkDispatch()
+          }
+          const response = await hostedDispatch.run(
+            {
+              registration: mount.registration,
+              scope: { ...mount.scope, signal: effectiveSignal },
+              name,
+              check
+            },
+            invoke
+          )
+          const result = await this.finalizeToolResult(server, name, toolCallId, response, undefined)
+          check()
+          return { kind: 'complete', result }
+        }
+        const response = await invoke()
         return {
           kind: 'complete',
           result: await this.finalizeToolResult(server, name, toolCallId, response, appResourceUri, onAppResult)
