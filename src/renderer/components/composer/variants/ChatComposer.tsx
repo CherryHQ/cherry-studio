@@ -941,6 +941,8 @@ const ChatComposerInner = ({
     if (
       !changed ||
       !ordinaryDraftActive ||
+      // The first render after cancel still holds the edit's selection until the ordinary draft hydrates.
+      temporaryDraft !== null ||
       !draftBinding.isCurrent() ||
       activeDraftScopeKeyRef.current !== draftCacheScopeKey
     )
@@ -960,6 +962,7 @@ const ChatComposerInner = ({
     isMentionedModelDraftHydrated,
     mentionedModelMultiSelectMode,
     ordinaryDraftActive,
+    temporaryDraft,
     useMentionedModelSelector
   ])
 
