@@ -110,6 +110,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     models: [],
     images: true,
     resume: true,
+    fork: true,
+    forkTurn: true,
     mode: this.input.headless
       ? undefined
       : { ...CLAUDE_PERMISSION_MODES, options: [...CLAUDE_PERMISSION_MODES.options] }

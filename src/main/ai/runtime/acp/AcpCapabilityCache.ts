@@ -97,7 +97,9 @@ export function buildCachedAcpSessionInfo(
     ...(cached.subscriptionUsage ? { subscriptionUsage: cached.subscriptionUsage } : {}),
     images: cached.images,
     ...(cached.audio !== undefined ? { audio: cached.audio } : {}),
-    resume: cached.resume
+    resume: cached.resume,
+    ...(cached.fork !== undefined ? { fork: cached.fork } : {}),
+    ...(cached.forkTurn !== undefined ? { forkTurn: cached.forkTurn } : {})
   }
 }
 
@@ -105,6 +107,10 @@ export function hasCachedAcpLaunchBypassOnly(config: CacheIdentity): boolean {
   const cached = getCachedAcpCapabilities(config)
   if (!cached) return false
   return getLocalPermissionChoice(cached.launchPermission, 'bypassPermissions')?.value === ACP_LAUNCH_BYPASS_VALUE
+}
+
+export function hasCachedAcpForkUnsupported(config: CacheIdentity): boolean {
+  return getCachedAcpCapabilities(config)?.fork === false
 }
 
 function stripLiveOnlyConfigOptions(
@@ -154,7 +160,9 @@ export function recordAcpCapabilities(config: CacheIdentity, info: LocalAgentSes
     ...(info.subscriptionUsage ? { subscriptionUsage: info.subscriptionUsage } : {}),
     images: info.images,
     ...(info.audio !== undefined ? { audio: info.audio } : {}),
-    resume: info.resume
+    resume: info.resume,
+    ...(info.fork !== undefined ? { fork: info.fork } : {}),
+    ...(info.forkTurn !== undefined ? { forkTurn: info.forkTurn } : {})
   }
 
   if (previous && isDeepStrictEqual(comparableSnapshot(previous), comparableSnapshot(next))) return
@@ -221,7 +229,9 @@ export function recordAcpModelCatalog(config: CacheIdentity, catalog: LocalAgent
     ...((catalog.subscriptionUsage ?? previous?.subscriptionUsage) ? { subscriptionUsage: true } : {}),
     images: previous?.images ?? false,
     ...(previous?.audio !== undefined ? { audio: previous.audio } : {}),
-    resume: previous?.resume ?? false
+    resume: previous?.resume ?? false,
+    ...(previous?.fork !== undefined ? { fork: previous.fork } : {}),
+    ...(previous?.forkTurn !== undefined ? { forkTurn: previous.forkTurn } : {})
   }
 
   if (previous && isDeepStrictEqual(comparableSnapshot(previous), comparableSnapshot(next))) return

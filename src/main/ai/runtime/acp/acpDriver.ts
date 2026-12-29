@@ -22,6 +22,7 @@ import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAcpForkCheckpointSchema } from '../localFork'
 import type { LocalRuntimeConnectInput } from '../types'
 import {
+  hasCachedAcpForkUnsupported,
   hasCachedAcpLaunchBypassOnly,
   invalidateAcpCapabilities,
   invalidateAcpCapabilitiesByPreset,
@@ -160,6 +161,9 @@ export async function fork(
       hasForkOptions ? forkOptions : undefined,
       signal
     )
+    if (!liveForked && hasCachedAcpForkUnsupported(config)) {
+      throw new AgentSessionForkError('runtime_unsupported')
+    }
     const forked =
       liveForked ??
       (await acpRuntimeCoordinator.withForegroundStartup(scopeKey, () =>

@@ -13,6 +13,7 @@ import {
   buildCachedAcpSessionInfo,
   clearAcpCapabilitiesCache,
   getCachedAcpCapabilities,
+  hasCachedAcpForkUnsupported,
   hasCachedAcpLaunchBypassOnly,
   invalidateAcpCapabilities,
   invalidateAcpCapabilitiesByPreset,
@@ -96,7 +97,9 @@ describe('ACP connection speed & capability cache optimizations', () => {
         { id: 'ephemeral-opt', name: 'Live Only', type: 'boolean', currentValue: false, liveOnly: true }
       ],
       images: true,
-      resume: true
+      resume: true,
+      fork: true,
+      forkTurn: false
     }
 
     recordAcpCapabilities(config, infoModelA)
@@ -109,7 +112,10 @@ describe('ACP connection speed & capability cache optimizations', () => {
     const cached = getCachedAcpCapabilities(config) as CachedAcpCapabilities
     expect(cached).toBeDefined()
     expect(cached.configOptions?.map((opt) => opt.id)).toEqual(['stable-opt'])
+    expect(cached.fork).toBe(true)
+    expect(cached.forkTurn).toBe(false)
     expect(hasCachedAcpLaunchBypassOnly(config)).toBe(true)
+    expect(hasCachedAcpForkUnsupported(config)).toBe(false)
 
     // Recording a second model preserves per-model thought levels for both models.
     recordAcpCapabilities(config, {
@@ -132,6 +138,12 @@ describe('ACP connection speed & capability cache optimizations', () => {
     const restoredForA = buildCachedAcpSessionInfo(latest, 'model-a')
     expect(restoredForA.activeModel?.id).toBe('model-a')
     expect(restoredForA.thoughtLevel?.currentValue).toBe('high')
+    expect(restoredForA.fork).toBe(true)
+    expect(restoredForA.forkTurn).toBe(false)
+
+    // Recording fork: false flips hasCachedAcpForkUnsupported to true for offline short-circuit.
+    recordAcpCapabilities(config, { ...infoModelA, fork: false, forkTurn: false })
+    expect(hasCachedAcpForkUnsupported(config)).toBe(true)
 
     const restoredForB = buildCachedAcpSessionInfo(latest, 'model-b')
     expect(restoredForB.activeModel?.id).toBe('model-b')

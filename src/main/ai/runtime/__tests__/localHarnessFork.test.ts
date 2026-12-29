@@ -23,6 +23,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { reserveLocalBranchTx } from '@main/ai/agentSession/localContext'
 import { previewSessionTransition } from '@main/ai/agentSession/sessionTransition'
+import { recordAcpCapabilities } from '@main/ai/runtime/acp/AcpCapabilityCache'
 import type * as AcpConnectionModule from '@main/ai/runtime/acp/AcpConnection'
 import type * as AcpManagementModule from '@main/ai/runtime/acp/AcpManagement'
 import { AgentSessionForkError, type RuntimeForkResult } from '@main/ai/runtime/fork'
@@ -88,11 +89,13 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
   let forkRoot: string
   let previousDriver: ReturnType<typeof runtimeDriverRegistry.getAgentSessionDriver>
   let busySessionIds: Set<string>
+  let cacheStore: Map<string, unknown>
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'local-harness-fork-'))
     forkRoot = path.join(directory, 'forks')
     busySessionIds = new Set()
+    cacheStore = new Map()
     forkClaudeSessionMock.mockReset()
     forkCodexThreadMock.mockReset()
     acpForkSessionMock.mockReset()
@@ -105,6 +108,12 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
       if (name === 'AgentSessionRuntimeService') {
         return {
           getSessionBusyState: (sessionId: string) => ({ busy: busySessionIds.has(sessionId) })
+        }
+      }
+      if (name === 'CacheService') {
+        return {
+          getPersist: (key: string) => cacheStore.get(key),
+          setPersist: (key: string, value: unknown) => cacheStore.set(key, value)
         }
       }
       return undefined
@@ -479,17 +488,29 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
   })
 
   it('AC3b: natively forks turn-bounded ACP sessions (Kiro v3 messageId and ACP cursorId) at historical turns and edit-and-resend, forwarding systemPrompt and stripping source-scoped cursors', async () => {
-    // 1. Verify Kiro adapter captures user_message_id_assigned only when kiroMessageId is advertised.
+    // 1. Verify Kiro adapter owns all vendor-specific messageId capability checks and update tracking.
+    const kiroV3Caps = {
+      supported: true,
+      additionalDirectories: false,
+      systemPrompt: false,
+      systemPromptOverride: false,
+      meta: { kiro: { messageId: true } }
+    }
+    const kiroV2Caps = {
+      supported: true,
+      additionalDirectories: false,
+      systemPrompt: false,
+      systemPromptOverride: false
+    }
+    expect(kiroAcpAdapter.supportsTurnFork?.(kiroV3Caps)).toBe(true)
+    expect(kiroAcpAdapter.supportsTurnFork?.(kiroV2Caps)).toBe(false)
+    expect(kiroAcpAdapter.validateForkRequest?.(kiroV3Caps, { kiro: { messageId: 'kiro-msg-1' } })).toBeUndefined()
+    expect(kiroAcpAdapter.validateForkRequest?.(kiroV2Caps, { kiro: { messageId: 'kiro-msg-1' } })).toBeTypeOf('string')
+
     const kiroV3Session = kiroAcpAdapter.bind!({
       agent: { request: vi.fn() },
       agentCapabilities: undefined,
-      forkCapabilities: {
-        supported: true,
-        kiroMessageId: true,
-        additionalDirectories: false,
-        systemPrompt: false,
-        systemPromptOverride: false
-      },
+      forkCapabilities: kiroV3Caps,
       sessionId: 'kiro-live',
       currentModel: () => undefined
     })
@@ -504,13 +525,7 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
     const kiroV2Session = kiroAcpAdapter.bind!({
       agent: { request: vi.fn() },
       agentCapabilities: undefined,
-      forkCapabilities: {
-        supported: false,
-        kiroMessageId: false,
-        additionalDirectories: false,
-        systemPrompt: false,
-        systemPromptOverride: false
-      },
+      forkCapabilities: kiroV2Caps,
       sessionId: 'kiro-v2',
       currentModel: () => undefined
     })
@@ -669,6 +684,27 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
     expect(acpForkSessionMock).not.toHaveBeenCalled()
     expect(
       dbh.db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.sessionId, grokLiveChild)).all()
+    ).toHaveLength(0)
+
+    // Offline ACP session whose cached handshake recorded fork: false also skips AcpManagement cold spawn.
+    const grokCachedSeed = seedLocalSession('grok-build', 'grok-cached-src', [
+      { runtime: 'local', protocol: 'acp', sessionId: 'grok-cached-src', presetId: 'grok-build' }
+    ])
+    recordAcpCapabilities(
+      { presetId: 'grok-build', executableOverride: '/usr/bin/fake-cli', args: [], env: {} },
+      { models: [], images: false, resume: true, fork: false, forkTurn: false }
+    )
+    const grokCachedChild = await new AgentSessionForkOperations().fork(
+      grokCachedSeed.sessionId,
+      grokCachedSeed.turns[0].assistantId
+    )
+    expect(acpForkSessionMock).not.toHaveBeenCalled()
+    expect(
+      dbh.db
+        .select()
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, grokCachedChild))
+        .all()
     ).toHaveLength(0)
   })
 })

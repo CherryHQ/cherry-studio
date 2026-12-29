@@ -43,6 +43,7 @@ import {
 import type { CompactionSummaryCapability } from '@shared/ai/compaction'
 import type { PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 
+import { type LocalForkCapabilities, LocalForkSupportSchema } from '../../ai/localForkCapability'
 import { CodeCli } from '../../types/codeCli'
 
 export type LocalAgentProtocol = 'acp' | 'claude' | 'codex' | 'cursor'
@@ -55,7 +56,9 @@ export const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
 export const LocalRuntimeCapabilitiesSchema = z.strictObject({
   supportsSessionRestoreCheck: z.boolean(),
   requiresActiveModelForSubscriptionUsage: z.boolean().optional(),
-  modelPicker: LocalRuntimeModelPickerCapabilitiesSchema.optional()
+  modelPicker: LocalRuntimeModelPickerCapabilitiesSchema.optional(),
+  fork: LocalForkSupportSchema,
+  forkTurn: LocalForkSupportSchema
 })
 export type LocalRuntimeCapabilities = z.infer<typeof LocalRuntimeCapabilitiesSchema>
 
@@ -75,10 +78,26 @@ export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   skillCommands: LocalAgentSkillCommands
   compactionSummary: CompactionSummaryCapability
   promptSuggestion: PromptSuggestionCapability
+  forkCapabilities: LocalForkCapabilities
   supportsSessionRestoreCheck?: boolean
   requiresActiveModelForSubscriptionUsage?: boolean
   modelPicker?: z.infer<typeof LocalRuntimeModelPickerCapabilitiesSchema>
 }
+
+const NATIVE_TURN_FORK_CAPABILITIES = {
+  fork: 'available',
+  forkTurn: 'available'
+} as const satisfies LocalForkCapabilities
+
+const ACP_FORK_CAPABILITIES = {
+  fork: 'if-advertised',
+  forkTurn: 'if-advertised'
+} as const satisfies LocalForkCapabilities
+
+const FORK_UNAVAILABLE_CAPABILITIES = {
+  fork: 'unavailable',
+  forkTurn: 'unavailable'
+} as const satisfies LocalForkCapabilities
 
 const ACP_PROMPT_SUGGESTION_UNAVAILABLE = {
   source: 'unavailable',
@@ -96,6 +115,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'available',
     skillCommands: { source: 'sdk', invocation: 'slash' },
     promptSuggestion: { source: 'sdk' },
+    forkCapabilities: NATIVE_TURN_FORK_CAPABILITIES,
     supportsSessionRestoreCheck: false
   },
   {
@@ -106,19 +126,22 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
       source: 'unavailable',
       reason: 'Codex App Server exposes no native prompt suggestion protocol'
     },
+    forkCapabilities: NATIVE_TURN_FORK_CAPABILITIES,
     supportsSessionRestoreCheck: false
   },
   {
     ...copilotCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...minimaxCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     requiresActiveModelForSubscriptionUsage: true
   },
   {
@@ -126,80 +149,93 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'available',
     skillCommands: { source: 'workspace', invocation: 'namespaced' },
     promptSuggestion: { source: 'unavailable', reason: 'Cursor SDK exposes no native prompt suggestion API' },
+    forkCapabilities: FORK_UNAVAILABLE_CAPABILITIES,
     supportsSessionRestoreCheck: true
   },
   {
     ...kimiCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'namespaced' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...qwenCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
     promptSuggestion: { source: 'acp' },
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     modelPicker: { hideWhenCurrentOnly: true, ignoreLiveModelsInCatalogPicker: true }
   },
   {
     ...openCodeCli,
     compactionSummary: 'available',
     skillCommands: { source: 'cli', invocation: 'skill-tool' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...openClawCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'Gateway ACP exposes no verified Skill command identity' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...dshCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP does not publish a verified Skill command catalog' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...kiroCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...qoderGlobalCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...qoderCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...traeCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP Skill identity requires an authenticated session to verify' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...hermesCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP publishes controls without verified Skill command entries' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...clineCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     id: 'kilo',
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     modelConfig: { tool: 'kilo', target: 'kilo-config', overrides: ['KILO_CONFIG', 'KILO_CONFIG_CONTENT'] },
     modelSupport: {
       endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
@@ -221,6 +257,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     modelConfig: {
       tool: 'mimocode',
       target: 'mimocode-config',
@@ -245,7 +282,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...gooseCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP session creation did not expose a catalog' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...codeBuddyCli,
@@ -254,13 +292,15 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     promptSuggestion: {
       source: 'unavailable',
       reason: 'CodeBuddy --acp uses the headless bundle where PromptSuggestionStopHook is not loaded'
-    }
+    },
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     id: 'auggie',
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     terminalArgs: [],
     loginArgs: ['auth', 'login'],
     npmPackage: '@augmentcode/auggie',
@@ -281,19 +321,22 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
       source: 'unavailable',
       reason: 'ACP interleaves Skills and custom commands without typed identity'
     },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...factoryCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     id: 'devin',
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     permissionMode: {
       values: { 'accept-edits': 'default', smart: 'auto', plan: 'plan', bypass: 'bypassPermissions' },
       workflowValues: { ask: 'read-only' },
@@ -322,68 +365,79 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...antigravityCli,
     compactionSummary: 'available',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...vibeCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...ampCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'skill-tool' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...piCli,
     compactionSummary: 'available',
     skillCommands: { source: 'acp', invocation: 'namespaced' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...ompCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'namespaced' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...snowCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...zcodeCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...deepAgentsCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP publishes controls without verified Skill command entries' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...glmCli,
     retired: true,
     compactionSummary: 'unavailable',
     skillCommands: { source: 'retired', reason: 'Retired preset' },
-    promptSuggestion: RETIRED_PROMPT_SUGGESTION
+    promptSuggestion: RETIRED_PROMPT_SUGGESTION,
+    forkCapabilities: FORK_UNAVAILABLE_CAPABILITIES
   },
   {
     ...grokCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: { source: 'acp' }
+    promptSuggestion: { source: 'acp' },
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     id: 'command-code',
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'namespaced' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     name: 'Command Code',
     protocol: 'acp',
     account: { methods: [] },
@@ -405,6 +459,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'No verified runtime Skill catalog' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     permissionMode: {
       values: {
         build: 'default',
@@ -444,19 +499,22 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
       source: 'unavailable',
       reason: 'ACP requires a configured session before Skill capabilities can be verified'
     },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     ...museCodeCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES
   },
   {
     id: 'cortex-code',
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     permissionMode: { values: { standard: 'default', plan: 'plan', bypass: 'bypassPermissions' } },
     name: 'Cortex Code',
     protocol: 'acp',
@@ -469,6 +527,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    forkCapabilities: ACP_FORK_CAPABILITIES,
     permissionMode: { values: { build: 'default', plan: 'plan' }, legacyPlan: true },
     name: 'Maki',
     protocol: 'acp',
@@ -483,7 +542,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     retired: true,
     compactionSummary: 'unavailable',
     skillCommands: { source: 'retired', reason: 'Retired preset' },
-    promptSuggestion: RETIRED_PROMPT_SUGGESTION
+    promptSuggestion: RETIRED_PROMPT_SUGGESTION,
+    forkCapabilities: FORK_UNAVAILABLE_CAPABILITIES
   }
 ]
 

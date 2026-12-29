@@ -17,6 +17,7 @@ import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
   getLocalAgentProtocol,
+  getLocalRuntimeCapabilities,
   type LocalAgentCheckResult,
   type LocalAgentConfiguration,
   type LocalAgentModelCatalog,
@@ -229,6 +230,9 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const config: LocalAgentConfiguration = { ...resolveLocalAgentCredentials(provider), enabled: true }
     if (getLocalAgentProtocol(config.presetId) !== checkpoint.protocol) {
       throw new AgentSessionForkError('unsupported_checkpoint')
+    }
+    if (getLocalRuntimeCapabilities(config.presetId).fork === 'unavailable') {
+      throw new AgentSessionForkError('runtime_unsupported')
     }
     const adapter = await localRuntimeAdapters[checkpoint.protocol]()
     if (!adapter.fork) throw new AgentSessionForkError('runtime_unsupported')

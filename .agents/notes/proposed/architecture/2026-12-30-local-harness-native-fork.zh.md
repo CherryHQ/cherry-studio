@@ -45,6 +45,7 @@ Status: proposed
      - **本地 Claude**：`{ runtime: 'local', protocol: 'claude', runtimeSessionId: string, messageUuid: uuid, configDir: string }`（`turn-bounded`）。
      - **Codex**：`{ runtime: 'local', protocol: 'codex', threadId: string, turnId: string }`（`turn-bounded`）。
      - **ACP**：`{ runtime: 'local', protocol: 'acp', sessionId: string, presetId?: string, cursorId?: string, turnForkMeta?: Record<string, unknown> }`（含 `cursorId` 或 `turnForkMeta` 时为 `turn-bounded`，否则为 `head-only`）。
+   - 在 `AGENT_RUNTIME_CAPABILITIES`、每个 `LocalAgentPreset`（`forkCapabilities`）及 `LocalRuntimeCapabilitiesSchema` 上声明式定义 `fork` 与 `forkTurn` 能力（`'available' | 'if-advertised' | 'unavailable'`），并将运行时握手发现的 `fork` / `forkTurn` 布尔状态透出到 `LocalAgentSessionInfo` 并持久化到 `AcpCapabilityCache`，使不支持的预设或已缓存不支持 `fork` 的 ACP CLI 在离线状态下也能零冷启动短路。
    - 将原生协议调用（`sdk.forkSession`、`thread/fork`、`session/fork`）翻译为 `RuntimeForkResult`（`resumeToken`、重映射后的 `checkpoints`、`publish` 产物以及 `head-only` 时的 `strictContextTail` 标记）。
 
 ## Ownership and boundaries
@@ -67,8 +68,8 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 
 - `AgentSessionMessageBackend` / `AgentSessionRuntimeService` 仍是已落定 `status === 'success'` 助手回复上 `forkAnchor` 的唯一持久化写入方（`LocalConnection.finish` 与 `LocalClaudeConnection.completedTurn` 在 `turn-complete` 中上报 `forkAnchor`）。
 - `packages/agent-runtime-codex` 负责在 `CodexSessionEvent['finished']` 中带出 `turnId`，并通过 `withManagementClient` 导出 `forkCodexThread`。
-- `packages/agent-runtime-acp` 负责解析原始 `initialize` 响应中的 `sessionCapabilities.fork`（含 `fork._meta.kiro.messageId`、`additionalDirectories` 与 `systemPrompt`）、在 `initialize` 请求中广播 `clientCapabilities.session.cursors: {}`、在 `TransformStream` 中监听并消费原始 `cursor_update` 帧（按回合记录可分叉的助手回复后游标）、在 `AcpManagementAgent` 与活跃的 `buildAcpRuntime` 连接上暴露按能力门控的 `agent.fork`，并静默丢弃分离出的子会话产生的瞬态更新。
-- `packages/agent-runtime-kiro-acp` 负责在广播 `forkCapabilities.kiroMessageId` 时从 `session_info_update._meta.kiro` 捕获 `user_message_id_assigned`，并通过 `readTurnForkMeta()` 暴露 `{ kiro: { messageId } }`。
+- `packages/agent-runtime-acp` 仅负责标准 ACP 协议层行为：解析原始 `initialize` 响应中的 `sessionCapabilities.fork`（保持 `fork._meta` 对通用层不透明）、`additionalDirectories` 与 `systemPrompt`；在 `initialize` 请求中广播 `clientCapabilities.session.cursors: {}`；在 `TransformStream` 中监听并消费原始 `cursor_update` 帧（按回合记录可分叉的助手回复后游标）；在 `AcpManagementAgent` 与活跃的 `buildAcpRuntime` 连接上暴露按能力门控的 `agent.fork` 及通用的 `AcpHarnessAdapter` 扩展钩子（`supportsTurnFork` / `validateForkRequest`）；并静默丢弃分离出的子会话产生的瞬态更新。
+- `packages/agent-runtime-kiro-acp` 独占所有 Kiro 专有的 `_meta.kiro.messageId` 逻辑：在 `supportsTurnFork` / `validateForkRequest` 中检查 `forkCapabilities.meta.kiro.messageId`，从 `session_info_update._meta.kiro` 捕获 `user_message_id_assigned`，并通过 `readTurnForkMeta()` 暴露 `{ kiro: { messageId } }`。
 - `AgentSessionForkService` 负责校验标记了 `strictContextTail` 的源上下文在前缀快照之后没有新增任何消息，既在原生准备前做快速前置检查，也在 `commitTx` 写事务内做权威校验。
 
 ## Invariants
@@ -117,7 +118,7 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 
 1. **运行时包原语（`packages/agent-runtime-codex`、`packages/agent-runtime-acp`）：**
    - 在 `packages/agent-runtime-codex/src/session.ts` 的 `CodexSessionEvent['finished']` 中带出 `turnId`，并在 `packages/agent-runtime-codex/src/launcher.ts` 中基于 `withManagementClient` 导出 `forkCodexThread`（调用 `thread/fork`，传 `lastTurnId`、`cwd`，`atLeast(145)` 时传 `excludeTurns: true`，并在源线程已归档时先 `thread/unarchive` 重试）。
-   - 在 `packages/agent-runtime-acp/src/client.ts`、`host.ts`、`runtime.ts` 中通过 `TransformStream` 检查原始 `initialize` 与 `cursor_update` 帧，在请求中广播 `clientCapabilities.session.cursors: {}`，暴露按能力门控的 `fork` 与 `forkCapabilities`（门控 `additionalDirectories`、`systemPrompt` 与 Kiro `_meta.kiro.messageId`）；并在 `packages/agent-runtime-kiro-acp/src/adapter.ts` 中接入 Kiro v3 `user_message_id_assigned` 捕获。
+   - 在 `packages/agent-runtime-acp/src/client.ts`、`host.ts`、`runtime.ts` 中通过 `TransformStream` 检查原始 `initialize` 与 `cursor_update` 帧，在请求中广播 `clientCapabilities.session.cursors: {}`，暴露按能力门控的 `fork` 与标准 `forkCapabilities`（含不透明 `meta`，门控 `additionalDirectories` / `systemPrompt`），并将厂商专有 `_meta` 校验委托给 `AcpHarnessAdapter`（`supportsTurnFork` / `validateForkRequest`）；所有 Kiro v3 `_meta.kiro.messageId` 与 `user_message_id_assigned` 处理完全留在 `packages/agent-runtime-kiro-acp/src/adapter.ts` 中。
 2. **本地 Fork checkpoint 与驱动契约（`src/main/ai/runtime/localFork.ts`、`LocalRuntimeDriver.ts`、`AgentSessionForkOperations.ts`、`AgentSessionForkService.ts`）：**
    - 定义以 `protocol` 区分的 `LocalForkCheckpointSchema`（`claude`、`codex`、`acp`，`runtime: 'local'`），并在 `AgentSessionForkOperations` + `AgentSessionForkService` 中接入 `isHeadOnlyForkCheckpoint` 与 `strictContextTail` 校验。
    - 扩展 `LocalConnection.finish` 支持可选 `forkAnchor`，使 `CodexSessionHost` 与 `AcpConnection` 在成功回合完成时上报 checkpoint；更新 `LocalClaudeConnection.completedTurn` 上报 `local/claude` checkpoint。
@@ -125,7 +126,7 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 3. **各协议适配器：**
    - `localClaudeDriver.fork`：将 `local/claude` checkpoint 适配给 `forkClaudeSession`，并把返回结果映射回 `runtime: 'local', protocol: 'claude'`。
    - `codexDriver.fork`：解析源会话所属 Agent 的 Codex 启动配置，调用 `forkCodexThread`，重映射分组内 `threadId`，并将协议/缺失 rollout 错误映射为可回退重建的 `AgentSessionForkError`。
-   - `acpDriver.fork`：同时支持 `head-only`（`strictContextTail: true`）与 `turn-bounded`（`cursorId` / `turnForkMeta`，`strictContextTail: false`）checkpoint；优先通过 `tryForkLiveAcpSession` 复用空闲的活跃 `AcpConnection`，不可用时回退至 `AcpManagement.forkSession`；按能力门控转发 `systemPrompt` 与 `additionalDirectories`；在重映射后的子 checkpoint 上剥离源会话作用域的 `cursorId`/`turnForkMeta`；并将不支持/会话缺失错误映射为可回退重建的 `AgentSessionForkError`。
+   - `acpDriver.fork`：同时支持 `head-only`（`strictContextTail: true`）与 `turn-bounded`（`cursorId` / `turnForkMeta`，`strictContextTail: false`）checkpoint；优先通过 `tryForkLiveAcpSession` 复用空闲的活跃 `AcpConnection`，并在 `AcpCapabilityCache` 已记录 `fork: false`（`hasCachedAcpForkUnsupported`）时离线短路，最后才回退至 `AcpManagement.forkSession`；按能力门控转发 `systemPrompt` 与 `additionalDirectories`；在重映射后的子 checkpoint 上剥离源会话作用域的 `cursorId`/`turnForkMeta`；并将不支持/会话缺失错误映射为可回退重建的 `AgentSessionForkError`。
 
 ## Compatibility and migration
 

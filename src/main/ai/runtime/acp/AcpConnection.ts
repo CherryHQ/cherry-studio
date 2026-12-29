@@ -1255,15 +1255,17 @@ export class AcpConnection extends LocalConnection {
       await disposePendingBrowserLease()
       throw error
     }
-    const { response } = agent
+    const { response, forkCapabilities } = agent
     this.localSessionInfo.subscriptionUsage = advertisesAcpSubscriptionUsage(response) ? true : undefined
-    this.localSessionInfo.protocolInfo = acpProtocolInfo(response)
+    this.localSessionInfo.protocolInfo = acpProtocolInfo(response, forkCapabilities)
     logger.info('ACP handshake completed', {
       agentId: this.agentId,
       protocolVersion: response.protocolVersion,
       agent: this.localSessionInfo.protocolInfo.agent
     })
     this.localSessionInfo.resume = !!agent.restore
+    this.localSessionInfo.fork = forkCapabilities.supported
+    this.localSessionInfo.forkTurn = Boolean(this.harness?.supportsTurnFork?.(forkCapabilities))
     this.promptCapabilities = response.agentCapabilities?.promptCapabilities ?? {}
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
@@ -3516,6 +3518,10 @@ export class AcpConnection extends LocalConnection {
       }
       const cursorId = this.session.acp.readForkCursor?.()
       const turnForkMeta = this.session.acp.readTurnForkMeta?.()
+      if ((cursorId || turnForkMeta) && !this.localSessionInfo.forkTurn) {
+        this.localSessionInfo.forkTurn = true
+        this.publishSessionInfo()
+      }
       const acpCheckpoint =
         stopReason !== 'cancelled' && this.session?.thread.id
           ? LocalAcpForkCheckpointSchema.safeParse({

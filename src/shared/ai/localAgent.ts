@@ -17,6 +17,12 @@ export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly',
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
+  LocalForkCapabilitiesSchema,
+  LocalForkSupportSchema,
+  type LocalForkCapabilities,
+  type LocalForkSupport
+} from './localForkCapability'
+export {
   getLocalAgentCliToolId,
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
@@ -75,7 +81,9 @@ export function getLocalRuntimeCapabilities(presetId: string | undefined): Local
     ...(preset?.requiresActiveModelForSubscriptionUsage !== undefined
       ? { requiresActiveModelForSubscriptionUsage: preset.requiresActiveModelForSubscriptionUsage }
       : {}),
-    ...(preset?.modelPicker !== undefined ? { modelPicker: preset.modelPicker } : {})
+    ...(preset?.modelPicker !== undefined ? { modelPicker: preset.modelPicker } : {}),
+    fork: preset?.forkCapabilities.fork ?? 'if-advertised',
+    forkTurn: preset?.forkCapabilities.forkTurn ?? 'if-advertised'
   }
 }
 
@@ -317,6 +325,8 @@ export interface LocalAgentSessionInfo extends LocalAgentModelCatalog {
   images: boolean
   audio?: boolean
   resume: boolean
+  fork?: boolean
+  forkTurn?: boolean
 }
 
 export type LocalAgentSessionView = {
