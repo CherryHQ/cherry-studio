@@ -15,6 +15,8 @@ export const ListMcpTasksQuerySchema = z.strictObject({
 })
 export type ListMcpTasksQuery = z.input<typeof ListMcpTasksQuerySchema>
 
+export const GetMcpTaskQuerySchema = ListMcpTasksQuerySchema.pick({ sessionId: true })
+
 export const ListMcpEventSubscriptionsQuerySchema = z.strictObject({
   agentId: z.string().optional(),
   sessionId: z.string().optional(),
@@ -32,6 +34,7 @@ export type McpAutomationSchemas = {
   '/mcp-tasks/:id': {
     GET: {
       params: { id: string }
+      query?: z.input<typeof GetMcpTaskQuerySchema>
       response: McpTaskDetail | null
     }
   }

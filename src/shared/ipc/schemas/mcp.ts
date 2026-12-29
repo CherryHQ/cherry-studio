@@ -8,6 +8,7 @@ import {
   McpPromptSchema,
   McpResourceSchema,
   McpResourceTemplateSchema,
+  McpSessionOwnerSchema,
   McpServerInstructionsSchema
 } from '@shared/types/mcp'
 import { McpAppMessageReferenceSchema } from '@shared/types/mcpApp'
@@ -28,6 +29,7 @@ import { defineRoute } from '../define'
  */
 const serverId = z.object({ serverId: z.string() })
 const serverIdNonEmpty = z.object({ serverId: z.string().min(1) })
+const catalogSource = serverIdNonEmpty.extend({ owner: McpSessionOwnerSchema.optional() })
 const protocolInstallRequestId = z.object({ requestId: z.uuid() })
 const interactionDecision = z.enum(['accept', 'decline', 'cancel'])
 
@@ -84,13 +86,13 @@ export const mcpRequestSchemas = {
   'mcp.server.cancel_authorization': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.refresh_tools': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.list_skills': defineRoute({
-    input: serverIdNonEmpty.extend({ requestId: z.uuid(), includeDisabled: z.boolean().optional() }),
+    input: catalogSource.extend({ requestId: z.uuid(), includeDisabled: z.boolean().optional() }),
     output: McpSkillEntrySchema.array()
   }),
-  'mcp.server.list_prompts': defineRoute({ input: serverIdNonEmpty, output: McpPromptSchema.array() }),
-  'mcp.server.list_resources': defineRoute({ input: serverIdNonEmpty, output: McpResourceSchema.array() }),
+  'mcp.server.list_prompts': defineRoute({ input: catalogSource, output: McpPromptSchema.array() }),
+  'mcp.server.list_resources': defineRoute({ input: catalogSource, output: McpResourceSchema.array() }),
   'mcp.server.list_resource_templates': defineRoute({
-    input: serverIdNonEmpty,
+    input: catalogSource,
     output: McpResourceTemplateSchema.array()
   }),
   'mcp.server.get_instructions': defineRoute({
@@ -98,8 +100,7 @@ export const mcpRequestSchemas = {
     output: McpServerInstructionsSchema.optional()
   }),
   'mcp.server.get_prompt': defineRoute({
-    input: z.object({
-      serverId: z.string().min(1),
+    input: catalogSource.extend({
       name: z.string().min(1),
       requestId: z.uuid().optional(),
       topicId: z.string().optional(),
@@ -110,8 +111,7 @@ export const mcpRequestSchemas = {
   // Bounded read for the composer: capped main-side so an oversized resource never crosses IPC in
   // full just to be discarded (`readMcpResourcePreview`).
   'mcp.server.read_resource_preview': defineRoute({
-    input: z.object({
-      serverId: z.string().min(1),
+    input: catalogSource.extend({
       uri: z.string().min(1),
       maxChars: z.number().int().positive().max(65_536),
       refresh: z.boolean().optional(),
@@ -172,12 +172,13 @@ export const mcpRequestSchemas = {
   }),
   // Background MCP task control & input_required verification (persisted reads live on DataApi `/mcp-tasks`).
   'mcp.task.cancel': defineRoute({
-    input: z.object({ taskId: z.string().min(1) }),
+    input: z.object({ taskId: z.string().min(1), sessionId: z.string().min(1).optional() }),
     output: z.boolean()
   }),
   'mcp.task.respond_input': defineRoute({
     input: z.object({
       taskId: z.string().min(1),
+      sessionId: z.string().min(1).optional(),
       decision: interactionDecision,
       value: z.unknown().optional(),
       responses: z

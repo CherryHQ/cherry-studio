@@ -14,7 +14,7 @@ export default defineServerPlugin({
   ...definition,
   setup(ctx) {
     definition.setup(ctx, (adapter) => {
-      ctx.registerMcpServer('review', () => createReviewServer(adapter))
+      ctx.registerMcpServer('review', () => createReviewServer(adapter, ctx.version))
       const surfaces = createReviewSurfaces(
         adapter,
         async (session, account) => {

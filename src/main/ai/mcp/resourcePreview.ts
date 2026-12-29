@@ -11,6 +11,7 @@ import type { McpResource } from '@shared/types/mcp'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { McpInteractionContext } from './connections/McpConnection'
+import type { HostedMount } from './hostedMount'
 
 export interface McpResourcePreview {
   /** Text content, capped at the requested length. Empty for a binary resource. */
@@ -28,6 +29,7 @@ export async function readMcpResourcePreview({
   maxChars,
   signal,
   refresh,
+  mount,
   interactionContext
 }: {
   serverId: string
@@ -35,11 +37,12 @@ export async function readMcpResourcePreview({
   maxChars: number
   signal?: AbortSignal
   refresh?: boolean
+  mount?: HostedMount
   interactionContext?: McpInteractionContext
 }): Promise<McpResourcePreview> {
   const { contents } = await application
     .get('McpRuntimeService')
-    .getResource({ serverId, uri, signal, interactionContext, cacheMode: refresh ? 'refresh' : 'use' })
+    .getResource({ serverId, uri, signal, mount, interactionContext, cacheMode: refresh ? 'refresh' : 'use' })
   const text = contents
     .map((content: McpResource) => content.text ?? '')
     .filter(Boolean)

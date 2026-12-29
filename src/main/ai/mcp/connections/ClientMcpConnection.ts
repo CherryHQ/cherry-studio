@@ -131,6 +131,7 @@ export class ClientMcpConnection implements McpConnection {
   private readonly eventsExtension: EventsClientExtension
   private readonly interactionStorage = new AsyncLocalStorage<ActiveInteraction>()
   private readonly closeHooks: Array<() => Promise<void>> = [() => this.client.close()]
+  private readonly pending = new Map<string | number, { active: ActiveInteraction; cleanup: () => void }>()
   private readonly activeRequests = new Map<ActiveInteraction, AbortController>()
   private closePromise: Promise<void> | undefined
   private healthCatalogMethod: HealthCatalogMethod | undefined
@@ -246,7 +247,7 @@ export class ClientMcpConnection implements McpConnection {
     await this.client.connect(transport, options)
     const subscriptions = this.recoverCatalogSubscription()
     this.addCloseHook(() => subscriptions)
-    const pending = new Map<string | number, { active: ActiveInteraction; cleanup: () => void }>()
+    const pending = this.pending
     const send = transport.send.bind(transport)
     const onmessage = transport.onmessage
     transport.send = async (message, sendOptions) => {
@@ -281,7 +282,8 @@ export class ClientMcpConnection implements McpConnection {
           const active = this.activeRequests.keys().next().value!
           return this.interactionStorage.run(active, () => onmessage?.(message, extra))
         }
-        return onmessage?.(message, extra)
+        // An in-memory notification may start a catalog refresh while its originating request is ending.
+        return this.interactionStorage.exit(() => onmessage?.(message, extra))
       }
       request.cleanup()
       // Stdio delivers responses from its connect-time listener, outside the caller's async context.
@@ -442,6 +444,10 @@ export class ClientMcpConnection implements McpConnection {
 
   public addCloseHook(hook: () => Promise<void>): void {
     this.closeHooks.push(hook)
+  }
+
+  public getPendingRequest(id: string | number) {
+    return this.pending.get(id)?.active
   }
 
   public getInteractionContext(): McpInteractionContext | undefined {

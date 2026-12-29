@@ -3,12 +3,12 @@
 import { randomUUID } from 'node:crypto'
 
 import { isAbortError } from '@ai-sdk/provider-utils'
-import { UriTemplate } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { loggerService } from '@logger'
 import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
+import { matchesResourceTemplate } from '@main/ai/mcp/resourceAccess'
 import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
 import { atomicWriteFile, decodeTextBufferIfText, mimeToExt } from '@main/utils/file'
 import type {
@@ -131,13 +131,7 @@ export async function readScopedMcpResource(
           ? catalog.listResourceTemplates(server.id, signal)
           : catalog.listResourceTemplates(server.id))
         signal?.throwIfAborted()
-        published = templates.some(({ uriTemplate }) => {
-          try {
-            return new UriTemplate(uriTemplate).match(uri) !== null
-          } catch {
-            return false
-          }
-        })
+        published = templates.some(({ uriTemplate }) => matchesResourceTemplate(uri, uriTemplate))
       }
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) throw error

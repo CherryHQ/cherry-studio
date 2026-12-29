@@ -1,5 +1,7 @@
-import type { EventDescriptor as SdkDescriptor } from '@modelcontextprotocol/core/ext/events'
+import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import * as z from 'zod'
+
+import type { McpEventDescriptor as EventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 
 export { EVENTS_EXTENSION_ID, type EventOccurrence } from '@modelcontextprotocol/core/ext/events'
 export const EVENT_LIST_CHANGED_NOTIFICATION_METHOD = 'notifications/events/list_changed'
@@ -7,11 +9,7 @@ export const EVENT_LIST_CHANGED_NOTIFICATION_METHOD = 'notifications/events/list
 const MIN_EVENT_POLL_INTERVAL_MS = 1_000
 const DEFAULT_EVENT_POLL_INTERVAL_MS = 5_000
 
-export type EventDescriptor = Partial<SdkDescriptor> & {
-  name: string
-  title?: string
-  defaultPollIntervalMs?: number
-}
+export type { EventDescriptor }
 export const EventListChangedParamsSchema = z.looseObject({})
 
 export type DesktopEventSupport =
@@ -44,6 +42,8 @@ export function validateEventArgumentsAgainstSchema(
       throw new Error(`Event "${eventName}" does not accept unknown argument(s): ${unknown.join(', ')}`)
     }
   }
+  const checked = new CfWorkerJsonSchemaValidator().getValidator(inputSchema)(args ?? {})
+  if (!checked.valid) throw new Error(checked.errorMessage || `Invalid arguments for event "${eventName}"`)
 }
 
 export function normalizeEventPollMs(pollMs?: number): number {

@@ -159,6 +159,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     MockApplicationUtils.setService('PluginRegistryService', { getHostedMcpServer: () => registration })
     MockApplicationUtils.setService('McpRuntimeService', {
       getConnectedServerInstructions: () => undefined,
+      getConnectedServerCapabilities: () => (catalogTools.length ? { tools: {} } : undefined),
       stopServer: async () => {}
     })
     registration.publish(id)

@@ -5,8 +5,13 @@ import * as fs from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import * as mcp from '@modelcontextprotocol/server'
+import * as events from '@modelcontextprotocol/server/ext/events'
+import * as skills from '@modelcontextprotocol/server/ext/skills'
+import * as tasks from '@modelcontextprotocol/server/ext/tasks'
 import { parse, type Program, tokTypes } from 'acorn'
 
 import * as sdk from '@cherrystudio/plugin-sdk'
@@ -28,6 +33,10 @@ export const serverHostModules = {
   '@cherrystudio/plugin-sdk/api': api,
   '@cherrystudio/plugin-sdk/server': server,
   '@cherrystudio/plugin-sdk/server/agent': agent,
+  '@modelcontextprotocol/server': mcp,
+  '@modelcontextprotocol/server/ext/events': events,
+  '@modelcontextprotocol/server/ext/skills': skills,
+  '@modelcontextprotocol/server/ext/tasks': tasks,
   'node:child_process': child,
   'node:crypto': { createHash, randomBytes, randomUUID },
   'node:fs': { existsSync, realpathSync },
@@ -35,6 +44,7 @@ export const serverHostModules = {
   'node:string_decoder': { StringDecoder },
   'node:os': { homedir, tmpdir },
   'node:path': path,
+  'node:url': { fileURLToPath },
   'node:util': { promisify }
 } satisfies HostModules<'server'>
 
