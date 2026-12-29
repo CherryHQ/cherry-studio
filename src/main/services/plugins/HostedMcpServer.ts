@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
 import type { PluginMcpServer } from '@cherrystudio/plugin-sdk/server'
+import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 
 /** The component ID survives upgrades. An endpoint and its callers belong to just one activation. */
@@ -11,6 +12,7 @@ export class HostedMcpServer {
   private readonly revoked = new AbortController()
   private closing?: Promise<void>
   private id?: string
+  private readonly mounts = new Map<string, { key: string; controller?: AbortController }>()
 
   constructor(
     readonly pluginId: string,
@@ -24,9 +26,25 @@ export class HostedMcpServer {
   publish(id: string) {
     this.signal.throwIfAborted()
     this.id = id
+    const agents = agentService.onAgentUpdated(({ agentId, agent }) => {
+      if (!agent.mcps?.includes(id)) this.revoke(agentId)
+    })
+    const membership = agentService.onCatalogChanged(({ kind, agentIds }) => {
+      if (kind === 'membership') for (const id of agentIds) this.revoke(id)
+    })
+    const servers = mcpServerService.onChanged(({ serverId, kind }) => {
+      if (serverId !== id || kind === 'projected') return
+      if (kind === 'deleted' || !mcpServerService.getById(id).isActive) {
+        for (const agentId of this.mounts.keys()) this.revoke(agentId)
+      }
+    })
     this.signal.addEventListener(
       'abort',
       () => {
+        agents.dispose()
+        membership.dispose()
+        servers.dispose()
+        for (const agentId of this.mounts.keys()) this.revoke(agentId)
         mcpServerService.notifyAvailabilityChanged([id], 'projected')
         this.closing = application.get('McpRuntimeService').stopServer(id)
         // The activation owner awaits this promise and retries a failed close.
@@ -34,6 +52,26 @@ export class HostedMcpServer {
       },
       { once: true }
     )
+  }
+
+  private revoke(agentId: string) {
+    const mount = this.mounts.get(agentId)
+    if (!mount?.controller) return
+    this.mounts.set(agentId, { key: randomUUID() })
+    mount.controller.abort()
+  }
+
+  mountKey(agentId: string) {
+    return this.mounts.get(agentId)?.key ?? this.incarnation
+  }
+
+  /** A remove and re-add must not resurrect an old approval, even with the same Agent and server IDs. */
+  mount(agentId: string) {
+    this.signal.throwIfAborted()
+    const key = this.mountKey(agentId)
+    const controller = this.mounts.get(agentId)?.controller ?? new AbortController()
+    this.mounts.set(agentId, { key, controller })
+    return { key, signal: controller.signal }
   }
 
   owns(id: string) {

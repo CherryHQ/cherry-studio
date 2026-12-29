@@ -20,6 +20,7 @@ import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 import { getRawModelId } from '@shared/utils/model'
 
 import { buildAgentMcpServers } from '../agentMcpServers'
@@ -32,7 +33,7 @@ import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
-import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
+import { buildPiMcpNamespace, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
@@ -228,6 +229,12 @@ export async function prepareDurableDesktop(
     } else {
       registry.install(codemode)
     }
+    const hostedIds = new Set(
+      [...snapshot.mcpServerSnapshots.values()].flatMap((server) =>
+        server && isHostedMcpServer(server) ? [server.id] : []
+      )
+    )
+    const hostedNamespaces = new Set<string>([...hostedIds].map(buildPiMcpNamespace))
     const toolSearch = createToolSearchExtension()
     const toolSearchTools = (toolSearch.tools ?? []).map((tool) =>
       tool.name === 'tool_search'
@@ -236,7 +243,11 @@ export async function prepareDurableDesktop(
             async execute(args, api, context) {
               const result = await tool.execute(args, api, context)
               if ('kind' in result) return result
-              const pending = mcp.getPendingNamespaces()
+              const pending = mcp
+                .getPendingNamespaces()
+                .filter(
+                  (ns) => !hostedNamespaces.has(ns.name) || String(api.conversationId) === root?.getRootThreadId?.()
+                )
               if (pending.length === 0) return result
               const note = `\n\nStill connecting (tools not yet indexed — retry shortly or call from codemode): ${pending
                 .map((ns) => (ns.description ? `${ns.name} (${ns.description})` : ns.name))
@@ -252,7 +263,27 @@ export async function prepareDurableDesktop(
         : tool
     )
     registry.install(native.defineExtension({ ...toolSearch, tools: toolSearchTools }))
-    registry.install(mcp.extension)
+    // Removing individual tools at spawn misses tools discovered after the child starts.
+    const hostedName = 'cherry.mcp-hosted'
+    const installMcp = (extension: Extension, prefix = '') => {
+      if (!hostedIds.size) {
+        registry.install(prefix ? native.defineExtension({ ...extension, name: prefix + extension.name }) : extension)
+        return
+      }
+      for (const owned of [false, true]) {
+        registry.install(
+          native.defineExtension({
+            ...extension,
+            name: prefix + (owned ? hostedName : extension.name),
+            tools: extension.tools?.filter(
+              (tool) => hostedIds.has(mcp.metadata.get(tool.name)?.serverId ?? '') === owned
+            ),
+            namespaces: extension.namespaces?.filter((ns) => hostedNamespaces.has(ns.name) === owned)
+          })
+        )
+      }
+    }
+    installMcp(mcp.extension)
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'
     let activeProvider = snapshot.provider
@@ -360,12 +391,7 @@ export async function prepareDurableDesktop(
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
-    applyMcpExtension = (extension) => {
-      const next = namespace
-        ? native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` })
-        : extension
-      registry.install(next)
-    }
+    applyMcpExtension = (extension) => installMcp(extension, namespace ? `${namespace}/` : '')
     desktopReady = true
     if (pendingMcpUpdate) {
       const next = pendingMcpUpdate
@@ -386,6 +412,7 @@ export async function prepareDurableDesktop(
       shellEnv
     })
     const rootExtensions = installed.filter((extension) => extension.name !== childDesktopName)
+    const parentOnly = new Set([taskResultName, namespace ? `${namespace}/${hostedName}` : hostedName])
     const agentConfig: AgentChange = {
       extensions: rootExtensions,
       tools: { remove: disabledTools },
@@ -395,7 +422,7 @@ export async function prepareDurableDesktop(
     // A child that inherits the parent's context answers its parent, not the task run.
     const inheritAgentConfig: AgentChange = {
       ...agentConfig,
-      extensions: rootExtensions.filter((extension) => extension.name !== taskResultName)
+      extensions: rootExtensions.filter((extension) => !parentOnly.has(extension.name))
     }
     const isGenUiTool = (name: string) => {
       const tool = mcp.metadata.get(name)
@@ -405,7 +432,7 @@ export async function prepareDurableDesktop(
     // the parent's config keeps the tool, and Main denies its call instead.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter(
-        (extension) => extension.name !== rootDesktopName && extension.name !== taskResultName
+        (extension) => extension.name !== rootDesktopName && !parentOnly.has(extension.name)
       ),
       tools: {
         remove: installed
