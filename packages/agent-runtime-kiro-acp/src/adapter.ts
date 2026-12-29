@@ -1,5 +1,5 @@
 import { acpConfigRecord } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
+import type { AcpForkCapabilities, AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { kiroInstaller } from './cli'
 import { projectKiroToolCall } from './tools'
@@ -7,14 +7,27 @@ import { projectKiroToolCall } from './tools'
 export { type KiroQuotaIdentity, readKiroSubscriptionUsage } from './accountUsage'
 export { kiroInstaller }
 
+function supportsKiroMessageIdFork(forkCapabilities?: AcpForkCapabilities): boolean {
+  return acpConfigRecord(forkCapabilities?.meta?.kiro)?.messageId === true
+}
+
 export const kiroAcpAdapter: AcpHarnessAdapter = {
   projectToolCall: projectKiroToolCall,
+  supportsTurnFork: supportsKiroMessageIdFork,
+  validateForkRequest: (forkCapabilities, meta) => {
+    const kiro = acpConfigRecord(meta?.kiro)
+    if (typeof kiro?.messageId === 'string' && !supportsKiroMessageIdFork(forkCapabilities)) {
+      return 'Kiro agent does not advertise messageId fork support'
+    }
+    return undefined
+  },
   bind: ({ agent, sessionId, forkCapabilities }) => {
     let turnMessageId: string | undefined
+    const tracksMessageId = supportsKiroMessageIdFork(forkCapabilities)
     return {
       describeCommand: ({ _meta }) => (acpConfigRecord(_meta?.kiro)?.type === 'skill' ? { skill: true } : undefined),
       observeUpdate: (update) => {
-        if (!forkCapabilities?.kiroMessageId || update.sessionUpdate !== 'session_info_update') return
+        if (!tracksMessageId || update.sessionUpdate !== 'session_info_update') return
         const kiro = acpConfigRecord(update._meta?.kiro)
         if (
           kiro?.kind === 'user_message_id_assigned' &&

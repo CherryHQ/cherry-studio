@@ -43,10 +43,11 @@ function readSessionUpdateKind(params: unknown): string | undefined {
 
 export interface AcpForkCapabilities {
   readonly supported: boolean
-  readonly kiroMessageId: boolean
   readonly additionalDirectories: boolean
   readonly systemPrompt: boolean
   readonly systemPromptOverride: boolean
+  /** Opaque `_meta` from `agentCapabilities.sessionCapabilities.fork._meta` for harness-specific extensions. */
+  readonly meta?: Record<string, unknown>
 }
 
 export interface AcpForkSessionOptions {
@@ -199,9 +200,14 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   }
   const fields = harness?.toolFields
   // Stable @agentclientprotocol/sdk strips unstable sessionCapabilities.fork and cursor_update; inspect raw wire frames.
-  const rawForkCaps = {
+  const rawForkCaps: {
+    supported: boolean
+    additionalDirectories: boolean
+    systemPrompt: boolean
+    systemPromptOverride: boolean
+    meta?: Record<string, unknown>
+  } = {
     supported: false,
-    kiroMessageId: false,
     additionalDirectories: false,
     systemPrompt: false,
     systemPromptOverride: false
@@ -228,10 +234,8 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           if (sessionCaps) {
             if ('fork' in sessionCaps && sessionCaps.fork != null) {
               rawForkCaps.supported = true
-              if (isPlainRecord(sessionCaps.fork)) {
-                const forkMeta = isPlainRecord(sessionCaps.fork._meta) ? sessionCaps.fork._meta : undefined
-                const kiroMeta = forkMeta && isPlainRecord(forkMeta.kiro) ? forkMeta.kiro : undefined
-                if (kiroMeta?.messageId === true) rawForkCaps.kiroMessageId = true
+              if (isPlainRecord(sessionCaps.fork) && isPlainRecord(sessionCaps.fork._meta)) {
+                rawForkCaps.meta = { ...sessionCaps.fork._meta }
               }
             }
             if ('additionalDirectories' in sessionCaps && sessionCaps.additionalDirectories != null) {
@@ -376,12 +380,12 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       const capabilities = response.agentCapabilities
       const forkCapabilities: AcpForkCapabilities = Object.freeze({
         supported: rawForkCaps.supported,
-        kiroMessageId: rawForkCaps.kiroMessageId,
         additionalDirectories:
           rawForkCaps.additionalDirectories || capabilities?.sessionCapabilities?.additionalDirectories != null,
         systemPrompt: rawForkCaps.systemPrompt || capabilities?.sessionCapabilities?.systemPrompt != null,
         systemPromptOverride:
-          rawForkCaps.systemPromptOverride || capabilities?.sessionCapabilities?.systemPrompt?.mode?.override != null
+          rawForkCaps.systemPromptOverride || capabilities?.sessionCapabilities?.systemPrompt?.mode?.override != null,
+        ...(rawForkCaps.meta ? { meta: rawForkCaps.meta } : {})
       })
       function readForkCursor(sessionId: string): string | undefined {
         const turnIds = turnCursorIds.get(sessionId)
@@ -498,11 +502,8 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           : undefined,
         fork: forkCapabilities.supported
           ? async (config: AcpForkSessionRequest, signal?: AbortSignal) => {
-              const kiroMeta =
-                isPlainRecord(config._meta) && isPlainRecord(config._meta.kiro) ? config._meta.kiro : undefined
-              if (kiroMeta && typeof kiroMeta.messageId === 'string' && !forkCapabilities.kiroMessageId) {
-                throw RequestError.invalidParams('Agent does not advertise Kiro messageId fork support')
-              }
+              const validationError = harness?.validateForkRequest?.(forkCapabilities, config._meta)
+              if (validationError) throw RequestError.invalidParams(validationError)
               const payload: AcpForkSessionRequest = {
                 sessionId: config.sessionId,
                 cwd: config.cwd,

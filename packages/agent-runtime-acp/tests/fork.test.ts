@@ -93,7 +93,6 @@ it('exposes forkSession when raw initialize advertises sessionCapabilities.fork 
     const agent = await client.initialize()
     expect(agent.forkCapabilities).toEqual({
       supported: true,
-      kiroMessageId: false,
       additionalDirectories: false,
       systemPrompt: false,
       systemPromptOverride: false
@@ -120,7 +119,7 @@ it('exposes forkSession when raw initialize advertises sessionCapabilities.fork 
   }
 })
 
-it('forwards capability-gated additionalDirectories, systemPrompt, cursorId, and Kiro messageId _meta on session/fork', async () => {
+it('forwards capability-gated additionalDirectories, systemPrompt, cursorId, and opaque _meta on session/fork', async () => {
   const peer = createRawAcpPeer((req) => {
     if (req.method === 'initialize') {
       return {
@@ -131,7 +130,7 @@ it('forwards capability-gated additionalDirectories, systemPrompt, cursorId, and
             sessionCapabilities: {
               additionalDirectories: {},
               systemPrompt: {},
-              fork: { _meta: { kiro: { messageId: true } } }
+              fork: { _meta: { vendor: { turnFork: true } } }
             }
           },
           authMethods: []
@@ -149,16 +148,16 @@ it('forwards capability-gated additionalDirectories, systemPrompt, cursorId, and
     const agent = await client.initialize()
     expect(agent.forkCapabilities).toEqual({
       supported: true,
-      kiroMessageId: true,
       additionalDirectories: true,
       systemPrompt: true,
-      systemPromptOverride: false
+      systemPromptOverride: false,
+      meta: { vendor: { turnFork: true } }
     })
     const forked = await agent.forkSession!('/repo/child', 'source-acp-session', {
       additionalDirectories: ['/repo/shared'],
       systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Stay focused' }] },
       cursorId: 'cur-after-1',
-      meta: { kiro: { messageId: 'kiro-msg-1' } }
+      meta: { vendor: { turnId: 'turn-1' } }
     })
     expect(forked.sessionId).toBe('forked-rich-session')
     expect(peer.requests).toContainEqual({
@@ -170,7 +169,7 @@ it('forwards capability-gated additionalDirectories, systemPrompt, cursorId, and
         additionalDirectories: ['/repo/shared'],
         systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Stay focused' }] },
         cursorId: 'cur-after-1',
-        _meta: { kiro: { messageId: 'kiro-msg-1' } }
+        _meta: { vendor: { turnId: 'turn-1' } }
       }
     })
   } finally {
@@ -179,7 +178,7 @@ it('forwards capability-gated additionalDirectories, systemPrompt, cursorId, and
   }
 })
 
-it('rejects Kiro messageId fork with -32602 when agent does not advertise fork._meta.kiro.messageId', async () => {
+it('rejects session/fork with -32602 when harness validateForkRequest rejects unsupported vendor _meta', async () => {
   const peer = createRawAcpPeer((req) => {
     if (req.method === 'initialize') {
       return {
@@ -195,12 +194,17 @@ it('rejects Kiro messageId fork with -32602 when agent does not advertise fork._
     return { error: { code: -32601, message: 'Method not found' } }
   })
 
-  const client = connectAcpManagementStdio(peer.stdin, peer.stdout, { name: 'test', version: '1.0.0' })
+  const client = connectAcpManagementStdio(peer.stdin, peer.stdout, { name: 'test', version: '1.0.0' }, undefined, {
+    harness: {
+      validateForkRequest: (caps, meta) =>
+        meta?.vendor && !caps.meta?.vendor ? 'Vendor fork extension not advertised' : undefined
+    }
+  })
   try {
     const agent = await client.initialize()
     await expect(
       agent.forkSession!('/repo/child', 'source-acp-session', {
-        meta: { kiro: { messageId: 'kiro-msg-1' } }
+        meta: { vendor: { turnId: 'turn-1' } }
       })
     ).rejects.toMatchObject({ code: -32602 })
     expect(peer.requests.some((req) => req.method === 'session/fork')).toBe(false)

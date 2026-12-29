@@ -275,6 +275,8 @@ function describeThread(
   const supportsReviewer = thread.approvalsReviewer != null
   const info = {
     resume: true,
+    fork: true,
+    forkTurn: true,
     images: (selected?.inputModalities ?? ['text', 'image']).includes('image'),
     models: models.map((m) => ({ id: m.model ?? m.id, name: m.displayName })),
     activeModel: thread.model ? { id: thread.model } : undefined,

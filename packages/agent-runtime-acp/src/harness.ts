@@ -102,6 +102,13 @@ export interface AcpHarnessAdapter {
   /** A temporary rejection can be followed by a new prompt after the active turn settles. */
   readonly denialFollowUp?: boolean
   isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
+  /** True when the harness advertises a vendor-specific turn-bounded fork extension in `forkCapabilities.meta`. */
+  supportsTurnFork?(forkCapabilities: AcpForkCapabilities): boolean
+  /** Return a rejection reason if vendor-specific fork `_meta` is unsupported by the negotiated capabilities. */
+  validateForkRequest?(
+    forkCapabilities: AcpForkCapabilities,
+    meta: Record<string, unknown> | null | undefined
+  ): string | undefined
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
   /** Nonstandard tool fields must be mapped before the SDK strips unknown keys. */
