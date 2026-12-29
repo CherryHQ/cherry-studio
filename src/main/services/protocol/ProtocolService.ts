@@ -12,6 +12,7 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { DEV_PROFILE_ROOT } from '@main/core/paths/constants'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
+import { getWindowsLauncherExecutable } from '@main/core/preboot/windowsLauncher'
 import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
 import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
@@ -164,6 +165,13 @@ export class ProtocolService extends BaseService {
       }
     } else if (isWin && isPortable && process.env.PORTABLE_EXECUTABLE_FILE) {
       app.setAsDefaultProtocolClient(CHERRY_STUDIO_PROTOCOL, process.env.PORTABLE_EXECUTABLE_FILE, [])
+    } else if (isWin) {
+      const launcherExe = getWindowsLauncherExecutable()
+      if (launcherExe) {
+        app.setAsDefaultProtocolClient(CHERRY_STUDIO_PROTOCOL, launcherExe, [])
+      } else {
+        app.setAsDefaultProtocolClient(CHERRY_STUDIO_PROTOCOL)
+      }
     } else {
       app.setAsDefaultProtocolClient(CHERRY_STUDIO_PROTOCOL)
     }

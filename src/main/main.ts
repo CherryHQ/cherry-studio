@@ -26,6 +26,7 @@ import { runLegacyUpgradeGate } from '@main/core/preboot/legacyUpgradeGate'
 import { sanitizeProcessEnv } from '@main/core/preboot/sanitizeProcessEnv'
 import { requireSingleInstance } from '@main/core/preboot/singleInstance'
 import { resolveUserDataLocation } from '@main/core/preboot/userDataLocation'
+import { confirmWindowsLauncherBoot } from '@main/core/preboot/windowsLauncher'
 import { MINI_APP_SCHEME_DECLARATION } from '@main/features/miniApp/runtime/protocol'
 import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
 import { runDataReset } from '@main/services/dataReset'
@@ -94,8 +95,9 @@ const startApp = async () => {
   // Wait for lifecycle bootstrap (all core services are now ready)
   await bootstrapPromise
 
-  // Record current version for upgrade-path tracking
+  // Record current version for upgrade-path tracking and confirm Windows Rust launcher boot.
   versionService.recordCurrentVersion()
+  confirmWindowsLauncherBoot()
 
   // Legacy monolithic IPC registration — causes timing coupling between
   // bootstrap and IPC readiness. TODO(v2): decompose into per-service

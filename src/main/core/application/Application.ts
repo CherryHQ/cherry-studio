@@ -16,6 +16,7 @@ import {
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
+import { getWindowsLauncherExecutable } from '@main/core/preboot/windowsLauncher'
 import { bootConfigService } from '@main/data/bootConfig'
 
 import type { ServiceRegistry } from './serviceRegistry'
@@ -453,6 +454,13 @@ export class Application {
       options = options || {}
       options.execPath = process.env.PORTABLE_EXECUTABLE_FILE
       options.args = options.args || []
+    } else if (isWin) {
+      const launcherExe = getWindowsLauncherExecutable()
+      if (launcherExe) {
+        options = options || {}
+        options.execPath = launcherExe
+        options.args = options.args || []
+      }
     }
 
     app.relaunch(options)

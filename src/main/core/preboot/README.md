@@ -107,6 +107,10 @@ preboot/
 ├── userDataLocation.ts  resolves userData (dev profile root, default Dev path, or
 │                        BootConfig) and exports the shared isUsableDataDir(p) validator
 │                        used by legacy profile detection
+├── windowsLauncher.ts   detects the stable Windows Rust stub launcher
+│                        (`CHERRY_LAUNCHER_EXE` / `versions/<ver>/`) so OS identity
+│                        stays anchored to `<InstallRoot>\Cherry Studio.exe` and
+│                        confirms `state.json` boot verification after bootstrap
 ├── chromiumFlags.ts     Chromium startup flags that must run before
 │                        app.whenReady()
 ├── crashTelemetry.ts    crashReporter + process-level error hooks +

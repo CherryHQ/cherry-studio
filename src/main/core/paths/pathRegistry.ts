@@ -17,7 +17,8 @@ import path from 'node:path'
 import { app } from 'electron'
 
 import { loggerService } from '@logger'
-import { isMac, isWin } from '@main/core/platform'
+import { isMac, isPortable, isWin } from '@main/core/platform'
+import { getWindowsInstallRoot } from '@main/core/preboot/windowsLauncher'
 
 import { CHERRY_HOME, LOGS_DIR } from './constants'
 
@@ -61,6 +62,7 @@ export function buildPathRegistry() {
   // `resources/` inside asar (bundled assets) — distinct from appExtraResources
   const appRootResources = path.join(app.getAppPath(), 'resources')
   const voiceHelperFilename = process.platform === 'win32' ? 'cherry-system-speech.exe' : 'cherry-system-speech'
+  const appInstallDir = (isWin && !isPortable ? getWindowsInstallRoot() : undefined) ?? path.dirname(app.getPath('exe'))
 
   return Object.freeze({
     // -- A. cherry.* — CHERRY_HOME infrastructure --
@@ -86,7 +88,7 @@ export function buildPathRegistry() {
     'app.utility_process': path.join(app.getAppPath(), 'out', 'utility-process'), // utility-process entry bundles
     'app.exe_file': app.getPath('exe'),
     'app.portable_executable': process.env.PORTABLE_EXECUTABLE_FILE || '',
-    'app.install': path.dirname(app.getPath('exe')), // directory containing the executable
+    'app.install': appInstallDir, // directory containing the executable (or versioned install root)
     'app.logs': LOGS_DIR,
     'app.crash_dumps': app.getPath('crashDumps'),
     'app.session': appSession,
