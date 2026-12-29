@@ -8,9 +8,10 @@ import type * as RuntimeStorageModule from '../../acquisition/runtimeStorage'
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
 
 let installDir: string
-const { installRuntimeArchive, removeArtifact } = vi.hoisted(() => ({
+const { installRuntimeArchive, removeArtifact, restoreRuntimeFiles } = vi.hoisted(() => ({
   installRuntimeArchive: vi.fn(),
-  removeArtifact: vi.fn()
+  removeArtifact: vi.fn(),
+  restoreRuntimeFiles: vi.fn(async (_artifact: { id: string }) => false)
 }))
 
 vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
@@ -29,7 +30,8 @@ vi.mock('@application', async () => {
 
 vi.mock('../../acquisition/runtimeStorage', async (importOriginal) => ({
   ...(await importOriginal<typeof RuntimeStorageModule>()),
-  removeArtifact
+  removeArtifact,
+  restoreRuntimeFiles
 }))
 
 const { runtimeArtifactManager } = await import('../RuntimeArtifactManager')
@@ -54,6 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   installRuntimeArchive.mockReset().mockResolvedValue(undefined)
   removeArtifact.mockReset().mockResolvedValue(undefined)
+  restoreRuntimeFiles.mockReset().mockResolvedValue(false)
   installDir = mkdtempSync(path.join(tmpdir(), 'runtime-artifact-test-'))
 })
 
@@ -124,6 +127,14 @@ describe('runtime staging', () => {
     } finally {
       rmSpy.mockRestore()
     }
+  })
+
+  it('reports whether sweep restored a receipt and returns restored IDs from sweepAll', async () => {
+    restoreRuntimeFiles.mockImplementation(async (artifact: { id: string }) => artifact.id === 'onnxruntime-node')
+
+    await expect(runtimeArtifactManager.sweep('onnxruntime-node')).resolves.toBe(true)
+    await expect(runtimeArtifactManager.sweep('sherpa-onnx')).resolves.toBe(false)
+    await expect(runtimeArtifactManager.sweepAll()).resolves.toEqual(['onnxruntime-node'])
   })
 })
 describe('shared artifact installation', () => {

@@ -21,7 +21,7 @@ import { LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY, LOCAL_MODEL_STATUS_CACHE_KEY }
 import { sampleGpu } from './acquisition/gpuHardware'
 import { availableLlamaAccelerators, detectLlamaAcceleration } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
-import { getSharedArtifact, isArtifactSupported } from './acquisition/runtimeArtifacts'
+import { getSharedArtifact, isArtifactSupported, type SharedArtifactId } from './acquisition/runtimeArtifacts'
 import { installedArtifactDir, installedArtifactVersion } from './acquisition/runtimeStorage'
 import { artifactRegistryOrder } from './acquisition/tarballArtifact'
 import { resolveChatSettings, getStoredChatSettings, setChatRecommendations } from './capabilities/llm/chatSettings'
@@ -159,6 +159,7 @@ type ModelOperation =
 @ServicePhase(Phase.Background)
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
+  private readonly attemptedRuntimeRecovery = new Set<SharedArtifactId>()
   private verification?: AbortController
   private readonly operations = new Map<LocalModelBundleId, ModelOperation>()
   private readonly interruptions = new Map<LocalModelBundleId, InstallationInterruption>()
@@ -172,6 +173,32 @@ export class LocalModelService extends BaseService {
       LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
       (cache.getShared(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY) ?? 0) + 1
     )
+  }
+
+  private refreshRuntimeConsumers(restoredIds: readonly SharedArtifactId[]) {
+    if (restoredIds.length === 0 || this.verification?.signal.aborted) return
+    const restored = new Set(restoredIds)
+    for (const bundle of this.knownBundles()) {
+      if (this.operations.has(bundle.id)) continue
+      if (requiredArtifacts(bundle.runtime).some((id) => restored.has(id))) this.refreshStatus(bundle.id)
+    }
+    this.notifyCatalogChange()
+  }
+
+  private maybeRecoverDriftedRuntime(id: SharedArtifactId) {
+    if (this.verification?.signal.aborted || this.attemptedRuntimeRecovery.has(id)) return
+    if (!runtimeArtifactManager.hasDriftedReceipt(id)) return
+    this.attemptedRuntimeRecovery.add(id)
+    void runtimeArtifactManager
+      .sweep(id)
+      .then((restored) => {
+        if (!restored) return
+        this.attemptedRuntimeRecovery.delete(id)
+        this.refreshRuntimeConsumers([id])
+      })
+      .catch((error) => {
+        logger.warn('failed to recover drifted shared runtime', { id, error: String(error) })
+      })
   }
 
   private recommendations(context: HostContext) {
@@ -235,7 +262,7 @@ export class LocalModelService extends BaseService {
     )
     const bundles = this.knownBundles()
     const sweeps = [
-      runtimeArtifactManager.sweepAll(),
+      runtimeArtifactManager.sweepAll().then((restored) => this.refreshRuntimeConsumers(restored)),
       localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
       runtimeArtifactManager
         .sweepArchives(localModelStorageService.referencedArchives())
@@ -428,6 +455,11 @@ export class LocalModelService extends BaseService {
       // A disk scan cannot describe an in-flight install, replacement or removal.
       if (this.operations.has(id)) continue
       const info = getBundleStatus(bundle, this.interruptions.get(id))
+      if (info.hintCode === 'missing_shared_runtime') {
+        for (const artifactId of requiredArtifacts(bundle.runtime)) {
+          if (!runtimeArtifactManager.isReady(artifactId)) this.maybeRecoverDriftedRuntime(artifactId)
+        }
+      }
       snapshots[id] = this.statusSnapshot(bundle, { ...info, percent: info.status === 'ready' ? 100 : 0 })
       sync ||= this.needsRegistration(bundle)
     }
@@ -440,6 +472,11 @@ export class LocalModelService extends BaseService {
     if (operation && operation.phase !== 'removing') return { status: 'downloading' }
     const bundle = this.statusBundle(id)
     const info = getBundleStatus(bundle, this.interruptions.get(id))
+    if (info.hintCode === 'missing_shared_runtime') {
+      for (const artifactId of requiredArtifacts(bundle.runtime)) {
+        if (!runtimeArtifactManager.isReady(artifactId)) this.maybeRecoverDriftedRuntime(artifactId)
+      }
+    }
     if (this.needsRegistration(bundle)) this.syncRegistration()
     const { missingAccelerator } = this.publishStatus(bundle, { ...info, percent: info.status === 'ready' ? 100 : 0 })
     return missingAccelerator ? { ...info, missingAccelerator } : info
@@ -555,6 +592,7 @@ export class LocalModelService extends BaseService {
       )
     }
     if (result.kind !== 'installed' || replacing) await this.collectUnusedRuntimes()
+    for (const artifactId of requiredArtifacts(target.runtime)) this.attemptedRuntimeRecovery.delete(artifactId)
     this.syncRegistration()
     if (result.kind === 'failed') {
       this.publishStatus(target, { status: 'error', percent: 0, ...result.detail })
@@ -625,6 +663,7 @@ export class LocalModelService extends BaseService {
         await hooks.afterRemove?.()
         this.syncRegistration()
         await this.collectUnusedRuntimes()
+        for (const artifactId of requiredArtifacts(bundle.runtime)) this.attemptedRuntimeRecovery.delete(artifactId)
         this.interruptions.delete(id)
         this.publishStatus(bundle, { status: 'not_downloaded', percent: 0 })
         return { removed: true }
@@ -699,6 +738,7 @@ export class LocalModelService extends BaseService {
       runtimes: LOCAL_INFERENCE_RUNTIMES.filter((id) => isArtifactSupported(getSharedArtifact(id))).map((id) => {
         const artifact = getSharedArtifact(id)
         const ready = runtimeArtifactManager.isReady(id)
+        if (!ready) this.maybeRecoverDriftedRuntime(id)
         const installedVersion = ready ? artifact.version : installedArtifactVersion(artifact)
         return {
           id,
@@ -727,6 +767,7 @@ export class LocalModelService extends BaseService {
       await runtimeArtifactManager.ensure(plans[0], new AbortController().signal, undefined, registryOrder)
     }
     await localModelStorageService.syncRuntimeVersion(id, artifact.version)
+    this.attemptedRuntimeRecovery.delete(id)
     this.refreshCatalogStatuses([...builtinModelRecords, ...this.chats()])
     this.syncRegistration()
   }
@@ -769,6 +810,7 @@ export class LocalModelService extends BaseService {
   }
 
   async cleanCache(): Promise<{ freedBytes: number }> {
+    this.attemptedRuntimeRecovery.clear()
     const before = await this.getStorageInfo()
     const beforeTotal = before.modelsBytes + before.runtimesBytes + before.cacheBytes
     const idleBundles = this.knownBundles().filter((bundle) => !this.operations.has(bundle.id))

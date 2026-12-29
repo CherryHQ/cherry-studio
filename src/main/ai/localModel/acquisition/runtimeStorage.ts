@@ -4,6 +4,7 @@ import path from 'node:path'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { loggerService } from '@logger'
 
 import { hashFileSha256, PARALLEL_RANGE_MIN_BYTES, resumablePartialBytesSync, writeFileAtomic } from './downloadEngine'
 import {
@@ -70,7 +71,9 @@ export function installedArtifactVersion(artifact: SharedArtifact): string | und
     if (receiptId !== artifact.id || !receiptVersion || receiptPlatform !== currentPlatformKey()) return undefined
     const entries = Object.entries(receipt.files)
     if (entries.length === 0) return undefined
-    const intact = entries.every(([name, record]) => fileIdentity(path.join(dir, name)) === record.identity)
+    const intact = entries.every(([name, record]) =>
+      identityMatches(record.identity, fileIdentity(path.join(dir, name)))
+    )
     return intact ? receiptVersion : undefined
   } catch {
     return undefined
@@ -82,7 +85,9 @@ export function isAcceleratorInstalled(artifact: SharedArtifact, backend: Runtim
   return !!archives?.length && archives.every((item) => platformFilesInstalled(artifact, item))
 }
 
+const logger = loggerService.withContext('runtimeStorage')
 const receiptName = '.runtime.json'
+const lastUnreadyReason = new Map<string, string>()
 
 const receiptSchema = z.object({
   release: z.string(),
@@ -90,17 +95,65 @@ const receiptSchema = z.object({
 })
 type VerifiedFiles = z.infer<typeof receiptSchema>['files']
 
+function unreadyKey(artifact: SharedArtifact, archive: RuntimeArchive) {
+  return `${artifact.id}:${archive.installSubdir}`
+}
+
+function reportUnready(
+  artifact: SharedArtifact,
+  archive: RuntimeArchive,
+  reason: string,
+  details?: { file?: string; recorded?: string; current?: string; recordedRelease?: string; expectedRelease?: string }
+) {
+  const key = unreadyKey(artifact, archive)
+  const signature = `${reason}:${details?.file ?? ''}`
+  if (lastUnreadyReason.get(key) === signature) return
+  lastUnreadyReason.set(key, signature)
+  logger.warn('Shared runtime not ready', {
+    artifact: artifact.id,
+    version: artifact.version,
+    installSubdir: archive.installSubdir,
+    reason,
+    ...details
+  })
+}
+
+function clearUnready(artifact: SharedArtifact, archive: RuntimeArchive) {
+  lastUnreadyReason.delete(unreadyKey(artifact, archive))
+}
+
 function releaseKey(artifact: SharedArtifact, archive: RuntimeArchive) {
   return [artifact.id, artifact.version, currentPlatformKey(), archive.installSubdir, archive.tarballSha256].join(':')
 }
 
-function readReceipt(artifact: SharedArtifact, archive: RuntimeArchive): VerifiedFiles | undefined {
-  const file = path.join(artifactInstallDir(artifact, archive), receiptName)
+function readReceipt(
+  artifact: SharedArtifact,
+  archive: RuntimeArchive,
+  { silent = false }: { silent?: boolean } = {}
+): VerifiedFiles | undefined {
+  const dir = artifactInstallDir(artifact, archive)
+  const file = path.join(dir, receiptName)
+  let raw: string
   try {
-    const receipt = receiptSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')))
-    if (receipt.release === releaseKey(artifact, archive)) return receipt.files
+    raw = fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (!silent) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        if (fs.existsSync(path.join(dir, archive.entryFile))) reportUnready(artifact, archive, 'receipt_missing')
+      } else {
+        reportUnready(artifact, archive, 'receipt_invalid')
+      }
+    }
+    return undefined
+  }
+  try {
+    const receipt = receiptSchema.parse(JSON.parse(raw))
+    const expectedRelease = releaseKey(artifact, archive)
+    if (receipt.release === expectedRelease) return receipt.files
+    if (!silent)
+      reportUnready(artifact, archive, 'release_mismatch', { recordedRelease: receipt.release, expectedRelease })
   } catch {
-    // Missing or incomplete receipts cannot establish readiness.
+    if (!silent) reportUnready(artifact, archive, 'receipt_invalid')
   }
   return undefined
 }
@@ -108,7 +161,15 @@ function readReceipt(artifact: SharedArtifact, archive: RuntimeArchive): Verifie
 function fileIdentity(file: string) {
   const stat = fs.statSync(file, { throwIfNoEntry: false })
   if (!stat?.isFile() || !stat.size) return undefined
-  return [stat.size, stat.ino, stat.ctimeMs, stat.mtimeMs].join(':')
+  // Omit ctimeMs: Windows NTFS updates it on metadata-only touches by AV or indexing tools.
+  return [stat.size, stat.ino, stat.mtimeMs].join(':')
+}
+
+function identityMatches(recorded: string | undefined, current: string | undefined): boolean {
+  if (!recorded || !current) return false
+  if (recorded === current) return true
+  const parts = recorded.split(':')
+  return parts.length === 4 && `${parts[0]}:${parts[1]}:${parts[3]}` === current
 }
 
 export function platformFilesInstalled(artifact: SharedArtifact, archive: RuntimeArchive): boolean {
@@ -116,11 +177,35 @@ export function platformFilesInstalled(artifact: SharedArtifact, archive: Runtim
   return !!files && filesUnchanged(artifact, archive, files)
 }
 
-function filesUnchanged(artifact: SharedArtifact, archive: RuntimeArchive, files: VerifiedFiles) {
+function filesUnchanged(
+  artifact: SharedArtifact,
+  archive: RuntimeArchive,
+  files: VerifiedFiles,
+  { silent = false }: { silent?: boolean } = {}
+) {
   const dir = artifactInstallDir(artifact, archive)
-  return [archive.entryFile, ...archive.supportFiles].every((name) => {
+  for (const name of [archive.entryFile, ...archive.supportFiles]) {
     const identity = fileIdentity(path.join(dir, name))
-    return !!identity && files[name]?.identity === identity
+    if (!identity) {
+      if (!silent) reportUnready(artifact, archive, 'file_missing', { file: name })
+      return false
+    }
+    const recorded = files[name]?.identity
+    if (!identityMatches(recorded, identity)) {
+      if (!silent) reportUnready(artifact, archive, 'identity_mismatch', { file: name, recorded, current: identity })
+      return false
+    }
+  }
+  clearUnready(artifact, archive)
+  return true
+}
+
+export function hasDriftedRuntimeReceipt(artifact: SharedArtifact): boolean {
+  const release = getRuntimeRelease(artifact)
+  if (!release) return false
+  return runtimeArchives(release).some((archive) => {
+    const files = readReceipt(artifact, archive, { silent: true })
+    return !!files && !filesUnchanged(artifact, archive, files, { silent: true })
   })
 }
 
@@ -129,33 +214,45 @@ async function recordFiles(
   artifact: SharedArtifact,
   archive: RuntimeArchive,
   { previous, signal }: { previous?: VerifiedFiles; signal?: AbortSignal }
-) {
+): Promise<boolean> {
   const dir = artifactInstallDir(artifact, archive)
   const files: VerifiedFiles = {}
   for (const name of [archive.entryFile, ...archive.supportFiles]) {
     const file = path.join(dir, name)
     const identity = fileIdentity(file)
     if (!identity) {
-      if (previous) return
+      if (previous) {
+        reportUnready(artifact, archive, 'restore_file_missing', { file: name })
+        return false
+      }
       throw new Error(`Missing or empty runtime file: ${name}`)
     }
     const old = previous?.[name]
-    const sha256 = old?.identity === identity ? old.sha256 : await hashFileSha256(file, signal)
-    if (previous && (!old || old.sha256 !== sha256)) return
+    const sha256 = identityMatches(old?.identity, identity) ? old!.sha256 : await hashFileSha256(file, signal)
+    if (previous && (!old || old.sha256 !== sha256)) {
+      reportUnready(artifact, archive, 'restore_hash_mismatch', { file: name })
+      return false
+    }
     if (identity !== fileIdentity(file)) throw new Error(`Runtime file changed during verification: ${name}`)
     files[name] = { identity, sha256 }
   }
   signal?.throwIfAborted()
   await writeFileAtomic(path.join(dir, receiptName), JSON.stringify({ release: releaseKey(artifact, archive), files }))
+  clearUnready(artifact, archive)
+  return true
 }
 
-export async function restoreRuntimeFiles(artifact: SharedArtifact) {
+export async function restoreRuntimeFiles(artifact: SharedArtifact): Promise<boolean> {
   const release = getRuntimeRelease(artifact)
-  if (!release) return
+  if (!release) return false
+  let restored = false
   for (const archive of runtimeArchives(release)) {
-    const files = readReceipt(artifact, archive)
-    if (files && !filesUnchanged(artifact, archive, files)) await recordFiles(artifact, archive, { previous: files })
+    const files = readReceipt(artifact, archive, { silent: true })
+    if (files && !filesUnchanged(artifact, archive, files, { silent: true })) {
+      if (await recordFiles(artifact, archive, { previous: files })) restored = true
+    }
   }
+  return restored
 }
 
 export async function installExtractedFiles(
@@ -264,6 +361,9 @@ export async function removeArtifact(artifact: SharedArtifact): Promise<void> {
         }
       } else {
         await fs.promises.rm(installDir, { recursive: true, force: true })
+      }
+      for (const key of lastUnreadyReason.keys()) {
+        if (key.startsWith(`${artifact.id}:`)) lastUnreadyReason.delete(key)
       }
       return
     } catch (error) {
