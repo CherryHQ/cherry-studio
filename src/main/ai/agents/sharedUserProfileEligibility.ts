@@ -41,7 +41,7 @@ export function sharedUserProfilePolicyFact(
   recipientChannelBound: boolean
 ): SharedUserProfilePolicyFact | null {
   const sourceAgentId = config?.shared_user_profile_source_agent_id
-  if (!sourceAgentId || config?.bootstrap_completed === true) return null
+  if (!sourceAgentId || config?.bootstrap_completed === true || config?.bootstrap_disabled === true) return null
   return {
     sourceAgentId,
     sourceEligible: isSharedUserProfileSourceEligible(sourceAgentId),
@@ -49,7 +49,16 @@ export function sharedUserProfilePolicyFact(
   }
 }
 
-/** Whether the config carries an unconfirmed recorded inheritance source. */
+/**
+ * Whether the config carries an unconfirmed recorded inheritance source. An
+ * explicit bootstrap opt-out (`bootstrap_disabled`) settles onboarding like
+ * completion for this purpose: no confirmation block runs, so there is no
+ * unconfirmed inherited profile to present, withhold, or rebuild for.
+ */
 export function hasUnconfirmedSharedUserProfileSource(config: AgentConfiguration | undefined): boolean {
-  return Boolean(config?.shared_user_profile_source_agent_id) && config?.bootstrap_completed !== true
+  return (
+    Boolean(config?.shared_user_profile_source_agent_id) &&
+    config?.bootstrap_completed !== true &&
+    config?.bootstrap_disabled !== true
+  )
 }

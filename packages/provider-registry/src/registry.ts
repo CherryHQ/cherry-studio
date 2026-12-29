@@ -1,10 +1,17 @@
 import { ModelIndex, ProviderModelIndex } from './registry-index'
-import { type LocalModelCatalog, type LocalModelRelease, LocalModelListSchema } from './schemas/local-model'
+import {
+  type LocalRuntimeCatalog,
+  type LocalModelCatalog,
+  type LocalModelRelease,
+  localModelListSchema,
+  LocalRuntimeListSchema
+} from './schemas/local-model'
 import { type ModelConfig, ModelListSchema } from './schemas/model'
 import type { ProviderConfig } from './schemas/provider'
 import { type ProviderModelOverride, ProviderModelListSchema } from './schemas/provider-models'
 
 export interface ModelSnapshot {
+  readonly localRuntimes?: LocalRuntimeCatalog
   readonly localModels?: LocalModelCatalog
   readonly models: { readonly version: string; readonly models: readonly ModelConfig[] }
   readonly providerModels: { readonly version: string; readonly overrides: readonly ProviderModelOverride[] }
@@ -29,10 +36,15 @@ export function parseModelSnapshot(input: {
   models: unknown
   providerModels: unknown
   localModels?: unknown
+  localRuntimes?: unknown
 }): ModelSnapshot {
+  const runtimes = input.localRuntimes === undefined ? undefined : LocalRuntimeListSchema.parse(input.localRuntimes)
   return {
+    ...(runtimes && { localRuntimes: runtimes }),
     models: ModelListSchema.parse(input.models),
-    ...(input.localModels !== undefined && { localModels: LocalModelListSchema.parse(input.localModels) }),
+    ...(input.localModels !== undefined && {
+      localModels: localModelListSchema(runtimes?.engineRuntimes).parse(input.localModels)
+    }),
     providerModels: ProviderModelListSchema.parse(input.providerModels)
   }
 }

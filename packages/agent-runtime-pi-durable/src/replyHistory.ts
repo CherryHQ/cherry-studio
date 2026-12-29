@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { UserEntry, type Cursor, type EntryId, type Storage } from '@earendil-works/pi-durable'
+import { UserEntry, type Cursor, type EntryId, type Storage, type SubmissionRecord } from '@earendil-works/pi-durable'
 
 import type { InputId, NativeInputId, Thread, ThreadId } from '@cherrystudio/agent-runtime'
 
@@ -15,7 +15,7 @@ export async function readDurableReply(
   inputs: readonly { inputId: InputId; nativeInputId?: NativeInputId }[]
 ) {
   const ctx = BACKGROUND_CONTEXT
-  const records = []
+  const records: Extract<SubmissionRecord, { type: 'input'; status: 'done' | 'unanswered' }>[] = []
   for (const input of inputs) {
     const result = await lookupSubmission(storage, thread, input.inputId, input.nativeInputId)
     const record = result?.record

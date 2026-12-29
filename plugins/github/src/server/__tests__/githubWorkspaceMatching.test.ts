@@ -13,7 +13,7 @@ import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings } from '../settings'
 
 function createMockVcs(reposByPath: Record<string, VcsRepository | null>): VcsProvider {
   return {
-    id: 'builtin.vcs',
+    id: 'cherry.git',
     detectRepository: vi.fn(async (cwd: string) => reposByPath[cwd] ?? null),
     getStatus: vi.fn(),
     listBranches: vi.fn(),

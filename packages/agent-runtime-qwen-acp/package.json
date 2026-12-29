@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-qwen-acp",
-  "version": "0.2.0",
+  "version": "0.3.2",
   "description": "qwen ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

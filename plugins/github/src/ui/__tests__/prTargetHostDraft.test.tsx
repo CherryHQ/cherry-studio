@@ -20,6 +20,7 @@ import { GitHubHeaderControl } from '../GitHubHeaderControl'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
 import { GitHubPrSummarySection } from '../GitHubPrSummarySection'
 import { IssueMarkdownBody } from '../IssueMarkdownBody'
+import { clearMockPluginQueries, emitMockPluginEvent, useMockPluginQuery } from './mockPluginQuery'
 
 const mockWorkspaceStatus = vi.fn()
 const mockPrDetail = vi.fn()
@@ -45,6 +46,7 @@ const eventListeners = new Set<(pluginId: string, event: string, payload: unknow
 
 function emitPluginEvent(pluginId: string, event: string, payload: unknown) {
   for (const listener of [...eventListeners]) listener(pluginId, event, payload)
+  emitMockPluginEvent({ pluginId, event, visibility: 'public' }, payload)
 }
 
 const mockRpcClient = {
@@ -108,6 +110,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async () => {
     },
     usePersistCache: <T,>(key: string, initial: T) =>
       [key === 'pr_agent_sessions' ? (mockSessionsByPr as unknown as T) : initial, vi.fn()] as const,
+    usePluginQuery: (opts: never) => useMockPluginQuery(opts),
     usePluginRpcClient: () => mockRpcClient,
     usePluginTranslation: () => ({ t: (key: string) => key })
   }
@@ -303,6 +306,7 @@ describe('GitHub UI C2/C3/C4 contracts', () => {
       }
     )
     clearAllGitHubUiCaches()
+    clearMockPluginQueries()
     setSelectedGitHubPr(null)
     mockSessionsByPr = {}
     eventListeners.clear()
@@ -476,7 +480,8 @@ describe('GitHub UI C2/C3/C4 contracts', () => {
     await waitFor(() => expect(screen.getByText('Enterprise GHE #42')).toBeTruthy())
     expect(screen.getByText('Public GitHub #42')).toBeTruthy()
     expect(mockInboxDetail).toHaveBeenCalledWith(
-      expect.objectContaining({ host: 'ghe.example.com', owner: 'corp', repo: 'app', number: 42 })
+      expect.objectContaining({ host: 'ghe.example.com', owner: 'corp', repo: 'app', number: 42 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
 
     fireEvent.click(screen.getByText('Enterprise GHE #42'))

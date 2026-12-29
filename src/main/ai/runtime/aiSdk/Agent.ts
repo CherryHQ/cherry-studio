@@ -21,6 +21,7 @@ import { isAbortError } from '@main/utils/error'
 import { usesAnthropicMessagesSdk } from '../../messages/anthropicThinking'
 import { ALL_MEDIA, routeToolResultMedia } from '../../messages/messageCapabilities'
 import { toModelMessages } from '../../messages/messageRules'
+import { fitModelMessagesToHardBodyLimit } from '../../messages/outboundMediaBudget'
 import type { AppProviderSettingsMap } from '../../types'
 import { getTerminalModelError } from '../../utils/retryError'
 import { serializeError } from '../../utils/serializeError'
@@ -152,9 +153,13 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
             params.toolResultMediaCapabilities ?? params.mediaCapabilities ?? ALL_MEDIA
           )
         : routedMessages
+      const finalMessages =
+        params.mediaBudget?.hardBodyLimit !== undefined
+          ? await fitModelMessagesToHardBodyLimit(preparedMessages, params.mediaBudget.hardBodyLimit)
+          : preparedMessages
 
-      if (!prepared && preparedMessages === options.messages) return undefined
-      return { ...prepared, ...(preparedMessages !== options.messages && { messages: preparedMessages }) }
+      if (!prepared && finalMessages === options.messages) return undefined
+      return { ...prepared, ...(finalMessages !== options.messages && { messages: finalMessages }) }
     }
     return createAgent<AppProviderSettingsMap, T, ToolSet>({
       providerId: params.providerId,
@@ -185,17 +190,23 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       await safeCall('onStart', hooks.onStart)
       signal?.throwIfAborted()
       const execution = await this.buildExecution(hooks)
+      const routedMessages =
+        'prompt' in input
+          ? undefined
+          : routeToolResultMedia(
+              input.messages,
+              this.params.mediaCapabilities ?? ALL_MEDIA,
+              this.params.toolResultMediaCapabilities ?? this.params.mediaCapabilities ?? ALL_MEDIA
+            )
+      const fittedMessages =
+        routedMessages && this.params.mediaBudget?.hardBodyLimit !== undefined
+          ? await fitModelMessagesToHardBodyLimit(routedMessages, this.params.mediaBudget.hardBodyLimit)
+          : routedMessages
       const generateInput =
         'prompt' in input
           ? { prompt: input.prompt, ...(signal && { abortSignal: signal }) }
           : {
-              // Same wire-media gate `stream()` applies: without it, structured tool-result
-              // media (images/audio) rides as JSON/base64 or is rejected on OpenAI/Ollama.
-              messages: routeToolResultMedia(
-                input.messages,
-                this.params.mediaCapabilities ?? ALL_MEDIA,
-                this.params.toolResultMediaCapabilities ?? this.params.mediaCapabilities ?? ALL_MEDIA
-              ),
+              messages: fittedMessages!,
               ...(signal && { abortSignal: signal })
             }
       const result = await (async () => {

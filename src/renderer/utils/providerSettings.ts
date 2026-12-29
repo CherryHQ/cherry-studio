@@ -10,3 +10,7 @@ export function isProviderSettingsListVisibleProvider(provider: Provider, hasIns
     (provider.id !== LOCAL_LLM_PROVIDER_ID || hasInstalledLocalModels)
   )
 }
+
+export function orderProvidersByStatus(providers: readonly Provider[]): Provider[] {
+  return [...providers.filter((provider) => provider.isEnabled), ...providers.filter((provider) => !provider.isEnabled)]
+}

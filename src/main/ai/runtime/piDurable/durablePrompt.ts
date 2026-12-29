@@ -121,7 +121,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
         // user profile (#25615).
         const inheritedProfileMaySuppress =
           Boolean(agent.configuration?.shared_user_profile_source_agent_id) &&
-          agent.configuration?.bootstrap_completed !== true
+          agent.configuration?.bootstrap_completed !== true &&
+          agent.configuration?.bootstrap_disabled !== true
         const { text, resources } = await builder.buildMemoriesContext(agentDataPath, {
           includeUserProfile: !shouldSuppressInheritedUserProfile(
             agent.configuration,

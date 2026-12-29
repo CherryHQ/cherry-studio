@@ -593,7 +593,8 @@ async function buildToolPermissions(
   // their output can still reach channel subscribers).
   const inheritedProfileMaySuppress =
     Boolean(agent.configuration?.shared_user_profile_source_agent_id) &&
-    agent.configuration?.bootstrap_completed !== true
+    agent.configuration?.bootstrap_completed !== true &&
+    agent.configuration?.bootstrap_disabled !== true
   const hooks = buildClaudeCodeHooks({
     sessionId: session.id,
     cwd,
@@ -634,7 +635,9 @@ async function buildToolPermissions(
     decisionToPermissionResult,
     snapshot: () => sessionState().getToolPolicySnapshot(session.id),
     interaction: () => application.get('AgentSessionRuntimeService').getInteractionState(session.id),
-    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit
+    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit,
+    resolveParentToolCallId: (agentId) =>
+      sessionState().peekToolApprovalEmitter(session.id)?.resolveParentToolCallId?.(agentId)
   })
 
   return {

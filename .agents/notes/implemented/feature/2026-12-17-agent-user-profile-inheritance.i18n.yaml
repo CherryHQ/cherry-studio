@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-17-agent-user-profile-inheritance.md
-2026-12-17-agent-user-profile-inheritance.md: 6ef818b67e9849950c025ae824d4f41c256f534b
-2026-12-17-agent-user-profile-inheritance.zh.md: 2ffa4c74392aae509676180bc425868ccdf1b441
+2026-12-17-agent-user-profile-inheritance.md: afc6d9774ecf848353b5d0f6274e77d76068dd90
+2026-12-17-agent-user-profile-inheritance.zh.md: fa286ac9ce6f7c6732cee54084d71fac8aca0ade

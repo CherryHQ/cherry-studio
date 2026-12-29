@@ -537,6 +537,28 @@ Always cite primary sources.`
       expect(context).not.toContain('apply the same user-profile corrections')
     })
 
+    it('injects no bootstrap and withholds nothing when bootstrap is opted out', async () => {
+      setupFiles({ [posix('/agent-data/USER.md')]: substantiveUser })
+
+      const { context, bootstrap } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent', bootstrap_disabled: true },
+        false,
+        posix('/agent-data'),
+        undefined,
+        undefined,
+        true,
+        false
+      )
+
+      // The opt-out suppresses the confirmation block entirely, and the
+      // Agent is settled like a completed one: channel sessions supply its
+      // own USER.md normally instead of withholding it forever.
+      expect(bootstrap).toBeUndefined()
+      expect(context).not.toContain('## Bootstrap Mode')
+      expect(context).not.toContain('deliberately not supplied')
+    })
+
     it('keeps the full Q&A when USER.md is only a template', async () => {
       setupFiles({
         [posix('/agent-data/USER.md')]: '# User\n\n## Name\n\nTodo: fill this in.'
@@ -579,6 +601,63 @@ Always cite primary sources.`
       )
 
       expect(bootstrap).toBeUndefined()
+    })
+  })
+
+  describe('bootstrap mode', () => {
+    it('honors explicit opt-out even after bootstrap is reset', async () => {
+      setupFiles({})
+      const { context } = await builder.buildPromptParts(posix('/workspace'), {
+        bootstrap_disabled: true,
+        bootstrap_completed: false
+      })
+      expect(context).not.toContain('## Bootstrap Mode')
+    })
+
+    it.each(['missing', 'empty'] as const)(
+      'honors explicit opt-out with no completion flag and %s SOUL.md',
+      async (soul) => {
+        setupFiles(soul === 'empty' ? { [posix('/workspace/SOUL.md')]: '' } : {})
+        const { context } = await builder.buildPromptParts(posix('/workspace'), {
+          bootstrap_disabled: true
+        })
+        expect(context).not.toContain('## Bootstrap Mode')
+      }
+    )
+
+    it('does not restart completed setup when the opt-out is turned off', async () => {
+      setupFiles({})
+      const { context } = await builder.buildPromptParts(posix('/workspace'), {
+        bootstrap_disabled: false,
+        bootstrap_completed: true
+      })
+      expect(context).not.toContain('## Bootstrap Mode')
+    })
+
+    it('honors an explicit reset over substantial SOUL.md when opt-out is off', async () => {
+      setupFiles({
+        [posix('/workspace/SOUL.md')]:
+          'I am a warm, direct assistant who gives concise answers and adapts to the user’s communication style.'
+      })
+      const { context } = await builder.buildPromptParts(posix('/workspace'), {
+        bootstrap_disabled: false,
+        bootstrap_completed: false
+      })
+      expect(context).toContain('## Bootstrap Mode')
+    })
+
+    it.each([
+      { soul: '', bootstrap: true },
+      { soul: '# Soul\n> Template only\n## Personality', bootstrap: true },
+      {
+        soul: 'I am a warm, direct assistant who gives concise answers and adapts to the user’s communication style.',
+        bootstrap: false
+      }
+    ])('preserves the SOUL fallback when opt-out is absent: $bootstrap', async ({ soul, bootstrap }) => {
+      setupFiles({ [posix('/workspace/SOUL.md')]: soul })
+      const { context } = await builder.buildPromptParts(posix('/workspace'))
+      if (bootstrap) expect(context).toContain('## Bootstrap Mode')
+      else expect(context).not.toContain('## Bootstrap Mode')
     })
   })
 

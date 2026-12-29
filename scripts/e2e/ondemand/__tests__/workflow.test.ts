@@ -43,6 +43,7 @@ it('keeps unrelated workflow diagnostics blocking the CI gate', () => {
   expect(Object.keys(config.paths).sort()).toEqual([
     '.github/workflows/backport-release-fixes.yml',
     '.github/workflows/plugin-release.yml',
+    '.github/workflows/plugin-schemas.yml',
     '.github/workflows/post-release.yml',
     '.github/workflows/prepare-release.yml',
     '.github/workflows/qa-ondemand.yml',
@@ -51,6 +52,7 @@ it('keeps unrelated workflow diagnostics blocking the CI gate', () => {
   ])
   const filters = config.paths['.github/workflows/qa-ondemand.yml'].ignore
   expect(config.paths['.github/workflows/plugin-release.yml'].ignore).toEqual(filters)
+  expect(config.paths['.github/workflows/plugin-schemas.yml'].ignore).toEqual(filters)
   expect(filters).toHaveLength(1)
   const ignored = new RegExp(filters[0])
   expect('unexpected key "queue" for "concurrency" section. expected one of "cancel-in-progress", "group"').toMatch(

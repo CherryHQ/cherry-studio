@@ -10,7 +10,11 @@ import type { AgentConfiguration } from '@shared/data/types/agent'
  * channel onboarding — neither was confirmed by the user for this Agent on
  * desktop. Once desktop bootstrap completes (`bootstrap_completed: true`)
  * the profile is this Agent's own, exactly like any base Agent's, and
- * channel sessions receive it as before. Callers pass an effective
+ * channel sessions receive it as before. An explicit bootstrap opt-out
+ * (`bootstrap_disabled: true`) settles it the same way: no confirmation
+ * will ever run, and deferred source content is never copied into this
+ * Agent's own `USER.md`, so whatever the file holds is this Agent's own
+ * desktop-written profile. Callers pass an effective
  * channel-linked flag: the session is channel-linked, or the Agent is
  * currently bound to a channel (whose headless runs can deliver output to
  * channel subscribers from desktop-classified sessions).
@@ -19,7 +23,12 @@ export function shouldSuppressInheritedUserProfile(
   config: AgentConfiguration | undefined,
   channelLinked: boolean
 ): boolean {
-  return channelLinked && Boolean(config?.shared_user_profile_source_agent_id) && config?.bootstrap_completed !== true
+  return (
+    channelLinked &&
+    Boolean(config?.shared_user_profile_source_agent_id) &&
+    config?.bootstrap_completed !== true &&
+    config?.bootstrap_disabled !== true
+  )
 }
 
 /**

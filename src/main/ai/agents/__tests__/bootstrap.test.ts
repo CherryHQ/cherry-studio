@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildBootstrapInstructions } from '../bootstrap'
+import { buildBootstrapInstructions, shouldSuppressInheritedUserProfile } from '../bootstrap'
 
 describe('buildBootstrapInstructions', () => {
   describe('when the agent already has a configured name', () => {
@@ -105,6 +105,22 @@ describe('buildBootstrapInstructions', () => {
       expect(prompt).toContain('**Learn about the user**')
       expect(prompt).toContain("Their name and how they'd like to be addressed")
       expect(prompt).not.toContain('**Confirm the inherited user profile**')
+    })
+  })
+
+  describe('shouldSuppressInheritedUserProfile', () => {
+    const sourceConfig = { shared_user_profile_source_agent_id: 'source-agent' }
+
+    it('suppresses only an unconfirmed recorded source in channel-linked sessions', () => {
+      expect(shouldSuppressInheritedUserProfile(sourceConfig, true)).toBe(true)
+      expect(shouldSuppressInheritedUserProfile(sourceConfig, false)).toBe(false)
+      expect(shouldSuppressInheritedUserProfile({}, true)).toBe(false)
+      expect(shouldSuppressInheritedUserProfile(undefined, true)).toBe(false)
+    })
+
+    it('lifts suppression once bootstrap completes or is explicitly opted out of', () => {
+      expect(shouldSuppressInheritedUserProfile({ ...sourceConfig, bootstrap_completed: true }, true)).toBe(false)
+      expect(shouldSuppressInheritedUserProfile({ ...sourceConfig, bootstrap_disabled: true }, true)).toBe(false)
     })
   })
 

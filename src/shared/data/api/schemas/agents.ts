@@ -102,6 +102,7 @@ export const AgentConfigurationSchema = z
      * `UpdateAgentSchema` and rejected/skipped by `AgentService` on update).
      */
     ever_channel_linked: z.boolean().optional(),
+    bootstrap_disabled: z.boolean().optional(),
     scheduler_enabled: z.boolean().optional(),
     scheduler_type: AgentSchedulerTypeSchema.optional(),
     scheduler_cron: z.string().optional(),
