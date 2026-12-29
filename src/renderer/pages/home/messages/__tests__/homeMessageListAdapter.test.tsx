@@ -941,10 +941,9 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
         await translating
       })
 
-      const expected = partial
-        ? [sourcePart, { type: 'data-translation', data: { content: partial, targetLanguage: 'en-us' } }]
-        : [sourcePart]
-      expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', expected)
+      expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', {
+        translation: partial ? { content: partial, targetLanguage: 'en-us' } : null
+      })
       expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
     }
   )

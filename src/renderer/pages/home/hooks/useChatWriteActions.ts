@@ -23,7 +23,7 @@ import type {
   Message as DbMessage
 } from '@shared/data/types/message'
 import { type UniqueModelId } from '@shared/data/types/model'
-import { createClearContextPart, hasClearContextPart } from '@shared/data/types/uiParts'
+import { createClearContextPart, hasClearContextPart, withTranslationPart } from '@shared/data/types/uiParts'
 
 import type { useTopicMessagesCache } from './useTopicMessagesCache'
 
@@ -278,10 +278,13 @@ export function useChatWriteActions(params: Params): Result {
   )
 
   const handleEditMessage = useCallback<ChatWriteActions['editMessage']>(
-    async (messageId, editedParts) => {
+    async (messageId, edit) => {
       await seedOptimisticBranch((items) => {
-        const patch = (msg: BranchMessagesResponse['items'][number]['message']) =>
-          msg.id === messageId ? { ...msg, data: { ...msg.data, parts: editedParts } } : msg
+        const patch = (msg: BranchMessagesResponse['items'][number]['message']) => {
+          if (msg.id !== messageId) return msg
+          const parts = Array.isArray(edit) ? edit : withTranslationPart(msg.data.parts, edit.translation)
+          return { ...msg, data: { ...msg.data, parts } }
+        }
         return items.map((item) => ({
           ...item,
           message: patch(item.message),
@@ -289,8 +292,11 @@ export function useChatWriteActions(params: Params): Result {
         }))
       })
       try {
-        await patchMessageTrigger({ params: { id: messageId }, body: { data: { parts: editedParts } } })
-        logger.info('Edited message', { messageId, partCount: editedParts.length })
+        await patchMessageTrigger({
+          params: { id: messageId },
+          body: Array.isArray(edit) ? { data: { parts: edit } } : edit
+        })
+        logger.info('Edited message', { messageId, partCount: Array.isArray(edit) ? edit.length : undefined })
       } catch (err) {
         await rollbackBranch()
         throw err

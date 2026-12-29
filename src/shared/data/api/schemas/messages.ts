@@ -15,6 +15,7 @@ import {
   MessageSnapshotSchema,
   MessageStatusSchema
 } from '@shared/data/types/message'
+import { TranslationPartDataSchema } from '@shared/data/types/uiParts'
 
 // ============================================================================
 // DTOs
@@ -74,6 +75,8 @@ export type ReserveBranchDto = z.infer<typeof ReserveBranchSchema>
 export const UpdateMessageSchema = z.strictObject({
   /** Updated message content */
   data: MessageDataSchema.optional(),
+  /** Replace the inline translation on the current message. Null removes it. */
+  translation: TranslationPartDataSchema.nullable().optional(),
   /** Move message to new parent */
   parentId: z.string().nullable().optional(),
   /** Change siblings group */

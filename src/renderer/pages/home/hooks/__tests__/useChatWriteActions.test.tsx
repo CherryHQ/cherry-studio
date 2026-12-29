@@ -22,6 +22,7 @@ vi.mock('@renderer/services/messageUiStateCache', () => ({
 }))
 
 import type { Topic } from '@renderer/types/topic'
+import type { Message } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import { useChatWriteActions } from '../useChatWriteActions'
@@ -409,6 +410,21 @@ describe('useChatWriteActions — first-turn delete', () => {
 
 describe('useChatWriteActions — edit message', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('applies streamed translations to the latest cached reply without sending its source back', async () => {
+    const { actions, cache } = renderActions([uiMsg('m1', 'assistant', 'u1')])
+    const translation = { content: 'Translated', targetLanguage: 'en-us' }
+    await actions.editMessage('m1', { translation })
+
+    const edited = { type: 'text', text: 'Saved edit' }
+    const message = { id: 'm1', data: { parts: [edited] } } as Message
+    const patch = vi.mocked(cache.seedOptimisticBranch).mock.calls[0][0]
+    expect(patch([{ message }])[0].message.data.parts).toEqual([
+      edited,
+      { type: 'data-translation', data: translation }
+    ])
+    expect(cache.patchMessageTrigger).toHaveBeenCalledWith({ params: { id: 'm1' }, body: { translation } })
+  })
 
   it('optimistically patches branch messages and persists edited parts', async () => {
     const editedParts = [{ type: 'text', text: 'edited' }]
