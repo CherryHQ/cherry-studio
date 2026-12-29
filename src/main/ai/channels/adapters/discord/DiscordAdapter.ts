@@ -572,11 +572,14 @@ class DiscordAdapter extends ChannelAdapter {
     const { text, imageUrls, fileAttachments } = this.parseMessageContent(msg)
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
+    using delivery = this.reserveInbound(chatId)
     if (isSlashCommand(text)) {
       if (text.startsWith('/whoami')) {
         await this.sendWhoami(chatId)
         return
       }
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
       this.emit('command', {
         chatId,
@@ -601,6 +604,8 @@ class DiscordAdapter extends ChannelAdapter {
         if (downloaded.length > 0) files = downloaded
       }
 
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('message', {
         chatId,
         userId: msg.author.id,
@@ -715,7 +720,10 @@ class DiscordAdapter extends ChannelAdapter {
     }
 
     // For /new, /compact, /help — ACK with deferred response, then emit command
+    using delivery = this.reserveInbound(chatId)
     await this.ackInteraction(interaction)
+    if (delivery.previous) await delivery.previous
+    if (this.shouldStop) return
 
     this.emit('command', {
       chatId,

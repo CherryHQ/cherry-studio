@@ -11,7 +11,7 @@ import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
-import { mcpToolTitle } from '@shared/utils/mcp'
+import { isHostedMcpServer, mcpToolTitle } from '@shared/utils/mcp'
 
 import { getRequestContext } from '../context'
 import { createMcpInputSchema } from '../mcpSchema'
@@ -121,7 +121,7 @@ export async function syncMcpToolsToRegistry(
   reg: ToolRegistry = registry,
   opts: SyncMcpToolsToRegistryOptions = {}
 ): Promise<void> {
-  const { items: activeServers } = mcpServerService.list({ isActive: true })
+  const activeServers = mcpServerService.list({ isActive: true }).items.filter((server) => !isHostedMcpServer(server))
   const selectedToolIds = opts.selectedToolIds
   const targetNamespaces = new Set<string>()
   const activeNamespaces = new Set(activeServers.map((server) => namespaceForServer(server.id)))
@@ -145,7 +145,9 @@ export async function syncMcpToolsToRegistry(
     if (selectedToolIds && freshNames.size === selectedToolIds.size) break
     const namespace = namespaceForServer(server.id)
     try {
-      const enabledTools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
+      const enabledTools = application
+        .get('McpCatalogService')
+        .listTools(server.id, { audience: 'model', includeDisabled: false })
       const scopedTools = selectedToolIds ? enabledTools.filter((tool) => selectedToolIds.has(tool.id)) : enabledTools
       if (!selectedToolIds || scopedTools.length > 0) targetNamespaces.add(namespace)
       const freshEntries: ToolEntry[] = []

@@ -519,6 +519,23 @@ describe('useChatWriteActions — regenerate', () => {
     )
   })
 
+  it('ignores a second click during a paused reply retry and allows another attempt after failure', async () => {
+    const paused = uiMsg('a1', 'assistant', 'u1', false, 'paused')
+    paused.metadata.modelId = 'provider::model-a'
+    const { actions } = renderActions([uiMsg('u1', 'user', 'vroot'), paused])
+    const pending = Promise.withResolvers<void>()
+    streamOpen.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ reservedMessages: [] })
+
+    const first = actions.regenerate('a1')
+    const duplicate = actions.regenerate('a1')
+    expect(streamOpen).toHaveBeenCalledTimes(1)
+    pending.reject(new Error('offline'))
+    await expect(first).rejects.toThrow('offline')
+    await duplicate
+    await actions.regenerate('a1')
+    expect(streamOpen).toHaveBeenCalledTimes(2)
+  })
+
   it('retries a failed assistant in place through Main and seeds the fresh attempt identity', async () => {
     const failedAssistant = uiMsg('a1', 'assistant', 'u1', false, 'error')
     failedAssistant.metadata.modelId = 'provider::model-a'

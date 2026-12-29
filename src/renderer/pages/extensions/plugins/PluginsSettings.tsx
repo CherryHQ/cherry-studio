@@ -64,6 +64,7 @@ interface PluginCatalogRowProps {
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
+  readonly updateBadgeLabel?: string
   readonly skillsBadgeLabel?: string
   readonly mcpBadgeLabel?: string
   readonly onOpenDetail: (pluginId: string) => void
@@ -78,6 +79,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
   buttonLabel,
   pending,
   builtinBadgeLabel,
+  updateBadgeLabel,
   skillsBadgeLabel,
   mcpBadgeLabel,
   onOpenDetail,
@@ -132,6 +134,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                     {builtinBadgeLabel}
                   </Badge>
                 )}
+                {updateBadgeLabel && <Badge variant="secondary">{updateBadgeLabel}</Badge>}
                 {skillsBadgeLabel && (
                   <Badge
                     variant="secondary"
@@ -309,6 +312,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
             buttonLabel={entry.buttonLabel}
             pending={pendingIds.has(entry.item.id)}
             builtinBadgeLabel={builtinBadgeLabel}
+            updateBadgeLabel={
+              entry.item.official?.pending &&
+              t('extensions.install.official.update.pending', { version: entry.item.official.pending.version })
+            }
             skillsBadgeLabel={
               skillsCount > 0 ? t('settings.plugins.skillsCountBadge', { count: skillsCount }) : undefined
             }

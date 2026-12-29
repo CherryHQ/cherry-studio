@@ -5,13 +5,19 @@ import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 
 import type { PowerShellOperations } from '@earendil-works/pi-coding-agent'
+import type { BashToolOptions } from '@earendil-works/pi-durable/tools'
+import type { Parser, Tree } from '@vscode/tree-sitter-wasm'
 
+import { createCommandParser, initializeCommandParser } from '@main/ai/utils/shellGrammar'
 import { isWin } from '@main/core/platform'
 import { getBinarySearchDirs, getBinaryShimsDir, mergeBinaryExecutionEnv, mergeTieredPath } from '@main/utils/binaryEnv'
 import { getManagedPowerShellDirs, resolveWindowsPowerShellExecutable } from '@main/utils/windowsPowerShell'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
 const EXIT_STDIO_GRACE_MS = 100
+const BASH_OUTPUT_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>'])
+const MAX_BASH_REDIRECT_INPUT = 65_536
+const BASH_REDIRECT_BUDGET_MS = 200
 const POWERSHELL_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command'] as const
 const UTF8_OUTPUT_PREFIX = 'try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n'
 // Keep Windows PowerShell 5.1 stderr semantics compatible with Pi's powershell tool (#8842 upstream).
@@ -213,6 +219,52 @@ export function buildPiLoginPathPrefix(
   platform: NodeJS.Platform = process.platform
 ): string | undefined {
   return platform !== 'win32' && loginPath ? `export PATH="$PATH":${quoteShellWord(loginPath)}` : undefined
+}
+
+// Git Bash creates a literal file for cmd.exe's NUL device. Only change bare output destinations.
+async function redirectWindowsBashNul(command: string): Promise<string> {
+  if (command.length > MAX_BASH_REDIRECT_INPUT || !/>\|?[ \t]*nul(?=$|[\s;&|<>()])/i.test(command)) return command
+
+  let parser: Parser | undefined
+  let tree: Tree | null = null
+  try {
+    await initializeCommandParser()
+    parser = createCommandParser('bash')
+    const deadline = performance.now() + BASH_REDIRECT_BUDGET_MS
+    tree = parser.parse(command, undefined, { progressCallback: () => performance.now() > deadline })
+    if (!tree || tree.rootNode.hasError) return command
+    const parts: string[] = []
+    let cursor = 0
+    for (const redirect of tree.rootNode.descendantsOfType('file_redirect')) {
+      if (performance.now() > deadline) return command
+      const target = redirect?.childForFieldName('destination')
+      if (target?.text.toLowerCase() !== 'nul') continue
+      const operator = redirect?.children.find((child) => child && !child.isNamed)?.text
+      if (!operator || !BASH_OUTPUT_REDIRECTS.has(operator)) continue
+      parts.push(command.slice(cursor, target.startIndex), '/dev/null')
+      cursor = target.endIndex
+    }
+    return parts.length ? parts.join('') + command.slice(cursor) : command
+  } catch {
+    // A failed compatibility pass must not interrupt an otherwise valid command.
+    return command
+  } finally {
+    tree?.delete()
+    parser?.delete()
+  }
+}
+
+export function buildPiBashOptions(
+  loginPath: string | undefined,
+  platform: NodeJS.Platform = process.platform
+): BashToolOptions {
+  if (platform !== 'win32') return { commandPrefix: buildPiLoginPathPrefix(loginPath, platform) }
+
+  return {
+    async prepare(execution) {
+      execution.command = await redirectWindowsBashNul(execution.command)
+    }
+  }
 }
 
 export function mergePiShellExecutionEnv(env: NodeJS.ProcessEnv): Record<string, string> {

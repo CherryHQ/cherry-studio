@@ -2,13 +2,7 @@ import i18n, { type i18n as I18nInstance } from 'i18next'
 import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  type Disposable,
-  toDisposable,
-  assertValidPluginId,
-  PluginError,
-  PluginErrorCode
-} from '@cherrystudio/plugin-sdk'
+import { type Disposable, toDisposable, assertValidPluginId } from '@cherrystudio/plugin-sdk'
 import {
   getPluginI18nNamespace,
   normalizePluginLocale,
@@ -23,7 +17,7 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { pluginCommandHost } from '@renderer/services/command'
 
-import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
+import { activateUiPlugin, type UiModule } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
 import { clearPluginUiPersistCache as clearIsolatedPluginUiPersistCache } from './pluginUiPersistCache'
 import { clearPluginUiSharedCache } from './pluginUiSharedCache'
@@ -300,17 +294,6 @@ export class UiPluginRegistry {
   registerPlugin(module: UiPluginModule, { enabled = true } = {}): Disposable {
     if (!isDefinedUiPlugin(module)) throw new Error('Unvalidated UI module')
     assertValidPluginId(module.id)
-    return this.install(module, enabled)
-  }
-
-  registerManifest(source: unknown, activate?: Activate): Disposable {
-    const module = parseUiManifest(source)
-    if ((module.execution !== 'trusted-worker' && activate) || (module.actions?.commands.length && !activate))
-      throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Invalid manifest loader')
-    return this.install({ ...module, activate }, true)
-  }
-
-  private install(module: UiModule, enabled: boolean) {
     const { id } = module
     if (this.modules.has(id)) throw new Error(`UI plugin "${id}" is already registered`)
     if (enabled) this.activate(module)
@@ -384,7 +367,7 @@ export class UiPluginRegistry {
         return
       }
       const module = source ? parseUiManifest(source) : undefined
-      if (module?.id === id && module.execution !== 'trusted-worker') this.activate(module)
+      if (module?.id === id) this.activate(module)
       else if (this.modules.has(id)) this.publish(id)
     } catch (error) {
       if (this.revisions.get(id) !== current) return

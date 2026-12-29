@@ -43,7 +43,6 @@ interface VersionControlSlots {
 /** A single activation publishes the entire set together. Page code belongs to an isolated guest. */
 export interface SurfaceDeclaration {
   readonly versionControl?: VersionControlSlots
-  readonly routes?: readonly { readonly id: string }[]
   readonly launchpad?: readonly (LaunchpadSlot & Artwork & { readonly route: string })[]
   readonly panel?: PanelSlot & Artwork & { readonly titleKey: string; readonly requiresWorkspace?: boolean }
   /** Labels are keys in these flat language bundles or literal text without a bundle. */
@@ -88,6 +87,7 @@ export interface SurfaceSnapshot {
 }
 
 export interface SurfacePageRequest {
+  /** Plugin-defined destination in the packaged apps/index.html document. */
   readonly route: string
   readonly target: SurfaceAction['target']
   readonly scope?: SurfaceScope

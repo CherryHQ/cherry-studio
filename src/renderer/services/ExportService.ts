@@ -11,6 +11,7 @@ import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
+import { dataApiService } from '@data/DataApiService'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { getProviderLabelKey } from '@renderer/i18n/label'
@@ -215,6 +216,14 @@ const sanitizeReasoningContent = (content: string): string => {
   })
 }
 
+// A custom provider id is not a translation key; its configured name lives in provider settings.
+const getProviderExportName = async (providerId: string): Promise<string> => {
+  const labelKey = getProviderLabelKey(providerId, '')
+  if (labelKey) return i18n.t(labelKey)
+  const provider = await dataApiService.get(`/providers/${providerId}`).catch(() => undefined)
+  return provider?.name || providerId
+}
+
 const getRoleText = async (
   role: string,
   modelName?: string,
@@ -238,13 +247,13 @@ const getRoleText = async (
       // Author-first (mirrors the on-screen header); model is secondary when the author is known.
       assistantText += author?.name ? `${authorLabel} | ${modelName}` : modelName
       if (showModelProviderInMarkdown && providerId) {
-        const providerDisplayName = i18n.t(getProviderLabelKey(providerId), { defaultValue: providerId })
+        const providerDisplayName = await getProviderExportName(providerId)
         assistantText += ` | ${providerDisplayName}`
         return assistantText
       }
       return assistantText
     } else if (showModelProviderInMarkdown && providerId) {
-      const providerDisplayName = i18n.t(getProviderLabelKey(providerId), { defaultValue: providerId })
+      const providerDisplayName = await getProviderExportName(providerId)
       assistantText += `${authorLabel} | ${providerDisplayName}`
       return assistantText
     }
@@ -413,9 +422,12 @@ const convertMessageToMarkdown = async (
     attributeModel,
     footnotePrefix
   )
+  // Without blank lines the first source joins the answer's last block, and the `---` after a
+  // message turns the last source into a heading.
+  const citationSection = citation && `\n${citation}\n`
   return exportReasoning
-    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-    : [titleSection, '', contentSection, citation].join('\n')
+    ? [titleSection, '', reasoningSection, contentSection, citationSection].join('\n')
+    : [titleSection, '', contentSection, citationSection].join('\n')
 }
 
 export const messageToMarkdown = async (

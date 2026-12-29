@@ -4,6 +4,10 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) removes the unused GitHub UI entry and gives the Worker ID one source. The [page decision](../simplification/2026-12-30-official-plugin-page-entry.md) gives destinations to the plugin. Explicit placements, verified artwork and user preferences remain required.
+
+The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
+
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) removes implicit panels and launchers. The host still owns placement and user overrides.
 
 The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
@@ -14,7 +18,7 @@ The first packaged GitHub build showed a puzzle piece above Git in Create projec
 
 ## Current behavior and evidence
 
-The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](../../../../plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
+The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
 
 | Probe | Result |
 | --- | --- |
@@ -44,7 +48,7 @@ A **route** names a packaged destination. Several entries can open it. Changing 
 
 1. One active owner per contribution. Only the host attaches controls to the window. A declaration cannot grant execution rights.
 2. Apply the user's saved choice before an explicit contribution default, then the slot default. The registry orders entries once. Overview participation is explicit and independent of panel order.
-3. A badge, summary, settings section or workspace source can stand alone without a page. A page requires a declared route and verified HTML. A summary alone creates neither a launcher nor a panel.
+3. A badge, summary, settings section or workspace source can stand alone without a page. A panel or launcher requires a verified `apps/index.html`. A summary alone creates neither a launcher nor a panel.
 4. Package artwork, a repository avatar and a semantic icon in a document have separate sources. No image or saved preference identifies a live business target.
 
 ## Lifecycle, failure, and recovery
@@ -66,11 +70,11 @@ flowchart TD
   Entry -->|Repository choice| Wizard[Workspace wizard]
   View -->|Bound selection| Gate[Host checks current target]
   Entry -->|Explicit page| Gate
-  Gate -->|Valid route| Page[Isolated WebView]
+  Gate -->|Authorized destination| Page[Isolated WebView with apps/index.html]
   Gate -->|Stale| Refresh[Refresh and wait for a new gesture]
 ```
 
-Validate the candidate set before replacing its owner. A duplicate contribution or missing declared page rejects the candidate. Keep the previous generation only while authorized. Missing optional artwork falls back locally. On disable or replacement, retire views, bindings, choice handles and page callers together. Retain catalog identity and preferences. An accepted clone or Agent turn continues under its own owner.
+Validate the candidate set before replacing its owner. A duplicate contribution or missing required document rejects the candidate. Keep the previous generation only while authorized. Missing optional artwork falls back locally. On disable or replacement, retire views, bindings, choice handles and page callers together. Retain catalog identity and preferences. An accepted clone or Agent turn continues under its own owner.
 
 ## Falsifiable assumptions and revisit conditions
 
@@ -91,7 +95,6 @@ The server registers one group. The window attaches host-owned renderers to exis
 ```ts
 ctx.registerSurfaces({
   declaration: {
-    routes: [{ id: 'detail' }],
     badge: { id: 'pr-status', labelKey: 'sidebar.badge.pr_status.label', order: 20, defaultVisible: false },
     summary: { id: 'github-pr-summary', labelKey: 'details.pr.list_title', icon: 'pull-request' },
     panel: { id: 'github-pr', titleKey: 'panel.title', order: 40, overview: { order: 40 }, requiresWorkspace: true },
@@ -105,7 +108,7 @@ The server supplies the repository choices. A single scoped read feeds the badge
 
 ### Slot defaults and package assets
 
-- The wizard uses registry order. New declarations opt in to panels and can omit routes entirely. The host validates every declared page and action target.
+- The wizard uses registry order. A plugin opts into panels and launchers separately. The host checks the document and action bindings. The plugin resolves the destination.
 - The catalog reads `displayName`, optional `description` and the default logo from the verified package even when disabled. The plugin ID supplies a missing name.
 - GitHub bundles `icon.svg`, `pr-review.svg` and `issues.svg` in `com.cherryai.studio/assets/`. The [adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) resolves declared images from the verified archive, then the plugin logo and the host fallback. Semantic glyphs remain available for controls. A declaration cannot supply arbitrary paths, remote brand URLs or HTML.
 - Settings and the wizard use the same account-level guidance with localized descriptions. Missing CLI, signed out and temporary errors have distinct recovery instructions. The host can recheck status without a session and never executes the displayed commands.
@@ -113,7 +116,7 @@ The server supplies the repository choices. A single scoped read feeds the badge
 
 ## Compatibility and migration
 
-The [publication contract](2026-12-27-plugin-ui-surfaces.md) retains activation, scoped reads, page approval and accepted work. The desktop excludes both implementations from registration and bundling. Active packages publish their entries. The host rejects legacy slot labels and route flags. Only explicit `panel` and `launchpad` entries create those placements. New fields require a compatible host range.
+The [publication contract](2026-12-27-plugin-ui-surfaces.md) retains activation, scoped reads, page approval and accepted work. The desktop excludes both implementations from registration and bundling. Active packages publish their entries. The host rejects legacy slot labels and route tables. Only explicit `panel` and `launchpad` entries create those placements. New fields require a compatible host range.
 
 Pins, badge choices and overview layout stay scoped to their original plugin and contribution IDs. A new address uses its own defaults. Existing repositories stay at their host-owned paths. The host does not copy old preferences, credentials, grants or storage across owners. This narrows the earlier [distribution migration](2026-12-18-official-plugin-distribution-and-server.md) and replaces only the GitHub bootstrap in the [Git integration decision](../feature/2026-12-03-git-github-plugins.md).
 
@@ -131,11 +134,11 @@ Both plugins need compatible signed releases in the public catalog before deskto
 
 The [desktop replay](https://github.com/CherryHQ/cherry-studio/pull/30637/artifacts/1) uses a temporary signing key, local catalog, fixture CLI and a fresh profile. It proves the install and activation paths, not public availability.
 
-- AC1 — `SurfacePublication.test.ts` publishes a badge, summary, settings section or workspace source independently with no HTML, refuses navigation and rejects a missing declared page.
+- AC1 — `SurfacePublication.test.ts` publishes a badge, summary, settings section or workspace source independently with no HTML, refuses navigation and rejects a missing required document.
 - AC2 — `build.test.ts` and `PluginSurfaceSlots.test.tsx` check packaged artwork and per-entry fallback. In the [desktop comparisons](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1) Git appears first, GitHub shows its logo and the disabled entry retains its identity. Both server and approved Worker runs used the same slot IDs.
 - AC3 — `PluginSurfaceSlots.test.tsx` checks badge defaults, panel title, workspace availability and independent overview order. With no selection the panel probe showed the summary and opened zero pages. Opting in showed PR 42 with two failed checks from the shared reading.
 - AC4 — The trial build rejects desktop imports of GitHub. `PluginRegistryService.test.ts` checks the registered servers and separate repository and worktree roots. A fresh profile shows Git without GitHub. Preferences stay with the original owner.
 - AC5 — GitHub's `surfaces.test.ts` distinguishes missing CLI, signed out and temporary errors. Recheck after login showed the private repository and avatar. `WorkspaceSelector.test.tsx` preserves a manual icon and `PluginSurfaceSlots.test.tsx` drops a choice on account reset.
-- AC6 — The host opens explicitly declared pages and rejects implicit placements. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and the independent Worker grant. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) with and without the grant.
+- AC6 — The host opens pages through explicit placements and rejects implicit ones. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and the independent Worker grant. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) with and without the grant.
 - AC7 — `PluginManagerService.test.ts` rejects cancelled, expired and cross-window previews. The [installer trace](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1) showed only catalog requests before Download. Install left the switch off until explicit enablement.
 - AC8 — Incompatible releases were filtered before download. Missing and invalid catalogs offered no package. Retry loaded the restored signed fixture. Disable and restart did not restore GitHub.

@@ -1,5 +1,19 @@
 # @cherrystudio/agent-runtime-kimi-acp
 
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @cherrystudio/agent-runtime-acp@0.3.3
+
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [[`571af00`](https://github.com/CherryHQ/cherry-studio/commit/571af0084335b496e16b2c60a3b496508af24fb2)]:
+  - @cherrystudio/agent-runtime-acp@0.3.2
+
 ## 0.3.2
 
 ### Patch Changes

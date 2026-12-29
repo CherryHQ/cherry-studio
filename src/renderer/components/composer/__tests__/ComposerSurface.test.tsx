@@ -203,6 +203,8 @@ vi.mock('@renderer/components/RichEditor/useRichTextEditorKernel', () => ({
     const editor = {
       isDestroyed: false,
       isEditable: true,
+      on: vi.fn(),
+      off: vi.fn(),
       get isFocused() {
         return mocks.editorIsFocused
       },

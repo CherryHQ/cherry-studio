@@ -9,6 +9,7 @@
  * and talking to them.
  */
 
+import { APICallError } from '@ai-sdk/provider'
 import {
   createJsonErrorResponseHandler,
   createJsonResponseHandler,
@@ -133,12 +134,21 @@ function getErrorType(error: unknown) {
   return error instanceof Error ? error.name : typeof error
 }
 
+function getApiErrorStatusCode(error: unknown): number | undefined {
+  return APICallError.isInstance(error) ? error.statusCode : undefined
+}
+
+function isOptionalEndpointNotImplemented(error: unknown): boolean {
+  return getApiErrorStatusCode(error) === 404
+}
+
 function handleOptionalModelListFailure<T>(
   error: unknown,
   options: { throwOnError?: boolean } | undefined,
-  context: Record<string, string>
+  context: Record<string, string>,
+  canRecoverInStrictMode = false
 ): { data: T[] } {
-  if (options?.throwOnError) {
+  if (options?.throwOnError && !canRecoverInStrictMode) {
     throw error
   }
 
@@ -146,9 +156,11 @@ function handleOptionalModelListFailure<T>(
 }
 
 function recoverOptionalModelListFailure<T>(error: unknown, context: Record<string, string>): { data: T[] } {
+  const statusCode = getApiErrorStatusCode(error)
   logger.warn('Optional model list endpoint failed; continuing with primary models', {
     ...context,
-    errorType: getErrorType(error)
+    errorType: getErrorType(error),
+    ...(statusCode !== undefined ? { statusCode } : {})
   })
   return { data: [] }
 }
@@ -863,10 +875,15 @@ const ppioFetcher: ModelFetcher = {
         responseSchema: OpenAIModelsResponseSchema,
         abortSignal: signal
       }).catch((error) =>
-        handleOptionalModelListFailure<OpenAIModelResponseItem>(error, options, {
-          providerId: provider.id,
-          endpoint: 'ppio-embedding-models'
-        })
+        handleOptionalModelListFailure<OpenAIModelResponseItem>(
+          error,
+          options,
+          {
+            providerId: provider.id,
+            endpoint: 'ppio-embedding-models'
+          },
+          isOptionalEndpointNotImplemented(error)
+        )
       ),
       getFromApi({
         url: `${baseUrl}/models?model_type=reranker`,
@@ -874,10 +891,15 @@ const ppioFetcher: ModelFetcher = {
         responseSchema: OpenAIModelsResponseSchema,
         abortSignal: signal
       }).catch((error) =>
-        handleOptionalModelListFailure<OpenAIModelResponseItem>(error, options, {
-          providerId: provider.id,
-          endpoint: 'ppio-reranker-models'
-        })
+        handleOptionalModelListFailure<OpenAIModelResponseItem>(
+          error,
+          options,
+          {
+            providerId: provider.id,
+            endpoint: 'ppio-reranker-models'
+          },
+          isOptionalEndpointNotImplemented(error)
+        )
       )
     ])
     warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
