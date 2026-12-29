@@ -1194,6 +1194,9 @@ export class CodexSessionHost extends LocalConnection {
     if (this.active) await this.waitForTurn()
     await this.session?.close()
     await this.releasePool?.()
+    const overlay = this.skillOverlayLease
+    this.skillOverlayLease = undefined
+    await overlay?.dispose().catch(() => {})
     this.clearSubagentState(true)
   }
   protected override dispose() {

@@ -70,15 +70,12 @@ export async function prepareAcpChatLaunch(
       const gateway: AcpChatGateway = {
         async dispose() {
           lease.dispose()
-          await Promise.allSettled([
-            configured
-              ?.dispose()
-              .catch((error: unknown) => logger.warn('Failed to remove ACP gateway configuration', { error })),
-            skillOverlayLease?.dispose()
-          ])
+          await configured
+            ?.dispose()
+            .catch((error: unknown) => logger.warn('Failed to remove ACP gateway configuration', { error }))
         }
       }
-      return { launch, gateway, contextWindow: model.contextWindow, skillMountFallback }
+      return { launch, gateway, skillOverlayLease, contextWindow: model.contextWindow, skillMountFallback }
     } catch (error) {
       lease.dispose()
       await skillOverlayLease?.dispose()
@@ -91,7 +88,7 @@ export async function prepareAcpChatLaunch(
     await Promise.allSettled([modelBinding?.dispose(), skillOverlayLease?.dispose()])
     throw error
   })
-  const leases = [prepared?.gateway, modelBinding, skillOverlayLease].filter((lease) => lease !== undefined)
+  const leases = [prepared?.gateway, modelBinding].filter((lease) => lease !== undefined)
   const gateway: AcpChatGateway | undefined = leases.length
     ? {
         dispose: async () => {
@@ -103,6 +100,7 @@ export async function prepareAcpChatLaunch(
   return {
     launch,
     gateway,
+    skillOverlayLease,
     contextWindow: prepared?.gateway?.contextWindow ?? modelBinding?.contextWindow,
     mode: prepared?.mode,
     skillMountFallback
