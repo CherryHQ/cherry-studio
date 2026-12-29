@@ -253,15 +253,17 @@ export function parseOrEntry(raw: unknown): CherryMeta | null {
   if (out.includes('image')) caps.add('image-generation')
   if (out.includes('audio')) caps.add('audio-generation')
 
+  // "-1" marks a router that has no fixed price of its own: https://openrouter.ai/docs/guides/overview/models
+  const input = +(m.pricing?.prompt || -1)
+  const output = +(m.pricing?.completion || 0)
+
   return dropUndef({
     capabilities: caps.size ? [...caps] : undefined,
     inputModalities: inp.filter((x) => MODALITY.has(x)),
     outputModalities: out.filter((x) => MODALITY.has(x)),
     contextWindow: m.context_length,
     name: m.name,
-    pricing: m.pricing?.prompt
-      ? { input: usd(+m.pricing.prompt * 1e6)!, output: usd(+(m.pricing.completion || 0) * 1e6)! }
-      : undefined
+    pricing: input >= 0 && output >= 0 ? { input: usd(input * 1e6)!, output: usd(output * 1e6)! } : undefined
   }) as CherryMeta
 }
 
@@ -400,6 +402,15 @@ export function finalizeMeta(m: CherryMeta): CherryMeta {
     return rest
   }
   return m
+}
+
+/**
+ * Lay a hand-listed creator model over the upstream row. Hand-listed fields always win, so an upstream
+ * output limit is checked again against the context window the row ends up with.
+ */
+export function overlayManualModel(upstream: CherryMeta, manual: CherryMeta): CherryMeta {
+  const contextWindow = manual.contextWindow ?? upstream.contextWindow
+  return { ...finalizeMeta({ ...upstream, contextWindow }), ...manual }
 }
 
 // ── raw upstream API shapes ───────────────────────────────────────────────────

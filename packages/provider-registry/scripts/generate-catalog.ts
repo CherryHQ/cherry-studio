@@ -48,6 +48,7 @@ import {
   ModelsDevApiSchema,
   type OpenRouterApi,
   OpenRouterApiSchema,
+  overlayManualModel,
   parseMdEntry,
   parseOpenRouterReasoning,
   parseOrEntry,
@@ -438,7 +439,12 @@ function buildModels(index: Index, claimed: Map<string, string>): Map<string, an
     for (const lm of creator.models ?? []) {
       const id = canonOf(lm.id)
       const existing = models.get(id) ?? { id, ownedBy: creator.id, metadata: {} }
-      models.set(id, { ...existing, ...lm, id, ownedBy: creator.id, metadata: existing.metadata ?? {} })
+      models.set(id, {
+        ...overlayManualModel(existing, lm),
+        id,
+        ownedBy: creator.id,
+        metadata: existing.metadata ?? {}
+      })
     }
   }
   // Creator profile regexes are the membership authority. Upstream sometimes

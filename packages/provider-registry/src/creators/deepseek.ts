@@ -22,6 +22,8 @@ export default defineCreator({
   modelsDevProviders: ['deepseek'],
   idPrefixes: ['deepseek'],
   models: [
+    // Vercel also lists a "-thinking" twin that folds into this ID and would otherwise supply the name.
+    { id: 'deepseek-v3-2', name: 'DeepSeek V3.2' },
     // DeepSeek publishes one V4 effort table; keep it authoritative over stale upstream vocabularies.
     {
       id: 'deepseek-v4-flash',
