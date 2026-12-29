@@ -58,6 +58,49 @@ describe('toMcpServerFields', () => {
     })
 
     expect(toMcpServerFields(values).headers).toEqual({})
+    expect(toMcpServerFields(values).oauth).toEqual({})
+  })
+
+  it('round-trips oauth form fields and clears empty values to an empty oauth object', () => {
+    const defaults = toMcpFormDefaultValues({
+      id: '8a1c65fc-a999-4106-9ed2-4b64c6d5ed73',
+      name: 'OAuth server',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com/mcp',
+      oauth: {
+        clientId: 'cid-1',
+        clientSecret: 'sec-1',
+        callbackPort: 8080,
+        scopes: 'read write',
+        authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+      },
+      isActive: false
+    })
+
+    expect(defaults).toMatchObject({
+      oauthClientId: 'cid-1',
+      oauthClientSecret: 'sec-1',
+      oauthCallbackPort: 8080,
+      oauthScopes: 'read write',
+      oauthAuthServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+    })
+
+    expect(
+      toMcpServerFields({
+        ...stdioFormValues({ serverType: 'streamableHttp', baseUrl: 'https://mcp.example.com/mcp', command: '' }),
+        oauthClientId: ' cid-1 ',
+        oauthClientSecret: 'sec-1',
+        oauthCallbackPort: 8080,
+        oauthScopes: ' read write ',
+        oauthAuthServerMetadataUrl: ' https://auth.example.com/.well-known/openid-configuration '
+      }).oauth
+    ).toEqual({
+      clientId: 'cid-1',
+      clientSecret: 'sec-1',
+      callbackPort: 8080,
+      scopes: 'read write',
+      authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+    })
   })
 })
 
@@ -146,6 +189,36 @@ describe('buildMcpSchema', () => {
     expect(result.error?.issues).toContainEqual(
       expect.objectContaining({ path: ['command'], message: 'settings.mcp.command' })
     )
+  })
+
+  it('rejects non-HTTPS oauthAuthServerMetadataUrl and accepts empty optional oauthCallbackPort', () => {
+    const schema = buildMcpSchema((key) => key)
+    const invalidUrl = schema.safeParse(
+      stdioFormValues({
+        serverType: 'streamableHttp',
+        baseUrl: 'https://mcp.example.com/mcp',
+        command: '',
+        oauthAuthServerMetadataUrl: 'http://insecure.example.com/meta'
+      })
+    )
+    expect(invalidUrl.success).toBe(false)
+    expect(invalidUrl.error?.issues).toContainEqual(
+      expect.objectContaining({
+        path: ['oauthAuthServerMetadataUrl'],
+        message: 'settings.mcp.oauth.authServerMetadataUrlInvalid'
+      })
+    )
+
+    const emptyPort = schema.safeParse(
+      stdioFormValues({
+        serverType: 'streamableHttp',
+        baseUrl: 'https://mcp.example.com/mcp',
+        command: '',
+        oauthCallbackPort: '' as unknown as undefined
+      })
+    )
+    expect(emptyPort.success).toBe(true)
+    if (emptyPort.success) expect(emptyPort.data.oauthCallbackPort).toBeUndefined()
   })
 })
 
