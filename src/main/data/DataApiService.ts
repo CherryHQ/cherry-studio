@@ -28,6 +28,7 @@ import { BaseService, DependsOn, Injectable, ServicePhase } from '@main/core/lif
 import { Phase } from '@main/core/lifecycle'
 
 import { apiHandlers, ApiServer, IpcAdapter } from './api'
+import { installDataApiDomainEventProjector } from './domainEventProjector'
 
 const logger = loggerService.withContext('DataApiService')
 
@@ -51,9 +52,10 @@ export class DataApiService extends BaseService {
 
   protected async onInit(): Promise<void> {
     try {
-      // Setup IPC adapter and register for automatic lifecycle cleanup
+      // Setup IPC adapter and post-commit domain event projector for automatic lifecycle cleanup
       this.ipcAdapter.setup()
       this.registerDisposable(this.ipcAdapter)
+      this.registerDisposable(installDataApiDomainEventProjector())
 
       this.logSystemInfo()
     } catch (error) {
