@@ -23,6 +23,8 @@ export interface ComposerFollowupQueueItem {
   payload: ComposerQueuedMessagePayload
   sending?: true
   editing?: true
+  /** Typed image-limit rejection retained after a failed drain (#20030). */
+  rejection?: { limit: number; count: number }
 }
 
 export interface ComposerFollowupQueueSnapshot {

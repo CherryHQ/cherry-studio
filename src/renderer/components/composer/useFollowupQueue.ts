@@ -17,6 +17,8 @@ export interface FollowupQueueItem {
   id: string
   editing?: true
   sending?: true
+  /** Typed image-limit rejection retained after a failed main drain (#20030). */
+  rejection?: { limit: number; count: number }
   /** Serialized draft (text + tokens) — drives the dock preview and edit-restore. */
   draft: ComposerSerializedDraft
   /** Send-ready payload (text + parts + files/models) captured at enqueue time. */
@@ -79,6 +81,7 @@ function materializeItem(item: {
   draft: ComposerFollowupDraft
   payload: ComposerQueuedMessagePayload
   sending?: true
+  rejection?: { limit: number; count: number }
 }): FollowupQueueItem {
   const attachments = (item.payload.attachments ?? []).map((attachment) => ({
     ...attachment,

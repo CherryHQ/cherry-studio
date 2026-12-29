@@ -3711,6 +3711,7 @@ describe('remote agent access', () => {
         'snow',
         'deepagents',
         'junie',
+        'mimocode',
         CodeCli.DEEPSEEK_HARNESS
       ])
 

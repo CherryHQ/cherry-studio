@@ -268,6 +268,10 @@ export class AgentSessionForkOperations {
               ?.row.id
           : undefined
         orphanedContexts = agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
+        // `nativeEdit` marks a fork-owned retained prefix (no history replay)
+        // as opposed to a segment-handoff edit whose prefix replays under the
+        // branch context reserved inside `persist` (Claude fork results carry
+        // no contextId, so `nativeContextId` alone cannot distinguish the two).
         const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit)
         if (resources) {
           const preferredKind = agent && isLiveRuntimeKind(agent.type) ? agent.type : undefined
