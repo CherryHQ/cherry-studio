@@ -460,11 +460,26 @@ describe('remote agent session management (#30655)', () => {
   })
 
   it('rejects agent.sessions.setWorkspace with CONFLICT when leaving a non-empty unshared system workspace', async () => {
-    await call('agent.sessions.setWorkspace', {
+    const switched = await call('agent.sessions.setWorkspace', {
       sessionId,
       workspace: { kind: 'system' }
     })
+    const systemWorkspaceId = switched.session.workspaceId
     fake.workspaceStorage.hasSystemWorkspaceUserContentsSync.mockReturnValue(true)
+
+    await expect(
+      call('agent.sessions.setWorkspace', {
+        sessionId,
+        workspace: { kind: 'registered', id: 'nonexistent-workspace' }
+      })
+    ).rejects.toMatchObject({ data: { reason: 'NOT_FOUND' } })
+
+    await expect(
+      call('agent.sessions.setWorkspace', {
+        sessionId,
+        workspace: { kind: 'registered', id: systemWorkspaceId }
+      })
+    ).rejects.toMatchObject({ data: { reason: 'NOT_FOUND' } })
 
     await expect(
       call('agent.sessions.setWorkspace', {

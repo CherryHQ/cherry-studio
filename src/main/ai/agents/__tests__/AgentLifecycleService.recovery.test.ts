@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -30,6 +31,7 @@ describe('Agent lifecycle startup reconciliation', () => {
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
     vi.useFakeTimers()
     scheduler = new SchedulerService()
     jobs = new JobManager()
@@ -62,6 +64,7 @@ describe('Agent lifecycle startup reconciliation', () => {
     await scheduler._doStop()
     vi.restoreAllMocks()
     vi.useRealTimers()
+    MockApplicationUtils.resetServices()
     BaseService.resetInstances()
   })
 

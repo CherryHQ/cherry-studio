@@ -12,6 +12,7 @@ import {
   initAgentWorkbenchTabGroupsStore
 } from '@data/services/agentWorkbenchTabGroupsStore'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
@@ -428,6 +429,11 @@ export class AgentLifecycleService extends BaseService {
             : current.workspace.type === 'user' && current.workspaceId === source.workspaceId
         agentSessionService.assertWorkspaceChangeAllowed(id)
         if (unchanged) return current
+        const assertTargetWorkspaceValid = () => {
+          if (source.type === AGENT_WORKSPACE_TYPE.USER) {
+            agentWorkspaceService.getById(source.workspaceId)
+          }
+        }
         const assertSystemWorkspaceSwitchable = () => {
           if (current.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM || source.type !== AGENT_WORKSPACE_TYPE.USER) {
             return
@@ -440,9 +446,11 @@ export class AgentLifecycleService extends BaseService {
             throw new AgentSessionWorkspaceNotEmptyError()
           }
         }
+        assertTargetWorkspaceValid()
         assertSystemWorkspaceSwitchable()
         const updated = await application.get('AgentSessionRuntimeService').changeWorkspace(id, () =>
           application.get('TerminalService').changeWorkspace(id, () => {
+            assertTargetWorkspaceValid()
             assertSystemWorkspaceSwitchable()
             return agentSessionService.setWorkspace(id, source)
           })

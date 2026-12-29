@@ -135,7 +135,6 @@ export const defaultServiceInstances = {
   IpcApiService: mockIpcApiService,
   NotificationService: mockNotificationService,
   JobManager: mockJobManager,
-  AiStreamManager: { isWriteQuiesced: false },
   CodeCliService: {
     openTerminal: vi.fn(async () => ({ success: true })),
     readConfigFiles: vi.fn(async (targets: readonly CliConfigTarget[]) =>

@@ -597,6 +597,20 @@ describe(`workspace storage protocol (${process.platform})`, () => {
       expect(service.hasSystemWorkspaceUserContentsSync(dir)).toBe(true)
       await rm(path.join(dir, 'subdir'), { recursive: true })
 
+      await mkdir(path.join(dir, '.localized'))
+      await writeFile(path.join(dir, '.localized', 'important.pdf'), 'pdf')
+      expect(service.hasSystemWorkspaceUserContentsSync(dir)).toBe(true)
+      await rm(path.join(dir, '.localized'), { recursive: true })
+
+      const outsideDir = await mkdtemp(path.join(os.tmpdir(), 'workspace-meta-symlink-'))
+      try {
+        await symlink(outsideDir, path.join(dir, '.DS_Store'), 'junction')
+        expect(service.hasSystemWorkspaceUserContentsSync(dir)).toBe(true)
+        await rm(path.join(dir, '.DS_Store'), { recursive: true, force: true })
+      } finally {
+        await rm(outsideDir, { recursive: true, force: true })
+      }
+
       const sidecarOnly = path.join(root, '2026-10-14', 'sidecar-only')
       await writeFile(`${sidecarOnly}.tar.gz`, 'archive')
       expect(service.hasSystemWorkspaceUserContentsSync(sidecarOnly)).toBe(true)
@@ -648,9 +662,15 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     it('returns false when the workspace path traverses a symlink', async () => {
       const outside = await mkdtemp(path.join(os.tmpdir(), 'workspace-health-outside-'))
       try {
+        await mkdir(path.join(outside, 'session'))
         const link = path.join(root, 'linked-health')
         await symlink(outside, link, 'junction')
         expect(await service.isHealthyActiveSystemWorkspace(path.join(link, 'session'))).toBe(false)
+
+        const leafLink = path.join(root, '2026-10-14', 'linked-session')
+        await mkdir(path.dirname(leafLink), { recursive: true })
+        await symlink(outside, leafLink, 'junction')
+        expect(await service.isHealthyActiveSystemWorkspace(leafLink)).toBe(false)
       } finally {
         await rm(outside, { recursive: true, force: true })
       }

@@ -1948,6 +1948,52 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       }
     })
 
+    it('rejects unknown or spoofed system workspace IDs with NOT_FOUND before checking non-empty system workspace', async () => {
+      const created = await lifecycle.reuseOrCreateSession({ agentId: 'agent', workspace: { type: 'system' } })
+      await mkdir(created.session.workspace.path, { recursive: true })
+      await writeFile(path.join(created.session.workspace.path, 'important.pdf'), 'precious user document')
+
+      await expect(
+        lifecycle.setSessionWorkspace(created.session.id, { type: 'user', workspaceId: 'missing' })
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+
+      await expect(
+        lifecycle.setSessionWorkspace(created.session.id, {
+          type: 'user',
+          workspaceId: created.session.workspaceId
+        })
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    })
+
+    it('reports NOT_FOUND when the target user workspace is deleted during TerminalService.changeWorkspace even if files appear', async () => {
+      const originalTerminal = application.get('TerminalService')
+      const systemDir = workspacePath(root, 'system')
+      await rm(path.join(systemDir, 'output.txt'), { force: true })
+      const targetWorkspaceId = 'ephemeral-user'
+      const targetDir = path.join(root, '2026-10-12', targetWorkspaceId)
+      await mkdir(targetDir, { recursive: true })
+      dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: targetWorkspaceId, name: targetWorkspaceId, type: 'user', path: targetDir, orderKey: 'a9' })
+        .run()
+
+      MockApplicationUtils.setService('TerminalService', {
+        ...originalTerminal,
+        changeWorkspace: async (_id: string, operation: () => unknown) => {
+          dbh.db.delete(agentWorkspaceTable).where(eq(agentWorkspaceTable.id, targetWorkspaceId)).run()
+          await writeFile(path.join(systemDir, 'late-file.txt'), 'written during teardown')
+          return operation()
+        }
+      })
+      try {
+        await expect(
+          lifecycle.setSessionWorkspace('system', { type: 'user', workspaceId: targetWorkspaceId })
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      } finally {
+        MockApplicationUtils.setService('TerminalService', originalTerminal)
+      }
+    })
+
     it('allows switching away from an empty or OS-metadata-only system workspace and from a shared non-empty system workspace', async () => {
       const originalTerminal = application.get('TerminalService')
       MockApplicationUtils.setService('TerminalService', {

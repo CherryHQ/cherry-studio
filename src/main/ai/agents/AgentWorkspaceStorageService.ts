@@ -464,8 +464,8 @@ export class AgentWorkspaceStorageService extends BaseService {
       }
     }
     try {
-      const entries = readdirSync(workspacePath)
-      return entries.some((entry) => !IGNORED_SYSTEM_WORKSPACE_METADATA.has(entry))
+      const entries = readdirSync(workspacePath, { withFileTypes: true })
+      return entries.some((entry) => !IGNORED_SYSTEM_WORKSPACE_METADATA.has(entry.name) || !entry.isFile())
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
       logger.warn('Failed to inspect system workspace directory contents', { workspace: workspacePath, error })
