@@ -74,6 +74,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
+import { mergeEnvironment } from '@main/utils/env'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
@@ -126,7 +127,11 @@ import {
 } from '../fallbackSystemPrompt'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
-import { buildLocalAgentSkillPromptAppendix, expandCustomLocalSkillPrompt } from '../localAgentSkillMount'
+import {
+  buildLocalAgentSkillPromptAppendix,
+  expandCustomLocalSkillPrompt,
+  isLocalAgentSystemWorkspace
+} from '../localAgentSkillMount'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import type {
   AgentRuntimeInput,
@@ -473,6 +478,11 @@ export async function closeAllAcpWarmResources(): Promise<void> {
   await Promise.all([acpWarmProcessPool.closeAll(), acquireSharedAcp.closeIdle()])
 }
 
+function workspaceLaunchConfig(config: LocalAgentRuntime, cwd: string): LocalAgentRuntime {
+  if (config.presetId !== 'opencode' || !isLocalAgentSystemWorkspace(cwd)) return config
+  return { ...config, env: mergeEnvironment(config.env, { OPENCODE_DISABLE_PROJECT_CONFIG: '1' }) }
+}
+
 /**
  * Option A prewarm: launches the ACP CLI process and runs `initialize` without
  * opening a session (`session/new`), so the first user message skips cold spawn
@@ -530,7 +540,7 @@ async function runPrewarmAcpConnection(input: {
   let prewarmUsageId: string | undefined
   try {
     const { modelBinding, ...launch } = await resolveAcpLaunch(
-      bypassArgs ? { ...config, args: [...bypassArgs] } : config,
+      workspaceLaunchConfig(bypassArgs ? { ...config, args: [...bypassArgs] } : config, cwd),
       controller.signal,
       'session',
       { bindModel: false }
@@ -980,7 +990,7 @@ export class AcpConnection extends LocalConnection {
     const signature = preset?.chatConfigSignature?.(this.config, undefined, this.target.sessionModelOverride)
     const liveModelSignature = preset?.chatConfigSignature?.(this.config, true, this.target.sessionModelOverride)
     const { launch, gateway, mode, contextWindow, skillMountFallback } = await prepareAcpChatLaunch(
-      this.config,
+      workspaceLaunchConfig(this.config, cwd),
       this.sessionId,
       this.abort.signal,
       this.launchBypass,

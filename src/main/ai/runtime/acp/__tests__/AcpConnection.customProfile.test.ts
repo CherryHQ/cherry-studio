@@ -60,6 +60,7 @@ const wirePath = process.argv[3]
 const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n')
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
 const pendingPermissionResolvers = new Map()
+appendFileSync(wirePath, JSON.stringify({ method: 'project-config', params: { disabled: process.env.OPENCODE_DISABLE_PROJECT_CONFIG } }) + '\\n')
 
 function requestToolPermission(reqId, title) {
   return new Promise((resolve) => {
@@ -151,6 +152,7 @@ describe('AcpConnection custom local profile wire payloads', () => {
   afterEach(async () => {
     await Promise.all(connections.splice(0).map((connection) => connection.close()))
     MockApplicationUtils.resetServices()
+    vi.unstubAllEnvs()
     vi.clearAllMocks()
     await rm(cwd, { recursive: true, force: true })
   })
@@ -164,9 +166,9 @@ describe('AcpConnection custom local profile wire payloads', () => {
       .map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> })
   }
 
-  function makeConnection(mode: 'native' | 'fallback' | 'permission-probe', sessionId: string) {
+  function makeConnection(mode: 'native' | 'fallback' | 'permission-probe', sessionId: string, presetId = 'devin') {
     const config: LocalAgentConfiguration = {
-      presetId: 'devin',
+      presetId,
       enabled: true,
       executableOverride: process.execPath,
       args: [scriptPath, mode, wirePath],
@@ -177,6 +179,21 @@ describe('AcpConnection custom local profile wire payloads', () => {
     connections.push(connection)
     return connection
   }
+
+  it.each([
+    { system: true, expected: '1' },
+    { system: false, expected: undefined }
+  ])('limits OpenCode project discovery only in managed workspaces (system=$system)', async ({ system, expected }) => {
+    vi.stubEnv('OPENCODE_DISABLE_PROJECT_CONFIG', undefined)
+    mocks.acquireCapability.mockResolvedValue({ leases: [], dispose: vi.fn(async () => {}) })
+    const workspace = await mkdtemp(path.join(cwd, 'session-'))
+    if (!system) vi.mocked(application.getPath).mockReturnValue(path.join(cwd, 'system'))
+    const connection = makeConnection('native', 'opencode-session', 'opencode')
+    await connection.start(workspace)
+    const entry = (await readWire()).find((frame) => frame.method === 'project-config')
+    expect(entry).toBeDefined()
+    expect(entry?.params?.disabled).toBe(expected)
+  })
 
   it('sends native systemPrompt and HTTP MCP when advertised', async () => {
     const dispose = vi.fn(async () => {})
