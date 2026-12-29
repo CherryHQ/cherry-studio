@@ -3,7 +3,7 @@ import { redoDepth, undoDepth } from '@tiptap/pm/history'
 import { EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
-import { EditorContent, type NodeViewProps } from '@tiptap/react'
+import { EditorContent, type NodeViewProps, useEditorState } from '@tiptap/react'
 import type { TFunction } from 'i18next'
 import {
   Check,
@@ -397,6 +397,7 @@ export interface ComposerSurfaceProps {
   isInputHistoryActive?: boolean
   onInputHistoryNavigate?: (direction: InputHistoryDirection) => boolean
   editingState?: ComposerSurfaceEditingState
+  editingFollowup?: boolean
   getToolLaunchers?: () => ComposerToolLauncher[]
   toolLaunchersVersion?: number
   resolveSkillMarker?: (marker: string) => ComposerDraftToken | null | undefined
@@ -739,6 +740,7 @@ export default function ComposerSurfaceRuntime({
   isInputHistoryActive = false,
   onInputHistoryNavigate,
   editingState,
+  editingFollowup,
   getToolLaunchers,
   toolLaunchersVersion,
   resolveSkillMarker,
@@ -2177,6 +2179,8 @@ export default function ComposerSurfaceRuntime({
     }
   })
 
+  const editorEmpty = useEditorState({ editor, selector: ({ editor }) => editor?.isEmpty })
+
   useEffect(() => {
     editorRef.current = editor
   }, [editor])
@@ -2759,8 +2763,14 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           )}
-          <ComposerFocusShortcut focus={focusEditor} editable={editable} />
         </div>
+        <ComposerFocusShortcut
+          focus={focusEditor}
+          editable={editable}
+          inputRef={frameRef}
+          editorEmpty={editorEmpty ?? undefined}
+          draft={{ text, tokens, draftTokens, filesCount, editingState, editingFollowup }}
+        />
         {/* Keep the trailing actions container mounted at one child index across compact transitions so
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
 
