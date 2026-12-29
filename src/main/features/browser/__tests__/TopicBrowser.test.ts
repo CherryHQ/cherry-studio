@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { session, webContents } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,6 +44,7 @@ describe('topic browser ownership and cancellation', () => {
   afterEach(async () => {
     await service._doStop()
     vi.useRealTimers()
+    MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
   })
 
@@ -410,13 +412,22 @@ describe('topic browser ownership and cancellation', () => {
     const control = topicControl()
     const abort = new AbortController()
     const cancelled = new Error('cancelled by user')
+    const findBrowserOwner = vi.fn(async () => windowId)
+    MockApplicationUtils.setService('ConversationNavigationService', { findBrowserOwner })
+    const send = vi.mocked(application.get('IpcApiService').send)
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    send.mockClear()
+    broadcast.mockClear()
     const pending = control.run((controller) => controller.getSession(), abort.signal)
     await vi.waitFor(() =>
-      expect(application.get('IpcApiService').broadcast).toHaveBeenCalledWith(
+      expect(send).toHaveBeenCalledWith(
+        windowId,
         'browser.guest.ensure_requested',
         expect.objectContaining({ scope: 'topic', sessionId: topicId })
       )
     )
+    expect(findBrowserOwner).toHaveBeenCalledWith(topicId, expect.any(AbortSignal))
+    expect(broadcast).not.toHaveBeenCalledWith('browser.guest.ensure_requested', expect.anything())
     abort.abort(cancelled)
     const next = listTabs(control)
     await expect(pending).rejects.toBe(cancelled)

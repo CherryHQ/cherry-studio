@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { loggerService } from '@logger'
 import { clearConversationLocate, requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
 import { findConversationTab, getConversationSidebarApp } from '@renderer/utils/conversationNavigation'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
@@ -47,7 +48,11 @@ export function useConversationNavigationOwner({
   const pendingNavigationsRef = useRef(new Map<string, PendingNavigation>())
   const previousTabIdsRef = useRef(new Set(tabs.map((tab) => tab.id)))
 
-  useIpcOn('navigation.conversation_ownership_requested', ({ requestId, target, activeOnly }) => {
+  useIpcOn('navigation.conversation_ownership_requested', ({ requestId, target, activeOnly, browserOwner }) => {
+    if (browserOwner) {
+      reportOwnership(requestId, topicBrowserRuntimeService.hasOwner(target.conversationId))
+      return
+    }
     const candidates = activeOnly ? tabs.filter((tab) => tab.id === activeTabId) : tabs
     reportOwnership(requestId, findConversationTab(candidates, target) !== undefined)
   })

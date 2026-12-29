@@ -123,6 +123,7 @@ export type NavigationEventSchemas = {
     requestId: string
     target: ConversationNavigationTarget
     activeOnly?: boolean
+    browserOwner?: boolean
   }
   // Directed to exactly one selected owner/destination. The renderer confirms the
   // committed result through `navigation.report_conversation_ownership` above.

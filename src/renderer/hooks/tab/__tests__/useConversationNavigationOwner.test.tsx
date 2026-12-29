@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
+import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
@@ -33,6 +34,26 @@ describe('useConversationNavigationOwner', () => {
   beforeEach(() => {
     mocks.handlers.clear()
     vi.clearAllMocks()
+  })
+
+  it('reports a browser runtime owner without requiring a visible conversation tab', () => {
+    topicBrowserRuntimeService.declare('topic-1', 'old-tab')
+    try {
+      renderHook(() =>
+        useConversationNavigationOwner({ tabs: [], activeTabId: '', openTab: vi.fn(), setActiveTab: vi.fn() })
+      )
+      emit('navigation.conversation_ownership_requested', {
+        requestId: 'browser-check',
+        target: { conversationType: 'assistant', conversationId: 'topic-1' },
+        browserOwner: true
+      })
+      expect(mocks.request).toHaveBeenLastCalledWith('navigation.report_conversation_ownership', {
+        requestId: 'browser-check',
+        ownsTarget: true
+      })
+    } finally {
+      topicBrowserRuntimeService.close('topic-1')
+    }
   })
 
   it.each([

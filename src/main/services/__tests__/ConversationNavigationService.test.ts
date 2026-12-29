@@ -67,6 +67,19 @@ describe('ConversationNavigationService', () => {
     service = new ConversationNavigationService()
   })
 
+  it('selects one browser runtime owner even when two windows report ownership', async () => {
+    const owner = service.findBrowserOwner('topic-1', new AbortController().signal)
+    const requestId = ownershipRequestId()
+    expect(mocks.send).toHaveBeenCalledWith('main-1', 'navigation.conversation_ownership_requested', {
+      requestId,
+      target: { conversationType: 'assistant', conversationId: 'topic-1' },
+      browserOwner: true
+    })
+    service.reportOwnership(requestId, 'main-1', true)
+    service.reportOwnership(requestId, 'sub-1', true)
+    await expect(owner).resolves.toBe('sub-1')
+  })
+
   it.each([WindowType.Main, WindowType.SubWindow])('detects an active task only in the focused %s', async (type) => {
     let focused = true
     mocks.getWindowInfosByType.mockImplementation((candidate: WindowType) =>

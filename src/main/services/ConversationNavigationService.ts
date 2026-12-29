@@ -115,6 +115,25 @@ export class ConversationNavigationService extends BaseService {
     return false
   }
 
+  public async findBrowserOwner(topicId: string, signal: AbortSignal): Promise<WindowId | undefined> {
+    const target: ConversationNavigationTarget = { conversationType: 'assistant', conversationId: topicId }
+    while (!this.isStopping) {
+      signal.throwIfAborted()
+      const snapshot = await this.queryOwners(getFullChromeWindowInfos(), target, false, true)
+      signal.throwIfAborted()
+      if (!snapshot || this.isStopping) return undefined
+      const liveWindows = getFullChromeWindowInfos()
+      if (liveWindows.every((window) => snapshot.respondingWindowIds.includes(window.id))) {
+        const owner = liveWindows
+          .filter((window) => snapshot.ownerWindowIds.includes(window.id))
+          .sort(compareWindowPriority)[0]
+        if (owner) return owner.id
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, OWNERSHIP_RETRY_DELAY_MS))
+    }
+    return undefined
+  }
+
   protected onStop(): void {
     this.isStopping = true
     this.cancelOwnershipQueries()
@@ -259,7 +278,8 @@ export class ConversationNavigationService extends BaseService {
   private queryOwners(
     windows: WindowInfo[],
     target: ConversationNavigationTarget,
-    activeOnly = false
+    activeOnly = false,
+    browserOwner = false
   ): Promise<({ requestId: string } & OwnershipSnapshot) | null> {
     const requestId = `conversation-navigation:${this.nextRequestId++}`
     if (windows.length === 0) {
@@ -281,7 +301,8 @@ export class ConversationNavigationService extends BaseService {
         application.get('IpcApiService').send(window.id, 'navigation.conversation_ownership_requested', {
           requestId,
           target,
-          ...(activeOnly ? { activeOnly: true } : {})
+          ...(activeOnly ? { activeOnly: true } : {}),
+          ...(browserOwner ? { browserOwner: true } : {})
         })
       }
     })
