@@ -5,6 +5,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { messageHandlers } from '@data/api/handlers/messages'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
@@ -15,6 +16,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
   notifyDataApiDataChangeMock: vi.fn()
@@ -2350,6 +2352,26 @@ describe('MessageService', () => {
         .where(eq(chatMessageFileRefTable.sourceId, message.id))
       expect(refs).toHaveLength(1)
       expect(refs[0]).toMatchObject({ fileEntryId: fileId, sourceId: message.id, role: 'attachment' })
+    })
+
+    it('preserves tool results when an edit echoes their previews, including repeated call IDs', async () => {
+      const topicId = 'topic-edit-tool-previews'
+      const files = ['019606a0-0000-7000-8000-00000000fa08', '019606a0-0000-7000-8000-00000000fa09']
+      await seedTopicWithRoot(topicId)
+      for (const file of files) await seedFileEntry(file)
+      const tools = files.map((file) => partsWithPersistedToolOutput(file).parts![1])
+      const { id } = messageService.create(topicId, { role: 'assistant', status: 'success', data: { parts: tools } })
+
+      const previews = projectMessagePartsForRenderer(tools, topicId, id)
+      expect(previews[0]).toMatchObject({ output: { $deferredToolResult: { messageId: id } } })
+      const text = { type: 'text' as const, text: 'Edited answer' }
+      const body = { data: { parts: [text, ...previews] } }
+      const reply = await messageHandlers['/messages/:id'].PATCH({ params: { id }, query: undefined, body })
+
+      expect(messageService.getById(id).data.parts).toEqual([text, ...tools])
+      expect(reply).toMatchObject(body)
+      const refs = dbh.db.select().from(chatMessageFileRefTable).where(eq(chatMessageFileRefTable.sourceId, id)).all()
+      expect(refs.map((ref) => ref.fileEntryId).sort()).toEqual(files)
     })
 
     it('writes a tool_output ref for a persisted tool-output envelope', async () => {

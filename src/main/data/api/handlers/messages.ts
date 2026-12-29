@@ -94,7 +94,7 @@ export const messageHandlers: HandlersFor<MessageSchemas> = {
 
     PATCH: async ({ params, body }) => {
       const parsed = UpdateMessageSchema.parse(body)
-      return messageService.update(params.id, parsed)
+      return projectChatMessageForRenderer(messageService.update(params.id, parsed))
     },
 
     DELETE: async ({ params, query }) => {
