@@ -1,6 +1,7 @@
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
+import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
@@ -10,6 +11,7 @@ import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { hasHandledEventWakeDelivery, recordPaEventSubscriptionReceipt } from '@data/services/paQuietHours'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
+import { reconcilePaQuietHoursRuntime } from '@main/ai/agents/paQuietHoursRuntime'
 import {
   finishManagedScheduleTurn,
   reconcileManagedScheduleTurn,
@@ -161,6 +163,23 @@ export class AgentSessionDeliveryService extends BaseService {
         else this.kick(sessionId)
       })
     )
+    trackSubscription(
+      agentService.onAgentUpdated(({ agentId, updates }) => {
+        if (this.isShuttingDown || this.isWriteQuiesced || !updates.configuration) return
+        const db = application.getExisting('DbService')
+        if (!db) return
+        const global = personalAssistantService.getGlobalBindingTx(db.getDb(), 'empty')
+        if (global?.agentId === agentId) reconcilePaQuietHoursRuntime()
+      })
+    )
+    const power = application.getExisting('PowerService')
+    if (power?.onResume) {
+      trackSubscription(
+        power.onResume(() => {
+          if (!this.isShuttingDown && !this.isWriteQuiesced) reconcilePaQuietHoursRuntime()
+        })
+      )
+    }
     for (const sessionId of recoverSessionDeliveries()) this.suppressedSessionIds.add(sessionId)
   }
 
@@ -168,6 +187,7 @@ export class AgentSessionDeliveryService extends BaseService {
     await application.get('AgentSessionRuntimeService').whenStartupRecoverySettles()
     if (this.isShuttingDown) return
     this.recoveryReady = true
+    reconcilePaQuietHoursRuntime()
     await this.sweepAssignments()
     this.registerInterval(() => {
       if (this.isShuttingDown || this.isWriteQuiesced) return
@@ -177,6 +197,7 @@ export class AgentSessionDeliveryService extends BaseService {
           !application.get('JobManager').isOwnedScheduleRecoverySuspended
         ) {
           reconcilePaHandoffs()
+          reconcilePaQuietHoursRuntime()
         }
       } catch (error) {
         logger.error('Could not reconcile scheduled task handoffs', { error })

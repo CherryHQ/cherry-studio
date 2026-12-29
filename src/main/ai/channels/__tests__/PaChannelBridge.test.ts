@@ -933,11 +933,15 @@ describe('PaChannelBridge', () => {
       }
     })
 
-    it('does not swallow overdue Morning Briefs during startup bootstrapCursor before IM adapter connects', async () => {
+    it('does not swallow overdue or pre-flushed Morning Briefs across restart and fans out settings-driven flushes to IM', async () => {
       const { bufferQuietHoursItemTx } = await import('@data/services/paQuietHours')
       const { updatePaSettings } = await import('@data/services/paSettings')
+      const { reconcilePaQuietHoursRuntime } = await import('@main/ai/agents/paQuietHoursRuntime')
 
-      // Quiet hours disabled (or already ended) while an overnight item sits in the buffer across restart.
+      // Channel exists in DB (isActive = true), but adapter is NOT connected yet when brief flushes before restart.
+      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['owner-chat'] })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+
       updatePaSettings({ quietHours: { enabled: false, start: '23:00', end: '08:00' } })
       dbh.db.transaction((tx) => {
         bufferQuietHoursItemTx(tx, mainSessionId, {
@@ -948,21 +952,18 @@ describe('PaChannelBridge', () => {
         })
       })
 
-      // Channel exists in DB (isActive = true), but adapter is NOT connected yet at bridge.start() (matching ChannelManager.start()).
-      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['owner-chat'] })
-      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+      // Routine desktop GET /pa/conversation must stay strictly read-only and never flush or push to IM.
+      expect(assistantPublicationService.conversation().entries.some((e) => e.briefItems?.length)).toBe(false)
+
+      // Runtime flushes the brief while the IM adapter is disconnected; then the app restarts before reconnect.
+      expect(reconcilePaQuietHoursRuntime(mainSessionId)).toBe(true)
+      expect(assistantPublicationService.conversation().entries.some((e) => e.briefItems?.length)).toBe(true)
 
       bridge.start()
       await flushMicrotasks()
       expect(adapter.sendMessage).not.toHaveBeenCalled()
 
-      // Even if desktop reads conversation() before the IM adapter finishes connecting, IM must still deliver the brief once connected.
-      const desktopConvo = assistantPublicationService.conversation()
-      expect(desktopConvo.entries.some((e) => e.briefItems?.length)).toBe(true)
-      await flushMicrotasks()
-      expect(adapter.sendMessage).not.toHaveBeenCalled()
-
-      // Once the channel connects and ChannelManager notifies outputs, the Morning Brief is sent to IM exactly once.
+      // Once the channel connects after restart, the pre-flushed Morning Brief is delivered once (not swallowed by preBootEntryIds).
       connectedAdapters.push(adapter)
       await bridge.notifyOutputs()
       await flushMicrotasks()
@@ -973,9 +974,40 @@ describe('PaChannelBridge', () => {
         undefined
       )
 
-      // Subsequent syncs do not duplicate the brief.
+      // Subsequent syncs and a second restart do not duplicate the already-delivered brief.
       await bridge.notifyOutputs()
       expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+
+      bridge.stop()
+      const restartedBridge = new PaChannelBridge()
+      restartedBridge.start()
+      try {
+        await restartedBridge.notifyOutputs()
+        await flushMicrotasks()
+        expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+
+        // Settings-driven quiet-hours disable flushes buffered items and fans out to connected IM via agentService.onAgentUpdated.
+        updatePaSettings({ quietHours: { enabled: true, start: '00:00', end: '23:59' } })
+        dbh.db.transaction((tx) => {
+          bufferQuietHoursItemTx(tx, mainSessionId, {
+            id: 'settings-flush-item-1',
+            title: 'Settings flush',
+            text: 'Immediate summary after disabling quiet hours.',
+            createdAt: Date.now()
+          })
+        })
+        adapter.sendMessage.mockClear()
+        updatePaSettings({ quietHours: { enabled: false, start: '00:00', end: '23:59' } })
+        await flushMicrotasks()
+        expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+        expect(adapter.sendMessage).toHaveBeenCalledWith(
+          'owner-chat',
+          expect.stringContaining('Immediate summary after disabling quiet hours.'),
+          undefined
+        )
+      } finally {
+        restartedBridge.stop()
+      }
     })
 
     it('includes tool input parameters in remote approval prompts and distinguishes approved:false desktop-only denials', async () => {

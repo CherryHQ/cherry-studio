@@ -1,9 +1,11 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { appStateTable } from '@data/db/schemas/appState'
+import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import type { PaQuietHours } from '@shared/data/api/schemas/paSettings'
 import type {
@@ -50,6 +52,7 @@ export type QuietHoursBriefRecord = {
   sessionId: string
   createdAt: number
   items: QuietHoursBriefItem[]
+  pendingTargets?: string[]
 }
 
 const overrideTimestamps = new Map<string, number[]>()
@@ -102,6 +105,18 @@ export function scheduleQuietHoursFlush(
   }, delayMs)
   timer.unref?.()
   quietHoursFlushTimers.set(sessionId, timer)
+}
+
+export function cancelQuietHoursFlushTimer(sessionId: string): void {
+  const existing = quietHoursFlushTimers.get(sessionId)
+  if (existing) {
+    clearTimeout(existing)
+    quietHoursFlushTimers.delete(sessionId)
+  }
+}
+
+export function listArmedQuietHoursTimerSessionIds(): string[] {
+  return [...quietHoursFlushTimers.keys()]
 }
 
 export function clearQuietHoursFlushTimersForTest(): void {
@@ -209,6 +224,42 @@ function readBufferTx(tx: DbOrTx): BufferedQuietHoursItem[] {
   })
 }
 
+function parseStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim())
+}
+
+function readChannelAllowlistFromConfig(config: unknown): string[] {
+  if (!config || typeof config !== 'object') return []
+  const record = config as Record<string, unknown>
+  const chatIds = parseStringList(record.allowed_chat_ids)
+  if (chatIds.length > 0) return chatIds
+  return parseStringList(record.allowed_channel_ids)
+}
+
+function resolvePendingBriefChannelTargetsTx(tx: DbOrTx, sessionId: string): string[] {
+  const globalRow = tx
+    .select({ agentId: personalAssistantTable.agentId })
+    .from(personalAssistantTable)
+    .where(eq(personalAssistantTable.mainSessionId, sessionId))
+    .get()
+  if (!globalRow?.agentId) return []
+  const channels = tx
+    .select({ id: agentChannelTable.id, config: agentChannelTable.config })
+    .from(agentChannelTable)
+    .where(and(eq(agentChannelTable.agentId, globalRow.agentId), eq(agentChannelTable.isActive, true)))
+    .all()
+  const targets = new Set<string>()
+  for (const channel of channels) {
+    for (const chatId of readChannelAllowlistFromConfig(channel.config)) {
+      targets.add(`${channel.id}:${chatId}`)
+    }
+  }
+  return [...targets]
+}
+
 function readBriefsTx(tx: DbOrTx): QuietHoursBriefRecord[] {
   const row = tx
     .select({ value: appStateTable.value })
@@ -232,7 +283,18 @@ function readBriefsTx(tx: DbOrTx): QuietHoursBriefRecord[] {
       const parsed = parseBriefItem(item)
       return parsed ? [parsed] : []
     })
-    return items.length > 0 ? [{ id: record.id, sessionId: record.sessionId, createdAt: record.createdAt, items }] : []
+    const pendingTargets = parseStringList(record.pendingTargets)
+    return items.length > 0
+      ? [
+          {
+            id: record.id,
+            sessionId: record.sessionId,
+            createdAt: record.createdAt,
+            items,
+            ...(pendingTargets.length > 0 && { pendingTargets })
+          }
+        ]
+      : []
   })
 }
 
@@ -245,6 +307,47 @@ function writeAppStateTx(tx: DbOrTx, key: string, value: unknown, nowMs: number)
 
 export function hasBufferedQuietHoursItemsTx(tx: DbOrTx, sessionId: string): boolean {
   return readBufferTx(tx).some((item) => item.sessionId === sessionId)
+}
+
+export function listBufferedQuietHoursSessionIdsTx(tx: DbOrTx): string[] {
+  return [...new Set(readBufferTx(tx).map((item) => item.sessionId))]
+}
+
+export function readPendingQuietHoursBriefTargetsTx(tx: DbOrTx, sessionId: string): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>()
+  for (const brief of readBriefsTx(tx)) {
+    if (brief.sessionId === sessionId && brief.pendingTargets?.length) {
+      map.set(brief.id, new Set(brief.pendingTargets))
+    }
+  }
+  return map
+}
+
+export function markQuietHoursBriefTargetDelivered(
+  dbService: DbServiceLike | DbOrTx,
+  briefId: string,
+  targetKey: string,
+  nowMs = Date.now()
+): void {
+  const apply = (tx: DbOrTx) => {
+    const briefs = readBriefsTx(tx)
+    let changed = false
+    const updated = briefs.map((brief) => {
+      if (brief.id !== briefId || !brief.pendingTargets?.includes(targetKey)) return brief
+      changed = true
+      const remaining = brief.pendingTargets.filter((target) => target !== targetKey)
+      const { pendingTargets: _ignored, ...rest } = brief
+      return remaining.length > 0 ? { ...rest, pendingTargets: remaining } : rest
+    })
+    if (changed) {
+      writeAppStateTx(tx, PA_QUIET_HOURS_BRIEFS_KEY, updated, nowMs)
+    }
+  }
+  if (isDbServiceLike(dbService)) {
+    dbService.withWriteTx(apply)
+  } else {
+    apply(dbService)
+  }
 }
 
 export function bufferQuietHoursItemTx(tx: DbOrTx, sessionId: string, item: QuietHoursBriefItem): void {
@@ -286,8 +389,15 @@ export function flushQuietHoursBriefsTx(
   if (matched.length === 0) return false
   matched.sort((a, b) => a.createdAt - b.createdAt)
   writeAppStateTx(tx, PA_QUIET_HOURS_BUFFER_KEY, remaining, nowMs)
+  const pendingTargets = resolvePendingBriefChannelTargetsTx(tx, sessionId)
   const briefs = readBriefsTx(tx)
-  briefs.push({ id: uuidv7(), sessionId, createdAt: nowMs, items: matched })
+  briefs.push({
+    id: uuidv7(),
+    sessionId,
+    createdAt: nowMs,
+    items: matched,
+    ...(pendingTargets.length > 0 && { pendingTargets })
+  })
   const countsBySession = new Map<string, number>()
   const retained: QuietHoursBriefRecord[] = []
   for (let i = briefs.length - 1; i >= 0; i -= 1) {
@@ -299,11 +409,6 @@ export function flushQuietHoursBriefsTx(
   }
   retained.reverse()
   writeAppStateTx(tx, PA_QUIET_HOURS_BRIEFS_KEY, retained, nowMs)
-  const existingTimer = quietHoursFlushTimers.get(sessionId)
-  if (existingTimer) {
-    clearTimeout(existingTimer)
-    quietHoursFlushTimers.delete(sessionId)
-  }
   return true
 }
 

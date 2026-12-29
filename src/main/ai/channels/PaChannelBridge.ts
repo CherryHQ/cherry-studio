@@ -8,9 +8,11 @@ import mime from 'mime'
 import { application } from '@application'
 import { appStateTable } from '@data/db/schemas/appState'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
+import { agentService } from '@data/services/AgentService'
 import { recordProjectRuleProposal } from '@data/services/assistantPlaybookProposals'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
+import { markQuietHoursBriefTargetDelivered, readPendingQuietHoursBriefTargetsTx } from '@data/services/paQuietHours'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { onPaOutput } from '@main/ai/agentSession/coordinatorEvents'
@@ -343,14 +345,13 @@ export class PaChannelBridge {
         onCoordinatorApprovalsChanged(() => {
           void this.syncApprovals()
         }),
-        {
-          dispose: assistantPublicationService.onBriefFlushed((sessionId) => {
-            const binding = this.getGlobalBindingSafe()
-            if (binding && sessionId === binding.mainSessionId) {
+        agentService.onAgentUpdated(({ agentId, updates }) => {
+          if (updates.configuration && this.isGlobalPaChannelAgent(agentId)) {
+            queueMicrotask(() => {
               void this.syncOutputs()
-            }
-          })
-        }
+            })
+          }
+        })
       )
     }
     if (!this.runtimeSubscribed) {
@@ -383,8 +384,7 @@ export class PaChannelBridge {
       return false
     }
     try {
-      // Read committed history without flushing overdue Morning Briefs so newly flushed briefs stay undelivered for IM.
-      const conversation = assistantPublicationService.conversation({ flushBriefs: false })
+      const conversation = assistantPublicationService.conversation()
       for (const entry of conversation.entries) {
         this.preBootEntryIds.add(entry.id)
       }
@@ -635,6 +635,18 @@ export class PaChannelBridge {
     delivered.add(entryId)
   }
 
+  private markPersistedBriefDelivered(entry: AssistantEntry, targetKey: string): void {
+    if (!entry.briefItems?.length) return
+    try {
+      const dbService = application.getExisting('DbService')
+      if (dbService) {
+        markQuietHoursBriefTargetDelivered(dbService, entry.id, targetKey)
+      }
+    } catch {
+      // Best-effort persistence when DbService is unavailable in lightweight mocks.
+    }
+  }
+
   async syncOutputs(): Promise<void> {
     const binding = this.getGlobalBindingSafe()
     if (!binding) return
@@ -670,13 +682,21 @@ export class PaChannelBridge {
       return
     }
 
+    const dbService = application.getExisting('DbService')
+    const pendingBriefTargets = dbService
+      ? readPendingQuietHoursBriefTargetsTx(dbService.getDb(), binding.mainSessionId)
+      : new Map<string, Set<string>>()
+
     const planned: Array<{
       entry: AssistantEntry
       targets: Array<{ adapter: ChannelAdapter; chatId: string; targetKey: string }>
     }> = []
     for (const entry of entries) {
-      if (entry.kind === 'input' || this.preBootEntryIds.has(entry.id)) continue
+      if (entry.kind === 'input') continue
+      const isPreBoot = this.preBootEntryIds.has(entry.id)
+      const pendingTargetsForBrief = pendingBriefTargets.get(entry.id)
       const remainingTargets = activeTargets.filter(({ targetKey }) => {
+        if (isPreBoot && !pendingTargetsForBrief?.has(targetKey)) return false
         if (this.isDeliveredToTarget(targetKey, entry.id)) return false
         return !this.inFlightDeliveries.has(`${targetKey}\0${entry.id}`)
       })
@@ -705,6 +725,7 @@ export class PaChannelBridge {
       if (!text && preparedAttachments.length === 0) {
         for (const { targetKey } of targets) {
           this.markDeliveredToTarget(targetKey, entry.id)
+          this.markPersistedBriefDelivered(entry, targetKey)
           this.inFlightDeliveries.delete(`${targetKey}\0${entry.id}`)
         }
         continue
@@ -741,6 +762,7 @@ export class PaChannelBridge {
             )
           }
           this.markDeliveredToTarget(targetKey, entry.id)
+          this.markPersistedBriefDelivered(entry, targetKey)
         } catch (error) {
           logger.warn('Failed to forward Personal Assistant output to channel', {
             channelId: adapter.channelId,

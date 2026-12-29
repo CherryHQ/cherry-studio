@@ -13,24 +13,17 @@ import {
   resolveMaterialFileArtifactTx
 } from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
-import {
-  allowQuietHoursOverride,
-  bufferQuietHoursItemTx,
-  flushQuietHoursBriefsTx,
-  hasBufferedQuietHoursItemsTx,
-  isWithinQuietHours,
-  scheduleQuietHoursFlush
-} from '@data/services/paQuietHours'
+import { allowQuietHoursOverride, bufferQuietHoursItemTx, isWithinQuietHours } from '@data/services/paQuietHours'
 import { readPaQuietHoursTx } from '@data/services/paSettings'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
-import type { PaQuietHours } from '@shared/data/api/schemas/paSettings'
 
 import { publishPaOutput } from '../agentSession/coordinatorEvents'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
+import { schedulePaQuietHoursFlush } from './paQuietHoursRuntime'
 import { publishSettledRun } from './paScheduleAwareness'
 import { hasScheduledWorkTx } from './paScheduledWork'
 import { notifyPaPlanCards } from './paScheduleNotifications'
@@ -271,28 +264,6 @@ export function settleReadyPaReminder(reportSessionId: string): boolean {
   return Boolean(result)
 }
 
-function scheduleSessionQuietHoursFlush(sessionId: string, quietHours: PaQuietHours): void {
-  scheduleQuietHoursFlush(sessionId, quietHours, () => {
-    try {
-      const db = application.get('DbService')
-      const result = db.withWriteTx((tx) => {
-        const latestQuietHours = readPaQuietHoursTx(tx)
-        const flushed = flushQuietHoursBriefsTx(tx, sessionId, latestQuietHours)
-        const stillBuffered = !flushed && hasBufferedQuietHoursItemsTx(tx, sessionId)
-        return { flushed, stillBuffered, latestQuietHours }
-      })
-      if (result.flushed) {
-        publications.notify()
-        publishPaOutput(sessionId)
-      } else if (result.stillBuffered && result.latestQuietHours.enabled) {
-        scheduleSessionQuietHoursFlush(sessionId, result.latestQuietHours)
-      }
-    } catch (error) {
-      logger.warn('Quiet hours auto-flush failed', { sessionId, error })
-    }
-  })
-}
-
 /** SQLite commits the local notice and the receipt together. A rolled-back attempt keeps the original bytes. */
 export function flushScheduledPublications(reportSessionId: string): boolean {
   const db = application.get('DbService')
@@ -381,7 +352,7 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
       })
       if (outcome.kind === 'buffered') {
         notifyPaPlanCards(outcome.taskId)
-        scheduleSessionQuietHoursFlush(reportSessionId, outcome.quietHours)
+        schedulePaQuietHoursFlush(reportSessionId, outcome.quietHours)
       } else if (outcome.kind === 'published') {
         notifyPaPlanCards(outcome.taskId)
         published = true

@@ -10,14 +10,11 @@ import { assistantPublicationService } from '@data/services/AssistantPublication
 import {
   allowQuietHoursOverride,
   bufferQuietHoursItemTx,
-  flushQuietHoursBriefsTx,
   getPaEventSubscriptionState,
-  hasBufferedQuietHoursItemsTx,
   isWithinQuietHours,
   notifyPaEventSubscriptionsChanged,
   recordPaEventSubscriptionReceipt,
-  recordPaEventSubscriptionReceiptTx,
-  scheduleQuietHoursFlush
+  recordPaEventSubscriptionReceiptTx
 } from '@data/services/paQuietHours'
 import { readPaQuietHoursTx } from '@data/services/paSettings'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -28,6 +25,7 @@ import {
   subscribeCoordinatorEvent,
   unsubscribeCoordinatorEvent
 } from '@main/ai/agents/paEventWake'
+import { schedulePaQuietHoursFlush } from '@main/ai/agents/paQuietHoursRuntime'
 import { InvalidPlanInputError } from '@main/ai/agents/paSchedulePlans'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
@@ -59,7 +57,6 @@ import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { DataApiErrorFactory, isDataApiNotFoundError } from '@shared/data/api/errors'
 import { CronTriggerSchema, IntervalTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
-import type { PaQuietHours } from '@shared/data/api/schemas/paSettings'
 
 import { createCoordinatorHistoryTools, HistoryInputCorrection } from './coordinatorHistoryTools'
 import { CRON_ACTIONS } from './schedules'
@@ -654,28 +651,6 @@ function createCoordinatorMcpEvents() {
   )
 }
 
-function scheduleEventWakeQuietHoursFlush(sessionId: string, quietHours: PaQuietHours): void {
-  scheduleQuietHoursFlush(sessionId, quietHours, () => {
-    try {
-      const dbService = application.get('DbService')
-      const result = dbService.withWriteTx((tx) => {
-        const latestQuietHours = readPaQuietHoursTx(tx)
-        const flushed = flushQuietHoursBriefsTx(tx, sessionId, latestQuietHours)
-        const stillBuffered = !flushed && hasBufferedQuietHoursItemsTx(tx, sessionId)
-        return { flushed, stillBuffered, latestQuietHours }
-      })
-      if (result.flushed) {
-        assistantPublicationService.notify()
-        publishPaOutput(sessionId)
-      } else if (result.stillBuffered && result.latestQuietHours.enabled) {
-        scheduleEventWakeQuietHoursFlush(sessionId, result.latestQuietHours)
-      }
-    } catch {
-      // Quiet hours auto-flush must not crash background timers during teardown.
-    }
-  })
-}
-
 export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
   return [
     createCoordinatorCron(projectRoot),
@@ -834,7 +809,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
             if (eventSubscriptionId) {
               notifyPaEventSubscriptionsChanged(eventSubscriptionId)
             }
-            scheduleEventWakeQuietHoursFlush(origin.sessionId, quietHours)
+            schedulePaQuietHoursFlush(origin.sessionId, quietHours)
             return { bufferedForMorningBrief: true }
           }
           const declared = declareUserText(origin, { ...args, kind })

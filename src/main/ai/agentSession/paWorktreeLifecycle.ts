@@ -719,6 +719,10 @@ export async function summarizePaWorktree(input: PaWorktreeRequest): Promise<PaW
   }
 }
 
+function isSafeGitSha(sha: string | null | undefined): sha is string {
+  return Boolean(sha && /^[0-9a-f]{40}$/i.test(sha))
+}
+
 export async function mergePaWorktree(input: PaWorktreeRequest): Promise<PaWorktreeMergeResult> {
   const ctx = resolveWorktreeContext(input)
   if (!ctx.repoRoot) {
@@ -744,13 +748,16 @@ export async function mergePaWorktree(input: PaWorktreeRequest): Promise<PaWorkt
   if (!isSafeGitRef(branch)) {
     throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Worktree branch is detached or invalid')
   }
+  let verifiedHeadSha: string | undefined
   if (input.expectedHeadSha) {
     const liveHeadSha = (await gitRun(ctx.worktreePath, ['rev-parse', 'HEAD'])).trim()
     if (liveHeadSha !== input.expectedHeadSha) {
       return { status: 'head_changed', currentHeadSha: liveHeadSha }
     }
+    if (isSafeGitSha(liveHeadSha)) verifiedHeadSha = liveHeadSha
   }
-  if (!(await tryResolveCommit(ctx.repoRoot, branch))) {
+  const mergeRef = verifiedHeadSha ?? branch
+  if (!(await tryResolveCommit(ctx.repoRoot, mergeRef))) {
     throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Worktree branch "${branch}" does not exist in repository`)
   }
 
@@ -764,19 +771,19 @@ export async function mergePaWorktree(input: PaWorktreeRequest): Promise<PaWorkt
     return { status: 'wrong_target_branch', currentBranch, expectedBranch }
   }
 
-  const aheadOut = await gitRun(ctx.repoRoot, ['rev-list', '--count', `HEAD..${branch}`, '--'])
+  const aheadOut = await gitRun(ctx.repoRoot, ['rev-list', '--count', `HEAD..${mergeRef}`, '--'])
   const aheadCount = Math.max(0, Number.parseInt(aheadOut.trim(), 10) || 0)
   if (aheadCount === 0) {
     return { status: 'up_to_date' }
   }
 
-  const collisionFiles = await findUntrackedCollisionFiles(ctx.repoRoot, branch)
+  const collisionFiles = await findUntrackedCollisionFiles(ctx.repoRoot, mergeRef)
   if (collisionFiles.length > 0) {
     return { status: 'untracked_collision', collisionFiles }
   }
 
   try {
-    await gitRun(ctx.repoRoot, ['merge', '--ff-only', '--', branch], GIT_MERGE_TIMEOUT_MS)
+    await gitRun(ctx.repoRoot, ['merge', '--ff-only', '--', mergeRef], GIT_MERGE_TIMEOUT_MS)
     const sha = (await gitRun(ctx.repoRoot, ['rev-parse', 'HEAD'])).trim()
     return { status: 'merged', sha }
   } catch {
@@ -784,7 +791,10 @@ export async function mergePaWorktree(input: PaWorktreeRequest): Promise<PaWorkt
   }
 
   try {
-    await gitRun(ctx.repoRoot, ['merge', '--no-edit', '--', branch], GIT_MERGE_TIMEOUT_MS)
+    const mergeArgs = verifiedHeadSha
+      ? ['merge', '--no-edit', '-m', `Merge branch '${branch}'`, '--', verifiedHeadSha]
+      : ['merge', '--no-edit', '--', branch]
+    await gitRun(ctx.repoRoot, mergeArgs, GIT_MERGE_TIMEOUT_MS)
     const sha = (await gitRun(ctx.repoRoot, ['rev-parse', 'HEAD'])).trim()
     return { status: 'merged', sha }
   } catch (mergeError) {
@@ -834,6 +844,7 @@ export async function createPaWorktreePr(
   if (!isSafeGitRef(branch)) {
     return { status: 'fallback_needed', reason: 'Worktree branch is detached or invalid' }
   }
+  let verifiedHeadSha: string | undefined
   if (input.expectedHeadSha) {
     const liveHeadSha = await runGit(['rev-parse', 'HEAD'])
       .then((res) => res.stdout.trim())
@@ -841,7 +852,10 @@ export async function createPaWorktreePr(
     if (liveHeadSha && liveHeadSha !== input.expectedHeadSha) {
       return { status: 'head_changed', currentHeadSha: liveHeadSha }
     }
+    if (isSafeGitSha(liveHeadSha)) verifiedHeadSha = liveHeadSha
   }
+  const revEnd = verifiedHeadSha ?? 'HEAD'
+  const pushTarget = verifiedHeadSha ? `${verifiedHeadSha}:refs/heads/${branch}` : branch
 
   let baseRef = ctx.baseRef
   if (!baseRef) {
@@ -861,7 +875,7 @@ export async function createPaWorktreePr(
 
   let aheadCommits = 0
   try {
-    const countOut = (await runGit(['rev-list', '--count', `${baseRef}..HEAD`, '--'])).stdout
+    const countOut = (await runGit(['rev-list', '--count', `${baseRef}..${revEnd}`, '--'])).stdout
     aheadCommits = Math.max(0, Number.parseInt(countOut.trim(), 10) || 0)
   } catch (error) {
     return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'Failed to count commits ahead') }
@@ -888,16 +902,10 @@ export async function createPaWorktreePr(
     return { status: 'fallback_needed', reason: 'Invalid git remote name' }
   }
 
+  let existingPr: ReturnType<typeof parseGhPrJson> = null
   try {
     const viewOut = (await runGh(['pr', 'view', branch, '--json', 'url,number,state'])).stdout
-    const existing = parseGhPrJson(viewOut)
-    if (existing) {
-      return {
-        status: 'existing',
-        url: existing.url,
-        ...(existing.number !== undefined ? { number: existing.number } : {})
-      }
-    }
+    existingPr = parseGhPrJson(viewOut)
   } catch (error) {
     if (isEnoentError(error)) {
       return { status: 'fallback_needed', reason: 'GitHub CLI (gh) is not installed' }
@@ -925,13 +933,21 @@ export async function createPaWorktreePr(
   }
 
   try {
-    await runGit(['push', '-u', remote, branch], GIT_PUSH_TIMEOUT_MS)
+    await runGit(['push', '-u', remote, pushTarget], GIT_PUSH_TIMEOUT_MS)
   } catch (error) {
     return { status: 'fallback_needed', reason: extractCommandErrorMessage(error, 'Failed to push branch to remote') }
   }
 
+  if (existingPr) {
+    return {
+      status: 'existing',
+      url: existingPr.url,
+      ...(existingPr.number !== undefined ? { number: existingPr.number } : {})
+    }
+  }
+
   const title = ctx.work.title.trim() || branch
-  const commitLines = await runGit(['log', '--oneline', '--no-decorate', '-n', '30', `${baseRef}..HEAD`, '--'])
+  const commitLines = await runGit(['log', '--oneline', '--no-decorate', '-n', '30', `${baseRef}..${revEnd}`, '--'])
     .then((res) =>
       res.stdout
         .split(/\r?\n/)

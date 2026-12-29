@@ -42,6 +42,7 @@ import {
 } from '@data/services/paQuietHours'
 import { readPaQuietHoursTx, readPaSettings, updatePaSettings } from '@data/services/paSettings'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { reconcilePaQuietHoursRuntime } from '@main/ai/agents/paQuietHoursRuntime'
 import { applyPaPlanChange } from '@main/ai/agents/paScheduleManagement'
 import { toPlanCard } from '@main/ai/agents/paSchedulePlans'
 import {
@@ -310,8 +311,14 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
           reasonCode: 'quiet-hours-buffered'
         })
 
-        // 4) Once Quiet Hours end, conversation() atomically drains buffered items into a single Morning Brief
+        // 4) Once Quiet Hours end, GET conversation() stays pure read-only; runtime reconciliation drains into one Morning Brief
         vi.setSystemTime(morningMs)
+        expect(publications.conversation().entries.filter((e) => e.briefItems?.length)).toHaveLength(0)
+        expect(hasBufferedQuietHoursItemsTx(dbh.db, owner.sessionId)).toBe(true)
+
+        const outputsBeforeFlush = paOutputs.length
+        expect(reconcilePaQuietHoursRuntime(owner.sessionId)).toBe(true)
+        expect(paOutputs.length).toBe(outputsBeforeFlush + 1)
         const convo = publications.conversation()
         const briefs = convo.entries.filter((e) => e.kind === 'notice' && e.briefItems?.length)
         expect(briefs).toHaveLength(1)
@@ -584,6 +591,8 @@ describe('PA Quiet Hours, Morning Briefs, Worktree Projection, and Plan Run Rece
       expect(runs.getManagedRunTx(dbh.db, runId)?.reasonCode).toBe('quiet-hours-buffered')
 
       vi.setSystemTime(morningMs)
+      expect(publications.conversation().entries.filter((e) => e.briefItems?.length)).toHaveLength(0)
+      expect(reconcilePaQuietHoursRuntime(owner.sessionId)).toBe(true)
       const briefs = publications.conversation().entries.filter((e) => e.briefItems?.length)
       expect(briefs).toHaveLength(1)
       const expectedAttachment = {

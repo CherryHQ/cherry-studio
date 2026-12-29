@@ -241,7 +241,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       )
       if (!hasActiveRun) {
         for (const { inputId } of restored) {
-          await this.handle.durable.changeFollowups({ type: 'withdraw', inputId })
+          if (
+            (await this.handle.durable.changeFollowups({ type: 'withdraw', inputId })) &&
+            application.getExisting('DbService')
+          ) {
+            messages.markUserMessageUnsent(this.context.sessionId, inputId, this.context.id)
+          }
         }
         restored = this.handle.durable.followups()
       }

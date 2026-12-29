@@ -9,6 +9,7 @@ import { matchesDurableContext, openDurableStorage } from './durableNativeContex
 type DurableCoordinatorInputResult =
   | { kind: 'absent' }
   | { kind: 'stranded' }
+  | { kind: 'withdrawn' }
   | { kind: 'settled'; nativeInputId: string }
 
 function resolveDurableStoreTarget(context: AgentSessionContextRow) {
@@ -66,7 +67,20 @@ export async function readDurableCoordinatorInputResult(
     }
     const input = await readDurableInput(storage, nativeThread, runtimeId<'input'>(inputId))
     if (input) {
-      if (input.outcome && input.nativeInput) return { kind: 'settled', nativeInputId: input.nativeInput.id }
+      if (input.outcome && input.nativeInput) {
+        if (input.outcome === 'unanswered' && !input.facts.includes('placed')) {
+          const submission = await storage.submissionByRequest(target.thread, inputId, BACKGROUND_CONTEXT)
+          if (
+            submission?.type === 'input' &&
+            submission.status === 'unanswered' &&
+            submission.reason === 'withdrawn' &&
+            submission.entry === undefined
+          ) {
+            return { kind: 'withdrawn' }
+          }
+        }
+        return { kind: 'settled', nativeInputId: input.nativeInput.id }
+      }
       if (input.facts.includes('queued') && !input.facts.includes('placed') && input.nativeInput) {
         const scope = { kind: 'conversation' as const, conversationId: target.thread }
         const [liveAddress, inboxAddress] = await Promise.all([

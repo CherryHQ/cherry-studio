@@ -342,6 +342,32 @@ describe('recoverCoordinatorInput', () => {
     expect(native.submission).toMatchObject({ type: 'input', status: 'unanswered', reason: 'withdrawn' })
   })
 
+  it('marks an already-withdrawn native coordinator follow-up unsent during offline recovery', async () => {
+    const { contextId, inputId } = await bindInput('stranded-followup')
+    const context = contexts.context(contextId)
+    const store = contexts.durableStore(context.durableStoreId!)
+    const thread = Number(context.nativeThreadId) as ConversationId
+    const session = createSession(await openDurableStorage(store, 'rw'))
+    try {
+      await session.commit(async (tx) => {
+        const submission = await tx.submissionByRequest(thread, inputId)
+        expect(submission?.type).toBe('input')
+        const inbox = await tx.doc(InboxDoc, thread)
+        inbox.items.splice(0, inbox.items.length)
+        tx.settleSubmission(submission!.id, { status: 'unanswered', reason: 'withdrawn' })
+      }, BACKGROUND_CONTEXT)
+    } finally {
+      await session.close(BACKGROUND_CONTEXT)
+    }
+
+    const service = new AgentSessionRuntimeService()
+    await service.reconcileCoordinatorInput(sessionId)
+
+    expect(messages.getSessionMessage(sessionId, inputId).status).toBe('paused')
+    expect(messages.getCoordinatorInputOwner(sessionId)).toBeUndefined()
+    expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId: null })
+  })
+
   it('preserves the input binding when a native run becomes active before stranded follow-up withdrawal', async () => {
     const { contextId, inputId } = await bindInput('stranded-followup')
     const service = new AgentSessionRuntimeService()

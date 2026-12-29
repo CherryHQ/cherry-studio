@@ -698,39 +698,39 @@ describe('PA Worktree Lifecycle', () => {
       expect(ghSpy).not.toHaveBeenCalled()
     })
 
-    it('returns existing when gh pr view finds an open PR without pushing', async () => {
-      await addLocalBareOrigin()
-      await writeFile(path.join(worktreePath, 'feat.txt'), 'new feature\n')
+    it('pushes newer local commits to remote before returning existing when gh pr view finds an open PR', async () => {
+      const barePath = await addLocalBareOrigin()
+      await writeFile(path.join(worktreePath, 'feat.txt'), 'initial feature\n')
       runGit(worktreePath, 'add', 'feat.txt')
       runGit(worktreePath, 'commit', '-m', 'add feat')
+      runGit(worktreePath, 'push', '-u', 'origin', BRANCH_NAME)
 
-      const gitPushSpy = vi.fn()
+      // Add a follow-up commit locally after the PR was already opened.
+      await writeFile(path.join(worktreePath, 'feat.txt'), 'initial feature\nfollow-up commit\n')
+      runGit(worktreePath, 'add', 'feat.txt')
+      runGit(worktreePath, 'commit', '-m', 'add follow-up commit')
+      const expectedSha = runGit(worktreePath, 'rev-parse', 'HEAD').trim()
+
       const ghCalls: string[][] = []
-      const runner = makeGitPassThroughRunner(
-        async (args) => {
-          ghCalls.push([...args])
-          return {
-            stdout: JSON.stringify({ url: 'https://github.com/org/repo/pull/108', number: 108 }),
-            stderr: ''
-          }
-        },
-        async (args) => {
-          if (args[0] === 'push') {
-            gitPushSpy(args)
-            throw new Error('push should not be called when PR already exists')
-          }
-          return undefined
+      const runner = makeGitPassThroughRunner(async (args) => {
+        ghCalls.push([...args])
+        return {
+          stdout: JSON.stringify({ url: 'https://github.com/org/repo/pull/108', number: 108, state: 'OPEN' }),
+          stderr: ''
         }
-      )
+      })
 
-      const result = await createPaWorktreePr({ workRef: WORK_REF }, { runCommand: runner })
+      const result = await createPaWorktreePr(
+        { workRef: WORK_REF, expectedHeadSha: expectedSha },
+        { runCommand: runner }
+      )
       expect(result).toEqual({
         status: 'existing',
         url: 'https://github.com/org/repo/pull/108',
         number: 108
       })
       expect(ghCalls).toEqual([['pr', 'view', BRANCH_NAME, '--json', 'url,number,state']])
-      expect(gitPushSpy).not.toHaveBeenCalled()
+      expect(runGit(barePath, 'rev-parse', `refs/heads/${BRANCH_NAME}`).trim()).toBe(expectedSha)
     })
 
     it('pushes branch to real remote and creates PR via gh when none exists yet', async () => {

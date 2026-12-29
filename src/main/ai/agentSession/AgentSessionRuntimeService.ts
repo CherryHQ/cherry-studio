@@ -3038,7 +3038,7 @@ export class AgentSessionRuntimeService extends BaseService {
               context.id,
               result.nativeInputId
             )
-          } else if (result.kind === 'stranded') {
+          } else if (result.kind === 'stranded' || result.kind === 'withdrawn') {
             unsentChange = agentSessionMessageService.markUserMessageUnsentTx(tx, sessionId, input.id, context.id)
           } else {
             agentSessionMessageService.releaseInputBindingTx(tx, sessionId, input.id, context.id)
