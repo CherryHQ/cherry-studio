@@ -10,7 +10,7 @@ Before this change, auto command approval mixed command risk, runtime permission
 
 [PR #24382](https://github.com/CherryHQ/cherry-studio/pull/24382) owns subagent permission inheritance, nested-tool approval routing, and approval UI fixes. First-use Shell consent, session-wide Shell grants, and expanded command patterns were removed from its scope at the maintainer's request. This separate decision defines structured command policy in auto mode: ordinary commands run automatically, risky invocations ask individually, and forced denials take priority. It builds on approval origin and subagent routing without introducing a first-use grant. This is a consent-policy contract, not a claim that unmatched commands are safe.
 
-The [built-in delete-guard decision](../../implemented/bug-fix/2026-11-05-builtin-delete-guard-command-parsing.md) remains the owner of audited false positives, wrapper coverage, and its usability-guard limitation. The two notes remain cross-linked, retaining those facts while sharing the syntax parser and moving command rules into JSON. No existing note is deleted or relabeled by this Spec.
+The [built-in delete-guard decision](../../archived/bug-fix/2026-11-05-builtin-delete-guard-command-parsing.md) remains the owner of audited false positives, wrapper coverage, and its usability-guard limitation. The two notes remain cross-linked, retaining those facts while sharing the syntax parser and moving command rules into JSON. No existing note is deleted or relabeled by this Spec.
 
 ## Decision
 
@@ -104,7 +104,7 @@ Validation is strict and atomic: reject unknown versions, fields, effects, roles
 
 ### Parser and semantic model
 
-Use `@vscode/tree-sitter-wasm` 0.3.1 with its matching runtime, Bash and PowerShell grammars. The main build bundles the JavaScript and emits only those three WASM assets for offline desktop use. The legacy built-in guard consumes the same syntax parser while retaining its language-specific destructive-operation detectors. This supersedes the heuristic described in the [Windows PowerShell note](../bug-fix/2026-11-10-pi-windows-powershell.md).
+Use `@vscode/tree-sitter-wasm` 0.3.1 with its matching runtime, Bash and PowerShell grammars. The main build bundles the JavaScript and emits only those three WASM assets for offline desktop use. The legacy built-in guard consumes the same syntax parser while retaining its language-specific destructive-operation detectors. This supersedes the heuristic described in the [Windows PowerShell note](../../archived/bug-fix/2026-11-10-pi-windows-powershell.md).
 
 ```mermaid
 flowchart TD

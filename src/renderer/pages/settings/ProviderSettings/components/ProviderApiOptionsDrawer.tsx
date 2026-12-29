@@ -242,8 +242,7 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
       open={open}
       onClose={onClose}
       title={t('settings.provider.api.options.label')}
-      headerClassName="px-6 pt-4 pb-2"
-      bodyClassName="space-y-0 px-6 pt-1 pb-6">
+      bodyClassName="space-y-0 pt-1">
       <div className="flex min-w-0 flex-col gap-4">
         {options.length > 0 ? (
           <div className="flex flex-col gap-4">

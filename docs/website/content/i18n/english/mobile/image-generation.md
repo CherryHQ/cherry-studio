@@ -10,7 +10,7 @@ Standalone drawing uses a board to retain the relationships between generations 
 
 | Workflow | Start here | Results |
 | --- | --- | --- |
-| Standalone drawing | Open **Drawings**, start a creation, select a photo, or use a template | Board results, accessible again from the drawing list |
+| Standalone drawing | Open **More → Drawings** and enter a prompt, add a reference photo or choose a template | Board results, accessible again from the drawing list |
 | Image model in chat | Choose an image-generation model for a Standard-mode agent | Image attachments in that conversation |
 | Drawing tool used by a text agent | Select a drawing model in **Settings → Default model**; the retired agent capability switch is not required | Tool activity and images in chat |
 
@@ -18,8 +18,8 @@ The tool workflow requests confirmation for every image call, including under au
 
 ## Start from a description
 
-1. Open a new creation from Drawings.
-2. Choose a model and generation parameters through the composer's **＋** menu.
+1. Open **More → Drawings** or tap **Drawings** if pinned. Templates appear at the top. Open an existing project under **My boards** to continue editing it.
+2. In the composer at the bottom, choose an image model and adjust its settings. Use **＋** to attach reference images.
 3. Describe the subject, purpose, style, and composition; check references and send.
 4. Wait for the result and inspect its details. On failure, open error details before retrying.
 
@@ -31,7 +31,7 @@ The first generation creates a board. Aspect ratio, size, count, and other param
 
 ## Start with a template
 
-Browse template categories, open one, and inspect its example, prompt variables, and required photos. Replace photos or edit variables, choose the model/parameters, then generate.
+Tap a template near the top, or tap **All** to browse categories. Open a template and inspect its example, prompt variables, and required photos. Replace photos or edit variables, choose the model/parameters, then generate.
 
 The template panel can start the first generation and open a new board; it does not merely copy a prompt into chat. The preview remains an example rather than this request's output. Check the actual reference photos and instructions before submitting.
 

@@ -40,10 +40,6 @@ const HARDWARE_PROFILES: Partial<Record<NodeJS.Platform, Record<string, LocalInf
 
 const currentTarget = (): LocalInferenceTarget => ({ platform: process.platform, arch: process.arch })
 
-export function isLocalInferenceHardwareAccelerationSupported(target = currentTarget()): boolean {
-  return HARDWARE_PROFILES[target.platform]?.[target.arch] !== undefined
-}
-
 export function resolveLocalInferenceProfile(
   hardwareAccelerationEnabled: boolean,
   target = currentTarget()

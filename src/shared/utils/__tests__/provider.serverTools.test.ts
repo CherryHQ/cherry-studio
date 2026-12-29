@@ -82,10 +82,30 @@ describe('server-tool model eligibility', () => {
         modelToolsPreferred: true,
         clientSearchAvailable: false,
         clientFetchAvailable: false,
+        hasFunctionToolSignals: true,
         endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
       })
     ).toMatchObject({ webSearch: 'server', webFetch: 'server' })
   })
+
+  it.each(['gemini-4-carbon', 'gemini-helium', 'gemini-4-helium'])(
+    'serves Gemini native tools alongside function calls for %s',
+    (apiModelId) => {
+      const gemini = bundledProviders.providers.find((entry) => entry.id === 'gemini')! as unknown as Provider
+      const selected = model(apiModelId, { providerId: 'gemini', capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+      expect(
+        resolveWebToolRoutes(selected, gemini, {
+          webSearchEnabled: true,
+          modelToolsPreferred: true,
+          clientSearchAvailable: true,
+          clientFetchAvailable: true,
+          hasFunctionToolSignals: true,
+          endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+        })
+      ).toMatchObject({ webSearch: 'server', webFetch: 'server' })
+    }
+  )
 
   it.each(['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon'])(
     'serves Vertex native search and URL context for %s on GenerateContent',
@@ -752,4 +772,46 @@ describe('DashScope hosted search endpoint contract', () => {
       }
     }
   )
+})
+
+describe('zai/zhipu GLM native web search (#19633)', () => {
+  const glmFlash = (apiModelId = 'glm-5-3-flash'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+  const glmText = (apiModelId = 'glm-5-3'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 text on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    expect(host.serverTools?.some((tool) => tool.id === SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isServerToolModelEligible(glmText(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), host)).toBe(true)
+  })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 Flash/FlashX on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    // Z.AI's unified Chat Completions schema admits `web_search` alongside
+    // function tools for the whole GLM line, including the Flash family —
+    // the separate-vision-schema exclusion no longer applies.
+    expect(isServerToolModelEligible(glmFlash(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmFlash(), host)).toBe(true)
+    expect(isServerToolModelEligible(glmFlash('glm-5-3-flashx'), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmFlash('glm-5-3-flashx'), host)).toBe(true)
+  })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.4 on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    const glm54 = glmFlash('glm-5-4')
+    expect(isServerToolModelEligible(glm54, host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glm54, host)).toBe(true)
+  })
+
+  it('keeps user-copied providers resolving through their preset when they own no declarations', () => {
+    const copy = {
+      id: 'user-copy-1',
+      presetProviderId: 'zhipu',
+      serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' as const }]
+    } as unknown as Provider
+    expect(isServerToolModelEligible(glmText(), copy, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmText(), copy)).toBe(true)
+  })
 })

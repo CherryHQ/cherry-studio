@@ -5,8 +5,10 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { KB } from '@shared/utils/constants'
 import { redactRecord, redactUrlParams } from '@shared/utils/redaction'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../utils/customFetch'
+import { getSseKeepaliveResponseMeta, type SseKeepaliveResponseMeta } from '../utils/sseKeepaliveFilter'
 import { HTTP_TRACE_PRIVATE_DETAILS, TRACER_NAME } from './constants'
 import {
   beginHttpTracePayload,
@@ -111,6 +113,7 @@ export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceO
       throw error
     }
 
+    const responseMeta = recordSpanBodies ? getSseKeepaliveResponseMeta(response) : undefined
     span.setAttribute('http.status', response.status)
     if (recordSpanBodies) {
       applyFinalBodyInputs(span, init, maxBodyBytes)
@@ -130,6 +133,7 @@ export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceO
     if (attempt && exchange) {
       return captureHttpTraceResponse(attempt, exchange, response, (error) => {
         if (recordSpanBodies) {
+          if (error === undefined) finalizeResponseHeaders(span, responseMeta)
           const output = getHttpTraceResponsePreview(exchange, maxBodyBytes)
           if (output) span.setAttribute('outputs', output)
         }
@@ -186,6 +190,7 @@ export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceO
     const signal = init?.signal
     void accumulateBody(captureBranch, maxBodyBytes, signal)
       .then(({ body, error }) => {
+        if (!error && !signal?.aborted) finalizeResponseHeaders(span, responseMeta)
         if (body) span.setAttribute('outputs', body)
         if (error) {
           span.recordException(error as Error)
@@ -204,6 +209,12 @@ export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceO
 
     return tracedResponse
   }
+}
+
+function finalizeResponseHeaders(span: Span, meta: SseKeepaliveResponseMeta | undefined) {
+  // A capped trace can finish before the filter sees a trailing heartbeat.
+  if (!meta?.isCompleted() || meta.wasBodyRewritten()) return
+  span.setAttribute('http.response.headers', JSON.stringify(redactRecord(headersToRecord(meta.originalHeaders))))
 }
 
 /** Drain `stream` up to `maxBytes`, then cancel so tee stops buffering. */
@@ -276,7 +287,8 @@ function parseJsonMaybe(value: string): unknown {
 }
 
 function truncate(str: string, max: number): string {
-  const preview = str.length > max ? `${str.slice(0, max)}…[truncated ${str.length - max} chars]` : str
+  const end = clampSurrogateBoundary(str, max)
+  const preview = str.length > max ? `${str.slice(0, end)}…[truncated ${str.length - end} chars]` : str
   // Copy UTF-16 code units so the bounded preview cannot retain the full request's backing string.
   return Buffer.from(preview, 'utf16le').toString('utf16le')
 }

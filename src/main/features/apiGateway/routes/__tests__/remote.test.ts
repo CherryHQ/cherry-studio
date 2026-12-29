@@ -48,13 +48,17 @@ const desktopIdentity = vi.hoisted(() => ({ bytes: undefined as Uint8Array | und
 const service = vi.hoisted(() => ({ current: undefined as unknown }))
 
 vi.mock('@main/services/remoteAccess/deviceIdentity', () => ({
+  hasPendingIdentityReset: () => false,
   loadDesktopIdentity: async () => desktopIdentity.bytes
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const factory = mockApplicationFactory({
     AiStreamManager: { hasLiveStream: () => false, hasUnsettledTopicWork: () => false, addListener: () => false },
-    AgentSessionRuntimeService: { isSessionBusy: () => false }
+    AgentSessionRuntimeService: {
+      getSessionBusyState: () => ({ busy: false }),
+      isSessionBusy: () => false
+    }
   } as never)
   const get = factory.application.get.bind(factory.application)
   factory.application.get = ((name: string) =>

@@ -13,6 +13,7 @@ import { findBareFilePathMatches } from '../../markdown/plugins/rehypeBareFilePa
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListProviderValue } from '../../types'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
+import { FilePath } from '../shared/FilePathAction'
 
 // Use the real menu to verify right-click activation, selection and dismissal.
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
@@ -426,6 +427,26 @@ describe('ClickableFilePath', () => {
     expect(screen.queryByRole('link', { name: '/tmp/test.ts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
     fireEvent.contextMenu(screen.getByText('/tmp/test.ts'))
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('supports composing FilePath compound primitives without a context menu or location suffix', async () => {
+    const user = userEvent.setup()
+    renderWithProvider(
+      <FilePath.Root path="/tmp/report.ts" location={{ line: 12, endLine: 18 }}>
+        <FilePath.Trigger>
+          <FilePath.Icon />
+          Custom Label
+        </FilePath.Trigger>
+      </FilePath.Root>,
+      { openArtifactFile: mockOpenArtifactFile }
+    )
+
+    const link = screen.getByRole('link', { name: 'Custom Label' })
+    await user.click(link)
+    expect(mockOpenArtifactFile).toHaveBeenCalledExactlyOnceWith('/tmp/report.ts', { line: 12, endLine: 18 })
+
+    await user.pointer({ keys: '[MouseRight]', target: link })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 

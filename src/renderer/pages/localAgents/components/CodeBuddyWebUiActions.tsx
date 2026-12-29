@@ -35,7 +35,7 @@ export function CodeBuddyWebUiActions({
     target.searchParams.set('cherry_navigation_revision', String(Date.now()))
     openSmartMiniApp({
       appId: 'codebuddy-web',
-      name: 'CodeBuddy Code',
+      name: 'WorkBuddy Code',
       url: target.toString(),
       logo: cliTabIcon('codebuddy-code')
     })

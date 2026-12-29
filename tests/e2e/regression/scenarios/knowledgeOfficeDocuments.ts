@@ -262,7 +262,7 @@ export async function knowledgeOfficeDocuments(app: RegressionApp, page: Page, t
       }
       await expect(page.getByRole('row', { name: 'Open unsupported.psd', exact: true })).toHaveCount(0)
       await screenshot('MP-176 directory import lists RTF and ODT children')
-      await page.getByRole('button', { name: 'Back', exact: true }).click()
+      await panel.getByRole('button', { name: 'Back', exact: true }).click()
     })
 
     await test.step('An unsupported PSD is rejected with a readable reason instead of being indexed', async () => {

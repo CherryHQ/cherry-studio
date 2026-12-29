@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const platformState = vi.hoisted(() => ({ isMac: true, isWin: false }))
+const platformState = vi.hoisted(() => ({ isMac: true, isWin: false, isLinux: false }))
 
 vi.mock('@renderer/utils/platform', () => ({
   get isMac() {
@@ -12,7 +12,9 @@ vi.mock('@renderer/utils/platform', () => ({
   get isWin() {
     return platformState.isWin
   },
-  isLinux: false
+  get isLinux() {
+    return platformState.isLinux
+  }
 }))
 vi.mock('@renderer/components/layout/SubWindowControls', () => ({
   SubWindowControls: () => <div data-testid="sub-window-controls" />
@@ -26,12 +28,19 @@ import { SubWindowTitleBar } from '../SubWindowTitleBar'
 afterEach(() => {
   platformState.isMac = true
   platformState.isWin = false
+  platformState.isLinux = false
 })
 
 describe('SubWindowTitleBar', () => {
-  it('reserves native overlay height on Windows and releases it in fullscreen', () => {
+  it('uses the native control row height on macOS', () => {
+    const { getByRole } = render(<SubWindowTitleBar isFullscreen={false} />)
+
+    expect(getByRole('banner')).toHaveStyle({ height: '38px' })
+  })
+
+  it.each(['isWin', 'isLinux'] as const)('reserves the native overlay on %s outside fullscreen', (flag) => {
     platformState.isMac = false
-    platformState.isWin = true
+    platformState[flag] = true
     const { container, rerender } = render(<SubWindowTitleBar isFullscreen={false} />)
     expect(container.querySelector('header')?.style.minHeight).toBe('env(titlebar-area-height, 0px)')
     rerender(<SubWindowTitleBar isFullscreen />)

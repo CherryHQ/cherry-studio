@@ -27,30 +27,30 @@ vi.mock('@application', async () => {
 })
 
 const {
+  assertConversationsAvailableMock,
   getConversationByIdMock,
   getLatestActiveMock,
   updateMock,
   moveMock,
-  setWorkspaceMock,
   reorderMock,
   reorderBatchMock
 } = vi.hoisted(() => ({
+  assertConversationsAvailableMock: vi.fn(),
   getConversationByIdMock: vi.fn(),
   getLatestActiveMock: vi.fn(),
   updateMock: vi.fn(),
   moveMock: vi.fn(),
-  setWorkspaceMock: vi.fn(),
   reorderMock: vi.fn(),
   reorderBatchMock: vi.fn()
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: {
+    assertConversationsAvailable: assertConversationsAvailableMock,
     getConversationById: getConversationByIdMock,
     getLatestActive: getLatestActiveMock,
     update: updateMock,
     move: moveMock,
-    setWorkspace: setWorkspaceMock,
     reorder: reorderMock,
     reorderBatch: reorderBatchMock
   }
@@ -130,36 +130,6 @@ describe('agentSessionHandlers', () => {
     })
   })
 
-  describe('/agent-sessions/:sessionId/workspace', () => {
-    it('rejects an out-of-scope session before validating the body', async () => {
-      getConversationByIdMock.mockImplementationOnce(() => {
-        throw new Error('not found')
-      })
-
-      await expect(
-        agentSessionHandlers['/agent-sessions/:sessionId/workspace'].PUT({
-          params: { sessionId: 'session-bg' },
-          body: { type: 'nonsense' }
-        } as never)
-      ).rejects.toThrow('not found')
-
-      expect(setWorkspaceMock).not.toHaveBeenCalled()
-    })
-
-    it('rejects invalid workspace body before calling the service', async () => {
-      await expect(
-        agentSessionHandlers['/agent-sessions/:sessionId/workspace'].PUT({
-          params: { sessionId: 'session-1' },
-          body: {
-            type: 'user'
-          }
-        } as never)
-      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
-
-      expect(setWorkspaceMock).not.toHaveBeenCalled()
-    })
-  })
-
   describe('/agent-sessions/:id/order', () => {
     it('rejects an out-of-scope session before reordering', async () => {
       getConversationByIdMock.mockImplementationOnce(() => {
@@ -179,7 +149,7 @@ describe('agentSessionHandlers', () => {
 
   describe('/agent-sessions/order:batch', () => {
     it('rejects when any moved session is out of scope and reorders nothing', async () => {
-      getConversationByIdMock.mockImplementationOnce(() => {
+      assertConversationsAvailableMock.mockImplementationOnce(() => {
         throw new Error('not found')
       })
 
@@ -194,6 +164,7 @@ describe('agentSessionHandlers', () => {
         })
       ).rejects.toThrow('not found')
 
+      expect(assertConversationsAvailableMock).toHaveBeenCalledWith(['session-1', 'session-bg'])
       expect(reorderBatchMock).not.toHaveBeenCalled()
     })
   })

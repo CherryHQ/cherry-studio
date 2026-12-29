@@ -462,15 +462,61 @@ describe('useProviderModelPullReconcile', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('shows an operation failure toast when removing models fails for a non-default error', async () => {
+  it('propagates a non-default remove failure so the caller can retry or toast it', async () => {
+    // The in-dialog bulk confirmation needs a rejection to keep the dialog open with a retry, so
+    // the hook rethrows instead of swallowing the failure into a toast.
     deleteModelsMock.mockRejectedValueOnce(new Error('delete failed'))
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
 
     await act(async () => {
-      await result.current.removeModels(['openai::local-model'])
+      await expect(result.current.removeModels(['openai::local-model'])).rejects.toThrow('delete failed')
     })
 
-    expect(toast.error).toHaveBeenCalledWith('settings.models.manage.operation_failed')
+    expect(toast.error).not.toHaveBeenCalledWith('settings.models.manage.operation_failed')
+  })
+
+  it('offers only missing Decisions rows for explicit cleanup after a complete OpenRouter pull', async () => {
+    const provider = { id: 'renamed', presetProviderId: 'openrouter' }
+    useProviderMock.mockReturnValue({ provider })
+    const legacy = {
+      ...localModel,
+      providerId: provider.id,
+      id: 'renamed::TypeSafe/JEV-1.13',
+      apiModelId: 'TypeSafe/JEV-1.13',
+      presetModelId: null
+    }
+    const custom = { ...legacy, id: 'renamed::custom', apiModelId: 'custom' }
+    useModelsMock.mockReturnValue({ models: [legacy, custom] })
+    fetchResolvedProviderModelsMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ models: [] })
+    const { result } = renderHook(() => useProviderModelPullReconcile(provider.id))
+    act(() => result.current.openPullReconcile())
+    await waitFor(() => expect(result.current.loadErrorMessage).toBeTruthy())
+    expect(result.current.staleModelIds).toEqual([])
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.staleModelCount).toBe(1)
+    expect(result.current.staleModelIds).toEqual([legacy.id])
+    expect(deleteModelsMock).not.toHaveBeenCalled()
+    expect(reconcileTriggerMock).not.toHaveBeenCalled()
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(reconcileTriggerMock).toHaveBeenCalledWith({
+      params: { providerId: provider.id },
+      body: { toAdd: [], toRemove: [legacy.id] }
+    })
+  })
+
+  it('keeps a same-named compatible custom model out of stale cleanup', async () => {
+    useModelsMock.mockReturnValue({
+      models: [{ ...localModel, id: 'openai::typesafe/jev-1.13', apiModelId: 'typesafe/jev-1.13', presetModelId: null }]
+    })
+    const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.staleModelIds).toEqual([])
   })
 
   it('cleans stale models through reconcile', async () => {

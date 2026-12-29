@@ -136,7 +136,17 @@ See the [Branching Strategy](docs/dev/contrib/branching-strategy.md) for branch 
 
 # 🏢 Enterprise Edition
 
-Cherry Studio Enterprise Edition brings centralized model management, shared knowledge bases, employee access controls, and private deployment options to teams and organizations.
+Cherry Studio Enterprise Edition brings centralized model management, shared knowledge bases, employee access controls, and private deployment options to teams and organizations. The counterpart to Enterprise is the Community Edition (the standard desktop app in this repository, governed by AGPL-3.0); “Personal edition” is not a formal edition name.
+
+| Dimension | Community Edition | Enterprise Edition |
+| --- | --- | --- |
+| Deployment | Self-installed Windows, macOS, Linux desktop app | Private deployment options for teams; see Enterprise site and agreement |
+| Administration | Self-managed models, assistants, knowledge bases | Centralized model management, shared knowledge, employee access controls |
+| Data | On-device history and knowledge bases, local/WebDAV backup; cloud providers receive task request content | Organization-managed resources and permissions; boundaries vary by agreement |
+| Support / Cost | Docs, GitHub Issues, community; AGPL-3.0 (commercial exemption via bd@cherry-ai.com) | Commercial agreement; purchasing, pricing, or demo via bd@cherry-ai.com |
+| Updates / Compatibility | Public releases, in-app updates; availability depends on provider, OS, and configuration | Follows Enterprise deployment and update policy; varies by agreement |
+
+An unlisted capability is not automatically unavailable. For the canonical detailed comparison across deployment, administration/identity, data boundaries, support, licensing/cost, updates, and compatibility, see [Community vs Enterprise](docs/website/content/i18n/english/contact-us/editions-comparison.md) ([中文版](docs/website/content/contact-us/editions-comparison.md)).
 
 Visit the [Enterprise website](https://enterprise.cherryai.com) for current capabilities and deployment information. For purchasing, pricing, or a demo, contact [bd@cherry-ai.com](mailto:bd@cherry-ai.com).
 

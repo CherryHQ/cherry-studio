@@ -4,23 +4,24 @@ icon: box-check
 
 # Features Overview
 
-Cherry Studio is a desktop AI client that brings together core capabilities such as **chat assistants, agents, painting, translation, knowledge bases, notes, file management and a coding companion**. Through the [Unified Gateway](../../advanced-basic/developer-tools/api-gateway.md), [Channels](../../advanced-basic/automation/channels.md) and [Scheduled Tasks](../../advanced-basic/automation/scheduled-heartbeat.md), it also extends AI into automation and cross-platform scenarios.
+What would you like AI to do? If this is your first time, follow the [Quick Start](../../getting-started/quick-start.md) to connect a model. Click `+` at the end of the sidebar or in the top tab bar to open [Launchpad](launchpad.md).
 
-The table below lists the main features covered in this section and where to find them:
+| Goal | Where to start | First steps |
+| --- | --- | --- |
+| [Ask a question or draft an email](chat.md) | Launchpad → Chat | Choose a model. For an email, describe the recipient, purpose and tone. |
+| [Find answers in your documents](../../knowledge-base/chat.md) | Launchpad → [Knowledge Base](knowledge-base.md) | Create a knowledge base and import your sources. Once they are ready, open Chat, choose a model that supports tool calls and select your knowledge base. Ask a question and check the sources. |
+| [Organize a folder](../../advanced-basic/agent.md) | Launchpad → Work | Choose an agent, model and working directory. Ask for a plan and review it before making changes. |
+| [Run a recurring task](../../advanced-basic/automation/scheduled-heartbeat.md) | Launchpad → Scheduled Tasks | Create a task, select an agent, describe the work and set the schedule. |
+| [Generate an image](drawing.md) | Launchpad → Paintings | Choose a text-to-image model and describe the subject, background and style. |
+| [Translate a passage](translation.md) | Launchpad → Translation | Choose the target language, paste the text on the left and click Translate. |
+| [Ask a question from another app](kuai-jie-zhu-shou.md) | Settings → Quick Assistant | Enable the assistant, press the shortcut shown in settings and type your question in the small window. |
+| [Explain selected text](selection-assistant.md) | Settings → Selection Assistant | Enable the assistant, select a passage and choose an action from the floating toolbar. |
 
-| Feature | Summary | Entry |
-| --------------------------------------- | ------------------------------------- | ------------ |
-| [Chat](chat.md) | Create chat assistants, talk to different models, and use knowledge bases | **Launchpad → Chat** |
-| [Work](../../advanced-basic/agent.md) | Work is the agent: it carries out tasks on its own — reading files, running commands, multi-step reasoning | **Launchpad → Work** |
-| [Paintings](drawing.md) | Use text-to-image models | **Launchpad → Paintings** |
-| [Translation](translation.md) | Fast side-by-side translation | **Launchpad → Translation** |
-| [Mini Apps](../../cherry-studio/preview/app/README.md) | Run frequently used websites, or install local mini apps that can call Cherry AI | **Launchpad → Mini Apps** |
-| [Knowledge Base](knowledge-base.md) | Vector search over documents, URLs and notes | **Launchpad → Knowledge Base** |
-| [Files](files.md) | View attachments from chats, paintings, knowledge bases and more in one place | **Launchpad → Files** |
-| [Agent services](../../advanced-basic/developer-tools/code-cli.md) | Install, configure and launch AI coding CLI tools | **Settings → Agent services** |
-| [Notes](notes.md) | Built-in Markdown notebook for jotting and organizing; can be exported to a knowledge base | **Launchpad → Notes** |
-| [Quick Assistant](kuai-jie-zhu-shou.md) | A mini question window opened with a global hotkey | Global hotkey |
-| [Selection Assistant](selection-assistant.md) | Call AI from a floating toolbar after selecting text in any app | Floating toolbar after selecting text |
+## Related tools
+
+* Manage attachments in [Files](files.md). Organize answers in [Notes](notes.md) and export them to a knowledge base.
+* Open websites in [Mini Apps](../../cherry-studio/preview/app/README.md) or choose [Agents](../../advanced-basic/developer-tools/code-cli.md) in Launchpad to install and run coding tools in a terminal.
+* [Unified Gateway](../../advanced-basic/developer-tools/api-gateway.md) lets external tools use your configured models. [Channels](../../advanced-basic/automation/channels.md) connect agents to messaging platforms.
 
 For more advanced capabilities, see the [Advanced Tutorials](../../advanced-basic/capability-map.md) section.
 

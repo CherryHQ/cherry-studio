@@ -22,6 +22,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { workspaceMenuItemClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useModelById } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -29,28 +30,17 @@ import { CoalescingTask } from '@shared/utils/async'
 
 import { DialogModelFrame, DialogModelTrigger } from './DialogFormFields'
 
-// Vertical submenu / nav item preset — kept in sync with the settings sidebar's
-// settingsSubmenuItemClassName so the create wizard's rail and settings nav read identically.
-const submenuItemClassName =
-  'h-8 rounded-[10px] border-transparent px-2.5 font-normal text-muted-foreground text-sm hover:!bg-foreground/[0.04] hover:!text-foreground data-[active=true]:!border-transparent data-[active=true]:!bg-foreground/[0.08] data-[active=true]:!font-medium data-[active=true]:!text-foreground [&_svg]:size-4 [&_svg]:text-current'
-
-// Neutralize TabsTrigger's default-variant layout leak (justify-center + flex-1) when a
-// MenuItem is rendered as a vertical tab via `asChild`, keeping rail items left-aligned at h-8.
-export const resourceDialogRailItemClassName = cn(
-  submenuItemClassName,
-  'data-[state=active]:!shadow-none flex-none justify-start'
-)
+export const resourceDialogRailItemClassName = cn(workspaceMenuItemClassName, 'flex-none justify-start')
 
 const logger = loggerService.withContext('EditDialogShared')
 
 export const editDialogFormRowClassName =
   'grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 py-2.5'
 export const editDialogFormRowLabelClassName = 'justify-self-end font-normal text-muted-foreground text-[13px]'
-export const resourceDialogCloseButtonClassName =
-  '[&_[data-slot=dialog-close]]:top-[9px] [&_[data-slot=dialog-close]]:right-3 [&_[data-slot=dialog-close]]:flex [&_[data-slot=dialog-close]]:size-[30px] [&_[data-slot=dialog-close]]:items-center [&_[data-slot=dialog-close]]:justify-center [&_[data-slot=dialog-close]]:rounded-lg [&_[data-slot=dialog-close]]:hover:bg-foreground/[0.08] [&_[data-slot=dialog-close]]:focus-visible:bg-foreground/[0.08]'
+export const resourceDialogCloseButtonClassName = '[--dialog-close-top:0.8125rem]'
 export const resourceDialogHeaderClassName =
-  'flex shrink-0 items-center gap-3 border-border-subtle border-b px-6 py-3.5 pr-12'
-export const resourceDialogTitleClassName = 'truncate text-sm'
+  'flex min-w-0 shrink-0 items-center gap-2 border-b border-border-subtle py-4 pr-12 pl-5'
+export const resourceDialogTitleClassName = 'truncate'
 
 export type ModelLabelKey = 'modelId' | 'planModelId' | 'smallModelId' | 'contextCompressModelId'
 export type ModelLabels = Record<ModelLabelKey, string | null>

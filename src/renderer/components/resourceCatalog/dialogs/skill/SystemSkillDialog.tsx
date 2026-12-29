@@ -66,7 +66,7 @@ export function SystemSkillDialog({ mode, open, onOpenChange, onEnabled, selecte
         size="xl"
         className="flex h-[min(640px,82vh)] flex-col gap-0 overflow-hidden p-0"
         data-testid="system-skill-dialog">
-        <div className="shrink-0 border-b border-border-subtle px-6 pt-5 pb-4">
+        <div className="shrink-0 border-b border-border-subtle px-5 pt-5 pb-4">
           <DialogHeader className="min-w-0 text-left">
             <DialogTitle>{t('library.system_skill.title')}</DialogTitle>
             <p className="mt-1 text-xs text-muted-foreground">{t('library.system_skill.description')}</p>
@@ -100,7 +100,7 @@ export function SystemSkillDialog({ mode, open, onOpenChange, onEnabled, selecte
               type="auto"
               className="min-h-0 flex-1"
               viewportProps={{ role: 'list' }}
-              contentProps={{ className: 'px-6 py-1' }}>
+              contentProps={{ className: 'px-5 py-1' }}>
               {visibleSkills.map((skill) => (
                 <SystemSkillRow
                   key={skill.id}
