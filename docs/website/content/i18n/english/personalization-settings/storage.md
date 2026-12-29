@@ -13,9 +13,7 @@ Cherry Studio data storage adheres to system specifications, and data is automat
 
 > Linux: /home/username/.config/CherryStudio
 
-You can also find it in **Settings → Data → Data Directory**: the **App Data** row shows the path, and **Open Directory** opens it.
-
-<figure><img src="../../../assets/09a8cbc69a90d397174bcf2a.webp" alt="The App Data row under Data Directory in Data settings, with an Open Directory button"><figcaption><p>Settings → Data → Data Directory shows where your data is stored</p></figcaption></figure>
+Open **Settings → Data → Local Data** and find the **App Data** row. Select **Open** to open the current folder or **Change** to move your data to another folder.
 
 ## Change Storage Location (for reference)
 

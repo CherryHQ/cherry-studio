@@ -7,6 +7,7 @@ import type { AcpHarnessAdapter, AcpHarnessSession } from '@cherrystudio/agent-r
 
 import { qwenCli, qwenModelId } from './cli'
 import { QwenSubagentBridge, type QwenSubagentWatcher } from './subagent'
+import { projectQwenToolCall } from './tools'
 
 export {
   QwenSubagentBridge,
@@ -159,6 +160,7 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
   }
 
   return {
+    projectToolCall: projectQwenToolCall,
     registerRequests(onRequest) {
       onRequest('craft/drainMidTurnQueue', drainQueueRequest, async ({ sessionId }) => {
         const queue = pendingSteers.get(sessionId)
@@ -166,7 +168,7 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
         pendingSteers.delete(sessionId)
         const items = queue.map((entry) => ({ content: entry.content }))
         for (const entry of queue) {
-          entry.resolve({ status: 'acknowledged', inputId: entry.inputId, facts: ['accepted'] })
+          entry.resolve({ status: 'acknowledged', inputId: entry.inputId, facts: ['accepted', 'placed'] })
         }
         return { items, hasQueuedPrompt: false }
       })

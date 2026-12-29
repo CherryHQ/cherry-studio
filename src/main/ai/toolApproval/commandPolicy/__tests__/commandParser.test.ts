@@ -32,6 +32,16 @@ describe('structured shell syntax', () => {
   it('decodes quoted assignment values', async () => {
     const result = await parseCommand(`DB="/a b/x.db" KEY='v' RAW=$HOME/x git status`, 'bash')
     expect(result.commands[0].assignments?.map(({ value }) => value)).toEqual(['DB=/a b/x.db', 'KEY=v', undefined])
+    expect(result.assignments).toEqual([])
+  })
+
+  it('collects standalone Bash and PowerShell assignment values without duplicating command arguments', async () => {
+    const bashResult = await parseCommand(`DB="/a b/x.db"; export EX='y'; ARR=("/a b/z.db")`, 'bash')
+    expect(bashResult.assignments.map(({ value }) => value)).toEqual(['DB=/a b/x.db', 'EX=y', '/a b/z.db'])
+
+    const psResult = await parseCommand(`$db = "/a b/x.sq\`lite"; $nested = "$(sqlite3 '/a b/y.db')"`, 'powershell')
+    expect(psResult.hasPowerShellAssignment).toBe(true)
+    expect(psResult.assignments.map(({ value }) => value)).toEqual(['/a b/x.sqlite', undefined])
   })
 
   it('records heredoc data independently from its consumer', async () => {
@@ -76,5 +86,22 @@ describe('structured shell syntax', () => {
 
     const invalid = await parseCommand('sh >/dev/null << < file', 'bash')
     expect(invalid.diagnostics).toMatchObject([{ reason: 'syntax-error' }])
+  })
+
+  it('leaves active Bash brace expansions unresolved while keeping quoted or literal braces static', async () => {
+    const result = await parseCommand(
+      "git -C 'repo'{,checkout} branch --format='{foo,bar}' --format='x'{a,b} {} {1..2}",
+      'bash'
+    )
+    expect(result.commands[0].words.map(({ value, quoted }) => ({ value, quoted }))).toEqual([
+      { value: 'git', quoted: false },
+      { value: '-C', quoted: false },
+      { value: undefined, quoted: false },
+      { value: 'branch', quoted: false },
+      { value: '--format={foo,bar}', quoted: false },
+      { value: undefined, quoted: false },
+      { value: '{}', quoted: false },
+      { value: undefined, quoted: false }
+    ])
   })
 })

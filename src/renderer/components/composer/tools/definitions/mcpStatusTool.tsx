@@ -7,14 +7,15 @@ import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/
 import type { ComposerToolFooterAction, ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { isMcpToolbarActive } from '@renderer/components/composer/tools/definitions/mcpToolbarState'
 import { defineTool, type ToolRenderContext, TopicType } from '@renderer/components/composer/tools/types'
+import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import { type QuickPanelListItem, useQuickPanel } from '@renderer/components/QuickPanel'
+import type { QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentMutationsById, useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useMcpRuntimeStatusMap } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
@@ -23,6 +24,7 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import { DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 export const MCP_STATUS_LAUNCHER_ID = 'mcp-status'
 
@@ -31,6 +33,7 @@ const logger = loggerService.withContext('mcpStatusTool')
 type McpStatusToolContext = ToolRenderContext<readonly [], readonly []>
 type McpStatusAgent = { mcps?: string[] } | undefined
 const MCP_RUNTIME_STATUS_LABEL_KEYS: Record<McpRuntimeStatus['state'], string> = {
+  ready: 'common.enabled',
   connected: 'settings.mcp.runtimeStatus.connected',
   connecting: 'settings.mcp.runtimeStatus.connecting',
   disabled: 'settings.mcp.runtimeStatus.disabled',
@@ -189,18 +192,19 @@ export function buildMcpStatusItems({
     return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.disabled', 'MCP is disabled'))]
   }
 
+  const chatServers = mcpServers.filter((server) => !isHostedMcpServer(server))
   if (mode === 'auto') {
-    const activeServers = mcpServers.filter((server) => server.isActive)
+    const activeServers = chatServers.filter((server) => server.isActive)
     if (activeServers.length === 0) {
       return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.autoEmpty', 'No enabled MCP servers'))]
     }
     return activeServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id], t))
   }
 
-  if (mcpServers.length === 0) {
+  if (chatServers.length === 0) {
     return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.assistantEmpty', 'No MCP servers configured'))]
   }
-  return buildBindingServerItems(mcpServers, new Set(assistant?.mcpServerIds ?? []), mcpStatuses, t, {
+  return buildBindingServerItems(chatServers, new Set(assistant?.mcpServerIds ?? []), mcpStatuses, t, {
     canEditBindings,
     onToggleBinding,
     pendingServerId
@@ -229,6 +233,7 @@ export function buildMcpConfigFooterItem(
       : t('settings.quickPanel.mcp.manageCurrentAgent')
   return {
     id: 'mcp-status:open-config',
+    hideWhenSearching: true,
     panelSymbol: ComposerPanelSymbol.McpStatus,
     order: 10,
     label:
@@ -246,13 +251,14 @@ export function buildMcpGlobalConfigFooterItem(t: TFunction): ComposerToolFooter
   const ariaLabel = t('settings.quickPanel.mcp.manageGlobal')
   return {
     id: 'mcp-status:open-global-config',
+    hideWhenSearching: true,
     panelSymbol: ComposerPanelSymbol.McpStatus,
     order: 20,
     label: t('settings.quickPanel.scope.global'),
     ariaLabel,
     tooltip: ariaLabel,
     icon: <Globe2 />,
-    action: () => openSettingsTab('/settings/mcp/servers')
+    action: () => openRoute('/app/marketplace/mcp')
   }
 }
 
@@ -285,10 +291,13 @@ export function createMcpStatusLauncher(
       onOpen?.()
       quickPanel.open({
         title: mode ? `MCP / ${getMcpModeLabel(t, mode)}` : 'MCP',
+        footerTitle: editable ? undefined : t('settings.mcp.shortTitle'),
         list: items,
         symbol: ComposerPanelSymbol.McpStatus,
         parentPanel,
         ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo }),
+        // A toolbar filter can be the start of a draft. Only consume an explicit input command.
+        consumeQueryOnDismiss: triggerInfo?.type === 'input',
         readOnly: !editable
       })
     }
@@ -297,7 +306,7 @@ export function createMcpStatusLauncher(
 
 export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolContext }) => {
   const { assistant, launcher, scope, session, t } = context
-  const { isVisible, symbol, updateList } = useQuickPanel()
+  const { isOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpStatus)
   const [dataRequested, setDataRequested] = useState(false)
   const mode =
     scope === TopicType.Chat ? (assistant ? (assistant.settings?.mcpMode ?? DEFAULT_MCP_MODE) : 'disabled') : undefined
@@ -414,9 +423,8 @@ export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolCo
   )
 
   useEffect(() => {
-    if (!isVisible || symbol !== ComposerPanelSymbol.McpStatus) return
-    updateList(items)
-  }, [isVisible, items, symbol, updateList])
+    if (isOpen) updateList(items)
+  }, [isOpen, items, updateList])
 
   return null
 }

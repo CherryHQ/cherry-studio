@@ -43,6 +43,7 @@ staged ──gate passed──▶ promoting ──▶ completed (work promoted, 
 | `restore-staging/` tree content (`feature.backup.restore.staging`) | BackupService |
 | Terminal-journal deletion (after the stranded-DB check) | Preboot gate shell |
 | Quarantined corrupt journals (`restore-journal.json.corrupt-<epoch>`) GC | BackupService (kept for forensics, alongside terminal journals) |
+| Quarantined staging roots (`restore-staging.corrupt-<epoch>`) | Promotion gate (on a corrupt journal the staging root is renamed beside `restore-staging/`, never removed, so an undo aside parked inside survives — if the rename fails the root is left in place); no GC yet — kept for manual recovery until a full data reset wipes it |
 | Undo-aside retention/GC | BackupService |
 
 ## Writer requirements (staging side)
@@ -54,4 +55,4 @@ Before writing a `staged` journal:
 3. **`chain` MUST come from `readAppliedChain(work)`** — never from the app's bundled migration list: drizzle's `migrate()` silently no-ops on an ahead-of-code DB, so the bundled list can be a strict subset of what the DB actually applied.
 4. **Add targets (`blob-add` / `dir-add` / `note-add` livePath) must not pre-exist**: the gate preflights this at admission and expires the restore on any conflict; a conflicted target is never clobbered by apply nor deleted by rollback.
 
-Both restore stages compare the recorded chain with the bundled migrations in order. An app bundling the optimized 0042 also accepts the original 0042 hash at that timestamp. Every other entry requires an exact match.
+Both restore stages compare the recorded chain with the bundled migrations in order. At the 0042 timestamp, the app also accepts known SQL revisions earlier than its bundled revision. Every other entry requires an exact match.

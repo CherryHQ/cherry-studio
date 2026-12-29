@@ -43,6 +43,26 @@ describe('AiSdkToGeminiSse (streaming)', () => {
     ])
   })
 
+  it.each(['google', 'vertex'] as const)(
+    'preserves thought flag alongside thoughtSignature on generated media parts (%s metadata)',
+    (namespace) => {
+      const adapter = new AiSdkToGeminiSse({ model: 'gemini' })
+      const frames = adapter.transformChunk({
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,AQID',
+        providerMetadata: { [namespace]: { thought: true, thoughtSignature: 'thought-sig' } }
+      })
+      const expected = {
+        inlineData: { mimeType: 'image/png', data: 'AQID' },
+        thought: true,
+        thoughtSignature: 'thought-sig'
+      }
+      expect(frames[0].candidates[0].content.parts).toEqual([expected])
+      expect(adapter.buildNonStreamingResponse().candidates[0].content.parts).toEqual([expected])
+    }
+  )
+
   it.each(['BLOCKLIST', 'MALFORMED_FUNCTION_CALL', 'CONTINUATION'])(
     'retains native %s instead of reconstructing it from a unified finish reason',
     (rawFinishReason) => {
@@ -120,7 +140,9 @@ describe('AiSdkToGeminiSse (streaming)', () => {
 
   it('emits a functionCall part for a tool call', () => {
     const [frame] = run([toolCall('get_weather', { city: 'SF' })])
-    expect(frame.candidates[0].content.parts).toEqual([{ functionCall: { name: 'get_weather', args: { city: 'SF' } } }])
+    expect(frame.candidates[0].content.parts).toEqual([
+      { functionCall: { id: 'get_weather_0', name: 'get_weather', args: { city: 'SF' } } }
+    ])
   })
 
   it("emits the tool call's thoughtSignature from its provider metadata (Gemini 3 round-trip)", () => {
@@ -134,7 +156,7 @@ describe('AiSdkToGeminiSse (streaming)', () => {
       }
     ])
     expect(frame.candidates[0].content.parts).toEqual([
-      { functionCall: { name: 'search', args: { q: 'x' } }, thoughtSignature: 'sig-abc' }
+      { functionCall: { id: 'search_0', name: 'search', args: { q: 'x' } }, thoughtSignature: 'sig-abc' }
     ])
   })
 
@@ -220,7 +242,7 @@ describe('AiSdkToGeminiSse.buildNonStreamingResponse', () => {
     const response = adapter.buildNonStreamingResponse()
     expect(response.candidates[0].content.parts).toEqual([
       { text: 'Hello' },
-      { functionCall: { name: 'search', args: { q: 'x' } } }
+      { functionCall: { id: 'search_0', name: 'search', args: { q: 'x' } } }
     ])
     expect(response.candidates[0].finishReason).toBe('STOP')
     expect(response.usageMetadata).toMatchObject({ promptTokenCount: 3, candidatesTokenCount: 4, totalTokenCount: 7 })

@@ -10,17 +10,22 @@ import {
   fauxToolCall,
   getSystemMessageText
 } from '@earendil-works/pi-ai'
-import { Harness, type ToolExecutionApi } from '@earendil-works/pi-durable'
-import { ExecutionError } from '@earendil-works/pi-durable/env'
+import { Harness, type ToolExecutionResult } from '@earendil-works/pi-durable'
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
+import { fixtureGate, piMcpApproval } from '@test-helpers/piMcpApproval'
+import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type { JsonValue } from '@cherrystudio/agent-runtime'
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
@@ -28,24 +33,45 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
-import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
+import { mcpToolService } from '@data/services/McpToolService'
+import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
+import { applyPluginMcpProjectionTx } from '@main/features/plugins/projection/mcpProjector'
 import { t } from '@main/i18n'
-import { rtkRewrite } from '@main/utils/rtk'
-import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
+import { HostedMcpServer } from '@main/services/plugins/HostedMcpServer'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
 
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
-import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, readPiApprovalFacts } from './piApprovalFacts'
+import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
 import { buildPiMcpToolName } from './piMcpExtension'
+
+async function authorize(approval: PiApprovalContext, tool: string, headless = false) {
+  const thread = runtimeId<'thread'>('root')
+  const gate = fixtureGate(
+    {
+      ...approval,
+      getInteractionState: () =>
+        headless
+          ? { currentTurn: 'headless', userResponse: 'unavailable', autoApproveHeadlessTools: true }
+          : { currentTurn: 'interactive', userResponse: 'stream' }
+    },
+    thread,
+    false
+  )
+  const result = await gate.authorize(
+    { tool, thread, key: callKeyOf('1'), args: {}, nested: false, signal: new AbortController().signal },
+    async () => false,
+    (ask) => ask()
+  )
+  return result.kind
+}
 
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
   getPathFromEnvironment: vi.fn(() => undefined)
 }))
-
-vi.mock('@main/utils/rtk', () => ({ rtkRewrite: vi.fn() }))
 
 const MODEL = 'wire::default-model'
 
@@ -114,212 +140,78 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     vi.restoreAllMocks()
   })
 
-  describe.runIf(fs.existsSync('/bin/bash') && fs.existsSync('/bin/ls'))('Bash RTK rewrites', () => {
-    const candidate = 'pwd && rtk ls -la'
-    const input = { command: 'pwd && ls -la' }
-    const hostRewrite = vi.mocked(rtkRewrite)
-    let desktop: Awaited<ReturnType<typeof prepareDurableDesktop>>
-
-    beforeEach(() => {
-      hostRewrite.mockReset().mockResolvedValue(candidate)
+  it('shares hosted MCP tools with inherited and isolated children after late discovery', async () => {
+    const owner = 'cherry.github'
+    dbh.db.insert(pluginTable).values({ id: owner, source: 'official', enabled: true }).run()
+    const {
+      createdIds: [id]
+    } = dbh.db.transaction((tx) =>
+      applyPluginMcpProjectionTx(tx, owner, [{ key: 'review', name: 'review', type: 'inMemory' }], true)
+    )
+    const registration = new HostedMcpServer(
+      owner,
+      () => {
+        throw new Error('unexpected call')
+      },
+      new AbortController().signal,
+      () => () => {}
+    )
+    MockApplicationUtils.setService('PluginRegistryService', { getHostedMcpServer: () => registration })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => undefined,
+      stopServer: async () => {}
     })
-
-    async function openDesktop(rtkLocation?: 'login-path' | 'relative-path', bashEnv = '') {
-      const bin = path.join(root, 'bin')
-      fs.mkdirSync(bin)
-      fs.symlinkSync('/bin/ls', path.join(bin, 'ls'))
-      fs.writeFileSync(path.join(root, 'listing-marker.txt'), '')
-      const shellPath = rtkLocation === 'relative-path' ? `${bin}:relative-bin` : bin
-      vi.mocked(getShellEnv).mockResolvedValueOnce({ PATH: shellPath, BASH_ENV: bashEnv })
-      if (rtkLocation) {
-        const rtkDir = path.join(root, rtkLocation === 'relative-path' ? 'relative-bin' : 'login bin')
-        fs.mkdirSync(rtkDir)
-        fs.writeFileSync(path.join(rtkDir, 'rtk'), '#!/bin/bash\nprintf "fixture RTK output\\n"\n', { mode: 0o755 })
-        if (rtkLocation === 'login-path') vi.mocked(getPathFromEnvironment).mockReturnValueOnce(rtkDir)
-      }
-      const agent = agentService.createAgentWithId('bash-agent', {
-        type: 'pi-durable',
-        name: 'Bash agent',
-        model: MODEL
-      })
-      const workspace = agentWorkspaceService.findOrCreateByPath(root)
-      const session = agentSessionService.create({
-        agentId: agent.id,
-        name: 'Session',
-        workspace: { type: 'user', workspaceId: workspace.id }
-      })
-      desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
-    }
-
-    afterEach(async () => {
-      await desktop?.close()
+    registration.publish(id)
+    const agent = agentService.createAgentWithId('mounted', {
+      type: 'pi-durable',
+      name: 'Mounted',
+      model: MODEL,
+      mcps: [id]
     })
-
-    function runBash(args: JsonValue) {
-      const bash = desktop.registry
-        .snapshot()
-        .installed()
-        .flatMap((extension) => extension.tools ?? [])
-        .find((tool) => tool.name === 'bash')!
-      let output = ''
-      const api: Pick<ToolExecutionApi, 'env' | 'output' | 'retainedOutput'> = {
-        env: desktop.environment,
-        output: (chunk) => {
-          output += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString()
-        },
-        retainedOutput: () => ({ text: output, truncated: false })
-      }
-      return bash.execute(args, api as ToolExecutionApi, BACKGROUND_CONTEXT)
-    }
-
-    it('keeps the original command when missing rtk in target Bash', async () => {
-      await openDesktop()
-      expect(await runBash({ command: 'command -v rtk' })).toMatchObject({ structuredOutput: { exitCode: 1 } })
-      const pathBefore = await runBash({ command: 'printf "%s\\n" "$PATH"' })
-      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
-      const selected = facts.rewrittenArgs ?? input
-      const result = await runBash(selected)
-      const pathAfter = await runBash({ command: 'printf "%s\\n" "$PATH"' })
-
-      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
-      expect(result.structuredOutput, `Selected args: ${JSON.stringify(selected)}`).toMatchObject({
-        exitCode: 0,
-        output: expect.stringContaining(fs.realpathSync(root))
-      })
-      expect(result.structuredOutput).toMatchObject({ output: expect.stringContaining('listing-marker.txt') })
-      expect(facts).not.toHaveProperty('rewrittenArgs')
-      expect(pathAfter).toEqual(pathBefore)
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
     })
-
-    it('keeps the original command when target Bash finds a non-executable rtk', async () => {
-      await openDesktop()
-      fs.writeFileSync(path.join(root, 'bin', 'rtk'), '#!/bin/bash\nexit 126\n', { mode: 0o644 })
-
-      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
-      const selected = facts.rewrittenArgs ?? input
-
-      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
-      expect(facts).not.toHaveProperty('rewrittenArgs')
-      expect(selected).toEqual(input)
-      expect(await runBash(selected)).toMatchObject({
-        structuredOutput: { exitCode: 0, output: expect.stringContaining('listing-marker.txt') }
-      })
-    })
-
-    it('skips discovery shell startup hooks before a Bash command is denied', async () => {
-      const hook = path.join(root, 'bash-env')
-      const marker = path.join(root, 'hook-ran.txt')
-      fs.writeFileSync(hook, ': > hook-ran.txt\n')
-      await openDesktop('login-path', hook)
-      const lookup = vi.spyOn(desktop.environment, 'exec')
-      const command = `${input.command} && rm -rf build`
-      hostRewrite.mockResolvedValueOnce(`${candidate} && rm -rf build`)
-
-      const facts = await readPiApprovalFacts({ ...desktop.approval, builtinRole: 'assistant' }, 'bash', { command })
-
-      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(command)
-      expect(facts).toMatchObject({
-        mandatoryBlock: expect.any(String),
-        commandPolicy: {
-          details: {
-            rules: expect.arrayContaining([expect.objectContaining({ ruleId: 'builtin-destructive-command' })])
-          }
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+    const desktop = await prepareDurableDesktop(input, { contextId: 'ctx-mounted', namespace: 'ns-mounted' })
+    const tools = (config: typeof desktop.agentConfig) =>
+      (config.extensions as { name: string }[]).flatMap(
+        (ext) =>
+          desktop.registry
+            .snapshot()
+            .extension(ext.name)
+            ?.tools?.map((t) => t.name) ?? []
+      )
+    try {
+      const name = 'get_pull_request'
+      const piName = buildPiMcpToolName(id, name)
+      catalogTools = [
+        {
+          id: buildMcpToolWireId({ serverId: id, serverName: 'review', toolName: name }),
+          name,
+          serverId: id,
+          serverName: 'review',
+          type: 'mcp',
+          inputSchema: { type: 'object' }
         }
-      })
-      expect(fs.existsSync(marker)).toBe(false)
-      expect(lookup).not.toHaveBeenCalled()
-      expect(facts).not.toHaveProperty('rewrittenArgs')
-    })
-
-    it('keeps the original command when BASH_ENV contains only whitespace', async () => {
-      await openDesktop('login-path', ' ')
-      const lookup = vi.spyOn(desktop.environment, 'exec')
-
-      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
-
-      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
-      expect(facts).not.toHaveProperty('rewrittenArgs')
-      expect(lookup).not.toHaveBeenCalled()
-    })
-
-    it.each([input.command, 'printf "%s\\n" "$PATH" && ls -la'])(
-      'keeps the rewrite when the Bash prefix makes rtk visible for %s',
-      async (command) => {
-        await openDesktop('login-path')
-        const rewritten = command.replace('ls -la', 'rtk ls -la')
-        hostRewrite.mockResolvedValueOnce(rewritten)
-        const facts = await readPiApprovalFacts(desktop.approval, 'bash', { command })
-
-        expect(facts.rewrittenArgs).toEqual({ command: rewritten })
-        expect(await runBash(facts.rewrittenArgs!)).toMatchObject({
-          structuredOutput: { exitCode: 0, output: expect.stringContaining('fixture RTK output') }
+      ]
+      await desktop.reconcile(input, false)
+      for (const config of [desktop.agentConfig, desktop.inheritAgentConfig, desktop.childAgentConfig]) {
+        expect(tools(config).filter((tool) => tool === piName)).toEqual([piName])
+        expect(config.tools).not.toMatchObject({
+          remove: expect.arrayContaining([expect.objectContaining({ name: piName })])
         })
       }
-    )
-
-    it('keeps the original command when changing directories would lose a relative rtk path', async () => {
-      await openDesktop('relative-path')
-      fs.mkdirSync(path.join(root, 'subdir'))
-      fs.writeFileSync(path.join(root, 'subdir', 'subdir-marker.txt'), '')
-      const original = { command: 'cd subdir && ls -la' }
-      hostRewrite.mockResolvedValueOnce('cd subdir && rtk ls -la')
-      expect(await runBash({ command: 'command -v rtk' })).toMatchObject({
-        structuredOutput: { exitCode: 0, output: expect.stringContaining('relative-bin/rtk') }
-      })
-
-      const facts = await readPiApprovalFacts(desktop.approval, 'bash', original)
-      expect(await runBash(facts.rewrittenArgs ?? original)).toMatchObject({
-        structuredOutput: { exitCode: 0, output: expect.stringContaining('subdir-marker.txt') }
-      })
-      expect(facts).not.toHaveProperty('rewrittenArgs')
-    })
-
-    it.each([
-      ['PATH=/usr/bin:/bin ls -la', true],
-      ['env PATH=/usr/bin:/bin ls -la', false],
-      ['export PATH=/usr/bin:/bin; pwd && ls -la', true],
-      ['export "PATH"=/usr/bin:/bin; ls -la', true],
-      ["export 'PATH'=/usr/bin:/bin; ls -la", true],
-      ['PATH+=-missing; ls -la', true],
-      ['bash -c "PATH=/usr/bin:/bin ls -la"', false]
-    ])('skips the rewrite for %s even when rtk is visible at startup', async (command, execute) => {
-      await openDesktop('login-path')
-      expect(await runBash({ command: 'command -v rtk' })).toMatchObject({ structuredOutput: { exitCode: 0 } })
-      hostRewrite.mockResolvedValueOnce(command.replace('ls -la', 'rtk ls -la'))
-      const original = { command }
-      const facts = await readPiApprovalFacts(desktop.approval, 'bash', original)
-      const selected = facts.rewrittenArgs ?? original
-
-      if (execute) expect(await runBash(selected)).toMatchObject({ structuredOutput: { exitCode: 0 } })
-      expect(hostRewrite).not.toHaveBeenCalled()
-      expect(facts).not.toHaveProperty('rewrittenArgs')
-    })
-
-    it('does not look up rtk when the host supplies no rewrite', async () => {
-      await openDesktop()
-      hostRewrite.mockResolvedValueOnce(null)
-      const lookup = vi.spyOn(desktop.environment, 'exec')
-
-      expect(await readPiApprovalFacts(desktop.approval, 'bash', input)).not.toHaveProperty('rewrittenArgs')
-      expect(hostRewrite).toHaveBeenCalledExactlyOnceWith(input.command)
-      expect(lookup).not.toHaveBeenCalled()
-    })
-
-    it.each(['timeout', 'rejection'])('keeps the original command on lookup %s', async (failure) => {
-      await openDesktop()
-      const lookup = vi.spyOn(desktop.environment, 'exec')
-      if (failure === 'timeout') {
-        lookup.mockResolvedValueOnce({ ok: false, error: new ExecutionError('timeout', 'fixture timeout') })
-      } else {
-        lookup.mockRejectedValueOnce(new Error('fixture lookup failure'))
-      }
-
-      const facts = await readPiApprovalFacts(desktop.approval, 'bash', input)
-      expect(await runBash(facts.rewrittenArgs ?? input)).toMatchObject({
-        structuredOutput: { exitCode: 0, output: expect.stringContaining('listing-marker.txt') }
-      })
-      expect(facts).not.toHaveProperty('rewrittenArgs')
-    })
+      agentService.updateAgent(agent.id, { mcps: [] })
+      agentService.updateAgent(agent.id, { mcps: [id] })
+      expect((await desktop.reconcile(input, false)).signature).not.toBe(desktop.snapshot.signature)
+    } finally {
+      await desktop.close()
+      registration.dispose()
+      await registration.drain()
+    }
   })
 
   it('reads updated MCP Auto Approve rules without rebuilding the desktop', async () => {
@@ -334,7 +226,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       type: 'mcp',
       inputSchema: { type: 'object', properties: {} }
     }))
-    mcpServerService.update(server.id, { disabledAutoApproveTools: [catalogTools[1].id] })
+    mcpServerService.update(server.id, { toolSettings: { [catalogTools[1].id]: { autoApprove: false } } })
     const agent = agentService.createAgentWithId('mcp-approval-agent', {
       type: 'pi-durable',
       name: 'MCP approval agent',
@@ -348,39 +240,27 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       name: 'Session',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     try {
       const dangerousPiName = buildPiMcpToolName(server.id, dangerousWrite)
       const safePiName = buildPiMcpToolName(server.id, safeRead)
-      const facts = (name: string) => readPiApprovalFacts(desktop.approval, name, {})
+      const check = (name: string, headless = false) => authorize(desktop.approval, name, headless)
       expect(dangerousPiName).toHaveLength(64)
       expect(desktop.mcp.metadata.get(dangerousPiName)).toMatchObject({ serverName: server.id, name: dangerousWrite })
       expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.id, name: safeRead })
 
-      const restrictedFacts = {
-        approvalRequired: true,
-        nonBypassable: false,
-        unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
-      }
-      expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
-      const initialSafe = await facts(safePiName)
-      expect(initialSafe).toMatchObject({ approvalRequired: false })
-      expect(initialSafe).not.toHaveProperty('unattendedReason')
-
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
-      const newlyAllowed = await facts(dangerousPiName)
-      expect(newlyAllowed).toMatchObject({ approvalRequired: false })
-      expect(newlyAllowed).not.toHaveProperty('unattendedReason')
-
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [safeRead] })
-      expect(await facts(safePiName)).toMatchObject(restrictedFacts)
-      expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
-        autoApproved: true,
-        approvalRequired: false
-      })
-      const knowledgeManage = await facts('mcp__cherry_tools__kb_manage')
-      expect(knowledgeManage).toMatchObject({ approvalRequired: true })
-      expect(knowledgeManage).not.toHaveProperty('unattendedReason')
+      expect(await check(dangerousPiName)).toBe('denied')
+      expect(await check(safePiName, true)).toBe('granted')
+      expect(await check(dangerousPiName, true)).toBe('block')
+      expect(await check(safePiName)).toBe('granted')
+      mcpServerService.update(server.id, { toolSettings: {} })
+      expect(await check(dangerousPiName)).toBe('granted')
+      mcpServerService.update(server.id, { toolSettings: { [safeRead]: { autoApprove: false } } })
+      expect(await check(safePiName)).toBe('denied')
+      expect(await check('mcp__web_search__web_search')).toBe('granted')
+      expect(desktop.mcp.metadata.has('mcp__knowledge__kb_manage')).toBe(false)
+      mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
+      expect(await check('mcp__web_search__web_search')).toBe('denied')
     } finally {
       await desktop.close()
     }
@@ -406,32 +286,30 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       workspace: { type: 'user', workspaceId: workspace.id }
     })
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
-    const reads = ['mcp__cherry_tools__kb_search', 'mcp__cherry_tools__kb_list', 'mcp__cherry_tools__kb_read']
-    const manage = 'mcp__cherry_tools__kb_manage'
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const reads = ['mcp__knowledge__kb_search', 'mcp__knowledge__kb_list', 'mcp__knowledge__kb_read']
+    const manage = 'mcp__knowledge__kb_manage'
+    const desktop = await prepareDurableDesktop(input)
     try {
       expect(desktop.agentConfig.tools).toMatchObject({
         remove: expect.arrayContaining(reads.map((name) => expect.objectContaining({ name })))
       })
-      expect(await readPiApprovalFacts(desktop.approval, manage, {})).toMatchObject({
-        disabled: false,
-        approvalRequired: true
-      })
+      expect(desktop.mcp.metadata.has(manage)).toBe(true)
+      expect(await authorize(desktop.approval, manage)).toBe('denied')
 
       agentService.updateAgent(agent.id, { disabledTools: [] })
       await desktop.reconcile(input, true)
       for (const name of reads) {
-        expect(await readPiApprovalFacts(desktop.approval, name, {})).toMatchObject({ disabled: true })
+        expect(desktop.approval.isDisabled(name)).toBe(true)
       }
     } finally {
       await desktop.close()
     }
 
-    const reopened = await prepareDurableDesktop(input, () => {})
+    const reopened = await prepareDurableDesktop(input)
     try {
       expect(reopened.agentConfig.tools).toEqual({ remove: [] })
       for (const name of reads) {
-        expect(await readPiApprovalFacts(reopened.approval, name, {})).toMatchObject({ disabled: false })
+        expect(reopened.approval.isDisabled(name)).toBe(false)
       }
     } finally {
       await reopened.close()
@@ -448,13 +326,73 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       name: 'Session',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     try {
       const removesRenderUi = {
-        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__render_ui' })])
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__gen_ui__render_ui' })])
       }
       expect(desktop.agentConfig.tools).not.toMatchObject(removesRenderUi)
       expect(desktop.childAgentConfig.tools).toMatchObject(removesRenderUi)
+    } finally {
+      await desktop.close()
+    }
+  })
+
+  it('keeps the pixel geometry of tool screenshots that click coordinates refer to', async () => {
+    const agent = agentService.createAgentWithId('image-agent', {
+      type: 'pi-durable',
+      name: 'Image agent',
+      model: MODEL
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
+    try {
+      // A window capture inside the 2000 px edge but above `read`'s 1.5 MiB cap; a byte fitter would shrink it.
+      const png = await sharp({
+        create: {
+          width: 1600,
+          height: 1600,
+          channels: 3,
+          background: '#000',
+          noise: { type: 'gaussian', mean: 128, sigma: 60 }
+        }
+      })
+        .png()
+        .toBuffer()
+      const data = png.toString('base64')
+      expect(data.length).toBeGreaterThan(PI_TOOL_IMAGE_RESIZE.maxBytes)
+      type AfterTool = (
+        call: object,
+        result: ToolExecutionResult,
+        api: object,
+        context: unknown
+      ) => Promise<ToolExecutionResult | undefined>
+      const afterTools = desktop.registry
+        .snapshot()
+        .installed()
+        .flatMap((extension) => extension.hooks ?? [])
+        .flatMap((hook) => {
+          const afterTool = (hook.handlers as { afterTool?: AfterTool }).afterTool
+          return afterTool ? [afterTool] : []
+        })
+      const api = {
+        conversationId: 'conversation',
+        snapshot: async () => ({ model: { provider: 'wire', modelId: 'default-model' } }),
+        models: {
+          getModel: () => ({ input: ['text', 'image'], inputLimits: { images: { resize: PI_TOOL_IMAGE_RESIZE } } })
+        }
+      }
+      let result: ToolExecutionResult = { output: [{ type: 'image', data, mimeType: 'image/png' }] }
+      for (const afterTool of afterTools) {
+        result = (await afterTool({ name: 'mcp__automation__execute' }, result, api, BACKGROUND_CONTEXT)) ?? result
+      }
+
+      expect(result.output).toEqual([{ type: 'image', data, mimeType: 'image/png' }])
     } finally {
       await desktop.close()
     }
@@ -475,15 +413,13 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
 
-    await expect(prepareDurableDesktop(input, () => {})).rejects.toThrow(
-      t('agent.session.pi.legacy_tool_policy_unresolved')
-    )
+    await expect(prepareDurableDesktop(input)).rejects.toThrow(t('agent.session.pi.legacy_tool_policy_unresolved'))
 
     agentService.updateAgent(agent.id, { disabledTools: ['legacy-dsh:mcp__cherry-tools__agent_create'] })
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
       expect(desktop.agentConfig.tools).toMatchObject({
-        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__agent_create' })])
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__workspace__agent_create' })])
       })
     } finally {
       await desktop.close()
@@ -504,15 +440,13 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       workspace: { type: 'user', workspaceId: workspace.id }
     })
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
       agentService.updateAgent(agent.id, { disabledTools: ['legacy-dsh:mcp__old-cherry-tools__agent_create'] })
       await expect(desktop.reconcile(input, active)).rejects.toThrow(
         t('agent.session.pi.legacy_tool_policy_unresolved')
       )
-      expect(await readPiApprovalFacts(desktop.approval, 'mcp__cherry_tools__agent_create', {})).toMatchObject({
-        disabled: true
-      })
+      expect(await authorize(desktop.approval, 'mcp__workspace__agent_create')).toBe('block')
     } finally {
       await desktop.close()
     }
@@ -533,7 +467,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       name: 'Session',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     const fake = fauxProvider({ tokensPerSecond: 100_000 })
     let systemPrompt = ''
     // The model follows only what its system prompt says: the `await tools.<name>(` calls it names.
@@ -558,12 +492,23 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     ])
     const models = createModels()
     models.setProvider(fake.provider)
+    const approvalExtension = piMcpApproval({
+      ...desktop.approval,
+      getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' })
+    })
+    desktop.registry.install(approvalExtension)
+    const extensions = desktop.agentConfig.extensions
+    if (!Array.isArray(extensions)) throw new Error('Expected desktop extensions')
     const native = await Harness.open(new MemoryStorage(), { registry: desktop.registry, models }, BACKGROUND_CONTEXT)
     try {
       const conversation = await native.createConversation(
         {
           ownership: { kind: 'ownerless' },
-          agent: { ...desktop.agentConfig, model: { provider: 'faux', modelId: 'faux-1' } }
+          agent: {
+            ...desktop.agentConfig,
+            extensions: [...extensions, approvalExtension],
+            model: { provider: 'faux', modelId: 'faux-1' }
+          }
         },
         BACKGROUND_CONTEXT
       )
@@ -590,7 +535,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
-  it('builds an isolated childAgentConfig with only workspace context and cwd', async () => {
+  it('builds an isolated childAgentConfig with only workspace context, cwd and the date', async () => {
     const workspaceDir = path.join(root, 'workspace')
     fs.mkdirSync(workspaceDir, { recursive: true })
     fs.writeFileSync(path.join(workspaceDir, 'AGENTS.md'), 'Workspace guidance marker.')
@@ -608,7 +553,6 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const desktop = await prepareDurableDesktop(
       { sessionId: session.id, agentId: agent.id, modelId: MODEL },
-      () => {},
       { contextId: 'ctx-1', namespace: 'ns-1' }
     )
     try {
@@ -628,12 +572,14 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         'project_context',
         'skills',
         'mcp_instructions',
-        'cwd'
+        'cwd',
+        'plugin_context',
+        'current_date'
       ])
       expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
       expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')
 
-      expect(childDesktop?.sections?.map((section) => section.key)).toEqual(['project_context', 'cwd'])
+      expect(childDesktop?.sections?.map((section) => section.key)).toEqual(['project_context', 'cwd', 'current_date'])
       expect(childExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop')
       expect(desktop.childAgentConfig.instructions).toBeNull()
       expect(desktop.childAgentConfig.cwd).toBe(workspaceDir)
@@ -668,7 +614,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         name: 'Session',
         workspace: { type: 'user', workspaceId: workspace.id }
       })
-      return prepareDurableDesktop({ sessionId: session.id, agentId, modelId: MODEL }, () => {})
+      return prepareDurableDesktop({ sessionId: session.id, agentId, modelId: MODEL })
     }
     const bashOf = (desktop: Awaited<ReturnType<typeof open>>) =>
       desktop.registry
@@ -688,6 +634,14 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
     expect(fs.readdirSync(path.join(root, 'sandbox-temp'))).toEqual([])
 
+    if (sandboxed) {
+      const failing = await open(support.id)
+      const cleanup = vi.spyOn(NodeExecutionEnv.prototype, 'cleanup').mockRejectedValueOnce(new Error('cleanup failed'))
+      await expect(failing.close()).rejects.toThrow('cleanup failed')
+      cleanup.mockRestore()
+      expect(fs.readdirSync(path.join(root, 'sandbox-temp'))).toEqual([])
+    }
+
     probe.mockClear()
     const plain = await open(user.id)
     try {
@@ -695,6 +649,199 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(probe).not.toHaveBeenCalled()
     } finally {
       await plain.close()
+    }
+  })
+
+  // Catches unbounded MCP warming stalling desktop start, missing hot-sync, or spurious reconcile rebuilds.
+  it('mounts a slow external MCP server as pending without stalling startup and hot-syncs without rebuilding', async () => {
+    const server = mcpServerService.create({ name: 'Slow Docs', isActive: true })
+    const warm = Promise.withResolvers<void>()
+    const cacheListeners = new Set<(event: { serverId: string }) => void>()
+    let instructions: { serverId: string; serverName: string; text: string; truncated: boolean } | undefined
+
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: (serverId: string) => catalogTools.filter((tool) => tool.serverId === serverId),
+      warmToolsCache: () => warm.promise,
+      onToolsCacheUpdated: (listener: (event: { serverId: string }) => void) => {
+        cacheListeners.add(listener)
+        return { dispose: () => cacheListeners.delete(listener) }
+      }
+    })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => instructions,
+      onCatalogChanged: () => ({ dispose() {} }),
+      onResourceUpdated: () => ({ dispose() {} })
+    })
+
+    const agent = agentService.createAgentWithId('lazy-mcp-agent', {
+      type: 'pi-durable',
+      name: 'Lazy MCP agent',
+      model: MODEL,
+      mcps: [server.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+
+    const started = Date.now()
+    const desktop = await prepareDurableDesktop(input, { contextId: 'ctx-lazy', namespace: 'ns-lazy' })
+    try {
+      expect(Date.now() - started).toBeLessThan(3_000)
+      expect(desktop.mcp.getPendingNamespaces()).toEqual([
+        expect.objectContaining({ name: `mcp__${server.id.replace(/[^A-Za-z0-9_]/g, '_')}`, pending: true })
+      ])
+
+      const toolSearch = desktop.registry
+        .snapshot()
+        .installed()
+        .flatMap((ext) => ext.tools ?? [])
+        .find((tool) => tool.name === 'tool_search')!
+      const searchResult = await toolSearch.execute(
+        { query: 'docs' },
+        { agent: async () => ({ deferred: [] }) } as never,
+        BACKGROUND_CONTEXT
+      )
+      expect('kind' in searchResult).toBe(false)
+      if (!('kind' in searchResult)) {
+        expect(JSON.stringify(searchResult.output)).toContain('Still connecting')
+        expect(JSON.stringify(searchResult.output)).toContain('Slow Docs')
+      }
+
+      const lateTool: McpTool = {
+        id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: 'read_doc' }),
+        name: 'read_doc',
+        serverId: server.id,
+        serverName: server.name,
+        type: 'mcp',
+        description: 'Read a doc',
+        inputSchema: { type: 'object', properties: {} }
+      }
+      catalogTools = [lateTool]
+      for (const listener of cacheListeners) listener({ serverId: server.id })
+      warm.resolve()
+
+      const piToolName = buildPiMcpToolName(server.id, 'read_doc')
+      await expect
+        .poll(
+          () =>
+            desktop.registry
+              .snapshot()
+              .extension('ns-lazy/cherry.mcp')
+              ?.tools?.some((t) => t.name === piToolName),
+          { timeout: 5_000 }
+        )
+        .toBe(true)
+      expect(desktop.mcp.getPendingNamespaces()).toEqual([])
+      expect(desktop.mcp.metadata.get(piToolName)).toMatchObject({ serverId: server.id, name: 'read_doc' })
+      expect(await authorize(desktop.approval, piToolName)).toBe('granted')
+
+      // Hot-synced tools must not cause a spurious desktop rebuild on reconcile.
+      const reconciled = await desktop.reconcile(input, false)
+      expect(reconciled.signature).toBe(desktop.snapshot.signature)
+
+      // Server instructions baked into the system prompt still require a rebuild.
+      instructions = {
+        serverId: server.id,
+        serverName: server.name,
+        text: 'Always quote doc IDs.',
+        truncated: false
+      }
+      const withInstructions = await desktop.reconcile(input, false)
+      expect(withInstructions.signature).not.toBe(desktop.snapshot.signature)
+    } finally {
+      warm.resolve()
+      await desktop.close()
+    }
+  })
+
+  // Catches reconcile skipping re-sync when a disabled external MCP tool is re-enabled back to the startup signature.
+  it('re-syncs external MCP tools across enabled -> disabled -> enabled toggles without rebuilding', async () => {
+    const server = mcpServerService.create({ name: 'Toggle Server', isActive: true })
+    const toggleTool: McpTool = {
+      id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: 'ping' }),
+      name: 'ping',
+      serverId: server.id,
+      serverName: server.name,
+      type: 'mcp',
+      description: 'Ping server',
+      inputSchema: { type: 'object', properties: {} }
+    }
+    catalogTools = [toggleTool]
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: (serverId: string, options?: { includeDisabled?: boolean }) => {
+        const currentServer = mcpServerService.getById(serverId)
+        return catalogTools.filter(
+          (tool) =>
+            tool.serverId === serverId &&
+            (options?.includeDisabled || !currentServer || mcpToolService.resolveExternal(currentServer, tool).enabled)
+        )
+      },
+      warmToolsCache: () => Promise.resolve(),
+      onToolsCacheUpdated: () => ({ dispose() {} })
+    })
+
+    const agent = agentService.createAgentWithId('toggle-mcp-agent', {
+      type: 'pi-durable',
+      name: 'Toggle MCP agent',
+      model: MODEL,
+      mcps: [server.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+    const piToolName = buildPiMcpToolName(server.id, 'ping')
+
+    const desktop = await prepareDurableDesktop(input, { contextId: 'ctx-toggle', namespace: 'ns-toggle' })
+    const syncSpy = vi.spyOn(desktop.mcp, 'syncExternalServers')
+    const hasTool = () =>
+      desktop.registry
+        .snapshot()
+        .extension('ns-toggle/cherry.mcp')
+        ?.tools?.some((tool) => tool.name === piToolName) ?? false
+    try {
+      expect(hasTool()).toBe(true)
+
+      mcpServerService.updateToolAccess(server.id, {
+        kind: 'tool',
+        server: server.name,
+        name: 'ping',
+        field: 'enabled',
+        value: false
+      })
+      const disabledResult = await desktop.reconcile(input, false)
+      expect(disabledResult.signature).toBe(desktop.snapshot.signature)
+      expect(hasTool()).toBe(false)
+      expect(syncSpy).toHaveBeenCalledTimes(1)
+
+      // Unchanged disabled state must not re-list bridges on subsequent turns.
+      const unchangedResult = await desktop.reconcile(input, false)
+      expect(unchangedResult.signature).toBe(desktop.snapshot.signature)
+      expect(syncSpy).toHaveBeenCalledTimes(1)
+
+      // Re-enabling restores the startup signature and must still re-sync the tool back into the registry.
+      mcpServerService.updateToolAccess(server.id, {
+        kind: 'tool',
+        server: server.name,
+        name: 'ping',
+        field: 'enabled',
+        value: true
+      })
+      const reenabledResult = await desktop.reconcile(input, false)
+      expect(reenabledResult.signature).toBe(desktop.snapshot.signature)
+      expect(hasTool()).toBe(true)
+      expect(syncSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      await desktop.close()
     }
   })
 })

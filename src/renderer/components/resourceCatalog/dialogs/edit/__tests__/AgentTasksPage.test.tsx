@@ -68,7 +68,13 @@ beforeEach(() => {
         : path === '/agent-tasks/:taskId'
           ? task('t1', 'Daily review', { status: completed ? 'completed' : 'active' })
           : path === '/agents/:agentId/tasks/:taskId/logs'
-            ? { items: [{ id: 'run-1', scheduleId: 't1', startedAt: '2026-01-02T09:00:00.000Z', status: 'completed' }] }
+            ? {
+                items: [
+                  { id: 'run-3', scheduleId: 't1', startedAt: '2026-01-04T09:00:00.000Z', status: 'interrupted' },
+                  { id: 'run-2', scheduleId: 't1', startedAt: '2026-01-03T09:00:00.000Z', status: 'missed' },
+                  { id: 'run-1', scheduleId: 't1', startedAt: '2026-01-02T09:00:00.000Z', status: 'completed' }
+                ]
+              }
             : undefined,
     isLoading: false,
     isRefreshing: false,
@@ -82,7 +88,9 @@ beforeEach(() => {
 describe('AgentTasksPage', () => {
   it("lists this Agent's tasks and pauses or resumes them", async () => {
     const user = userEvent.setup()
-    render(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
 
     expect(screen.getByText('Daily review')).toBeInTheDocument()
     expect(within(screen.getByRole('button', { name: /Weekly report/ })).getByText('已暂停')).toBeInTheDocument()
@@ -101,7 +109,14 @@ describe('AgentTasksPage', () => {
   it('hands a new task to the Agent without opening the form', async () => {
     const user = userEvent.setup()
     const onCreateWithAgent = vi.fn()
-    render(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={onCreateWithAgent} />)
+    render(
+      <AgentTasksPage
+        agentId="agent-1"
+        agentName="Reviewer"
+        agentType="claude-code"
+        onCreateWithAgent={onCreateWithAgent}
+      />
+    )
 
     await user.click(screen.getByRole('button', { name: '智能体创建' }))
 
@@ -111,7 +126,9 @@ describe('AgentTasksPage', () => {
 
   it('opens a manual new task with this Agent fixed', async () => {
     const user = userEvent.setup()
-    render(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
 
     await user.click(screen.getByRole('button', { name: '新建任务' }))
     await user.click(await screen.findByRole('menuitem', { name: '手动创建' }))
@@ -124,7 +141,9 @@ describe('AgentTasksPage', () => {
   it('can reach the next page of this Agent’s tasks', async () => {
     manyTasks = true
     const user = userEvent.setup()
-    render(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
 
     await user.click(screen.getByRole('button', { name: '下一页' }))
     expect(screen.getByText('On the second page')).toBeInTheDocument()
@@ -133,25 +152,34 @@ describe('AgentTasksPage', () => {
 
   it('removes Run now when the open edit form’s task completes', async () => {
     const user = userEvent.setup()
-    const view = render(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
+    const view = render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
 
     await user.click(screen.getByRole('button', { name: /Daily review/ }))
     const form = await screen.findByRole('dialog')
     expect(within(form).getByRole('button', { name: /立即执行/ })).toBeInTheDocument()
 
     completed = true
-    view.rerender(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
+    view.rerender(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
     expect(within(form).queryByRole('button', { name: /立即执行/ })).not.toBeInTheDocument()
   })
 
   it('offers run history, Run now, and Delete when editing a task', async () => {
     const user = userEvent.setup()
-    render(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
 
     await user.click(screen.getByRole('button', { name: /Daily review/ }))
     const form = await screen.findByRole('dialog')
     expect(within(form).getByText('运行历史')).toBeInTheDocument()
     expect(within(form).getByText(/已完成/)).toBeInTheDocument()
+    // Audit-only outcomes need their own labels in the run history.
+    expect(within(form).getByText(/已错过/)).toBeInTheDocument()
+    expect(within(form).getByText(/已中断/)).toBeInTheDocument()
 
     await user.click(within(form).getByRole('button', { name: /立即执行/ }))
     await waitFor(() =>
@@ -162,7 +190,11 @@ describe('AgentTasksPage', () => {
     const confirm = screen.getAllByRole('dialog').at(-1)!
     await user.click(within(confirm).getByRole('button', { name: '删除' }))
     await waitFor(() =>
-      expect(ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', { agentId: 'agent-1', taskId: 't1' })
+      expect(ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
+        agentId: 'agent-1',
+        taskId: 't1',
+        deleteConversations: false
+      })
     )
   })
 })

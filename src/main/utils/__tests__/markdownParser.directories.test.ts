@@ -57,23 +57,36 @@ describe('findAllSkillDirectories', () => {
     expect(result.map((candidate) => fwd(candidate.sourcePath))).toEqual(['skills/my-skill'])
   })
 
-  it('allows dot-prefixed community convention directories only at the root', async () => {
+  it('only searches additional hidden roots when requested and never below the root', async () => {
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'skill-directories-'))
     tempDirs.push(root)
-    await Promise.all(
-      ['.agents', '.claude', '.gemini', 'nested/.agents', 'nested/.claude', 'nested/.gemini'].map(async (dir) => {
-        const skillDir = path.join(root, dir, 'skills', 'my-skill')
-        await fs.promises.mkdir(skillDir, { recursive: true })
-        await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), '# skill')
-      })
-    )
+    for (const dir of ['.agent-skills/demo', 'nested/.agent-skills/demo', '.other/demo', 'node_modules/demo']) {
+      const folder = path.join(root, dir)
+      await fs.promises.mkdir(folder, { recursive: true })
+      await fs.promises.writeFile(path.join(folder, 'SKILL.md'), '# skill')
+    }
 
-    const result = await findAllSkillDirectories(root, root)
-
-    expect(result.map((candidate) => fwd(candidate.sourcePath)).sort()).toEqual([
-      '.agents/skills/my-skill',
-      '.claude/skills/my-skill',
-      '.gemini/skills/my-skill'
-    ])
+    expect(await findAllSkillDirectories(root, root)).toEqual([])
+    const found = await findAllSkillDirectories(root, root, { additionalRootDirs: new Set(['.agent-skills']) })
+    expect(found.map((candidate) => fwd(candidate.sourcePath))).toEqual(['.agent-skills/demo'])
   })
+
+  it.each(['.agents/skills', '.claude/skills', '.gemini/skills'])(
+    'allows %s only at the repository root',
+    async (dir) => {
+      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'skill-directories-'))
+      tempDirs.push(root)
+      await Promise.all(
+        [root, path.join(root, 'nested')].map(async (base) => {
+          const skillDir = path.join(base, dir, 'my-skill')
+          await fs.promises.mkdir(skillDir, { recursive: true })
+          await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), '# skill')
+        })
+      )
+
+      const result = await findAllSkillDirectories(root, root)
+
+      expect(result.map((candidate) => fwd(candidate.sourcePath))).toEqual([`${dir}/my-skill`])
+    }
+  )
 })

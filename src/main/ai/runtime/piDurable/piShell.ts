@@ -1,19 +1,23 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { constants, readFileSync } from 'node:fs'
+import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 
 import type { PowerShellOperations } from '@earendil-works/pi-coding-agent'
+import type { BashToolOptions } from '@earendil-works/pi-durable/tools'
+import type { Parser, Tree } from '@vscode/tree-sitter-wasm'
 
-import { application } from '@application'
+import { createCommandParser, initializeCommandParser } from '@main/ai/utils/shellGrammar'
 import { isWin } from '@main/core/platform'
 import { getBinarySearchDirs, getBinaryShimsDir, mergeBinaryExecutionEnv, mergeTieredPath } from '@main/utils/binaryEnv'
-import { autoDiscoverGitBash, validateGitBashPath } from '@main/utils/commandResolver'
 import { getManagedPowerShellDirs, resolveWindowsPowerShellExecutable } from '@main/utils/windowsPowerShell'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
 const EXIT_STDIO_GRACE_MS = 100
+const BASH_OUTPUT_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>'])
+const MAX_BASH_REDIRECT_INPUT = 65_536
+const BASH_REDIRECT_BUDGET_MS = 200
 const POWERSHELL_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command'] as const
 const UTF8_OUTPUT_PREFIX = 'try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n'
 // Keep Windows PowerShell 5.1 stderr semantics compatible with Pi's powershell tool (#8842 upstream).
@@ -217,25 +221,50 @@ export function buildPiLoginPathPrefix(
   return platform !== 'win32' && loginPath ? `export PATH="$PATH":${quoteShellWord(loginPath)}` : undefined
 }
 
-/** Read the one field Cherry honors from the user's global pi settings; absent or malformed means unset. */
-function readPiShellPathSetting(): string | undefined {
+// Git Bash creates a literal file for cmd.exe's NUL device. Only change bare output destinations.
+async function redirectWindowsBashNul(command: string): Promise<string> {
+  if (command.length > MAX_BASH_REDIRECT_INPUT || !/>\|?[ \t]*nul(?=$|[\s;&|<>()])/i.test(command)) return command
+
+  let parser: Parser | undefined
+  let tree: Tree | null = null
   try {
-    const settings: unknown = JSON.parse(readFileSync(application.getPath('external.pi.settings_file'), 'utf8'))
-    const shellPath = (settings as Record<string, unknown> | null)?.shellPath
-    return typeof shellPath === 'string' && shellPath.trim() ? shellPath.trim() : undefined
+    await initializeCommandParser()
+    parser = createCommandParser('bash')
+    const deadline = performance.now() + BASH_REDIRECT_BUDGET_MS
+    tree = parser.parse(command, undefined, { progressCallback: () => performance.now() > deadline })
+    if (!tree || tree.rootNode.hasError) return command
+    const parts: string[] = []
+    let cursor = 0
+    for (const redirect of tree.rootNode.descendantsOfType('file_redirect')) {
+      if (performance.now() > deadline) return command
+      const target = redirect?.childForFieldName('destination')
+      if (target?.text.toLowerCase() !== 'nul') continue
+      const operator = redirect?.children.find((child) => child && !child.isNamed)?.text
+      if (!operator || !BASH_OUTPUT_REDIRECTS.has(operator)) continue
+      parts.push(command.slice(cursor, target.startIndex), '/dev/null')
+      cursor = target.endIndex
+    }
+    return parts.length ? parts.join('') + command.slice(cursor) : command
   } catch {
-    return undefined
+    // A failed compatibility pass must not interrupt an otherwise valid command.
+    return command
+  } finally {
+    tree?.delete()
+    parser?.delete()
   }
 }
 
-export function resolvePiShellPath(): string | undefined {
-  if (process.platform !== 'win32') return undefined
-  const configured = readPiShellPathSetting()
-  if (!configured) return autoDiscoverGitBash() ?? undefined
+export function buildPiBashOptions(
+  loginPath: string | undefined,
+  platform: NodeJS.Platform = process.platform
+): BashToolOptions {
+  if (platform !== 'win32') return { commandPrefix: buildPiLoginPathPrefix(loginPath, platform) }
 
-  const shellPath = validateGitBashPath(configured)
-  if (!shellPath) throw new Error(`Configured Pi shellPath is unavailable or is not bash.exe: ${configured}`)
-  return shellPath
+  return {
+    async prepare(execution) {
+      execution.command = await redirectWindowsBashNul(execution.command)
+    }
+  }
 }
 
 export function mergePiShellExecutionEnv(env: NodeJS.ProcessEnv): Record<string, string> {

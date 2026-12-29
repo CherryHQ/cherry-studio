@@ -27,6 +27,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
   const [isRegenerateHovered, setIsRegenerateHovered] = useState(false)
   const [isContainerHovered, setIsContainerHovered] = useState(false)
   const [isShowMe, setIsShowMe] = useState(true)
+  const footerRef = useRef<HTMLDivElement>(null)
   const hideTimerRef = useRef<NodeJS.Timeout | null>(null)
   const { setTimeoutTimer } = useTimer()
 
@@ -106,7 +107,13 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
     }
   }
 
+  // Match the action visibility rule while the last words are still being displayed.
+  const resultBusy = () =>
+    loading ||
+    !!footerRef.current?.closest('[data-stream-result]')?.querySelector('[data-stream-text][aria-busy="true"]')
+
   const handleRegenerate = () => {
+    if (!onRegenerate || resultBusy()) return
     setIsRegenerateHovered(true)
     setTimeoutTimer(
       'handleRegenerate_1',
@@ -116,24 +123,11 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
       200
     )
 
-    if (loading && onPause) {
-      onPause()
-    }
-
-    if (onRegenerate) {
-      //wait for a little time
-      setTimeoutTimer(
-        'handleRegenerate_2',
-        () => {
-          onRegenerate()
-        },
-        200
-      )
-    }
+    setTimeoutTimer('handleRegenerate_2', onRegenerate, 200)
   }
 
   const handleCopy = () => {
-    if (!content || loading) return
+    if (!content || resultBusy()) return
 
     navigator.clipboard
       .writeText(content)
@@ -173,6 +167,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
 
   return (
     <div
+      ref={footerRef}
       onMouseEnter={() => setIsContainerHovered(true)}
       onMouseLeave={() => setIsContainerHovered(false)}
       className={cn(
@@ -202,6 +197,8 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
         {onRegenerate && (
           <button
             type="button"
+            data-stream-action=""
+            disabled={loading}
             onClick={handleRegenerate}
             className={footerButtonClassName(isWindowFocus, isRegenerateHovered)}>
             <RefreshIcon size={14} className="btn-icon" />
@@ -210,6 +207,8 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
         )}
         <button
           type="button"
+          data-stream-action=""
+          disabled={loading}
           onClick={handleCopy}
           className={footerButtonClassName(isWindowFocus && !!content, isCopyHovered)}>
           <Copy size={14} className="btn-icon" />

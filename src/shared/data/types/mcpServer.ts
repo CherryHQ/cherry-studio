@@ -24,15 +24,83 @@ export const McpServerTypeSchema = z.enum(['stdio', 'sse', 'streamableHttp', 'in
 export type McpServerType = z.infer<typeof McpServerTypeSchema>
 
 /** MCP Server install source */
-export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'ai_assisted', 'protocol', 'unknown'])
+export const McpServerInstallSourceSchema = z.enum([
+  'builtin',
+  'manual',
+  'ai_assisted',
+  'protocol',
+  'plugin',
+  'unknown'
+])
 export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
 
 export const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
 export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
 
+const HttpsUrlSchema = z.url().refine((value) => {
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}, 'Must be an HTTPS URL')
+
+/** Per-server OAuth configuration (all fields optional). */
+export const McpOAuthConfigSchema = z.strictObject({
+  clientId: z.string().trim().min(1).optional(),
+  clientSecret: z.string().min(1).optional(),
+  callbackPort: z.number().int().min(1).max(65535).optional(),
+  scopes: z.string().trim().min(1).optional(),
+  authServerMetadataUrl: HttpsUrlSchema.optional()
+})
+export type McpOAuthConfig = z.infer<typeof McpOAuthConfigSchema>
+
 // ============================================================================
 // McpServer Entity
 // ============================================================================
+
+export const McpToolSettingsSchema = z.record(
+  z.string().min(1),
+  z.strictObject({
+    enabled: z.boolean().optional(),
+    autoApprove: z.boolean().optional()
+  })
+)
+export type McpToolSettings = z.infer<typeof McpToolSettingsSchema>
+
+export const McpToolChangeSchema = z.object({
+  kind: z.literal('tool'),
+  server: z.string().min(1),
+  name: z.string().min(1),
+  field: z.enum(['enabled', 'autoApprove']),
+  value: z.boolean().nullable()
+})
+export type McpToolChange = z.infer<typeof McpToolChangeSchema>
+
+export const ComponentChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('skill'), name: z.string().min(1), enabled: z.boolean() }),
+  z.object({ kind: z.literal('server'), server: z.string().min(1), enabled: z.boolean() }),
+  McpToolChangeSchema
+])
+export type ComponentChange = z.infer<typeof ComponentChangeSchema>
+
+export type BuiltinComponentOverrides = {
+  disabledSkills?: string[]
+  disabledServers?: string[]
+  tools?: Record<string, McpToolSettings>
+}
+
+export const McpComponentAccessSchema = z.object({
+  disabledSkills: z.array(z.string()),
+  servers: z.record(
+    z.string(),
+    z.object({
+      enabled: z.boolean(),
+      toolSettings: McpToolSettingsSchema
+    })
+  )
+})
+export type McpComponentAccess = z.infer<typeof McpComponentAccessSchema>
 
 /**
  * Complete MCP Server entity as stored in database.
@@ -53,6 +121,8 @@ export const McpServerSchema = z.strictObject({
   baseUrl: z.string().optional(),
   /** Command to start the server */
   command: z.string().optional(),
+  /** Working directory for stdio MCP server subprocesses */
+  cwd: z.string().optional(),
   /** Registry URL */
   registryUrl: z.string().optional(),
   /** Arguments passed to the command */
@@ -61,6 +131,8 @@ export const McpServerSchema = z.strictObject({
   env: z.record(z.string(), z.string()).optional(),
   /** Custom request headers */
   headers: z.record(z.string(), z.string()).optional(),
+  /** Per-server OAuth settings */
+  oauth: McpOAuthConfigSchema.optional(),
   /** Provider name */
   provider: z.string().optional(),
   /** Provider URL */
@@ -83,10 +155,7 @@ export const McpServerSchema = z.strictObject({
   searchKey: z.string().optional(),
   /** Configuration sample */
   configSample: McpConfigSampleSchema.optional(),
-  /** Disabled tools */
-  disabledTools: z.array(z.string()).optional(),
-  /** Disabled auto-approve tools */
-  disabledAutoApproveTools: z.array(z.string()).optional(),
+  toolSettings: McpToolSettingsSchema.optional(),
   /** Reading permission keyed by the exact Skill URI. */
   skillPermissions: z.record(z.string(), McpSkillPermissionSchema).optional(),
   /** Whether the server needs configuration */
@@ -97,6 +166,10 @@ export const McpServerSchema = z.strictObject({
   isActive: z.boolean(),
   /** Install source */
   installSource: McpServerInstallSourceSchema.optional(),
+  /** Owning plugin ID when projected from an installed plugin package */
+  sourcePluginId: z.string().optional(),
+  /** Whether the owning plugin is enabled; omitted for standalone servers. */
+  sourcePluginEnabled: z.boolean().optional(),
   /** Whether the server is trusted */
   isTrusted: z.boolean().optional(),
   /** Timestamp when trusted */

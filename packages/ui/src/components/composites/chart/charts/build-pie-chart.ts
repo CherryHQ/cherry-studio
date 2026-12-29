@@ -16,6 +16,9 @@ function buildSeries(data: PieChartDatum[], hasTimeline: boolean, theme: ChartTh
     radius: hasTimeline ? ['32%', '56%'] : ['38%', '64%'],
     center: hasTimeline ? ['50%', '37%'] : ['50%', '43%'],
     stillShowZeroSum: false,
+    // ECharts draws a placeholder gray ring when the legend filters out every
+    // category; the Chart component renders an explicit empty state instead.
+    showEmptyCircle: false,
     avoidLabelOverlap: true,
     label: { show: false },
     emphasis: { scale: true, scaleSize: 6 },
@@ -102,8 +105,16 @@ export function buildPieChart(
       itemWidth: 8,
       itemHeight: 8,
       itemGap: 16,
+      // Keep the scrolled legend in lockstep with the synchronous page indicator update (#27055).
+      animationDurationUpdate: 0,
       formatter: legend?.formatter,
-      textStyle: { color: theme.mutedForeground },
+      // Long names truncate to one line so a wrapped name cannot grow over the sectors (#27054).
+      // The legend tooltip shows the full name, wrapped so it stays inside the viewport.
+      textStyle: { color: theme.mutedForeground, width: 240, overflow: 'truncate' },
+      tooltip: {
+        show: true,
+        extraCssText: 'max-width: 360px; white-space: normal; word-break: break-all;'
+      },
       pageIconColor: theme.mutedForeground,
       pageIconInactiveColor: theme.border,
       pageTextStyle: { color: theme.foregroundTertiary }

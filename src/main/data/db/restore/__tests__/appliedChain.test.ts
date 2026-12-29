@@ -45,10 +45,14 @@ describe('readAppliedChain', () => {
 })
 
 describe('isMigrationChainPrefix', () => {
-  it('limits 0042 compatibility to the two released hashes in the upgrade direction at its original timestamp', () => {
+  it('accepts both earlier 0042 hashes in the upgrade direction at the original timestamp', () => {
     const original = {
       folderMillis: 1795662594367,
       hash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'
+    }
+    const archiveInsertOptimized = {
+      folderMillis: original.folderMillis,
+      hash: 'e08d0b24a0baed5af792929261ba48a96c356b444da5f6c794e69ec2434bb905'
     }
     const optimized = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).find(
       (entry) => entry.folderMillis === original.folderMillis
@@ -56,6 +60,8 @@ describe('isMigrationChainPrefix', () => {
     const unknown = { ...optimized, hash: 'f'.repeat(64) }
 
     expect(isMigrationChainPrefix([original], [optimized])).toBe(true)
+    expect(isMigrationChainPrefix([archiveInsertOptimized], [optimized])).toBe(true)
+    expect(isMigrationChainPrefix([optimized], [archiveInsertOptimized])).toBe(false)
     expect(isMigrationChainPrefix([optimized], [original])).toBe(false)
     expect(isMigrationChainPrefix([original], [unknown])).toBe(false)
     expect(isMigrationChainPrefix([unknown], [optimized])).toBe(false)

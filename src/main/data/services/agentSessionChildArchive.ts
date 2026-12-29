@@ -1,6 +1,7 @@
 import type { AgentSessionProjectionState, AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
 import type { AgentChildView } from '@shared/ai/agentChildProjection'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -51,8 +52,18 @@ export function readChildPage(context: NonNullable<ReturnType<typeof contexts.ch
     context.id,
     page.items.map((row) => row.id)
   )
+  const view = archiveView(context, page.items, composition, context.canSubmit, diagnostic)
   return {
-    ...archiveView(context, page.items, composition, context.canSubmit, diagnostic),
+    ...view,
+    messages: view.messages.map((message) => {
+      const normalized = normalizeStoredMessagePartsWithIds(message.parts, message.partIds)
+      if (normalized.parts === message.parts && normalized.partIds === message.partIds) return message
+      return {
+        ...message,
+        parts: normalized.parts,
+        ...(normalized.partIds && { partIds: normalized.partIds })
+      }
+    }),
     olderCursor: page.nextCursor
   }
 }

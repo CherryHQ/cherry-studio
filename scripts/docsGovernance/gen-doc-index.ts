@@ -75,6 +75,19 @@ export const generateIndex = (repoRoot: string): string => {
     '| Document | Description |',
     '|----------|-------------|',
     ...tableRows(docsDir, englishDocs(path.join(docsDir, 'i18n'))),
+    ...(fs.existsSync(path.join(docsDir, 'glossary.md')) || fs.existsSync(path.join(docsDir, 'guidelines'))
+      ? [
+          '',
+          '## Glossary & Guidelines',
+          '',
+          '| Document | Description |',
+          '|----------|-------------|',
+          ...(fs.existsSync(path.join(docsDir, 'glossary.md'))
+            ? tableRows(docsDir, [path.join(docsDir, 'glossary.md')])
+            : []),
+          ...tableRows(docsDir, englishDocs(path.join(docsDir, 'guidelines')))
+        ]
+      : []),
     '',
     '## References'
   ]

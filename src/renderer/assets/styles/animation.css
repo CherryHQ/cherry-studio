@@ -1,22 +1,3 @@
-@keyframes animation-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(var(--pulse-color), 0.5);
-  }
-  70% {
-    box-shadow: 0 0 0 var(--pulse-size) rgba(var(--pulse-color), 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(var(--pulse-color), 0);
-  }
-}
-
-/* 电磁波扩散效果 */
-.animation-pulse {
-  --pulse-color: 59, 130, 246;
-  --pulse-size: 8px;
-  animation: animation-pulse 1.5s infinite;
-}
-
 /* 旋转动画 */
 @keyframes animation-rotate {
   from {
@@ -149,114 +130,142 @@
   }
 }
 
-@keyframes animation-selector-shell-content-fade-in {
+/* 流光动画：纯 GPU transform 反向平移遮罩 + steps 限帧，避免主线程重绘 */
+@keyframes animation-shimmer-focus {
   from {
-    opacity: 0;
+    transform: translateX(0);
   }
   to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes animation-shimmer-counter {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes animation-shimmer-pulse {
+  0%,
+  38% {
+    opacity: 0.45;
+    animation-timing-function: steps(6);
+  }
+  50%,
+  88% {
     opacity: 1;
-  }
-}
-
-@keyframes animation-selector-shell-content-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes animation-selector-shell-panel-enter {
-  from {
-    transform: translate3d(var(--selector-shell-enter-x, 0), var(--selector-shell-enter-y, 0), 0) scale(0.95);
-  }
-  to {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes animation-selector-shell-panel-exit {
-  from {
-    transform: scale(1);
-  }
-  to {
-    transform: scale(0.95);
-  }
-}
-
-[data-selector-shell-content].animation-selector-shell-content {
-  --selector-shell-enter-x: 0;
-  --selector-shell-enter-y: 0;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-side='bottom'] {
-  --selector-shell-enter-y: -0.5rem;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-side='top'] {
-  --selector-shell-enter-y: 0.5rem;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-side='right'] {
-  --selector-shell-enter-x: -0.5rem;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-side='left'] {
-  --selector-shell-enter-x: 0.5rem;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-state='open'] {
-  animation: animation-selector-shell-content-fade-in 150ms ease-out both;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-state='closed'] {
-  animation: animation-selector-shell-content-fade-out 120ms ease-in both;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-state='open'] > .animation-selector-shell-panel {
-  transform-origin: var(--radix-popover-content-transform-origin);
-  animation: animation-selector-shell-panel-enter 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-[data-selector-shell-content].animation-selector-shell-content[data-state='closed'] > .animation-selector-shell-panel {
-  transform-origin: var(--radix-popover-content-transform-origin);
-  animation: animation-selector-shell-panel-exit 120ms ease-in both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-selector-shell-content].animation-selector-shell-content,
-  [data-selector-shell-content].animation-selector-shell-content > .animation-selector-shell-panel {
-    transform: none;
-    animation: none;
-  }
-}
-
-/* 流光动画 */
-@keyframes animation-shimmer {
-  0% {
-    background-position: 200% 0;
+    animation-timing-function: steps(6);
   }
   100% {
-    background-position: -200% 0;
+    opacity: 0.45;
   }
 }
 
-.animation-shimmer {
-  --animation-shimmer-mid: var(--foreground);
-  --animation-shimmer-end: color-mix(in srgb, var(--foreground) 25%, transparent);
-  background: linear-gradient(
-    to left,
-    var(--animation-shimmer-end),
-    var(--animation-shimmer-mid),
-    var(--animation-shimmer-end)
+/* 仅加类名的单节点文本（如会话/文件自动重命名）使用纯合成 opacity 步进呼吸 */
+.animation-shimmer:not(.animation-shimmer-composited) {
+  animation: animation-shimmer-pulse 2.2s infinite;
+}
+
+.animation-shimmer-composited {
+  --animation-shimmer-width: 4.5rem;
+  --animation-shimmer-base: color-mix(in srgb, var(--foreground) 45%, transparent);
+  --animation-shimmer-highlight: color-mix(in srgb, var(--foreground) 94%, transparent);
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  color: var(--animation-shimmer-base);
+  contain: paint;
+}
+
+.animation-shimmer-focus {
+  position: absolute;
+  inset-block: 0;
+  right: calc(-1 * var(--animation-shimmer-width));
+  left: calc(-1 * var(--animation-shimmer-width));
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 12%) 0.675rem,
+    rgb(0 0 0 / 55%) 1.575rem,
+    black 2.25rem,
+    rgb(0 0 0 / 55%) 2.925rem,
+    rgb(0 0 0 / 12%) 3.825rem,
+    transparent var(--animation-shimmer-width),
+    transparent 100%
   );
-  background-size: 200% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  animation: animation-shimmer 3s linear infinite;
-  will-change: background-position;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 12%) 0.675rem,
+    rgb(0 0 0 / 55%) 1.575rem,
+    black 2.25rem,
+    rgb(0 0 0 / 55%) 2.925rem,
+    rgb(0 0 0 / 12%) 3.825rem,
+    transparent var(--animation-shimmer-width),
+    transparent 100%
+  );
+  mask-repeat: no-repeat;
+  animation: animation-shimmer-focus 2.2s steps(30) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
+}
+
+.animation-shimmer-counter {
+  display: block;
+  width: 100%;
+  animation: animation-shimmer-counter 2.2s steps(30) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
+}
+
+.animation-shimmer-aligned {
+  display: block;
+  margin-inline: var(--animation-shimmer-width);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--animation-shimmer-highlight);
+}
+
+.animation-shimmer-aligned::before {
+  content: attr(data-shimmer-text);
+}
+
+.dark .animation-shimmer-status {
+  --animation-shimmer-base: color-mix(in srgb, var(--foreground) 48%, transparent);
+  --animation-shimmer-highlight: color-mix(in srgb, var(--foreground) 96%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .animation-shimmer:not(.animation-shimmer-composited) {
+    animation: none;
+  }
+
+  .animation-shimmer-composited {
+    color: var(--muted-foreground);
+  }
+
+  .animation-shimmer-focus {
+    animation: none;
+    opacity: 0;
+    will-change: auto;
+  }
+
+  .animation-shimmer-counter {
+    animation: none;
+    will-change: auto;
+  }
 }
 
 /* 呼吸动画：轻微放大缩小，表示正在处理 */
@@ -353,5 +362,20 @@
     /* No flashing under reduced motion — hold a steady tint instead so the
        jump target stays visibly marked until the class is removed */
     background-color: color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+}
+
+/* Keep answer actions out of the tab order until the final buffered unit is visible. */
+[data-stream-action]:disabled,
+[data-stream-result]:has([data-stream-text][aria-busy='true']) [data-stream-action],
+.message-assistant:has([data-stream-text][aria-busy='true']) [data-stream-action]:not([data-stream-action='copy']),
+.message-assistant:has([data-stream-text][aria-busy='true']:not([data-message-translation] *))
+  [data-stream-action='copy'] {
+  visibility: hidden;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-stream-action] {
+    transition: opacity 200ms ease-out;
   }
 }

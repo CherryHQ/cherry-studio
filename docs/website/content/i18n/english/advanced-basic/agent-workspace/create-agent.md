@@ -13,7 +13,7 @@ The creation wizard consists of four steps: [Basic info], [System Prompt], [Skil
 
 | Runtime Mode | Key Features | Model Configuration | Permissions & Limitations |
 | ------------------ | ------------------- | -------------------- | ------------------------------------ |
-| [Claude Agent] | Full capability set, suitable for complex, multi-step tasks | Main model, Plan model, Small model | Supports all permission modes and heartbeat detection |
+| [Claude Agent] | Full capability set, suitable for complex, multi-step tasks | Main model, Plan model, Small model | Supports all permission modes |
 | [Pi] | Fast response, low overhead, suitable for daily file and coding tasks | Main model only | Does not provide [Plan Mode]; defaults to [Approve for Me] upon creation |
 
 {% hint style="warning" %}
@@ -54,7 +54,7 @@ Only bind knowledge bases that the Agent genuinely needs to search. If no knowle
 
 Open the menu in the Agent list and select Edit to adjust the following:
 
-* [Basic]: View the runtime mode and adjust the primary, plan and small models, permissions, and heartbeat settings for that mode;
+* [Basic]: View the runtime mode and adjust the primary, plan and small models and permissions for that mode;
 * [System Prompt]: Role description, processing rules, and behavioral boundaries;
 * [Built-in Tools]: Files, search, images, notifications, scheduled tasks, memory, sub-agents, and workflows;
 * [Knowledge]: Restrict the knowledge bases the Agent can access;
@@ -74,7 +74,6 @@ The current editing window automatically saves changes. If there is unsaved cont
 | Main Model | Model selected during creation | Choose a model verified to call tools stably | Primary reasoning and execution | All Agents | The selector filters incompatible models based on runtime mode |
 | Plan / Small Model | Same as main model | Keep consistent with the main model initially | Task decomposition, simple judgments, and formatting | [Claude Agent] only | Pi does not display these fields |
 | Permission Mode | Claude Agent: [Ask Before Acting]; Pi: [Approve for Me] | Prefer [Ask Before Acting] for real project directories | Determines if tools require approval | File, terminal, and network tasks | [Full Access] may delete files or access the network |
-| Heartbeat Detection | Enabled initially for supported runtime modes, 30-minute interval | Disable if no continuous tasks | Allows the Agent to periodically check work | Claude Agent, Pi | Use scheduled tasks for fixed times |
 
 ### User Case: Contract Review Agent
 

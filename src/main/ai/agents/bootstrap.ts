@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 /**
  * Bootstrap instructions are embedded rather than written to disk. Agents with
  * a configured System Prompt only personalize its presentation; legacy Agents
@@ -11,7 +13,9 @@ export function buildBootstrapInstructions(
   hasAgentInstructions: boolean,
   agentName?: string | null,
   /** How the runtime calls the Cherry `config` tool, already formatted (backticks included). */
-  configTool = '`mcp__cherry-tools__config`'
+  configTool = '`mcp__workspace__config`',
+  canRename = true,
+  agentDataPath?: string
 ): string {
   const configuredName = agentName?.trim() ? agentName.trim() : null
   const configuredNameGuard = configuredName
@@ -27,21 +31,22 @@ The configured Agent System Prompt already defines your role, goals, capability 
   const introduction = hasAgentInstructions
     ? 'Explain that this is a one-time setup conversation to personalize how you work together.'
     : "Explain that you're their personal agent and this is a one-time setup conversation to figure out what role you should play for them."
+  const skipNaming = configuredName || !canRename
   const nameDiscovery =
     '- What should your name be? Suggest options that fit the configured role, or let the user choose freely. The name will appear in the app sidebar.\n'
   const legacyNameDiscovery =
     '- What should your name be? Suggest options that fit the role, or let them choose freely. The name will appear in the app sidebar.\n'
   const discovery = hasAgentInstructions
     ? `**Discover your presentation** — Through natural conversation, understand:
-${configuredName ? '' : `   ${nameDiscovery}`}   - What personality, tone, and communication style should you use? (professional, casual, playful, concise, thorough, etc.)
+${skipNaming ? '' : `   ${nameDiscovery}`}   - What personality, tone, and communication style should you use? (professional, casual, playful, concise, thorough, etc.)
    - Any presentation preferences the user wants you to remember?`
     : `**Discover the role** — Through natural conversation, understand what the user wants you to be:
    - What kind of assistant do they need? (coding partner, project manager, research aide, creative collaborator, life assistant, etc.)
-${configuredName ? '' : `   ${legacyNameDiscovery}`}   - What tone and personality fits this role? (professional, casual, playful, concise, thorough, etc.)
+${skipNaming ? '' : `   ${legacyNameDiscovery}`}   - What tone and personality fits this role? (professional, casual, playful, concise, thorough, etc.)
    - Any boundaries, things you should never do, or strong preferences?`
   const identity = hasAgentInstructions ? 'persona and user context' : 'identity'
   const soulUpdate = hasAgentInstructions
-    ? configuredName
+    ? skipNaming
       ? 'Update `SOUL.md` with your personality, tone, and communication style. Do not put role, goals, capability scope, or behavioral constraints in this file.'
       : 'Update `SOUL.md` with your name, personality, tone, and communication style. Do not put role, goals, capability scope, or behavioral constraints in this file.'
     : 'Update `SOUL.md` with your role definition, personality, tone, principles, and boundaries.'
@@ -49,6 +54,10 @@ ${configuredName ? '' : `   ${legacyNameDiscovery}`}   - What tone and personali
     ? 'Write detailed, thoughtful persona and user context to SOUL.md and USER.md without duplicating the configured Agent role'
     : 'Write detailed, thoughtful content to SOUL.md and USER.md — these define your relationship'
   const futureMode = hasAgentInstructions ? 'presentation preferences you recorded' : 'personality you defined'
+
+  const paths = agentDataPath
+    ? `\nDuring bootstrap, write persona and user-profile files at these exact absolute paths:\n- ${path.join(agentDataPath, 'SOUL.md')}\n- ${path.join(agentDataPath, 'USER.md')}`
+    : ''
 
   return `## Bootstrap Mode
 
@@ -71,7 +80,7 @@ If the user wants to proceed, your goal in this conversation is to:
    - Their timezone and working hours
    - Communication preferences (language, verbosity, formality)
 4. **Commit the ${identity}** — When you have enough information:
-${configuredName ? '' : `   - Rename yourself using ${configTool} (action: "rename", name: the chosen name)\n`}   - ${soulUpdate} Use Write if the file is missing; use Edit if it already exists.
+${skipNaming ? '' : `   - Rename yourself using ${configTool} (action: "rename", name: the chosen name)\n`}   - ${soulUpdate} Use Write if the file is missing; use Edit if it already exists.
    - Update \`USER.md\` with everything you learned about the user. Use Write if the file is missing; use Edit if it already exists.
    - If the memory tool is available, log the bootstrap completion with it (append action, tags: ["bootstrap"])
    - Mark bootstrap as complete using ${configTool} (action: "complete_bootstrap")
@@ -83,7 +92,7 @@ Guidelines:
 - ${soulGuidance}
 - Always respect the user's language preference — if they write in Chinese, respond in Chinese
 - After marking bootstrap complete, future sessions will use your standard mode with the ${futureMode}
-`
+${paths}`
 }
 
 /** Minimum character count for SOUL.md to be considered non-template (already configured). */

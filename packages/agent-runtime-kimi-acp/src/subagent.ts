@@ -81,7 +81,13 @@ function truncateText(text: string | undefined, max = 160): string | undefined {
   if (!text) return undefined
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
-  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+  if (collapsed.length <= max) return collapsed
+  let end = max - 1
+  const high = collapsed.charCodeAt(end - 1)
+  const low = collapsed.charCodeAt(end)
+  // Keep an astral character whole instead of emitting half a surrogate pair.
+  if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) end -= 1
+  return `${collapsed.slice(0, end)}…`
 }
 
 function isGenericParentTitle(title: string | null | undefined): boolean {
@@ -94,7 +100,7 @@ function isKimiSubagentTrigger(
 ): boolean {
   if (update.kind === 'other') return true
   const name = nonEmptyString(update.name)?.toLowerCase()
-  if (name === 'agent' || name === 'task' || name === 'subagent') return true
+  if (name === 'agent' || name === 'task' || name === 'subagent' || name === 'agentswarm') return true
   const title = nonEmptyString(update.title)
   if (title && /\b(?:agent|task|subagent)\b/i.test(title)) return true
   if (isPlainRecord(update.rawInput)) {
@@ -112,11 +118,14 @@ function isKimiSubagentTrigger(
 function mapKimiToolKind(name: string): ToolKind {
   switch (name) {
     case 'Read':
+    case 'ReadFile':
+    case 'ReadMediaFile':
     case 'Glob':
     case 'Grep':
     case 'Find':
       return 'read'
     case 'Write':
+    case 'WriteFile':
     case 'Edit':
     case 'StrReplaceFile':
       return 'edit'
@@ -125,7 +134,9 @@ function mapKimiToolKind(name: string): ToolKind {
     case 'Shell':
       return 'execute'
     case 'WebFetch':
+    case 'FetchURL':
     case 'WebSearch':
+    case 'SearchWeb':
       return 'fetch'
     case 'Think':
       return 'think'

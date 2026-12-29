@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import { type LocalAgentConfiguration, resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import type { LocalAgentBrowserLease } from './LocalAgentMcpBridgeService'
 
@@ -18,14 +19,14 @@ export async function acquireLocalAgentBrowserLease({
   config,
   headless,
   signal,
-  isReadOnly
+  permissionMode
 }: {
   sessionId: string
   agentId: string
   config: Pick<LocalAgentConfiguration, 'presetId' | 'browserControl'>
   headless: boolean
   signal: AbortSignal
-  isReadOnly: () => boolean
+  permissionMode: () => AgentPermissionMode | undefined
 }): Promise<LocalAgentBrowserLease | undefined> {
   if (headless || !agentId) return undefined
   const mode = resolveLocalAgentBrowserControl(config)
@@ -39,7 +40,8 @@ export async function acquireLocalAgentBrowserLease({
     sessionId,
     agentId,
     isBrowserAllowed: () => resolveLocalAgentBrowserControl(config) !== 'disabled',
-    isReadOnly: () => resolveLocalAgentBrowserControl(config) === 'readonly' || isReadOnly()
+    permissionMode,
+    isReadOnly: () => resolveLocalAgentBrowserControl(config) === 'readonly' || permissionMode() === 'plan'
   })
   if (signal.aborted) {
     await lease.dispose().catch(() => {})

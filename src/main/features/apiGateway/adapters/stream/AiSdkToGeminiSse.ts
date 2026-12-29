@@ -46,7 +46,7 @@ interface GeminiResponsePart {
   thought?: boolean
   /** Gemini 3 opaque reasoning signature the client must echo back next turn. */
   thoughtSignature?: string
-  functionCall?: { name: string; args: unknown }
+  functionCall?: { id: string; name: string; args: unknown }
   inlineData?: { mimeType: string; data: string }
 }
 
@@ -132,26 +132,32 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
       case 'tool-input-error':
       case 'tool-input-available': {
         if (
-          chunk.type === 'tool-input-error' &&
+          (chunk.type === 'tool-input-error' || chunk.input !== undefined) &&
           (chunk.input === null || typeof chunk.input !== 'object' || Array.isArray(chunk.input))
         ) {
-          throw new Error(chunk.errorText)
+          throw new Error(
+            chunk.type === 'tool-input-error'
+              ? chunk.errorText
+              : `Invalid tool arguments for ${chunk.toolName}: expected an object`
+          )
         }
         // Gemini 3 requires the model's thought signature echoed back on the next
         // function-calling turn; the Google provider surfaces it on the tool call's
         // provider metadata, so carry it out on the emitted functionCall part.
         const signature = (chunk.providerMetadata?.google ?? chunk.providerMetadata?.vertex)?.thoughtSignature
         const thoughtSignature = typeof signature === 'string' ? signature : undefined
-        this.appendFunctionCall(chunk.toolName, chunk.input, thoughtSignature)
+        this.appendFunctionCall(chunk.toolCallId, chunk.toolName, chunk.input, thoughtSignature)
         break
       }
 
       case 'file': {
         const data = parseDataUrl(chunk.url)
         if (!data?.isBase64) throw new Error('Generated Gemini file must contain base64 data')
-        const signature = (chunk.providerMetadata?.google ?? chunk.providerMetadata?.vertex)?.thoughtSignature
+        const providerMeta = chunk.providerMetadata?.google ?? chunk.providerMetadata?.vertex
+        const signature = providerMeta?.thoughtSignature
         const part: GeminiResponsePart = {
           inlineData: { mimeType: chunk.mediaType, data: data.data },
+          ...(providerMeta?.thought === true && { thought: true }),
           ...(typeof signature === 'string' && { thoughtSignature: signature })
         }
         this.accumulatedParts.push(part)
@@ -199,8 +205,8 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
     this.emitParts([part])
   }
 
-  private appendFunctionCall(name: string, args: unknown, thoughtSignature?: string): void {
-    const part: GeminiResponsePart = { functionCall: { name, args: args ?? {} } }
+  private appendFunctionCall(id: string, name: string, args: unknown, thoughtSignature?: string): void {
+    const part: GeminiResponsePart = { functionCall: { id, name, args: args ?? {} } }
     if (thoughtSignature) part.thoughtSignature = thoughtSignature
     this.accumulatedParts.push(part)
     this.emitParts([part])

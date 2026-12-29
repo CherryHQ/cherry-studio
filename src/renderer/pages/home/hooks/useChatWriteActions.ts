@@ -11,6 +11,7 @@ import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiSta
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import type { Topic } from '@renderer/types/topic'
+import { resolveResendModelIds } from '@renderer/utils/chat/resendModelIds'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
 import type { AiStreamOpenResponse } from '@shared/ai/transport'
@@ -124,6 +125,7 @@ export function useChatWriteActions(params: Params): Result {
   const { t } = useTranslation()
   const currentTopicIdRef = useRef(topic.id)
   currentTopicIdRef.current = topic.id
+  const pendingRetries = useRef(new Set<string>())
   const startNewContextPromisesRef = useRef(new Map<string, Promise<void>>())
   const [startingNewContextTopicIds, setStartingNewContextTopicIds] = useState<ReadonlySet<string>>(() => new Set())
   const isStartingNewContext = startingNewContextTopicIds.has(topic.id)
@@ -339,19 +341,25 @@ export function useChatWriteActions(params: Params): Result {
         (regenerateModelId === undefined || regenerateModelId === target.metadata?.modelId)
 
       if (canRetryInPlace) {
-        const ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId,
-          retryMessageId: target.id,
-          mentionedModelIds: [retryModelId],
-          ...turnOptionsRequestFields(turnOptions)
-        })
-        if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
-        await seedReservedMessages(ack.reservedMessages ?? [], {
-          activeExecutions: ack.activeExecutions,
-          preserveActiveNode: ack.preserveActiveNode
-        })
+        if (pendingRetries.current.has(target.id)) return
+        pendingRetries.current.add(target.id)
+        try {
+          const ack = await ipcApi.request('ai.stream.open', {
+            trigger: 'regenerate-message',
+            topicId: topic.id,
+            parentAnchorId,
+            retryMessageId: target.id,
+            mentionedModelIds: [retryModelId],
+            ...turnOptionsRequestFields(turnOptions)
+          })
+          if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
+          await seedReservedMessages(ack.reservedMessages ?? [], {
+            activeExecutions: ack.activeExecutions,
+            preserveActiveNode: ack.preserveActiveNode
+          })
+        } finally {
+          pendingRetries.current.delete(target.id)
+        }
         return
       }
 
@@ -409,8 +417,7 @@ export function useChatWriteActions(params: Params): Result {
       ])
       await refresh()
       logger.info('Forked user message', { sourceId: messageId, newId: newMessage.id })
-      const shouldPreserveInheritedModelIds =
-        inheritedModelIds.length > 1 || (!topic.assistantId && inheritedModelIds.length === 1)
+      const resendModelIds = resolveResendModelIds(inheritedModelIds, Boolean(topic.assistantId))
 
       // Bypass `regenerateWithCapabilities` here: its `uiMessages`
       // closure is still the pre-fork snapshot in this microtask (the
@@ -421,7 +428,7 @@ export function useChatWriteActions(params: Params): Result {
         trigger: 'regenerate-message',
         topicId: topic.id,
         parentAnchorId: newMessage.id,
-        ...(shouldPreserveInheritedModelIds && { mentionedModelIds: inheritedModelIds }),
+        ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
         ...turnOptionsRequestFields(effectiveTurnOptions)
       })
 
@@ -539,6 +546,11 @@ export function useChatWriteActions(params: Params): Result {
     })
   }, [stop, topic.id])
 
+  const getLiveDirectAssistantModelIds = useCallback(
+    (userMessageId: string) => getDirectAssistantModelIds(uiMessages, userMessageId),
+    [uiMessages]
+  )
+
   const actions = useMemo<ChatWriteActions>(
     () => ({
       canStartNewContext,
@@ -546,6 +558,7 @@ export function useChatWriteActions(params: Params): Result {
       regenerate: async (messageId, options) => regenerateWithCapabilities(messageId, options),
       resend: handleResend,
       getMessageDeleteAvailability,
+      getDirectAssistantModelIds: getLiveDirectAssistantModelIds,
       deleteMessage: handleDeleteMessage,
       deleteMessageGroup: handleDeleteMessageGroup,
       pause: handlePause,
@@ -561,6 +574,7 @@ export function useChatWriteActions(params: Params): Result {
       handleStartNewContext,
       handleResend,
       getMessageDeleteAvailability,
+      getLiveDirectAssistantModelIds,
       handleDeleteMessage,
       handleDeleteMessageGroup,
       handlePause,

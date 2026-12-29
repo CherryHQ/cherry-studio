@@ -79,4 +79,36 @@ describe('RightPaneTabs', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(5)
     expect(screen.queryByRole('button', { name: 'Show all tabs' })).not.toBeInTheDocument()
   })
+
+  it('caps a single visible tab width and allows it to shrink inside narrow tab strips', () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    render(
+      <RightPaneTabs
+        tabs={[
+          {
+            key: 'flow:cmd-1',
+            title: 'PATH="/opt/mise/node/26.15.1/bin:$PATH" pnpm test:renderer --run',
+            path: 'PATH="/opt/mise/node/26.15.1/bin:$PATH" pnpm test:renderer --run'
+          }
+        ]}
+        activeKey="flow:cmd-1"
+        closeLabel="Close"
+        overflowLabel="Show all tabs"
+        onActivate={() => {}}
+        onClose={() => {}}
+      />
+    )
+
+    const tabRow = screen.getByRole('tab').closest('[data-workbench-tab-key="flow:cmd-1"]')
+    expect(tabRow).toHaveClass('max-w-60', 'flex-initial', 'min-w-0')
+    expect(tabRow).not.toHaveClass('flex-none')
+    expect(screen.getByRole('tablist')).toHaveClass('overflow-hidden')
+  })
 })

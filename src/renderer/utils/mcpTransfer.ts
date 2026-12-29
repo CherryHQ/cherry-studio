@@ -1,9 +1,25 @@
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
-import type { McpServer } from '@shared/data/types/mcpServer'
+import type { McpOAuthConfig, McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
 
+const USER_INSTALL_SOURCES = new Set<McpServer['installSource']>(['manual', 'protocol', 'ai_assisted'])
+
+function sanitizeOAuthForExport(oauth: McpOAuthConfig | undefined): Omit<McpOAuthConfig, 'clientSecret'> | undefined {
+  if (!oauth) return undefined
+  const cleaned = Object.fromEntries(
+    Object.entries(oauth).filter(([key, value]) => key !== 'clientSecret' && value !== undefined)
+  )
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined
+}
+
 export function isExportableMcpServer(server: McpServer): boolean {
-  return server.type !== 'inMemory' && server.installSource !== 'builtin' && !isBuiltinMcpServerName(server.name)
+  return (
+    server.type !== 'inMemory' &&
+    server.installSource !== 'builtin' &&
+    server.installSource !== 'plugin' &&
+    !server.sourcePluginId &&
+    (USER_INSTALL_SOURCES.has(server.installSource) || !isBuiltinMcpServerName(server.name))
+  )
 }
 
 export function serializeMcpServersForExport(servers: readonly McpServer[]): string {
@@ -33,10 +49,12 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             description: server.description,
             url: server.baseUrl,
             command: server.command,
+            cwd: server.cwd,
             registryUrl: server.registryUrl,
             args: server.args,
             env: server.env,
             headers: server.headers,
+            oauth: sanitizeOAuthForExport(server.oauth),
             provider: server.provider,
             providerUrl: server.providerUrl,
             logoUrl: server.logoUrl,
@@ -48,8 +66,7 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             reference: server.reference,
             searchKey: server.searchKey,
             configSample: server.configSample,
-            disabledTools: server.disabledTools,
-            disabledAutoApproveTools: server.disabledAutoApproveTools,
+            toolSettings: server.toolSettings,
             shouldConfig: server.shouldConfig
           }).filter(([, value]) => value !== undefined)
         )

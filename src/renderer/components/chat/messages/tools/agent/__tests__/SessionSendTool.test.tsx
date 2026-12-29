@@ -17,11 +17,11 @@ vi.mock('react-i18next', () => ({
 import { SessionSendTool } from '../SessionSendTool'
 
 function Harness(props: Parameters<typeof SessionSendTool>[0]) {
-  const item = SessionSendTool(props)
+  const presentation = SessionSendTool(props)
   return (
     <>
-      {item.label}
-      {item.children}
+      {presentation.header}
+      {presentation.renderBody?.()}
     </>
   )
 }
@@ -49,9 +49,82 @@ describe('SessionSendTool', () => {
       />
     )
 
-    expect(screen.getAllByText('Builder / Build session')).toHaveLength(2)
+    expect(screen.getByText('Builder / Build session')).toBeInTheDocument()
     expect(screen.getByText('Implement the reviewed plan.')).toBeInTheDocument()
     expect(screen.getByText('Accepted')).toBeInTheDocument()
+  })
+
+  it('uses the localized untitled label for a successful send to an untitled session', () => {
+    const sessionId = 'fa7ce610-ec14-41e0-bdb6-a90dc8f1d131'
+    render(
+      <Harness
+        input={{ target_session_id: sessionId }}
+        output={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                delivery: {
+                  status: 'accepted',
+                  receiver: { agentId: 'qa-receiver-agent', sessionId },
+                  receiverSnapshot: { agentName: 'QA receiver', sessionName: '' }
+                }
+              })
+            }
+          ]
+        }}
+      />
+    )
+
+    expect(screen.getByText(/^QA receiver \//)).toHaveTextContent(/^QA receiver \/ Untitled session$/)
+  })
+
+  it.each([
+    ['failed', 'agent.session_delivery.execution_failed'],
+    ['interrupted', 'agent.session_delivery.execution_interrupted']
+  ])('distinguishes a consumed delivery from a %s execution', (outcome, label) => {
+    render(
+      <Harness
+        input={{ message: 'Run checks' }}
+        output={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                status: 'accepted',
+                delivery: {
+                  status: 'consumed',
+                  outcome,
+                  replyPolicy: 'none',
+                  senderSnapshot: { agentName: 'Planner', sessionName: 'Design' },
+                  receiver: { sessionId: 'builder' }
+                }
+              })
+            }
+          ]
+        }}
+      />
+    )
+    expect(screen.getByText('agent.session_delivery.status.consumed')).toBeInTheDocument()
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.getByText('Planner / Design')).toBeInTheDocument()
+    expect(screen.getByText('builder')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('keeps a rejected delivery visible without a success claim or a message editor', () => {
+    render(
+      <Harness
+        input={{ target_session_id: 'builder' }}
+        output={{ content: [{ type: 'text', text: JSON.stringify({ ok: true, status: 'failed' }) }] }}
+      />
+    )
+    expect(screen.getByText('agent.session_delivery.status.failed')).toBeInTheDocument()
+    expect(screen.queryByText('Sent to')).toBeNull()
+    expect(screen.getByText('builder')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it.each([

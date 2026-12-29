@@ -1,14 +1,14 @@
 import { type NodeViewProps, NodeViewWrapper } from '@tiptap/react'
 import { Calendar, Check, FileText, Hash, MoreHorizontal, Plus, Tag as TagIcon, Trash2, Type, X } from 'lucide-react'
-import React, { use, useCallback, useId, useMemo, useState } from 'react'
+import React, { use, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { parse, stringify } from 'yaml'
+import { type Document, isMap, parseDocument, stringify } from 'yaml'
 
 import { Checkbox, Input } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 
 import { RICH_EDITOR_USER_COMMAND_META } from '../userCommandIntent'
 import { FrontMatterHostContext } from './frontMatterHostContext'
@@ -27,23 +27,20 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
   const panelId = useId()
   const { t } = useTranslation()
   const [editingProperty, setEditingProperty] = useState<string | null>(null)
+  const initialInputValue = useRef('')
   const [newPropertyName, setNewPropertyName] = useState('')
   const [showAddProperty, setShowAddProperty] = useState(false)
   const [arrayInputValues, setArrayInputValues] = useState<Record<string, string>>({})
   const [showArrayInput, setShowArrayInput] = useState<Record<string, boolean>>({})
 
   // Parse YAML content into structured properties
-  const parsedProperties = useMemo((): ParsedProperty[] => {
+  const yamlContent = (node.attrs.content || '').replace(/\n---\s*$/, '')
+  const { doc, parsedProperties } = useMemo(() => {
     try {
-      const content = node.attrs.content || ''
-      const yamlContent = content.replace(/\n---\s*$/, '') // Remove closing fence
+      const doc = parseDocument(yamlContent)
+      if (doc.errors.length || (doc.contents && !isMap(doc.contents))) return { doc: null, parsedProperties: [] }
 
-      if (!yamlContent.trim()) return []
-
-      const parsed = parse(yamlContent)
-      if (!parsed || typeof parsed !== 'object') return []
-
-      return Object.entries(parsed).map(([key, value]): ParsedProperty => {
+      const parsedProperties = Object.entries(doc.toJS() ?? {}).map(([key, value]): ParsedProperty => {
         let type: ParsedProperty['type'] = 'string'
 
         if (Array.isArray(value)) {
@@ -58,11 +55,12 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
 
         return { key, value, type }
       })
+      return { doc, parsedProperties }
     } catch (error) {
       logger.warn('Failed to parse YAML front matter:', error as Error)
-      return []
+      return { doc: null, parsedProperties: [] }
     }
-  }, [node.attrs.content])
+  }, [yamlContent])
 
   // Get icon for property type
   const getPropertyIcon = (type: ParsedProperty['type'], size = 16) => {
@@ -113,20 +111,10 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     [t]
   )
 
-  // Update YAML content from properties
-  const updateYamlFromProperties = useCallback(
-    (properties: ParsedProperty[]) => {
+  const updateYaml = useCallback(
+    (value: Document | Record<string, unknown>) => {
       try {
-        const yamlObject = properties.reduce(
-          (acc, prop) => {
-            acc[prop.key] = prop.value
-            return acc
-          },
-          {} as Record<string, any>
-        )
-
-        const yamlContent = stringify(yamlObject).trim()
-        const contentWithFence = yamlContent + '\n---'
+        const contentWithFence = stringify(value) + '---'
         const pos = typeof getPos === 'function' ? getPos() : undefined
         if (typeof pos === 'number') {
           const attrs = editor.state.doc.nodeAt(pos)?.attrs ?? node.attrs
@@ -143,6 +131,11 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
       }
     },
     [editor, getPos, node.attrs, updateAttributes]
+  )
+
+  const updateYamlFromProperties = useCallback(
+    (properties: ParsedProperty[]) => updateYaml(Object.fromEntries(properties.map(({ key, value }) => [key, value]))),
+    [updateYaml]
   )
 
   // Handle property value change
@@ -184,21 +177,17 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
   )
 
   // Add new property
+  const newKey = newPropertyName.trim()
+  const duplicateKey = parsedProperties.some((property) => property.key === newKey)
   const handleAddProperty = useCallback(() => {
-    if (newPropertyName.trim()) {
-      const updatedProperties = [
-        ...parsedProperties,
-        {
-          key: newPropertyName.trim(),
-          value: '',
-          type: 'string' as const
-        }
-      ]
-      updateYamlFromProperties(updatedProperties)
-      setNewPropertyName('')
-      setShowAddProperty(false)
+    if (doc && newKey && !duplicateKey) {
+      const next = doc.clone()
+      next.set(newKey, '')
+      updateYaml(next)
     }
-  }, [newPropertyName, parsedProperties, updateYamlFromProperties])
+    setNewPropertyName('')
+    setShowAddProperty(false)
+  }, [doc, newKey, duplicateKey, updateYaml])
 
   // Delete property
   const handleDeleteProperty = useCallback(
@@ -242,13 +231,13 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     [parsedProperties, updateYamlFromProperties]
   )
 
-  const buildPropertyMenuItems = (property: ParsedProperty): CommandContextMenuExtraItem[] => [
+  const buildPropertyMenuItems = (property: ParsedProperty): MenuAction[] => [
     {
-      type: 'item',
+      type: 'command',
       id: 'edit-value',
       label: t('richEditor.frontMatter.editValue'),
       icon: <Type size={14} />,
-      onSelect: () => setEditingProperty(property.key)
+      run: () => setEditingProperty(property.key)
     },
     { type: 'separator' },
     {
@@ -256,22 +245,22 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
       id: 'change-type',
       label: t('richEditor.frontMatter.changeType'),
       children: typeOptions.map((option) => ({
-        type: 'item' as const,
+        type: 'command' as const,
         id: `change-type-${option.type}`,
         label: option.label,
         icon: option.icon,
         enabled: property.type !== option.type,
-        onSelect: () => handleChangePropertyType(property.key, option.type)
+        run: () => handleChangePropertyType(property.key, option.type)
       }))
     },
     { type: 'separator' },
     {
-      type: 'item',
+      type: 'command',
       id: 'delete',
       label: t('richEditor.frontMatter.deleteProperty'),
       icon: <Trash2 size={14} />,
       destructive: true,
-      onSelect: () => handleDeleteProperty(property.key)
+      run: () => handleDeleteProperty(property.key)
     }
   ]
 
@@ -348,7 +337,15 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
       return (
         <Input
           defaultValue={String(property.value)}
+          onFocus={(e) => {
+            // A single-line input can lose line breaks or stringify a nested YAML value.
+            initialInputValue.current = e.currentTarget.value
+          }}
           onBlur={(e) => {
+            if (e.currentTarget.value === initialInputValue.current) {
+              setEditingProperty(null)
+              return
+            }
             let newValue: any = e.target.value
             if (property.type === 'number') {
               newValue = Number(newValue) || 0
@@ -365,7 +362,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
             }
           }}
           autoFocus
-          className="h-auto min-h-5 flex-1 border-none bg-transparent px-2 py-1 shadow-none focus-visible:border-transparent focus-visible:ring-0"
+          className="h-auto min-h-5 flex-1 border-none bg-transparent px-2 py-1 shadow-none focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none"
         />
       )
     }
@@ -408,9 +405,9 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
         {parsedProperties.map((property) => (
           <CommandContextMenu
             key={property.key}
-            location="webcontents.context"
+            location="resource.context"
             contentClassName="w-52"
-            extraItems={buildPropertyMenuItems(property)}>
+            contributions={buildPropertyMenuItems(property)}>
             <div
               className="group flex min-h-8 items-center rounded-md px-2 py-1.5 hover:bg-accent"
               onContextMenu={(e) => {
@@ -425,10 +422,10 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
               {renderPropertyValue(property)}
               <div className="mr-1 ml-auto flex items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                 <CommandPopupMenu
-                  location="webcontents.context"
+                  location="resource.context"
                   align="end"
                   contentClassName="w-52"
-                  extraItems={buildPropertyMenuItems(property)}
+                  contributions={buildPropertyMenuItems(property)}
                   deferActionsUntilClosed>
                   <button
                     type="button"
@@ -444,13 +441,16 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
           </CommandContextMenu>
         ))}
 
-        {showAddProperty ? (
+        {!doc ? (
+          <pre className="whitespace-pre-wrap wrap-anywhere">{yamlContent}</pre>
+        ) : showAddProperty ? (
           <div className="flex min-h-8 items-center rounded-md px-2 py-1.5 hover:bg-accent">
             <div className="mr-2 flex size-6 shrink-0 items-center justify-center text-muted-foreground">
               <Plus size={16} />
             </div>
             <Input
               placeholder={t('richEditor.frontMatter.propertyName')}
+              aria-invalid={duplicateKey}
               value={newPropertyName}
               onChange={(e) => setNewPropertyName(e.target.value)}
               onKeyDown={(e) => {
@@ -461,13 +461,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
                   setNewPropertyName('')
                 }
               }}
-              onBlur={() => {
-                if (newPropertyName.trim()) {
-                  handleAddProperty()
-                } else {
-                  setShowAddProperty(false)
-                }
-              }}
+              onBlur={handleAddProperty}
               autoFocus
             />
           </div>

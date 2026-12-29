@@ -38,6 +38,7 @@ import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/a
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import {
   appendAgentAttachmentPaths,
+  extractAgentMessageText,
   withAgentContext,
   wrapAgentSessionDeliveryContent
 } from '@main/ai/runtime/agentUserContent'
@@ -49,7 +50,7 @@ import type { LocalAgentNotice } from '@shared/ai/localAgent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { AsyncEventQueue } from '@shared/utils/async'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -81,6 +82,8 @@ import {
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { type ClaudeRefusalAttribution, readRefusalOriginalModel } from './refusalPresentation'
+import { expandClaudeSkillChips } from './skillChips'
 import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
 const logger = loggerService.withContext('ClaudeCodeRuntimeDriver')
@@ -130,6 +133,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'opening'; pending: Promise<ClaudeChildResource | undefined> }
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
+  private readonly subagentParentToolCallIds = new Map<string, string>()
   private runActive = false
   private pendingSubmissions = 0
   private hasPendingBackgroundResults = false
@@ -149,6 +153,8 @@ export abstract class ClaudeSdkConnection<
   protected sdkModelId?: string
   protected approvalEmitter?: ToolApprovalEmitterHolder
   protected mcpToolMetadata?: Record<string, McpToolDisplayMetadata>
+  protected refusalAttribution?: ClaudeRefusalAttribution
+  private lastRefusalOriginalModel?: string
   protected resumeToken?: string
   private readonly currentSources = new Set<string>()
 
@@ -248,15 +254,7 @@ export abstract class ClaudeSdkConnection<
     }
     await this.checkInput()
 
-    const sdkMessage = await toSdkUserMessage(
-      withAgentContext(input.message, input.context),
-      this.resumeToken,
-      input.systemReminder,
-      {
-        supportsAttachmentReads: this.assistantFileToolsEnabled,
-        supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-      }
-    )
+    const sdkMessage = await this.prepareSdkUserMessage(input)
     if (this.closing) throw new Error('Claude session is unavailable')
     const contextId = this.context!.id
     const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, contextId, {
@@ -286,8 +284,37 @@ export abstract class ClaudeSdkConnection<
     throw new Error(result.error?.message ?? result.status)
   }
 
+  private async prepareSdkUserMessage({
+    message,
+    context,
+    systemReminder
+  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+    const promptMessage = this.localAgentProtocol
+      ? message
+      : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
+    return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
+      supportsAttachmentReads: this.assistantFileToolsEnabled,
+      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+    })
+  }
+
   private get isRunActive(): boolean {
     return this.runActive || this.pendingSubmissions > 0
+  }
+
+  isIdleForStop(): boolean {
+    return (
+      !!this.handle &&
+      !this.closing &&
+      !this.processDiagnostics?.terminalReason &&
+      this.processDiagnostics?.exitCode === undefined &&
+      !this.processDiagnostics?.exitSignal &&
+      !this.isRunActive &&
+      !this.slashCommand &&
+      !this.hasPendingBackgroundResults &&
+      !this.pendingAdmissionContextId &&
+      !this.handle.claude.state().active
+    )
   }
 
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
@@ -352,10 +379,7 @@ export abstract class ClaudeSdkConnection<
           }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
-              supportsAttachmentReads: this.assistantFileToolsEnabled,
-              supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-            })
+            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }
@@ -495,7 +519,7 @@ export abstract class ClaudeSdkConnection<
   }
 
   private async observeRoot(handle: ClaudeThreadHandle): Promise<void> {
-    const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol)
+    const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol, this.refusalAttribution)
     const contextId = this.context!.id
     this.rootContexts.set(handle.thread.id, this.context!)
     let legacy: ClaudeObservation['legacy']
@@ -533,6 +557,11 @@ export abstract class ClaudeSdkConnection<
             (control.type === 'autonomous-turn-state' && control.state === 'started')
           for (const control of batch.controls ?? [])
             if (opensTurn(control)) await this.handleControl(control, contextId)
+          for (const { source, message } of batch.native) {
+            if (source !== 'live') continue
+            const originalModel = readRefusalOriginalModel(message)
+            if (originalModel) this.lastRefusalOriginalModel = originalModel
+          }
           const replaces = batch.replaces ?? {}
           for (const [previous, replacement] of Object.entries(replaces))
             if (this.currentSources.delete(previous)) this.currentSources.add(replacement)
@@ -603,6 +632,31 @@ export abstract class ClaudeSdkConnection<
             if (opensTurn(control)) continue
             if (control.type === 'result' && nativeResult && !command?.opened) continue
             const result = await this.handleControl(control, contextId)
+            if (
+              result?.type === 'turn-complete' &&
+              control.type === 'result' &&
+              control.terminal &&
+              !control.failure &&
+              this.currentSources.size === 0
+            ) {
+              const rawResult = batch.native
+                .map(({ message }) => message)
+                .find((message): message is Extract<typeof message, { type: 'result' }> => message.type === 'result')
+              if (rawResult && !('local_command' in rawResult && rawResult.local_command)) {
+                logger.warn('Claude Code completed turn with zero projected output', {
+                  sessionId: this.input.sessionId,
+                  resultUuid: rawResult.uuid,
+                  userMessageUuid: 'user_message_uuid' in rawResult ? rawResult.user_message_uuid : undefined,
+                  userMessageUuids: 'user_message_uuids' in rawResult ? rawResult.user_message_uuids : undefined,
+                  origin: rawResult.origin,
+                  numTurns: rawResult.num_turns,
+                  durationMs: rawResult.duration_ms,
+                  durationApiMs: rawResult.duration_api_ms,
+                  stopReason: rawResult.stop_reason,
+                  terminalReason: rawResult.terminal_reason
+                })
+              }
+            }
             if (result) terminal.push(result)
           }
           for (const event of terminal) this.eventQueue.push(event)
@@ -715,14 +769,20 @@ export abstract class ClaudeSdkConnection<
       if (contextId === this.context?.id)
         this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
     } else if (control.type === 'input-boundary') {
+      this.lastRefusalOriginalModel = undefined
       this.eventQueue.push({ type: this.isRunActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'autonomous-turn-state' && control.state === 'started') {
+      this.lastRefusalOriginalModel = undefined
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'session') {
       if (contextId !== this.context?.id) return
+      if ('permissionMode' in control) {
+        const error = this.confirmPermissionMode?.(control.permissionMode)
+        if (error) return { type: 'error', error }
+      }
       if (control.sessionId !== this.handle!.claude.sessionId) {
         const opened = await this.runtime!.open({
           backendId: this.handle!.thread.backendId,
@@ -758,16 +818,28 @@ export abstract class ClaudeSdkConnection<
       }
       this.updateResumeToken(control.sessionId)
     } else if (control.type === 'diagnostic') {
-      logger.warn(control.message, { detail: control.detail })
+      logger.warn(control.message, { sessionId: this.input.sessionId, detail: control.detail })
     } else if (control.type === 'result') {
-      if (control.sessionId !== this.handle?.claude.sessionId) return
-      if (control.terminal || control.failure) this.runActive = false
-      if (control.failure) {
+      if (control.sessionId !== this.handle?.claude.sessionId && !control.failure?.startupReason) return
+      // Only task runs request structured output. Running out of retries still finishes the turn, and the
+      // run keeps its final reply as the report instead of failing.
+      const failure = control.failure?.subtype === 'error_max_structured_output_retries' ? undefined : control.failure
+      if (control.failure && !failure) logger.warn('Claude Code ended a turn without structured output')
+      if (control.terminal || failure) this.runActive = false
+      if (failure) {
         this.pendingAdmissionContextId = undefined
-        const error = new ClaudeCodeResultError(control.failure)
+        const refusalOriginalModel = this.lastRefusalOriginalModel
+        this.lastRefusalOriginalModel = undefined
+        const normalizedFailure =
+          failure.stopReason || !control.stopReason ? failure : { ...failure, stopReason: control.stopReason }
+        const error = new ClaudeCodeResultError(normalizedFailure, {
+          refusalAttribution: this.refusalAttribution,
+          refusalOriginalModel
+        })
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }
       }
+      this.lastRefusalOriginalModel = undefined
       if (!control.terminal) return
       this.updateResumeToken(control.sessionId)
       const checkpoint = ClaudeForkCheckpointSchema.safeParse({
@@ -784,13 +856,21 @@ export abstract class ClaudeSdkConnection<
     return undefined
   }
 
+  private rememberSubagentRelation(relation: Subagent | undefined): void {
+    if (relation?.origin?.toolCallId) {
+      this.subagentParentToolCallIds.set(relation.id, relation.origin.toolCallId)
+    }
+  }
+
   private discoverChild(relation: Subagent): void {
+    this.rememberSubagentRelation(relation)
     if (relation.child) void this.observeChild(relation.child)
   }
 
   private restoreChildren(parent: ReturnType<typeof contexts.context>): void {
     for (const context of contexts.children(parent.id)) {
       if (context.status !== 'active' || !context.nativeThreadId || !context.spawnToolCallId) continue
+      this.subagentParentToolCallIds.set(context.nativeThreadId, context.spawnToolCallId)
       void this.observeChild(
         { backendId: runtimeId(contextRuntimeBackendKey(context)), id: runtimeId(context.nativeThreadId) },
         undefined,
@@ -841,6 +921,7 @@ export abstract class ClaudeSdkConnection<
           handle = opened.value
         }
         const relation = handle.claude.relation()
+        this.rememberSubagentRelation(relation)
         let context = saved
         if (!context) {
           if (!relation) throw new Error('Native child parent is unavailable')
@@ -860,7 +941,11 @@ export abstract class ClaudeSdkConnection<
         }
         const childContext = context
         const access = handle
-        const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol)
+        const metadata = new ClaudeMessageMetadata(
+          this.mcpToolMetadata,
+          this.localAgentProtocol,
+          this.refusalAttribution
+        )
         const responseOwners = new Set<string>()
         this.observationEnds.push(
           new Promise<void>((resolve) => {
@@ -950,6 +1035,7 @@ export abstract class ClaudeSdkConnection<
 
   private bindApprovalEmitter(): void {
     if (!this.approvalEmitter) return
+    this.approvalEmitter.resolveParentToolCallId = (agentId) => this.subagentParentToolCallIds.get(agentId)
     this.approvalEmitter.emit = (request) => this.eventQueue.push({ type: 'tool-approval-request', request })
     this.approvalEmitter.emitInput = (request) =>
       this.eventQueue.push({
@@ -972,6 +1058,7 @@ export abstract class ClaudeSdkConnection<
   private async teardownSession(): Promise<void> {
     if (this.sessionTornDown) return
     this.sessionTornDown = true
+    this.subagentParentToolCallIds.clear()
     this.approvalEmitter?.dispose?.()
     await this.disposeSettings()
   }
@@ -980,6 +1067,7 @@ export abstract class ClaudeSdkConnection<
   /** Runs before a turn or a steer is submitted; a throw keeps the input from the CLI. */
   protected async checkInput(): Promise<void> {}
 
+  protected confirmPermissionMode?(effective: string | undefined): Error | undefined
   protected acceptNative?(batch: ClaudeObservation): void
   protected commandAllowed(command: AgentSessionSlashCommand): boolean {
     return !isHostManagedSlashCommand(command)
@@ -1113,6 +1201,7 @@ async function materializeUserContent(
   const routedParts = parts.filter(
     (part) =>
       part.type === 'text' ||
+      isScheduledRunReportPart(part) ||
       (part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId) && isImageFilePart(part))
   )
   const externalFileParts = parts.filter(
@@ -1143,10 +1232,7 @@ async function materializeUserContent(
     preparedParts = prepared.parts
   }
 
-  const text = preparedParts
-    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n')
+  const text = extractAgentMessageText(preparedParts)
   const images: ImageBlockParam[] = []
   const pathCandidates: Array<{ part: FileUIPart; required: boolean }> = []
   const unavailableParts: FileUIPart[] = []

@@ -20,6 +20,7 @@ import { application } from '@application'
 import type { SandboxCompletion, SandboxSpec } from '@cherrystudio/sandbox/types'
 import { loggerService } from '@logger'
 import {
+  isSandboxSafeEnvKey,
   resolveSandbox,
   type SandboxOverlay,
   type SandboxPolicy,
@@ -35,8 +36,6 @@ type BashTool = ReturnType<typeof createBashTool>
 
 const SHELL = '/bin/bash'
 const OUTPUT_LIMIT_BYTES = 8 * 1024 * 1024
-// Contained calls run without a card and their output reaches the model, so they get no secrets.
-const ENV_ALLOWLIST = new Set(['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'TZ', 'COLORTERM'])
 
 const GUIDANCE =
   'Commands run in a sandbox: they have no network access, can write only to the workspace, the Agent data directory and the temp directory, and can read little of the home directory. ' +
@@ -131,9 +130,7 @@ export async function prepareDurableSandbox(options: {
         outputBytes: OUTPUT_LIMIT_BYTES
       }
     }) satisfies SandboxSpec & { channel: 'none' }
-  const inherited = Object.fromEntries(
-    Object.entries(shellEnv).filter(([key]) => ENV_ALLOWLIST.has(key) || key.startsWith('LC_'))
-  )
+  const inherited = Object.fromEntries(Object.entries(shellEnv).filter(([key]) => isSandboxSafeEnvKey(key)))
   const environment = (overrides: Record<string, string> | undefined, inherit: boolean) => ({
     ...(inherit ? inherited : {}),
     ...overrides,

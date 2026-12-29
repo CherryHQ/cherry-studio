@@ -204,6 +204,14 @@ beforeEach(async () => {
 })
 
 describe('ArchiveSettings', () => {
+  it('allows the Empty Archive action to wrap when the header runs out of space', () => {
+    render(<ArchiveSettings />)
+
+    const action = screen.getByRole('button', { name: 'Empty Archive' })
+    // At 200% zoom, the vertical-only viewport clips the action if the header forces a single line.
+    expect(action.parentElement?.parentElement).toHaveClass('flex-wrap')
+  })
+
   it('defaults to All and returns to the combined list after filtering', async () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)
@@ -220,14 +228,18 @@ describe('ArchiveSettings', () => {
   })
 
   it('keeps the cleanup preference editable from its settings row without deleting items', async () => {
+    HTMLElement.prototype.scrollIntoView ??= vi.fn()
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('data.trash.retention_days', 30)
     render(<ArchiveSettings />)
     await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
 
     const retention = screen.getByRole('group', { name: 'Auto-cleanup interval' })
-    await user.click(within(retention).getByRole('button', { name: '30 days' }))
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Forever' }))
+    const trigger = within(retention).getByRole('combobox', { name: 'Auto-cleanup interval' })
+    expect(trigger).toHaveTextContent('30 days')
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByRole('option', { name: 'Forever' }))
 
     expect(MockUsePreferenceUtils.getPreferenceValue('data.trash.retention_days')).toBe(0)
     expect(screen.getByText('Deleted topic')).toBeInTheDocument()
@@ -376,7 +388,9 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
 
     expect(screen.queryByRole('radiogroup', { name: 'Filter by type' })).not.toBeInTheDocument()
     const region = screen.getByRole('region', { name: 'Topics' })
-    expect(region).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
+    for (const name of ['Clear selection', 'Restore 1', 'Delete Permanently 1', 'Done']) {
+      expect(region).not.toContainElement(screen.getByRole('button', { name }))
+    }
     await user.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByRole('button', { name: 'Restore 1' })).not.toBeInTheDocument()

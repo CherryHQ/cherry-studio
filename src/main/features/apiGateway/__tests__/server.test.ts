@@ -146,7 +146,7 @@ describe('ApiGateway server lifecycle', () => {
     context.skip('This platform permits binding TCP port 1001; no real privileged-port EACCES fixture')
   })
 
-  it('keeps occupied-port failures as EADDRINUSE without permission recovery', async () => {
+  it('turns an occupied-port failure into a public diagnostic instead of a raw EADDRINUSE', async () => {
     const occupied = createServer()
     await new Promise<void>((resolve) => occupied.listen({ host: '127.0.0.1', port: 0 }, resolve))
     try {
@@ -161,7 +161,10 @@ describe('ApiGateway server lifecycle', () => {
         (error: unknown) => error
       )
       expect(error).toMatchObject({ code: 'EADDRINUSE', syscall: 'listen' })
-      expect(mapGatewayBindError(error, endpoint, 'public')).toBe(error)
+      const diagnostic = mapGatewayBindError(error, endpoint, 'public') as Error
+      expect(diagnostic.message).toContain(String(address.port))
+      expect(diagnostic.message).toContain('already in use')
+      expect(diagnostic.cause).toBe(error)
       expect(gateway.isRunning()).toBe(false)
     } finally {
       await new Promise<void>((resolve, reject) => occupied.close((error) => (error ? reject(error) : resolve())))

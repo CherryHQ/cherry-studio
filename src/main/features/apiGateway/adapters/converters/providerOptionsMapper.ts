@@ -28,7 +28,7 @@ import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared
 export type { ReasoningEffort }
 
 type GatewayReasoningEffort = ReasoningEffortOption
-type GeminiThinkingConfig = { includeThoughts?: boolean; thinkingBudget?: number; thinkingLevel?: string }
+type GeminiThinkingConfig = { includeThoughts?: boolean; thinkingBudget?: number; thinkingLevel?: string | number }
 type AnthropicThinkingConfig = NonNullable<MessageCreateParams['thinking']>
 
 function resolveProviderReasoningContext(
@@ -133,13 +133,41 @@ function passThroughAnthropicReasoning(
   }
 }
 
-/** Keep Gemini sentinels and optional fields exactly as supplied. */
+const GEMINI_NATIVE_THINKING_LEVELS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh'])
+const GEMINI_UNSPECIFIED_THINKING_LEVEL = 'thinking_level_unspecified'
+
+/** Normalize Gemini enum names and ProtoJSON numbers while preserving unknown values for SDK validation. */
+function normalizeGeminiThinkingLevel(level: string | number | undefined): string | number | undefined {
+  if (typeof level === 'number') {
+    switch (level) {
+      case 0:
+        return undefined
+      case 1:
+        return 'low'
+      case 2:
+        return 'medium'
+      case 3:
+        return 'high'
+      case 4:
+        return 'minimal'
+      default:
+        return level
+    }
+  }
+  if (typeof level !== 'string') return undefined
+  const normalized = level.trim().toLowerCase()
+  if (normalized === GEMINI_UNSPECIFIED_THINKING_LEVEL) return undefined
+  return GEMINI_NATIVE_THINKING_LEVELS.has(normalized) ? normalized : level
+}
+
+/** Keep Gemini sentinels and optional fields as supplied, normalizing wire enum case. */
 function passThroughGeminiThinking(thinkingConfig: GeminiThinkingConfig): ProviderOptions | undefined {
   const { includeThoughts, thinkingBudget, thinkingLevel } = thinkingConfig
   const nativeThinkingConfig: GeminiThinkingConfig = {}
   if (typeof thinkingBudget === 'number') nativeThinkingConfig.thinkingBudget = thinkingBudget
   if (typeof includeThoughts === 'boolean') nativeThinkingConfig.includeThoughts = includeThoughts
-  if (typeof thinkingLevel === 'string') nativeThinkingConfig.thinkingLevel = thinkingLevel
+  const normalizedLevel = normalizeGeminiThinkingLevel(thinkingLevel)
+  if (normalizedLevel !== undefined) nativeThinkingConfig.thinkingLevel = normalizedLevel
   if (Object.keys(nativeThinkingConfig).length === 0) return undefined
   return { google: { thinkingConfig: nativeThinkingConfig } }
 }
@@ -207,10 +235,11 @@ export function mapGeminiThinkingToProviderOptions(
   if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return passThroughGeminiThinking(thinkingConfig)
 
   const { includeThoughts, thinkingBudget, thinkingLevel } = thinkingConfig
+  const normalizedLevel = normalizeGeminiThinkingLevel(thinkingLevel)
   let effort: GatewayReasoningEffort | undefined
   let context: ProviderReasoningContext | undefined
-  if (thinkingLevel !== undefined) {
-    const parsed = ReasoningEffortOptionSchema.safeParse(thinkingLevel)
+  if (normalizedLevel !== undefined) {
+    const parsed = ReasoningEffortOptionSchema.safeParse(normalizedLevel)
     if (parsed.success) effort = parsed.data
   } else if (thinkingBudget === -1) effort = 'auto'
   else if (thinkingBudget === 0) effort = 'none'

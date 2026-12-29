@@ -6,6 +6,34 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88), [`d0eff33`](https://github.com/CherryHQ/cherry-studio/commit/d0eff33fa57f78f7d3151ac3d1ab6dfffcbdcd33), [`b7a8dc9`](https://github.com/CherryHQ/cherry-studio/commit/b7a8dc9d8b6bb3692832d24ae8e44a28f2ffe392), [`c5e2da9`](https://github.com/CherryHQ/cherry-studio/commit/c5e2da9230dc61c120f18d204969faa4ca695861), [`9814f4d`](https://github.com/CherryHQ/cherry-studio/commit/9814f4d8a380b1fad737b1c8060528b12ea3f7ad)]:
+  - @cherrystudio/remote-protocol@0.15.0
+
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [[`9484a1d`](https://github.com/CherryHQ/cherry-studio/commit/9484a1d692c50424d6c1208175ceb8dc00788df9)]:
+  - @cherrystudio/remote-protocol@0.14.2
+
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [[`273d46e`](https://github.com/CherryHQ/cherry-studio/commit/273d46e3842dc9a9749c9cabb6b9373f980a0a74)]:
+  - @cherrystudio/remote-protocol@0.14.1
+
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`1ea723c`](https://github.com/CherryHQ/cherry-studio/commit/1ea723c336c983f2ccc064f1841b4077272194d7)]:
+  - @cherrystudio/remote-protocol@0.14.0
+
 ## 0.3.0
 
 ### Minor Changes

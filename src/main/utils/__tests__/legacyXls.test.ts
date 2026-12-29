@@ -45,7 +45,7 @@ it('reads a legacy XLS through the external file reader', async ({ onTestFinishe
   const path = join(tmpdir(), `inventory-${randomUUID()}.XLS`)
   await writeFile(path, bytes)
   onTestFinished(() => rm(path))
-  await expect(fileStorage.readExternalFile({} as Electron.IpcMainInvokeEvent, path)).resolves.toBe(expected)
+  await expect(fileStorage.extractText(path)).resolves.toBe(expected)
 })
 
 it('reads a legacy XLS through the knowledge file reader', async () => {
