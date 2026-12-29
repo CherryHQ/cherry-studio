@@ -167,6 +167,42 @@ describe('Host API runtime, transports, and domain parity', () => {
     }
   }
 
+  it('checks the current grant for both server and renderer calls before creating a workspace', async () => {
+    let api!: ServerPluginApi
+    const id = 'cherry.fixture'
+    const plugin = defineServerPlugin({
+      id,
+      setup(ctx) {
+        api = ctx.api
+      }
+    })
+    const granted = new Set<string>()
+    const prepared = await registry.preparePlugin(plugin, 4, new AbortController().signal, undefined, undefined, {
+      hook: () => 'allowed',
+      allows: (operation) => granted.has(operation)
+    })
+    prepared.publish()
+    const ipc = createIpcClient('win-1', id)
+    const path = makeTempDir('restricted-')
+    const list = () => ipc.call(['workspace', 'list'], undefined)
+    granted.add('workspace.list')
+    await expect(api.workspace.register(path)).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
+    await expect(ipc.call(['workspace', 'register'], { path })).rejects.toMatchObject({
+      code: PluginErrorCode.PERMISSION_DENIED
+    })
+    expect(await list()).toEqual([])
+    granted.add('workspace.register')
+    await api.workspace.register(path, 'Fixture')
+    granted.delete('workspace.register')
+    await expect(api.workspace.register(makeTempDir('revoked-'))).rejects.toMatchObject({
+      code: PluginErrorCode.PERMISSION_DENIED
+    })
+    expect(await list()).toHaveLength(1)
+    await prepared.dispose()
+    await expect(list()).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
+    await expect(api.workspace.register(path)).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+  })
+
   it('supports adding a new host domain without modifying runtime or transports', async () => {
     type NotesDomainContract = {
       readonly read: HostOperation<{ readonly id: string }, { readonly title: string; readonly mode: string }>
