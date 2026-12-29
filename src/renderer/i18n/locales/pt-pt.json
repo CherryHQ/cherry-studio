@@ -3631,6 +3631,7 @@
   "message.restore.failed": "Restauração falhou",
   "message.restore.success": "Restauração bem-sucedida",
   "message.retry.status": "A tentar novamente com {{model}} · tentativa {{attempt}}",
+  "message.retry.status_in": "A tentar novamente com {{model}} · tentativa {{attempt}} em {{seconds}} s",
   "message.save.success.title": "Guardado com sucesso",
   "message.searching": "A pesquisar...",
   "message.success.excel.export": "Excel exportado com sucesso",

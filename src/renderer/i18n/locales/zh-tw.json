@@ -3631,6 +3631,7 @@
   "message.restore.failed": "還原失敗",
   "message.restore.success": "還原成功",
   "message.retry.status": "正在使用 {{model}} 重試 · 第 {{attempt}} 次",
+  "message.retry.status_in": "正在使用 {{model}} 重試 · 第 {{attempt}} 次（{{seconds}}秒後）",
   "message.save.success.title": "儲存成功",
   "message.searching": "正在搜尋...",
   "message.success.excel.export": "Excel 匯出成功",

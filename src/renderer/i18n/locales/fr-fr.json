@@ -3631,6 +3631,7 @@
   "message.restore.failed": "La restauration a échoué",
   "message.restore.success": "La restauration a réussi",
   "message.retry.status": "Nouvelle tentative avec {{model}} · tentative {{attempt}}",
+  "message.retry.status_in": "Nouvelle tentative avec {{model}} · tentative {{attempt}} dans {{seconds}} s",
   "message.save.success.title": "Enregistrement réussi",
   "message.searching": "Recherche...",
   "message.success.excel.export": "Exportation Excel réussie",

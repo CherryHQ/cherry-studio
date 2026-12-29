@@ -3635,6 +3635,7 @@
   "message.restore.failed": "Restaurare eșuată",
   "message.restore.success": "Restaurat cu succes",
   "message.retry.status": "Reîncercare cu {{model}} · încercarea {{attempt}}",
+  "message.retry.status_in": "Reîncercare cu {{model}} · încercarea {{attempt}} în {{seconds}} s",
   "message.save.success.title": "Salvat cu succes",
   "message.searching": "Se caută...",
   "message.success.excel.export": "Excel exportat cu succes",

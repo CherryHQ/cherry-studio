@@ -3631,6 +3631,7 @@
   "message.restore.failed": "กู้คืนไม่สำเร็จ",
   "message.restore.success": "กู้คืนสำเร็จ",
   "message.retry.status": "กำลังลองใหม่กับ {{model}} · ครั้งที่ {{attempt}}",
+  "message.retry.status_in": "กำลังลองใหม่กับ {{model}} · ครั้งที่ {{attempt}} ใน {{seconds}} วินาที",
   "message.save.success.title": "บันทึกสำเร็จ",
   "message.searching": "กำลังค้นหา...",
   "message.success.excel.export": "ส่งออก Excel สำเร็จ",

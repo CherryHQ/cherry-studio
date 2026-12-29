@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index f61225f..dd915b7 100644
+index 6811d69..86fbb34 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -1,3 +1,4 @@
@@ -65,15 +65,15 @@ index f61225f..dd915b7 100644
      /** Whether to dispatch extension commands and expand skill commands and prompt templates (default: true) */
      expandPromptTemplates?: boolean;
      /** Image attachments */
-@@ -220,6 +239,7 @@ export interface SessionStats {
-     contextUsage?: ContextUsage;
- }
+@@ -232,6 +251,7 @@ export interface TreeNavigationTarget {
+  */
+ export declare function resolveTreeNavigationTarget(entry: SessionEntry): TreeNavigationTarget;
  export declare class AgentSession {
 +    createQueryFork(): QueryFork;
      readonly agent: Agent;
      readonly sessionManager: SessionManager;
      readonly settingsManager: SettingsManager;
-@@ -237,6 +257,11 @@ export declare class AgentSession {
+@@ -249,6 +269,11 @@ export declare class AgentSession {
      private _followUpMessages;
      /** Queued user messages whose images are normalized when they are delivered. */
      private _queuedMessagesWithImages;
@@ -85,7 +85,7 @@ index f61225f..dd915b7 100644
      /** Messages queued to be included with the next user prompt as context ("asides"). */
      private _pendingNextTurnMessages;
      /** Context-only custom messages queued during a run, flushed once the current turn's tool results are in. */
-@@ -381,6 +406,8 @@ export declare class AgentSession {
+@@ -398,6 +423,8 @@ export declare class AgentSession {
      /** Internal handler for agent events - shared by subscribe and reconnect */
      private _handleAgentEvent;
      private _willRetryAfterAgentEnd;
@@ -94,7 +94,7 @@ index f61225f..dd915b7 100644
      private _findPersistedMessageEntryId;
      /**
       * Persistently omit a failed attempt and its tool results from model context. Results are
-@@ -443,6 +470,11 @@ export declare class AgentSession {
+@@ -468,6 +495,11 @@ export declare class AgentSession {
       */
      getAllTools(): ToolInfo[];
      getToolDefinition(name: string): ToolDefinition | undefined;
@@ -106,7 +106,7 @@ index f61225f..dd915b7 100644
      /**
       * Set active tools by name.
       * Only tools in the registry can be enabled. Unknown and hidden tool names are ignored.
-@@ -580,6 +612,11 @@ export declare class AgentSession {
+@@ -612,6 +644,11 @@ export declare class AgentSession {
       * Try to execute an extension command. Returns true if command was found and executed.
       */
      private _tryExecuteExtensionCommand;
@@ -118,7 +118,7 @@ index f61225f..dd915b7 100644
      /**
       * Expand skill commands (/skill:name args) to their full content.
       * Returns the expanded text, or the original text if not a skill command or skill not found.
-@@ -596,9 +633,7 @@ export declare class AgentSession {
+@@ -628,9 +665,7 @@ export declare class AgentSession {
       * @param options Input source; defaults to interactive
       * @throws Error if text is an extension command
       */
@@ -129,7 +129,7 @@ index f61225f..dd915b7 100644
      /**
       * Queue a follow-up message to be processed after the agent finishes.
       * Delivered only when agent has no more tool calls or steering messages.
-@@ -607,9 +642,7 @@ export declare class AgentSession {
+@@ -639,9 +674,7 @@ export declare class AgentSession {
       * @param options Input source; defaults to interactive
       * @throws Error if text is an extension command
       */
@@ -140,7 +140,7 @@ index f61225f..dd915b7 100644
      /**
       * Internal: Queue a steering message (already expanded, no extension command check).
       */
-@@ -620,6 +653,7 @@ export declare class AgentSession {
+@@ -652,6 +685,7 @@ export declare class AgentSession {
      private _queueFollowUp;
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      private _normalizeQueuedMessageImages;
@@ -148,7 +148,7 @@ index f61225f..dd915b7 100644
      /**
       * Throw an error if the text is an extension command.
       */
-@@ -636,10 +670,12 @@ export declare class AgentSession {
+@@ -668,10 +702,12 @@ export declare class AgentSession {
       * @param message Custom message with customType, content, display, details
       * @param options.triggerTurn If true and not streaming, triggers a new LLM turn
       * @param options.deliverAs Delivery mode: "steer", "followUp", or "nextTurn"
@@ -162,7 +162,7 @@ index f61225f..dd915b7 100644
      private _appendCustomMessage;
      /**
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index fc41fb4..94815fc 100644
+index 71fa089..024e75d 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
 @@ -1,3 +1,4 @@
@@ -179,7 +179,7 @@ index fc41fb4..94815fc 100644
  import { createLocalBashOperations } from "./tools/bash.js";
  import { createAllToolDefinitions } from "./tools/index.js";
  import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.js";
-@@ -120,6 +121,13 @@ export class AgentSession {
+@@ -133,6 +134,13 @@ export class AgentSession {
      _steeringMessages = [];
      /** Tracks pending follow-up messages for UI display. Removed when delivered. */
      _followUpMessages = [];
@@ -193,7 +193,7 @@ index fc41fb4..94815fc 100644
      /** Queued user messages whose images are normalized when they are delivered. */
      _queuedMessagesWithImages = new WeakSet();
      /** Messages queued to be included with the next user prompt as context ("asides"). */
-@@ -460,7 +468,11 @@ export class AgentSession {
+@@ -503,7 +511,11 @@ export class AgentSession {
                      tools: this._getCallableTools(),
                      assistantMessage,
                      context: { messages: this.agent.state.messages, tools: this.agent.state.tools },
@@ -206,7 +206,7 @@ index fc41fb4..94815fc 100644
                      afterToolCall: (context) => this._afterToolCall(context, parentId),
                      signal,
                      onUpdate,
-@@ -492,6 +504,7 @@ export class AgentSession {
+@@ -535,6 +547,7 @@ export class AgentSession {
      _installAgentRequestProjection() {
          const previousPrepareRequest = this.agent.prepareRequest;
          this.agent.prepareRequest = async (request, signal) => {
@@ -214,7 +214,7 @@ index fc41fb4..94815fc 100644
              const failed = this._failedResponse;
              this._failedResponse = undefined;
              const prepare = async () => {
-@@ -587,6 +600,9 @@ export class AgentSession {
+@@ -630,6 +643,9 @@ export class AgentSession {
                  return previousDecision;
              if (extensionContinue || previousDecision?.action === "continue")
                  return { action: "continue" };
@@ -224,7 +224,7 @@ index fc41fb4..94815fc 100644
              return undefined;
          };
      }
-@@ -713,8 +729,8 @@ export class AgentSession {
+@@ -756,8 +772,8 @@ export class AgentSession {
      _emitQueueUpdate() {
          this._emit({
              type: "queue_update",
@@ -235,7 +235,7 @@ index fc41fb4..94815fc 100644
          });
      }
      async _emitSessionCompactFailed(event) {
-@@ -745,6 +761,7 @@ export class AgentSession {
+@@ -788,6 +804,7 @@ export class AgentSession {
          this._isEmittingAgentSettled = true;
          try {
              const aborted = this._agentRunAbortRequested;
@@ -243,7 +243,7 @@ index fc41fb4..94815fc 100644
              await this._extensionRunner.emit({ type: "agent_settled", aborted });
              this._emit({ type: "agent_settled", aborted });
          }
-@@ -789,16 +806,15 @@ export class AgentSession {
+@@ -832,16 +849,15 @@ export class AgentSession {
          // This ensures the UI sees the updated queue state
          if (event.type === "message_start" && event.message.role === "user") {
              this._overflowRecoveryAttempted = false;
@@ -262,7 +262,7 @@ index fc41fb4..94815fc 100644
                  if (followUpIndex !== -1) {
                      this._followUpMessages.splice(followUpIndex, 1);
                      this._emitQueueUpdate();
-@@ -829,11 +845,15 @@ export class AgentSession {
+@@ -872,11 +888,15 @@ export class AgentSession {
                  // Regular LLM message - persist as SessionMessageEntry
                  entryId = this.sessionManager.appendMessage(event.message);
              }
@@ -279,7 +279,7 @@ index fc41fb4..94815fc 100644
                  this._lastAssistantMessage = assistantMsg;
                  if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "length") {
                      this._overflowRecoveryAttempted = false;
-@@ -874,6 +894,9 @@ export class AgentSession {
+@@ -917,6 +937,9 @@ export class AgentSession {
          }
          return false;
      }
@@ -289,7 +289,7 @@ index fc41fb4..94815fc 100644
      _findPersistedMessageEntryId(message) {
          const mapped = this._entryIdsByMessage.get(message);
          if (mapped)
-@@ -1111,6 +1134,15 @@ export class AgentSession {
+@@ -1154,6 +1177,15 @@ export class AgentSession {
          this.settingsManager.setCacheWarmingMode(mode);
          this._cacheWarmer?.onModeChanged();
      }
@@ -305,7 +305,7 @@ index fc41fb4..94815fc 100644
      /** Current model (may be undefined if not yet selected) */
      get model() {
          return this.agent.state.model;
-@@ -1159,6 +1191,7 @@ export class AgentSession {
+@@ -1219,6 +1251,7 @@ export class AgentSession {
       */
      getAllTools() {
          return Array.from(this._toolDefinitions.values()).map(({ definition, sourceInfo }) => ({
@@ -313,7 +313,7 @@ index fc41fb4..94815fc 100644
              name: definition.name,
              description: definition.description,
              parameters: definition.parameters,
-@@ -1179,6 +1212,10 @@ export class AgentSession {
+@@ -1240,6 +1273,10 @@ export class AgentSession {
       * Also rebuilds the system prompt to reflect the new tool set.
       * Changes take effect on the next agent turn.
       */
@@ -324,7 +324,7 @@ index fc41fb4..94815fc 100644
      setActiveToolsByName(toolNames) {
          const previous = this.getActiveToolNames();
          this._setActiveTools(toolNames);
-@@ -1246,7 +1283,9 @@ export class AgentSession {
+@@ -1318,7 +1355,9 @@ export class AgentSession {
          const kept = this.getActiveToolNames().filter((name) => requested.has(name));
          const tools = [...new Set([...kept, ...requested])].flatMap((name) => {
              const tool = this._toolRegistry.get(name);
@@ -335,10 +335,10 @@ index fc41fb4..94815fc 100644
          });
          const hooks = tools.flatMap((tool) => {
              const entry = this._toolDefinitions.get(tool.name);
-@@ -1395,8 +1434,12 @@ export class AgentSession {
-         options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
-         // The tool list and rules must match the declarations the request carries.
+@@ -1463,8 +1502,12 @@ export class AgentSession {
          options.hiddenTools = [...this._hiddenDeclarations];
+         // The model may have changed since the options were built (setModel, cycleModel, extensions).
+         options.model = this._promptModel();
 -        const sections = diffSystemPromptSections(getCurrentSystemMessage(messages)?.sections ?? {}, buildSystemPromptSections(options));
 -        return sections ? { role: "system", content: "", sections, timestamp: Date.now() } : undefined;
 +        const current = getCurrentSystemMessage(messages);
@@ -350,7 +350,7 @@ index fc41fb4..94815fc 100644
      }
      /**
       * Send a forced prompt as the provider's leading system prompt without recording it.
-@@ -1493,12 +1536,12 @@ export class AgentSession {
+@@ -1561,12 +1604,12 @@ export class AgentSession {
       * starting another, and an abort requested meanwhile aborts the run as soon as it exists.
       * @param onStarted Called once the run's messages are prepared, before the first request.
       */
@@ -365,7 +365,7 @@ index fc41fb4..94815fc 100644
          }
          catch (error) {
              this._isAgentRunActive = false;
-@@ -1524,6 +1567,7 @@ export class AgentSession {
+@@ -1592,6 +1635,7 @@ export class AgentSession {
                  if (await this._handlePostAgentRun()) {
                      if (this._agentRunAbortRequested)
                          break;
@@ -373,7 +373,7 @@ index fc41fb4..94815fc 100644
                      await this.agent.continue();
                      continue;
                  }
-@@ -1531,6 +1575,7 @@ export class AgentSession {
+@@ -1599,6 +1643,7 @@ export class AgentSession {
                      break;
                  if (this._agentRunAbortRequested)
                      break;
@@ -381,7 +381,7 @@ index fc41fb4..94815fc 100644
                  await this.agent.continue();
              }
          }
-@@ -1550,7 +1595,7 @@ export class AgentSession {
+@@ -1618,7 +1663,7 @@ export class AgentSession {
       * message followed by pending nextTurn messages (consumed here) and handler messages, with a
       * system patch first when the prompt changed.
       */
@@ -390,7 +390,7 @@ index fc41fb4..94815fc 100644
          // Check if we need to compact before sending (catches aborted responses).
          // The starting message is sent below, so do not call agent.continue() here.
          const lastAssistant = this._findLastAssistantMessage();
-@@ -1575,11 +1620,7 @@ export class AgentSession {
+@@ -1643,11 +1688,7 @@ export class AgentSession {
              // determines the resize profile used for the request and history.
              const normalized = await this._normalizePromptImages(trigger.images);
              const text = normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
@@ -403,7 +403,7 @@ index fc41fb4..94815fc 100644
          }
          // Inject any pending "nextTurn" messages as context alongside the starting message
          messages.push(...this._pendingNextTurnMessages);
-@@ -1711,7 +1752,7 @@ export class AgentSession {
+@@ -1780,7 +1821,7 @@ export class AgentSession {
          // Handle extension commands first (execute immediately, even during streaming)
          // Extension commands manage their own LLM interaction via pi.sendMessage()
          if (expandPromptTemplates && text.startsWith("/")) {
@@ -412,16 +412,16 @@ index fc41fb4..94815fc 100644
              if (handled) {
                  // Extension command executed, no prompt to send
                  preflightResult?.("handled");
-@@ -1732,7 +1773,7 @@ export class AgentSession {
-             this._promptPreflightCount--;
+@@ -1816,7 +1857,7 @@ export class AgentSession {
+             await this._queuePrompt(prepared.text, prepared.images, options);
+             return;
          }
-         if (trigger)
--            await this._startRun(trigger, () => preflightResult?.("started"));
-+            await this._startRun(trigger, () => preflightResult?.("started"), options?.inputId);
+-        await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"));
++        await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"), options?.inputId);
      }
      /**
-      * Run input hooks, expand templates, queue while streaming, and validate model and auth.
-@@ -1744,6 +1785,7 @@ export class AgentSession {
+      * Run input hooks and expand skills and templates.
+@@ -1828,6 +1869,7 @@ export class AgentSession {
          // Emit input event for extension interception (before skill/template expansion)
          const processedInput = await this._runInputHandlers(text, options?.images, options?.source ?? "interactive", this.isStreaming ? options?.streamingBehavior : undefined);
          if (!processedInput) {
@@ -429,20 +429,19 @@ index fc41fb4..94815fc 100644
              preflightResult?.("handled");
              return undefined;
          }
-@@ -1760,10 +1802,10 @@ export class AgentSession {
-                 throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
-             }
-             if (options.streamingBehavior === "followUp") {
--                await this._queueFollowUp(expandedText, currentImages);
-+                await this._queueFollowUp(expandedText, currentImages, options.inputId);
-             }
-             else {
--                await this._queueSteer(expandedText, currentImages);
-+                await this._queueSteer(expandedText, currentImages, options.inputId);
-             }
-             preflightResult?.("queued");
-             return undefined;
-@@ -1788,7 +1830,7 @@ export class AgentSession {
+@@ -1863,17 +1905,17 @@ export class AgentSession {
+             throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
+         }
+         if (options.streamingBehavior === "followUp") {
+-            await this._queueFollowUp(text, images);
++            await this._queueFollowUp(text, images, options.inputId);
+         }
+         else {
+-            await this._queueSteer(text, images);
++            await this._queueSteer(text, images, options.inputId);
+         }
+         options.preflightResult?.("queued");
+     }
      /**
       * Try to execute an extension command. Returns true if command was found and executed.
       */
@@ -451,7 +450,7 @@ index fc41fb4..94815fc 100644
          // Parse command name and args
          const spaceIndex = text.indexOf(" ");
          const commandName = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
-@@ -1800,17 +1842,56 @@ export class AgentSession {
+@@ -1885,17 +1927,56 @@ export class AgentSession {
          const ctx = this._extensionRunner.createCommandContext();
          try {
              await command.handler(args, ctx);
@@ -510,7 +509,7 @@ index fc41fb4..94815fc 100644
      }
      /**
       * Expand skill commands (/skill:name args) to their full content.
-@@ -1842,20 +1923,22 @@ export class AgentSession {
+@@ -1927,20 +2008,22 @@ export class AgentSession {
              return text; // Return original on error
          }
      }
@@ -537,7 +536,7 @@ index fc41fb4..94815fc 100644
          }
          return "queued";
      }
-@@ -1869,7 +1952,7 @@ export class AgentSession {
+@@ -1954,7 +2037,7 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async steer(text, images, options) {
@@ -546,7 +545,7 @@ index fc41fb4..94815fc 100644
      }
      /**
       * Queue a follow-up message to be processed after the agent finishes.
-@@ -1880,37 +1963,39 @@ export class AgentSession {
+@@ -1965,37 +2048,39 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async followUp(text, images, options) {
@@ -603,7 +602,7 @@ index fc41fb4..94815fc 100644
      }
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      async _normalizeQueuedMessageImages(message) {
-@@ -1951,6 +2036,7 @@ export class AgentSession {
+@@ -2036,6 +2121,7 @@ export class AgentSession {
       * @param message Custom message with customType, content, display, details
       * @param options.triggerTurn If true and not streaming, triggers a new LLM turn
       * @param options.deliverAs Delivery mode: "steer", "followUp", or "nextTurn"
@@ -611,7 +610,7 @@ index fc41fb4..94815fc 100644
       */
      async sendCustomMessage(message, options) {
          const appMessage = {
-@@ -1962,6 +2048,8 @@ export class AgentSession {
+@@ -2047,6 +2133,8 @@ export class AgentSession {
              details: message.details,
              timestamp: Date.now(),
          };
@@ -620,7 +619,7 @@ index fc41fb4..94815fc 100644
          if (options?.deliverAs === "nextTurn") {
              this._pendingNextTurnMessages.push(appMessage);
          }
-@@ -1992,10 +2080,12 @@ export class AgentSession {
+@@ -2077,10 +2165,12 @@ export class AgentSession {
          }
      }
      _appendCustomMessage(appMessage) {
@@ -634,7 +633,7 @@ index fc41fb4..94815fc 100644
      }
      /**
       * Append custom messages queued while the agent was running.
-@@ -2053,8 +2143,8 @@ export class AgentSession {
+@@ -2138,8 +2228,8 @@ export class AgentSession {
       * @returns Object with steering and followUp arrays
       */
      clearQueue() {
@@ -645,7 +644,7 @@ index fc41fb4..94815fc 100644
          this._steeringMessages = [];
          this._followUpMessages = [];
          this.agent.clearAllQueues();
-@@ -2067,11 +2157,11 @@ export class AgentSession {
+@@ -2152,11 +2242,11 @@ export class AgentSession {
      }
      /** Get pending steering messages (read-only) */
      getSteeringMessages() {
@@ -659,7 +658,7 @@ index fc41fb4..94815fc 100644
      }
      get resourceLoader() {
          return this._resourceLoader;
-@@ -2103,12 +2193,14 @@ export class AgentSession {
+@@ -2188,12 +2278,14 @@ export class AgentSession {
      async _emitModelSelect(nextModel, previousModel, source) {
          if (modelsAreEqual(previousModel, nextModel))
              return;
@@ -737,10 +736,10 @@ index 495f1ad..7fb29a2 100644
      };
  }
 diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
-index 7ef5e92..2ebcbae 100644
+index 7bc3bc2..491ec99 100644
 --- a/dist/core/extensions/types.d.ts
 +++ b/dist/core/extensions/types.d.ts
-@@ -355,6 +355,7 @@ export interface ReplacedSessionContext extends ExtensionCommandContext {
+@@ -356,6 +356,7 @@ export interface ReplacedSessionContext extends ExtensionCommandContext {
      sendMessage<T = unknown>(message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">, options?: {
          triggerTurn?: boolean;
          deliverAs?: "steer" | "followUp" | "nextTurn";
@@ -748,7 +747,7 @@ index 7ef5e92..2ebcbae 100644
      }): Promise<void>;
      sendUserMessage(content: string | (TextContent | ImageContent)[], options?: {
          deliverAs?: "steer" | "followUp";
-@@ -504,6 +505,7 @@ export interface ToolDefinition<TParams extends TSchema = TSchema, TDetails = un
+@@ -517,6 +518,7 @@ export interface ToolDefinition<TParams extends TSchema = TSchema, TDetails = un
       */
      exposure?: ToolExposure;
      /** Group the tool belongs to, for example its MCP server. */
@@ -756,7 +755,7 @@ index 7ef5e92..2ebcbae 100644
      namespace?: ToolNamespace;
      /**
       * For tools that reach other tools (such as `codemode`, which calls them, and `tool_search`, which
-@@ -1307,10 +1309,11 @@ export interface ExtensionAPI {
+@@ -1330,10 +1332,11 @@ export interface ExtensionAPI {
      registerEntryRenderer<T = unknown>(customType: string, renderer: EntryRenderer<T>): void;
      /** Choose how tool calls are drawn. Resolvers run in extension load order. */
      registerToolRenderer(resolver: ToolRendererResolver): void;
@@ -769,7 +768,7 @@ index 7ef5e92..2ebcbae 100644
      }): void;
      /**
       * Send a user message to the agent. Always triggers a turn.
-@@ -1617,6 +1620,7 @@ type HandlerFn = (...args: unknown[]) => Promise<unknown>;
+@@ -1611,6 +1614,7 @@ type HandlerFn = (...args: unknown[]) => Promise<unknown>;
  export type SendMessageHandler = <T = unknown>(message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">, options?: {
      triggerTurn?: boolean;
      deliverAs?: "steer" | "followUp" | "nextTurn";
@@ -777,9 +776,9 @@ index 7ef5e92..2ebcbae 100644
  }) => void;
  export type SendUserMessageHandler = (content: string | (TextContent | ImageContent)[], options?: {
      deliverAs?: "steer" | "followUp";
-@@ -1629,6 +1633,7 @@ export type GetActiveToolsHandler = () => string[];
+@@ -1626,6 +1630,7 @@ export type GetActiveToolsHandler = () => string[];
  /** Tool info with name, description, parameter schema, prompt guidelines, and source metadata. */
- export type ToolInfo = Pick<ToolDefinition, "name" | "description" | "parameters" | "promptGuidelines" | "reachesTools"> & {
+ export type ToolInfo = Pick<ToolDefinition, "name" | "description" | "parameters" | "outputSchema" | "promptGuidelines" | "reachesTools"> & {
      exposure: ToolExposure;
 +    contextSource?: import("@earendil-works/pi-ai").ContextSource;
      namespace?: ToolNamespace;
@@ -896,10 +895,10 @@ index be4a571..bebc35c 100644
              isError: outcome.isError,
              ...(outcome.durationMs === undefined ? {} : { durationMs: outcome.durationMs }),
 diff --git a/dist/core/session-manager.d.ts b/dist/core/session-manager.d.ts
-index c042aaf..a95cd52 100644
+index 055913c..c240bda 100644
 --- a/dist/core/session-manager.d.ts
 +++ b/dist/core/session-manager.d.ts
-@@ -260,6 +260,8 @@ export declare class SessionManager {
+@@ -271,6 +271,8 @@ export declare class SessionManager {
       */
      private _hasConversation;
      _persist(entry: SessionEntry): void;
@@ -908,8 +907,8 @@ index c042aaf..a95cd52 100644
      private _appendEntry;
      /** Append a message as child of current leaf, then advance leaf. Returns entry id.
       * Does not allow writing CompactionSummaryMessage and BranchSummaryMessage directly.
-@@ -382,6 +384,8 @@ export declare class SessionManager {
-      * @param sessionDir Optional session directory for /new or /branch. If omitted, derives from file's parent.
+@@ -394,6 +396,8 @@ export declare class SessionManager {
+      *   session's cwd (~/.pi/agent/sessions/<encoded-cwd>/), wherever the file itself is.
       * @param cwdOverride Optional cwd override instead of the session header cwd.
       */
 +    /** Strictly load an existing current-format file with the expected identity. */
@@ -918,7 +917,7 @@ index c042aaf..a95cd52 100644
      /**
       * Continue the most recent session, or create new if none.
 diff --git a/dist/core/session-manager.js b/dist/core/session-manager.js
-index 129679c..4361877 100644
+index 0e6d559..c64e0d7 100644
 --- a/dist/core/session-manager.js
 +++ b/dist/core/session-manager.js
 @@ -1,6 +1,6 @@
@@ -927,12 +926,13 @@ index 129679c..4361877 100644
 -import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync, } from "fs";
 +import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, } from "fs";
  import { readdir, stat } from "fs/promises";
- import { basename, join, resolve } from "path";
+ import { basename, dirname, join } from "path";
  import { createInterface } from "readline";
-@@ -811,21 +811,27 @@ export class SessionManager {
+@@ -828,22 +828,28 @@ export class SessionManager {
          if (!this.flushed) {
              if (!this._hasConversation())
                  return;
+-            mkdirSync(dirname(this.sessionFile), { recursive: true });
 -            const fd = openSync(this.sessionFile, "wx");
 -            try {
 -                for (const e of this.fileEntries) {
@@ -953,6 +953,7 @@ index 129679c..4361877 100644
 +    flush() {
 +        if (!this.persist || !this.sessionFile || this.flushed)
 +            return;
++        mkdirSync(dirname(this.sessionFile), { recursive: true });
 +        const fd = openSync(this.sessionFile, "wx");
 +        try {
 +            for (const entry of this.fileEntries) {
@@ -967,8 +968,8 @@ index 129679c..4361877 100644
      _appendEntry(entry) {
          const previousLeafId = this.leafId;
          this.fileEntries.push(entry);
-@@ -1348,6 +1354,23 @@ export class SessionManager {
-      * @param sessionDir Optional session directory for /new or /branch. If omitted, derives from file's parent.
+@@ -1375,6 +1381,23 @@ export class SessionManager {
+      *   session's cwd (~/.pi/agent/sessions/<encoded-cwd>/), wherever the file itself is.
       * @param cwdOverride Optional cwd override instead of the session header cwd.
       */
 +    /** Load a verified current-format session without initializing or rewriting files. */
@@ -982,7 +983,7 @@ index 129679c..4361877 100644
 +            throw new Error("Session identity or format does not match");
 +        const cwd = cwdOverride ?? getSessionHeaderCwd(header);
 +        if (typeof cwd !== "string" || !cwd.trim()) throw new Error("Session cwd is missing");
-+        const manager = new SessionManager(cwd, resolve(resolvedPath, ".."), undefined, false, undefined, entries);
++        const manager = new SessionManager(cwd, dirname(resolvedPath), undefined, false, undefined, entries);
 +        manager.persist = true;
 +        manager.sessionFile = resolvedPath;
 +        manager.flushed = true;
@@ -1005,10 +1006,10 @@ index 4d13be8..0b7a281 100644
 +export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
 \ No newline at end of file
 diff --git a/dist/core/skills.js b/dist/core/skills.js
-index b1600f5..46f7c1e 100644
+index 1f1cc20..1c8c36a 100644
 --- a/dist/core/skills.js
 +++ b/dist/core/skills.js
-@@ -292,11 +292,7 @@ export function formatSkillsForPrompt(skills, fileReadTool = "read") {
+@@ -297,11 +297,7 @@ export function formatSkillsForPrompt(skills, fileReadTool = "read") {
          "<available_skills>",
      ];
      for (const skill of visibleSkills) {
@@ -1021,7 +1022,7 @@ index b1600f5..46f7c1e 100644
      }
      lines.push("</available_skills>");
      return lines.join("\n");
-@@ -401,4 +397,13 @@ export function loadSkills(options) {
+@@ -406,4 +402,13 @@ export function loadSkills(options) {
          diagnostics: [...allDiagnostics, ...collisionDiagnostics],
      };
  }
@@ -1039,7 +1040,7 @@ index b1600f5..46f7c1e 100644
 +}
 \ No newline at end of file
 diff --git a/dist/core/system-prompt.d.ts b/dist/core/system-prompt.d.ts
-index 4af8618..fff58eb 100644
+index 82e6fee..19a99d8 100644
 --- a/dist/core/system-prompt.d.ts
 +++ b/dist/core/system-prompt.d.ts
 @@ -1,6 +1,7 @@
@@ -1050,16 +1051,16 @@ index 4af8618..fff58eb 100644
  import { type Skill } from "./skills.ts";
  export interface BuildSystemPromptOptions {
      /** Custom system prompt (replaces the default prefix). */
-@@ -24,6 +25,7 @@ export interface BuildSystemPromptOptions {
-     appendSystemPrompt?: string;
-     /** Additional XML-wrapped prompt sections keyed by tag name. */
-     sections?: Record<string, string>;
+@@ -29,6 +30,7 @@ export interface BuildSystemPromptOptions {
+      * request's model, so it follows model switches.
+      */
+     model?: SystemPromptModel;
 +    sectionSources?: Record<string, ContextSource>;
      /** Working directory. */
      cwd: string;
      /** Pre-loaded context files. */
 diff --git a/dist/core/system-prompt.js b/dist/core/system-prompt.js
-index 94c320e..1f4f61e 100644
+index 6a9b529..729cc83 100644
 --- a/dist/core/system-prompt.js
 +++ b/dist/core/system-prompt.js
 @@ -3,7 +3,7 @@
@@ -1071,10 +1072,10 @@ index 94c320e..1f4f61e 100644
  const SYSTEM_PROMPT_SECTION_NAME = /^[a-z][a-z0-9_-]*$/;
  /** Normalize prompt input into the mutable, collection-complete shape exposed to extensions. */
  export function normalizeBuildSystemPromptOptions(input) {
-@@ -17,15 +17,19 @@ export function normalizeBuildSystemPromptOptions(input) {
-         promptGuidelines: [...(input.promptGuidelines ?? [])],
+@@ -18,15 +18,19 @@ export function normalizeBuildSystemPromptOptions(input) {
          appendSystemPrompt: input.appendSystemPrompt ?? "",
          sections: { ...(input.sections ?? {}) },
+         model: input.model ? { ...input.model } : undefined,
 +        sectionSources: { ...(input.sectionSources ?? {}) },
          cwd: input.cwd,
          contextFiles: (input.contextFiles ?? []).map((file) => ({ ...file })),
@@ -1092,7 +1093,7 @@ index 94c320e..1f4f61e 100644
      ].join("\n\n");
  }
  function buildRules(selectedTools, toolGuidelines, promptGuidelines) {
-@@ -148,4 +152,17 @@ export function diffSystemPromptSections(previous, current) {
+@@ -156,4 +160,17 @@ export function diffSystemPromptSections(previous, current) {
      }
      return Object.keys(patch).length > 0 ? patch : undefined;
  }
@@ -1114,19 +1115,19 @@ index 94c320e..1f4f61e 100644
 +}
 \ No newline at end of file
 diff --git a/dist/extensions/mcp/tools.js b/dist/extensions/mcp/tools.js
-index f506a04..3e189f8 100644
+index c2f5a85..3171af2 100644
 --- a/dist/extensions/mcp/tools.js
 +++ b/dist/extensions/mcp/tools.js
-@@ -82,6 +82,7 @@ export function createMcpToolDefinition(options) {
+@@ -83,6 +83,7 @@ export function createMcpToolDefinition(options) {
          outputSchema: createMcpResultSchema(tool.outputSchema),
-         exposure: toToolExposure(options.exposure),
+         exposure: options.exposure,
          namespace: options.namespace,
 +        contextSource: { kind: "mcp-tools", source: server },
          ...(annotations ? { annotations } : {}),
          ...createMcpToolRenderers(label),
          async execute(_toolCallId, params, signal, onUpdate) {
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index bb8acdb..65ceb44 100644
+index d597472..fb23168 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -3,7 +3,7 @@ export { CONFIG_DIR_NAME, getAgentDir, getDocsPath, getExamplesPath, getPackageD
@@ -1136,7 +1137,7 @@ index bb8acdb..65ceb44 100644
 -export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
 +export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateSystemCharacters, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
  export { createEventBus, type EventBus, type EventBusController } from "./core/event-bus.ts";
- export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettleEvent, AgentBeforeSettleEventResult, AgentEndEvent, AgentSettledEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, AppKeybinding, AutocompleteProviderFactory, BashToolCallEvent, BeforeAgentStartCustomEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BeforeAgentStartUserEvent, BeforeProviderHeadersEvent, BeforeProviderRequestEvent, BeforeProviderRequestEventResult, BoundaryContextPreview, BoundaryResult, BoundaryState, BuildSystemPromptOptions, CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult, CompactionEntryDraft, CompactOptions, ContextEditEntryDraft, ContextEvent, ContextEventResult, ContextUsage, ContextWithSystemEvent, CustomEntryDraft, CustomMessageEntryDraft, CustomToolCallEvent, EditToolCallEvent, EntryRenderer, EntryRenderOptions, ExecOptions, ExecResult, ExecuteToolOptions, Extension, ExtensionActions, ExtensionAPI, ExtensionCommandContext, ExtensionCommandContextActions, ExtensionContext, ExtensionContextActions, ExtensionError, ExtensionEvent, ExtensionFactory, ExtensionFlag, ExtensionHandler, ExtensionRuntime, ExtensionShortcut, ExtensionToolContext, ExtensionUIContext, ExtensionUIDialogOptions, ExtensionVirtualModel, ExtensionWidgetOptions, FindToolCallEvent, GrepToolCallEvent, InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingHints, KeybindingsManager, LoadExtensionsResult, LsToolCallEvent, MarkdownMessageType, MarkdownTransformContext, MarkdownTransformer, MarkdownTransformerOptions, MarkdownTransformerRegistration, McpServersChangeEvent, MessageEndEvent, MessageEndEventResult, MessageRenderer, MessageRenderOptions, MessageStartEvent, MessageUpdateEvent, ModelSelectEvent, ModelSelectSource, NormalizedBuildSystemPromptOptions, PowerShellToolCallEvent, ProjectTrustContext, ProjectTrustEvent, ProjectTrustEventDecision, ProjectTrustEventResult, ProjectTrustHandler, ProviderConfig, ProviderModelConfig, ProviderStreamEvent, ReadToolCallEvent, RegisteredCommand, RegisteredTool, ResolvedCommand, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeCompactEvent, SessionBeforeCompactResult, SessionBeforeForkEvent, SessionBeforeForkResult, SessionBeforeSwitchEvent, SessionBeforeSwitchResult, SessionBeforeTreeEvent, SessionBeforeTreeResult, SessionBoundaryDraft, SessionCompactEvent, SessionCompactFailedEvent, SessionInfoChangedEvent, SessionShutdownEvent, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, SlashCommandSource, SourceInfo, TerminalInputHandler, ThinkingLevelSelectEvent, ToolAnnotations, ToolCallEvent, ToolCallEventResult, ToolDefinition, ToolExecutionEndEvent, ToolExecutionMode, ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolExposure, ToolInfo, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolRendererResolver, ToolRenderers, ToolRenderResultOptions, ToolResultEvent, ToolResultEventResult, TurnEndEvent, TurnEndEventResult, TurnStartEvent, UIPromptEndEvent, UIPromptKind, UIPromptStartEvent, UserBashEvent, UserBashEventResult, WidgetPlacement, WorkingIndicatorOptions, WriteToolCallEvent, } from "./core/extensions/index.ts";
+ export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettleEvent, AgentBeforeSettleEventResult, AgentEndEvent, AgentSettledEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, AppKeybinding, AutocompleteProviderFactory, BashToolCallEvent, BeforeAgentStartCustomEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BeforeAgentStartUserEvent, BeforeProviderHeadersEvent, BeforeProviderRequestEvent, BeforeProviderRequestEventResult, BoundaryContextPreview, BoundaryResult, BoundaryState, BuildSystemPromptOptions, CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult, CompactionEntryDraft, CompactOptions, ContextEditEntryDraft, ContextEvent, ContextEventResult, ContextUsage, ContextWithSystemEvent, CustomEntryDraft, CustomMessageEntryDraft, CustomToolCallEvent, EditToolCallEvent, EntryRenderer, EntryRenderOptions, ExecOptions, ExecResult, ExecuteToolOptions, Extension, ExtensionActions, ExtensionAPI, ExtensionCommandContext, ExtensionCommandContextActions, ExtensionContext, ExtensionContextActions, ExtensionError, ExtensionEvent, ExtensionFactory, ExtensionFlag, ExtensionHandler, ExtensionRuntime, ExtensionShortcut, ExtensionToolContext, ExtensionUIContext, ExtensionUIDialogOptions, ExtensionVirtualModel, ExtensionWidgetOptions, FindToolCallEvent, GrepToolCallEvent, InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingHints, KeybindingsManager, LoadExtensionsResult, LsToolCallEvent, MarkdownMessageType, MarkdownTransformContext, MarkdownTransformer, MarkdownTransformerOptions, MarkdownTransformerRegistration, McpServersChangeEvent, MessageEndEvent, MessageEndEventResult, MessageRenderer, MessageRenderOptions, MessageStartEvent, MessageUpdateEvent, ModelSelectEvent, ModelSelectSource, NormalizedBuildSystemPromptOptions, PendingNamespace, PowerShellToolCallEvent, ProjectTrustContext, ProjectTrustEvent, ProjectTrustEventDecision, ProjectTrustEventResult, ProjectTrustHandler, ProviderConfig, ProviderModelConfig, ProviderStreamEvent, ReadToolCallEvent, RegisteredCommand, RegisteredTool, ResolvedCommand, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeCompactEvent, SessionBeforeCompactResult, SessionBeforeForkEvent, SessionBeforeForkResult, SessionBeforeSwitchEvent, SessionBeforeSwitchResult, SessionBeforeTreeEvent, SessionBeforeTreeResult, SessionBoundaryDraft, SessionCompactEvent, SessionCompactFailedEvent, SessionInfoChangedEvent, SessionShutdownEvent, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, SlashCommandSource, SourceInfo, SystemPromptModel, TerminalInputHandler, ThinkingLevelSelectEvent, ToolAnnotations, ToolCallEvent, ToolCallEventResult, ToolDefinition, ToolExecutionEndEvent, ToolExecutionMode, ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolExposure, ToolInfo, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolRendererResolver, ToolRenderers, ToolRenderResultOptions, ToolResultEvent, ToolResultEventResult, TurnEndEvent, TurnEndEventResult, TurnStartEvent, UIPromptEndEvent, UIPromptKind, UIPromptStartEvent, UsageRecord, UserBashEvent, UserBashEventResult, WidgetPlacement, WorkingIndicatorOptions, WriteToolCallEvent, } from "./core/extensions/index.ts";
  export { createExtensionRuntime, defineTool, discoverAndLoadExtensions, ExtensionRunner, isBashToolResult, isEditToolResult, isFindToolResult, isGrepToolResult, isLsToolResult, isPowerShellToolResult, isReadToolResult, isToolCallEventType, isWriteToolResult, wrapRegisteredTool, wrapRegisteredTools, } from "./core/extensions/index.ts";
 @@ -20,7 +20,7 @@ export { DefaultResourceLoader, loadProjectContextFiles } from "./core/resource-
  export { AgentSessionRuntime, type AgentSessionRuntimeDiagnostic, type AgentSessionServices, type CreateAgentSessionFromServicesOptions, type CreateAgentSessionOptions, type CreateAgentSessionResult, type CreateAgentSessionRuntimeFactory, type CreateAgentSessionRuntimeResult, type CreateAgentSessionServicesOptions, createAgentSession, createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createBashTool, createCodingTools, createEditTool, createFindTool, createGrepTool, createLsTool, createPowerShellTool, createReadOnlyTools, createReadTool, createWriteTool, type PromptTemplate, } from "./core/sdk.ts";
@@ -1148,7 +1149,7 @@ index bb8acdb..65ceb44 100644
  export { type EditDiffResult, generateDiffString, generateUnifiedPatch } from "./core/tools/edit-diff.ts";
  export { type BashOperations, type BashSpawnContext, type BashSpawnHook, type BashToolDetails, type BashToolInput, type BashToolOptions, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLocalBashOperations, createLocalPowerShellOperations, createLsToolDefinition, createPowerShellToolDefinition, createReadToolDefinition, createWriteToolDefinition, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, type EditOperations, type EditToolDetails, type EditToolInput, type EditToolOptions, type FindOperations, type FindToolDetails, type FindToolInput, type FindToolOptions, formatSize, type GrepOperations, type GrepToolDetails, type GrepToolInput, type GrepToolOptions, type LsOperations, type LsToolDetails, type LsToolInput, type LsToolOptions, type PowerShellOperations, type PowerShellSpawnContext, type PowerShellSpawnHook, type PowerShellToolDetails, type PowerShellToolInput, type PowerShellToolOptions, type ReadOperations, type ReadToolDetails, type ReadToolInput, type ReadToolOptions, type ToolsOptions, type TruncationOptions, type TruncationResult, truncateHead, truncateLine, truncateTail, type WriteOperations, type WriteToolInput, type WriteToolOptions, withFileMutationQueue, } from "./core/tools/index.ts";
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfcc..4db4024 100644
+index 592c645..3eb918f 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -5,7 +5,7 @@ export { CONFIG_DIR_NAME, getAgentDir, getDocsPath, getExamplesPath, getPackageD
