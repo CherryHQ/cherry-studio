@@ -169,9 +169,11 @@ Keep [Pi Durable assembly](../../../../src/main/ai/runtime/piDurable/durableDesk
 
 ### MCP contributions
 
-Official packages still reject hosted MCP declarations. The [per-Agent mounting proposal](../../proposed/architecture/2026-12-29-official-plugin-hosted-mcp.md) covers runtime registration and Tools. The broader capabilities below remain deferred for official packages. Independent servers in other package formats keep their existing `mcp.json`, historical `mcpServers`, stdio, Streamable HTTP, SSE and MCPB/DXT import paths.
+Official packages still reject hosted MCP declarations. The [per-Agent mounting decision](./2026-12-29-official-plugin-hosted-mcp.md) covers runtime registration and Tools. GitHub registers `review` for read-only PR lookups. Independent servers in other package formats keep their existing `mcp.json`, historical `mcpServers`, stdio, Streamable HTTP, SSE and MCPB/DXT import paths.
 
 The host creates and closes connections on demand without opening a public listener. Reject duplicate component keys. Do not retain a mutable current session in shared services. Installing a server does not mount it for any Agent.
+
+The diagram and table describe future extensions. Official packages currently support Tools through the Agent bridge. Resources, Prompts, Apps, Tasks and Events remain deferred.
 
 ```text
 PR page -> plugin RPC --------> GitHub domain service <------ hosted review server

@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-16-plugin-ownership-and-lifecycle.zh.md)
 
-The [first-release proposal](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md) retires the executable UI manifest and its lazy command worker. It preserves declarative UI, programmatic commands, atomic window publication and activation cleanup.
+The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) retires the executable UI manifest and its lazy command worker. It preserves declarative UI, programmatic commands, atomic window publication and activation cleanup.
 
 ## Problem
 

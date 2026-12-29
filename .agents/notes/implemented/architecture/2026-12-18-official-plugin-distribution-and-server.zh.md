@@ -169,9 +169,11 @@ Calls
 
 ### MCP 能力贡献
 
-官方包仍拒绝托管 MCP 声明。[按智能体挂载的提案](../../proposed/architecture/2026-12-29-official-plugin-hosted-mcp.md)涵盖运行时注册和 Tools。下文其他扩展能力在官方包中继续暂缓。其他包格式的独立服务保留已有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
+官方包仍拒绝托管 MCP 声明。[按智能体挂载的决策](./2026-12-29-official-plugin-hosted-mcp.md)涵盖运行时注册和 Tools。GitHub 注册 `review`，提供只读 PR 查询。其他包格式的独立服务保留已有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
 
 宿主按需创建和关闭连接，无需开放公共监听。拒绝重复的组件键。共享服务不能保存可变的当前会话。安装服务不会自动为任何智能体挂载。
+
+下图和表格记录后续设想。官方包目前只支持通过智能体桥调用 Tools，资源、提示词、应用、任务和事件仍待实现。
 
 ```text
 PR page -> plugin RPC --------> GitHub domain service <------ hosted review server
