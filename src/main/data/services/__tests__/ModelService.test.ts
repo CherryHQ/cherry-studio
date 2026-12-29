@@ -18,6 +18,7 @@ import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
+import { assistantDataService } from '@data/services/AssistantService'
 import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
@@ -36,6 +37,7 @@ import {
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema, type RuntimeReasoning } from '@shared/data/types/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
@@ -2608,14 +2610,30 @@ describe('ModelService — deleting the saved compression model', () => {
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
   ])(
-    '%s clears chat.context_settings.compress.model_id atomically when it matches the deleted model',
+    '%s clears chat.context_settings.compress.model_id and matching assistant compression overrides',
     async (_, deleteModel) => {
       await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
       await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
       await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: modelId })
+      const assistant = assistantDataService.create({
+        name: 'Editor',
+        settings: {
+          ...DEFAULT_ASSISTANT_SETTINGS,
+          contextSettings: { compress: { enabled: true, modelId, thresholdPercent: 65 } }
+        }
+      })
 
       deleteModel()
 
+      expect(assistantDataService.getById(assistant.id).settings.contextSettings?.compress).toEqual({
+        enabled: true,
+        modelId: null,
+        thresholdPercent: 65
+      })
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+        { endpoint: '/assistants', kind: 'projection', entityIds: [assistant.id] },
+        { endpoint: '/assistants/:id', entityIds: [assistant.id] }
+      ])
       const row = dbh.db
         .select({ value: preferenceTable.value })
         .from(preferenceTable)
