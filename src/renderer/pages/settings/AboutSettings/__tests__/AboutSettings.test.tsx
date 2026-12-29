@@ -288,13 +288,13 @@ describe('AboutSettings repository entry', () => {
     [
       'zh-CN',
       'https://cherryai.com.cn',
-      'https://enterprise.cherryai.com.cn/',
+      'https://enterprise.cherry-ai.com',
       'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
     ],
     [
       'zh-TW',
       'https://cherryai.com.cn',
-      'https://enterprise.cherryai.com.cn/',
+      'https://enterprise.cherry-ai.com',
       'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
     ],
     [

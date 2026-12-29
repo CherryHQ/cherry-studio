@@ -217,7 +217,7 @@ async function pollUntilDone(
 /** Resolve a transport result to a base64 data URL: inline `data:` results (from
  *  `b64_json`-style responses) are used as-is; anything else is downloaded. */
 async function resolveImageDataUrl(url: string): Promise<Base64String | null> {
-  if (/^data:/i.test(url)) return url as Base64String
+  if (url.startsWith('data:')) return url as Base64String
   const downloaded = await downloadImageAsBase64(url)
   if (!downloaded) return null
   return `data:${downloaded.media_type || 'image/png'};base64,${downloaded.data}`

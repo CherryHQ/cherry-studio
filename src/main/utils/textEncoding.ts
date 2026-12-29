@@ -93,11 +93,7 @@ export function decodeTextWithAutoEncoding(data: Buffer, logger: TextDecodingLog
 
   for (const encoding of [detected, 'UTF-8']) {
     try {
-      // chardet can identify ISO-2022-JP, but iconv-lite cannot decode its escape sequences.
-      const content =
-        encoding.toLowerCase() === 'iso-2022-jp'
-          ? new TextDecoder(encoding, { fatal: true }).decode(data)
-          : iconv.decode(data, encoding)
+      const content = iconv.decode(data, encoding)
       if (!content.includes('�')) return content
       logger.warn(`Auto-detected ${encoding} but content has invalid characters; trying other encodings`)
     } catch (error) {
