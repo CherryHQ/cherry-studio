@@ -854,6 +854,30 @@ describe('EditModelDrawer', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('keeps the saved token rate when an arrow is pressed on an incomplete draft', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...modelWithFullPricing,
+      pricing: {
+        input: { perMillionTokens: 2.75, currency: CURRENCY.USD },
+        output: { perMillionTokens: 2, currency: CURRENCY.USD }
+      }
+    }
+    render(<EditModelDrawer providerId="openai" model={model} open onClose={vi.fn()} />)
+    const input = screen.getByRole('spinbutton', { name: 'models.price.input' })
+
+    await user.click(input)
+    await user.clear(input)
+    await user.type(input, '1e-')
+    await user.keyboard('{ArrowDown}')
+    await user.tab()
+
+    expect(input).toHaveValue('2.75')
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(updateModelMock).not.toHaveBeenCalled()
+  })
+
   it('rejects a negative unknown input price but saves explicit zero and clearing', async () => {
     const user = userEvent.setup()
     const model = {

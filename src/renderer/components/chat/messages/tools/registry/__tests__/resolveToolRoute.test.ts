@@ -158,6 +158,16 @@ describe('resolveToolRoute', () => {
     expect(resolveToolRoute(channelQr)).toEqual({ kind: 'channel-auth-qr', placement: 'timeline' })
   })
 
+  it('keeps namesake tools from unrelated servers out of built-in actions', () => {
+    for (const toolName of ['report_artifacts', 'create_agent', 'web_fetch', 'navigate']) {
+      const view = makeView({
+        wireName: `mcp__other__${toolName}`,
+        mcp: { serverId: 'other', serverName: 'cherry-tools', toolName }
+      })
+      expect(resolveToolRoute(view)).toEqual({ kind: 'mcp-fallback', placement: 'timeline' })
+    }
+  })
+
   it('unifies web-search across builtin, canonical.kind === web_search, and mcp__cherry-tools__web_search without metadata', () => {
     const canonicalWebSearch = makeView({
       wireName: 'custom_search_wrapper',
@@ -274,19 +284,29 @@ describe('resolveToolRoute', () => {
       )
     ).toEqual({ kind: 'agent-tool', placement: 'timeline' })
 
-    expect(
-      resolveToolRoute(
-        makeView({
-          wireName: 'codemode',
-          canonical: {
-            kind: 'custom',
-            customType: 'pi:codemode',
-            payload: { code: 'return 1' },
-            fallback: { kind: 'generic', name: 'codemode', title: 'Run codemode', category: 'shell' }
-          }
-        })
-      )
-    ).toEqual({ kind: 'meta-tool', placement: 'timeline' })
+    for (const view of [
+      makeView({
+        wireName: 'codemode',
+        canonical: {
+          kind: 'custom',
+          customType: 'pi:codemode',
+          payload: { code: 'return 1' },
+          fallback: { kind: 'generic', name: 'codemode', title: 'Run codemode', category: 'shell' }
+        }
+      }),
+      makeView({ wireName: 'codemode', toolType: 'builtin' }),
+      makeView({
+        wireName: 'legacy_meta',
+        canonical: {
+          kind: 'custom',
+          customType: CHERRY_CUSTOM_TOOL_TYPE.META,
+          payload: { toolName: 'codemode', input: { code: 'return 1' } },
+          fallback: { kind: 'generic', name: 'codemode', title: 'Run codemode', category: 'shell' }
+        }
+      })
+    ]) {
+      expect(resolveToolRoute(view)).toEqual({ kind: 'agent-tool', placement: 'timeline' })
+    }
   })
 })
 
@@ -295,4 +315,53 @@ it('routes builtin todo_write without canonical metadata to the agent timeline',
     kind: 'agent-tool',
     placement: 'timeline'
   })
+})
+
+it('routes consolidated domain MCP server calls and keeps legacy cherry-tools aliases working', () => {
+  const cases: Array<[string, string, string, string]> = [
+    ['gen-ui', 'render_ui', 'gen-ui', 'timeline'],
+    ['files', REPORT_ARTIFACTS_TOOL_NAME, 'report-artifacts', 'hidden'],
+    ['schedules', CRON_TOOL_NAME, 'scheduled-task-card', 'inline-card'],
+    ['workspace', 'config', 'channel-auth-qr', 'timeline'],
+    ['web-search', 'web_search', 'web-search', 'timeline'],
+    ['workspace', SESSION_CREATE_TOOL_NAME, 'cherry-session', 'timeline'],
+    ['files', TO_MARKDOWN_TOOL_NAME, 'agent-tool', 'timeline'],
+    ['app', 'navigate', 'navigate-card', 'inline-card'],
+    ['assistant', 'navigate', 'navigate-card', 'inline-card']
+  ]
+  for (const [server, toolName, kind, placement] of cases) {
+    const view = makeView({
+      wireName: `mcp__${server}__${toolName}`,
+      mcp: { serverId: server, serverName: server, toolName },
+      input:
+        toolName === 'cron'
+          ? { action: 'add' }
+          : toolName === 'config'
+            ? { action: 'add_channel', auth_mode: 'qr' }
+            : toolName === 'navigate'
+              ? { path: '/settings/model' }
+              : undefined,
+      execution:
+        toolName === 'cron'
+          ? {
+              phase: 'done',
+              output: {
+                storage: 'inline',
+                raw: `Job created: ${JSON.stringify({ id: 'cron-1', name: 'Digest' })}`,
+                isError: false
+              }
+            }
+          : toolName === 'navigate'
+            ? {
+                phase: 'done',
+                output: {
+                  storage: 'inline',
+                  raw: 'Navigate link created: /settings/model',
+                  isError: false
+                }
+              }
+            : { phase: 'done', output: { storage: 'inline', raw: 'ok', isError: false } }
+    })
+    expect(resolveToolRoute(view), `${server}/${toolName}`).toEqual({ kind, placement })
+  }
 })

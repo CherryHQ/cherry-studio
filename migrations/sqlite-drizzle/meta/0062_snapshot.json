@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cc168781-ae98-4c83-b12b-eb62f46b44e6",
+  "id": "81232dca-b936-4987-9a9f-e7e96051dd1b",
   "prevId": "38da6f6c-7ac8-4e39-b4a3-c0239b3fe37c",
   "tables": {
     "agent": {
@@ -123,6 +123,36 @@
             "type"
           ],
           "isUnique": false
+        },
+        "agent_model_idx": {
+          "name": "agent_model_idx",
+          "columns": [
+            "model"
+          ],
+          "isUnique": false
+        },
+        "agent_plan_model_idx": {
+          "name": "agent_plan_model_idx",
+          "columns": [
+            "plan_model"
+          ],
+          "isUnique": false
+        },
+        "agent_small_model_idx": {
+          "name": "agent_small_model_idx",
+          "columns": [
+            "small_model"
+          ],
+          "isUnique": false
+        },
+        "agent_deleted_at_id_idx": {
+          "name": "agent_deleted_at_id_idx",
+          "columns": [
+            "\"deleted_at\" desc",
+            "\"id\" asc"
+          ],
+          "isUnique": false,
+          "where": "\"agent\".\"deleted_at\" IS NOT NULL"
         },
         "agent_order_key_idx": {
           "name": "agent_order_key_idx",
@@ -433,13 +463,6 @@
         }
       },
       "indexes": {
-        "agent_channel_task_channel_id_idx": {
-          "name": "agent_channel_task_channel_id_idx",
-          "columns": [
-            "channel_id"
-          ],
-          "isUnique": false
-        },
         "agent_channel_task_task_id_idx": {
           "name": "agent_channel_task_task_id_idx",
           "columns": [
@@ -1037,6 +1060,28 @@
           ],
           "isUnique": false
         },
+        "agent_session_agent_id_idx": {
+          "name": "agent_session_agent_id_idx",
+          "columns": [
+            "agent_id"
+          ],
+          "isUnique": false
+        },
+        "agent_session_model_idx": {
+          "name": "agent_session_model_idx",
+          "columns": [
+            "model"
+          ],
+          "isUnique": false
+        },
+        "agent_session_local_model_cherry_idx": {
+          "name": "agent_session_local_model_cherry_idx",
+          "columns": [
+            "\"local_model\" ->> '$.modelId'"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session\".\"local_model\" IS NOT NULL AND json_valid(\"agent_session\".\"local_model\") AND \"agent_session\".\"local_model\" ->> '$.kind' = 'cherry'"
+        },
         "agent_session_task_idx": {
           "name": "agent_session_task_idx",
           "columns": [
@@ -1065,19 +1110,38 @@
           ],
           "isUnique": false
         },
-        "agent_session_last_activity_at_idx": {
-          "name": "agent_session_last_activity_at_idx",
+        "agent_session_last_activity_at_id_idx": {
+          "name": "agent_session_last_activity_at_id_idx",
           "columns": [
-            "last_activity_at"
+            "\"last_activity_at\" desc",
+            "\"id\" asc"
           ],
           "isUnique": false
         },
-        "agent_session_updated_at_idx": {
-          "name": "agent_session_updated_at_idx",
+        "agent_session_updated_at_id_idx": {
+          "name": "agent_session_updated_at_id_idx",
           "columns": [
-            "updated_at"
+            "\"updated_at\" desc",
+            "\"id\" asc"
           ],
           "isUnique": false
+        },
+        "agent_session_created_at_id_idx": {
+          "name": "agent_session_created_at_id_idx",
+          "columns": [
+            "\"created_at\" desc",
+            "\"id\" asc"
+          ],
+          "isUnique": false
+        },
+        "agent_session_deleted_at_id_idx": {
+          "name": "agent_session_deleted_at_id_idx",
+          "columns": [
+            "\"deleted_at\" desc",
+            "\"id\" asc"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session\".\"deleted_at\" IS NOT NULL"
         },
         "agent_session_group_id_idx": {
           "name": "agent_session_group_id_idx",
@@ -1309,6 +1373,14 @@
           ],
           "isUnique": false
         },
+        "agent_session_context_durable_native_idx": {
+          "name": "agent_session_context_durable_native_idx",
+          "columns": [
+            "durable_store_id",
+            "native_thread_id"
+          ],
+          "isUnique": false
+        },
         "agent_session_context_session_status_idx": {
           "name": "agent_session_context_session_status_idx",
           "columns": [
@@ -1323,6 +1395,22 @@
             "local_provider_id"
           ],
           "isUnique": false
+        },
+        "agent_session_context_kind_native_idx": {
+          "name": "agent_session_context_kind_native_idx",
+          "columns": [
+            "runtime_kind",
+            "native_thread_id"
+          ],
+          "isUnique": false
+        },
+        "agent_session_context_active_status_idx": {
+          "name": "agent_session_context_active_status_idx",
+          "columns": [
+            "status"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_context\".\"status\" IN ('pending', 'active')"
         },
         "agent_session_context_child_uniq": {
           "name": "agent_session_context_child_uniq",
@@ -1636,6 +1724,23 @@
           ],
           "isUnique": false,
           "where": "json_extract(\"agent_session_message_part\".\"payload\", '$.state') = 'approval-requested'"
+        },
+        "agent_session_message_part_data_clear_idx": {
+          "name": "agent_session_message_part_data_clear_idx",
+          "columns": [
+            "message_id"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message_part\".\"type\" = 'data-clear'"
+        },
+        "agent_session_message_part_tool_call_idx": {
+          "name": "agent_session_message_part_tool_call_idx",
+          "columns": [
+            "session_id",
+            "\"payload\" ->> '$.toolCallId'"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message_part\".\"type\" = 'dynamic-tool' OR \"agent_session_message_part\".\"type\" LIKE 'tool-%'"
         }
       },
       "foreignKeys": {
@@ -1932,6 +2037,40 @@
           ],
           "isUnique": false,
           "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localSessionCost') = 'object'"
+        },
+        "agent_session_message_session_local_cost_idx": {
+          "name": "agent_session_message_session_local_cost_idx",
+          "columns": [
+            "session_id",
+            "\"created_at\" desc",
+            "\"id\" desc"
+          ],
+          "isUnique": false,
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localSessionCost') = 'object'"
+        },
+        "agent_session_message_active_delivery_idx": {
+          "name": "agent_session_message_active_delivery_idx",
+          "columns": [
+            "session_id"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"delivery_status\" IN ('accepted', 'delivering')"
+        },
+        "agent_session_message_active_sender_delivery_idx": {
+          "name": "agent_session_message_active_sender_delivery_idx",
+          "columns": [
+            "delivery_sender_session_id"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"delivery_status\" IN ('accepted', 'delivering')"
+        },
+        "agent_session_message_unsettled_status_idx": {
+          "name": "agent_session_message_unsettled_status_idx",
+          "columns": [
+            "session_id"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"status\" = 'pending'"
         },
         "agent_session_message_model_id_idx": {
           "name": "agent_session_message_model_id_idx",
@@ -2565,10 +2704,12 @@
           ],
           "isUnique": false
         },
-        "agent_task_run_status_idx": {
-          "name": "agent_task_run_status_idx",
+        "agent_task_run_status_scheduled_id_idx": {
+          "name": "agent_task_run_status_scheduled_id_idx",
           "columns": [
-            "status"
+            "status",
+            "\"scheduled_at\" desc",
+            "\"id\" desc"
           ],
           "isUnique": false
         },
@@ -3463,10 +3604,11 @@
           ],
           "isUnique": false
         },
-        "artifact_topic_idx": {
-          "name": "artifact_topic_idx",
+        "artifact_topic_reported_idx": {
+          "name": "artifact_topic_reported_idx",
           "columns": [
-            "topic_id"
+            "topic_id",
+            "reported_at"
           ],
           "isUnique": false
         },
@@ -3626,6 +3768,29 @@
           ],
           "isUnique": false
         },
+        "assistant_model_id_idx": {
+          "name": "assistant_model_id_idx",
+          "columns": [
+            "model_id"
+          ],
+          "isUnique": false
+        },
+        "assistant_group_id_idx": {
+          "name": "assistant_group_id_idx",
+          "columns": [
+            "group_id"
+          ],
+          "isUnique": false
+        },
+        "assistant_deleted_at_id_idx": {
+          "name": "assistant_deleted_at_id_idx",
+          "columns": [
+            "\"deleted_at\" desc",
+            "\"id\" asc"
+          ],
+          "isUnique": false,
+          "where": "\"assistant\".\"deleted_at\" IS NOT NULL"
+        },
         "assistant_order_key_idx": {
           "name": "assistant_order_key_idx",
           "columns": [
@@ -3698,7 +3863,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "agent_knowledge_base_kb_id_idx": {
+          "name": "agent_knowledge_base_kb_id_idx",
+          "columns": [
+            "knowledge_base_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "agent_knowledge_base_agent_id_agent_id_fk": {
           "name": "agent_knowledge_base_agent_id_agent_id_fk",
@@ -3771,7 +3944,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "agent_mcp_server_mcp_id_idx": {
+          "name": "agent_mcp_server_mcp_id_idx",
+          "columns": [
+            "mcp_server_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "agent_mcp_server_agent_id_agent_id_fk": {
           "name": "agent_mcp_server_agent_id_agent_id_fk",
@@ -3844,7 +4025,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "assistant_knowledge_base_kb_id_idx": {
+          "name": "assistant_knowledge_base_kb_id_idx",
+          "columns": [
+            "knowledge_base_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "assistant_knowledge_base_assistant_id_assistant_id_fk": {
           "name": "assistant_knowledge_base_assistant_id_assistant_id_fk",
@@ -3917,7 +4106,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "assistant_mcp_server_mcp_id_idx": {
+          "name": "assistant_mcp_server_mcp_id_idx",
+          "columns": [
+            "mcp_server_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "assistant_mcp_server_assistant_id_assistant_id_fk": {
           "name": "assistant_mcp_server_assistant_id_assistant_id_fk",
@@ -4169,12 +4366,37 @@
           ],
           "isUnique": false
         },
+        "fe_deleted_created_id_idx": {
+          "name": "fe_deleted_created_id_idx",
+          "columns": [
+            "deleted_at",
+            "created_at",
+            "id"
+          ],
+          "isUnique": false
+        },
         "fe_created_at_idx": {
           "name": "fe_created_at_idx",
           "columns": [
             "created_at"
           ],
           "isUnique": false
+        },
+        "fe_cleanup_policy_created_idx": {
+          "name": "fe_cleanup_policy_created_idx",
+          "columns": [
+            "created_at"
+          ],
+          "isUnique": false,
+          "where": "\"file_entry\".\"cleanup_policy\" = 'delete_when_unreferenced'"
+        },
+        "fe_internal_missing_hash_idx": {
+          "name": "fe_internal_missing_hash_idx",
+          "columns": [
+            "id"
+          ],
+          "isUnique": false,
+          "where": "\"file_entry\".\"origin\" = 'internal' AND \"file_entry\".\"content_hash\" IS NULL"
         },
         "fe_content_hash_idx": {
           "name": "fe_content_hash_idx",
@@ -5579,12 +5801,57 @@
           ],
           "isUnique": false
         },
+        "job_pending_dispatch_idx": {
+          "name": "job_pending_dispatch_idx",
+          "columns": [
+            "queue",
+            "priority",
+            "scheduled_at"
+          ],
+          "isUnique": false,
+          "where": "\"job\".\"status\" = 'pending' AND \"job\".\"cancel_requested\" = 0"
+        },
+        "job_delayed_scheduled_at_idx": {
+          "name": "job_delayed_scheduled_at_idx",
+          "columns": [
+            "scheduled_at"
+          ],
+          "isUnique": false,
+          "where": "\"job\".\"status\" = 'delayed'"
+        },
         "job_status_idx": {
           "name": "job_status_idx",
           "columns": [
             "status"
           ],
           "isUnique": false
+        },
+        "job_status_finished_at_idx": {
+          "name": "job_status_finished_at_idx",
+          "columns": [
+            "status",
+            "finished_at"
+          ],
+          "isUnique": false
+        },
+        "job_type_status_created_id_idx": {
+          "name": "job_type_status_created_id_idx",
+          "columns": [
+            "type",
+            "status",
+            "\"created_at\" desc",
+            "\"id\" desc"
+          ],
+          "isUnique": false
+        },
+        "job_type_schedule_idx": {
+          "name": "job_type_schedule_idx",
+          "columns": [
+            "type",
+            "schedule_id"
+          ],
+          "isUnique": false,
+          "where": "\"job\".\"schedule_id\" IS NOT NULL"
         },
         "job_schedule_id_finished_at_idx": {
           "name": "job_schedule_id_finished_at_idx",
@@ -5787,6 +6054,20 @@
             "order_key"
           ],
           "isUnique": false
+        },
+        "knowledge_base_embedding_model_idx": {
+          "name": "knowledge_base_embedding_model_idx",
+          "columns": [
+            "embedding_model_id"
+          ],
+          "isUnique": false
+        },
+        "knowledge_base_rerank_model_idx": {
+          "name": "knowledge_base_rerank_model_idx",
+          "columns": [
+            "rerank_model_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -5933,6 +6214,24 @@
           ],
           "isUnique": false
         },
+        "knowledge_item_base_status_idx": {
+          "name": "knowledge_item_base_status_idx",
+          "columns": [
+            "base_id",
+            "status"
+          ],
+          "isUnique": false
+        },
+        "knowledge_item_non_completed_status_idx": {
+          "name": "knowledge_item_non_completed_status_idx",
+          "columns": [
+            "status",
+            "base_id",
+            "id"
+          ],
+          "isUnique": false,
+          "where": "\"knowledge_item\".\"status\" != 'completed'"
+        },
         "knowledge_item_baseId_id_unique": {
           "name": "knowledge_item_baseId_id_unique",
           "columns": [
@@ -6068,13 +6367,6 @@
         },
         "headers": {
           "name": "headers",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "oauth": {
-          "name": "oauth",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -6417,6 +6709,14 @@
         "message_parent_id_idx": {
           "name": "message_parent_id_idx",
           "columns": [
+            "parent_id"
+          ],
+          "isUnique": false
+        },
+        "message_topic_parent_idx": {
+          "name": "message_topic_parent_idx",
+          "columns": [
+            "topic_id",
             "parent_id"
           ],
           "isUnique": false
@@ -7073,6 +7373,23 @@
             "id"
           ],
           "isUnique": false
+        },
+        "notification_record_unread_time_idx": {
+          "name": "notification_record_unread_time_idx",
+          "columns": [
+            "created_at"
+          ],
+          "isUnique": false,
+          "where": "\"notification_record\".\"dismissed_at\" IS NULL AND \"notification_record\".\"read_at\" IS NULL"
+        },
+        "notification_record_unread_kind_time_idx": {
+          "name": "notification_record_unread_kind_time_idx",
+          "columns": [
+            "kind",
+            "created_at"
+          ],
+          "isUnique": false,
+          "where": "\"notification_record\".\"dismissed_at\" IS NULL AND \"notification_record\".\"read_at\" IS NULL"
         }
       },
       "foreignKeys": {},
@@ -7152,6 +7469,31 @@
           "name": "painting_order_key_idx",
           "columns": [
             "order_key"
+          ],
+          "isUnique": false
+        },
+        "painting_deleted_order_id_idx": {
+          "name": "painting_deleted_order_id_idx",
+          "columns": [
+            "deleted_at",
+            "order_key",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "painting_deleted_at_id_idx": {
+          "name": "painting_deleted_at_id_idx",
+          "columns": [
+            "\"deleted_at\" desc",
+            "\"id\" asc"
+          ],
+          "isUnique": false,
+          "where": "\"painting\".\"deleted_at\" IS NOT NULL"
+        },
+        "painting_provider_id_idx": {
+          "name": "painting_provider_id_idx",
+          "columns": [
+            "provider_id"
           ],
           "isUnique": false
         }
@@ -7307,13 +7649,6 @@
             "target_id"
           ],
           "isUnique": true
-        },
-        "plugin_component_plugin_id_idx": {
-          "name": "plugin_component_plugin_id_idx",
-          "columns": [
-            "plugin_id"
-          ],
-          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -7508,13 +7843,6 @@
             "entity_id"
           ],
           "isUnique": false
-        },
-        "plugin_entity_state_plugin_id_idx": {
-          "name": "plugin_entity_state_plugin_id_idx",
-          "columns": [
-            "plugin_id"
-          ],
-          "isUnique": false
         }
       },
       "foreignKeys": {},
@@ -7580,15 +7908,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "plugin_kv_plugin_id_idx": {
-          "name": "plugin_kv_plugin_id_idx",
-          "columns": [
-            "plugin_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "plugin_kv_plugin_id_key_pk": {
@@ -7641,15 +7961,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "plugin_secret_plugin_id_idx": {
-          "name": "plugin_secret_plugin_id_idx",
-          "columns": [
-            "plugin_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "plugin_secret_plugin_id_key_pk": {
@@ -7983,7 +8295,16 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "remote_command_accepted_status_idx": {
+          "name": "remote_command_accepted_status_idx",
+          "columns": [
+            "status"
+          ],
+          "isUnique": false,
+          "where": "\"remote_command\".\"status\" = 'accepted'"
+        }
+      },
       "foreignKeys": {
         "remote_command_device_id_api_gateway_paired_device_id_fk": {
           "name": "remote_command_device_id_api_gateway_paired_device_id_fk",
@@ -8232,19 +8553,38 @@
         }
       },
       "indexes": {
-        "topic_last_activity_at_idx": {
-          "name": "topic_last_activity_at_idx",
+        "topic_last_activity_at_id_idx": {
+          "name": "topic_last_activity_at_id_idx",
           "columns": [
-            "last_activity_at"
+            "\"last_activity_at\" desc",
+            "\"id\" asc"
           ],
           "isUnique": false
         },
-        "topic_updated_at_idx": {
-          "name": "topic_updated_at_idx",
+        "topic_updated_at_id_idx": {
+          "name": "topic_updated_at_id_idx",
           "columns": [
-            "updated_at"
+            "\"updated_at\" desc",
+            "\"id\" asc"
           ],
           "isUnique": false
+        },
+        "topic_created_at_id_idx": {
+          "name": "topic_created_at_id_idx",
+          "columns": [
+            "\"created_at\" desc",
+            "\"id\" asc"
+          ],
+          "isUnique": false
+        },
+        "topic_deleted_at_id_idx": {
+          "name": "topic_deleted_at_id_idx",
+          "columns": [
+            "\"deleted_at\" desc",
+            "\"id\" asc"
+          ],
+          "isUnique": false,
+          "where": "\"topic\".\"deleted_at\" IS NOT NULL"
         },
         "topic_order_key_idx": {
           "name": "topic_order_key_idx",
@@ -8370,10 +8710,11 @@
         }
       },
       "indexes": {
-        "translate_history_created_at_idx": {
-          "name": "translate_history_created_at_idx",
+        "translate_history_created_at_id_idx": {
+          "name": "translate_history_created_at_id_idx",
           "columns": [
-            "created_at"
+            "\"created_at\" desc",
+            "\"id\" asc"
           ],
           "isUnique": false
         },
@@ -8382,6 +8723,20 @@
           "columns": [
             "star",
             "created_at"
+          ],
+          "isUnique": false
+        },
+        "translate_history_source_lang_idx": {
+          "name": "translate_history_source_lang_idx",
+          "columns": [
+            "source_language"
+          ],
+          "isUnique": false
+        },
+        "translate_history_target_lang_idx": {
+          "name": "translate_history_target_lang_idx",
+          "columns": [
+            "target_language"
           ],
           "isUnique": false
         }
@@ -8852,6 +9207,70 @@
   },
   "internal": {
     "indexes": {
+      "agent_deleted_at_id_idx": {
+        "columns": {
+          "\"deleted_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_local_model_cherry_idx": {
+        "columns": {
+          "\"local_model\" ->> '$.modelId'": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_last_activity_at_id_idx": {
+        "columns": {
+          "\"last_activity_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_updated_at_id_idx": {
+        "columns": {
+          "\"updated_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_created_at_id_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_deleted_at_id_idx": {
+        "columns": {
+          "\"deleted_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_session_message_part_tool_call_idx": {
+        "columns": {
+          "\"payload\" ->> '$.toolCallId'": {
+            "isExpression": true
+          }
+        }
+      },
       "agent_session_message_created_at_id_idx": {
         "columns": {
           "\"created_at\" desc": {
@@ -8876,6 +9295,36 @@
           }
         }
       },
+      "agent_session_message_session_local_cost_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" desc": {
+            "isExpression": true
+          }
+        }
+      },
+      "agent_task_run_status_scheduled_id_idx": {
+        "columns": {
+          "\"scheduled_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" desc": {
+            "isExpression": true
+          }
+        }
+      },
+      "assistant_deleted_at_id_idx": {
+        "columns": {
+          "\"deleted_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
       "fe_external_path_lower_unique_idx": {
         "columns": {
           "lower(\"external_path\")": {
@@ -8883,7 +9332,77 @@
           }
         }
       },
+      "job_type_status_created_id_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" desc": {
+            "isExpression": true
+          }
+        }
+      },
       "message_created_at_id_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "painting_deleted_at_id_idx": {
+        "columns": {
+          "\"deleted_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "topic_last_activity_at_id_idx": {
+        "columns": {
+          "\"last_activity_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "topic_updated_at_id_idx": {
+        "columns": {
+          "\"updated_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "topic_created_at_id_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "topic_deleted_at_id_idx": {
+        "columns": {
+          "\"deleted_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" asc": {
+            "isExpression": true
+          }
+        }
+      },
+      "translate_history_created_at_id_idx": {
         "columns": {
           "\"created_at\" desc": {
             "isExpression": true

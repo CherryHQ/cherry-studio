@@ -91,7 +91,9 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     )
   },
   'mcp.server.get_version': async ({ serverId, connect }) =>
-    application.get('McpRuntimeService').getServerVersion(serverId, connect),
+    application
+      .get('McpRuntimeService')
+      .getServerVersion(serverId, { mode: connect === false ? 'connected-only' : 'connect' }),
   'mcp.server.get_logs': async ({ serverId }) => application.get('McpRuntimeService').getServerLogs(serverId),
   'mcp.server.discover_local': async () => discoverLocalMcpServers(),
   'mcp.protocol_install.list_pending': async (_input, { senderId }) =>

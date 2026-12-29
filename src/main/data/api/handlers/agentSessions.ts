@@ -79,7 +79,7 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     PATCH: async ({ body }) => {
       const parsed = OrderBatchRequestSchema.parse(body)
       // Mutations scope like reads: background sessions are not addressable here.
-      parsed.moves.forEach((move) => agentSessionService.getConversationById(move.id))
+      agentSessionService.assertConversationsAvailable(parsed.moves.map((move) => move.id))
       agentSessionService.reorderBatch(parsed.moves)
       return undefined
     }

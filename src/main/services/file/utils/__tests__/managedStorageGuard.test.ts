@@ -1,8 +1,13 @@
+import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('node:fs/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof FsPromises>())
+}))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -10,7 +15,7 @@ vi.mock('@application', async () => {
 })
 
 const { application } = await import('@application')
-const { assertOutsideManagedStorageMutation } = await import('../managedStorageGuard')
+const { assertOutsideManagedStorageMutation, isInsideManagedStorage } = await import('../managedStorageGuard')
 
 describe('assertOutsideManagedStorageMutation', () => {
   let root: string
@@ -61,6 +66,24 @@ describe('assertOutsideManagedStorageMutation', () => {
     await expect(assertOutsideManagedStorageMutation(path.join(link, 'future.bin'))).rejects.toThrow(
       /overlaps FileManager-owned/
     )
+    await expect(isInsideManagedStorage(path.join(link, 'future.bin'))).resolves.toBe(true)
+  })
+
+  it('allows case-distinct Notes paths while rejecting aliases of managed storage', async () => {
+    const notes = path.join(root, 'Data', 'files')
+    const fs = await import('node:fs/promises')
+    const originalRealpath = fs.realpath
+    const canonicalRoot = await originalRealpath(root)
+    vi.spyOn(fs, 'realpath').mockImplementation(async (candidate) => {
+      const resolved = path.resolve(String(candidate))
+      if (resolved === notes || resolved.startsWith(`${notes}${path.sep}`)) {
+        return path.join(canonicalRoot, 'Data', 'files', path.relative(notes, resolved))
+      }
+      return originalRealpath(candidate)
+    })
+    await expect(assertOutsideManagedStorageMutation(notes, path.join(notes, 'new.md'))).resolves.toBeUndefined()
+    await expect(isInsideManagedStorage(path.join(notes, 'new.md'))).resolves.toBe(false)
+    await expect(isInsideManagedStorage(path.join(managedRoot, 'new.md'))).resolves.toBe(true)
   })
 
   it('allows ordinary Notes, Agent workspace, and export targets', async () => {

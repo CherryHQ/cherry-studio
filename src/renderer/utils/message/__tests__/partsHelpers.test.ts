@@ -2,12 +2,23 @@ import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { canEditAssistantMessageParts } from '../partsHelpers'
+import {
+  canEditAssistantMessageParts,
+  getAssistantMessageEditUnavailableReason,
+  getTextFromParts
+} from '../partsHelpers'
 
 const parts = (...items: Array<Record<string, unknown>>) => items as CherryMessagePart[]
 
 describe('canEditAssistantMessageParts', () => {
   it.each([
+    {
+      messageParts: parts(
+        { type: 'text', text: 'before' },
+        { type: 'reasoning', text: 'thought' },
+        { type: 'text', text: 'after' }
+      )
+    },
     {
       messageParts: parts(
         { type: 'reasoning', text: 'reasoning' },
@@ -165,6 +176,7 @@ describe('canEditAssistantMessageParts', () => {
     }
   ])('is editable when the message has text', ({ messageParts }) => {
     expect(canEditAssistantMessageParts(messageParts)).toBe(true)
+    expect(getAssistantMessageEditUnavailableReason(messageParts)).toBeUndefined()
   })
 
   it.each([
@@ -174,7 +186,13 @@ describe('canEditAssistantMessageParts', () => {
     },
     { messageParts: parts({ type: 'file', mediaType: 'image/png', url: 'file:///result.png' }) },
     { messageParts: parts({ type: 'text', text: '   ' }) },
-    { messageParts: parts() },
+    { messageParts: parts() }
+  ])('reports no editable text', ({ messageParts }) => {
+    expect(canEditAssistantMessageParts(messageParts)).toBe(false)
+    expect(getAssistantMessageEditUnavailableReason(messageParts)).toBe('no-text')
+  })
+
+  it.each([
     // Files have no anchor: Composer re-emits them as one run directly after the edited text, so a
     // file parked anywhere else is moved by a save
     {
@@ -197,7 +215,27 @@ describe('canEditAssistantMessageParts', () => {
         { type: 'text', text: 'after file' }
       )
     }
-  ])('is not editable when the message has no text or a file outside the run after it', ({ messageParts }) => {
+  ])('rejects attachments outside the run after the last text block', ({ messageParts }) => {
     expect(canEditAssistantMessageParts(messageParts)).toBe(false)
+    expect(getAssistantMessageEditUnavailableReason(messageParts)).toBe('misplaced-file')
+  })
+})
+
+describe('getTextFromParts', () => {
+  it('prefers non-commentary text when present and falls back when only commentary exists', () => {
+    expect(
+      getTextFromParts(
+        parts(
+          { type: 'text', text: 'Inspecting files.', providerMetadata: { codex: { phase: 'commentary' } } },
+          { type: 'text', text: 'Final answer.', providerMetadata: { codex: { phase: 'final_answer' } } }
+        )
+      )
+    ).toBe('Final answer.')
+
+    expect(
+      getTextFromParts(
+        parts({ type: 'text', text: 'Still checking.', providerMetadata: { openai: { phase: 'commentary' } } })
+      )
+    ).toBe('Still checking.')
   })
 })

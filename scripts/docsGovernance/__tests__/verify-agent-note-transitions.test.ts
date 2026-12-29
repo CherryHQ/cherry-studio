@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { checkAgentNoteTransition, collectAgentNoteTransitionReport } from '../verify-agent-note-transitions'
+import { ARCHIVE_MANIFEST_REL, sha256Hex } from '../verify-archived-agent-notes'
 
 const proposed = `# Agent Note: Decision
 
@@ -252,5 +253,118 @@ describe('Agent Note lifecycle transitions', () => {
     git(root, 'commit', '--quiet', '-m', 'complete transition')
 
     expect(collectAgentNoteTransitionReport({ base }, root).errors).toEqual([])
+  })
+
+  it('ignores untouched historical cross-lifecycle duplicates in merge-base while rejecting newly introduced duplicates (INV-CTX-09)', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-note-dup-'))
+    tempDirs.push(root)
+    git(root, 'init', '--quiet')
+    git(root, 'config', 'user.email', 'notes@example.test')
+    git(root, 'config', 'user.name', 'Notes Test')
+    git(root, 'config', 'commit.gpgsign', 'false')
+
+    // Pre-existing duplicate in base
+    writeTriplet(root, proposedPath, proposed)
+    writeTriplet(root, implementedPath, implemented)
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'base with pre-existing duplicate')
+    const base = git(root, 'rev-parse', 'HEAD')
+
+    // Unrelated commit should NOT be blocked by the pre-existing duplicate
+    fs.writeFileSync(path.join(root, 'README.md'), 'unrelated\n')
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'unrelated change')
+    expect(collectAgentNoteTransitionReport({ base }, root).errors).toEqual([])
+
+    // Introducing a NEW duplicate in head MUST fail
+    const newProp = '.agents/notes/proposed/feature/2026-12-25-dup.md'
+    const newImpl = '.agents/notes/implemented/feature/2026-12-25-dup.md'
+    writeTriplet(root, newProp, proposed)
+    writeTriplet(root, newImpl, implemented)
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'introduce new duplicate')
+    expect(collectAgentNoteTransitionReport({ base }, root).errors).toEqual(
+      expect.arrayContaining([
+        'feature/2026-12-25-dup.md: introduces cross-lifecycle duplicate (implemented, proposed)'
+      ])
+    )
+  })
+
+  it('validates implemented-to-archived transitions preserving existing Chinese counterparts and rejects proposed-to-archived', () => {
+    const archivedPath = '.agents/notes/archived/process/2026-10-01-decision.md'
+    const archivedZhPath = '.agents/notes/archived/process/2026-10-01-decision.zh.md'
+    expect(checkAgentNoteTransition(proposedPath, proposed, archivedPath, implemented).errors).toContain(
+      'unsupported lifecycle transition: proposed → archived'
+    )
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-note-archive-'))
+    tempDirs.push(root)
+    git(root, 'init', '--quiet')
+    git(root, 'config', 'user.email', 'notes@example.test')
+    git(root, 'config', 'user.name', 'Notes Test')
+    git(root, 'config', 'commit.gpgsign', 'false')
+    writeTriplet(root, implementedPath, implemented)
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'implemented')
+    const base = git(root, 'rev-parse', 'HEAD')
+
+    // First verify archiving English alone while dropping the existing Chinese counterpart FAILS
+    fs.unlinkSync(path.join(root, implementedPath))
+    fs.unlinkSync(path.join(root, implementedPath.replace(/\.md$/u, '.zh.md')))
+    fs.unlinkSync(path.join(root, implementedPath.replace(/\.md$/u, '.i18n.yaml')))
+    fs.mkdirSync(path.dirname(path.join(root, archivedPath)), { recursive: true })
+    fs.writeFileSync(path.join(root, archivedPath), implemented)
+    fs.writeFileSync(
+      path.join(root, ARCHIVE_MANIFEST_REL),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            path: archivedPath,
+            sha256: sha256Hex(implemented),
+            archivedAt: '2026-12-25',
+            disposition: 'superseded',
+            successor: 'docs/dev/references/ai/README.md'
+          }
+        ]
+      })
+    )
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'drop zh during archive')
+    expect(collectAgentNoteTransitionReport({ base }, root).errors).toEqual(
+      expect.arrayContaining([`${archivedZhPath}: head is missing ${archivedZhPath}`])
+    )
+
+    // Now archive and seal BOTH English and Chinese counterparts -> passes cleanly
+    fs.writeFileSync(path.join(root, archivedZhPath), implemented)
+    fs.writeFileSync(
+      path.join(root, ARCHIVE_MANIFEST_REL),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            path: archivedPath,
+            sha256: sha256Hex(implemented),
+            archivedAt: '2026-12-25',
+            disposition: 'superseded',
+            successor: 'docs/dev/references/ai/README.md'
+          },
+          {
+            path: archivedZhPath,
+            sha256: sha256Hex(implemented),
+            archivedAt: '2026-12-25',
+            disposition: 'superseded',
+            successor: 'docs/dev/references/ai/README.md'
+          }
+        ]
+      })
+    )
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'archive both en and zh')
+
+    const report = collectAgentNoteTransitionReport({ base }, root)
+    expect(report.errors).toEqual([])
+    expect(report.transitions).toHaveLength(1)
+    expect(report.transitions[0]?.to.lifecycle).toBe('archived')
   })
 })

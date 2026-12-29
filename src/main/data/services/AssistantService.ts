@@ -36,6 +36,7 @@ import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import { aiUsageRecordService } from './AiUsageRecordService'
+import { registerDataService } from './dataServiceRegistry'
 import { groupService } from './GroupService'
 import { modelService } from './ModelService'
 import { pinService } from './PinService'
@@ -124,6 +125,64 @@ export class AssistantDataService {
 
   private get db() {
     return application.get('DbService').getDb()
+  }
+
+  /**
+   * Rebinds every active assistant on one of `fromModelIds` to `modelId` in one transaction, with the same model
+   * check and reasoning-effort normalization as {@link update}. Returns the IDs it moved.
+   */
+  moveActiveToModel(fromModelIds: readonly string[], modelId: string): string[] {
+    const ids = application.get('DbService').withWriteTx((tx) => {
+      const rows = tx
+        .select({ id: assistantTable.id, settings: assistantTable.settings })
+        .from(assistantTable)
+        .where(and(inArray(assistantTable.modelId, [...fromModelIds]), isNull(assistantTable.deletedAt)))
+        .all()
+      if (rows.length === 0) return []
+      if (!modelService.existsByIdTx(tx, modelId)) {
+        throw DataApiErrorFactory.validation(
+          { modelId: [`Model '${modelId}' is unavailable in this edition or not registered in user_model`] },
+          `Assistant modelId '${modelId}' is unavailable in this edition or not registered — add the model first or pass null`
+        )
+      }
+      const model = modelService.findByIdTx(tx, modelId)
+      for (const { id, settings } of rows) {
+        const reasoningEffort = model
+          ? (resolveReasoningEffortForModel(model, settings.reasoning_effort) ?? 'default')
+          : settings.reasoning_effort
+        tx.update(assistantTable)
+          .set({
+            modelId,
+            ...(reasoningEffort !== settings.reasoning_effort && {
+              settings: { ...settings, reasoning_effort: reasoningEffort }
+            })
+          })
+          .where(eq(assistantTable.id, id))
+          .run()
+      }
+      return rows.map((row) => row.id)
+    })
+    if (ids.length > 0) logger.info('Moved assistants to another model', { count: ids.length, modelId })
+    this.notifyReadModelChange(ids, 'projection')
+    return ids
+  }
+
+  /** Clear only the deleted override so restored assistants also inherit the global compression model. */
+  clearCompressionModelOverridesTx(tx: Pick<DbType, 'update'>, modelIds: readonly string[]): string[] {
+    return tx
+      .update(assistantTable)
+      .set({ settings: sql`json_set(${assistantTable.settings}, '$.contextSettings.compress.modelId', null)` })
+      .where(
+        sql`json_valid(${assistantTable.settings}) AND json_extract(${assistantTable.settings}, '$.contextSettings.compress.modelId')
+          IN (SELECT value FROM json_each(${JSON.stringify(modelIds)}))`
+      )
+      .returning({ id: assistantTable.id })
+      .all()
+      .map((row) => row.id)
+  }
+
+  assertActive(id: string): void {
+    this.assertActiveTx(this.db, id)
   }
 
   assertActiveTx(tx: DbOrTx, id: string): void {
@@ -959,3 +1018,4 @@ export class AssistantDataService {
 }
 
 export const assistantDataService = new AssistantDataService()
+registerDataService('AssistantService', assistantDataService)

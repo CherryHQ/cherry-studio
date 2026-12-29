@@ -3,10 +3,9 @@ import { useCallback, useMemo } from 'react'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpTool } from '@shared/types/mcp'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
@@ -63,9 +62,8 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
 }
 
 /**
- * Active MCP servers reachable from one conversation: `'all'` for auto mode, an explicit id list for
- * manual / agent bindings, `null` when MCP is off (skips the query entirely). Inactive servers are
- * always dropped — a disabled server can serve neither tools nor prompts nor resources.
+ * Prompt and resource sources for one conversation. Hosted servers only provide tools.
+ * Use `'all'` for auto mode, explicit IDs for manual / Agent bindings and `null` to skip the query.
  *
  * Pass a memoized `boundServerIds` array; it is a dependency of the filter.
  */
@@ -80,45 +78,33 @@ export const useScopedMcpServers = (
   const servers = useMemo(() => {
     if (boundServerIds === null) return []
     const bound = boundServerIds === 'all' ? null : new Set(boundServerIds)
-    return mcpServers.filter((server) => server.isActive && (!bound || bound.has(server.id)))
+    return mcpServers.filter(
+      (server) => server.isActive && !isHostedMcpServer(server) && (!bound || bound.has(server.id))
+    )
   }, [boundServerIds, mcpServers])
 
   return { servers, isLoading }
 }
 
 /**
- * Single MCP server hook — read + update. Fetches via the list endpoint with
- * an id filter (separate SWR cache entry from the unfiltered list). Mutations
+ * Single MCP server hook — read + update. Shares the list cache so changes
+ * received while the detail is unmounted remain visible on return. Mutations
  * use refresh: ['/mcp-servers'] to auto-invalidate all /mcp-servers caches.
  */
 export const useMcpServer = (id: string) => {
   const { data, isLoading, refetch } = useQuery('/mcp-servers', {
-    query: { id },
     enabled: !!id
   })
 
-  useDataChange(id ? '/mcp-servers/:id' : [], (effects) => {
+  useDataChange(id ? ['/mcp-servers', '/mcp-servers/:id'] : [], (effects) => {
     if (effects.some((effect) => !effect.entityIds || effect.entityIds.includes(id))) void refetch()
   })
 
   const { updateMcpServer } = useMcpServerMutations(id)
 
-  const server = useMemo(() => data?.items?.[0], [data])
+  const server = useMemo(() => data?.items.find((item) => item.id === id), [data, id])
 
   return { server, isLoading, updateMcpServer }
-}
-
-/**
- * Resolve auto-approval for a tool without plumbing the server prop through
- * every renderer. Reads the server list from the shared `/mcp-servers` SWR
- * query.
- */
-export const useIsToolAutoApproved = (tool: McpTool): boolean => {
-  const { mcpServers } = useMcpServers()
-  return useMemo(() => {
-    const server = mcpServers.find((s) => s.id === tool.serverId)
-    return server ? resolveMcpSourceToolAccess(server, tool).approval === 'auto' : false
-  }, [mcpServers, tool])
 }
 
 /**
@@ -132,7 +118,7 @@ export const useMcpServerMutations = (id: string) => {
   const path = `/mcp-servers/${id}` as const
 
   const { trigger: updateMcpServer } = useMutation('PATCH', path, {
-    refresh: ['/mcp-servers']
+    refresh: ['/mcp-servers', '/mcp-event-subscriptions']
   })
 
   const invalidateCache = useInvalidateCache()
@@ -141,9 +127,18 @@ export const useMcpServerMutations = (id: string) => {
     await ipcApi.request('mcp.server.remove', { serverId: id })
     // The delete is committed once the IPC call returns — a failed cache
     // refresh must not surface as a delete failure.
-    await invalidateCache('/mcp-servers').catch((error) =>
-      loggerService.withContext('useMcpServer').warn('Failed to refresh MCP server cache after delete', error as Error)
-    )
+    await Promise.all([
+      invalidateCache('/mcp-servers').catch((error) =>
+        loggerService
+          .withContext('useMcpServer')
+          .warn('Failed to refresh MCP server cache after delete', error as Error)
+      ),
+      invalidateCache('/mcp-event-subscriptions').catch((error) =>
+        loggerService
+          .withContext('useMcpServer')
+          .warn('Failed to refresh MCP event subscription cache after delete', error as Error)
+      )
+    ])
   }, [id, invalidateCache])
 
   return { updateMcpServer, removeMcpServer }

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -63,6 +64,7 @@ vi.mock('@main/utils/pdfText', () => ({
 }))
 
 vi.mock('@main/ai/tools/painting', () => ({
+  GENERATE_IMAGE_TITLE: 'Generate image',
   GENERATE_IMAGE_DESCRIPTION: 'Generate image',
   generateImageFromPrompt: mocks.generateImageFromPrompt,
   isPaintingError: (value: unknown) => !Array.isArray(value),
@@ -70,7 +72,9 @@ vi.mock('@main/ai/tools/painting', () => ({
   resolveConfiguredPaintingModel: () => undefined
 }))
 
-const { createCherryToolsServer } = await import('../cherryBuiltinTools')
+const { createFilesServer } = await import('../filesServer')
+const { createImageGenerationServer } = await import('../imageGenerationServer')
+const { GENERATED_IMAGES_META_KEY, extractGeneratedImagesMeta } = await import('../registerImageGenerationTools')
 
 function createEvents(): McpConnectionEvents {
   return {
@@ -96,22 +100,13 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
   })
 
   function buildServer() {
-    return createCherryToolsServer({
-      agentId: 'agent-1',
-      agentDataPath: path.join(currentTempRoot, 'agent-data'),
-      sessionId: 'sess-1',
-      workspaceSource: { type: 'system' },
-      workspacePath: path.join(currentTempRoot, 'workspace'),
-      trustedNotifyChannels: [],
-      allowAnyOwnedNotifyChannel: false,
-      getKnowledgeAccess: () => ({ allKnowledgeBases: false, baseIds: [] })
-    })
+    return createImageGenerationServer()
   }
 
   it('elevates generate_image to a SEP-2663 task on 2026-07-28 and returns synchronous result on 2025 legacy', async () => {
     mocks.generateImageFromPrompt.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 25))
-      return [{ id: 'img-1' }]
+      return [{ id: 'img-1', name: 'fox.png' }]
     })
     mocks.fileRead.mockResolvedValue({ content: 'ZmFrZS1wbmc=', mime: 'image/png' })
 
@@ -151,8 +146,14 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
       content: [
         { type: 'text', text: 'Generated 1 image' },
         { type: 'image', data: 'ZmFrZS1wbmc=', mimeType: 'image/png' }
-      ]
+      ],
+      _meta: { [GENERATED_IMAGES_META_KEY]: [{ id: 'img-1', name: 'fox.png' }] }
     })
+    const parsedTaskResult = CallToolResultSchema.safeParse(finalTask.result)
+    expect(parsedTaskResult.success).toBe(true)
+    expect(parsedTaskResult.success && extractGeneratedImagesMeta(parsedTaskResult.data._meta)).toEqual([
+      { id: 'img-1', name: 'fox.png' }
+    ])
 
     // 2025-era legacy client stays synchronous and never sees resultType: 'task'.
     const serverLegacy = buildServer()
@@ -170,6 +171,7 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
       { type: 'text', text: 'Generated 1 image' },
       { type: 'image', data: 'ZmFrZS1wbmc=', mimeType: 'image/png' }
     ])
+    expect(legacyResult._meta).toEqual({ [GENERATED_IMAGES_META_KEY]: [{ id: 'img-1', name: 'fox.png' }] })
   })
 
   it('elevates scanned PDF to_markdown OCR to a cancellable MCP Task', async () => {
@@ -190,7 +192,18 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
     })
 
     const [clientT, serverT] = InMemoryTransport.createLinkedPair()
-    const serverHandle = serveStdio(() => buildServer(), { transport: serverT, legacy: 'reject' })
+    const serverHandle = serveStdio(
+      () =>
+        createFilesServer({
+          agentId: 'agent-1',
+          agentDataPath: path.join(currentTempRoot, 'agent-data'),
+          sessionId: 'sess-1',
+          workspacePath: path.join(currentTempRoot, 'workspace'),
+          workspaceType: 'system',
+          hostFiles: false
+        }),
+      { transport: serverT, legacy: 'reject' }
+    )
     const connection = new ClientMcpConnection(
       { name: 'modern', version: '1.0.0' },
       {

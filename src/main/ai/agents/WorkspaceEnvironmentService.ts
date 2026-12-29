@@ -26,6 +26,7 @@ const logger = loggerService.withContext('WorkspaceEnvironmentService')
 export const WorkspaceEnvironmentErrorCode = {
   PROVISIONER_NOT_FOUND: 'WORKSPACE_ENVIRONMENT_PROVISIONER_NOT_FOUND',
   CANCELLED: 'WORKSPACE_ENVIRONMENT_CANCELLED',
+  ROLLBACK_FAILED: 'WORKSPACE_ENVIRONMENT_ROLLBACK_FAILED',
   IN_USE: 'WORKSPACE_ENVIRONMENT_IN_USE',
   RELEASE_RISKS: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS'
 } as const
@@ -45,6 +46,22 @@ export interface WorkspaceEnvironmentReleaseInspection {
   readonly risks: WorkspaceEnvironmentReleaseRisk[]
   readonly options: WorkspaceEnvironmentReleaseOption[]
 }
+
+export interface WorkspaceEnvironmentDefault {
+  readonly pluginId: string
+  readonly provisionerId: string
+  readonly labelKey: string
+  readonly options: unknown
+}
+
+export type WorkspaceEnvironmentDefaultSelection =
+  | { readonly kind: 'current' }
+  | {
+      readonly kind: 'provision'
+      readonly pluginId: string
+      readonly provisionerId: string
+      readonly options: unknown
+    }
 
 export interface CreateWorkspaceEnvironmentSessionInput {
   readonly operationId: string
@@ -147,7 +164,8 @@ export class WorkspaceEnvironmentService {
   }
 
   async listProvisioners(workspaceId: string): Promise<WorkspaceEnvironmentProvisionerInfo[]> {
-    const workspace = agentWorkspaceService.getById(workspaceId)
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) return []
     const registry = application.get('PluginRegistryService')
     const entries = registry.getProviderEntries(agentWorkspaceProvisionerToken)
     const applicable = await Promise.all(
@@ -167,11 +185,99 @@ export class WorkspaceEnvironmentService {
       .map(({ pluginId, provider }) => ({ pluginId, provisionerId: provider.id, labelKey: provider.labelKey }))
   }
 
+  /** Project-level default isolated environment for new sessions, if a plugin provisioner selects one. */
+  async getWorkspaceDefault(workspaceId: string): Promise<WorkspaceEnvironmentDefault | null> {
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) return null
+    const registry = application.get('PluginRegistryService')
+    for (const { pluginId, provider } of registry.getProviderEntries(agentWorkspaceProvisionerToken)) {
+      if (!provider.getSessionDefault) continue
+      try {
+        const selected = await registry.runPluginOperation(pluginId, async (ctx) => {
+          if (!(await provider.isApplicable({ parentPath: workspace.path }, ctx))) return null
+          return provider.getSessionDefault!({ workspaceId: workspace.id, parentPath: workspace.path }, ctx)
+        })
+        if (selected === null) continue
+        const options = await validateProvisionerInput(provider.optionsSchema, selected)
+        if (!options.ok) {
+          logger.warn(`Provisioner "${pluginId}:${provider.id}" returned invalid default options: ${options.message}`)
+          continue
+        }
+        return {
+          pluginId,
+          provisionerId: provider.id,
+          labelKey: provider.labelKey,
+          options: options.value
+        }
+      } catch (error) {
+        logger.warn(`Default workspace environment from plugin "${pluginId}" failed`, error as Error)
+      }
+    }
+    return null
+  }
+
+  /** Persists the project-level default isolated environment inferred from the user's workspace-mode choice. */
+  async setWorkspaceDefault(workspaceId: string, selection: WorkspaceEnvironmentDefaultSelection): Promise<void> {
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Workspace defaults are only supported for user projects')
+    }
+    const registry = application.get('PluginRegistryService')
+    if (selection.kind === 'provision') {
+      const resolved = this.findProvisioner(selection.pluginId, selection.provisionerId)
+      if (!resolved) {
+        throw new IpcError(
+          WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,
+          `Provisioner "${selection.pluginId}:${selection.provisionerId}" is not available`
+        )
+      }
+      const { pluginId, provider } = resolved
+      if (!provider.setSessionDefault) return
+      const options = await validateProvisionerInput(provider.optionsSchema, selection.options)
+      if (!options.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, options.message)
+      await registry.runPluginOperation(pluginId, async (ctx) => {
+        if (!(await provider.isApplicable({ parentPath: workspace.path }, ctx))) {
+          throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Provisioner is not applicable to this project')
+        }
+        await provider.setSessionDefault!(
+          {
+            workspaceId: workspace.id,
+            parentPath: workspace.path,
+            options: options.value
+          },
+          ctx
+        )
+      })
+      return
+    }
+    for (const { pluginId, provider } of registry.getProviderEntries(agentWorkspaceProvisionerToken)) {
+      if (!provider.setSessionDefault) continue
+      try {
+        await registry.runPluginOperation(pluginId, async (ctx) => {
+          if (!(await provider.isApplicable({ parentPath: workspace.path }, ctx))) return
+          await provider.setSessionDefault!(
+            {
+              workspaceId: workspace.id,
+              parentPath: workspace.path,
+              options: null
+            },
+            ctx
+          )
+        })
+      } catch (error) {
+        logger.warn(`Clearing default workspace environment from plugin "${pluginId}" failed`, error as Error)
+      }
+    }
+  }
+
   listByWorkspace(workspaceId: string): {
     workspacePath: string
     environments: AgentWorkspaceEnvironmentEntity[]
   } {
-    const workspace = agentWorkspaceService.getById(workspaceId)
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      return { workspacePath: workspace.path, environments: [] }
+    }
     return {
       workspacePath: workspace.path,
       environments: agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId)
@@ -356,7 +462,10 @@ export class WorkspaceEnvironmentService {
     signal: AbortSignal,
     onProgress?: (progress: WorkspaceEnvironmentProgress) => void
   ): Promise<AgentSessionEntity> {
-    const workspace = agentWorkspaceService.getById(input.workspaceId)
+    const workspace = agentWorkspaceService.getById(input.workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Workspace environments are only supported for user projects')
+    }
     if (input.sessionId) {
       agentSessionService.assertEmptySession(input.sessionId)
       const session = agentSessionService.getById(input.sessionId)
@@ -388,6 +497,7 @@ export class WorkspaceEnvironmentService {
           try {
             provisioned = await provisioner.provision(
               {
+                workspaceId: workspace.id,
                 parentPath: workspace.path,
                 options: options.value,
                 onProgress:
@@ -424,6 +534,7 @@ export class WorkspaceEnvironmentService {
               )
             } catch (error) {
               logger.error(`Rollback of provisioned workspace environment ${provisioned.path} failed`, error as Error)
+              throw new IpcError(WorkspaceEnvironmentErrorCode.ROLLBACK_FAILED, 'Workspace environment cleanup failed')
             }
           }
           if (signal.aborted) {

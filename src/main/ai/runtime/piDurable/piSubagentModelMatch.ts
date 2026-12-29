@@ -1,5 +1,7 @@
 export interface PiSubagentModelNames {
   readonly key: string
+  readonly gatewayId: string
+  readonly providerId: string
   readonly id: string
   readonly rawId: string
   readonly modelName: string
@@ -17,6 +19,9 @@ export function matchPiSubagentModel(
   const needle = query.trim().toLowerCase()
   const searchable = [
     names.key,
+    names.gatewayId,
+    // Accept the retry suggestion printed by resolveModel as well as the copied gateway ID.
+    `${names.providerId} / ${names.rawId}`,
     names.id,
     names.rawId,
     names.modelName,

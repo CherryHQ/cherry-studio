@@ -13,6 +13,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   ne,
   not,
@@ -43,12 +44,17 @@ import {
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
-import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
+import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
-import { resolveAgentSessionRunHistory, type RunEditPlan } from '@data/services/agentSessionRunHistory'
+import {
+  resolveAgentSessionRunHistory,
+  type RunEditPlan,
+  type RunHistoryRow
+} from '@data/services/agentSessionRunHistory'
 import {
   agentSessionReadModelEffects,
   agentSessionService,
@@ -58,12 +64,27 @@ import { agentTaskConversationService } from '@data/services/AgentTaskConversati
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import {
+  attachErrorPartIfMissing,
+  attachTerminalSentinelPart,
+  type TerminalSentinelKey
+} from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
-import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
-import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
+import {
+  projectMessagePartForRenderer,
+  projectMessagePartForStorageOffload,
+  projectMessagePartsForRenderer
+} from '@main/utils/messageOutputProjection'
+import {
+  asMessagePartId,
+  MessagePartBody,
+  type MessagePartEntry,
+  type MessagePartId,
+  newMessagePartId
+} from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
   hasTaskPlanToolPart,
@@ -90,6 +111,7 @@ import {
   type DeliveryMessagePart,
   type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
+import type { AgentSessionEditReplacementScope } from '@shared/ai/agentSessionEdit'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
@@ -102,7 +124,7 @@ import {
   toolResultValue,
   isPersistedToolOutput
 } from '@shared/ai/transport'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type {
   AgentSessionMessageEntity,
   AgentSessionMessageReadQuery,
@@ -124,14 +146,20 @@ import {
   type MessageStatus,
   type CherryMessagePart,
   coerceSearchRole,
-  type MessageRuntimeStatsInput
+  type MessageRuntimeStatsInput,
+  type ModelSnapshot,
+  withAnsweredModel
 } from '@shared/data/types/message'
 import {
+  type ContextHandoffPartData,
+  ContextHandoffPartDataSchema,
+  createContextHandoffPart,
   createScheduledRunReportPart,
   readCherryMeta,
   SCHEDULED_RUN_REPORT_PART_TYPE,
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
+import type { SerializedError } from '@shared/types/error'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -147,27 +175,37 @@ import {
   readStoredAgentSessionPath,
   attachAgentSessionMessagePartsTx,
   ensureAgentSessionRootTx,
+  readAgentSessionHistoryRevisionMsTx,
+  touchAgentSessionHistoryRevisionTx,
   getAgentSessionHead,
+  getVerifiedBranchEntry,
   hydrateAgentSessionMessageDataTx,
   hydrateAgentSessionMessagePartRefsTx,
   hydrateAgentSessionMessageRowsTx,
+  isAncestorOnAgentSessionPath,
   orderAgentSessionPath,
   readAgentSessionAncestry,
   readAgentSessionMessagePartIdsTx,
   readAgentSessionPath,
+  readBranchCacheToken,
+  recordVerifiedBranchAncestors,
+  recordVerifiedPosSuffix,
   replaceAgentSessionMessagePartsTx,
   splitAgentSessionMessageData,
   validateAgentSessionParent,
+  walkAgentSessionPathOrderChunk,
   writeAgentSessionMessagePartsTx
 } from './agentSessionMessageTree'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
+  inspectSessionProvenance,
   isCodexSetupMessageSql,
   messageProvenanceSql,
   setMessageProvenanceTx,
   deleteMessageProvenanceTx,
+  deleteMessageProvenancesTx,
   refreshImportedHistoryMessageCountTx
 } from './importedSessionHistory'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
@@ -175,6 +213,16 @@ import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 
 export type ExpectedAgent = string | { id: string; updatedAt: string; model: string | null; type: string }
+
+type MessageWriteReferences = Pick<AgentSessionMessageRow, 'sessionId' | 'parentId' | 'modelId' | 'contextId'>
+
+function missingReferenceDetails(sessionId: string, resource: string, id: string) {
+  return {
+    i18nKey: 'turn.persist_failed',
+    detailI18nKey: 'turn.persist_missing_reference',
+    detailI18nValues: { resource, id, sessionId }
+  }
+}
 
 type SessionMessageRow = AgentSessionMessageRow & { provenance?: MessageProvenance | null }
 
@@ -196,9 +244,126 @@ const LEGACY_INCREMENTAL_TASK_STATIC_TYPES = LEGACY_INCREMENTAL_TASK_DYNAMIC_NAM
 
 const isIncrementalTaskPlanPart = (part: CherryMessagePart): boolean => hasTaskPlanToolPart([part]).hasIncrementalLedger
 
+function mapRunHistoryRow(row: {
+  id: string
+  parentId: string | null
+  role: string
+  status: string
+  replyId: string | null
+  pos: number | null
+  contextId: string | null
+  inputContextId: string | null
+  nativeInputId: string | null
+  hasDelivery: number
+  nativePlaced: number | null
+  locallyHandled: number | null
+  importedHistory: number | null
+}): RunHistoryRow {
+  return {
+    id: row.id,
+    parentId: row.parentId,
+    role: row.role,
+    status: row.status,
+    replyId: row.replyId,
+    pos: row.pos,
+    contextId: row.contextId,
+    inputContextId: row.inputContextId,
+    nativeInputId: row.nativeInputId,
+    delivery: row.hasDelivery ? true : null,
+    data: {
+      nativePlaced: row.nativePlaced ? true : undefined,
+      locallyHandled: row.locallyHandled ? true : undefined,
+      importedHistory: row.importedHistory ? true : undefined
+    }
+  }
+}
+
+function runHistoryRowColumns() {
+  return {
+    id: sessionMessagesTable.id,
+    parentId: sessionMessagesTable.parentId,
+    role: sessionMessagesTable.role,
+    status: sessionMessagesTable.status,
+    replyId: sessionMessagesTable.replyId,
+    pos: sessionMessagesTable.pos,
+    contextId: sessionMessagesTable.contextId,
+    inputContextId: sessionMessagesTable.inputContextId,
+    nativeInputId: sessionMessagesTable.nativeInputId,
+    hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
+    nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
+    locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
+    importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+  }
+}
+
+function isUnplacedRunInputCandidate(row: RunHistoryRow): boolean {
+  return (
+    row.role === 'user' &&
+    row.pos === null &&
+    !row.data.nativePlaced &&
+    !row.data.locallyHandled &&
+    !row.data.importedHistory &&
+    (row.status === 'paused' || row.inputContextId !== null || row.nativeInputId !== null)
+  )
+}
+
+function buildRunHistoryCheckpoints(
+  ordered: readonly RunHistoryRow[],
+  branchContext: AgentSessionContextRow | undefined,
+  checkpointEntries: ReadonlyArray<{
+    contextId: string
+    messageId: string
+    checkpoint: unknown
+    contextStatus: string
+  }>
+) {
+  const checkpointByPair = new Map<string, unknown>()
+  const statusByContext = new Map<string, string>()
+  for (const entry of checkpointEntries) {
+    checkpointByPair.set(`${entry.contextId}:${entry.messageId}`, entry.checkpoint)
+    statusByContext.set(entry.contextId, entry.contextStatus)
+  }
+  const checkpoints = new Map<string, unknown>()
+  const settledCheckpointIds = new Set<string>()
+  for (const row of ordered) {
+    const branchCp =
+      branchContext && statusByContext.get(branchContext.id) === 'active'
+        ? checkpointByPair.get(`${branchContext.id}:${row.id}`)
+        : undefined
+    if (branchCp !== undefined) {
+      checkpoints.set(row.id, branchCp)
+    } else if (row.contextId) {
+      const cp = checkpointByPair.get(`${row.contextId}:${row.id}`)
+      if (cp !== undefined) {
+        if (statusByContext.get(row.contextId) === 'active') checkpoints.set(row.id, cp)
+        else if (statusByContext.get(row.contextId) === 'reclaimable') settledCheckpointIds.add(row.id)
+      }
+    }
+  }
+  return { checkpoints, settledCheckpointIds }
+}
+
+function compareCreatedIdAsc(a: { createdAt: number; id: string }, b: { createdAt: number; id: string }): number {
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
 const MESSAGE_CURSOR_CONFIG = {
   fieldMessage: 'must be a valid message cursor',
   errorMessage: 'Invalid message cursor'
+}
+
+export interface PendingApprovalPartRow {
+  readonly sessionId: string
+  readonly agentId: string
+  readonly sessionName: string
+  readonly sessionUpdatedAt: number
+  readonly messageId: string
+  readonly messageUpdatedAt: number
+  readonly partId: string
+  readonly approvalId: string
+  readonly part: Extract<CherryMessagePart, { toolCallId: string }>
+  readonly createdAt: number
 }
 
 export interface AgentSessionMessageRangeMetadata {
@@ -206,6 +371,17 @@ export interface AgentSessionMessageRangeMetadata {
   readonly entityJsonBytes: number
   readonly id: string
   readonly sessionId: string
+}
+
+export interface AgentSessionInlineToolMediaTarget {
+  readonly id: string
+  readonly sessionId: string
+}
+
+export interface AgentSessionInlineToolMediaBatch {
+  readonly targets: AgentSessionInlineToolMediaTarget[]
+  readonly nextCursor: string | null
+  readonly scanned: number
 }
 
 function canRepairAfterCrash(nativeKinds: readonly AgentSessionContextRuntimeKind[] = []): SQL {
@@ -249,6 +425,19 @@ function storedToolOutput(partId?: string): SQL {
       and json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}
       and json_extract(${p.payload}, '$.output.archivedProviderMetadata')
   ) then ${t.output} -> '$.output' else ${t.output} end`
+}
+
+/** SQL predicate: serialized tool content still carries an inline tool-media block. */
+function hasInlineToolMediaSql(column: SQL): SQL {
+  return sql`(
+    (
+      (instr(${column}, '"type":"image"') > 0
+        OR instr(${column}, '"type":"audio"') > 0
+        OR instr(${column}, '"type":"video"') > 0)
+      AND instr(${column}, '"data":"') > 0
+    )
+    OR (instr(${column}, '"type":"resource"') > 0 AND instr(${column}, '"blob":"') > 0)
+  )`
 }
 
 function agentSessionMessageEntityJsonBytes(): SQL<number> {
@@ -367,6 +556,8 @@ type SaveAgentSessionMessageBaseParams = {
   localSessionCost?: AgentSessionCostSnapshot
   localTurnUsage?: LocalAgentTurnUsage
   nativeContextId?: string
+  /** The real model a routed (Cherry Cloud Auto) turn answered on; recorded in the saved snapshot. */
+  answeredModel?: ModelSnapshot
 }
 
 type SaveAgentSessionMessageParams = SaveAgentSessionMessageBaseParams &
@@ -637,7 +828,7 @@ function extractMessageToolOutputs(
     let serialized = cacheHit ? cached.serialized : (JSON.stringify(result) ?? 'null')
     const projected = cacheHit
       ? cached.projected
-      : projectMessagePartForRenderer(part, topicId, messageId, serialized, partId)
+      : projectMessagePartForStorageOffload(part, topicId, messageId, serialized, partId)
     if (
       projected === part ||
       !isToolUIPart(projected) ||
@@ -899,8 +1090,11 @@ export class AgentSessionMessageService {
    * The reply Main opened for an input. An input saved before replies were linked falls back to its
    * latest direct reply that no other input claims.
    */
-  replyTo(sessionId: string, inputId: string): { id: string; status: string } | undefined {
-    const db = application.get('DbService').getDb()
+  replyTo(
+    sessionId: string,
+    inputId: string,
+    db: DbOrTx = application.get('DbService').getDb()
+  ): { id: string; status: string } | undefined {
     const reply = { id: sessionMessagesTable.id, status: sessionMessagesTable.status }
     const input = db
       .select({ replyId: sessionMessagesTable.replyId })
@@ -1187,12 +1381,12 @@ export class AgentSessionMessageService {
 
   readChildMessages(sessionId: string): CherryUIMessage[] {
     const db = application.get('DbService').getDb()
-    return readStoredAgentSessionPath(db, sessionId).map((row) => ({
+    return readStoredAgentSessionPath(db, sessionId, undefined, true).map((row) => ({
       id: row.id,
       role: row.role as CherryUIMessage['role'],
       metadata: { status: row.status as MessageStatus },
       parts: row.data.parts,
-      partIds: readAgentSessionMessagePartIdsTx(db, row.id)
+      partIds: row.partIds ?? []
     }))
   }
 
@@ -1473,6 +1667,33 @@ export class AgentSessionMessageService {
       .all()
   }
 
+  countStagedFollowupsBySessionIds(sessionIds: readonly string[]): Map<string, number> {
+    const uniqueIds = [...new Set(sessionIds)]
+    const counts = new Map<string, number>()
+    if (!uniqueIds.length) return counts
+    const db = application.get('DbService').getDb()
+    for (const batch of chunk(uniqueIds, 500)) {
+      const rows = db
+        .select({
+          sessionId: sessionMessagesTable.sessionId,
+          total: count()
+        })
+        .from(sessionMessagesTable)
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .where(
+          and(
+            inArray(sessionMessagesTable.sessionId, batch),
+            isNull(sessionTable.deletedAt),
+            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
+          )
+        )
+        .groupBy(sessionMessagesTable.sessionId)
+        .all()
+      for (const row of rows) counts.set(row.sessionId, Number(row.total))
+    }
+    return counts
+  }
+
   stageRestoredFollowups(sessionId: string, contextId: string, messageIds: readonly string[]): void {
     if (!messageIds.length) return
     const changed = application.get('DbService').withWriteTx((tx) => {
@@ -1507,31 +1728,27 @@ export class AgentSessionMessageService {
     this.publishDeliveryMutation(changed.map((messageId) => ({ sessionId, messageId, kind: 'membership' })))
   }
 
-  hasUnsettledWork(sessionId: string): boolean {
-    return Boolean(
-      application
-        .get('DbService')
-        .getDb()
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          or(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              or(
-                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
-                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-              )
-            ),
-            and(
-              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
-              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-            )
-          )
+  private hasUnsettledWorkTx(tx: DbOrTx, sessionId: string): boolean {
+    // 3-arm UNION ALL lets SQLite probe each partial index directly instead of full-scanning the session.
+    return (
+      tx.all<{ id: string }>(sql`
+        SELECT id FROM (
+          SELECT id FROM agent_session_message
+          WHERE session_id = ${sessionId} AND status = 'pending'
+          UNION ALL
+          SELECT id FROM agent_session_message
+          WHERE session_id = ${sessionId} AND delivery_status IN ('accepted', 'delivering')
+          UNION ALL
+          SELECT id FROM agent_session_message
+          WHERE delivery_sender_session_id = ${sessionId} AND delivery_status IN ('accepted', 'delivering')
         )
-        .limit(1)
-        .get()
+        LIMIT 1
+      `).length > 0
     )
+  }
+
+  hasUnsettledWork(sessionId: string): boolean {
+    return this.hasUnsettledWorkTx(application.get('DbService').getDb(), sessionId)
   }
 
   stampMessageContextTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[], contextId: string): void {
@@ -1566,8 +1783,17 @@ export class AgentSessionMessageService {
       if (context.handoffStatus !== 'pending' || previous?.status !== 'reclaimable' || previous?.parentContextId)
         throw new Error('Message already bound; create a new input')
     }
-    const nextContextId =
-      row.contextId === null || (previous && previous.status === 'reclaimable') ? contextId : row.contextId
+    const stampedContext =
+      row.contextId === null
+        ? undefined
+        : row.contextId === row.inputContextId
+          ? previous
+          : tx
+              .select({ status: agentSessionContextTable.status })
+              .from(agentSessionContextTable)
+              .where(eq(agentSessionContextTable.id, row.contextId))
+              .get()
+    const nextContextId = row.contextId === null || stampedContext?.status === 'reclaimable' ? contextId : row.contextId
     tx.update(sessionMessagesTable)
       .set({
         inputContextId: contextId,
@@ -1581,6 +1807,52 @@ export class AgentSessionMessageService {
       .where(eq(sessionMessagesTable.id, messageId))
       .run()
     return row
+  }
+
+  /** Persist a `data-handoff` part onto an existing user message without duplicating it. */
+  attachContextHandoffPartTx(
+    tx: DbOrTx,
+    sessionId: string,
+    messageId: string,
+    handoff: ContextHandoffPartData
+  ): boolean {
+    const parsed = ContextHandoffPartDataSchema.parse(handoff)
+    this.assertActiveSession(tx, sessionId)
+    const row = this.findExistingMessageRow(tx, sessionId, messageId, true)
+    if (!row) throw DataApiErrorFactory.notFound('Message', messageId)
+    if (row.role !== 'user') throw new Error('Context handoff attachment requires a user message')
+    if (row.data.parts.some((part) => part.type === 'data-handoff')) return false
+
+    const updatedAt = Date.now()
+    const body = MessagePartBody.fromParallel(row.data.parts, row.partIds, undefined, {
+      sessionId,
+      messageId
+    }).appendIfAbsent([[newMessagePartId(), { payload: createContextHandoffPart(parsed), pos: null }]])
+    tx.update(sessionMessagesTable)
+      .set({ updatedAt })
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .run()
+    replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, body, timestampMs: updatedAt })
+    agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+    return true
+  }
+
+  attachContextHandoffPart(sessionId: string, messageId: string, handoff: ContextHandoffPartData): boolean {
+    const attached = application
+      .get('DbService')
+      .withWriteTx((tx) => this.attachContextHandoffPartTx(tx, sessionId, messageId, handoff))
+    if (attached) {
+      agentSessionService.notifyReadModelChange([sessionId], 'projection')
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId },
+          entityIds: [messageId]
+        }
+      ])
+    }
+    return attached
   }
 
   releaseInputBindingTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): boolean {
@@ -1668,15 +1940,38 @@ export class AgentSessionMessageService {
   }
 
   selectBranch(sessionId: string, messageId: string): void {
-    const head = application.get('DbService').withWriteTx((tx) => {
+    const { head, contextUsageCleared } = application.get('DbService').withWriteTx((tx) => {
       this.assertActiveSession(tx, sessionId)
+      const current = tx
+        .select({
+          activeNodeId: sessionTable.activeNodeId,
+          hasContextUsage: sql<number>`CASE WHEN ${sessionTable.contextUsage} IS NOT NULL THEN 1 ELSE 0 END`
+        })
+        .from(sessionTable)
+        .where(eq(sessionTable.id, sessionId))
+        .get()
       const head = this.branchTip(sessionId, messageId, tx)
-      tx.update(sessionTable).set({ activeNodeId: head }).where(eq(sessionTable.id, sessionId)).run()
-      return head
+      const branchChanged = current?.activeNodeId !== head
+      const contextUsageCleared = branchChanged && current?.hasContextUsage === 1
+      tx.update(sessionTable)
+        .set({
+          activeNodeId: head,
+          ...(branchChanged ? { contextUsage: null } : {})
+        })
+        .where(eq(sessionTable.id, sessionId))
+        .run()
+      touchAgentSessionHistoryRevisionTx(tx, sessionId)
+      return { head, contextUsageCleared }
     })
     this.branchSelected.fire({ sessionId, head })
     notifyDataApiDataChange([
-      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } }
+      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } },
+      ...(contextUsageCleared
+        ? [
+            { endpoint: '/agent-sessions/:sessionId' as const, entityIds: [sessionId] },
+            { endpoint: '/agent-sessions/:sessionId/context-usage' as const, routeParams: { sessionId } }
+          ]
+        : [])
     ])
   }
 
@@ -1700,12 +1995,56 @@ export class AgentSessionMessageService {
           anchor: prefixCheckpoints.checkpoints.get(previous.id) ?? snapshot.plan.resolution.boundary?.anchor
         }
       : snapshot.plan.resolution.boundary
+    // Compute the authoritative replacement scope inside the same tx as snapshot.version.
+    const excludedIds = new Set([messageId, ...snapshot.plan.prefixIds])
+    const replacedById = new Map<string, { id: string; role: string; status: string; parentId: string | null }>()
+    const descendants = tx
+      .select({
+        id: sessionMessagesTable.id,
+        role: sessionMessagesTable.role,
+        status: sessionMessagesTable.status,
+        parentId: sessionMessagesTable.parentId
+      })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, messageId))
+        )
+      )
+      .all()
+    for (const row of descendants) {
+      if (!excludedIds.has(row.id)) replacedById.set(row.id, row)
+    }
+    for (const row of snapshot.rows) {
+      if (!excludedIds.has(row.id) && !replacedById.has(row.id)) {
+        replacedById.set(row.id, {
+          id: row.id,
+          role: row.role,
+          status: row.status,
+          parentId: row.parentId
+        })
+      }
+    }
+    const replacedLater = [...replacedById.values()]
+    const only = replacedLater.length === 1 ? replacedLater[0] : undefined
+    const replacementScope: AgentSessionEditReplacementScope =
+      replacedLater.length === 0
+        ? { kind: 'none' }
+        : only &&
+            only.role === 'assistant' &&
+            only.status === 'error' &&
+            only.parentId === messageId &&
+            (!snapshot.user.replyId || only.id === snapshot.user.replyId)
+          ? { kind: 'failed_reply', messageId: only.id }
+          : { kind: 'other' }
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
       environment: snapshot.environment,
       user: snapshot.user,
       version: snapshot.version,
+      replacementScope,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
       prefix,
       checkpoints: prefixCheckpoints.checkpoints,
@@ -1727,41 +2066,23 @@ export class AgentSessionMessageService {
       .where(eq(sessionTable.id, sessionId))
       .get()!
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)
-    if (resolution.kind !== 'ready')
-      throw new AgentSessionEditError(resolution.kind === 'invalid' ? 'invalid_target' : 'checkpoint_unsupported')
+    if (resolution.kind !== 'ready') throw new AgentSessionEditError('invalid_target')
     const rows = readAgentSessionPath(tx, sessionId)
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
-    if (
-      tx
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          or(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              or(
-                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
-                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-              )
-            ),
-            and(
-              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
-              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-            )
-          )
-        )
-        .limit(1)
-        .get()
-    )
-      throw new AgentSessionEditError('busy')
+    if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
+    // Exclude passive contextUsage telemetry so hovering the context meter during edit cannot
+    // cause a spurious history_changed conflict on resend.
+    const { contextUsage: _contextUsage, ...sessionForVersion } = source.session
     return {
       ...source,
       rows,
       user,
       plan: resolution.plan,
-      version: createHash('sha256').update(JSON.stringify({ source, rows })).digest('hex')
+      version: createHash('sha256')
+        .update(JSON.stringify({ source: { ...source, session: sessionForVersion }, rows }))
+        .digest('hex')
     }
   }
 
@@ -1783,19 +2104,41 @@ export class AgentSessionMessageService {
       eq(sessionMessagesTable.sessionId, sessionId),
       inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, plan.targetInputId))
     )
-    const rows = tx.select({ id: sessionMessagesTable.id }).from(sessionMessagesTable).where(replaced).all()
+    const rows = tx
+      .select({
+        id: sessionMessagesTable.id,
+        contextId: sessionMessagesTable.contextId,
+        inputContextId: sessionMessagesTable.inputContextId
+      })
+      .from(sessionMessagesTable)
+      .where(replaced)
+      .all()
+    const truncatedContextIds = new Set<string>()
+    for (const row of rows) {
+      if (row.contextId) truncatedContextIds.add(row.contextId)
+      if (row.inputContextId) truncatedContextIds.add(row.inputContextId)
+    }
     agentSessionContextService.removeRootMessagesTx(
       tx,
       sessionId,
       rows.map((row) => row.id)
     )
+    const prevHistoryMs = readAgentSessionHistoryRevisionMsTx(tx, sessionId)
     tx.update(sessionTable)
-      .set({ activeNodeId: plan.retainedHeadId ?? root })
+      .set({ activeNodeId: plan.retainedHeadId ?? root, contextUsage: null })
       .where(eq(sessionTable.id, sessionId))
       .run()
     tx.delete(sessionMessagesTable).where(replaced).run()
-    for (const row of rows) deleteMessageProvenanceTx(tx, sessionId, row.id)
-    if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
+    deleteMessageProvenancesTx(
+      tx,
+      sessionId,
+      rows.map((row) => row.id)
+    )
+    if (rows.length) {
+      refreshImportedHistoryMessageCountTx(tx, sessionId)
+      touchAgentSessionHistoryRevisionTx(tx, sessionId, { minPreviousMs: prevHistoryMs })
+    }
+    agentSessionContextService.markNativePrefixDivergedTx(tx, sessionId, [...truncatedContextIds])
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
 
@@ -1856,11 +2199,490 @@ export class AgentSessionMessageService {
     return this.applyForkCheckpointsTx(tx, sessionId, messageId, messages).rows
   }
 
+  private fetchRunHistoryRowsByIdsTx(tx: DbOrTx, sessionId: string, ids: readonly string[]): RunHistoryRow[] {
+    if (ids.length === 0) return []
+    const rows: RunHistoryRow[] = []
+    for (let i = 0; i < ids.length; i += SQLITE_INARRAY_CHUNK) {
+      const batch = tx
+        .select(runHistoryRowColumns())
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, ids.slice(i, i + SQLITE_INARRAY_CHUNK)),
+            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+          )
+        )
+        .all()
+      for (const row of batch) rows.push(mapRunHistoryRow(row))
+    }
+    return rows
+  }
+
+  private walkRunHistoryParentsTx(
+    tx: DbOrTx,
+    sessionId: string,
+    startId: string,
+    maxNodes: number
+  ): { rows: RunHistoryRow[]; reachedEnd: boolean } {
+    if (maxNodes <= 0) return { rows: [], reachedEnd: false }
+    const raw = tx.all<{
+      id: string
+      parentId: string | null
+      role: string
+      status: string
+      replyId: string | null
+      pos: number | null
+      contextId: string | null
+      inputContextId: string | null
+      nativeInputId: string | null
+      hasDelivery: number
+      nativePlaced: number | null
+      locallyHandled: number | null
+      importedHistory: number | null
+    }>(sql`
+      WITH RECURSIVE walk(
+        id,
+        parent_id,
+        role,
+        status,
+        reply_id,
+        pos,
+        context_id,
+        input_context_id,
+        native_input_id,
+        has_delivery,
+        native_placed,
+        locally_handled,
+        imported_history,
+        depth
+      ) AS (
+        SELECT
+          id,
+          parent_id,
+          role,
+          status,
+          reply_id,
+          pos,
+          context_id,
+          input_context_id,
+          native_input_id,
+          CASE WHEN delivery IS NOT NULL THEN 1 ELSE 0 END,
+          json_extract(data, '$.nativePlaced'),
+          json_extract(data, '$.locallyHandled'),
+          json_extract(data, '$.importedHistory'),
+          0
+        FROM agent_session_message
+        WHERE session_id = ${sessionId} AND id = ${startId}
+          AND json_extract(data, '$.stagedFollowup') IS NULL
+        UNION ALL
+        SELECT
+          m.id,
+          m.parent_id,
+          m.role,
+          m.status,
+          m.reply_id,
+          m.pos,
+          m.context_id,
+          m.input_context_id,
+          m.native_input_id,
+          CASE WHEN m.delivery IS NOT NULL THEN 1 ELSE 0 END,
+          json_extract(m.data, '$.nativePlaced'),
+          json_extract(m.data, '$.locallyHandled'),
+          json_extract(m.data, '$.importedHistory'),
+          w.depth + 1
+        FROM walk w
+        JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
+        WHERE w.parent_id IS NOT NULL AND w.depth < ${maxNodes - 1}
+      )
+      SELECT
+        id,
+        parent_id AS parentId,
+        role,
+        status,
+        reply_id AS replyId,
+        pos,
+        context_id AS contextId,
+        input_context_id AS inputContextId,
+        native_input_id AS nativeInputId,
+        has_delivery AS hasDelivery,
+        native_placed AS nativePlaced,
+        locally_handled AS locallyHandled,
+        imported_history AS importedHistory
+      FROM walk
+    `)
+    if (raw.length === 0) return { rows: [], reachedEnd: true }
+    const seen = new Set<string>()
+    const rows: RunHistoryRow[] = []
+    let hitCycle = false
+    for (const row of raw) {
+      if (seen.has(row.id)) {
+        hitCycle = true
+        break
+      }
+      seen.add(row.id)
+      rows.push(mapRunHistoryRow(row))
+    }
+    const last = rows.at(-1)
+    const reachedEnd = hitCycle || !last || last.parentId === null || raw.length < maxNodes
+    return { rows, reachedEnd }
+  }
+
+  /**
+   * Resolves fork/edit history boundaries for `messageIds` using a closed local window on the active
+   * branch when provably isolated, falling back to full `readRunHistoryTx` for inactive branches or
+   * globally reordered timelines.
+   */
+  readHistoryBoundariesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]) {
+    if (messageIds.length === 0) return []
+    const uniqueIds = [...new Set(messageIds)]
+    const activeHead = getAgentSessionHead(tx, sessionId)
+    const targetRows = this.fetchRunHistoryRowsByIdsTx(tx, sessionId, uniqueIds)
+    if (targetRows.length === 0) return []
+
+    const windowed = activeHead
+      ? this.tryReadActiveWindowHistoryBoundariesTx(tx, sessionId, activeHead, targetRows, messageIds)
+      : undefined
+    if (windowed) return windowed
+
+    const histories = [this.readRunHistoryTx(tx, sessionId)]
+    return messageIds.flatMap((id) => {
+      for (const history of histories) {
+        const resolved = history.inspect(id)
+        if (resolved) return [resolved]
+      }
+      const history = this.readRunHistoryTx(tx, sessionId, id)
+      histories.push(history)
+      const resolved = history.inspect(id)
+      return resolved ? [resolved] : []
+    })
+  }
+
+  private tryReadActiveWindowHistoryBoundariesTx(
+    tx: DbOrTx,
+    sessionId: string,
+    activeHead: string,
+    targetRows: readonly RunHistoryRow[],
+    messageIds: readonly string[]
+  ) {
+    const token = readBranchCacheToken(tx)
+    const targetIdSet = new Set(targetRows.map((row) => row.id))
+    const windowMap = new Map<string, RunHistoryRow>(targetRows.map((row) => [row.id, row]))
+
+    const findWindowTops = () => {
+      const referencedParents = new Set<string>()
+      for (const row of windowMap.values()) {
+        if (row.parentId && windowMap.has(row.parentId)) referencedParents.add(row.parentId)
+      }
+      return [...windowMap.values()].filter((row) => !referencedParents.has(row.id))
+    }
+
+    // Bridge small parent gaps (e.g. non-adjacent messages in a batch) before locating the window top.
+    for (let gapRound = 0; gapRound < 2; gapRound += 1) {
+      if (findWindowTops().length <= 1) break
+      const missingParents = [
+        ...new Set(
+          [...windowMap.values()].flatMap((row) => (row.parentId && !windowMap.has(row.parentId) ? [row.parentId] : []))
+        )
+      ]
+      if (missingParents.length === 0) break
+      for (const parent of this.fetchRunHistoryRowsByIdsTx(tx, sessionId, missingParents)) {
+        windowMap.set(parent.id, parent)
+      }
+    }
+
+    const initialTops = findWindowTops()
+    if (initialTops.length !== 1) return undefined
+    let topRow = initialTops[0]
+
+    // Verify the window lies on `activeHead`'s branch (0 queries when already verified by pagination).
+    const onActive =
+      topRow.id === activeHead
+        ? 'ancestor'
+        : isAncestorOnAgentSessionPath(tx, sessionId, activeHead, topRow.id, 200, token)
+    if (onActive !== 'ancestor') return undefined
+
+    const traceChainFromTop = (): { ordered: RunHistoryRow[]; complete: boolean } => {
+      const chain: RunHistoryRow[] = []
+      const seen = new Set<string>()
+      let cursor: RunHistoryRow | undefined = topRow
+      while (cursor && !seen.has(cursor.id)) {
+        seen.add(cursor.id)
+        chain.push(cursor)
+        cursor = cursor.parentId ? windowMap.get(cursor.parentId) : undefined
+      }
+      return { ordered: chain.reverse(), complete: chain.length === windowMap.size }
+    }
+
+    if (!traceChainFromTop().complete) return undefined
+
+    // If the newest row is an unplaced-candidate user row without `replyId`, pull its direct branch
+    // child so `legacyInputs` resolution matches the full branch.
+    if (topRow.id !== activeHead && isUnplacedRunInputCandidate(topRow) && !topRow.replyId) {
+      const children = tx
+        .select(runHistoryRowColumns())
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            eq(sessionMessagesTable.parentId, topRow.id),
+            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+          )
+        )
+        .all()
+        .map(mapRunHistoryRow)
+      if (children.length === 1) {
+        if (isAncestorOnAgentSessionPath(tx, sessionId, activeHead, children[0].id, 200, token) !== 'ancestor') {
+          return undefined
+        }
+        windowMap.set(children[0].id, children[0])
+        topRow = children[0]
+      } else if (children.length > 1) {
+        const cached = getVerifiedBranchEntry(tx, sessionId, activeHead, token)
+        const onBranch = children.filter((child) => cached?.ancestors.has(child.id))
+        if (onBranch.length !== 1) return undefined
+        windowMap.set(onBranch[0].id, onBranch[0])
+        topRow = onBranch[0]
+      }
+    }
+
+    const queriedReplyOwners = new Set<string>()
+    let reachedBranchStart = false
+    const MAX_GAP_CONNECT = 64
+
+    for (let round = 0; round < 4; round += 1) {
+      let changed = false
+
+      const missingReplyIds = [
+        ...new Set(
+          [...windowMap.values()].flatMap((row) => (row.replyId && !windowMap.has(row.replyId) ? [row.replyId] : []))
+        )
+      ]
+      if (missingReplyIds.length > 0) {
+        for (const row of this.fetchRunHistoryRowsByIdsTx(tx, sessionId, missingReplyIds)) {
+          windowMap.set(row.id, row)
+          changed = true
+        }
+      }
+
+      const unqueriedAssistants = [...windowMap.values()]
+        .filter((row) => row.role === 'assistant' && !queriedReplyOwners.has(row.id))
+        .map((row) => row.id)
+      if (unqueriedAssistants.length > 0) {
+        for (const id of unqueriedAssistants) queriedReplyOwners.add(id)
+        for (let i = 0; i < unqueriedAssistants.length; i += SQLITE_INARRAY_CHUNK) {
+          const claimers = tx
+            .select(runHistoryRowColumns())
+            .from(sessionMessagesTable)
+            .where(
+              and(
+                eq(sessionMessagesTable.sessionId, sessionId),
+                inArray(sessionMessagesTable.replyId, unqueriedAssistants.slice(i, i + SQLITE_INARRAY_CHUNK)),
+                sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+              )
+            )
+            .all()
+            .map(mapRunHistoryRow)
+          for (const claimer of claimers) {
+            if (windowMap.has(claimer.id)) continue
+            // Skip claimers belonging to inactive sibling branches.
+            if (
+              isAncestorOnAgentSessionPath(tx, sessionId, activeHead, claimer.id, MAX_GAP_CONNECT, token) !== 'ancestor'
+            ) {
+              continue
+            }
+            windowMap.set(claimer.id, claimer)
+            changed = true
+          }
+        }
+      }
+
+      let tops = findWindowTops()
+      if (tops.length > 1) {
+        for (const candidateTop of tops) {
+          if (candidateTop.id === topRow.id) continue
+          const walk = this.walkRunHistoryParentsTx(tx, sessionId, candidateTop.id, MAX_GAP_CONNECT)
+          let connected = false
+          for (const row of walk.rows) {
+            if (windowMap.has(row.id) && row.id !== candidateTop.id) {
+              connected = true
+              break
+            }
+            windowMap.set(row.id, row)
+          }
+          if (!connected) return undefined
+          changed = true
+        }
+        tops = findWindowTops()
+        if (tops.length !== 1) return undefined
+        topRow = tops[0]
+      } else if (tops.length === 1 && tops[0].id !== topRow.id) {
+        topRow = tops[0]
+      }
+
+      const traced = traceChainFromTop()
+      if (!traced.complete) {
+        const chainIds = new Set(traced.ordered.map((row) => row.id))
+        const oldestOnChain = traced.ordered[0]
+        if (!oldestOnChain?.parentId) return undefined
+        const bridge = this.walkRunHistoryParentsTx(tx, sessionId, oldestOnChain.parentId, MAX_GAP_CONNECT)
+        for (const row of bridge.rows) {
+          windowMap.set(row.id, row)
+          if (!chainIds.has(row.id)) changed = true
+          if (traceChainFromTop().complete) break
+        }
+        if (!traceChainFromTop().complete) return undefined
+      }
+
+      const currentOrdered = traceChainFromTop().ordered
+      const protectedIds = new Set<string>(targetIdSet)
+      const targetReplyIds = new Set<string>()
+      for (const row of currentOrdered) {
+        if (targetIdSet.has(row.id)) {
+          if (row.replyId) targetReplyIds.add(row.replyId)
+          if (row.role === 'assistant') targetReplyIds.add(row.id)
+        }
+      }
+      for (const row of currentOrdered) {
+        if (targetReplyIds.has(row.id) || (row.replyId && targetReplyIds.has(row.replyId))) {
+          protectedIds.add(row.id)
+        }
+      }
+      const firstProtectedIndex = currentOrdered.findIndex((row) => protectedIds.has(row.id))
+      const hasPlacedBefore = currentOrdered
+        .slice(0, Math.max(0, firstProtectedIndex))
+        .some((row) => row.role === 'root' || !isUnplacedRunInputCandidate(row))
+
+      const oldest = currentOrdered[0]
+      if (!hasPlacedBefore && !reachedBranchStart && oldest) {
+        if (!oldest.parentId || oldest.role === 'root') {
+          reachedBranchStart = true
+        } else {
+          const walk = this.walkRunHistoryParentsTx(tx, sessionId, oldest.parentId, 16)
+          if (walk.rows.length === 0) {
+            reachedBranchStart = true
+          } else {
+            let foundPlaced = false
+            for (const row of walk.rows) {
+              windowMap.set(row.id, row)
+              changed = true
+              if (row.role === 'root' || !isUnplacedRunInputCandidate(row)) {
+                foundPlaced = true
+                break
+              }
+            }
+            if (walk.reachedEnd && !foundPlaced) {
+              reachedBranchStart = true
+            }
+          }
+        }
+      }
+
+      if (!changed) break
+      if (round === 3) return undefined
+    }
+
+    const finalTrace = traceChainFromTop()
+    if (!finalTrace.complete) return undefined
+    const orderedWindow = finalTrace.ordered
+
+    // Verify `pos` isolation so global `placed.sort` in `orderAgentSessionRuns` cannot move rows across the window.
+    const posRows = orderedWindow.filter((row) => row.pos !== null)
+    const cachedBranch = getVerifiedBranchEntry(tx, sessionId, activeHead, token)
+    const minPosStrictlyAboveTop: number | undefined =
+      topRow.id === activeHead ? Infinity : cachedBranch?.posSuffixMinByBoundary.get(topRow.id)
+
+    if (posRows.length > 0) {
+      if (minPosStrictlyAboveTop === undefined) return undefined
+      let minWinPos = Infinity
+      let maxWinPos = -Infinity
+      for (const row of posRows) {
+        if (row.pos! < minWinPos) minWinPos = row.pos!
+        if (row.pos! > maxWinPos) maxWinPos = row.pos!
+      }
+      if (maxWinPos >= minPosStrictlyAboveTop) return undefined
+
+      const windowIdSet = new Set(orderedWindow.map((row) => row.id))
+      const posRangeFilters = [
+        eq(sessionMessagesTable.sessionId, sessionId),
+        isNotNull(sessionMessagesTable.pos),
+        gte(sessionMessagesTable.pos, minWinPos)
+      ]
+      if (Number.isFinite(minPosStrictlyAboveTop)) {
+        posRangeFilters.push(lt(sessionMessagesTable.pos, minPosStrictlyAboveTop))
+      }
+      const inRange = tx
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(...posRangeFilters))
+        .limit(posRows.length + 1)
+        .all()
+      if (inRange.length > posRows.length || inRange.some((row) => !windowIdSet.has(row.id))) {
+        return undefined
+      }
+    }
+
+    if (minPosStrictlyAboveTop !== undefined) {
+      recordVerifiedBranchAncestors(
+        tx,
+        sessionId,
+        activeHead,
+        orderedWindow.map((row) => row.id),
+        token
+      )
+      const prefixMax: number[] = new Array(orderedWindow.length)
+      let runningMax = -Infinity
+      for (let i = 0; i < orderedWindow.length; i += 1) {
+        const pos = orderedWindow[i].pos
+        if (pos !== null && pos > runningMax) runningMax = pos
+        prefixMax[i] = runningMax
+      }
+      let runningSuffixMin = minPosStrictlyAboveTop
+      const recordLimit = Math.min(orderedWindow.length - 1, 4)
+      for (let i = orderedWindow.length - 1; i >= 0; i -= 1) {
+        if (i <= recordLimit && prefixMax[i] < runningSuffixMin) {
+          recordVerifiedPosSuffix(tx, sessionId, activeHead, orderedWindow[i].id, runningSuffixMin, token)
+        }
+        const pos = orderedWindow[i].pos
+        if (pos !== null && pos < runningSuffixMin) runningSuffixMin = pos
+      }
+    }
+
+    const sessionContextStatuses = tx
+      .select({ id: agentSessionContextTable.id, status: agentSessionContextTable.status })
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+    const hasActiveContext = sessionContextStatuses.some((ctx) => ctx.status === 'active')
+    const branchContext = hasActiveContext
+      ? agentSessionContextService.resolveBranchContextTx(tx, sessionId, activeHead).branchContext?.row
+      : undefined
+    const windowCheckpoints =
+      sessionContextStatuses.length > 0
+        ? agentSessionContextService.listCheckpointsByMessagesTx(
+            tx,
+            sessionId,
+            orderedWindow.map((row) => row.id)
+          )
+        : []
+    const { checkpoints, settledCheckpointIds } = buildRunHistoryCheckpoints(
+      orderedWindow,
+      branchContext,
+      windowCheckpoints
+    )
+    const history = resolveAgentSessionRunHistory(orderedWindow, checkpoints, settledCheckpointIds)
+    return messageIds.flatMap((id) => {
+      const resolved = history.inspect(id)
+      return resolved ? [resolved] : []
+    })
+  }
+
   readRunHistoryTx(tx: DbOrTx, sessionId: string, messageId?: string) {
     const activeHead = getAgentSessionHead(tx, sessionId)
+    // Project only the narrow fields resolveAgentSessionRunHistory inspects (omit searchableText, stats, snapshots, full data/delivery JSON).
     const metadata = (head: string) =>
       tx
-        .select()
+        .select(runHistoryRowColumns())
         .from(sessionMessagesTable)
         .where(
           and(
@@ -1869,6 +2691,7 @@ export class AgentSessionMessageService {
           )
         )
         .all()
+        .map(mapRunHistoryRow)
     let head = activeHead
     let rows = head ? metadata(head) : []
     if (messageId && !rows.some((row) => row.id === messageId)) {
@@ -1881,29 +2704,7 @@ export class AgentSessionMessageService {
       ? agentSessionContextService.resolveBranchContextTx(tx, sessionId, head).branchContext?.row
       : undefined
     const sessionCheckpoints = agentSessionContextService.listCheckpointsBySessionTx(tx, sessionId)
-    const checkpointByPair = new Map<string, unknown>()
-    const statusByContext = new Map<string, string>()
-    for (const entry of sessionCheckpoints) {
-      checkpointByPair.set(`${entry.contextId}:${entry.messageId}`, entry.checkpoint)
-      statusByContext.set(entry.contextId, entry.contextStatus)
-    }
-    const checkpoints = new Map<string, unknown>()
-    const settledCheckpointIds = new Set<string>()
-    for (const row of ordered) {
-      const branchCp =
-        branchContext && statusByContext.get(branchContext.id) === 'active'
-          ? checkpointByPair.get(`${branchContext.id}:${row.id}`)
-          : undefined
-      if (branchCp !== undefined) {
-        checkpoints.set(row.id, branchCp)
-      } else if (row.contextId) {
-        const cp = checkpointByPair.get(`${row.contextId}:${row.id}`)
-        if (cp !== undefined) {
-          if (statusByContext.get(row.contextId) === 'active') checkpoints.set(row.id, cp)
-          else if (statusByContext.get(row.contextId) === 'reclaimable') settledCheckpointIds.add(row.id)
-        }
-      }
-    }
+    const { checkpoints, settledCheckpointIds } = buildRunHistoryCheckpoints(ordered, branchContext, sessionCheckpoints)
     return resolveAgentSessionRunHistory(ordered, checkpoints, settledCheckpointIds)
   }
 
@@ -2084,8 +2885,15 @@ export class AgentSessionMessageService {
       cursor: query.cursor,
       createdAtFrom: query.createdAtFrom,
       cursorConfig: MESSAGE_CURSOR_CONFIG,
-      fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
+      fetchRows: ({ hasIndexedFts, buildConditions, cursor, createdAtFromMs, chunkSize }: SearchFetchContext) => {
         const createdAtCondition = createdAtFromMs !== undefined ? sql`sm.created_at >= ${createdAtFromMs}` : sql`1 = 1`
+        const conditions = buildConditions(sql`sm.searchable_text`, sql`fts.searchable_text`)
+        const ftsJoin = hasIndexedFts ? sql`JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid` : sql``
+        // Pin join order when streaming without FTS MATCH so SQLite walks agent_session_message_created_at_id_idx and early-exits.
+        const sessionJoin =
+          !hasIndexedFts && !query.sessionId
+            ? sql`CROSS JOIN agent_session s ON s.id = sm.session_id`
+            : sql`JOIN agent_session s ON s.id = sm.session_id`
 
         // Reports show only as markers, so search leaves them and their forked copies out.
         return db.all<SessionMessageSearchRow>(sql`
@@ -2099,15 +2907,15 @@ export class AgentSessionMessageService {
             sm.role,
             sm.created_at AS "createdAt"
           FROM agent_session_message sm
-          JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid
-          JOIN agent_session s ON s.id = sm.session_id
+          ${ftsJoin}
+          ${sessionJoin}
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND sm.searchable_text != ''
             AND s.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${messageSessionCondition}
             AND ${createdAtCondition}
-            AND ${sql.join(ftsConditions, sql` AND `)}
+            AND ${sql.join(conditions, sql` AND `)}
             AND ${
               cursor
                 ? sql`(sm.created_at < ${cursor.createdAt} OR (sm.created_at = ${cursor.createdAt} AND sm.id < ${cursor.id}))`
@@ -2115,9 +2923,9 @@ export class AgentSessionMessageService {
             }
           ORDER BY sm.created_at DESC, sm.id DESC
           LIMIT ${chunkSize}
-          OFFSET ${offset}
         `)
       },
+      getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.rowId }),
       getSearchableText: (row) => row.searchableText,
       buildSnippet: buildSearchSnippet,
       mapRow: (row, { snippet }) => ({
@@ -2141,12 +2949,31 @@ export class AgentSessionMessageService {
     const matchQuery = toFtsMatchQuery(query.q)
     const snippetTerms = [...extractMatchTerms(query.q), ...extractShortTerms(query.q)]
 
-    const fetchMatchRows = (shortTerms: string[], chunkLimit: number, offset: number): SessionMessageSearchRow[] => {
+    const scanLimit = Math.max(limit, 20) * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
+    const fastLimit = Math.min(Math.max(limit * 3, 40), scanLimit)
+
+    const dedupeBySession = (candidates: SessionMessageSearchRow[]): SessionMessageSearchRow[] => {
+      const seen = new Set<string>()
+      const distinct: SessionMessageSearchRow[] = []
+      for (const row of candidates) {
+        if (seen.has(row.sessionId)) continue
+        seen.add(row.sessionId)
+        distinct.push(row)
+        if (distinct.length === limit) break
+      }
+      return distinct
+    }
+
+    // Two-stage adaptive dedup: fast bounded fetch first; escalate to single-pass ROW_NUMBER() CTE only if noisy sessions saturate fastLimit.
+    const fetchDistinctMatchRows = (shortTerms: string[]): SessionMessageSearchRow[] => {
       if (!matchQuery) return []
       const shortTermConditions = shortTerms.map(
         (term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`
       )
-      return database.all<SessionMessageSearchRow>(sql`
+      const shortTermSql =
+        shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``
+
+      const fastRows = database.all<SessionMessageSearchRow>(sql`
         SELECT
           sm.id AS "rowId",
           sm.searchable_text AS "searchableText",
@@ -2161,46 +2988,21 @@ export class AgentSessionMessageService {
         JOIN agent_session s ON s.id = sm.session_id
         LEFT JOIN agent a ON a.id = s.agent_id
         WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
-            AND s.deleted_at IS NULL
+          AND s.deleted_at IS NULL
           AND json_extract(sm.data, '$.stagedFollowup') IS NULL
           AND ${agentCondition}
           AND ${addressableCondition}
-          ${shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``}
+          ${shortTermSql}
         ORDER BY bm25(agent_session_message_fts), sm.created_at DESC, sm.id DESC
-        LIMIT ${chunkLimit}
-        OFFSET ${offset}
+        LIMIT ${fastLimit}
       `)
-    }
-
-    const collectDistinctSessions = (
-      fetchRows: (chunkLimit: number, offset: number) => SessionMessageSearchRow[]
-    ): SessionMessageSearchRow[] => {
-      const rows: SessionMessageSearchRow[] = []
-      const seenSessionIds = new Set<string>()
-      const chunkLimit = Math.max(limit, 20)
-      const scanLimit = chunkLimit * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
-      let offset = 0
-      while (rows.length < limit && offset < scanLimit) {
-        const chunk = fetchRows(Math.min(chunkLimit, scanLimit - offset), offset)
-        for (const row of chunk) {
-          if (seenSessionIds.has(row.sessionId)) continue
-          seenSessionIds.add(row.sessionId)
-          rows.push(row)
-          if (rows.length === limit) break
-        }
-        if (chunk.length < chunkLimit) break
-        offset += chunk.length
+      const fastDistinct = dedupeBySession(fastRows)
+      if (fastDistinct.length >= limit || fastRows.length < fastLimit || fastLimit >= scanLimit) {
+        return fastDistinct
       }
-      return rows
-    }
 
-    let rows: SessionMessageSearchRow[]
-    if (needsLikeFallback(query.q)) {
-      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
-      if (terms.length === 0) return []
-      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
-      rows = collectDistinctSessions((chunkLimit, offset) =>
-        database.all<SessionMessageSearchRow>(sql`
+      return database.all<SessionMessageSearchRow>(sql`
+        WITH ranked_candidates AS (
           SELECT
             sm.id AS "rowId",
             sm.searchable_text AS "searchableText",
@@ -2209,7 +3011,52 @@ export class AgentSessionMessageService {
             s.agent_id AS "agentId",
             a.name AS "agentName",
             sm.role,
-            sm.created_at AS "createdAt"
+            sm.created_at AS "createdAt",
+            bm25(agent_session_message_fts) AS "rankScore"
+          FROM agent_session_message_fts
+          JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
+          JOIN agent_session s ON s.id = sm.session_id
+          LEFT JOIN agent a ON a.id = s.agent_id
+          WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
+            AND s.deleted_at IS NULL
+            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+            AND ${agentCondition}
+            AND ${addressableCondition}
+            ${shortTermSql}
+          ORDER BY "rankScore", sm.created_at DESC, sm.id DESC
+          LIMIT ${scanLimit}
+        ),
+        deduped AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (PARTITION BY "sessionId" ORDER BY "rankScore", "createdAt" DESC, "rowId" DESC) AS rn
+          FROM ranked_candidates
+        )
+        SELECT "rowId", "searchableText", "sessionId", "sessionName", "agentId", "agentName", role, "createdAt"
+        FROM deduped
+        WHERE rn = 1
+        ORDER BY "rankScore", "createdAt" DESC, "rowId" DESC
+        LIMIT ${limit}
+      `)
+    }
+
+    let rows: SessionMessageSearchRow[]
+    if (needsLikeFallback(query.q)) {
+      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
+      if (terms.length === 0) return []
+      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
+      rows = database.all<SessionMessageSearchRow>(sql`
+        WITH ranked_candidates AS (
+          SELECT
+            sm.id AS "rowId",
+            sm.searchable_text AS "searchableText",
+            sm.session_id AS "sessionId",
+            s.name AS "sessionName",
+            s.agent_id AS "agentId",
+            a.name AS "agentName",
+            sm.role,
+            sm.created_at AS "createdAt",
+            length(sm.searchable_text) AS "textLen"
           FROM agent_session_message sm
           JOIN agent_session s ON s.id = sm.session_id
           LEFT JOIN agent a ON a.id = s.agent_id
@@ -2218,20 +3065,30 @@ export class AgentSessionMessageService {
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
-          ORDER BY length(sm.searchable_text), sm.created_at DESC, sm.id DESC
-          LIMIT ${chunkLimit}
-          OFFSET ${offset}
-        `)
-      )
+          ORDER BY "textLen", sm.created_at DESC, sm.id DESC
+          LIMIT ${scanLimit}
+        ),
+        deduped AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (PARTITION BY "sessionId" ORDER BY "textLen", "createdAt" DESC, "rowId" DESC) AS rn
+          FROM ranked_candidates
+        )
+        SELECT "rowId", "searchableText", "sessionId", "sessionName", "agentId", "agentName", role, "createdAt"
+        FROM deduped
+        WHERE rn = 1
+        ORDER BY "textLen", "createdAt" DESC, "rowId" DESC
+        LIMIT ${limit}
+      `)
       return rows.map((row) =>
         mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
       )
     }
 
     const shortTerms = extractShortTerms(query.q)
-    rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows(shortTerms, chunkLimit, offset))
+    rows = fetchDistinctMatchRows(shortTerms)
     if (rows.length === 0 && shortTerms.length > 0) {
-      rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows([], chunkLimit, offset))
+      rows = fetchDistinctMatchRows([])
     }
     return rows.map((row) =>
       mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, snippetTerms, 'substring'))
@@ -2328,6 +3185,34 @@ export class AgentSessionMessageService {
     }
   }
 
+  /** Highest persisted message timestamp for one session, used as its transcript history revision. */
+  getHistoryRevisionTimestamp(sessionId: string): number | undefined {
+    return readAgentSessionHistoryRevisionMsTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  /** Batch lookup of persisted transcript history revision timestamps across sessions. */
+  getHistoryRevisionTimestamps(sessionIds: readonly string[]): Map<string, number> {
+    const uniqueIds = [...new Set(sessionIds)]
+    if (uniqueIds.length === 0) return new Map()
+    const db = application.get('DbService').getDb()
+    const result = new Map<string, number>()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = db
+        .select({
+          sessionId: sessionMessagesTable.sessionId,
+          maxUpdatedAt: sql<number | null>`max(${sessionMessagesTable.updatedAt})`
+        })
+        .from(sessionMessagesTable)
+        .where(inArray(sessionMessagesTable.sessionId, idChunk))
+        .groupBy(sessionMessagesTable.sessionId)
+        .all()
+      for (const row of rows) {
+        if (row.maxUpdatedAt !== null) result.set(row.sessionId, row.maxUpdatedAt)
+      }
+    }
+    return result
+  }
+
   /** Active-path message IDs and revisions updated strictly after `updatedAfterMs`, regardless of depth. */
   listUpdatedMessageRevisions(
     sessionId: string,
@@ -2377,6 +3262,146 @@ export class AgentSessionMessageService {
   }
 
   /**
+   * Bounded O(limit) page reader for non-imported sessions. Walks only `limit + 2` parent links
+   * and verifies via `session_created_id_idx` that no unwalked row can precede the page cutoff;
+   * returns `undefined` to fall back to the full recursive CTE if ordering or branching diverges.
+   */
+  private tryListOrdinaryPageFast(
+    database: DbOrTx,
+    sessionId: string,
+    head: string,
+    limit: number,
+    ordinaryCursor: { key: number; id: string } | null,
+    anchor?: { id: string; createdAt: number }
+  ): { pageRows: Array<{ id: string; parentId: string | null; createdAt: number }>; hasNext: boolean } | undefined {
+    const token = readBranchCacheToken(database)
+
+    if (!ordinaryCursor) {
+      const walk = walkAgentSessionPathOrderChunk(database, sessionId, head, limit + 2, true)
+      if (walk.rows.length === 0) return { pageRows: [], hasNext: false }
+      const walkedIds = new Set(walk.rows.map((row) => row.id))
+      const matching = walk.rows
+        .filter((row) => row.role !== 'root' && (!anchor || compareCreatedIdAsc(row, anchor) <= 0))
+        .sort((a, b) => compareCreatedIdAsc(b, a))
+
+      if (walk.reachedEnd) {
+        recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+        return { pageRows: matching.slice(0, limit), hasNext: matching.length > limit }
+      }
+      if (matching.length <= limit) return undefined
+
+      const pageRows = matching.slice(0, limit)
+      const cutoff = pageRows[limit - 1]
+      const verifyFilters = [
+        eq(sessionMessagesTable.sessionId, sessionId),
+        ne(sessionMessagesTable.role, 'root'),
+        gte(sessionMessagesTable.createdAt, cutoff.createdAt),
+        or(
+          gt(sessionMessagesTable.createdAt, cutoff.createdAt),
+          and(eq(sessionMessagesTable.createdAt, cutoff.createdAt), gt(sessionMessagesTable.id, cutoff.id))
+        )!
+      ]
+      if (anchor) {
+        verifyFilters.push(
+          lte(sessionMessagesTable.createdAt, anchor.createdAt),
+          or(
+            lt(sessionMessagesTable.createdAt, anchor.createdAt),
+            and(eq(sessionMessagesTable.createdAt, anchor.createdAt), lte(sessionMessagesTable.id, anchor.id))
+          )!
+        )
+      }
+      const higherRows = database
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(...verifyFilters))
+        .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+        .limit(walkedIds.size + 1)
+        .all()
+      if (higherRows.length > walkedIds.size || higherRows.some((row) => !walkedIds.has(row.id))) {
+        return undefined
+      }
+      recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+      return { pageRows, hasNext: true }
+    }
+
+    const cursorRow = database
+      .select({
+        id: sessionMessagesTable.id,
+        parentId: sessionMessagesTable.parentId,
+        role: sessionMessagesTable.role,
+        createdAt: sessionMessagesTable.createdAt
+      })
+      .from(sessionMessagesTable)
+      .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, ordinaryCursor.id)))
+      .get()
+    if (!cursorRow || cursorRow.role === 'root' || cursorRow.createdAt !== ordinaryCursor.key) {
+      return undefined
+    }
+
+    const ancestry = isAncestorOnAgentSessionPath(database, sessionId, head, cursorRow.id, 2000, token)
+    if (ancestry !== 'ancestor') return undefined
+
+    const walk = cursorRow.parentId
+      ? walkAgentSessionPathOrderChunk(database, sessionId, cursorRow.parentId, limit + 2, false)
+      : { rows: [], reachedEnd: true }
+    const walkedIds = new Set(walk.rows.map((row) => row.id))
+    const cursorBoundary = { createdAt: ordinaryCursor.key, id: ordinaryCursor.id }
+    const matching = walk.rows
+      .filter((row) => row.role !== 'root' && compareCreatedIdAsc(row, cursorBoundary) < 0)
+      .sort((a, b) => compareCreatedIdAsc(b, a))
+
+    const upperFilters = [
+      eq(sessionMessagesTable.sessionId, sessionId),
+      ne(sessionMessagesTable.role, 'root'),
+      lte(sessionMessagesTable.createdAt, ordinaryCursor.key),
+      or(
+        lt(sessionMessagesTable.createdAt, ordinaryCursor.key),
+        and(eq(sessionMessagesTable.createdAt, ordinaryCursor.key), lt(sessionMessagesTable.id, ordinaryCursor.id))
+      )!
+    ]
+
+    if (walk.reachedEnd) {
+      const belowCursor = database
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(...upperFilters))
+        .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+        .limit(walkedIds.size + 1)
+        .all()
+      if (belowCursor.length > walkedIds.size || belowCursor.some((row) => !walkedIds.has(row.id))) {
+        return undefined
+      }
+      recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+      return { pageRows: matching.slice(0, limit), hasNext: matching.length > limit }
+    }
+    if (matching.length <= limit) return undefined
+
+    const pageRows = matching.slice(0, limit)
+    const cutoff = pageRows[limit - 1]
+    const inBand = database
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          ...upperFilters,
+          gte(sessionMessagesTable.createdAt, cutoff.createdAt),
+          or(
+            gt(sessionMessagesTable.createdAt, cutoff.createdAt),
+            and(eq(sessionMessagesTable.createdAt, cutoff.createdAt), gt(sessionMessagesTable.id, cutoff.id))
+          )
+        )
+      )
+      .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+      .limit(walkedIds.size + 1)
+      .all()
+    if (inBand.length > walkedIds.size || inBand.some((row) => !walkedIds.has(row.id))) {
+      return undefined
+    }
+    recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+    return { pageRows, hasNext: true }
+  }
+
+  /**
    * Cursor-paginated message read. Walks newest-first; an absent cursor
    * returns the most recent page, each `nextCursor` walks one page older.
    * WorkBuddy cursors preserve the imported prefix independently of timestamps.
@@ -2390,14 +3415,20 @@ export class AgentSessionMessageService {
     this.assertActiveSession(database, sessionId)
 
     const limit = Math.min(options.limit ?? AGENT_SESSION_MESSAGES_DEFAULT_LIMIT, AGENT_SESSION_MESSAGES_MAX_LIMIT)
-    const ordering = sessionMessageOrdering(database, sessionId, 'desc')
-    const cursor = ordering.fromCursor(options.cursor)
+    const provenanceInfo = inspectSessionProvenance(database, sessionId)
+    const ordering = sessionMessageOrdering(database, sessionId, 'desc', provenanceInfo.hasOrdered)
+    const ordinaryCursor = !ordering.hasHistory ? ordering.decodeOrdinaryCursor(options.cursor) : null
+    const cursor = ordering.hasHistory
+      ? ordering.fromCursor(options.cursor)
+      : ordinaryCursor
+        ? ordering.whereOrdinaryCursor(ordinaryCursor)
+        : undefined
     const [anchor] = options.messageId
       ? database
           .select({
             id: sessionMessagesTable.id,
             createdAt: sessionMessagesTable.createdAt,
-            provenance: messageProvenanceSql()
+            ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
           })
           .from(sessionMessagesTable)
           .where(
@@ -2418,68 +3449,127 @@ export class AgentSessionMessageService {
     }
 
     const head = anchor?.id ?? getAgentSessionHead(database, sessionId)
-    const filters = [
-      eq(sessionMessagesTable.sessionId, sessionId),
-      ne(sessionMessagesTable.role, 'root'),
-      head ? inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)) : sql`0`
-    ]
-    if (cursor) {
-      filters.push(cursor)
-    } else if (anchor) {
-      filters.push(ordering.whereRow(anchor, true))
+    if (!head) return { items: [], nextCursor: undefined }
+
+    const buildPathFilters = () => {
+      const result = [
+        eq(sessionMessagesTable.sessionId, sessionId),
+        ne(sessionMessagesTable.role, 'root'),
+        inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head))
+      ]
+      if (cursor) {
+        result.push(cursor)
+      } else if (anchor) {
+        result.push(ordering.whereRow(anchor, true))
+      }
+      return result
     }
 
-    const rows = database
-      .select({
-        id: sessionMessagesTable.id,
-        parentId: sessionMessagesTable.parentId,
-        createdAt: sessionMessagesTable.createdAt,
-        provenance: messageProvenanceSql()
-      })
-      .from(sessionMessagesTable)
-      .where(and(...filters))
-      .orderBy(...ordering.orderBy)
-      .limit(limit + 1)
-      .all()
+    let pageRows: Array<{
+      id: string
+      parentId: string | null
+      createdAt: number
+      provenance?: MessageProvenance | null
+    }>
+    let hasNext: boolean
 
-    const hasNext = rows.length > limit
-    const pageRows = hasNext ? rows.slice(0, limit) : rows
-    const readRow = database
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(eq(sessionMessagesTable.id, sql.placeholder('id')))
-      .prepare()
-    let selectedRows = pageRows.map(({ id }) => readRow.get({ id })!)
-    const ownerIds = [...new Set(selectedRows.flatMap((row) => (row.replyId ? [row.replyId] : [])))]
+    const fastPage = !ordering.hasHistory
+      ? this.tryListOrdinaryPageFast(database, sessionId, head, limit, ordinaryCursor, anchor)
+      : undefined
+    if (fastPage) {
+      pageRows = fastPage.pageRows
+      hasNext = fastPage.hasNext
+    } else {
+      const filters = buildPathFilters()
+      const rows = database
+        .select({
+          id: sessionMessagesTable.id,
+          parentId: sessionMessagesTable.parentId,
+          createdAt: sessionMessagesTable.createdAt,
+          ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+        })
+        .from(sessionMessagesTable)
+        .where(and(...filters))
+        .orderBy(...ordering.orderBy)
+        .limit(limit + 1)
+        .all()
+      hasNext = rows.length > limit
+      pageRows = hasNext ? rows.slice(0, limit) : rows
+    }
+
+    const pageRowIds = pageRows.map(({ id }) => id)
+    const rowsById = new Map<string, SessionMessageRow>()
+    for (let i = 0; i < pageRowIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const batch = database
+        .select({
+          ...getTableColumns(sessionMessagesTable),
+          ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+        })
+        .from(sessionMessagesTable)
+        .where(inArray(sessionMessagesTable.id, pageRowIds.slice(i, i + SQLITE_INARRAY_CHUNK)))
+        .all()
+      for (const row of batch) rowsById.set(row.id, row)
+    }
+    let selectedRows = pageRows.map(({ id }) => rowsById.get(id)!)
+    const missingOwnerIds = [
+      ...new Set(selectedRows.flatMap((row) => (row.replyId && !rowsById.has(row.replyId) ? [row.replyId] : [])))
+    ]
     const pageTail = pageRows.at(-1)
-    const owner =
-      hasNext && pageTail && ownerIds.length
-        ? database
+    let owner: { id: string; createdAt: number; provenance?: MessageProvenance | null } | undefined
+    if (hasNext && pageTail && missingOwnerIds.length > 0) {
+      const ascOrder = sessionMessageOrdering(database, sessionId, 'asc', provenanceInfo.hasOrdered).orderBy
+      // Pre-check missing replyId rows by PK so pages whose replies are newer (or off-page) skip the path CTE.
+      const candidateOwner = database
+        .select({
+          id: sessionMessagesTable.id,
+          createdAt: sessionMessagesTable.createdAt,
+          ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+        })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, missingOwnerIds),
+            eq(sessionMessagesTable.role, 'assistant'),
+            ordering.whereRow(pageTail),
+            ...(cursor ? [cursor] : anchor ? [ordering.whereRow(anchor, true)] : [])
+          )
+        )
+        .orderBy(...ascOrder)
+        .limit(1)
+        .get()
+      if (candidateOwner) {
+        const filters = buildPathFilters()
+        owner = database
+          .select({
+            id: sessionMessagesTable.id,
+            createdAt: sessionMessagesTable.createdAt,
+            ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              ...filters,
+              inArray(sessionMessagesTable.id, missingOwnerIds),
+              eq(sessionMessagesTable.role, 'assistant'),
+              ordering.whereRow(pageTail)
+            )
+          )
+          .orderBy(...ascOrder)
+          .limit(1)
+          .get()
+        if (owner) {
+          selectedRows = database
             .select({
-              id: sessionMessagesTable.id,
-              createdAt: sessionMessagesTable.createdAt,
-              provenance: messageProvenanceSql()
+              ...getTableColumns(sessionMessagesTable),
+              ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
             })
             .from(sessionMessagesTable)
-            .where(
-              and(
-                ...filters,
-                inArray(sessionMessagesTable.id, ownerIds),
-                eq(sessionMessagesTable.role, 'assistant'),
-                ordering.whereRow(pageTail)
-              )
-            )
-            .orderBy(...sessionMessageOrdering(database, sessionId, 'asc').orderBy)
-            .limit(1)
-            .get()
-        : undefined
-    if (owner) {
-      selectedRows = database
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(and(...filters, not(ordering.whereRow(owner))))
-        .orderBy(...ordering.orderBy)
-        .all()
+            .where(and(...filters, not(ordering.whereRow(owner))))
+            .orderBy(...ordering.orderBy)
+            .all()
+        }
+      }
     }
     const storedRows = attachAgentSessionMessagePartsTx(database, selectedRows, options.deferToolOutputs)
     const tail = selectedRows.at(-1)
@@ -2649,6 +3739,116 @@ export class AgentSessionMessageService {
     )
   }
 
+  /**
+   * Lists persisted `approval-requested` parts across active conversation sessions whose owning agent is active.
+   * Uses the literal predicate so SQLite resolves the query through `agent_session_message_part_approval_requested_idx`.
+   */
+  listPendingApprovalParts(filter?: {
+    agentId?: string
+    sessionIds?: readonly string[]
+    limit?: number
+  }): PendingApprovalPartRow[] {
+    if (filter?.sessionIds && filter.sessionIds.length === 0) return []
+    const database = application.get('DbService').getDb()
+    const queryChunk = (sessionIdChunk?: readonly string[]) => {
+      const conditions: SQL[] = [
+        sql`json_extract(${sessionMessagePartsTable.payload}, '$.state') = 'approval-requested'`,
+        eq(sessionTable.type, 'conversation'),
+        isNull(sessionTable.deletedAt),
+        isNotNull(sessionTable.agentId)
+      ]
+      if (filter?.agentId) conditions.push(eq(sessionTable.agentId, filter.agentId))
+      if (sessionIdChunk) conditions.push(inArray(sessionMessagesTable.sessionId, [...sessionIdChunk]))
+
+      const baseQuery = database
+        .select({
+          sessionId: sessionTable.id,
+          agentId: agentTable.id,
+          sessionName: sessionTable.name,
+          sessionUpdatedAt: sessionTable.updatedAt,
+          messageId: sessionMessagesTable.id,
+          messageUpdatedAt: sessionMessagesTable.updatedAt,
+          partId: sessionMessagePartsTable.id,
+          payload: sessionMessagePartsTable.payload,
+          createdAt: sessionMessagePartsTable.createdAt
+        })
+        .from(sessionMessagePartsTable)
+        .innerJoin(sessionMessagesTable, eq(sessionMessagesTable.id, sessionMessagePartsTable.messageId))
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .innerJoin(agentTable, and(eq(agentTable.id, sessionTable.agentId), isNull(agentTable.deletedAt)))
+        .where(and(...conditions))
+        .orderBy(desc(sessionMessagePartsTable.createdAt), asc(sessionMessagePartsTable.id))
+
+      return filter?.limit !== undefined && !sessionIdChunk ? baseQuery.limit(filter.limit).all() : baseQuery.all()
+    }
+
+    const rawRows = filter?.sessionIds
+      ? chunk([...new Set(filter.sessionIds)], SQLITE_INARRAY_CHUNK).flatMap((idChunk) => queryChunk(idChunk))
+      : queryChunk()
+
+    const results: PendingApprovalPartRow[] = []
+    for (const row of rawRows) {
+      const part = row.payload
+      if (!isToolUIPart(part) || part.state !== 'approval-requested' || !part.approval?.id) continue
+      results.push({
+        sessionId: row.sessionId,
+        agentId: row.agentId,
+        sessionName: row.sessionName,
+        sessionUpdatedAt: row.sessionUpdatedAt,
+        messageId: row.messageId,
+        messageUpdatedAt: row.messageUpdatedAt,
+        partId: row.partId,
+        approvalId: part.approval.id,
+        part,
+        createdAt: row.createdAt
+      })
+    }
+    if (filter?.sessionIds && filter.limit !== undefined) {
+      results.sort((a, b) => b.createdAt - a.createdAt || (a.partId < b.partId ? -1 : a.partId > b.partId ? 1 : 0))
+      return results.slice(0, filter.limit)
+    }
+    return results
+  }
+
+  /** Batch-lookup pending approval IDs grouped by sessionId for paginated session summaries. */
+  listPendingApprovalIdsBySessionIds(sessionIds: readonly string[]): Map<string, Set<string>> {
+    const uniqueIds = [...new Set(sessionIds)]
+    const bySession = new Map<string, Set<string>>()
+    if (uniqueIds.length === 0) return bySession
+    const database = application.get('DbService').getDb()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = database
+        .select({
+          sessionId: sessionTable.id,
+          approvalId: sql<string | null>`json_extract(${sessionMessagePartsTable.payload}, '$.approval.id')`
+        })
+        .from(sessionMessagePartsTable)
+        .innerJoin(sessionMessagesTable, eq(sessionMessagesTable.id, sessionMessagePartsTable.messageId))
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .innerJoin(agentTable, and(eq(agentTable.id, sessionTable.agentId), isNull(agentTable.deletedAt)))
+        .where(
+          and(
+            sql`json_extract(${sessionMessagePartsTable.payload}, '$.state') = 'approval-requested'`,
+            inArray(sessionMessagesTable.sessionId, idChunk),
+            eq(sessionTable.type, 'conversation'),
+            isNull(sessionTable.deletedAt),
+            isNotNull(sessionTable.agentId)
+          )
+        )
+        .all()
+      for (const row of rows) {
+        if (!row.approvalId) continue
+        let ids = bySession.get(row.sessionId)
+        if (!ids) {
+          ids = new Set<string>()
+          bySession.set(row.sessionId, ids)
+        }
+        ids.add(row.approvalId)
+      }
+    }
+    return bySession
+  }
+
   deleteSessionMessage(sessionId: string, messageId: string): void {
     if (!messageId) {
       throw DataApiErrorFactory.validation({ messageId: ['must not be empty'] })
@@ -2669,8 +3869,12 @@ export class AgentSessionMessageService {
         : []),
       ...(result.hasLocalSessionCost
         ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+        : []),
+      ...(result.hasLocalTurnUsage || result.hasUsageRecord
+        ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
         : [])
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   getSessionMessage(
@@ -2759,7 +3963,7 @@ export class AgentSessionMessageService {
         and(
           eq(parts.sessionId, sessionId),
           sql`(${parts.type} = 'dynamic-tool' OR ${parts.type} LIKE 'tool-%')`,
-          sql`json_extract(${parts.payload}, '$.toolCallId') = ${toolCallId}`
+          sql`${parts.payload} ->> '$.toolCallId' = ${toolCallId}`
         )
       )
       .all()
@@ -2783,6 +3987,9 @@ export class AgentSessionMessageService {
         state: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.state') END`,
         approvalId: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.id') END`,
         approved: sql<0 | 1 | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.approved') END`,
+        approvalReason: sql<
+          string | null
+        >`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.reason') END`,
         taskToolUseId: sql<
           string | null
         >`CASE WHEN ${task} THEN json_extract(${parts.payload}, '$.data.toolUseId') END`,
@@ -2905,7 +4112,7 @@ export class AgentSessionMessageService {
       .where(
         and(
           eq(sessionMessagesTable.sessionId, sessionId),
-          sql`json_type(${sessionMessagesTable.data}, '$.localSessionCost') = 'object'`
+          sql`json_valid(${sessionMessagesTable.data}) AND json_type(${sessionMessagesTable.data}, '$.localSessionCost') = 'object'`
         )
       )
       .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
@@ -2998,13 +4205,16 @@ export class AgentSessionMessageService {
     tx: DbOrTx,
     sessionId: string,
     messageId: string
-  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean } {
+  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean; hasUsageRecord?: boolean } {
     const existing = tx
       .select({
         role: sessionMessagesTable.role,
         parentId: sessionMessagesTable.parentId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
+        status: sessionMessagesTable.status,
+        replyId: sessionMessagesTable.replyId,
+        nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
         localTurnUsageType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localTurnUsage')`,
         localSessionCostType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localSessionCost')`
       })
@@ -3027,8 +4237,24 @@ export class AgentSessionMessageService {
       )
       .limit(1)
       .get()
+    // A paused user row records withdrawal before receipt. Keep uncertain submissions
+    // and legacy parent-only replies locked even when there is no timeline position.
     if (existing?.inputContextId || ownsPendingReply) {
-      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      const withdrawn =
+        !ownsPendingReply &&
+        existing?.role === 'user' &&
+        existing.status === 'paused' &&
+        existing.deliveryStatus === null &&
+        existing.replyId === null &&
+        !existing.nativePlaced &&
+        !this.replyTo(sessionId, messageId, tx)
+      if (
+        !withdrawn ||
+        !existing.inputContextId ||
+        !this.releaseInputBindingTx(tx, sessionId, messageId, existing.inputContextId)
+      ) {
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
     }
     this.invalidateForkPrefixTx(tx, sessionId, messageId)
     if (existing) {
@@ -3042,6 +4268,7 @@ export class AgentSessionMessageService {
         .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.activeNodeId, messageId)))
         .run()
     }
+    const prevHistoryMs = readAgentSessionHistoryRevisionMsTx(tx, sessionId)
     const result = tx
       .delete(sessionMessagesTable)
       .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
@@ -3049,11 +4276,21 @@ export class AgentSessionMessageService {
     if (result.changes) {
       deleteMessageProvenanceTx(tx, sessionId, messageId)
       refreshImportedHistoryMessageCountTx(tx, sessionId)
+      touchAgentSessionHistoryRevisionTx(tx, sessionId, { minPreviousMs: prevHistoryMs })
     }
+    const hasUsageRecord =
+      result.changes > 0 &&
+      tx
+        .select({ id: aiUsageRecordTable.id })
+        .from(aiUsageRecordTable)
+        .where(and(eq(aiUsageRecordTable.messageKind, 'agent-session'), eq(aiUsageRecordTable.messageId, messageId)))
+        .limit(1)
+        .get() !== undefined
     return {
       rowsAffected: result.changes,
       hasLocalTurnUsage: existing?.localTurnUsageType === 'object',
-      hasLocalSessionCost: existing?.localSessionCostType === 'object'
+      hasLocalSessionCost: existing?.localSessionCostType === 'object',
+      hasUsageRecord
     }
   }
 
@@ -3101,11 +4338,13 @@ export class AgentSessionMessageService {
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
-    sessionIds: string[] = []
+    sessionIds: string[] = [],
+    sentinelKey: TerminalSentinelKey = 'turn.orphaned_by_restart'
   ): void {
     if (messages.length === 0) return
     const reclaimed = application.get('DbService').withWriteTx((tx) => {
       const updatedAt = Date.now()
+      const legacyCrashedSessionIds = new Set<string>()
       for (const message of messages) {
         const [existing] = attachAgentSessionMessagePartsTx(
           tx,
@@ -3113,6 +4352,7 @@ export class AgentSessionMessageService {
             .select({
               id: sessionMessagesTable.id,
               sessionId: sessionMessagesTable.sessionId,
+              contextId: sessionMessagesTable.contextId,
               data: sessionMessagesTable.data
             })
             .from(sessionMessagesTable)
@@ -3120,7 +4360,31 @@ export class AgentSessionMessageService {
             .all()
         )
         if (!existing) continue
-        const incomingBody = MessagePartBody.fromFreshParts(message.data.parts ?? [])
+        if (existing.contextId) {
+          // Only a crashed turn already bound to an active legacy context (no input_context_id)
+          // leaves external CLI state untrusted (#18281); pre-start placeholders must not invalidate
+          // clean migrated or forked active contexts.
+          const isUntrustedLegacyContext = tx
+            .select({ id: agentSessionContextTable.id })
+            .from(agentSessionContextTable)
+            .where(
+              and(
+                eq(agentSessionContextTable.id, existing.contextId),
+                eq(agentSessionContextTable.sessionId, existing.sessionId),
+                eq(agentSessionContextTable.status, 'active'),
+                sql`NOT EXISTS (
+                  SELECT 1 FROM agent_session_message AS m
+                  WHERE m.session_id = ${agentSessionContextTable.sessionId}
+                    AND m.input_context_id = ${agentSessionContextTable.id}
+                )`
+              )
+            )
+            .limit(1)
+            .get()
+          if (isUntrustedLegacyContext) legacyCrashedSessionIds.add(existing.sessionId)
+        }
+        const incomingParts = attachTerminalSentinelPart(message.data.parts, sentinelKey)
+        const incomingBody = MessagePartBody.fromFreshParts(incomingParts)
         const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(
           existing.sessionId,
           message.id,
@@ -3139,9 +4403,10 @@ export class AgentSessionMessageService {
         })
         syncMessageToolOutputsTx(tx, existing.sessionId, message.id, offloaded, retainedArchiveKeys, true, updatedAt)
       }
-      if (sessionIds.length === 0) return []
+      const discardSessionIds = [...new Set(sessionIds)].filter((id) => legacyCrashedSessionIds.has(id))
+      if (discardSessionIds.length === 0) return []
       const updatedContexts: AgentSessionContextRow[] = []
-      for (const idChunk of chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK)) {
+      for (const idChunk of chunk(discardSessionIds, SQLITE_INARRAY_CHUNK)) {
         updatedContexts.push(
           ...tx
             .update(agentSessionContextTable)
@@ -3172,11 +4437,37 @@ export class AgentSessionMessageService {
   }
 
   /** Best-effort terminalization after a live assistant persistence failure. */
-  markAssistantMessageTerminalError(sessionId: string, messageId: string): void {
+  markAssistantMessageTerminalError(
+    sessionId: string,
+    messageId: string,
+    reason: TerminalSentinelKey | SerializedError = 'turn.persist_failed'
+  ): void {
     const changed = application.get('DbService').withWriteTx((tx) => {
+      const [existing] = attachAgentSessionMessagePartsTx(
+        tx,
+        tx
+          .select({
+            id: sessionMessagesTable.id,
+            sessionId: sessionMessagesTable.sessionId,
+            data: sessionMessagesTable.data
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.sessionId, sessionId),
+              eq(sessionMessagesTable.id, messageId),
+              eq(sessionMessagesTable.role, 'assistant'),
+              eq(sessionMessagesTable.status, 'pending')
+            )
+          )
+          .all(),
+        true
+      )
+      if (!existing) return 0
+      const updatedAt = Date.now()
       const result = tx
         .update(sessionMessagesTable)
-        .set({ status: 'error', updatedAt: Date.now() })
+        .set({ status: 'error', updatedAt })
         .where(
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
@@ -3186,9 +4477,25 @@ export class AgentSessionMessageService {
           )
         )
         .run()
-      return result
+      if (result.changes > 0) {
+        const nextParts = attachErrorPartIfMissing(existing.data.parts, reason)
+        if (nextParts.length !== existing.data.parts.length) {
+          const entries: MessagePartEntry[] = existing.data.parts.map((payload, index) => [
+            asMessagePartId(existing.partIds![index]),
+            { payload, pos: existing.partPositions?.[index] ?? null }
+          ])
+          entries.push([newMessagePartId(), { payload: nextParts.at(-1)!, pos: null }])
+          replaceAgentSessionMessagePartsTx(tx, {
+            sessionId,
+            messageId,
+            body: MessagePartBody.fromEntries(entries, { sessionId, messageId }),
+            timestampMs: updatedAt
+          })
+        }
+      }
+      return result.changes
     })
-    if (changed.changes > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
+    if (changed > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
   }
 
   protectNativeFollowupFiles(
@@ -3343,12 +4650,18 @@ export class AgentSessionMessageService {
     }
   }
 
-  getLastRuntimeResumeToken(sessionId: string, messageId?: string): string | null {
+  getLastRuntimeResumeToken(
+    sessionId: string,
+    messageId?: string,
+    runtimeKind?: AgentSessionContextRuntimeKind
+  ): string | null {
     const db = application.get('DbService').getDb()
     const head = messageId ?? getAgentSessionHead(db, sessionId)
     if (!head) return null
     const branchContext = agentSessionContextService.resolveBranchContextTx(db, sessionId, head).branchContext?.row
-    return branchContext && branchContext.status === 'active' ? branchContext.nativeThreadId : null
+    if (!branchContext || branchContext.status !== 'active') return null
+    if (runtimeKind && branchContext.runtimeKind !== runtimeKind) return null
+    return branchContext.nativeThreadId
   }
 
   /**
@@ -3447,6 +4760,83 @@ export class AgentSessionMessageService {
     return attachAgentSessionMessagePartsTx(db, [row])[0]
   }
 
+  private resolveExistingModelIdTx(
+    db: DbOrTx,
+    modelId: string | null | undefined,
+    target: { sessionId: string; messageId: string }
+  ): string | null {
+    if (modelId == null) return null
+    if (db.select({ id: userModelTable.id }).from(userModelTable).where(eq(userModelTable.id, modelId)).get())
+      return modelId
+    logger.warn('Clearing dangling modelId while saving agent session message', { ...target, modelId })
+    return null
+  }
+
+  private resolveExistingContextIdTx(
+    db: DbOrTx,
+    sessionId: string,
+    contextId: string | null,
+    messageId: string
+  ): string | null {
+    if (contextId == null) return null
+    const context = db
+      .select({ id: agentSessionContextTable.id })
+      .from(agentSessionContextTable)
+      .where(and(eq(agentSessionContextTable.id, contextId), eq(agentSessionContextTable.sessionId, sessionId)))
+      .get()
+    if (context) return context.id
+    logger.warn('Clearing dangling contextId while saving agent session message', { sessionId, messageId, contextId })
+    return null
+  }
+
+  private buildForeignKeyReferenceErrorTx(
+    db: DbOrTx,
+    messageId: string,
+    { sessionId, parentId, modelId, contextId }: MessageWriteReferences
+  ) {
+    const missing = (resource: string, id: string) =>
+      Object.assign(
+        DataApiErrorFactory.dataInconsistent(
+          'AgentSessionMessage',
+          `Cannot save message '${messageId}' in session '${sessionId}': referenced ${resource} '${id}' not found`
+        ),
+        missingReferenceDetails(sessionId, resource, id)
+      )
+    if (!db.select({ id: sessionTable.id }).from(sessionTable).where(eq(sessionTable.id, sessionId)).get())
+      return missing('Session', sessionId)
+    if (
+      parentId != null &&
+      !db
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, parentId)))
+        .get()
+    )
+      return missing('Message parent', parentId)
+    if (
+      modelId != null &&
+      !db.select({ id: userModelTable.id }).from(userModelTable).where(eq(userModelTable.id, modelId)).get()
+    )
+      return missing('Model', modelId)
+    if (
+      contextId != null &&
+      !db
+        .select({ id: agentSessionContextTable.id })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.id, contextId))
+        .get()
+    )
+      return missing('Agent session context', contextId)
+    return missing('Referenced record', 'unknown')
+  }
+
+  private messageWriteSqliteHandlers(db: DbOrTx, messageId: string, refs: MessageWriteReferences) {
+    return {
+      ...defaultHandlersFor('Message', messageId),
+      foreignKey: () => this.buildForeignKeyReferenceErrorTx(db, messageId, refs)
+    } satisfies SqliteErrorHandlers
+  }
+
   private upsertMessage(
     db: DbOrTx,
     params: SaveAgentSessionMessageParams,
@@ -3476,7 +4866,18 @@ export class AgentSessionMessageService {
 
     const resolvedContextId =
       existingRow?.contextId ??
-      ((message.role as string) === 'root' ? null : (params.contextId ?? params.nativeContextId ?? null))
+      this.resolveExistingContextIdTx(
+        db,
+        sessionId,
+        (message.role as string) === 'root' ? null : (params.contextId ?? params.nativeContextId ?? null),
+        messageId
+      )
+
+    // A stream can retain a model ID after ON DELETE SET NULL has cleared the placeholder.
+    const modelId =
+      existingRow && (message.modelId === undefined || message.modelId === existingRow.modelId)
+        ? existingRow.modelId
+        : this.resolveExistingModelIdTx(db, message.modelId, { sessionId, messageId })
 
     const incomingBody =
       params.partBody ??
@@ -3502,9 +4903,10 @@ export class AgentSessionMessageService {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
       const updatedAtMs = timestampMs
-      const modelId = message.modelId === undefined ? existingRow.modelId : message.modelId
-      const messageSnapshot =
+      const savedSnapshot =
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
+      const messageSnapshot =
+        params.answeredModel && savedSnapshot ? withAnsweredModel(savedSnapshot, params.answeredModel) : savedSnapshot
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
       const delivery = message.delivery === undefined ? existingRow.delivery : message.delivery
       const deliveryStatus = message.deliveryStatus === undefined ? existingRow.deliveryStatus : message.deliveryStatus
@@ -3546,9 +4948,22 @@ export class AgentSessionMessageService {
             })
             .where(eq(sessionMessagesTable.id, existingRow.id))
             .run(),
-        defaultHandlersFor('Message', String(existingRow.id))
+        this.messageWriteSqliteHandlers(db, messageId, {
+          sessionId,
+          parentId: existingRow.parentId,
+          modelId,
+          contextId: resolvedContextId
+        })
       )
       if (resolvedContextId && params.runtimeAnchor !== undefined) {
+        if (existingRow.contextId && params.contextId && existingRow.contextId !== params.contextId) {
+          logger.warn('Assistant context mismatch while persisting checkpoint', {
+            sessionId,
+            messageId: existingRow.id,
+            existingContextId: existingRow.contextId,
+            runtimeContextId: params.contextId
+          })
+        }
         agentSessionContextService.saveCheckpointTx(db, resolvedContextId, existingRow.id, params.runtimeAnchor)
       }
       replaceAgentSessionMessagePartsTx(db, {
@@ -3585,8 +5000,19 @@ export class AgentSessionMessageService {
       }
     }
 
-    const parentId = params.parentId ?? getAgentSessionHead(db, sessionId) ?? ensureAgentSessionRootTx(db, sessionId)
-    validateAgentSessionParent(db, sessionId, parentId)
+    let parentId: string
+    try {
+      // Check the session first even when the caller supplies a parent.
+      const head = getAgentSessionHead(db, sessionId)
+      parentId = params.parentId ?? head ?? ensureAgentSessionRootTx(db, sessionId)
+      validateAgentSessionParent(db, sessionId, parentId)
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Session') || isDataApiResourceNotFoundError(error, 'Message parent')) {
+        const { resource, id } = error.details ?? {}
+        if (resource && id) Object.assign(error, missingReferenceDetails(sessionId, resource, id))
+      }
+      throw error
+    }
     const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
       sessionId,
       messageId,
@@ -3601,7 +5027,7 @@ export class AgentSessionMessageService {
       contextId: resolvedContextId,
       status,
       data: params.stageFollowup ? { ...stored.data, stagedFollowup: true } : stored.data,
-      modelId: message.modelId,
+      modelId,
       messageSnapshot: message.messageSnapshot,
       stats: mergeMessageRuntimeStats(undefined, runtimeStats) ?? null,
       delivery: message.delivery,
@@ -3613,7 +5039,10 @@ export class AgentSessionMessageService {
       updatedAt: timestampMs
     }
 
-    const [saved] = db.insert(sessionMessagesTable).values(insertData).returning().all()
+    const [saved] = withSqliteErrors(
+      () => db.insert(sessionMessagesTable).values(insertData).returning().all(),
+      this.messageWriteSqliteHandlers(db, messageId, { sessionId, parentId, modelId, contextId: resolvedContextId })
+    )
     if (resolvedContextId && params.runtimeAnchor !== undefined) {
       agentSessionContextService.saveCheckpointTx(db, resolvedContextId, saved.id, params.runtimeAnchor)
     }
@@ -3652,7 +5081,9 @@ export class AgentSessionMessageService {
         params.nativeThreadId
       ).superseded
     }
-    agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    if (!params.stageFollowup) {
+      agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    }
     if (result.activityTimestamp !== null) {
       agentSessionService.advanceLastActivityAtTx(db, params.sessionId, result.activityTimestamp)
     }
@@ -3694,6 +5125,9 @@ export class AgentSessionMessageService {
           : []),
         ...(result.entity.data.localSessionCost
           ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+          : []),
+        ...(result.entity.data.localTurnUsage
+          ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
           : []),
         ...agentSessionReadModelEffects(result.activityTimestamp !== null ? [sessionId] : [], 'projection'),
         {
@@ -4011,6 +5445,7 @@ export class AgentSessionMessageService {
           : []),
         { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [persisted.message.id] }
       ])
+      agentSessionService.notifyCatalogChanged([persisted.sessionId], 'membership')
       if (input.scheduledRun) {
         agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
       }
@@ -4164,31 +5599,29 @@ export class AgentSessionMessageService {
   }
 
   listRecoverableSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
+    const db = application.get('DbService').getDb()
     const filters = [inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    return application
-      .get('DbService')
-      .getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   listAcceptedSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
+    const db = application.get('DbService').getDb()
     const filters = [eq(sessionMessagesTable.deliveryStatus, 'accepted')]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    return application
-      .get('DbService')
-      .getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   findDeliveringSessionDeliveryByTurnRef(turnRef: string): AgentSessionMessageEntity | null {
@@ -4269,16 +5702,15 @@ export class AgentSessionMessageService {
       filters.push(eq(sessionMessagesTable.sessionId, query.sessionId))
     }
 
-    return application
-      .get('DbService')
-      .getDb()
+    const db = application.get('DbService').getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
       .limit(Math.min(Math.max(query.limit ?? 20, 1), 100))
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   transitionSessionDelivery(
@@ -5090,6 +6522,48 @@ export class AgentSessionMessageService {
     agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
     agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
     return true
+  }
+
+  countAllMessages(): number {
+    const db = application.get('DbService').getDb()
+    return db.select({ total: count() }).from(sessionMessagesTable).get()!.total
+  }
+
+  /**
+   * Scans one id-ordered page of persisted messages and returns those whose tool output
+   * still holds inline media. `nextCursor` advances over scanned messages even when they
+   * are not candidates, so callers can resume without a full-table scan in one query.
+   */
+  listInlineToolMediaMessageBatch(afterId: string | null, limit: number): AgentSessionInlineToolMediaBatch {
+    const db = application.get('DbService').getDb()
+    const rows = db.all<{ id: string; sessionId: string; hasInlineMedia: number }>(sql`
+      SELECT
+        m.id AS id,
+        m.session_id AS "sessionId",
+        (
+          EXISTS (
+            SELECT 1 FROM agent_session_tool_output t
+            WHERE t.message_id = m.id AND ${hasInlineToolMediaSql(sql`t.output`)}
+          )
+          OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND (p.type = 'dynamic-tool' OR p.type LIKE 'tool-%')
+              AND ${hasInlineToolMediaSql(sql`p.payload`)}
+          )
+        ) AS "hasInlineMedia"
+      FROM agent_session_message m
+      WHERE m.id > ${afterId ?? ''}
+      ORDER BY m.id
+      LIMIT ${limit}
+    `)
+    const targets = rows.filter((row) => Boolean(row.hasInlineMedia)).map(({ id, sessionId }) => ({ id, sessionId }))
+    const last = rows[rows.length - 1]
+    return {
+      targets,
+      nextCursor: rows.length === limit && last ? last.id : null,
+      scanned: rows.length
+    }
   }
 
   /** Returns inline or archived tool outputs still holding inline media for post-save externalization. */

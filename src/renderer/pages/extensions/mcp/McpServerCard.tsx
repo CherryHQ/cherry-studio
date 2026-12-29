@@ -22,6 +22,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { useMcpServerTrust } from './useMcpServerTrust'
@@ -80,6 +81,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
+      if (server.sourcePluginEnabled === false) return
       let serverForUpdate = server
       if (active) {
         const trustedServer = await ensureServerTrusted(server)
@@ -221,13 +223,13 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           onClick={onClickDetails}
           action={
             <div className="flex items-center gap-1">
-              <Button variant="destructive" size="sm" onClick={onClickDetails}>
+              <Button variant="destructive" size="sm" aria-label={t('error.boundary.details')} onClick={onClickDetails}>
                 <Tooltip content={t('error.boundary.details')}>
                   <CircleXIcon size={16} />
                 </Tooltip>
               </Button>
               {!isPluginManaged && (
-                <Button variant="destructive" size="sm" onClick={handleDeleteClick}>
+                <Button variant="destructive" size="sm" aria-label={t('common.delete')} onClick={handleDeleteClick}>
                   <Tooltip content={t('common.delete')}>
                     <DeleteIcon size={16} />
                   </Tooltip>
@@ -279,13 +281,16 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
           <SourceCell>
             {server.providerUrl && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
-                onClick={handleOpenUrl}>
-                <ArrowUpRight size={13} />
-              </Button>
+              <Tooltip content={t('marketplace.open_website')} asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('marketplace.open_website')}
+                  className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
+                  onClick={handleOpenUrl}>
+                  <ArrowUpRight size={13} />
+                </Button>
+              </Tooltip>
             )}
           </SourceCell>
 
@@ -305,7 +310,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               aria-label={server.name}
               checked={server.isActive}
               key={server.id}
-              disabled={isLoading}
+              disabled={isLoading || server.sourcePluginEnabled === false}
               size="xs"
               onCheckedChange={handleToggleActive}
             />
@@ -340,7 +345,7 @@ const MutedCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'
 )
 
 const SourceCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('hidden w-7 shrink-0 items-center justify-end min-[1320px]:flex', className)} {...props} />
+  <div className={cn('flex w-7 shrink-0 items-center justify-end', className)} {...props} />
 )
 
 const ToolbarWrapper = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
@@ -351,11 +356,12 @@ const ActiveDot = ({
   $state,
   className,
   ...props
-}: React.ComponentPropsWithoutRef<'div'> & { $state: 'disabled' | 'connecting' | 'connected' | 'error' }) => (
+}: React.ComponentPropsWithoutRef<'div'> & { $state: McpRuntimeStatus['state'] }) => (
   <div
     className={cn(
       'size-1.5 shrink-0 rounded-full',
       $state === 'connected' && 'bg-success',
+      $state === 'ready' && 'bg-foreground',
       $state === 'connecting' && 'bg-warning',
       $state === 'error' && 'bg-error',
       $state === 'disabled' && 'bg-muted-foreground/30',

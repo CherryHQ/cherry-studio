@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WebSearchError, type WebSearchErrorInfo } from '@cherrystudio/web-search'
+import { WebSearchConfigError } from '@main/services/webSearch/WebSearchConfigError'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const webSearchService = vi.hoisted(() => ({
@@ -8,7 +9,10 @@ const webSearchService = vi.hoisted(() => ({
   fetchUrls: vi.fn()
 }))
 
-vi.mock('@main/services/webSearch', () => ({ webSearchService }))
+vi.mock('@main/services/webSearch', async () => ({
+  webSearchService,
+  ...(await import('@main/services/webSearch/WebSearchConfigError'))
+}))
 
 import { webSearchHandlers } from '../webSearch'
 
@@ -51,6 +55,19 @@ describe('webSearchHandlers', () => {
     expect(result).toBeUndefined()
   })
 
+  it('distinguishes a missing shared Exa key from other provider errors', async () => {
+    const request = { providerId: 'exa-mcp' as const, keywords: ['hello'] }
+    webSearchService.searchKeywords.mockRejectedValueOnce(
+      new WebSearchConfigError('api_key_missing', 'Free MCP rate limit reached')
+    )
+    await expect(webSearchHandlers['web_search.search_keywords'](request, ctx)).rejects.toMatchObject({
+      code: 'WEB_SEARCH_EXA_MCP_KEY_REQUIRED'
+    })
+    const invalid = new Error('Unauthorized')
+    webSearchService.searchKeywords.mockRejectedValueOnce(invalid)
+    await expect(webSearchHandlers['web_search.search_keywords'](request, ctx)).rejects.toBe(invalid)
+  })
+
   // A rejected check must not become a false success through the void IPC output.
   it('search_keywords rejects when the service throws (failure surfaces as an IPC rejection)', async () => {
     const request = { providerId: 'tavily' as const, keywords: ['hello'] }
@@ -65,6 +82,29 @@ describe('webSearchHandlers', () => {
 
     await expect(webSearchHandlers['web_search.fetch_urls'](request, ctx)).rejects.toThrow('unreachable host')
   })
+
+  it.each(['searchKeywords', 'fetchUrls'] as const)(
+    'keeps Querit schema failures identifiable over IPC for %s',
+    async (capability) => {
+      webSearchService[capability].mockRejectedValueOnce(
+        new WebSearchError({
+          providerId: 'querit',
+          capability,
+          kind: 'invalid_response',
+          code: 'schema_mismatch',
+          message: 'querit response validation failed'
+        })
+      )
+      const check =
+        capability === 'searchKeywords'
+          ? webSearchHandlers['web_search.search_keywords']({ providerId: 'querit', keywords: ['Cherry Studio'] }, ctx)
+          : webSearchHandlers['web_search.fetch_urls']({ providerId: 'querit', urls: ['https://example.com'] }, ctx)
+      await expect(check).rejects.toMatchObject({
+        code: 'WEB_SEARCH_QUERIT_INVALID_RESPONSE',
+        message: 'querit response validation failed'
+      })
+    }
+  )
 
   it('exposes an attributable Querit fetch failure as a serializable domain IpcError', async () => {
     webSearchService.fetchUrls.mockRejectedValue(
@@ -90,6 +130,7 @@ describe('webSearchHandlers', () => {
 
   it.each<Partial<WebSearchErrorInfo>>([
     { providerId: 'jina' },
+    { providerId: 'jina', kind: 'invalid_response', code: 'schema_mismatch' },
     { capability: 'searchKeywords' },
     { kind: 'invalid_response' },
     { kind: 'invalid_response', code: 'empty_content' },

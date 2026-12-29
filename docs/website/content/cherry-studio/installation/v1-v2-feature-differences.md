@@ -7,6 +7,8 @@ icon: table-columns
 
 V2 调整了数据结构和多项功能入口。升级前先看需要重新配置的项目；具体步骤见 [【V1 升级到 V2】](v1-to-v2-migration.md)。
 
+还在使用 V1？可以浏览 [V1 文档目录（归档）](https://github.com/CherryHQ/cherry-studio-docs/blob/5bc06d153bc24cbd2af8d2b768da7821b6ebdffb/SUMMARY.md)，或直接查看[对话界面指南](https://github.com/CherryHQ/cherry-studio-docs/blob/5bc06d153bc24cbd2af8d2b768da7821b6ebdffb/cherrystudio/preview/chat.md)，了解助手与话题的关系和【新话题】等按钮的用法。
+
 ## V2 迁移变化
 
 | 情况 | V2 的处理方式 | 注意事项 |

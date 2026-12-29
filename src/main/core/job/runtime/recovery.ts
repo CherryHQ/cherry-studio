@@ -37,6 +37,7 @@ function strategyOf(row: JobRow, handler: JobHandler): RecoveryStrategy {
  * @param leftoverJobIds - Rows that were non-terminal when JobManager initialized
  */
 export function abandonLeftovers(type: string, handler: JobHandler, leftoverJobIds: ReadonlySet<string>): void {
+  if (leftoverJobIds.size === 0) return
   try {
     const ids = jobService
       .getActiveByType(type)

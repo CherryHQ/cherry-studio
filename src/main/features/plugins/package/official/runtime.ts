@@ -1,0 +1,61 @@
+import { createHash } from 'node:crypto'
+
+import { app } from 'electron'
+
+import { application } from '@application'
+import * as server from '@cherrystudio/plugin-sdk/server'
+import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
+import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import { workerSlots } from '@shared/utils/pluginWorkerSlots'
+
+import { officialAccess } from './access'
+import { catalog, officialPagePath } from './contracts'
+import { linkOfficialServer, serverHostModules } from './link'
+import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
+import { pinnedCatalogKey } from './trust'
+
+const modules = new Map(Object.entries(serverHostModules))
+
+export function officialHost(): OfficialHost | undefined {
+  const platform = catalog.shape.releases.element.shape.platform.safeParse(process.platform + '-' + process.arch)
+  if (!platform.success || platform.data === 'universal') return
+  return {
+    platform: platform.data,
+    channel: 'stable',
+    cherry: app.getVersion(),
+    sdk: '1.0.0'
+  }
+}
+
+export function createOfficialClient() {
+  const host = officialHost()
+  return host && new OfficialPluginClient(pinnedCatalogKey(), host)
+}
+
+/** The signed approval applies only to the verified archive. */
+export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortSignal, generation: number) {
+  signal.throwIfAborted()
+  const { pluginId, version, extension } = pkg.archive.manifest
+  if (createHash('sha512').update(pkg.bytes).digest('hex') !== pkg.archive.digest) throw new Error('Package changed')
+  const files = pkg.archive.files
+  const entry = linkOfficialServer(pkg.archive)
+  const mod = instantiatePluginModule(entry, modules) as server.ServerPluginModule
+  if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
+    throw new Error('Unexpected server identity')
+  const page = files[officialPagePath]
+  const pageHtml = page && new TextDecoder('utf-8', { fatal: true }).decode(page)
+  const access = officialAccess(pluginId, extension.hostAccess)
+  let workers: SurfaceWorkers | undefined
+  if (extension.workers) {
+    workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
+    for (const slot of workerSlots) {
+      const worker = extension.workers[slot]
+      if (worker)
+        workers[slot] = {
+          id: worker.id,
+          source: new TextDecoder('utf-8', { fatal: true }).decode(files[worker.entry.slice(2)])
+        }
+    }
+  }
+  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pageHtml, workers, access)
+}

@@ -53,6 +53,7 @@ import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
   AGENT_TASK_RUN_PROBLEM_STATUSES,
+  AGENT_TASK_RUN_TIMEOUT_REASON,
   type AgentTaskRunFilter,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
@@ -232,7 +233,10 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
       return {
         ...base,
         status: paused === 'interrupted' || paused === 'cancelled' ? paused : 'failed',
-        reasonCode: metadata?.taskFailureReason === 'timeout' ? 'timeout' : (job.error?.code ?? null),
+        reasonCode:
+          metadata?.taskFailureReason === AGENT_TASK_RUN_TIMEOUT_REASON
+            ? AGENT_TASK_RUN_TIMEOUT_REASON
+            : (job.error?.code ?? null),
         reason: job.error?.message ?? null
       }
     }
@@ -492,13 +496,16 @@ export class AgentTaskRunService {
     retainedBefore: number,
     options: { afterRunId?: string; limit: number }
   ): Array<{ runId: string; taskId: string; sessionId: string }> {
-    const finishedAt = sql`coalesce(${agentTaskRunTable.finishedAt}, ${agentTaskRunTable.scheduledAt})`
     return this.selectRunSessions(application.get('DbService').getDb())
       .where(
         and(
           options.afterRunId ? gt(agentTaskRunTable.id, options.afterRunId) : undefined,
           notInArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]),
-          or(releasableRun(), lt(finishedAt, retainedBefore))
+          or(
+            releasableRun(),
+            lt(agentTaskRunTable.finishedAt, retainedBefore),
+            and(isNull(agentTaskRunTable.finishedAt), lt(agentTaskRunTable.scheduledAt, retainedBefore))
+          )
         )
       )
       .orderBy(asc(agentTaskRunTable.id))
@@ -693,7 +700,7 @@ export class AgentTaskRunService {
     return { runs: page, nextCursor: rows.length > options.limit && last ? `${last.scheduledAt}:${last.id}` : null }
   }
 
-  /** Records of every task, newest planned time first, each with its task's name. */
+  /** Runs with task names, newest start first, falling back to scheduled time for unstarted runs. */
   listAll(options: {
     filter?: AgentTaskRunFilter
     taskId?: string
@@ -713,9 +720,10 @@ export class AgentTaskRunService {
           : undefined,
       options.taskId ? eq(agentTaskRunTable.taskId, options.taskId) : undefined
     )
+    const effectiveStartedAt = sql<number>`coalesce(${agentTaskRunTable.startedAt}, ${agentTaskRunTable.scheduledAt})`
     const rows = this.selectListAllRows(db)
       .where(where)
-      .orderBy(desc(agentTaskRunTable.scheduledAt), desc(agentTaskRunTable.id))
+      .orderBy(desc(effectiveStartedAt), desc(agentTaskRunTable.id))
       .limit(options.limit)
       .offset(options.offset ?? 0)
       .all()
@@ -760,17 +768,22 @@ export class AgentTaskRunService {
   }
 
   private findUnreadRunIds(db: DbOrTx, runIds: readonly string[]): Set<string> {
-    if (runIds.length === 0) return new Set()
-    const targetIds = new Set(runIds)
+    const uniqueIds = [...new Set(runIds)]
+    if (uniqueIds.length === 0) return new Set()
     const n = notificationRecordTable
-    const rows = db
-      .select({ runId: sql<string | null>`json_extract(${n.target}, '$.runId')` })
-      .from(n)
-      .where(unreadNotificationWhere(Date.now() - NOTIFICATION_RETENTION_MS))
-      .all()
+    const runIdExpr = sql<string | null>`json_extract(${n.target}, '$.runId')`
+    const cutoff = Date.now() - NOTIFICATION_RETENTION_MS
     const unread = new Set<string>()
-    for (const row of rows) {
-      if (row.runId && targetIds.has(row.runId)) unread.add(row.runId)
+    for (let i = 0; i < uniqueIds.length; i += 500) {
+      const chunk = uniqueIds.slice(i, i + 500)
+      const rows = db
+        .select({ runId: runIdExpr })
+        .from(n)
+        .where(and(unreadNotificationWhere(cutoff), inArray(runIdExpr, chunk)))
+        .all()
+      for (const row of rows) {
+        if (row.runId) unread.add(row.runId)
+      }
     }
     return unread
   }

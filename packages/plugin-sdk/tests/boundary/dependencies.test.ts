@@ -5,11 +5,22 @@ import { fileURLToPath } from 'node:url'
 import { type Node, ScriptKind, SyntaxKind } from '@typescript/native/ast'
 import {
   isCallExpression,
+  isClassDeclaration,
   isExportDeclaration,
+  isExportKeyword,
+  isFunctionDeclaration,
   isIdentifier,
   isImportDeclaration,
+  isInterfaceDeclaration,
+  isJsxText,
+  isNamedExports,
   isNoSubstitutionTemplateLiteral,
-  isStringLiteral
+  isPropertySignatureDeclaration,
+  isMethodSignatureDeclaration,
+  isStringLiteral,
+  isStringTextContainingNode,
+  isTypeAliasDeclaration,
+  isVariableStatement
 } from '@typescript/native/ast/is'
 import { API, JsxEmit, ModuleKind, ScriptTarget } from '@typescript/native/sync'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -92,13 +103,14 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
 
   it('allows only protocol, oRPC, and Standard Schema dependencies', () => {
     expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual([
+      '@cherrystudio/gen-ui-protocol',
       '@cherrystudio/protocol',
       '@orpc/client',
       '@orpc/contract',
       '@orpc/server',
       '@standard-schema/spec'
     ])
-    expect(Object.keys(manifest.peerDependencies ?? {})).toEqual(['react'])
+    expect(Object.keys(manifest.peerDependencies ?? {})).toEqual(['react', 'react-reconciler'])
     expect(manifest.optionalDependencies).toBeUndefined()
   })
 
@@ -110,11 +122,18 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       '.',
       './api',
+      './build',
+      './gen-ui',
+      './gen-ui/jsx-runtime',
+      './gen-ui/jsx-dev-runtime',
+      './gen-ui/worker',
+      './host',
       './server',
       './server/agent',
       './ui',
       './ui/agent'
     ])
+    expect(Object.keys((manifest.exports?.['./host'] as Record<string, unknown>) ?? {})).toEqual(['cherry-host'])
   })
 
   it('keeps the callable host API independent of external runtime imports', () => {
@@ -133,6 +152,18 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(specifiers).toEqual([])
   })
 
+  it('limits the Worker adapter to React, its reconciler and the portable catalog', () => {
+    const allowed = ['react', 'react-reconciler', 'react-reconciler/constants', '@cherrystudio/gen-ui-protocol']
+    for (const file of readdirSync(new URL('../../src/worker/', import.meta.url))) {
+      const entry = '../../src/worker/' + file
+      for (const specifier of collectRuntimeImports(entry)) {
+        if (specifier.startsWith('.'))
+          expect(posix.join(posix.dirname(entry), specifier)).toMatch(/^\.\.\/\.\.\/src\/worker\//)
+        else expect(allowed).toContain(specifier)
+      }
+    }
+  })
+
   it('keeps src/ui free of Node, server, Zod, and protocol runtime imports after type erasure', () => {
     for (const entry of ['../../src/ui/index.ts', '../../src/ui/agent/index.ts']) {
       const specifiers = collectRuntimeImports(entry)
@@ -146,7 +177,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('keeps src/server free of React, UI, protocol runtime, and host alias imports after type erasure', () => {
-    for (const entry of ['../../src/server/index.ts', '../../src/server/agent/index.ts']) {
+    for (const entry of ['../../src/server/index.ts', '../../src/server/agent/index.ts', '../../src/server/genUi.ts']) {
       const specifiers = collectRuntimeImports(entry)
       for (const specifier of specifiers) {
         expect(specifier).not.toMatch(
@@ -178,10 +209,16 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     const coreFiles = [
       ...apiFiles,
       '../../src/shared/index.ts',
+      '../../src/server/genUi.ts',
       '../../src/server/index.ts',
       '../../src/server/agent/index.ts',
+      '../../src/worker/index.ts',
+      '../../src/worker/renderer.ts',
       '../../src/ui/index.ts',
+      '../../src/ui/scope.ts',
       '../../src/ui/agent/index.ts',
+      '../../src/ui/agent/scope.ts',
+      '../../src/host/index.ts',
       '../../../../src/main/data/db/schemas/pluginStorage.ts',
       '../../../../src/main/data/services/PluginStorageService.ts',
       '../../../../src/main/services/plugins/PluginRegistryService.ts',
@@ -191,7 +228,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '../../../../src/main/services/plugins/host/ipcTransport.ts',
       '../../../../src/main/ipc/handlers/plugin.ts',
       '../../../../src/shared/ipc/schemas/plugin.ts',
-      '../../../../src/renderer/services/plugins/PluginApiService.ts',
+      '../../../../src/renderer/services/plugins/rendererPluginApi.ts',
       '../../../../src/renderer/services/plugins/hostApiTransport.ts',
       '../../../../src/renderer/services/plugins/uiPluginRegistry.ts',
       '../../../../src/renderer/services/plugins/pluginActivation.ts',
@@ -203,11 +240,96 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     const forbiddenCoreTokens =
       /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i
 
-    for (const rel of coreFiles) {
-      const source = read(rel)
-      expect(source, `Concrete plugin/domain token leaked into host SDK or plugin infra: ${rel}`).not.toMatch(
-        forbiddenCoreTokens
-      )
+    // Scan code tokens rather than raw text so documentation comments may name the domains they describe.
+    const findLeakedTokens = (fileName: string, source: string): string[] => {
+      const leaked: string[] = []
+      visitSource(fileName, source, (node) => {
+        if (!(isIdentifier(node) || isStringTextContainingNode(node) || isJsxText(node))) return
+        const match = node.text.match(forbiddenCoreTokens)
+        if (match) leaked.push(match[0])
+      })
+      return leaked
     }
+
+    for (const rel of coreFiles) {
+      expect(
+        findLeakedTokens(rel, read(rel)),
+        `Concrete plugin/domain token leaked into host SDK or plugin infra: ${rel}`
+      ).toEqual([])
+    }
+
+    expect(findLeakedTokens('comments.ts', '// Older VCS worktree\nexport const name = "workspace"')).toEqual([])
+    expect(findLeakedTokens('code.ts', 'export const value = "worktree"')).toEqual(['worktree'])
+  })
+
+  it('keeps host-assembly and retired escape-hatch symbols out of public plugin-sdk/ui entrypoints', () => {
+    const forbiddenExports = [
+      'PluginUiHostBridge',
+      'PluginUiHostProvider',
+      'PluginScopeProvider',
+      'useOptionalPluginUiHostBridge',
+      'usePluginScopeId',
+      'useCurrentPluginId',
+      'createPluginRpcClient',
+      'AgentSessionPluginProvider',
+      'AgentSessionPluginBridgeValue',
+      'AgentSurface',
+      'AgentSurfaceProvider',
+      'useHostActions',
+      'PluginHostActions',
+      'sendAgentPrompt',
+      'PluginHostBridge',
+      'PluginSessionHost',
+      'useRegisterPluginSender'
+    ]
+    const collectExports = (entryPath: string): Set<string> => {
+      const names = new Set<string>()
+      visitSource(entryPath, read(entryPath), (node) => {
+        if (isExportDeclaration(node) && node.exportClause && isNamedExports(node.exportClause)) {
+          for (const spec of node.exportClause.elements) {
+            names.add(spec.name.text)
+            if (spec.propertyName) names.add(spec.propertyName.text)
+          }
+        }
+        if (
+          (isFunctionDeclaration(node) ||
+            isInterfaceDeclaration(node) ||
+            isTypeAliasDeclaration(node) ||
+            isClassDeclaration(node)) &&
+          node.name &&
+          node.modifiers?.some(isExportKeyword)
+        ) {
+          names.add(node.name.text)
+        }
+        if (isVariableStatement(node) && node.modifiers?.some(isExportKeyword)) {
+          for (const decl of node.declarationList.declarations) {
+            if (isIdentifier(decl.name)) names.add(decl.name.text)
+          }
+        }
+      })
+      return names
+    }
+
+    for (const entry of ['../../src/ui/index.ts', '../../src/ui/agent/index.ts']) {
+      const exported = collectExports(entry)
+      for (const symbol of forbiddenExports) {
+        expect(exported.has(symbol), `${entry} must not export ${symbol}`).toBe(false)
+      }
+    }
+
+    const sessionActionMembers = new Set<string>()
+    visitSource('../../src/ui/agent/scope.ts', read('../../src/ui/agent/scope.ts'), (node) => {
+      if (isInterfaceDeclaration(node) && node.name.text === 'AgentSessionActions') {
+        for (const member of node.members) {
+          if (
+            (isPropertySignatureDeclaration(member) || isMethodSignatureDeclaration(member)) &&
+            isIdentifier(member.name)
+          ) {
+            sessionActionMembers.add(member.name.text)
+          }
+        }
+      }
+    })
+    expect(sessionActionMembers.has('sendAgentPrompt')).toBe(false)
   })
 })

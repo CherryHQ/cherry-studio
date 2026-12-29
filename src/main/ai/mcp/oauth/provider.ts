@@ -15,10 +15,10 @@ import {
   validateClientMetadataUrl
 } from '@modelcontextprotocol/client'
 import open from 'open'
-import { sanitizeUrl } from 'strict-url-sanitise'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { sanitizeUrl } from '@shared/utils/url'
 
 import { JsonFileStorage } from './storage'
 import {

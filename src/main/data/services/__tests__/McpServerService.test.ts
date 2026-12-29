@@ -6,8 +6,16 @@ import { application } from '@application'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
+import { pluginInstallationService } from '@data/services/PluginInstallationService'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
-import { CreateMcpServerSchema, UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
+import {
+  type CreateMcpServerDto,
+  CreateMcpServerSchema,
+  UpdateMcpServerSchema
+} from '@shared/data/api/schemas/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('McpServerService', () => {
@@ -29,6 +37,65 @@ describe('McpServerService', () => {
     return values
   }
 
+  it('patches one tool without replacing existing server choices or sibling rules', async () => {
+    const wireId = buildMcpToolWireId({ serverId: 'srv-1', serverName: 'test-server', toolName: 'write' })
+    const row = await seedServer()
+    mcpServerService.update(row.id!, {
+      toolSettings: {
+        old: { enabled: false },
+        [wireId]: { enabled: false, autoApprove: false },
+        delete: { autoApprove: false }
+      }
+    })
+    const endpoint = mcpServerHandlers['/mcp-servers/:id/tool-access']
+    const params = { id: row.id! }
+    await endpoint.PATCH({
+      params,
+      body: { kind: 'tool', server: row.name, name: 'write', field: 'autoApprove', value: true }
+    })
+    await endpoint.PATCH({
+      params,
+      body: { kind: 'tool', server: row.name, name: 'new', field: 'enabled', value: false }
+    })
+    expect(mcpServerService.getById(row.id!).toolSettings).toEqual({
+      [wireId]: { enabled: false },
+      write: { autoApprove: true },
+      old: { enabled: false },
+      new: { enabled: false },
+      delete: { autoApprove: false }
+    })
+  })
+
+  it.each(['enabled', 'autoApprove'] as const)(
+    'editing %s preserves a sibling restriction on a shared legacy alias',
+    (field) => {
+      const server = mcpServerService.create({
+        name: 'docs',
+        command: 'npx',
+        toolSettings: { mcp__docs__readFile: { [field]: false } }
+      })
+      const change = { kind: 'tool', name: 'read_file', server: server.name, field } as const
+      for (const value of [false, true, null]) {
+        const updated = mcpServerService.updateToolAccess(server.id, { ...change, value })
+        expect(mcpToolService.resolveExternal(updated, { name: 'read-file' })[field]).toBe(false)
+        expect(mcpToolService.resolveExternal(updated, { name: 'read_file' })[field]).toBe(value === true)
+      }
+    }
+  )
+
+  it('keeps a server wildcard when an exact choice is reset', () => {
+    const server = mcpServerService.create({
+      name: 'docs',
+      command: 'npx',
+      toolSettings: { 'mcp__docs__*': { autoApprove: false }, read: { autoApprove: true } }
+    })
+    const change = { kind: 'tool', name: 'read', server: server.name, field: 'autoApprove' } as const
+    expect(() => mcpServerService.updateToolAccess(server.id, { ...change, value: true })).toThrow()
+    const updated = mcpServerService.updateToolAccess(server.id, { ...change, value: null })
+    expect(updated.toolSettings?.read).toBeUndefined()
+    expect(mcpToolService.resolveExternal(updated, { name: 'read' }).autoApprove).toBe(false)
+  })
+
   describe('importMany', () => {
     const server = {
       name: 'qa_json_probe',
@@ -36,6 +103,15 @@ describe('McpServerService', () => {
       args: ['-y', '@modelcontextprotocol/server-everything'],
       env: { MODE: 'test' }
     }
+    it('preserves explicit choices across import and replacement even when both switches default on', () => {
+      const toolSettings = { read: { enabled: true, autoApprove: true } }
+      const [row] = mcpServerService.importMany([{ ...server, toolSettings }])
+      expect(row.toolSettings).toEqual(toolSettings)
+      expect(mcpServerService.update(row.id, { toolSettings: { read: { autoApprove: true } } }).toolSettings).toEqual({
+        read: { autoApprove: true }
+      })
+    })
+
     const remote = {
       name: server.name,
       type: 'sse' as const,
@@ -149,7 +225,7 @@ describe('McpServerService', () => {
       expect(mcpServerService.list({}).total).toBe(3)
     })
 
-    it('rejects a trailing duplicate in a large same-name batch regardless of record key order', () => {
+    it('collapses a trailing duplicate in a large same-name batch regardless of record key order', () => {
       const env = { A: '1', B: '2' }
       const batch = Array.from({ length: 500 }, (_, i) => ({
         ...server,
@@ -165,11 +241,11 @@ describe('McpServerService', () => {
         headers: reversed,
         configSample: { env: reversed, args: [], command: 'node' }
       }
-      expect(() => mcpServerService.importMany([...batch, duplicate])).toThrow(
+      expect(mcpServerService.importMany([...batch, duplicate])).toMatchObject(batch)
+      expect(() => mcpServerService.importMany([duplicate])).toThrow(
         expect.objectContaining({ code: ErrorCode.CONFLICT })
       )
-      expect(mcpServerService.list({}).total).toBe(0)
-      expect(mcpServerService.importMany(batch)).toHaveLength(500)
+      expect(mcpServerService.list({}).total).toBe(500)
     })
 
     it('distinguishes the winning Windows PATH alias within a batch', () => {
@@ -188,12 +264,14 @@ describe('McpServerService', () => {
 
     it('restores same-name exports with different timeouts, tool policies or metadata only once', () => {
       const base = { ...server, type: 'stdio' as const, timeout: 30 }
-      const backup = [
+      const backup: CreateMcpServerDto[] = [
         base,
         { ...base, timeout: 120 },
         { ...base, longRunning: true },
-        { ...base, disabledTools: ['read'] },
-        { ...base, disabledAutoApproveTools: ['write'] },
+        { ...base, toolSettings: { read: { enabled: true } } },
+        { ...base, toolSettings: { read: { autoApprove: true } } },
+        { ...base, toolSettings: { read: { enabled: false } } },
+        { ...base, toolSettings: { write: { autoApprove: false } } },
         { ...base, description: 'Local' }
       ]
       const restored = mcpServerService.importMany(backup)
@@ -203,11 +281,21 @@ describe('McpServerService', () => {
       expect(mcpServerService.list({}).total).toBe(backup.length)
     })
 
-    it('ignores tool order and omitted defaults when checking a saved import', () => {
-      mcpServerService.importMany([{ ...server, disabledTools: ['read', 'write'] }])
+    it('ignores tool order and omitted server defaults when checking a saved import', () => {
+      mcpServerService.importMany([
+        { ...server, toolSettings: { read: { enabled: false }, write: { enabled: false } } }
+      ])
       expect(() =>
         mcpServerService.importMany([
-          { ...server, disabledTools: ['write', 'read'], disabledAutoApproveTools: [], longRunning: false, tags: [] }
+          {
+            ...server,
+            toolSettings: {
+              write: { enabled: false },
+              read: { enabled: false }
+            },
+            longRunning: false,
+            tags: []
+          }
         ])
       ).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
     })
@@ -232,7 +320,17 @@ describe('McpServerService', () => {
     })
 
     it('rejects a mixed batch with a plugin conflict before inserting any rows', async () => {
-      await seedServer({ ...server, installSource: 'plugin', sourcePluginId: 'demo' })
+      await seedServer({ ...server, installSource: 'plugin' })
+      dbh.db.transaction((tx) => {
+        pluginInstallationService.upsertTx(tx, { id: 'demo', source: 'local', digest: 'digest-demo' })
+        pluginComponentService.upsertTx(tx, {
+          pluginId: 'demo',
+          kind: 'mcp',
+          componentKey: 'srv-1',
+          targetId: 'srv-1',
+          relativePath: '.'
+        })
+      })
       const before = mcpServerService.list({})
       expect(() => mcpServerService.importMany([{ ...server, name: 'new' }, server])).toThrow(
         expect.objectContaining({ code: ErrorCode.CONFLICT })
@@ -240,19 +338,82 @@ describe('McpServerService', () => {
       expect(mcpServerService.list({})).toEqual(before)
     })
 
-    it('reports each duplicate name once and writes nothing for repeats within a batch', () => {
-      const other = { ...remote, name: 'other' }
-      expect(() => mcpServerService.importMany([server, server, server, other, other])).toThrow(
+    const kling = {
+      name: '@cherry/kling',
+      type: 'streamableHttp' as const,
+      baseUrl: 'https://example.test/kling',
+      installSource: 'manual' as const,
+      isActive: false,
+      isTrusted: false
+    }
+    const control = { ...kling, name: 'control', baseUrl: 'https://example.test/control' }
+    const backup = [kling, { ...kling }, control]
+
+    it('restores one copy of each exported configuration and rejects a second import without changing rows', () => {
+      expect(mcpServerService.importMany(backup)).toMatchObject([kling, control])
+      const before = mcpServerService.list({})
+      expect(before.total).toBe(2)
+      expect(before.items).toEqual(
+        expect.arrayContaining([expect.objectContaining(kling), expect.objectContaining(control)])
+      )
+      expect(() => mcpServerService.importMany(backup)).toThrow(
         expect.objectContaining({
           code: ErrorCode.CONFLICT,
-          details: expect.objectContaining({ identifiers: [server.name, other.name] })
+          message: 'MCP server already exists: @cherry/kling, control',
+          details: expect.objectContaining({ identifiers: [kling.name, control.name] })
         })
       )
-      expect(mcpServerService.list({}).total).toBe(0)
+      expect(mcpServerService.list({})).toEqual(before)
+    })
+
+    it('reports only installed conflicts and writes nothing even with repeats in the file', () => {
+      mcpServerService.importMany([control])
+      const before = mcpServerService.list({})
+      expect(() => mcpServerService.importMany(backup)).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.CONFLICT,
+          details: expect.objectContaining({ identifiers: [control.name] })
+        })
+      )
+      expect(mcpServerService.list({})).toEqual(before)
+    })
+
+    it('keeps the first copy when every entry has the same configuration', () => {
+      const first = { ...kling, installedAt: 100 }
+      const created = mcpServerService.importMany([first, { ...kling, installedAt: 200 }])
+      expect(created).toMatchObject([first])
+      expect(mcpServerService.list({}).items).toEqual(created)
     })
   })
 
   describe('installPreset', () => {
+    it('preserves filesystem prompt defaults on first install and respects later user choices', () => {
+      const preset = { name: BuiltinMcpServerNames.filesystem, activate: false }
+      const created = mcpServerService.installPreset(preset)
+      expect(created.toolSettings).toEqual({
+        write: { autoApprove: false },
+        edit: { autoApprove: false },
+        delete: { autoApprove: false }
+      })
+      const change = { kind: 'tool', server: created.name, name: 'write', field: 'autoApprove', value: true } as const
+      const stored = () => mcpToolService.readTx(dbh.db, [created.id]).get(created.id)
+      expect(stored()).toBeUndefined()
+      mcpServerService.updateToolAccess(created.id, { ...change, value: false })
+      mcpServerService.update(created.id, { isActive: true })
+      expect(stored()).toEqual({ write: { autoApprove: false } })
+      expect(mcpToolService.resolve(stored()?.write, { autoApprove: true }).autoApprove).toBe(false)
+      mcpServerService.updateToolAccess(created.id, change)
+      expect(mcpServerService.installPreset(preset).toolSettings?.write.autoApprove).toBe(true)
+      mcpServerService.updateToolAccess(created.id, { ...change, field: 'enabled', value: false })
+      expect(mcpServerService.updateToolAccess(created.id, { ...change, value: null }).toolSettings?.write).toEqual({
+        enabled: false,
+        autoApprove: false
+      })
+      expect(stored()).toEqual({ write: { enabled: false } })
+      mcpServerService.updateToolAccess(created.id, { ...change, field: 'enabled', value: null })
+      expect(stored()).toBeUndefined()
+    })
+
     it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {
       const name = BuiltinMcpServerNames.python
       await seedServer({ name })
@@ -508,16 +669,42 @@ describe('McpServerService', () => {
     })
 
     it('keeps managed MCP servers inactive without an installed owner across reads and writes', async () => {
-      await seedServer({ id: 'orphan', sourcePluginId: 'removed', installSource: 'plugin', isActive: true })
+      await seedServer({ id: 'orphan', installSource: 'plugin', isActive: true })
       const dto = { name: 'unowned', installSource: 'plugin', isActive: true } as const
       const created = mcpServerService.create(dto)
       const [batch] = mcpServerService.createMany([dto])
 
-      expect(mcpServerService.getById('orphan').isActive).toBe(false)
+      expect(mcpServerService.getById('orphan')).toMatchObject({ isActive: false, sourcePluginEnabled: false })
       expect(created.isActive).toBe(false)
       expect(batch.isActive).toBe(false)
       expect(mcpServerService.list({ isActive: true })).toMatchObject({ items: [], total: 0 })
       expect(mcpServerService.list({ isActive: false }).total).toBe(3)
+    })
+
+    it('projects the parent gate independently from a disabled child and standalone servers', async () => {
+      await seedServer({ id: 'managed', installSource: 'plugin' })
+      await seedServer({ id: 'standalone', name: 'standalone', isActive: true })
+      dbh.db.transaction((tx) => {
+        pluginInstallationService.upsertTx(tx, { id: 'demo', source: 'local', digest: 'digest-demo' })
+        pluginComponentService.upsertTx(tx, {
+          pluginId: 'demo',
+          kind: 'mcp',
+          componentKey: 'managed',
+          targetId: 'managed',
+          relativePath: '.'
+        })
+        pluginComponentService.setEnabledByTargetTx(tx, 'mcp', 'managed', false)
+      })
+      expect(mcpServerService.getById('managed')).toMatchObject({ isActive: false, sourcePluginEnabled: true })
+      dbh.db.transaction((tx) => pluginInstallationService.setInstallStateTx(tx, 'demo', 'installed-disabled'))
+      expect(mcpServerService.list({}).items.find((row) => row.id === 'managed')).toMatchObject({
+        isActive: false,
+        sourcePluginEnabled: false
+      })
+      dbh.db.transaction((tx) => pluginInstallationService.setInstallStateTx(tx, 'demo', 'installed-enabled'))
+      expect(mcpServerService.getById('managed')).toMatchObject({ isActive: false, sourcePluginEnabled: true })
+      expect(mcpServerService.getById('standalone').sourcePluginEnabled).toBeUndefined()
+      expect(mcpServerService.update('standalone', { isActive: false }).isActive).toBe(false)
     })
 
     it('should filter by type', async () => {
@@ -753,12 +940,13 @@ describe('McpServerService', () => {
       ).rejects.toThrow()
     })
 
-    it('strips sourcePluginId in service create, createMany, and update', () => {
+    it('strips plugin projection fields in service create, createMany, and update', () => {
       const created = mcpServerService.create({
         name: 'Direct Service Create',
         type: 'stdio',
         command: 'node',
-        sourcePluginId: 'acme-tools'
+        sourcePluginId: 'acme-tools',
+        sourcePluginEnabled: true
       } as never)
       expect(created.sourcePluginId).toBeUndefined()
 
@@ -767,19 +955,20 @@ describe('McpServerService', () => {
           name: 'Direct Service Batch',
           type: 'stdio',
           command: 'node',
-          sourcePluginId: 'acme-tools'
+          sourcePluginId: 'acme-tools',
+          sourcePluginEnabled: true
         } as never
       ])
       expect(batch[0].sourcePluginId).toBeUndefined()
 
       const updated = mcpServerService.update(created.id, {
         name: 'Direct Service Updated',
-        sourcePluginId: 'acme-tools'
+        sourcePluginId: 'acme-tools',
+        sourcePluginEnabled: true
       } as never)
       expect(updated.sourcePluginId).toBeUndefined()
 
-      const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
-      expect(row?.sourcePluginId).toBeNull()
+      expect(pluginComponentService.getByTarget('mcp', created.id)).toBeNull()
     })
 
     it('clears omitted transport and credential fields in updatePluginProjectedTx while keeping server id', () => {
@@ -789,7 +978,6 @@ describe('McpServerService', () => {
           name: 'Plugin Remote',
           type: 'streamableHttp',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           baseUrl: 'https://example.com/mcp',
           headers: { Authorization: 'Bearer secret-token' },
           isActive: true
@@ -801,7 +989,6 @@ describe('McpServerService', () => {
           name: 'Plugin Local',
           type: 'stdio',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           command: 'npx',
           args: ['-y', '@acme/mcp'],
           cwd: '/tmp/plugin-data',
@@ -820,7 +1007,6 @@ describe('McpServerService', () => {
           name: 'Plugin Remote No Auth',
           type: 'streamableHttp',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           baseUrl: 'https://example.com/v2/mcp',
           isActive: true
         })
@@ -879,6 +1065,140 @@ describe('McpServerService', () => {
       expect(cleared.oauth).toBeUndefined()
       const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
       expect(row?.oauth).toBeNull()
+    })
+  })
+
+  describe('corrupt JSON column tolerance', () => {
+    it('does not fail GET /mcp-servers or list() when one row has empty or truncated JSON columns', async () => {
+      await seedServer({ id: 'healthy-1', name: 'healthy-server', args: ['-y', 'good'], env: { OK: '1' } })
+      await seedServer({ id: 'corrupt-1', name: 'corrupt-server' })
+
+      dbh.sqlite
+        .prepare(
+          `UPDATE mcp_server
+           SET args = '',
+               env = '{truncated',
+               headers = '   ',
+               tags = '[unterminated',
+               config_sample = '',
+               skill_permissions = '{bad'
+           WHERE id = ?`
+        )
+        .run('corrupt-1')
+
+      const listed = mcpServerService.list({})
+      expect(listed.total).toBe(2)
+      expect(listed.items.find((s) => s.id === 'healthy-1')).toMatchObject({
+        name: 'healthy-server',
+        args: ['-y', 'good'],
+        env: { OK: '1' }
+      })
+      const corrupt = listed.items.find((s) => s.id === 'corrupt-1')
+      expect(corrupt).toBeDefined()
+      expect(corrupt?.args).toBeUndefined()
+      expect(corrupt?.env).toBeUndefined()
+      expect(corrupt?.headers).toBeUndefined()
+      expect(corrupt?.tags).toBeUndefined()
+      expect(corrupt?.configSample).toBeUndefined()
+      expect(corrupt?.skillPermissions).toBeUndefined()
+
+      const response = await mcpServerHandlers['/mcp-servers'].GET({
+        query: {},
+        params: {} as never,
+        body: undefined
+      })
+      const payload = 'data' in response ? response.data : response
+      expect(payload.total).toBe(2)
+      expect(payload.items.map((s) => s.id).sort()).toEqual(['corrupt-1', 'healthy-1'])
+    })
+
+    it('allows getById(), update() repair, and delete() on a row with unparseable JSON columns', async () => {
+      await seedServer({ id: 'healthy-2', name: 'healthy-server' })
+      await seedServer({ id: 'corrupt-2', name: 'corrupt-server' })
+
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET args = '', env = '{broken', config_sample = '' WHERE id = ?`)
+        .run('corrupt-2')
+
+      const read = mcpServerService.getById('corrupt-2')
+      expect(read.id).toBe('corrupt-2')
+      expect(read.args).toBeUndefined()
+      expect(read.env).toBeUndefined()
+      expect(read.configSample).toBeUndefined()
+
+      const repaired = mcpServerService.update('corrupt-2', {
+        args: ['--repaired'],
+        env: { FIXED: 'true' }
+      })
+      expect(repaired.args).toEqual(['--repaired'])
+      expect(repaired.env).toEqual({ FIXED: 'true' })
+
+      dbh.sqlite.prepare(`UPDATE mcp_server SET headers = '{broken' WHERE id = ?`).run('corrupt-2')
+      expect(() => mcpServerService.delete('corrupt-2')).not.toThrow()
+      expect(mcpServerService.list({}).items.map((s) => s.id)).toEqual(['healthy-2'])
+    })
+
+    it('fails closed (effective isActive=false) when env or skill_permissions is truncated until repaired', async () => {
+      await seedServer({
+        id: 'fs-1',
+        name: '@cherry/filesystem',
+        type: 'inMemory',
+        isActive: true,
+        env: { WORKSPACE_ROOT: '/custom/root' }
+      })
+      await seedServer({
+        id: 'perm-1',
+        name: 'remote-skills',
+        isActive: true,
+        skillPermissions: { 'skill://secret/SKILL.md': 'disabled' }
+      })
+      await seedServer({
+        id: 'healthy-active',
+        name: 'healthy-active',
+        isActive: true
+      })
+
+      dbh.sqlite.prepare(`UPDATE mcp_server SET env = '{"WORKSPACE_ROOT":"/custom' WHERE id = ?`).run('fs-1')
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET skill_permissions = '{"skill://secret/SKILL.md":"dis' WHERE id = ?`)
+        .run('perm-1')
+
+      expect(mcpServerService.getById('fs-1').isActive).toBe(false)
+      expect(mcpServerService.getById('perm-1').isActive).toBe(false)
+      expect(mcpServerService.list({ isActive: true }).items.map((s) => s.id)).toEqual(['healthy-active'])
+      expect(
+        mcpServerService
+          .list({})
+          .items.map((s) => s.id)
+          .sort()
+      ).toEqual(['fs-1', 'healthy-active', 'perm-1'])
+
+      const repairedFs = mcpServerService.update('fs-1', { env: { WORKSPACE_ROOT: '/custom/root' } })
+      expect(repairedFs.isActive).toBe(true)
+      expect(repairedFs.env).toEqual({ WORKSPACE_ROOT: '/custom/root' })
+
+      const repairedPerm = mcpServerService.update('perm-1', {
+        skillPermissions: { 'skill://secret/SKILL.md': 'disabled' }
+      })
+      expect(repairedPerm.isActive).toBe(true)
+      expect(repairedPerm.skillPermissions).toEqual({ 'skill://secret/SKILL.md': 'disabled' })
+      expect(
+        mcpServerService
+          .list({ isActive: true })
+          .items.map((s) => s.id)
+          .sort()
+      ).toEqual(['fs-1', 'healthy-active', 'perm-1'])
+
+      // Embedded NUL after valid JSON passes SQLite json_valid() but fails JS JSON.parse(): must fail closed too.
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET env = ? WHERE id = ?`)
+        .run('{"WORKSPACE_ROOT":"/custom/root"}\0', 'fs-1')
+      dbh.sqlite
+        .prepare(`UPDATE mcp_server SET skill_permissions = ? WHERE id = ?`)
+        .run('{"skill://secret/SKILL.md":"disabled"}\0', 'perm-1')
+      expect(mcpServerService.getById('fs-1').isActive).toBe(false)
+      expect(mcpServerService.getById('perm-1').isActive).toBe(false)
+      expect(mcpServerService.list({ isActive: true }).items.map((s) => s.id)).toEqual(['healthy-active'])
     })
   })
 })

@@ -1,3 +1,4 @@
+import { resolveLocalAgentIconId } from '@shared/data/presets/localAgents'
 import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 /** `Tab.icon` descriptor prefix marking an emoji glyph (vs mini-app id / image url). */
@@ -15,4 +16,9 @@ export const TAB_ICON_CLI_PREFIX = 'cli:'
 
 export function cliTabIcon(id: string): string {
   return `${TAB_ICON_CLI_PREFIX}${id}`
+}
+
+/** Build a `Tab.icon` value for a local agent (preset CLI artwork or terminal fallback). */
+export function localAgentTabIcon(presetId: string | undefined): string {
+  return cliTabIcon(resolveLocalAgentIconId(presetId) ?? '')
 }

@@ -10,8 +10,8 @@ import {
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 
-function toWorkspaceSummary({ id, name, path }: AgentWorkspaceEntity): WorkspaceSummary {
-  return { id, name, path }
+function toWorkspaceSummary({ id, name, path, icon }: AgentWorkspaceEntity): WorkspaceSummary {
+  return { id, name, path, icon: icon ?? null }
 }
 
 export const workspacePluginApi: HostDomainRouter<WorkspaceHostContract> = {
@@ -25,7 +25,7 @@ export const workspacePluginApi: HostDomainRouter<WorkspaceHostContract> = {
   }),
   register: defineHostOperation<WorkspaceHostContract['register']>({
     input: RegisterAgentWorkspaceSchema,
-    handler: ({ path, name }) =>
-      toWorkspaceSummary(application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name }))
+    handler: ({ path, name, icon }) =>
+      toWorkspaceSummary(application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }))
   })
 }

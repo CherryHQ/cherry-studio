@@ -41,7 +41,7 @@ describe('MCP server DTO schemas', () => {
 
     const update = UpdateMcpServerSchema.parse({
       isActive: true,
-      disabledTools: ['tool'],
+      toolSettings: { tool: { enabled: false } },
       oauth: {
         clientId: 'cid',
         callbackPort: 8080,
@@ -51,7 +51,7 @@ describe('MCP server DTO schemas', () => {
     })
     expect(update).toEqual({
       isActive: true,
-      disabledTools: ['tool'],
+      toolSettings: { tool: { enabled: false } },
       oauth: {
         clientId: 'cid',
         callbackPort: 8080,

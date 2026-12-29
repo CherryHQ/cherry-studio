@@ -7,7 +7,8 @@
  */
 
 import { getToolName, isToolUIPart } from 'ai'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -30,6 +31,7 @@ import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
   AgentTaskRunAttention,
@@ -63,6 +65,9 @@ const truncate = (text: string, max: number) => (text.length > max ? `${text.sli
 
 const AGENT_TASK_TYPE = 'agent.task' as const
 
+/** Keep doctor agents invisible to task discovery and commands, matching AgentService.listAgents. */
+const notDoctorAgent: SQL = sql`coalesce(json_extract(${agentTable.configuration}, '$.builtin_role'), '') <> ${BUILTIN_AGENT_ROLE.DOCTOR}`
+
 type AgentTaskJobInputTemplate = {
   agentId: string
   prompt: string
@@ -90,6 +95,13 @@ export type TaskRunRecord = {
   /** Whether the failure is worth retrying, as the job system judged it. */
   retryable: boolean
   resultLocation: { kind: 'none' } | { kind: 'session'; sessionId: string } | { kind: 'unavailable' }
+}
+
+// Deleting a message during edit and resend clears only its FK. The conversation can
+// still hold other runs' reports. Legacy runs have no delivery and ran in the conversation itself.
+function resultSessionId(run: AgentTaskRunRecord): string | null {
+  if (run.reportSessionId === null) return run.runSessionId
+  return run.reportMessageId === null ? null : run.reportSessionId
 }
 
 const REMOTE_EXCLUDED_RUN_STATUSES = ['missed'] as const satisfies readonly AgentTaskRunStatus[]
@@ -213,6 +225,12 @@ export function taskPauseReason(snapshot: JobScheduleSnapshot): AgentTaskPauseRe
   const ownerMarker = snapshot.metadata.agentTrash
   if (isPlainRecord(ownerMarker) && ownerMarker.resumeOnRestore === true) return 'owner-unavailable'
   return 'user'
+}
+
+type TaskWithRevision = ScheduledTaskEntity & { reuseRevision: number }
+
+function toTaskEntity(task: TaskWithRevision): ScheduledTaskEntity {
+  return omit(task, ['reuseRevision'])
 }
 
 function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['status'] {
@@ -360,10 +378,15 @@ export class AgentTaskService {
   }
 
   /** Publish every DataApi projection backed by the composed task read model. */
-  notifyReadModelChange(taskIds: readonly string[], kind: 'membership' | 'projection' = 'projection'): void {
+  notifyReadModelChange(
+    taskIds: readonly string[],
+    kind: 'membership' | 'projection' = 'projection',
+    options?: { sessionLinksChanged: boolean }
+  ): void {
     const entityIds = [...new Set(taskIds)]
     if (entityIds.length === 0) return
     notifyDataApiDataChange([
+      ...(options?.sessionLinksChanged ? [{ endpoint: '/agent-sessions', kind: 'projection' } as const] : []),
       ...taskReadModelEffects(entityIds, kind),
       // Run lists show the task's name, and deleting a task deletes its runs and their badges.
       { endpoint: '/agent-task-runs', kind },
@@ -410,12 +433,48 @@ export class AgentTaskService {
     return references.map(({ schedule }) => ({ id: schedule.id, name: schedule.name ?? '' }))
   }
 
-  getTaskById(taskId: string): ScheduledTaskEntity | null {
-    const snapshot = jobScheduleService.getById(taskId)
+  private resolveTaskFromSnapshotTx(tx: DbOrTx, snapshot: JobScheduleSnapshot | null): TaskWithRevision | null {
     if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
     const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
-    if (!template || !this.getActiveAgentIds([template.agentId]).has(template.agentId)) return null
-    return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
+    if (!template || !this.getActiveAgentIdsTx(tx, [template.agentId]).has(template.agentId)) return null
+    const reuseSessionId = agentSessionService.getByTaskScheduleIdTx(tx, snapshot.id)?.id ?? null
+    const channelIds = agentChannelService.getSubscribedChannelIdsByTaskIdsTx(tx, [snapshot.id]).get(snapshot.id) ?? []
+    return this.toScheduledTaskEntity(snapshot, reuseSessionId, channelIds)
+  }
+
+  getTaskByIdTx(tx: DbOrTx, taskId: string): TaskWithRevision | null {
+    return this.resolveTaskFromSnapshotTx(tx, jobScheduleService.getByIdTx(tx, taskId))
+  }
+
+  getTaskById(taskId: string): TaskWithRevision | null {
+    return this.resolveTaskFromSnapshotTx(application.get('DbService').getDb(), jobScheduleService.getById(taskId))
+  }
+
+  /** Transactional visibility + owner check for command handlers running inside withWriteTx. */
+  getTaskOwnerStateTx(tx: DbOrTx, agentId: string): 'active' | 'disabled' | 'not-found' {
+    const row = tx
+      .select({
+        type: agentTable.type,
+        localEnabled: agentProviderBindingTable.enabled
+      })
+      .from(agentTable)
+      .leftJoin(agentProviderBindingTable, eq(agentTable.id, agentProviderBindingTable.agentId))
+      .where(and(eq(agentTable.id, agentId), isNull(agentTable.deletedAt), notDoctorAgent))
+      .limit(1)
+      .get()
+    if (!row) return 'not-found'
+    if (row.type === 'local' && row.localEnabled !== true) return 'disabled'
+    return 'active'
+  }
+
+  /** Resolve a visible agent.task schedule's owning agent inside the caller's transaction. */
+  getTaskOwnerByIdTx(tx: DbOrTx, taskId: string): { taskId: string; agentId: string } | null {
+    const snapshot = jobScheduleService.getByIdTx(tx, taskId)
+    if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
+    const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
+    if (!template) return null
+    if (this.getTaskOwnerStateTx(tx, template.agentId) === 'not-found') return null
+    return { taskId: snapshot.id, agentId: template.agentId }
   }
 
   /**
@@ -457,10 +516,16 @@ export class AgentTaskService {
    * cases are indistinguishable (`null`) on purpose. AgentJobsService relies
    * on this as the ownership/type guard for every by-id command.
    */
+  getTaskTx(tx: DbOrTx, agentId: string, taskId: string): ScheduledTaskEntity | null {
+    const task = this.getTaskByIdTx(tx, taskId)
+    if (!task || task.agentId !== agentId) return null
+    return toTaskEntity(task)
+  }
+
   getTask(agentId: string, taskId: string): ScheduledTaskEntity | null {
     const task = this.getTaskById(taskId)
     if (!task || task.agentId !== agentId) return null
-    return task
+    return toTaskEntity(task)
   }
 
   /** Pause reasons of the paused and missed tasks among `taskIds`; other tasks are absent. */
@@ -478,16 +543,17 @@ export class AgentTaskService {
     agentId: string,
     options: ListOptions = {}
   ): { tasks: ScheduledTaskEntity[]; total: number; activeTotal: number } {
-    return this.queryTasks({ ...options, agentId })
+    const result = this.queryTasks({ ...options, agentId })
+    return { ...result, tasks: result.tasks.map(toTaskEntity) }
   }
 
   /** Tasks of active Agents that are bound to a conversation. */
   listBoundTasks(): ScheduledTaskEntity[] {
     const boundSessionIds = agentSessionService.getAllBoundTaskSessionIds()
     if (boundSessionIds.size === 0) return []
-    return this.queryTasks({ scheduleIds: [...boundSessionIds.keys()] }).tasks.filter(
-      (task) => task.reuseSessionId !== null
-    )
+    return this.queryTasks({ scheduleIds: [...boundSessionIds.keys()] })
+      .tasks.filter((task) => task.reuseSessionId !== null)
+      .map(toTaskEntity)
   }
 
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
@@ -516,7 +582,7 @@ export class AgentTaskService {
       sortBy?: ListOptions['sortBy'] | ListTasksQuery['sortBy']
     }
   ): {
-    tasks: ScheduledTaskEntity[]
+    tasks: TaskWithRevision[]
     total: number
     activeTotal: number
   } {
@@ -564,25 +630,31 @@ export class AgentTaskService {
           : sorted.slice(0, limit)
         : sorted
 
-    const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(sliced.map((task) => task.id))
+    const slicedIds = sliced.map((task) => task.id)
+    const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(slicedIds)
+    const channelIdsByTaskId = agentChannelService.getSubscribedChannelIdsByTaskIds(slicedIds)
     return {
-      tasks: sliced.map((s) => this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null)),
+      tasks: sliced.map((s) =>
+        this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null, channelIdsByTaskId.get(s.id) ?? [])
+      ),
       total: filtered.length,
       activeTotal: filtered.filter((schedule) => deriveStatus(schedule) === 'active').length
     }
   }
 
-  private getActiveAgentIds(agentIds: readonly string[]): Set<string> {
+  private getActiveAgentIdsTx(tx: DbOrTx, agentIds: readonly string[]): Set<string> {
     const uniqueIds = [...new Set(agentIds)]
     if (uniqueIds.length === 0) return new Set()
-    const rows = application
-      .get('DbService')
-      .getDb()
+    const rows = tx
       .select({ id: agentTable.id })
       .from(agentTable)
-      .where(and(inArray(agentTable.id, uniqueIds), isNull(agentTable.deletedAt)))
+      .where(and(inArray(agentTable.id, uniqueIds), isNull(agentTable.deletedAt), notDoctorAgent))
       .all()
     return new Set(rows.map((row) => row.id))
+  }
+
+  private getActiveAgentIds(agentIds: readonly string[]): Set<string> {
+    return this.getActiveAgentIdsTx(application.get('DbService').getDb(), agentIds)
   }
 
   private getRunSummariesByScheduleIds(scheduleIds: readonly string[]): Map<string, TaskRunSummary> {
@@ -640,8 +712,10 @@ export class AgentTaskService {
       .filter((message) => message.role === 'assistant')
       .flatMap((message) => message.data.parts ?? [])
       .flatMap((part): AgentTaskRunProcessStep[] => {
-        if (part.type === 'text')
-          return part.text.trim() ? [{ kind: 'text', text: truncate(part.text.trim(), 400) }] : []
+        if (part.type === 'text') {
+          const text = part.text.trim()
+          return text ? [{ kind: 'text', text }] : []
+        }
         if (!isToolUIPart(part)) return []
         const input = part.input === undefined ? null : truncate(JSON.stringify(part.input), 160)
         return [{ kind: 'tool', name: getToolName(part), input, failed: part.state === 'output-error' }]
@@ -665,7 +739,10 @@ export class AgentTaskService {
 
   listTaskSessions(
     taskId: string,
-    query: Pick<ListAgentSessionsQuery, 'agentId' | 'workspaceId' | 'cursor' | 'limit'>
+    query: Pick<ListAgentSessionsQuery, 'agentId' | 'workspaceId' | 'cursor' | 'limit'> & {
+      q?: string
+      requireAgent?: boolean
+    }
   ): CursorPaginationResponse<AgentSessionEntity> {
     const task = this.getTaskById(taskId)
     if (!task || (query.agentId !== undefined && query.agentId !== task.agentId)) return { items: [] }
@@ -693,8 +770,6 @@ export class AgentTaskService {
   }
 
   private toTaskRunRecords(task: ScheduledTaskEntity, runs: AgentTaskRunRecord[]): TaskRunRecord[] {
-    // A run's result is the conversation its report reached; runs from before reports ran in a conversation.
-    const resultSessionId = (run: AgentTaskRunRecord) => run.reportSessionId ?? run.runSessionId
     const ids = [...new Set(runs.flatMap((run) => resultSessionId(run) ?? []))]
     const readable = new Set(
       ids.length === 0
@@ -735,7 +810,11 @@ export class AgentTaskService {
   // Mappers (snapshot → entity)
   // ------------------------------------------------------------------
 
-  private toScheduledTaskEntity(snapshot: JobScheduleSnapshot, reuseSessionId: string | null): ScheduledTaskEntity {
+  private toScheduledTaskEntity(
+    snapshot: JobScheduleSnapshot,
+    reuseSessionId: string | null,
+    preloadedChannelIds?: readonly string[]
+  ): TaskWithRevision {
     const tmpl = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!tmpl) {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task template')
@@ -743,7 +822,10 @@ export class AgentTaskService {
     if (snapshot.trigger.kind === 'external') {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task trigger')
     }
-    const channelRows = agentChannelService.getSubscribedChannels(snapshot.id)
+    const channelIds =
+      preloadedChannelIds !== undefined
+        ? [...preloadedChannelIds]
+        : agentChannelService.getSubscribedChannels(snapshot.id).map((c) => c.id)
     const reuse = readTaskSessionReuse(snapshot.metadata)
     return {
       id: snapshot.id,
@@ -758,7 +840,8 @@ export class AgentTaskService {
       workspace: tmpl.workspace,
       reuseSession: reuse.enabled,
       reuseSessionId: reuse.enabled ? reuseSessionId : null,
-      channelIds: channelRows.map((c) => c.id),
+      reuseRevision: reuse.revision,
+      channelIds,
       nextRun: snapshot.nextRun,
       lastRun: snapshot.lastRun,
       enabled: snapshot.enabled,
@@ -798,7 +881,7 @@ export class AgentTaskService {
       // An archived conversation cannot be opened from the run until it is restored. A run from
       // before background sessions ran in a conversation, which holds its result.
       reportSessionId: run.reportSessionOpen
-        ? run.reportSessionId
+        ? resultSessionId(run)
         : run.runSessionKind === 'conversation'
           ? run.runSessionId
           : null,

@@ -17,6 +17,7 @@ import {
   Tabs,
   TabsContent
 } from '@cherrystudio/ui'
+import { useMutation } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
@@ -45,6 +46,7 @@ import { toast } from '@renderer/services/toast'
 import { formatMcpError } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
 import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
@@ -200,11 +202,15 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         setLoadingServer(server.id)
         const [localResources, localTemplates] = await Promise.all([
           ipcApi.request('mcp.server.list_resources', { serverId: server.id }),
-          ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id })
+          ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id }).catch((error) => {
+            logger.error('Failed to list MCP resource templates', error as Error)
+            return undefined
+          })
         ])
         if (resourcesRequestSeqRef.current === seq) {
           setResources(localResources)
-          setTemplates(localTemplates)
+          setTemplates(localTemplates ?? [])
+          if (!localTemplates) unmarkCapabilityLoaded('resources')
         }
       } catch (error) {
         logger.error('Failed to list MCP resources', error as Error)
@@ -406,7 +412,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [removeMcpServer, t, navigate])
 
   const onToggleActive = async (active: boolean) => {
-    if (!server) return
+    if (!server || server.sourcePluginEnabled === false) return
     if (hasUnsavedChanges && active) {
       await onSave()
       return
@@ -442,19 +448,23 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           const [localPrompts, localResources, localTemplates, version] = await Promise.all([
             ipcApi.request('mcp.server.list_prompts', { serverId }),
             ipcApi.request('mcp.server.list_resources', { serverId }),
-            ipcApi.request('mcp.server.list_resource_templates', { serverId }),
+            ipcApi.request('mcp.server.list_resource_templates', { serverId }).catch((error) => {
+              logger.error('Failed to list MCP resource templates', error as Error)
+              return undefined
+            }),
             ipcApi.request('mcp.server.get_version', { serverId, connect: false })
           ])
           if (promptsRequestSeqRef.current === promptsSeq) setPrompts(localPrompts)
           if (resourcesRequestSeqRef.current === resourcesSeq) {
             setResources(localResources)
-            setTemplates(localTemplates)
+            setTemplates(localTemplates ?? [])
+            if (localTemplates) markCapabilityLoaded('resources')
+            else unmarkCapabilityLoaded('resources')
           }
           if (versionRequestSeqRef.current === versionSeq) setServerVersion(version)
 
           markCapabilityLoaded('tools')
           markCapabilityLoaded('prompts')
-          markCapabilityLoaded('resources')
         } catch (error: any) {
           // Closing the connection can reject startup before the removal IPC settles.
           if (removalSucceededRef.current && (await removalSucceededRef.current)) return
@@ -509,50 +519,17 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     autoEnableProtocolServer()
   }, [navigate, search.autoEnable, server])
 
-  // Handle toggling a tool on/off
-  const handleToggleTool = useCallback(
-    async (tool: McpTool, enabled: boolean) => {
-      if (!server) return
-      // Create a new disabledTools array or use the existing one
-      let disabledTools = [...(server.disabledTools || [])]
-
-      if (enabled) {
-        // Remove tool from disabledTools if it's being enabled
-        disabledTools = disabledTools.filter((name) => name !== tool.name)
-      } else {
-        // Add tool to disabledTools if it's being disabled
-        if (!disabledTools.includes(tool.name)) {
-          disabledTools.push(tool.name)
-        }
-      }
-
-      // Save the updated server configuration
-      void updateMcpServer({ body: { disabledTools } })
-    },
-    [server, updateMcpServer]
-  )
-
-  // Handle toggling auto-approve for a tool
-  const handleToggleAutoApprove = useCallback(
-    async (tool: McpTool, autoApprove: boolean) => {
-      if (!server) return
-      let disabledAutoApproveTools = [...(server.disabledAutoApproveTools || [])]
-
-      if (autoApprove) {
-        disabledAutoApproveTools = disabledAutoApproveTools.filter((name) => name !== tool.name)
-      } else {
-        // Add tool to disabledTools if it's being disabled
-        if (!disabledAutoApproveTools.includes(tool.name)) {
-          disabledAutoApproveTools.push(tool.name)
-        }
-      }
-
-      // Save the updated server configuration
-      void updateMcpServer({ body: { disabledAutoApproveTools } })
-    },
-    [server, updateMcpServer]
-  )
-
+  const { trigger: patchAccess } = useMutation('PATCH', '/mcp-servers/:id/tool-access', { refresh: ['/mcp-servers'] })
+  const changeAccess = async (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean | null) => {
+    try {
+      await patchAccess({
+        params: { id: server.id },
+        body: { kind: 'tool', server: server.name, name: tool.name, field, value }
+      })
+    } catch {
+      toast.error({ title: t('common.save_failed') })
+    }
+  }
   const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined
   const authorizing = server.isActive && runtimeStatus.state === 'connecting' && runtimeStatus.authorizing
@@ -594,6 +571,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
   }
   const runtimeStatusLabel = {
+    ready: t('common.enabled'),
     disabled: t('settings.mcp.runtimeStatus.disabled', 'Disabled'),
     connecting: authorizing
       ? t('settings.mcp.runtimeStatus.authorizing')
@@ -684,13 +662,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
               description={runtimeError}
             />
           ) : (
-            <McpToolsSection
-              tools={tools}
-              server={server}
-              searchText={toolSearchText}
-              onToggleTool={handleToggleTool}
-              onToggleAutoApprove={handleToggleAutoApprove}
-            />
+            <McpToolsSection tools={tools} server={server} searchText={toolSearchText} onChange={changeAccess} />
           )}
         </>
       )
@@ -819,6 +791,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                 </Flex>
                 <Flex className="shrink-0 items-center">
                   <Switch
+                    disabled={server.sourcePluginEnabled === false}
                     checked={server.isActive}
                     key={server.id}
                     loading={loadingServer === server.id}
@@ -841,7 +814,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     <CollapsibleSearchBar
                       onSearch={setToolSearchText}
                       placeholder={t('common.search')}
-                      tooltip={t('common.search')}
+                      label={t('common.search')}
                       maxWidth={220}
                       collapsedSize={28}
                       style={{ borderRadius: 14 }}
@@ -995,14 +968,14 @@ const McpRuntimeStatusBadge = ({
   state,
   className,
   ...props
-}: { state: 'disabled' | 'connecting' | 'connected' | 'error' } & React.ComponentProps<'span'>) => (
+}: { state: McpRuntimeStatus['state'] } & React.ComponentProps<'span'>) => (
   <span
     className={cn(
       'inline-flex h-4.5 items-center rounded-[9px] px-1.5 text-[11px] leading-4.5',
       state === 'connected' && 'border border-success-border bg-success-subtle text-success-subtle-foreground',
       state === 'connecting' && 'border border-warning-border bg-warning-subtle text-warning-subtle-foreground',
       state === 'error' && 'border border-error-border bg-error-subtle text-error-subtle-foreground',
-      state === 'disabled' && 'bg-muted text-muted-foreground',
+      (state === 'disabled' || state === 'ready') && 'bg-muted text-muted-foreground',
       className
     )}
     {...props}

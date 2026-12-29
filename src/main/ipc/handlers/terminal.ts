@@ -44,6 +44,8 @@ export const terminalHandlers: IpcHandlersFor<typeof terminalRequestSchemas> = {
     owner(senderId)
     return application.get('AgentLifecycleService').createUserTerminal({ sessionId, shell, operationId })
   },
+  'terminal.run_command': async ({ ref, command, operationId, waitForPromptMs }, { senderId }) =>
+    service().runUserCommand(resourceRef(ref), owner(senderId), { command, operationId, waitForPromptMs }),
   'terminal.read': async ({ ref, cursor }, { senderId }) => {
     owner(senderId)
     return service().readText(resourceRef(ref), cursor)
@@ -78,12 +80,20 @@ export const terminalHandlers: IpcHandlersFor<typeof terminalRequestSchemas> = {
       operationId
     )
   },
-  'terminal.stop': async ({ ref, operationId, controlRevision, cancelRevision }, { senderId }) => {
+  'terminal.stop': async ({ ref, operationId, controlRevision, cancelRevision, onlyIfIdle }, { senderId }) => {
     owner(senderId)
     const target = resourceRef(ref)
     return service().mutate(
       target,
-      { kind: 'stop', id: target.id, actor: { kind: 'user' }, controlRevision, cancelRevision, reason: 'user' },
+      {
+        kind: 'stop',
+        id: target.id,
+        actor: { kind: 'user' },
+        controlRevision,
+        cancelRevision,
+        onlyIfIdle,
+        reason: 'user'
+      },
       operationId
     )
   }

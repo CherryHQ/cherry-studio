@@ -546,6 +546,42 @@ export default defineCreator({
         }
       }
     },
+    // Token Plan lists these IDs without modalities. Transport details belong to the serving provider.
+    {
+      id: 'qwen-audio-3-0-tts-plus',
+      name: 'Qwen Audio 3.0 TTS Plus',
+      capabilities: ['audio-generation'],
+      inputModalities: ['text'],
+      outputModalities: ['audio']
+    },
+    {
+      id: 'qwen-audio-3-0-realtime-plus',
+      name: 'Qwen Audio 3.0 Realtime Plus',
+      capabilities: ['audio-recognition', 'audio-generation'],
+      inputModalities: ['audio'],
+      outputModalities: ['audio']
+    },
+    {
+      id: 'qwen-audio-3-0-asr-flash',
+      name: 'Qwen Audio 3.0 ASR Flash',
+      capabilities: ['audio-recognition', 'audio-transcript'],
+      inputModalities: ['audio'],
+      outputModalities: ['text']
+    },
+    {
+      id: 'wan3-0-video',
+      name: 'Wan 3.0 Video',
+      capabilities: ['video-generation'],
+      inputModalities: ['text', 'image', 'video', 'audio'],
+      outputModalities: ['video']
+    },
+    {
+      id: 'happywan',
+      name: 'HappyWan',
+      capabilities: ['video-generation'],
+      inputModalities: ['text', 'image', 'video', 'audio'],
+      outputModalities: ['video']
+    },
     // ── Rerankers (Qwen3-Reranker; models.dev carries no rerank entry, so hand-list) ──
     {
       id: 'qwen3-reranker-0-6b',
@@ -566,6 +602,14 @@ export default defineCreator({
       name: 'Qwen3 Reranker 8B',
       family: 'qwen',
       capabilities: ['rerank'],
+      contextWindow: 32768
+    },
+    {
+      id: 'qwen3-vl-reranker-8b',
+      name: 'Qwen3 VL Reranker 8B',
+      family: 'qwen',
+      capabilities: ['rerank'],
+      inputModalities: ['text', 'image', 'video'],
       contextWindow: 32768
     }
   ]

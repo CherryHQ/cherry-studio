@@ -12,12 +12,15 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
-    getSubscribedChannels: vi.fn()
+    getSubscribedChannels: vi.fn(),
+    getSubscribedChannelIdsByTaskIds: vi.fn(),
+    getSubscribedChannelIdsByTaskIdsTx: vi.fn()
   }
 }))
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: {
     getByTaskScheduleId: vi.fn(),
+    getByTaskScheduleIdTx: vi.fn(),
     getTaskSessionIdsByScheduleIds: vi.fn()
   }
 }))
@@ -82,8 +85,14 @@ describe('AgentTaskService (read side)', () => {
     notifyDataApiDataChangeMock.mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValue([])
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReset()
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReturnValue(new Map())
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIdsTx).mockReset()
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIdsTx).mockReturnValue(new Map())
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReset()
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValue(null)
+    vi.mocked(agentSessionService.getByTaskScheduleIdTx).mockReset()
+    vi.mocked(agentSessionService.getByTaskScheduleIdTx).mockReturnValue(null)
     vi.mocked(agentSessionService.getTaskSessionIdsByScheduleIds).mockReset()
     vi.mocked(agentSessionService.getTaskSessionIdsByScheduleIds).mockReturnValue(new Map())
     vi.mocked(jobScheduleService.getById).mockReset()
@@ -150,7 +159,7 @@ describe('AgentTaskService (read side)', () => {
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(
         makeSnapshot({ metadata: { reuse: { enabled: true, sessionId: 'stale-json', revision: 0 } } })
       )
-      vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce({ id: 'sess-relation' } as never)
+      vi.mocked(agentSessionService.getByTaskScheduleIdTx).mockReturnValueOnce({ id: 'sess-relation' } as never)
 
       expect(agentTaskService.getTaskById(TASK_ID)).toMatchObject({
         reuseSession: true,

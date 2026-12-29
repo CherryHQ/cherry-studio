@@ -5,6 +5,7 @@ import type {
   CreateAgentSessionInput
 } from '@cherrystudio/protocol/domain/agent-session'
 
+import type { AbortSignalLike } from '../../shared'
 import type { Activation } from '../activation'
 import type { HostApiTransport, HostOperation } from '../contract'
 import type { WorkspaceEnvironmentProgress, WorkspaceOperationOptions } from '../workspace'
@@ -47,6 +48,15 @@ export interface AgentSessionInteractions {
 
 export interface AgentWindowCommands {
   readonly sessions: AgentSessionInteractions
+  readonly turns?: {
+    submit?(input: {
+      readonly sessionId: string
+      readonly text: string
+      readonly context?: readonly AgentPageContext[]
+      readonly signal?: AbortSignalLike
+      readonly dispatch: () => Promise<boolean>
+    }): Promise<boolean>
+  }
 }
 
 export interface RendererAgentApi extends AgentApi {
@@ -82,11 +92,16 @@ export function createAgentApi(
     turns: {
       submit: bind((signal, sessionId, text, context) => {
         const snapshot = context?.map(({ id, content }) => ({ id, content }))
-        return host.call(
-          ['agent', 'turns', 'submit'],
-          snapshot !== undefined ? { sessionId, text, context: snapshot } : { sessionId, text },
-          { signal }
-        )
+        const dispatch = () =>
+          host.call(
+            ['agent', 'turns', 'submit'],
+            snapshot !== undefined ? { sessionId, text, context: snapshot } : { sessionId, text },
+            { signal }
+          )
+        if (window?.turns?.submit) {
+          return window.turns.submit({ sessionId, text, context: snapshot, signal, dispatch })
+        }
+        return dispatch()
       }),
       cancel: bind((signal, sessionId) => host.call(['agent', 'turns', 'cancel'], { sessionId }, { signal }))
     }

@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { Citation } from '@renderer/types/message'
-import { isKnownNavigationPath } from '@shared/utils/navigationPath'
 
 import type * as CitationTooltipModule from '../CitationTooltip'
 import Link from '../Link'
@@ -20,6 +19,7 @@ const mocks = vi.hoisted(() => {
   return {
     navigateToRoute,
     openExternalUrl,
+    resolvePath: undefined as ((path: string) => string) | undefined,
     messageListActions: { navigateToRoute, openExternalUrl },
     findCitationInChildren: vi.fn(),
     Favicon: ({ hostname, alt }: { hostname: string; alt: string }) => (
@@ -43,7 +43,8 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({ __esModule: true,
 vi.mock('../CitationTooltip', () => ({ default: mocks.CitationTooltip }))
 vi.mock('@renderer/components/markdown/MarkdownHyperlink', () => ({ default: mocks.Hyperlink }))
 vi.mock('../../MessageListProvider', () => ({
-  useOptionalMessageListActions: () => mocks.messageListActions
+  useOptionalMarkdownActions: () => mocks.messageListActions,
+  useOptionalMessageFileActions: () => (mocks.resolvePath ? { resolvePath: mocks.resolvePath } : undefined)
 }))
 
 const supNode = { children: [{ tagName: 'sup' }] } as never
@@ -148,9 +149,50 @@ describe('Link', () => {
   it('keeps the author’s link text and selected local agent query', async () => {
     render(<Link href="/app/local-agents?id=codex">Codex</Link>)
 
-    await userEvent.click(screen.getByRole('button', { name: /💻 Codex/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Codex' }))
     expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: 'codex' } })
   })
+
+  it.each(['QA%20audit', 'QA+audit'])('labels and navigates self, empty and custom links for from=%s', async (from) => {
+    const user = userEvent.setup()
+    const path = '/settings/general'
+    const href = `${path}?from=${from}`
+    render(
+      <>
+        <Link href={href}>{href}</Link>
+        <Link href={href}>{''}</Link>
+        <Link href={href}>Open General QA</Link>
+      </>
+    )
+
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(3)
+    expect(buttons[0]).toHaveAccessibleName(/^(General|通用)$/)
+    expect(buttons[1]).toHaveAccessibleName(/^(General|通用)$/)
+    expect(buttons[2]).toHaveAccessibleName('Open General QA')
+    for (const button of buttons) {
+      mocks.navigateToRoute.mockClear()
+      await user.click(button)
+      expect(mocks.navigateToRoute).toHaveBeenCalledExactlyOnceWith({ path, query: { from: 'QA audit' } })
+    }
+  })
+
+  it('preserves question marks and decoded values when a route label reorders parameters', async () => {
+    const user = userEvent.setup()
+    render(<Link href="/app/local-agents?id=%E4%B8%AD%28a%29&q=why?">/app/local-agents?q=why?&amp;id=中(a)</Link>)
+
+    await user.click(screen.getByRole('button'))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: '中(a)', q: 'why?' } })
+    expect(screen.getByRole('button')).toHaveAccessibleName(/^(Agents|智能体)$/)
+  })
+
+  it.each(['Open /settings/general', '/settings/general?from=other', '/settings/general?from=QA%2Baudit'])(
+    'keeps distinct authored text "%s"',
+    (text) => {
+      render(<Link href="/settings/general?from=QA%20audit">{text}</Link>)
+      expect(screen.getByRole('button')).toHaveAccessibleName(text)
+    }
+  )
 
   const taskPath = '/settings/scheduled-tasks/9cc7469d-1234-4567-89ab-cdef01234567'
 
@@ -172,20 +214,25 @@ describe('Link', () => {
     'falls back to the page name for empty or path-only text (%#)',
     (children) => {
       render(<Link href={taskPath + '?source=chat'}>{children}</Link>)
-      expect(screen.getByRole('button')).toHaveAccessibleName(/^⏰ (Scheduled Tasks|定时任务)$/)
+      expect(screen.getByRole('button')).toHaveAccessibleName(/^(Scheduled Tasks|定时任务)$/)
     }
   )
 
-  it('navigates a gateway route instead of opening it as a file', async () => {
+  it.each([
+    ['/app/archive', /归档|Archive/],
+    ['/app/api-gateway', /统一网关|Unified Gateway/],
+    ['/app/phone-remote', /手机遥控电脑|Phone Remote/],
+    ['/settings/labs', /实验室|Labs/]
+  ] as const)('navigates to %s with a localized label instead of opening a file', async (path, label) => {
     const openFilePath = vi.fn()
-    expect(isKnownNavigationPath('/app/api-gateway')).toBe(true)
     render(
-      <Link href="/app/api-gateway" openFilePath={openFilePath}>
-        Gateway
+      <Link href={path} openFilePath={openFilePath}>
+        {path}
       </Link>
     )
-    await userEvent.click(screen.getByRole('button'))
-    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/api-gateway' })
+
+    await userEvent.click(screen.getByRole('button', { name: label }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path })
     expect(openFilePath).not.toHaveBeenCalled()
   })
 
@@ -283,13 +330,16 @@ describe('Link', () => {
 describe('Link file-path opener', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.resolvePath = undefined
     mocks.findCitationInChildren.mockReturnValue(undefined)
   })
 
-  it('routes a schemeless file-path link to the opener without navigating', () => {
+  it('routes a schemeless file-path link through FilePathAction without web hyperlink behavior', async () => {
+    const user = userEvent.setup()
     const openFilePath = vi.fn()
     const onParentClick = vi.fn()
-    const { container } = render(
+    mocks.resolvePath = (value) => `/workspace/${value.replace(/^\.\//, '')}`
+    render(
       <div onClick={onParentClick}>
         <Link href="./DESIGN.md" openFilePath={openFilePath}>
           Design
@@ -297,18 +347,91 @@ describe('Link file-path opener', () => {
       </div>
     )
 
-    // Not a web link: no Hyperlink wrapper, no new-window target.
+    // Not a web link: no Hyperlink wrapper, no native <a> underline target.
     expect(screen.queryByTestId('hyperlink')).toBeNull()
-    const anchor = container.querySelector('a') as HTMLAnchorElement
-    expect(anchor.getAttribute('target')).toBeNull()
-    expect(anchor).toHaveClass('text-link')
+    const link = screen.getByRole('link', { name: 'Design' })
+    expect(link.tagName).not.toBe('A')
 
-    const clickEvent = createEvent.click(anchor)
-    fireEvent(anchor, clickEvent)
+    await user.hover(link)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('/workspace/DESIGN.md')
+
+    const clickEvent = createEvent.click(link)
+    fireEvent(link, clickEvent)
 
     expect(clickEvent.defaultPrevented).toBe(true)
     expect(onParentClick).not.toHaveBeenCalled()
     expect(openFilePath).toHaveBeenCalledWith('./DESIGN.md')
+  })
+
+  it('preserves percent-encoded colons without re-parsing them as line locations', async () => {
+    const user = userEvent.setup()
+    const openFilePath = vi.fn()
+    render(
+      <Link href="./report%3A42" openFilePath={openFilePath}>
+        Report
+      </Link>
+    )
+
+    await user.click(screen.getByRole('link', { name: 'Report' }))
+    expect(openFilePath).toHaveBeenCalledExactlyOnceWith('./report:42')
+  })
+
+  it('unwraps a single inline code label without rendering code markup inside the file link', async () => {
+    const user = userEvent.setup()
+    const openFilePath = vi.fn()
+    const codeLabelNode = {
+      type: 'element',
+      tagName: 'a',
+      properties: { href: 'src/renderer/ChatComposerSlot.tsx' },
+      children: [
+        {
+          type: 'element',
+          tagName: 'code',
+          properties: {},
+          children: [{ type: 'text', value: 'ChatComposerSlot.tsx' }]
+        }
+      ]
+    } as Element
+
+    render(
+      <Link href="src/renderer/ChatComposerSlot.tsx" node={codeLabelNode} openFilePath={openFilePath}>
+        <code>ChatComposerSlot.tsx</code>
+      </Link>
+    )
+
+    const link = screen.getByRole('link', { name: 'ChatComposerSlot.tsx' })
+    expect(within(link).queryByRole('code')).toBeNull()
+    await user.click(link)
+    expect(openFilePath).toHaveBeenCalledExactlyOnceWith('src/renderer/ChatComposerSlot.tsx')
+  })
+
+  it('keeps linked images on the standard anchor renderer instead of wrapping them as file-path labels', async () => {
+    const user = userEvent.setup()
+    const openFilePath = vi.fn()
+    const localImageLinkNode = {
+      type: 'element',
+      tagName: 'a',
+      properties: { href: './diagram.png' },
+      children: [
+        {
+          type: 'element',
+          tagName: 'img',
+          properties: { alt: 'Diagram', src: './thumb.png' },
+          children: []
+        }
+      ]
+    } as Element
+
+    render(
+      <Link href="./diagram.png" node={localImageLinkNode} openFilePath={openFilePath}>
+        <img alt="Diagram" src="./thumb.png" />
+      </Link>
+    )
+
+    const anchor = screen.getByRole('link', { name: 'Diagram' })
+    expect(anchor.tagName).toBe('A')
+    await user.click(anchor)
+    expect(openFilePath).toHaveBeenCalledExactlyOnceWith('./diagram.png')
   })
 
   it('does not intercept web links even when an opener is provided', () => {

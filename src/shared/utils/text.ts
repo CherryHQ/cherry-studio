@@ -20,3 +20,14 @@ export function clampSurrogateBoundary(text: string, index: number): number {
   }
   return index
 }
+
+// Only reverse Latin-1 decoding when C1 controls suggest mojibake and the entire byte sequence is valid UTF-8.
+export function repairUtf8FromLatin1(text: string): string {
+  if (!/[\u0080-\u009f]/u.test(text) || /[\u0100-\u{10ffff}]/u.test(text)) return text
+  try {
+    const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0))
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    return text
+  }
+}

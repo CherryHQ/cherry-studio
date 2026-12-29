@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
-import { pluginApiService } from '@renderer/services/plugins/PluginApiService'
+import { createHostPluginApi } from '@renderer/services/plugins/rendererPluginApi'
 
 afterEach(() => vi.restoreAllMocks())
 
 it('submits one snapshot as user content and does not carry it to the next turn', async () => {
   const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: false })
-  const agentTurns = pluginApiService.host().agent.turns
+  const agentTurns = createHostPluginApi(new AbortController().signal).agent.turns
   const page = [{ id: 'note-1', content: 'selected text' }]
   expect(await agentTurns.submit('a', 'Explain', page)).toBe(false)
   page[0].content = 'updated'

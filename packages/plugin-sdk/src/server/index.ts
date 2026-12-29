@@ -6,6 +6,8 @@ import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
 import type { ServerPluginApi } from '../api'
 import {
+  defineEvent,
+  defineEvents,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -13,12 +15,59 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
+  type PluginEventMeta,
+  type PluginEventSource,
+  type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
+import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
+import type { SurfaceProvider } from './surfaces'
 
-export { call, defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, ProviderToken }
+export {
+  createPluginCache,
+  call,
+  defineEvent,
+  defineEvents,
+  defineProvider,
+  eventIterator,
+  implement,
+  oc,
+  ORPCError,
+  os
+}
+export type {
+  AnyContractRouter,
+  AnyRouter,
+  PluginEventEmitOptions,
+  PluginEventMeta,
+  PluginEventSource,
+  PluginEventToken,
+  ProviderToken
+}
+export type {
+  PluginCacheFactory,
+  PluginCacheFlightContext,
+  PluginCacheHandle,
+  PluginCacheHandles,
+  PluginCacheNamespace,
+  PluginCacheNamespaceOptions,
+  PluginCacheReadOptions,
+  PluginCacheReadResult
+} from './cache'
+export type {
+  SurfaceAction,
+  SurfaceDeclaration,
+  SurfacePageAction,
+  SurfacePageRequest,
+  SurfaceProvider,
+  SurfaceScope,
+  SurfaceSnapshot,
+  SurfaceWorkspaceChoice,
+  SurfaceWorkspaceSource,
+  WorkspaceProgress
+} from './surfaces'
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -74,13 +123,6 @@ export interface ServerPluginLogger {
   info(msg: string, meta?: Record<string, unknown>): void
   warn(msg: string, meta?: Record<string, unknown>): void
   error(msg: string, err?: unknown, meta?: Record<string, unknown>): void
-}
-
-export interface PluginCacheHandle {
-  get<T>(key: string): T | undefined
-  set<T>(key: string, value: T, opts?: { ttlMs?: number }): void
-  delete(key: string): void
-  clear(): void
 }
 
 /**
@@ -175,6 +217,35 @@ export interface PluginEntityWriteIntent {
   readonly value: unknown
 }
 
+/** Supplied by the host for one mounted Agent call. Never inferred from tool arguments. */
+export interface PluginMcpCall {
+  readonly pluginId: string
+  readonly agentId: string
+  readonly sessionId: string
+  readonly workspacePath: string
+  readonly signal: AbortSignal
+}
+
+export interface PluginMcpTool {
+  readonly name: string
+  readonly description?: string
+  readonly inputSchema: { readonly type: 'object'; readonly [key: string]: unknown }
+}
+
+/** A fresh instance belongs to one in-process connection, which can serve concurrent sessions. */
+export interface PluginMcpServer {
+  listTools(signal: AbortSignal): readonly PluginMcpTool[] | Promise<readonly PluginMcpTool[]>
+  callTool(
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+    call: PluginMcpCall
+  ): Promise<{
+    content: { type: 'text'; text: string }[]
+    isError?: boolean
+  }>
+  close?(): void | Promise<void>
+}
+
 export interface ServerPluginContext {
   readonly api: ServerPluginApi
   readonly pluginId: string
@@ -182,6 +253,7 @@ export interface ServerPluginContext {
   readonly logger: ServerPluginLogger
   readonly memoryCache: PluginCacheHandle
   readonly persistCache: PluginCacheHandle
+  readonly cache: PluginCacheFactory
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {
@@ -191,22 +263,41 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
+    /** Shared checkout root when the host has assigned this provider responsibility for repository clones. */
+    readonly repositories?: string
+    /** Earlier worktree root for managing existing environments only. */
+    readonly legacyWorktrees?: string
   }
   readonly system: {
-    /** Trusted built-ins only. The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
     shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
     /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
     findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
-    emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
+    emit<TPayload>(
+      event: PluginEventToken<TPayload>,
+      payload: NoInfer<TPayload>,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
+    ): void
+    emit<TPayload = unknown>(
+      event: string,
+      payload: TPayload,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
+    ): void
   }
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
       token: HookToken<TInput, TOutput, TMode>,
-      handler: HookHandler<TInput, TOutput>
+      handler: HookHandler<TInput, TOutput>,
+      options?: { readonly onError?: HookOnErrorMode }
     ): Disposable
   }
+  /** Register during official package setup. The key preserves mounts across releases. */
+  registerMcpServer(key: string, factory: () => PluginMcpServer): Disposable
+  registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[]
@@ -215,7 +306,6 @@ export interface ServerPluginContext {
 
 export interface ServerPluginModule {
   readonly execution?: ExecutionProfile
-  readonly hooks?: readonly { readonly id: string; readonly onError: HookOnErrorMode }[]
   readonly id: string
   readonly version?: string
   readonly setup?: (

@@ -68,6 +68,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
+import { modelRouterRegistry } from '@main/ai/routing'
 import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
@@ -84,7 +85,7 @@ import type { FileManagerDeps } from '@main/services/file/internal/deps'
 import { createInternal } from '@main/services/file/internal/entry/create'
 import { LOCAL_AGENT_PRESETS, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
@@ -153,6 +154,7 @@ const fake = vi.hoisted(() => {
       assertSessionWritable() {},
       async prepareBranch() {},
       isSlashCommandPending: () => false,
+      getSessionBusyState: () => ({ busy: false }),
       isSessionBusy: () => false,
       isSessionBusyForArchive: () => false,
       respondToolApproval: vi.fn((): AiToolApprovalRespondResponse => ({ ok: true })),
@@ -1394,7 +1396,16 @@ describe('remote agent access', () => {
     const model = { providerId: 'model-picker-test', modelId: 'chat' }
     const uniqueId = 'model-picker-test::chat'
     const catalog = await call('agent.models.list', { agentId: 'agent-1', search: 'picker test' })
-    expect(catalog.items).toEqual([{ ...model, name: 'Picker test chat', providerName: 'Desktop provider' }])
+    expect(catalog.items).toEqual([
+      {
+        ...model,
+        name: 'Picker test chat',
+        providerName: 'Desktop provider',
+        source: 'cherry',
+        iconModelId: 'chat',
+        providerIconHint: 'model-picker-test'
+      }
+    ])
     const syncCallsBeforeCreate = fake.cloud.syncEntitledModelsIfStale.mock.calls.length
     const create = { agentId: 'agent-1', workspace: { kind: 'system' as const }, commandId: randomUUID(), model }
     const receipt = await call('agent.sessions.create', create)
@@ -1498,7 +1509,10 @@ describe('remote agent access', () => {
         providerId,
         modelId,
         name: 'A'.repeat(2047),
-        providerName: 'P'.repeat(4096)
+        providerName: 'P'.repeat(4096),
+        source: 'cherry',
+        iconModelId: modelId,
+        providerIconHint: providerId
       }
     ])
 
@@ -1519,7 +1533,10 @@ describe('remote agent access', () => {
     expect((await call('agent.agents.list', {})).items[0].model).toEqual({
       modelId: 'model',
       providerId: 'remote-model-provider',
-      name: 'Configured model'
+      name: 'Configured model',
+      source: 'cherry',
+      iconModelId: 'model',
+      providerIconHint: 'remote-model-provider'
     })
   })
 
@@ -3697,6 +3714,7 @@ describe('remote agent access', () => {
         'kilo',
         'goose',
         'kimi',
+        'mimocode',
         'pi-acp',
         'omp',
         'qwen',
@@ -3767,28 +3785,31 @@ describe('remote agent access', () => {
 
       const page1 = await call('agent.models.list', { agentId: 'local-codex', limit: 2 })
       expect(page1.items).toEqual([
-        {
+        expect.objectContaining({
           providerId: localNativeProviderId(binding.providerId),
           modelId: 'gpt-5.3-codex',
           name: 'GPT-5.3 Codex',
-          providerName: 'Codex'
-        },
-        {
+          providerName: 'Codex',
+          source: 'local-native'
+        }),
+        expect.objectContaining({
           providerId: localNativeProviderId(binding.providerId),
           modelId: 'gpt-5.2-codex',
           name: 'GPT-5.2 Codex',
-          providerName: 'Codex'
-        }
+          providerName: 'Codex',
+          source: 'local-native'
+        })
       ])
       expect(page1.nextCursor).toBeTruthy()
       const page2 = await call('agent.models.list', { agentId: 'local-codex', cursor: page1.nextCursor, limit: 5 })
       expect(page2.items).toEqual([
-        {
+        expect.objectContaining({
           providerId: 'openai',
           modelId: 'gpt-5',
           name: 'GPT-5',
-          providerName: 'OpenAI'
-        }
+          providerName: 'OpenAI',
+          source: 'cherry'
+        })
       ])
       expect(page2.nextCursor).toBeNull()
 
@@ -3817,18 +3838,20 @@ describe('remote agent access', () => {
 
       const claudeList = await call('agent.models.list', { agentId: 'local-claude' })
       expect(claudeList.items).toEqual([
-        {
+        expect.objectContaining({
           providerId: localNativeProviderId(claudeBinding.providerId),
           modelId: 'claude-native',
           name: 'Native Choice',
-          providerName: 'Claude Code'
-        },
-        {
+          providerName: 'Claude Code',
+          source: 'local-native'
+        }),
+        expect.objectContaining({
           providerId: 'anthropic',
           modelId: 'claude-sonnet-4-6',
           name: 'Claude Sonnet 4.6',
-          providerName: 'Anthropic'
-        }
+          providerName: 'Anthropic',
+          source: 'cherry'
+        })
       ])
 
       for (const [id, binding, expectedModelId] of [
@@ -3841,6 +3864,40 @@ describe('remote agent access', () => {
           res.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
         ).toEqual([[localNativeProviderId(binding.providerId), expectedModelId]])
       }
+    })
+
+    it('keeps Cherry Cloud Auto out of Local Agent gateway choices', async () => {
+      seedLocalAgent('local-claude-auto', 'Claude Code', { presetId: 'claude' })
+      seedGatewayProvider(CHERRY_CLOUD_PROVIDER_ID, 'Cherry Cloud')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro', 'Cloud Pro')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'auto', 'Default')
+      fake.cloud.receipt = {
+        models: {
+          freshness: 'fresh',
+          observedRevision: 1,
+          value: {
+            availableModelIds: {
+              agent: [`${CHERRY_CLOUD_PROVIDER_ID}::cloud-pro`, CHERRY_CLOUD_AUTO_MODEL_ID],
+              general: []
+            },
+            quotaExhaustedModelIds: []
+          }
+        }
+      }
+      fake.listLocalAgentModels.mockResolvedValue({ models: [] })
+      modelRouterRegistry.clearForTest()
+      modelRouterRegistry.register({
+        modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+        agentConversationId: (sessionId: string) => sessionId,
+        route: async () => {
+          throw new Error('unused')
+        }
+      })
+
+      const list = await call('agent.models.list', { agentId: 'local-claude-auto' })
+      expect(
+        list.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
+      ).toEqual([[CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro']])
     })
 
     it('suppresses ACP current-only or empty native catalogs and isolates DSH synthetic gateway routes', async () => {
@@ -3863,7 +3920,13 @@ describe('remote agent access', () => {
       fake.listLocalAgentModels.mockRejectedValueOnce(new Error('probe timed out'))
       const codexFallback = await call('agent.models.list', { agentId: 'local-codex-fail' })
       expect(codexFallback.items).toEqual([
-        { providerId: 'openai', modelId: 'gpt-5', name: 'GPT-5', providerName: 'OpenAI' }
+        expect.objectContaining({
+          providerId: 'openai',
+          modelId: 'gpt-5',
+          name: 'GPT-5',
+          providerName: 'OpenAI',
+          source: 'cherry'
+        })
       ])
 
       fake.listLocalAgentModels.mockResolvedValueOnce({
@@ -3876,19 +3939,27 @@ describe('remote agent access', () => {
       })
       const dshModels = await call('agent.models.list', { agentId: 'local-dsh' })
       expect(dshModels.items).toEqual([
-        {
+        expect.objectContaining({
           providerId: localNativeProviderId(dshBinding.providerId),
           modelId: '["deepseek","deepseek-chat"]',
           name: 'DeepSeek Chat',
-          providerName: 'DeepSeek Harness'
-        },
-        {
+          providerName: 'DeepSeek Harness',
+          source: 'local-native'
+        }),
+        expect.objectContaining({
           providerId: localNativeProviderId(dshBinding.providerId),
           modelId: '["deepseek","deepseek-reasoner"]',
           name: 'DeepSeek Reasoner',
-          providerName: 'DeepSeek Harness'
-        },
-        { providerId: 'openai', modelId: 'gpt-5', name: 'GPT-5', providerName: 'OpenAI' }
+          providerName: 'DeepSeek Harness',
+          source: 'local-native'
+        }),
+        expect.objectContaining({
+          providerId: 'openai',
+          modelId: 'gpt-5',
+          name: 'GPT-5',
+          providerName: 'OpenAI',
+          source: 'cherry'
+        })
       ])
 
       const probeCallsBeforeDisabled = fake.listLocalAgentModels.mock.calls.length
@@ -3920,12 +3991,18 @@ describe('remote agent access', () => {
       expect(byId.get('local-default-native')).toEqual({
         providerId: localNativeProviderId(nativeBinding.providerId),
         modelId: 'gpt-5.3-codex',
-        name: 'gpt-5.3-codex'
+        name: 'gpt-5.3-codex',
+        source: 'local-native',
+        iconModelId: 'gpt-5.3-codex',
+        providerIconHint: 'openai-codex'
       })
       expect(byId.get('local-default-gateway')).toEqual({
         providerId: 'openai',
         modelId: 'gpt-5',
-        name: 'GPT 5 Display'
+        name: 'GPT 5 Display',
+        source: 'cherry',
+        iconModelId: 'gpt-5',
+        providerIconHint: 'openai'
       })
       expect(byId.get('local-default-follow')).toBeNull()
       expect(byId.get('local-default-disabled')).toBeNull()
@@ -3961,12 +4038,18 @@ describe('remote agent access', () => {
         expect(byId.get('dsh-managed')).toEqual({
           providerId: 'openai',
           modelId: 'gpt-5',
-          name: 'GPT 5 Display'
+          name: 'GPT 5 Display',
+          source: 'cherry',
+          iconModelId: 'gpt-5',
+          providerIconHint: 'openai'
         })
         expect(byId.get('dsh-native')).toEqual({
           providerId: localNativeProviderId(dshNativeBinding.providerId),
           modelId: '["deepseek","deepseek-chat"]',
-          name: '["deepseek","deepseek-chat"]'
+          name: '["deepseek","deepseek-chat"]',
+          source: 'local-native',
+          iconModelId: '["deepseek","deepseek-chat"]',
+          providerIconHint: CodeCli.DEEPSEEK_HARNESS
         })
         expect(byId.get('dsh-custom-home')).toBeNull()
       } finally {

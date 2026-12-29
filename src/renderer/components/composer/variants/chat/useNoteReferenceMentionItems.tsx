@@ -136,7 +136,7 @@ export function useNoteReferenceMentionItems({
   const treeError = resolvedNotesPath ? error : null
   const isLoadTerminal = Boolean(pathError || treeError || (resolvedNotesPath && treeMatchesResolvedPath && !isLoading))
   const noteFiles = useMemo(() => {
-    void version
+    version
     if (!root || !resolvedNotesPath || !treeMatchesResolvedPath) return []
     return flattenTreeToFiles(projectNotesTree(root, resolvedNotesPath))
   }, [resolvedNotesPath, root, treeMatchesResolvedPath, version])

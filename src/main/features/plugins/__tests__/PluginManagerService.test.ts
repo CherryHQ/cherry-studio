@@ -2,35 +2,66 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { setupTestDatabase } from '@test-helpers/db'
+import { callKeyOf } from '@test-helpers/piTestSupport'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 
 import { application } from '@application'
-import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import {
+  defineProvider,
+  defineServerPlugin,
+  type PluginMcpCall,
+  type ServerPluginContext
+} from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
+import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
+import { decisionToPermissionResult } from '@main/ai/runtime/claudeCode/ToolApprovalRegistry'
+import { createDurableMcp } from '@main/ai/runtime/piDurable/durableMcp'
 import { skillService } from '@main/ai/skills/SkillService'
+import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import {
+  type ClaudeAgentToolPolicySnapshot,
+  createClaudeAgentToolPolicySnapshot
+} from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as registerBuiltinPlugins from '@main/services/plugins/registerBuiltinPlugins'
+import * as remoteFetch from '@main/utils/remoteFetch'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
+import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
+import { prepareOfficialServer } from '../package/official/runtime'
+import { approvalsUrl, catalogUrl } from '../package/official/trust'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
+import { officialFixture } from './officialFixture'
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
@@ -46,6 +77,14 @@ function writeFile(baseDir: string, relPath: string, content: string): void {
   const full = path.join(baseDir, relPath)
   fs.mkdirSync(path.dirname(full), { recursive: true })
   fs.writeFileSync(full, content, 'utf-8')
+}
+
+async function createSkillsZip(...skillNames: string[]): Promise<Buffer> {
+  const zip = new JSZip()
+  for (const name of skillNames) {
+    zip.file(`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Use ${name}\n---\n# ${name}\n`)
+  }
+  return zip.generateAsync({ type: 'nodebuffer' })
 }
 
 function createSamplePackage(
@@ -103,14 +142,18 @@ describe('PluginManagerService (SQLite integration)', () => {
   let tempRoot: string
   let manager: PluginManagerService
   let registry: PluginRegistryService
+  let restoreClose: () => void
   let closeConnectionsSpy: ReturnType<typeof vi.fn>
   let cleanupRemovedServerSpy: MockInstance<McpRuntimeService['cleanupRemovedServer']>
   let restartServerSpy: MockInstance<McpRuntimeService['restartServer']>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
+  let pathsProvider: ReturnType<PluginRegistryService['registerProtectedDataPathsProvider']>
   let listToolsSpy: MockInstance<McpRuntimeService['listTools']>
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
+  const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
   let sharedCache: Map<string, unknown>
+  let deniedAccess: Record<string, string[]>
   let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
@@ -120,24 +163,40 @@ describe('PluginManagerService (SQLite integration)', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
     persistStore = {}
     sharedCache = new Map()
+    deniedAccess = {}
     volatileCache = new Map()
     catalogServiceOverride = null
+    getToolPolicySnapshot.mockReset()
     closeConnectionsSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
     broadcastSpy = vi.fn()
 
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([])
     registry = new PluginRegistryService()
+    pathsProvider = registry.registerProtectedDataPathsProvider(() => [])
     manager = new PluginManagerService()
 
     runtime = new McpRuntimeService()
-    vi.spyOn(runtime as any, 'closeConnectionsForServer').mockImplementation(closeConnectionsSpy)
+    const close = vi.spyOn(runtime as any, 'closeConnectionsForServer').mockImplementation(closeConnectionsSpy)
+    restoreClose = () => close.mockRestore()
     restartServerSpy = vi.spyOn(runtime, 'restartServer').mockResolvedValue(undefined)
     cleanupRemovedServerSpy = vi.spyOn(runtime, 'cleanupRemovedServer')
     listToolsSpy = vi.spyOn(runtime, 'listTools').mockResolvedValue([])
     await runtime._doInit()
     const container = application.getContainer()
     const resolveService = (name: string) => {
+      if (name === 'WindowManager') {
+        const subscribe = () => ({ dispose() {} })
+        return {
+          getWindow: (id: string) => (id === 'closed' ? null : { isDestroyed: () => false }),
+          onWindowDestroyed: subscribe,
+          onWindowRendererReset: subscribe,
+          onWindowReleasedToPool: subscribe
+        }
+      }
+      if (name === 'ClaudeCodeSessionStateService') return { getToolPolicySnapshot }
+      if (name === 'AgentSessionRuntimeService')
+        return { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') return runtime
@@ -169,11 +228,14 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => {
+            if (key === 'plugin.official.denied_access') return deniedAccess
             if (key === 'agent.skills.external_export.enabled') return false
-            if (key === 'feature.plugins.disabled_ids') return []
+
             return undefined
           },
-          set: vi.fn()
+          set: (key: string, value: Record<string, string[]>) => {
+            if (key === 'plugin.official.denied_access') deniedAccess = value
+          }
         }
       }
       return container.get(name)
@@ -212,6 +274,1782 @@ describe('PluginManagerService (SQLite integration)', () => {
     await runtime._doStop()
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  async function officialInstall(
+    prepare: PrepareOfficialPlugin = async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    })
+  ) {
+    const fixture = await officialFixture()
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(fixture.id, '1.0.0', 'first')
+    const confirm = () => manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    return { ...fixture, preview, confirm }
+  }
+
+  it('starts with a pinned production catalog, stays offline until asked and rejects a development signer', async () => {
+    const fixture = await officialFixture()
+    await manager._doInit()
+    try {
+      await manager.listCatalog()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      await expect(manager.listOfficialPlugins()).rejects.toThrow()
+      expect(fixture.fetch).toHaveBeenCalledTimes(1)
+      expect(pluginInstallationService.getById(fixture.id)).toBeNull()
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('offers only eligible metadata and requires separate window-bound download, install and enable actions', async () => {
+    const { id, client, fetch, releases, publish } = await officialFixture({ server: 'throw new Error("not enabled")' })
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
+    manager.configureOfficialPlugins(client(), prepare)
+    const sender = { senderId: 'first' } as never
+    const other = { senderId: 'second' } as never
+    const list = () => pluginHandlers['plugin.official.list'](undefined, sender)
+    await expect(pluginHandlers['plugin.official.list'](undefined, { senderId: 'closed' })).rejects.toThrow()
+    expect(fetch).not.toHaveBeenCalled()
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
+    const target = { pluginId: id, version: '1.1.0' }
+    expect(await list()).toEqual([{ ...target, tarballLength: releases[1].tarballLength }])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    const download = () => pluginHandlers['plugin.official.preview'](target, sender)
+    const preview = await download()
+    expect(preview).toMatchObject({ ...target, hostAccess: ['agent.context.provide'] })
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const { previewId, capabilityDigest } = preview
+    const consent = { previewId, capabilityDigest }
+    await expect(pluginHandlers['plugin.official.confirm'](consent, other)).rejects.toThrow()
+    await pluginHandlers['plugin.official.cancel']({ previewId }, sender)
+    await expect(pluginHandlers['plugin.official.confirm'](consent, sender)).rejects.toThrow()
+    const next = await download()
+    await pluginHandlers['plugin.official.confirm'](
+      { previewId: next.previewId, capabilityDigest: next.capabilityDigest },
+      sender
+    )
+    expect(pluginInstallationService.getById(id)).toMatchObject({
+      version: target.version,
+      installState: 'installed-disabled'
+    })
+    expect(await list()).toEqual([])
+    expect(prepare).not.toHaveBeenCalled()
+    await manager.setEnabled(id, true)
+    expect(prepare).toHaveBeenCalledOnce()
+  })
+
+  it('offers only the newest compatible update and binds the consent to a still-installed base and unchanged grants', async () => {
+    const { id, client, fetch, publish, releases } = await officialFixture({
+      server: 'throw new Error("preview cannot execute code")',
+      access: (version) => (version === '1.0.0' ? ['agent.context.provide'] : ['agent.sessions.create'])
+    })
+    releases[2] = { ...releases[2], engines: { ...releases[2].engines, sdk: '^2.0.0' } }
+    await publish(2)
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    manager.configureOfficialPlugins(client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    const sender = { senderId: 'first' } as const
+    const other = { senderId: 'second' } as const
+    const list = () => pluginHandlers['plugin.official.list'](undefined, sender)
+    const target = { pluginId: id, version: '1.1.0' }
+    const base = { version: '1.0.0', digest: first.digest }
+    fetch.mockClear()
+    expect(await list()).toEqual([{ ...target, base, tarballLength: releases[1].tarballLength }])
+    await expect(pluginHandlers['plugin.official.preview'](target, sender)).rejects.toThrow()
+    await expect(
+      pluginHandlers['plugin.official.preview_update'](
+        { ...target, base: { ...base, digest: 'a'.repeat(128) } },
+        sender
+      )
+    ).rejects.toThrow()
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    const preview = (window = sender as { senderId: string }) =>
+      pluginHandlers['plugin.official.preview_update']({ ...target, base }, window)
+    const confirm = (
+      { previewId, capabilityDigest }: { previewId: string; capabilityDigest: string },
+      accept = true,
+      window = sender as { senderId: string }
+    ) =>
+      pluginHandlers['plugin.official.confirm_update'](
+        { previewId, capabilityDigest, acceptAdditionalAccess: accept },
+        window
+      )
+    const cancelled = await preview()
+    expect(cancelled.update).toEqual({
+      base,
+      added: ['agent.sessions.create'],
+      removed: ['agent.context.provide'],
+      timing: 'disabled'
+    })
+    await expect(
+      pluginHandlers['plugin.official.confirm'](
+        { previewId: cancelled.previewId, capabilityDigest: cancelled.capabilityDigest },
+        sender
+      )
+    ).rejects.toThrow()
+    await expect(confirm(cancelled, true, other)).rejects.toThrow()
+    await pluginHandlers['plugin.official.cancel']({ previewId: cancelled.previewId }, sender)
+    await expect(confirm(cancelled)).rejects.toThrow()
+    const declined = await preview()
+    await expect(confirm(declined, false)).rejects.toThrow()
+    await expect(confirm(declined)).rejects.toThrow()
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    const stale = await preview()
+    deniedAccess[id] = ['agent.context.provide']
+    await expect(confirm(stale)).rejects.toThrow('access')
+    expect(pluginInstallationService.getById(id)?.digest).toBe(first.digest)
+    deniedAccess[id] = []
+    const [one, two] = await Promise.all([preview(), preview(other)])
+    const results = await Promise.allSettled([confirm(one), confirm(two, true, other)])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(await list()).toEqual([])
+    expect(prepare).not.toHaveBeenCalled()
+    await manager.uninstall(id)
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
+  it('invalidates outstanding update consent on uninstall even if the same release is reinstalled', async () => {
+    const { id, preview, confirm } = await officialInstall()
+    await confirm()
+    const base = { version: preview.version, digest: preview.digest }
+    const old = await manager.previewOfficialInstall(id, '1.1.0', 'first', { base })
+    await manager.uninstall(id)
+    const fresh = await manager.previewOfficialInstall(id, base.version, 'first')
+    await manager.confirmOfficialInstall(fresh.previewId, 'first', fresh.capabilityDigest)
+    await expect(manager.confirmOfficialInstall(old.previewId, 'first', old.capabilityDigest, true)).rejects.toThrow()
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
+  it('refreshes an expired catalog on delayed enable without downloading the package again', async () => {
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
+    const { id, confirm, fetch, releases, publish } = await officialInstall(prepare)
+    await confirm()
+    const later = Date.now() + 2 * 3600_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+    fetch.mockClear()
+    await publish(2)
+    await expect(manager.setEnabled(id, true)).resolves.toMatchObject({ runtimeState: 'active' })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    await manager.setEnabled(id, false)
+
+    clock.mockReturnValue(later + 2 * 3600_000)
+    await publish(3, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('unavailable')
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
+  it.each([true, false])(
+    'checks the protected hook against the manifest (declared: %s) and current grants on every call',
+    async (declared) => {
+      const { id, client } = await officialFixture({
+        access: () => (declared ? [agentContextProviderHook.id] : []),
+        server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+        export default defineServerPlugin({id:'cherry.github',version:'1.0.0',
+          setup(ctx) {
+            ctx.hooks.tap(agentContextProviderHook, async ({workspacePath})=>({id:'rep',content:workspacePath}))
+          }
+        })
+      `
+      })
+      manager.configureOfficialPlugins(client(), prepareOfficialServer)
+      await manager.refreshOfficialCatalog()
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      const collect = () => registry.collect(agentContextProviderHook, { workspacePath: tempRoot })
+      if (!declared) {
+        await expect(manager.setEnabled(id, true)).rejects.toThrow('declare')
+        expect(await collect()).toEqual([])
+        return
+      }
+      deniedAccess[id] = [agentContextProviderHook.id]
+      await manager.setEnabled(id, true)
+      expect(await collect()).toEqual([])
+      deniedAccess[id] = []
+      expect(await collect()).toEqual([{ id: 'rep', content: tempRoot }])
+      deniedAccess[id] = [agentContextProviderHook.id]
+      expect(await collect()).toEqual([])
+      await manager.setEnabled(id, false)
+    }
+  )
+
+  it('binds hosted MCP only on verified activation and keeps choices until uninstall', async () => {
+    const { id, client } = await officialFixture({
+      access: () => [],
+      server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
+          ctx.registerMcpServer('review', () => { throw new Error('factory must be lazy') })
+        } })
+      `
+    })
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const install = async () => {
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      expect(mcpServerService.listBySourcePluginId(id)).toEqual([])
+      await manager.setEnabled(id, true)
+      const servers = mcpServerService.listBySourcePluginId(id)
+      expect(servers).toHaveLength(1)
+      return servers[0]
+    }
+    const server = await install()
+    expect(server).toMatchObject({ type: 'inMemory', isActive: true, sourcePluginId: id, installSource: 'plugin' })
+    expect((await manager.getCatalogItem(id))?.mcpServers).toMatchObject([
+      { key: 'review', installedServerId: server.id }
+    ])
+    expect(refreshToolsSpy).not.toHaveBeenCalled()
+    expect(mcpServerService.findByIdOrName(server.name)).toBeUndefined()
+    expect(() => mcpServerService.update(server.id, { type: 'stdio', command: 'wrong' })).toThrow()
+    const first = registry.getHostedMcpServer(id, server.id)
+    expect(first).toBeDefined()
+    expect(registry.getHostedMcpServer('cherry.other', server.id)).toBeUndefined()
+    expect(await dbh.db.select().from(agentMcpServerTable)).toEqual([])
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Bound Agent', instructions: '', model: null, orderKey: 'a0' })
+    await dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: server.id })
+    mcpServerService.update(server.id, { isActive: false })
+    await manager.setEnabled(id, false)
+    expect(registry.getHostedMcpServer(id, server.id)).toBeUndefined()
+    expect(first?.signal.aborted).toBe(true)
+    await manager.setEnabled(id, true)
+    expect(mcpServerService.getById(server.id).isActive).toBe(false)
+    expect(await dbh.db.select().from(agentMcpServerTable)).toMatchObject([{ agentId, mcpServerId: server.id }])
+    expect(registry.getHostedMcpServer(id, server.id)).not.toBe(first)
+    await manager.uninstall(id)
+    expect(await dbh.db.select().from(agentMcpServerTable)).toEqual([])
+    expect((await install()).id).not.toBe(server.id)
+    await manager.uninstall(id)
+  })
+
+  it('publishes nothing if setup catches a missing page entry after registering a server', async () => {
+    const { id, client } = await officialFixture({
+      server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
+          ctx.registerMcpServer('review', () => ({}))
+          try {
+            ctx.registerSurfaces({
+              declaration: { launchpad: [{id:'list',titleKey:'List',route:'inbox'}] },
+              identity: async () => 'me',
+              read: async () => ({actions:[]})
+            })
+          } catch {}
+        } })
+      `
+    })
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/Missing packaged page/)
+    expect(mcpServerService.listBySourcePluginId(id)).toEqual([])
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
+  it.each(['review', ' ', '../review'])(
+    'rejects a caught duplicate or invalid server key %j before publishing the page',
+    async (key) => {
+      const { id, client } = await officialFixture({
+        page: '<main />',
+        server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
+          ctx.registerSurfaces({declaration:{launchpad:[{id:'list',titleKey:'List',route:'detail'}]},identity:async()=>'me', read:async()=>({actions:[]})})
+          ctx.registerMcpServer('review', () => ({}))
+          try { ctx.registerMcpServer(${JSON.stringify(key)}, () => ({})) } catch {}
+        } })
+      `
+      })
+      manager.configureOfficialPlugins(client(), prepareOfficialServer)
+      await manager.refreshOfficialCatalog()
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      await expect(manager.setEnabled(id, true)).rejects.toThrow(/MCP registration/)
+      expect(mcpServerService.listBySourcePluginId(id)).toEqual([])
+      expect(registry.getSurfaces(id, 1)).toBeUndefined()
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    }
+  )
+
+  it('requires both install consent and host approval of these exact Worker bytes on each activation', async () => {
+    const worker = 'throw new Error("Main must never run the Worker")'
+    const { client, id, approve, releases } = await officialFixture({
+      worker,
+      server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
+          ctx.registerSurfaces({
+            declaration: { summary: {id:'list',labelKey:'List'} },
+            identity: async () => 'account',
+            read: async () => ({summary:{elements:[{type:'Text',id:'title',props:{text:'Fallback'}}]},
+                                viewProps:{summary:{items:[42]}}, actions:[]})
+          })
+        } })
+      `
+    })
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    expect(preview.hostAccess).toContain('ui.worker')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    expect(await manager.readUiManifest(id)).toBeNull()
+    const catalog = await manager.getCatalogItem(id)
+    expect(catalog).toMatchObject({
+      installState: 'installed-disabled',
+      display: {
+        displayName: 'GitHub',
+        shortDescription: expect.stringContaining('GitHub'),
+        logoDataUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/)
+      }
+    })
+    const grant = {
+      pluginId: id,
+      version: preview.version,
+      integrity: releases[0].integrity,
+      worker: true,
+      live: false
+    }
+    for (const approval of [
+      undefined,
+      { ...grant, integrity: releases[1].integrity },
+      { ...grant, pluginId: 'cherry.other' },
+      grant
+    ]) {
+      await approve(1, approval ? [approval] : [])
+      await manager.refreshOfficialCatalog()
+      const { generation } = await manager.setEnabled(id, true)
+      const manifest = await manager.readUiManifest(id)
+      expect(manifest).toMatchObject({
+        kind: 'surfaces',
+        generation,
+        artwork: { 'icon.svg': catalog?.display?.logoDataUrl },
+        declaration: { summary: { id: 'list' } }
+      })
+      const publication = registry.getSurfaces(id, generation)!
+      const reading = await publication.read(
+        { windowId: 'first', instance: 'view' },
+        {
+          sessionId: 's',
+          workspaceId: null,
+          workspacePath: null,
+          environmentId: null,
+          locale: 'en-us'
+        },
+        new AbortController().signal
+      )
+      expect(reading.summary?.elements[0].props).toMatchObject({ text: 'Fallback' })
+      if (approval === grant) {
+        expect(manifest).toMatchObject({
+          workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
+        })
+        expect(reading.viewProps?.summary).toEqual({ items: [42] })
+        const setAccess = (allowed: boolean, key = 'ui.worker') =>
+          pluginHandlers['plugin.official.set_access'](
+            { pluginId: id, version: preview.version, digest: preview.digest, key, allowed },
+            { senderId: 'first' }
+          )
+        await expect(setAccess(true, 'workspace.register')).rejects.toThrow('declared')
+        await setAccess(false)
+        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
+        expect(broadcastSpy).toHaveBeenCalledWith('plugin.surface.reset', {
+          pluginId: id,
+          generation,
+          documentsOnly: true
+        })
+        await setAccess(true)
+        expect(await manager.readUiManifest(id)).toHaveProperty('workers.summary')
+        await approve(1, [])
+        await manager.refreshOfficialCatalog()
+        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
+      } else {
+        expect(manifest).not.toHaveProperty('workers.summary')
+        expect(reading.viewProps).toBeUndefined()
+        if (!approval) {
+          await approve(1, [grant])
+          await manager.refreshOfficialCatalog()
+          expect(await manager.readUiManifest(id)).toMatchObject({
+            generation,
+            workers: { summary: { id: 'list', source: worker } }
+          })
+        }
+      }
+      await manager.setEnabled(id, false)
+      expect(await manager.readUiManifest(id)).toBeNull()
+    }
+  })
+
+  it('loads the signed server only after enable and publishes the same generation on every retry', async () => {
+    const fixture = await officialFixture({
+      server: `
+      import { defineServerPlugin, defineProvider } from '@cherrystudio/plugin-sdk/server'
+      export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx){
+        ctx.registerProvider(defineProvider('fixture.paths'), {id:'repo', root:ctx.paths.userAssets})
+      } })
+    `
+    })
+    const { id } = fixture
+    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    const provider = () => registry.getProvider(defineProvider('fixture.paths'), 'repo', id)
+    expect(provider()).toBeUndefined()
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'active')
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(workspace, 'work.txt', 'keep')
+    for (const generation of [1, 2]) {
+      expect(await manager.setEnabled(id, true)).toMatchObject({ runtimeState: 'active', generation })
+      expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation })
+      expect(provider()).toEqual({ id: 'repo', root: application.getPath('feature.plugins.user_assets.repos') })
+      if (generation === 2) {
+        writeFile(data, 'workspaces/disposable.txt', 'discard')
+        await manager.clearData(id)
+        expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
+        expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
+        expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 3 })
+        vi.spyOn(registry, 'purgePluginDataDirectory').mockRejectedValueOnce(new Error('busy'))
+        await expect(manager.clearData(id)).rejects.toThrow('busy')
+        expect(provider()).toMatchObject({ id: 'repo' })
+        expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 4 })
+      }
+      await manager.setEnabled(id, false)
+      expect(provider()).toBeUndefined()
+    }
+    await manager.clearData(id)
+    expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
+  })
+
+  it.each([
+    {
+      reason: 'a different plugin ID',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({id:'cherry.other', version:'1.0.0'})`
+    },
+    {
+      reason: 'a copy without host SDK identity',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        const plugin = defineServerPlugin({id:'cherry.github', version:'1.0.0'})
+        export default { ...plugin }`
+    }
+  ])('rejects a signed entry with $reason before registration', async ({ server }) => {
+    const fixture = await officialFixture({ server })
+    const { id } = fixture
+    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('Unexpected server identity')
+    expect(registry.getRuntime('cherry.other').runtimeState).toBe('dormant')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
+  it('binds official consent to one sender, access digest and commit, preserving repositories on uninstall', async () => {
+    const { id, preview, confirm, assets: downloads, releases } = await officialInstall()
+    expect(preview.hostAccess).toContain('agent.context.provide')
+    await expect(manager.confirmOfficialInstall(preview.previewId, 'other', preview.capabilityDigest)).rejects.toThrow(
+      'consent'
+    )
+    await expect(manager.confirmOfficialInstall(preview.previewId, 'first', 'wrong')).rejects.toThrow('consent')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const results = await Promise.allSettled([confirm(), confirm()])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(pluginInstallationService.getById(id)).toMatchObject({
+      digest: preview.digest,
+      source: 'official',
+      installState: 'installed-disabled'
+    })
+    expect(await manager.setEnabled(id, true)).toMatchObject({ installState: 'installed-enabled' })
+    expect(await manager.readUiManifest(id)).toBeNull()
+    expect((await manager.getCatalogItem(id))?.diagnostics).toEqual([])
+    await manager.setEnabled(id, false)
+    const root = application.getPath('feature.plugins.packages', id)
+    expect(fs.readdirSync(root)).toEqual([`${preview.digest}.tgz`])
+    expect(fs.readFileSync(path.join(root, `${preview.digest}.tgz`))).toEqual(downloads.get(releases[0].assetUrl))
+    fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'tampered')
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('length')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    const assets = application.getPath('feature.plugins.user_assets', id)
+    writeFile(assets, 'repo/README', 'user work')
+    await manager.uninstall(id)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.existsSync(root)).toBe(false)
+    expect(fs.readFileSync(path.join(assets, 'repo/README'), 'utf8')).toBe('user work')
+  })
+
+  it('keeps the installation until abandoned server setup cleanup succeeds', async () => {
+    const fixture = await officialFixture()
+    const { id } = fixture
+    const release = vi.fn(async (): Promise<void> => {
+      throw new Error('busy')
+    })
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.onDispose(release)
+        throw new Error('setup failed')
+      }
+    })
+    manager.configureOfficialPlugins(fixture.client(), (_, signal, generation) =>
+      registry.preparePlugin(mod, generation, signal)
+    )
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.setEnabled(id, false)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.clearData(id)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.uninstall(id)).rejects.toThrow('Plugin cleanup failed')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    release.mockImplementation(async () => {})
+    await manager.uninstall(id)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    await registry.registerPlugin(defineServerPlugin({ id }))
+  })
+
+  it.each(['uninstall', 'clearData'] as const)('blocks %s until workspace paths are available', async (operation) => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    await manager.setEnabled(id, true)
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'active')
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'private.txt', 'discard')
+    pathsProvider.dispose()
+
+    await expect(manager[operation](id)).rejects.toThrow('Protected plugin paths unavailable')
+    expect(manager.listPlugins()).toContainEqual(
+      expect.objectContaining({ id, runtimeState: 'active', installState: 'installed-enabled' })
+    )
+    expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(true)
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    await manager[operation](id)
+    expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(false)
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+  })
+
+  it.each([false, true])('defers committed prunes until after boot (stop early: %s)', async (stopEarly) => {
+    pathsProvider.dispose()
+    const id = 'cherry.github'
+    const pending = application.getPath('feature.plugins.uninstalls', id)
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'retained')
+    writeFile(pending, 'prune-data', '')
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'private.txt', 'discard')
+
+    await manager._doInit()
+    try {
+      expect(fs.existsSync(pending)).toBe(true)
+      expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+      registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await manager._doAllReady()
+      expect(fs.existsSync(pending)).toBe(true)
+      if (stopEarly) await manager._doStop()
+      await vi.runOnlyPendingTimersAsync()
+      vi.useRealTimers()
+      if (stopEarly) {
+        expect(fs.existsSync(pending)).toBe(true)
+        expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(true)
+        return
+      }
+      await vi.waitFor(() => expect(fs.existsSync(pending)).toBe(false))
+      expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(false)
+      expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    } finally {
+      vi.useRealTimers()
+      if (manager.isReady) await manager._doStop()
+    }
+  })
+
+  it('allows reinstall after a released workspace no longer exists on disk', async () => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    writeFile(data, 'workspaces/released/notes.txt', 'released')
+    const workspace = fs.realpathSync(path.join(data, 'workspaces', 'released'))
+    fs.rmSync(workspace, { recursive: true })
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(data, 'workspaces/disposable.txt', 'discard')
+    await manager.uninstall(id)
+    expect(fs.existsSync(data)).toBe(false)
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
+  it.each([true, false])('allows only retained workspace paths on reinstall (leaf present: %s)', async (present) => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    writeFile(data, 'workspaces/retained/notes.txt', 'mine')
+    const workspace = fs.realpathSync(path.join(data, 'workspaces', 'retained'))
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    await manager.uninstall(id)
+    if (!present) fs.rmSync(workspace, { recursive: true })
+
+    const reinstall = async () => {
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    }
+    writeFile(data, 'workspaces/unknown.txt', 'other')
+    await expect(reinstall()).rejects.toThrow('occupied')
+    const unknown = path.join(data, 'workspaces', 'unknown.txt')
+    expect(fs.readFileSync(unknown, 'utf8')).toBe('other')
+    fs.unlinkSync(unknown)
+    if (!present) {
+      const outside = path.join(tempRoot, 'outside')
+      writeFile(outside, 'notes.txt', 'other')
+      fs.symlinkSync(outside, workspace, 'junction')
+      await expect(reinstall()).rejects.toThrow('occupied')
+      fs.unlinkSync(workspace)
+      expect(fs.readFileSync(path.join(outside, 'notes.txt'), 'utf8')).toBe('other')
+    }
+    await reinstall()
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    if (present) expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    else expect(fs.existsSync(workspace)).toBe(false)
+  })
+
+  it('keeps protected workspace files through uninstall rollback and cleanup retry', async () => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'retained')
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'workspaces/disposable.txt', 'discard')
+    vi.spyOn(pluginInstallationService, 'deleteByIdTx').mockImplementationOnce(() => {
+      throw new Error('rollback')
+    })
+    await expect(manager.uninstall(id)).rejects.toThrow('rollback')
+    expect(fs.readFileSync(path.join(data, 'workspaces/disposable.txt'), 'utf8')).toBe('discard')
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    const prune = vi.spyOn(registry, 'purgePluginDataDirectory').mockImplementationOnce(() => {
+      throw new Error('busy')
+    })
+    await expect(manager.uninstall(id)).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    prune.mockRestore()
+    const missing = vi.spyOn(registry, 'getProtectedDataPaths').mockReturnValue([])
+    await expect(manager.uninstall(id, { cleanupOnly: true })).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    missing.mockRestore()
+    await manager.uninstall(id, { cleanupOnly: true })
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
+  })
+
+  it('rejects canceled, expired and subsequently revoked previews before creating an installation', async () => {
+    const { preview, confirm, id, publish, releases } = await officialInstall()
+    manager.cancelOfficialInstall(preview.previewId, 'first')
+    await expect(confirm()).rejects.toThrow('consent')
+    const expiring = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60 * 1000)
+    await expect(
+      manager.confirmOfficialInstall(expiring.previewId, 'first', expiring.capabilityDigest)
+    ).rejects.toThrow('Expired')
+    clock.mockRestore()
+    const revoked = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await manager.refreshOfficialCatalog()
+    await expect(manager.confirmOfficialInstall(revoked.previewId, 'first', revoked.capabilityDigest)).rejects.toThrow(
+      'unavailable'
+    )
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages', id), `${revoked.digest}.tgz`))).toBe(
+      false
+    )
+  })
+
+  it('rejects an ID claimed after preview even without an installation or components', async () => {
+    const { id, confirm } = await officialInstall()
+    await dbh.db.insert(pluginTable).values({ id, source: 'local', enabled: true })
+
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(dbh.db.select().from(pluginTable).all()).toContainEqual(
+      expect.objectContaining({ id, source: 'local', enabled: true })
+    )
+  })
+
+  it('leaves a portable package without an installation row untouched on official confirmation', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    createSamplePackage(root, { name: id })
+    const manifest = fs.readFileSync(path.join(root, 'plugin.json'))
+
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, 'plugin.json'))).toEqual(manifest)
+    expect(fs.existsSync(path.join(root, `${preview.digest}.tgz`))).toBe(false)
+  })
+
+  it('recovers an archive written before the installation row committed', async () => {
+    const { id, confirm, preview, assets, releases } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    fs.mkdirSync(root, { recursive: true })
+    const file = path.join(root, `${preview.digest}.tgz`)
+    fs.writeFileSync(file, assets.get(releases[0].assetUrl)!)
+    await confirm()
+    expect(pluginInstallationService.getById(id)).toMatchObject({ digest: preview.digest, source: 'official' })
+  })
+
+  it('rejects and preserves conflicting bytes at the expected archive path', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const name = `${preview.digest}.tgz`
+    writeFile(root, name, 'unrelated')
+    await expect(confirm()).rejects.toThrow('length')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, name), 'utf8')).toBe('unrelated')
+  })
+
+  it('restarts official downloads with the original trust configuration and invalidates old consent', async () => {
+    const { id, confirm, releases } = await officialInstall()
+    await manager._doInit()
+    await manager._doStop()
+    await manager._doInit()
+    try {
+      await expect(confirm()).rejects.toThrow('consent')
+      await expect(manager.refreshOfficialCatalog()).resolves.toEqual(releases)
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('can retry after an interrupted atomic write without loading partial bytes', async () => {
+    const { id, confirm, preview, assets, releases } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const name = `${preview.digest}.tgz`
+    writeFile(root, `${name}.tmp-3b2c54a9-168c-428b-9230-5e416af07dc2`, 'partial')
+    await confirm()
+    expect(fs.readFileSync(path.join(root, name))).toEqual(assets.get(releases[0].assetUrl))
+    expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+  })
+
+  it('preserves an orphaned update descriptor without inheriting its approval', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const pending = JSON.stringify({
+      base: preview.digest,
+      candidate: 'b'.repeat(64),
+      version: '1.1.0',
+      grant: preview.capabilityDigest,
+      phase: 'approved'
+    })
+    writeFile(root, 'pending.json', pending)
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, 'pending.json'), 'utf8')).toEqual(pending)
+  })
+
+  it('refuses to claim an identity if its private directory cannot be inspected', async () => {
+    const { id, confirm } = await officialInstall()
+    const directory = application.getPath('feature.plugins.data', id)
+    const lstat = fs.promises.lstat
+    vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof lstat>) => {
+      if (args[0] === directory) throw Object.assign(new Error('Access denied'), { code: 'EACCES' })
+      return lstat(...args)
+    })
+    await expect(confirm()).rejects.toThrow('Access denied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+  })
+
+  it('blocks reserved names on direct import and refuses to inherit another plugin’s storage', async () => {
+    const { id, confirm } = await officialInstall()
+    for (const name of [id, 'builtin.unregistered']) {
+      const target = path.join(tempRoot, name)
+      createSamplePackage(target, { name })
+      await expect(manager.installPackageDirect({ kind: 'local_dir', target })).rejects.toThrow(/built-in|reserved/)
+    }
+    await dbh.db.insert(pluginTable).values({ id, source: 'builtin' })
+    pluginStorageService.setKv(id, 'existing', true)
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginStorageService.listKv(id)).toHaveLength(1)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+  })
+
+  it('recovers enabled plugins after restarting the same manager with a fresh preparation signal', async () => {
+    const publish = vi.fn()
+    const { id, confirm } = await officialInstall(async (_, signal) => {
+      signal.throwIfAborted()
+      return { mcpKeys: [], publish, dispose: async () => {} }
+    })
+    await manager._doInit()
+    await confirm()
+    await manager.setEnabled(id, true)
+    await manager._doStop()
+    await manager._doInit()
+    try {
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
+      expect(publish).toHaveBeenCalledTimes(2)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  async function approvedUpdate(enabled = true) {
+    const fixture = await officialInstall()
+    const { id } = fixture
+    await fixture.confirm()
+    if (enabled) await manager.setEnabled(id, true)
+    const base = { version: fixture.preview.version, digest: fixture.preview.digest }
+    const update = await manager.previewOfficialInstall(id, '1.1.0', 'first', { base })
+    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest, false)
+    const root = application.getPath('feature.plugins.packages', id)
+    const file = path.join(root, 'pending.json')
+    const restart = async (prepare: PrepareOfficialPlugin) => {
+      await manager._doStop()
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+    }
+    return { ...fixture, root, file, update, restart }
+  }
+
+  async function liveUpdate(prepare: PrepareOfficialPlugin = prepareOfficialServer, setup = '') {
+    const fixture = await officialFixture({
+      server: (version) => `
+        import { defineServerPlugin, os } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'${version}', setup(ctx) {
+          ctx.registerRpcRouter({ release: os.handler(async () => '${version}') })
+          ${setup}
+        } })
+      `
+    })
+    const { client, id, approve, releases } = fixture
+    const entries = releases.map(({ pluginId, version, integrity }) => ({
+      pluginId,
+      version,
+      integrity,
+      worker: false,
+      live: true
+    }))
+    await approve(1, entries)
+    manager.configureOfficialPlugins(client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    await manager.setEnabled(id, true)
+    const base = { version: first.version, digest: first.digest }
+    const preview = (version = '1.1.0', expected = base) =>
+      manager.previewOfficialInstall(id, version, 'first', { base: expected })
+    const confirm = (item: Awaited<ReturnType<typeof preview>>) =>
+      manager.confirmOfficialInstall(item.previewId, 'first', item.capabilityDigest, false)
+    const retry = () =>
+      pluginHandlers['plugin.official.retry_update']({ pluginId: id, version: '1.1.0', base }, { senderId: 'second' })
+    return { ...fixture, entries, preview, confirm, retry }
+  }
+
+  async function hostedBridge() {
+    listToolsSpy.mockRestore()
+    restoreClose()
+    const catalog = (catalogServiceOverride = new McpCatalogService())
+    const update = await liveUpdate(
+      prepareOfficialServer,
+      `
+      ctx.registerMcpServer('review',()=>({
+        listTools:()=>[{name:'get_pull_request',inputSchema:{type:'object'}}],
+        async callTool(name, input, scope){
+          await Promise.resolve()
+          return {content:[{type:'text',text:[name,scope.pluginId,scope.agentId,scope.sessionId,scope.workspacePath,input.number].join('|')}]}
+        }
+      }))
+    `
+    )
+    const { id } = update
+    const [server] = mcpServerService.listBySourcePluginId(id)
+    const a = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const b = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    for (const [i, agentId] of [a, b].entries()) {
+      await dbh.db
+        .insert(agentTable)
+        .values({ id: agentId, type: 'claude-code', name: agentId, instructions: '', model: null, orderKey: 'a' + i })
+    }
+    for (const label of ['one', 'two']) {
+      await dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: label, name: label, path: path.join(tempRoot, label), orderKey: label })
+      await dbh.db
+        .insert(agentSessionTable)
+        .values({ id: label, name: label, agentId: a, workspaceId: label, orderKey: label })
+    }
+    await dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'other', name: 'B', agentId: b, workspaceId: 'one', orderKey: 'other' })
+    const bridge = (
+      sid: string,
+      agentId: string,
+      copied = false,
+      authorize?: Parameters<typeof buildAgentMcpServers>[12]
+    ) => {
+      const agent = agentService.getAgent(agentId)!
+      return buildAgentMcpServers(
+        agentSessionService.getById(sid),
+        copied ? { ...agent, mcps: [server.id] } : agent,
+        new Set(),
+        undefined,
+        null,
+        undefined,
+        [],
+        { sourceChannel: null, channels: [], allowAnyOwnedChannel: false },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        authorize
+      )[server.id]
+    }
+    return { ...update, server, a, b, bridge, catalog }
+  }
+
+  it('binds each hosted bridge to the mounted Agent and session, independent of pages and other requests', async () => {
+    const { id, server, a, b, bridge, catalog } = await hostedBridge()
+    expect(bridge('one', a)).toBeUndefined()
+    agentService.updateAgent(a, { mcps: [server.id] })
+    expect(bridge('other', b)).toBeUndefined()
+    expect(bridge('other', b, true)).toBeUndefined()
+    expect(bridge('other', a)).toBeUndefined()
+    const clients: Client[] = []
+    const connect = async (sid: string, legacy: boolean) => {
+      const [c, s] = InMemoryTransport.createLinkedPair()
+      const client = new Client(
+        { name: 'agent', version: '1' },
+        {
+          versionNegotiation: legacy
+            ? { mode: 'legacy' }
+            : { mode: { pin: '2026-07-28' }, probe: { timeoutMs: 1000, maxRetries: 0 } }
+        }
+      )
+      clients.push(client)
+      await bridge(sid, a).connect(s)
+      await client.connect(c)
+      return client
+    }
+    try {
+      const [one, two] = await Promise.all([connect('one', false), connect('two', true)])
+      const list = async (client: Client) =>
+        (await client.listTools({}, { cacheMode: 'refresh' })).tools.map((t) => t.name)
+      await catalog.refreshTools(server.id)
+      expect(await list(one)).toEqual(['get_pull_request'])
+      expect(await list(two)).toEqual(['get_pull_request'])
+      const read = (client: Client) =>
+        client.callTool({
+          name: 'get_pull_request',
+          arguments: { number: 42, sessionId: 'other', workspacePath: 'forged' }
+        })
+      const expected = (sid: string) => ({
+        content: [{ type: 'text', text: ['get_pull_request', id, a, sid, path.join(tempRoot, sid), 42].join('|') }]
+      })
+      expect(await Promise.all([read(one), read(two)])).toMatchObject([expected('one'), expected('two')])
+      agentService.updateAgent(a, { mcps: [] })
+      expect(await list(one)).toEqual([])
+      await expect(read(two)).rejects.toThrow()
+      agentService.updateAgent(a, { mcps: [server.id] })
+      await expect(read(two)).rejects.toThrow()
+      const fresh = await connect('two', true)
+      expect(await list(fresh)).toEqual(['get_pull_request'])
+      expect(await read(fresh)).toMatchObject(expected('two'))
+    } finally {
+      await Promise.all(clients.map((client) => client.close()))
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('cancels only the unmounted Agent and defers a live update until the other hosted call finishes', async () => {
+    const { id, server, a, b, bridge, catalog, preview, confirm, retry } = await hostedBridge()
+    const release = Promise.withResolvers<void>()
+    const calls = new Map<string, AbortSignal>()
+    const callTool = vi.fn(async (_name: string, _args: unknown, scope: PluginMcpCall) => {
+      calls.set(scope.agentId, scope.signal)
+      await release.promise
+      return { content: [{ type: 'text' as const, text: scope.agentId }] }
+    })
+    const endpoint = registry.getHostedMcpServer(id, server.id)!
+    vi.spyOn(endpoint, 'open').mockReturnValue({
+      listTools: () => [{ name: 'get_pull_request', inputSchema: { type: 'object' } }],
+      callTool
+    })
+    const clients: Client[] = []
+    const connect = async (sid: string, agentId: string) => {
+      agentService.updateAgent(agentId, { mcps: [server.id] })
+      const client = new Client({ name: 'agent', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
+      clients.push(client)
+      const [c, s] = InMemoryTransport.createLinkedPair()
+      await bridge(sid, agentId).connect(s)
+      await client.connect(c)
+      return client
+    }
+    try {
+      await catalog.refreshTools(server.id)
+      const update = await preview()
+      const [one, other] = await Promise.all([connect('one', a), connect('other', b)])
+      const read = (client: Client) => client.callTool({ name: 'get_pull_request', arguments: { number: 42 } })
+      const outcomes = Promise.allSettled([read(one), read(other)])
+      await vi.waitFor(() => expect(calls.size).toBe(2))
+      agentService.updateAgent(a, { mcps: [] })
+      expect(calls.get(a)!.aborted).toBe(true)
+      expect(calls.get(b)!.aborted).toBe(false)
+      expect(await confirm(update)).toMatchObject({ version: '1.0.0' })
+      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('busy')
+      release.resolve()
+      expect(await outcomes).toMatchObject([
+        { status: 'rejected' },
+        { status: 'fulfilled', value: { content: [{ text: b }] } }
+      ])
+      expect(await retry()).toMatchObject({ version: '1.1.0' })
+      await expect(read(other)).rejects.toThrow()
+      expect(callTool).toHaveBeenCalledTimes(2)
+      expect(endpoint.signal.aborted).toBe(true)
+    } finally {
+      release.resolve()
+      await Promise.all(clients.map((c) => c.close()))
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  const hostedCallers = [
+    ['Claude Code', 'parent'],
+    ['Claude Code', 'child'],
+    ['Pi Durable', 'parent'],
+    ['Pi Durable', 'child']
+  ] as const
+  it.each(hostedCallers)('rechecks a hosted approval before the %s %s can dispatch it', async (runtimeName, caller) => {
+    const { id, server, a, bridge, catalog } = await hostedBridge()
+    const name = 'get_pull_request'
+    const args = { number: 42 }
+    const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'PR 42' }] }))
+    vi.spyOn(registry.getHostedMcpServer(id, server.id)!, 'open').mockReturnValue({
+      listTools: () => [{ name, inputSchema: { type: 'object' } }],
+      callTool
+    })
+    const select = (enabled: boolean) => agentService.updateAgent(a, { mcps: enabled ? [server.id] : [] })
+    const configure = (enabled: boolean) =>
+      mcpServerService.update(server.id, { toolSettings: { [name]: { autoApprove: false, enabled } } })
+    select(true)
+    configure(true)
+    await catalog.refreshTools(server.id)
+    const state = () => ({ currentTurn: 'interactive' as const, userResponse: 'stream' as const })
+    const input = {
+      sessionId: 'one',
+      workspacePath: path.join(tempRoot, 'one'),
+      agentDataPath: tempRoot,
+      additionalReadOnlyRoots: [],
+      getInteractionState: state,
+      getPermissionMode: () => 'default' as const,
+      isDisabled: () => false
+    }
+    const approve = vi.fn()
+    const request = async (mode: 'deny' | 'unmount' | 'disable' | 'allow') => {
+      const answer = (approvalId: string) => {
+        approve(mode)
+        if (mode === 'unmount') {
+          select(false)
+          select(true)
+        }
+        if (mode === 'disable') {
+          configure(false)
+          configure(true)
+        }
+        toolApprovalRegistry.dispatch(approvalId, { approved: mode !== 'deny' })
+      }
+      const signal = new AbortController().signal
+      if (runtimeName === 'Claude Code') {
+        const gate = createClaudeGate(new Set())
+        const snapshot = await createClaudeAgentToolPolicySnapshot(agentService.getAgent(a)!)
+        const check = gate.wrap(
+          async () => {
+            throw new Error('unexpected fallback')
+          },
+          decisionToPermissionResult,
+          'one',
+          () => snapshot,
+          state,
+          () => (request) => answer(request.approvalId)
+        )
+        const toolName = `mcp__${server.id}__${name}`
+        const permission = await check(toolName, args, {
+          signal,
+          requestId: mode,
+          toolUseID: mode,
+          ...(caller === 'child' && { agentID: 'sub' })
+        })
+        if (permission?.behavior !== 'allow') return false
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+        const client = new Client({ name: 'claude', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
+        try {
+          await bridge('one', a, false, gate.consume).connect(serverTransport)
+          await client.connect(clientTransport)
+          const response = await client.callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': mode } })
+          expect(response.content).toEqual([{ type: 'text', text: 'PR 42' }])
+          return true
+        } finally {
+          await client.close()
+        }
+      }
+      const mcp = await createDurableMcp({ [server.id]: bridge('one', a) })
+      try {
+        const [tool] = mcp.extension.tools!
+        const thread = runtimeId<'thread'>(caller === 'child' ? 'child' : 'root')
+        const gate = createPiInteractionPorts({
+          root: () => runtimeId<'thread'>('root'),
+          approval: { ...input, mcp: mcp.metadata, servers: new Map([[server.id, server]]) },
+          toolCallIdentity: async () => ({ toolCallId: mode }),
+          emit(event) {
+            if (event.type === 'tool-approval-request') answer(event.request.approvalId)
+          }
+        })
+        const key = callKeyOf(mode)
+        const result = await gate.approvals.authorize(
+          {
+            thread,
+            key,
+            tool: tool.name,
+            args,
+            nested: false,
+            signal
+          },
+          async () => false,
+          (ask) => ask()
+        )
+        if (result.kind !== 'granted') return false
+        await tool.execute(args, { conversationId: thread, taskId: key } as never, { abortSignal: signal } as never)
+        return true
+      } finally {
+        await mcp.close()
+      }
+    }
+    try {
+      expect(await request('deny')).toBe(false)
+      expect(await request('disable')).toBe(false)
+      expect(await request('unmount')).toBe(false)
+      expect(callTool).not.toHaveBeenCalled()
+      expect(await request('allow')).toBe(true)
+      expect(approve.mock.calls.flat()).toEqual(['deny', 'disable', 'unmount', 'allow'])
+      expect(callTool).toHaveBeenCalledTimes(1)
+    } finally {
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('checks the live mount for Claude subagent calls and consumes each automatic grant once', async () => {
+    const { id, server, a, catalog } = await hostedBridge()
+    try {
+      const agent = agentService.updateAgent(a, { mcps: [server.id] })!
+      const snapshot = await createClaudeAgentToolPolicySnapshot(agent)
+      const gate = createClaudeGate(new Set(), 'one')
+      const toolName = `mcp__${server.id}__get_pull_request`
+      expect(snapshot.mcpIdentity(toolName)).toBeUndefined()
+      await catalog.refreshTools(server.id)
+      const input = { number: 42 }
+      snapshot.setPermissionMode('auto')
+      getToolPolicySnapshot.mockReturnValue(snapshot)
+      const hook = buildClaudeCodeHooks({
+        sessionId: 'one',
+        cwd: tempRoot,
+        agentDataPath: tempRoot,
+        builtinRole: undefined,
+        mountedServers: new Set(),
+        pluginDirectories: new Map(),
+        supportsImages: false,
+        sandboxed: false,
+        gate
+      })!.PreToolUse![0].hooks[0]
+      const request = (fromSubagent: boolean) =>
+        hook(
+          {
+            hook_event_name: 'PreToolUse',
+            session_id: 'one',
+            transcript_path: '',
+            cwd: tempRoot,
+            tool_name: toolName,
+            tool_input: input,
+            tool_use_id: 'native',
+            ...(fromSubagent && { agent_id: 'child' })
+          },
+          'native',
+          { signal: new AbortController().signal }
+        )
+      const consume = () => gate.consume(server.id, 'get_pull_request', input, { 'claudecode/toolUseId': 'native' })
+      const duringDiscovery = request(true)
+      await snapshot.update(agent)
+      expect(snapshot.mcpIdentity(toolName)).toMatchObject({ serverId: server.id, name: 'get_pull_request' })
+      expect(await duringDiscovery).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+      expect(consume).toThrow()
+      await request(true)
+      expect(consume).not.toThrow()
+      expect(consume).toThrow()
+      await request(true)
+      agentService.updateAgent(a, { mcps: [] })
+      agentService.updateAgent(a, { mcps: [server.id] })
+      expect(consume).toThrow()
+      await request(false)
+      expect(consume).not.toThrow()
+      expect(consume).toThrow()
+    } finally {
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('invalidates the old MCP tool list and retries discovery without remounting after a live switch', async () => {
+    listToolsSpy.mockRestore()
+    restoreClose()
+    const catalog = (catalogServiceOverride = new McpCatalogService())
+    const { id, preview, confirm, client } = await liveUpdate(
+      prepareOfficialServer,
+      `
+      if(ctx.version!=='1.2.0') ctx.registerMcpServer('review', () => {
+        let fail = ctx.version === '1.1.0'
+        return {
+          listTools() {
+            if(fail) { fail=false; throw new Error('discovery offline') }
+            return [ctx.version==='1.0.0'?'before':'after','unchanged'].map(name=>({
+              name, inputSchema:{type:'object'},annotations:{readOnlyHint:true}
+            }))
+          },
+          async callTool(){return {content:[{type:'text',text:'unexpected'}]}}
+        }
+      })
+    `
+    )
+    const [server] = mcpServerService.listBySourcePluginId(id)
+    const status = () => sharedCache.get(`mcp.status.${server.id}`)
+    expect(status()).toMatchObject({ state: 'ready' })
+    const tools = () => catalog.listTools(server.id, { audience: 'model', includeDisabled: false }).map((t) => t.name)
+    mcpServerService.update(server.id, { toolSettings: { unchanged: { enabled: false } } })
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Mounted', instructions: '', model: null, orderKey: 'a0' })
+    await dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: server.id })
+    await catalog.refreshTools(server.id)
+    expect(tools()).toEqual(['before'])
+    expect(status()).toMatchObject({ state: 'connected' })
+    expect(catalog.listTools(server.id, { audience: 'all', includeDisabled: true })[0].annotations).toBeUndefined()
+    const old = registry.getHostedMcpServer(id, server.id)!
+    await expect(runtime.callTool({ serverId: server.id, name: 'before', args: {} })).rejects.toThrow()
+    const update = await preview()
+    await confirm(update)
+    expect(old.signal.aborted).toBe(true)
+    expect(() => old.open()).toThrow()
+    expect(status()).toMatchObject({ state: 'ready' })
+    expect(tools()).toEqual([])
+    await expect(catalog.refreshTools(server.id)).rejects.toThrow()
+    expect(status()).toMatchObject({ state: 'error' })
+    expect(tools()).toEqual([])
+    await catalog.refreshTools(server.id)
+    expect(tools()).toEqual(['after'])
+    await manager._doStop()
+    expect(tools()).toEqual([])
+    BaseService.resetInstances()
+    manager = new PluginManagerService()
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager._doInit()
+    try {
+      expect(mcpServerService.listBySourcePluginId(id)[0].id).toBe(server.id)
+      await expect(catalog.refreshTools(server.id)).rejects.toThrow()
+      await catalog.refreshTools(server.id)
+      expect(tools()).toEqual(['after'])
+      expect(await dbh.db.select().from(agentMcpServerTable)).toHaveLength(1)
+      const removed = await preview('1.2.0', { version: update.version, digest: update.digest })
+      await confirm(removed)
+      expect(mcpServerService.listBySourcePluginId(id)).toEqual([])
+      expect(await dbh.db.select().from(agentMcpServerTable)).toEqual([])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('keeps hosted MCP dispatch closed and retries failed cleanup before re-enabling', async () => {
+    listToolsSpy.mockRestore()
+    restoreClose()
+    const { id } = await liveUpdate(
+      prepareOfficialServer,
+      `
+      let retry=false
+      ctx.registerMcpServer('review',()=>({
+        listTools(){return []},
+        close(){ if(!retry){retry=true;throw new Error("close failed")} }
+      }))
+    `
+    )
+    const [server] = mcpServerService.listBySourcePluginId(id)
+    await runtime.listTools(server.id)
+    await expect(manager.setEnabled(id, false)).rejects.toThrow()
+    expect(registry.getHostedMcpServer(id, server.id)).toBeUndefined()
+    await expect(runtime.listTools(server.id)).rejects.toThrow()
+    await manager.setEnabled(id, false)
+    await manager.setEnabled(id, true)
+    expect(registry.getHostedMcpServer(id, server.id)).toBeDefined()
+    await manager.setEnabled(id, false)
+  })
+
+  it('waits for a managed operation, rechecks on retry and retires each previous generation before publication', async () => {
+    const { id, preview, confirm, retry } = await liveUpdate()
+    const call = (generation: number) =>
+      pluginHandlers['plugin.rpc.call'](
+        { pluginId: id, generation, path: ['release'], input: undefined },
+        { senderId: 'first' }
+      )
+    expect(await call(1)).toEqual({ ok: true, data: '1.0.0' })
+    const update = await preview()
+    expect(update.update?.timing).toBe('live')
+    const running = Promise.withResolvers<void>()
+    const task = registry.runPluginOperation(id, async ({ signal }) => {
+      await running.promise
+      signal.throwIfAborted()
+    })
+    try {
+      expect(await confirm(update)).toMatchObject({ version: '1.0.0', runtimeState: 'active' })
+      expect((await manager.getCatalogItem(id))?.official?.pending).toMatchObject({ version: '1.1.0', timing: 'busy' })
+      expect(await call(1)).toEqual({ ok: true, data: '1.0.0' })
+    } finally {
+      running.resolve()
+      await task
+    }
+    expect(await retry()).toMatchObject({ version: '1.1.0', runtimeState: 'active', generation: 2 })
+    expect(await call(1)).toMatchObject({ ok: false, error: { outcome: 'not-dispatched' } })
+    expect(await call(2)).toEqual({ ok: true, data: '1.1.0' })
+    await expect(retry()).rejects.toThrow()
+    const third = await preview('1.2.0', { version: update.version, digest: update.digest })
+    expect(await confirm(third)).toMatchObject({ version: '1.2.0', runtimeState: 'active', generation: 3 })
+    expect(await call(2)).toMatchObject({ ok: false })
+    expect(await call(3)).toEqual({ ok: true, data: '1.2.0' })
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    await manager.setEnabled(id, false)
+  })
+
+  it.each([0, 1])(
+    'requires signed live approval of both archives even after disable and re-enable (missing %i)',
+    async (index) => {
+      const { id, approve, entries, preview, confirm } = await liveUpdate()
+      const update = await preview()
+      await approve(
+        1,
+        entries.filter((_, i) => i !== index)
+      )
+      await manager.refreshOfficialCatalog()
+      expect(await confirm(update)).toMatchObject({ version: '1.0.0' })
+      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('restart')
+      await manager.setEnabled(id, false)
+      expect(await manager.setEnabled(id, true)).toMatchObject({ version: '1.0.0' })
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await manager.setEnabled(id, false)
+    }
+  )
+
+  it('admits an approved disabled update on its first explicit enable in the same process', async () => {
+    const { id, update } = await approvedUpdate(false)
+    expect(await manager.setEnabled(id, true)).toMatchObject({ version: update.version, runtimeState: 'active' })
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    await manager.setEnabled(id, false)
+  })
+
+  it('closes dispatch on failed live cleanup, preserving the approval for a clean process', async () => {
+    const dispose = vi.fn(async () => {}).mockRejectedValueOnce(new Error('cleanup failed'))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose, switchState: () => 'live' as const }))
+    const { id, preview, confirm } = await liveUpdate(prepare)
+    await expect(confirm(await preview())).rejects.toThrow('cleanup failed')
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(await manager.getCatalogItem(id)).toMatchObject({ runtimeState: 'faulted', version: '1.0.0' })
+    await manager.setEnabled(id, false)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+    expect(prepare).toHaveBeenCalledOnce()
+  })
+
+  it('uses the updated server RPC only after a clean restart without approval for live replacement', async () => {
+    const { id, approve, preview, confirm, client } = await liveUpdate()
+    await approve(1, [])
+    await manager.refreshOfficialCatalog()
+    const before = await preview()
+    expect(before.update?.timing).toBe('restart')
+    await confirm(before)
+    const read = async () => {
+      const { generation } = registry.getRuntime(id)
+      return pluginHandlers['plugin.rpc.call'](
+        { pluginId: id, path: ['release'], generation, input: undefined },
+        { senderId: 'first' }
+      )
+    }
+    expect(await read()).toMatchObject({ ok: true, data: '1.0.0' })
+    await manager._doStop()
+    BaseService.resetInstances()
+    manager = new PluginManagerService()
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager._doInit()
+    try {
+      expect(await read()).toMatchObject({ ok: true, data: '1.1.0' })
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('never publishes a candidate that failed the installation commit or retries it in the same process', async () => {
+    const publish = vi.fn()
+    const { id, preview, confirm } = await liveUpdate(async (pkg) => ({
+      mcpKeys: [],
+      publish: () => publish(pkg.release.version),
+      dispose: async () => {},
+      switchState: () => 'live'
+    }))
+    const candidate = await preview()
+    vi.spyOn(pluginInstallationService, 'upsertTx').mockImplementationOnce(() => {
+      throw new Error('database full')
+    })
+    await expect(confirm(candidate)).rejects.toThrow('database full')
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+    expect(await manager.getCatalogItem(id)).toMatchObject({ runtimeState: 'faulted', version: '1.0.0' })
+    expect(publish.mock.calls).toEqual([['1.0.0']])
+  })
+
+  it('fences a slow live drain, leaving the committed version and one pending approval', async () => {
+    const slow = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const dispose = vi.fn(() => {
+      started.resolve()
+      return slow.promise
+    })
+    const { id, preview, confirm } = await liveUpdate(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose,
+      switchState: () => 'live'
+    }))
+    const update = await preview()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const failed = expect(confirm(update)).rejects.toThrow(/timed out/)
+      await started.promise
+      await vi.advanceTimersByTimeAsync(10_001)
+      await failed
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+      expect(dispose).toHaveBeenCalledOnce()
+    } finally {
+      slow.resolve()
+      vi.useRealTimers()
+    }
+  })
+
+  it('prepares one candidate on restart and publishes only after the row switches, then drains on revocation', async () => {
+    const { restart, id, root, preview, update, publish, releases } = await approvedUpdate()
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+    const events: string[] = []
+    const dispose = vi.fn(async () => {})
+    await restart(async (pkg) => {
+      events.push('prepare ' + pkg.release.version + ' over ' + pluginInstallationService.getById(id)?.version)
+      return {
+        mcpKeys: [],
+        publish: () => events.push('publish ' + pluginInstallationService.getById(id)?.version),
+        dispose
+      }
+    })
+    try {
+      expect(events).toEqual(['prepare 1.1.0 over 1.0.0', 'publish 1.1.0'])
+      expect(fs.readdirSync(root)).toEqual([`${update.digest}.tgz`])
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
+      await publish(2, { revocations: [{ pluginId: id, integrity: releases[1].integrity }] })
+      await manager.refreshOfficialCatalog()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('unavailable')
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('defers disabled trials and keeps the old digest when private preparation fails', async () => {
+    const { id, root, restart, preview } = await approvedUpdate(false)
+    const prepare = vi.fn(async () => {
+      throw new Error('window health failed')
+    })
+    await restart(prepare)
+    try {
+      expect(prepare).not.toHaveBeenCalled()
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('window health failed')
+      await manager.setEnabled(id, false)
+      await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+      expect(prepare).toHaveBeenCalledOnce()
+      expect(pluginInstallationService.getById(id)).toMatchObject({
+        digest: preview.digest,
+        installState: 'installed-disabled'
+      })
+      expect(fs.readdirSync(root)).toEqual([`${preview.digest}.tgz`])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('retains a deferred trial when uninstall rolls back', async () => {
+    const { id, restart } = await approvedUpdate(false)
+    const versions: string[] = []
+    await restart(async (pkg) => {
+      versions.push(pkg.release.version)
+      return { mcpKeys: [], publish: vi.fn(), dispose: async () => {} }
+    })
+    try {
+      vi.spyOn(pluginInstallationService, 'deleteByIdTx').mockImplementationOnce(() => {
+        throw new Error('write failed')
+      })
+      await expect(manager.uninstall(id)).rejects.toThrow()
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await manager.setEnabled(id, true)
+      expect(versions).toEqual(['1.1.0'])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('resumes only the enabled base on an expired checkpoint and postpones the approved trial', async () => {
+    const { id, restart, fetch, publish, preview, update } = await approvedUpdate()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    const versions: string[] = []
+    const prepare: PrepareOfficialPlugin = async (pkg) => {
+      versions.push(pkg.release.version)
+      return { mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }
+    }
+    await restart(prepare)
+    try {
+      expect(versions).toEqual(['1.0.0'])
+      await expect(manager.refreshOfficialCatalog()).rejects.toThrow('Expired catalog')
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
+      expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(
+        manager.previewOfficialInstall(id, '1.2.0', 'first', {
+          base: { version: preview.version, digest: preview.digest }
+        })
+      ).rejects.toThrow('already pending')
+      await publish(2)
+      await manager.refreshOfficialCatalog()
+      await manager.setEnabled(id, false)
+      await manager.setEnabled(id, true)
+      expect(versions).toEqual(['1.0.0', '1.0.0'])
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await restart(prepare)
+      expect(versions).toEqual(['1.0.0', '1.0.0', '1.1.0'])
+      expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('reports a checkpoint preflight failure without consuming the approved update', async () => {
+    const { id, restart } = await approvedUpdate()
+    fs.writeFileSync(application.getPath('feature.plugins.packages', '.official-catalog.json'), 'invalid')
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    await restart(prepare)
+    try {
+      expect(prepare).not.toHaveBeenCalled()
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('waits for all official registration drains before reporting a failed shutdown', async () => {
+    const other = 'cherry.other'
+    const { client, id } = await officialFixture(undefined, other)
+    const draining = createDeferred<void>()
+    const started = createDeferred<void>()
+    manager.configureOfficialPlugins(client(), async (pkg) => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: async () => {
+        if (pkg.release.pluginId === id) throw new Error('busy')
+        started.resolve()
+        await draining.promise
+      }
+    }))
+    await manager.refreshOfficialCatalog()
+    for (const pluginId of [id, other]) {
+      const preview = await manager.previewOfficialInstall(pluginId, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      await manager.setEnabled(pluginId, true)
+    }
+    const stopped = manager._doStop().catch((error) => error)
+    await started.promise
+    const early = await Promise.race([stopped, new Promise((resolve) => setImmediate(resolve))])
+    draining.resolve()
+    expect(await stopped).toBeInstanceOf(Error)
+    expect(early).toBeUndefined()
+  })
+
+  it('requires fresh admission to enable a disabled installation on an expired checkpoint', async () => {
+    const { id, restart, fetch } = await approvedUpdate(false)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    await restart(prepare)
+    try {
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('offline')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('Expired catalog')
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it.each(['revoked', 'below floor', 'tampered archive', 'tampered signature'])(
+    'blocks unsafe recovery on an expired checkpoint (%s)',
+    async (reason) => {
+      const { id, root, restart, fetch, publish, preview, releases } = await approvedUpdate()
+      if (reason === 'tampered archive') {
+        fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'changed')
+      } else if (reason === 'tampered signature') {
+        const file = application.getPath('feature.plugins.packages', '.official-catalog.json')
+        const checkpoint = JSON.parse(fs.readFileSync(file, 'utf8'))
+        const signed = JSON.parse(checkpoint.signed)
+        signed.signature = Buffer.alloc(64).toString('base64url')
+        fs.writeFileSync(file, JSON.stringify({ ...checkpoint, signed: JSON.stringify(signed) }))
+      } else {
+        await publish(
+          2,
+          reason === 'revoked'
+            ? { revocations: [{ pluginId: id, integrity: releases[0].integrity }] }
+            : { minimumSafeVersions: { [id]: '1.1.0' } }
+        )
+        await manager.refreshOfficialCatalog()
+      }
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+      fetch.mockRejectedValueOnce(new Error('offline'))
+      const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+      await restart(prepare)
+      try {
+        expect(prepare).not.toHaveBeenCalled()
+        expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
+        expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      } finally {
+        await manager._doStop()
+      }
+    }
+  )
+
+  it('recovers an interrupted private trial offline using the committed base only', async () => {
+    const { root, file, restart, preview, fetch } = await approvedUpdate()
+    const descriptor = JSON.parse(fs.readFileSync(file, 'utf8'))
+    fs.writeFileSync(file, JSON.stringify({ ...descriptor, phase: 'trial' }))
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    const published: string[] = []
+    await restart(async (pkg) => ({
+      mcpKeys: [],
+      publish: () => {
+        published.push(pkg.release.version)
+      },
+      dispose: async () => {}
+    }))
+    try {
+      expect(published).toEqual(['1.0.0'])
+      expect(fs.readdirSync(root)).toEqual([`${preview.digest}.tgz`])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('keeps a committed version after publication fails and completes interrupted cleanup on restart', async () => {
+    const { root, file, restart, id, update } = await approvedUpdate()
+    const descriptor = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const dispose = vi.fn(async () => {})
+    await restart(async () => ({
+      mcpKeys: [],
+      publish: () => {
+        throw new Error('publish failed')
+      },
+      dispose
+    }))
+    try {
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+      fs.writeFileSync(file, JSON.stringify({ ...descriptor, phase: 'trial' }))
+      const published: string[] = []
+      await restart(async (pkg) => ({
+        mcpKeys: [],
+        publish: () => {
+          published.push(pkg.release.version)
+        },
+        dispose: async () => {}
+      }))
+      expect(published).toEqual(['1.1.0'])
+      expect(fs.readdirSync(root)).toEqual([`${update.digest}.tgz`])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('rechecks candidate bytes after private preparation and disposes unpublished work', async () => {
+    const { root, id, preview, update, restart } = await approvedUpdate()
+    const publish = vi.fn()
+    const dispose = vi.fn(async () => {})
+    await restart(async () => {
+      fs.appendFileSync(path.join(root, `${update.digest}.tgz`), 'changed')
+      return { mcpKeys: [], publish, dispose }
+    })
+    try {
+      expect(publish).not.toHaveBeenCalled()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('keeps one approved candidate, rejects downgrade and removes pending files on uninstall', async () => {
+    const { id, root, preview } = await approvedUpdate()
+    const base = { version: preview.version, digest: preview.digest }
+    await expect(manager.previewOfficialInstall(id, '1.0.0', 'first', { base })).rejects.toThrow('newer')
+    await expect(manager.previewOfficialInstall(id, '1.2.0', 'second', { base })).rejects.toThrow('already pending')
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    await manager.uninstall(id)
+    expect(fs.existsSync(root)).toBe(false)
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
+  it('commits disable before teardown and refuses a second live registration until cleanup succeeds', async () => {
+    const { restart, id } = await approvedUpdate()
+    const dispose = vi.fn(async () => {}).mockRejectedValueOnce(new Error('busy'))
+    await restart(async () => ({ mcpKeys: [], publish: vi.fn(), dispose }))
+    try {
+      await expect(manager.setEnabled(id, false)).rejects.toThrow('busy')
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('draining')
+      const disabled = await manager.setEnabled(id, false)
+      expect(disabled.runtimeState).toBe('dormant')
+      expect(disabled.revision).toBeGreaterThan(0)
+      expect(dispose).toHaveBeenCalledTimes(2)
+    } finally {
+      await manager._doStop()
+    }
   })
 
   it.each(['second shutdown', 'skill mirror', 'installation delete'])(
@@ -253,7 +2091,8 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools', 'plugin.json'))).toBe(true)
       expect(cleanupRemovedServerSpy).not.toHaveBeenCalled()
       await vi.waitFor(() => {
-        for (const server of servers) expect(catalog.listTools(server.id)).toHaveLength(1)
+        for (const server of servers)
+          expect(catalog.listTools(server.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
       })
       await manager.uninstall('acme-tools')
       expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
@@ -280,8 +2119,15 @@ describe('PluginManagerService (SQLite integration)', () => {
       )
       const [skill] = await dbh.db
         .insert(agentGlobalSkillTable)
-        .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+        .values({ name: folderName, folderName, source: 'plugin', contentHash: 'legacy' })
         .returning()
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'acme-tools',
+        kind: 'skill',
+        componentKey: folderName,
+        targetId: skill.id,
+        relativePath: null
+      })
       await dbh.db.insert(agentSkillTable).values({ agentId, skillId: skill.id, isEnabled: true })
     }
     const assignments = await dbh.db.select().from(agentSkillTable)
@@ -358,7 +2204,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     catalogServiceOverride = catalog
     await catalog.refreshTools(remote.id)
     await manager.clearData(pluginId)
-    expect(catalog.listTools(remote.id)).toHaveLength(1)
+    expect(catalog.listTools(remote.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
     expect(fs.existsSync(pending)).toBe(false)
   })
 
@@ -373,10 +2219,16 @@ describe('PluginManagerService (SQLite integration)', () => {
         name: folderName,
         folderName,
         source: 'plugin',
-        sourcePluginId: 'acme-tools',
         contentHash: 'legacy'
       })
       .returning()
+    pluginComponentService.upsertTx(dbh.db, {
+      pluginId: 'acme-tools',
+      kind: 'skill',
+      componentKey: folderName,
+      targetId: skill.id,
+      relativePath: null
+    })
     const root = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls')
     const pending = path.join(root, 'acme-tools')
     const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
@@ -433,10 +2285,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
     writeFile(privateDir, 'private.txt', 'old')
     const pending = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls', 'acme-tools')
-    const remove = fs.rmSync
-    const blocked = vi.spyOn(fs, 'rmSync').mockImplementation((dir, options) => {
+    const remove = fs.promises.rm
+    const blocked = vi.spyOn(fs.promises, 'rm').mockImplementation(async (dir, options) => {
       if (dir === pending) throw Object.assign(new Error('cleanup denied'), { code: 'EPERM' })
-      remove(dir, options)
+      await remove(dir, options)
     })
     try {
       await expect(manager.uninstall('acme-tools')).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
@@ -484,9 +2336,17 @@ describe('PluginManagerService (SQLite integration)', () => {
     const folderName = 'legacy-tool'
     const dir = path.join(tempRoot, 'skills', folderName)
     writeFile(dir, 'SKILL.md', '---\nname: legacy-tool\ndescription: Old plugin skill\n---\n# Tool\n')
-    await dbh.db
+    const [legacySkill] = await dbh.db
       .insert(agentGlobalSkillTable)
-      .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+      .values({ name: folderName, folderName, source: 'plugin', contentHash: 'legacy' })
+      .returning()
+    pluginComponentService.upsertTx(dbh.db, {
+      pluginId: 'acme-tools',
+      kind: 'skill',
+      componentKey: folderName,
+      targetId: legacySkill.id,
+      relativePath: null
+    })
     const rename = fs.renameSync
     const blocked = vi.spyOn(fs, 'renameSync').mockImplementation((file, destination) => {
       if (file === dir) throw Object.assign(new Error('legacy access denied'), { code: 'EPERM' })
@@ -537,14 +2397,217 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(installed.runtimeState).not.toBe('active')
   })
 
+  it('shares settings with the automation and Gen UI plugins without granting the other surface', async () => {
+    const values = new Map<string, boolean>([
+      ['app.browser.agent_control.enabled', false],
+      ['app.computer_use.agent_control.enabled', true],
+      ['chat.gen_ui.enabled', false]
+    ])
+    const listeners = new Map<string, () => void>()
+    const set = vi.fn(async (key: string, value: boolean) => {
+      values.set(key, value)
+      listeners.get(key)?.()
+    })
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.mocked(application.get).mockImplementation((name) =>
+      name === 'PreferenceService'
+        ? ({
+            get: (key: string) => values.get(key) ?? [],
+            set,
+            subscribeChange(key: string, handler: () => void) {
+              listeners.set(key, handler)
+              return () => listeners.delete(key)
+            }
+          } as never)
+        : baseGet(name)
+    )
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const modules = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => ['builtin.browser', 'builtin.computer-use', 'builtin.gen-ui'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
+    const addSkill = (folderName: string) =>
+      agentGlobalSkillService.insert({ name: folderName, folderName, source: 'builtin', contentHash: 'legacy' })
+    const browser = addSkill('cherry-browser')
+    const computer = addSkill('cherry-computer')
+    await manager._doInit()
+    try {
+      expect(await manager.getCatalogItem('builtin.browser')).toMatchObject({
+        installState: 'installed-disabled',
+        skills: [{ installedSkillId: browser.id }],
+        mcpServers: [{ name: 'automation', tools: ['js', 'reset'] }]
+      })
+      expect(await manager.getCatalogItem('builtin.computer-use')).toMatchObject({
+        mcpServers: [{ name: 'automation', tools: ['js', 'reset'] }]
+      })
+      expect(agentGlobalSkillService.getById(browser.id)?.isGlobalEnabled).toBe(false)
+      expect(agentGlobalSkillService.getById(computer.id)?.isGlobalEnabled).toBe(true)
+      await manager.setEnabled('builtin.browser', true)
+      expect(set).toHaveBeenCalledWith('app.browser.agent_control.enabled', true)
+      await set('app.computer_use.agent_control.enabled', false)
+      await vi.waitFor(() => expect(registry.getRuntime('builtin.computer-use').runtimeState).toBe('disposed'))
+      expect(agentGlobalSkillService.getById(browser.id)?.isGlobalEnabled).toBe(true)
+      expect(agentGlobalSkillService.getById(computer.id)?.isGlobalEnabled).toBe(false)
+      await set('chat.gen_ui.enabled', true)
+      await vi.waitFor(() => expect(registry.getRuntime('builtin.gen-ui').runtimeState).toBe('active'))
+      expect(await manager.getCatalogItem('builtin.gen-ui')).toMatchObject({
+        mcpServers: [{ key: 'mcp', tools: ['render_ui'] }]
+      })
+      await manager.setEnabled('builtin.gen-ui', false)
+      expect(values.get('chat.gen_ui.enabled')).toBe(false)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+    expect(listeners.size).toBe(0)
+  })
+
+  it('withholds the bundled scheduling workflow from agents that disabled cron', async () => {
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db.insert(agentTable).values({
+      id: agentId,
+      type: 'claude-code',
+      name: 'Agent',
+      instructions: '',
+      orderKey: 'a0',
+      disabledTools: ['mcp__schedules__cron']
+    })
+    const skill = agentGlobalSkillService.insert({
+      name: 'Schedules',
+      contentHash: 'v1',
+      source: 'builtin',
+      folderName: 'cherry-schedules'
+    })
+    expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(true)
+    expect((await skillService.list({ agentId })).some((row) => row.id === skill.id)).toBe(false)
+  })
+
+  it('does not claim a Code Mate folder owned by a different CLI namespace', () => {
+    const skill = agentGlobalSkillService.insert({
+      name: 'OpenClaw',
+      contentHash: 'other',
+      source: 'builtin',
+      folderName: 'code-mate-openclaw',
+      namespace: 'code-cli:pi'
+    })
+    expect(agentGlobalSkillService.getById(skill.id)?.sourcePluginId).toBeNull()
+    expect(agentGlobalSkillService.listBySourcePluginId('builtin.code-mate')).toEqual([])
+  })
+
+  it('broadcasts built-in skill changes after refreshing access and ignores standalone skills', async () => {
+    const pluginId = 'builtin.files'
+    const name = 'office-transform'
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const files = registerBuiltinPlugins.getBuiltinServerPlugins().filter((mod) => mod.id === pluginId)
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(files)
+    const skill = agentGlobalSkillService.insert({ name, folderName: name, source: 'builtin', contentHash: 'a' })
+    const standalone = agentGlobalSkillService.insert({
+      name: 'standalone',
+      folderName: 'standalone',
+      source: 'local',
+      contentHash: 'b'
+    })
+    await manager._doInit()
+    try {
+      const snapshots: { payload: unknown; disabledSkills: string[] }[] = []
+      broadcastSpy.mockImplementation((event, payload) => {
+        if (event === 'plugin.access_changed') {
+          snapshots.push({ payload, disabledSkills: manager.getBuiltinAccess(pluginId).disabledSkills })
+        }
+      })
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, false)
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, true)
+      expect(agentGlobalSkillService.updateGlobalEnabled(standalone.id, false)?.isGlobalEnabled).toBe(false)
+      expect(snapshots).toEqual([
+        { payload: { pluginId }, disabledSkills: [name] },
+        { payload: { pluginId }, disabledSkills: [] }
+      ])
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+  })
+
+  it.each([
+    ['builtin.code-mate', 'code-mate-openclaw'],
+    ['builtin.files', 'office-transform'],
+    ['builtin.extensions', 'skill-creator'],
+    ['builtin.extensions', 'find-skills']
+  ] as const)('keeps the existing skill and its preferences across %s toggles', async (pluginId, folderName) => {
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const mods = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => [pluginId, 'builtin.schedules'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(mods)
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    let disabled: string[] = []
+    vi.mocked(application.get).mockImplementation((name) => {
+      if (name === 'PreferenceService')
+        return {
+          get: () => disabled,
+          set: async (_key: string, ids: string[]) => {
+            disabled = ids
+          }
+        } as never
+      return baseGet(name)
+    })
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', model: null, orderKey: 'a0' })
+    const skill = agentGlobalSkillService.insert({
+      name: folderName,
+      contentHash: 'legacy',
+      source: 'builtin',
+      namespace: pluginId === 'builtin.code-mate' ? 'code-cli:openclaw' : null,
+      folderName
+    })
+    agentGlobalSkillService.upsertJoin(agentId, skill.id, false)
+    await manager._doInit()
+    try {
+      expect(await manager.getCatalogItem('builtin.schedules')).toMatchObject({
+        mcpServers: [{ name: 'schedules', type: 'inMemory' }]
+      })
+      await manager.setEnabled(pluginId, false)
+      expect((await skillService.list({ agentId })).some((row) => row.id === skill.id)).toBe(false)
+      const catalog = await manager.getCatalogItem(pluginId)
+      expect(catalog?.skills.filter((entry) => entry.installedSkillId)).toMatchObject([{ installedSkillId: skill.id }])
+      const expectedUninstalled =
+        pluginId === 'builtin.extensions'
+          ? [
+              folderName === 'find-skills' ? 'skill-creator' : 'find-skills',
+              'cherry-cli-manager',
+              'skills-manager',
+              'cherry-skill-marketplace'
+            ]
+          : []
+      expect(catalog?.skills.filter((entry) => !entry.installedSkillId).map((entry) => entry.name)).toEqual(
+        expectedUninstalled
+      )
+      expect(agentGlobalSkillService.getById(skill.id)).toMatchObject({
+        sourcePluginId: pluginId,
+        isGlobalEnabled: false
+      })
+      await manager.setEnabled(pluginId, true)
+      expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(true)
+      expect(agentGlobalSkillService.list({ agentId }).find((row) => row.id === skill.id)?.isEnabled).toBe(false)
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, false)
+      await manager.setEnabled(pluginId, false)
+      await manager.setEnabled(pluginId, true)
+      expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(false)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+  })
+
   it('reserves a builtin ID and reports its persisted intent before runtime registration', async () => {
     const mod = defineServerPlugin({ id: 'acme-tools', version: '2.0.0' })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([mod])
-    const baseGet = vi.mocked(application.get).getMockImplementation()!
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'PreferenceService') return { get: () => [mod.id] } as never
-      return baseGet(name)
-    })
+    builtinPluginState.update(mod.id, { kind: 'plugin', enabled: false })
     const expected = {
       id: mod.id,
       version: mod.version,
@@ -563,7 +2626,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     )
   })
 
-  it('does not expose durable atoms while enabled server setup is faulted', async () => {
+  it('does not admit trusted host API or RPC calls while enabled server setup is faulted', async () => {
     const mod = defineServerPlugin({
       id: 'fixture.fault',
       setup() {
@@ -576,8 +2639,14 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(manager.listPlugins()).toMatchObject([
         { id: mod.id, installState: 'installed-enabled', runtimeState: 'faulted' }
       ])
-      expect(() => registry.writeAtom(mod.id, 'draft', 'stale')).toThrow()
-      expect(() => registry.readAtom(mod.id, 'draft')).toThrow()
+      expect(registry.resolveTrustedPluginCaller(mod.id, 1)).toEqual({
+        ok: false,
+        error: expect.objectContaining({ code: 'UNAVAILABLE' })
+      })
+      await expect(registry.invokeRpc({ pluginId: mod.id, path: ['ping'], input: undefined })).resolves.toEqual({
+        ok: false,
+        error: expect.objectContaining({ code: 'UNAVAILABLE' })
+      })
     } finally {
       await manager._doStop()
       await manager._doDestroy()
@@ -585,7 +2654,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it('owns builtin enablement through restart and publishes only after preference persistence', async () => {
+  it('owns builtin enablement through restart and publishes only after SQLite commit', async () => {
     const id = 'fixture.builtin'
     const token = defineProvider<{ id: string }>('fixture.provider')
     const setup = vi.fn((ctx: ServerPluginContext) => {
@@ -593,40 +2662,42 @@ describe('PluginManagerService (SQLite integration)', () => {
     })
     const next = defineServerPlugin({ id, setup })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([next])
-    const baseGet = vi.mocked(application.get).getMockImplementation()!
-    let disabled: string[] = []
-    const set = vi.fn(async (_key: string, ids: string[]) => {
-      disabled = ids
-    })
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'PreferenceService') return { get: () => disabled, set } as never
-      return baseGet(name)
-    })
+    const failWrite = () =>
+      vi.spyOn(application.get('DbService'), 'withWriteTx').mockImplementationOnce(() => {
+        throw new Error('disk full')
+      })
+    const saved = () =>
+      dbh.db
+        .select()
+        .from(pluginTable)
+        .all()
+        .find((row) => row.id === id)?.enabled
     await manager._doInit()
     try {
       expect(setup).toHaveBeenCalledTimes(1)
       broadcastSpy.mockClear()
-      set.mockRejectedValueOnce(new Error('disk full'))
+      failWrite()
       await expect(manager.setEnabled(id, false)).rejects.toThrow('disk full')
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'active', installState: 'installed-enabled' }])
       expect(registry.getProvider(token, 'local')).toBeDefined()
       expect(broadcastSpy).not.toHaveBeenCalled()
       const stopped = await manager.setEnabled(id, false)
-      expect(disabled).toEqual([id])
+      expect(saved()).toBe(false)
       expect(registry.getProvider(token, 'local')).toBeUndefined()
       expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', stopped)
       await manager._doStop()
       await expect(manager.setEnabled(id, true)).rejects.toThrow('Plugin manager is stopping')
-      expect(disabled).toEqual([id])
+      expect(saved()).toBe(false)
       await manager._doDestroy()
       await registry._doDestroy()
       BaseService.resetInstances()
       registry = new PluginRegistryService()
+      pathsProvider = registry.registerProtectedDataPathsProvider(() => [])
       manager = new PluginManagerService()
       await manager._doInit()
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'dormant', installState: 'installed-disabled' }])
       expect(setup).toHaveBeenCalledTimes(1)
-      set.mockRejectedValueOnce(new Error('disk full'))
+      failWrite()
       await expect(manager.setEnabled(id, true)).rejects.toThrow('disk full')
       expect(registry.getProvider(token, 'local')).toBeUndefined()
       await manager.clearData(id)
@@ -636,7 +2707,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       const started = await manager.setEnabled(id, true)
       expect(setup).toHaveBeenCalledTimes(2)
       expect(registry.getProvider(token, 'local')).toBeDefined()
-      expect(disabled).toEqual([])
+      expect(saved()).toBe(true)
       expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', started)
     } finally {
       await manager._doStop()
@@ -645,7 +2716,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it.each(['declarative', 'trusted-worker', 'foreign-id'])(
+  it.each(['declarative', 'trusted-worker', 'foreign-id', 'reserved-setting'])(
     'limits installed UI metadata to the intact enabled package (%s)',
     async (kind) => {
       const source = path.join(tempRoot, 'external-ui')
@@ -654,7 +2725,17 @@ describe('PluginManagerService (SQLite integration)', () => {
         id: kind === 'foreign-id' ? 'other' : 'acme-tools',
         engines: { cherry: 1 },
         execution: kind === 'trusted-worker' ? kind : 'declarative',
-        contributes: { panels: [{ id: 'news', title: 'News', view: { mode: 'declarative', entry: 'hello' } }] }
+        contributes:
+          kind === 'reserved-setting'
+            ? {
+                settings: {
+                  titleKey: 'settings',
+                  schema: [
+                    { key: 'allowCommandReplacement', type: 'boolean', labelKey: 'replace', defaultValue: false }
+                  ]
+                }
+              }
+            : { panels: [{ id: 'news', title: 'News', view: { mode: 'declarative', entry: 'hello' } }] }
       }
       writeFile(
         source,
@@ -681,6 +2762,90 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(await manager.readUiManifest(id)).toBeNull()
     }
   )
+
+  it('installs same-ref GitHub archives from different repositories as separate plugins', async () => {
+    const anthropicsUrl = 'https://github.com/anthropics/skills/archive/refs/heads/main.zip'
+    const vercelUrl = 'https://github.com/vercel-labs/agent-skills/archive/refs/heads/main.zip'
+    const archives = new Map([
+      [anthropicsUrl, await createSkillsZip('docx', 'pdf')],
+      [vercelUrl, await createSkillsZip('react-best-practices', 'web-design-guidelines')]
+    ])
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      const zip = archives.get(url)
+      if (!zip) throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
+      await fs.promises.writeFile(destination, zip)
+    })
+
+    const first = await manager.previewInstall({ kind: 'url', target: anthropicsUrl }, 'win-1')
+    await manager.confirmInstall(first.previewId, 'win-1')
+    const second = await manager.previewInstall({ kind: 'url', target: vercelUrl }, 'win-1')
+    expect(second.isUpgrade).toBe(false)
+    expect(second.pluginId).not.toBe(first.pluginId)
+    await manager.confirmInstall(second.previewId, 'win-1')
+
+    const catalog = await manager.listCatalog()
+    expect(catalog).toHaveLength(2)
+    const anthropics = catalog.find((entry) => entry.sourceUrl === anthropicsUrl)
+    const vercel = catalog.find((entry) => entry.sourceUrl === vercelUrl)
+    expect(anthropics?.id).toBe(first.pluginId)
+    expect(anthropics?.skills.map((skill) => skill.id).sort()).toEqual(['docx', 'pdf'])
+    expect(vercel?.id).toBe(second.pluginId)
+    expect(vercel?.skills.map((skill) => skill.id).sort()).toEqual(['react-best-practices', 'web-design-guidelines'])
+
+    const repeat = await manager.previewInstall({ kind: 'url', target: anthropicsUrl }, 'win-1')
+    expect(repeat.pluginId).toBe(first.pluginId)
+    expect(repeat.isUpgrade).toBe(true)
+    await manager.confirmInstall(repeat.previewId, 'win-1')
+    expect(await manager.listCatalog()).toHaveLength(2)
+  })
+
+  it('upgrades a GitHub attachment when the filename uses an equivalent percent escape', async () => {
+    const plainUrl = 'https://github.com/user-attachments/files/12345678/skillforge-skills-0.2.1.zip'
+    const escapedUrl = 'https://github.com/user-attachments/files/12345678/skillforge%2Dskills-0.2.1.zip'
+    const zip = await createSkillsZip('review', 'format')
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await fs.promises.writeFile(destination, zip)
+    })
+
+    const first = await manager.previewInstall({ kind: 'url', target: plainUrl }, 'win-1')
+    await manager.confirmInstall(first.previewId, 'win-1')
+    const second = await manager.previewInstall({ kind: 'url', target: escapedUrl }, 'win-1')
+    expect(second.pluginId).toBe(first.pluginId)
+    expect(second.isUpgrade).toBe(true)
+    await manager.confirmInstall(second.previewId, 'win-1')
+
+    expect(await manager.listCatalog()).toMatchObject([{ id: first.pluginId, sourceUrl: escapedUrl }])
+    expect(downloadSpy.mock.calls.map(([url]) => url)).toEqual([plainUrl, escapedUrl])
+  })
+
+  it('treats percent-encoded equivalent GitHub archive paths as upgrades of the same plugin', async () => {
+    const plainUrl = 'https://github.com/vercel-labs/agent-skills/archive/refs/heads/main.zip'
+    const encodedRepoUrl = 'https://github.com/vercel-labs/agent%2Dskills/archive/refs/heads/main.zip'
+    const encodedArchiveUrl = 'https://github.com/vercel-labs/agent-skills/%61rchive/refs/heads/main.zip'
+    const zip = await createSkillsZip('react-best-practices', 'web-design-guidelines')
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await fs.promises.writeFile(destination, zip)
+    })
+
+    const first = await manager.previewInstall({ kind: 'url', target: plainUrl }, 'win-1')
+    expect(first.pluginId).not.toBe('main')
+    await manager.confirmInstall(first.previewId, 'win-1')
+
+    const second = await manager.previewInstall({ kind: 'url', target: encodedRepoUrl }, 'win-1')
+    expect(second.pluginId).toBe(first.pluginId)
+    expect(second.isUpgrade).toBe(true)
+    await manager.confirmInstall(second.previewId, 'win-1')
+
+    const third = await manager.previewInstall({ kind: 'url', target: encodedArchiveUrl }, 'win-1')
+    expect(third.pluginId).toBe(first.pluginId)
+    expect(third.isUpgrade).toBe(true)
+    await manager.confirmInstall(third.previewId, 'win-1')
+
+    const catalog = await manager.listCatalog()
+    expect(catalog).toHaveLength(1)
+    expect(catalog).toMatchObject([{ id: first.pluginId, sourceUrl: encodedArchiveUrl }])
+    expect(downloadSpy.mock.calls.map(([url]) => url)).toEqual([plainUrl, encodedRepoUrl, encodedArchiveUrl])
+  })
 
   it('installs a local plugin package, projects skills and MCP servers with final paths, toggles enabled, clears data, and uninstalls cleanly', async () => {
     const sourcePkg = path.join(tempRoot, 'source-acme')
@@ -805,6 +2970,50 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
   })
 
+  it('keeps an older colliding package manageable while starting the other builtins', async () => {
+    const reserved = path.join(tempRoot, 'reserved-prefix')
+    createSamplePackage(reserved, { name: 'builtin.future-plugin' })
+    await expect(manager.previewInstall({ kind: 'local_dir', target: reserved }, 'win-1')).rejects.toThrow(
+      /conflicts with a built-in/
+    )
+
+    const id = 'builtin.files'
+    const packageDir = path.join(tempRoot, 'packages', id)
+    createSamplePackage(packageDir, { name: id })
+    application.get('DbService').withWriteTx((tx) =>
+      pluginInstallationService.upsertTx(tx, {
+        id,
+        source: 'local',
+        sourceUrl: packageDir,
+        version: '1.0.0',
+        digest: 'legacy-digest'
+      })
+    )
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const modules = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => [id, 'builtin.knowledge'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
+    await manager._doInit()
+    try {
+      expect(builtinPluginState.isShadowed(id)).toBe(true)
+      expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([{ builtin: false }])
+      expect(await manager.getCatalogItem('builtin.knowledge')).toMatchObject({ builtin: true })
+      await manager.uninstall(id)
+      expect(pluginInstallationService.getById(id)).toBeNull()
+      expect(builtinPluginState.isShadowed(id)).toBe(false)
+      expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([
+        { id, builtin: true, installState: 'installed-enabled', runtimeState: 'active' }
+      ])
+      expect(await manager.getCatalogItem(id)).toMatchObject({ id, builtin: true })
+      expect(registry.getRuntime(id).runtimeState).toBe('active')
+    } finally {
+      await manager._doDestroy()
+      await registry._doDestroy()
+      builtinPluginState.initialize([])
+    }
+  })
+
   it('keeps an installation-only plugin setting cleared in either IPC order', async () => {
     const pluginId = 'acme-tools'
     const sourcePkg = path.join(tempRoot, 'source-clear')
@@ -863,7 +3072,16 @@ describe('PluginManagerService (SQLite integration)', () => {
       await failed
     }
     expect(broadcastSpy.mock.calls.filter(([event]) => event === 'plugin.storage_cleared')).toEqual([
-      ['plugin.storage_cleared', { pluginId, scope: 'data', generation: fresh.generation + 1 }]
+      [
+        'plugin.storage_cleared',
+        expect.objectContaining({
+          pluginId,
+          scope: 'data',
+          generation: fresh.generation + 1,
+          cacheEpoch: expect.any(Number),
+          bootId: expect.any(String)
+        })
+      ]
     ])
     const afterFailure = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
     await pluginHandlers['plugin.settings.set']({ ...edit, generation: afterFailure.generation }, ctx)
@@ -1786,10 +4004,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       orderKey: 'a0'
     })
 
-    const rawById = async (id: string) => {
-      const rows = await dbh.db.select().from(agentGlobalSkillTable)
-      return rows.find((r) => r.id === id)?.isEnabled
-    }
+    const rawById = (id: string) => pluginComponentService.getByTarget('skill', id)?.enabled
     const effectiveById = (id: string) => ({
       fromGet: agentGlobalSkillService.getById(id)?.isGlobalEnabled,
       fromList: agentGlobalSkillService.list().find((s) => s.id === id)?.isGlobalEnabled
@@ -1803,16 +4018,16 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(skillB).toBeDefined()
 
     // 1. Fresh install -> both skills raw true, effective true, both in list({ agentId })
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).toEqual(expect.arrayContaining([skillA.id, skillB.id]))
 
     // 2. Individually disable A -> A raw false, effective false, absent from list({ agentId }); B unchanged
     agentGlobalSkillService.updateGlobalEnabled(skillA.id, false)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1820,8 +4035,8 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     // 3. Disable parent plugin -> raw unchanged (false / true), both effective false, neither in list({ agentId })
     await manager.setEnabled('acme-tools', false)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1829,8 +4044,8 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     // 4. Re-enable parent plugin -> A stays raw false / effective false / absent; B raw true / effective true / present
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1839,22 +4054,22 @@ describe('PluginManagerService (SQLite integration)', () => {
     // 5. While parent disabled, disable B, then re-enable -> B raw false, effective false, absent
     await manager.setEnabled('acme-tools', false)
     agentGlobalSkillService.updateGlobalEnabled(skillB.id, false)
-    expect(await rawById(skillB.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(false)
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillB.id)
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillB.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(false)
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillB.id)
 
     // 6. While parent disabled, re-enable A, then re-enable parent -> A raw true, effective true, present
     await manager.setEnabled('acme-tools', false)
     agentGlobalSkillService.updateGlobalEnabled(skillA.id, true)
-    expect(await rawById(skillA.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillA.id)
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).toContain(skillA.id)
 
@@ -1871,9 +4086,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     const skillC = v2Skills.find((s) => s.name === 'acme-audit')!
     expect(skillC).toBeDefined()
 
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(false)
-    expect(await rawById(skillC.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(false)
+    expect(rawById(skillC.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillC.id)).toEqual({ fromGet: false, fromList: false })
@@ -1882,9 +4097,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentSkillIds()).not.toContain(skillC.id)
 
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(false)
-    expect(await rawById(skillC.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(false)
+    expect(rawById(skillC.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillC.id)).toEqual({ fromGet: true, fromList: true })
@@ -1941,7 +4156,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     catalogServiceOverride = catalog
     listToolsSpy.mockResolvedValue([{ name: 'search', inputSchema: { type: 'object' } }])
     await catalog.refreshTools(first.id)
-    expect(catalog.listTools(first.id)).toHaveLength(1)
+    expect(catalog.listTools(first.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
     const gate = createDeferred<void>()
     const started = createDeferred<void>()
     closeConnectionsSpy.mockImplementationOnce(() => {
@@ -1957,7 +4172,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         expect.objectContaining({ id: 'acme-tools', installState: 'installed-disabled' })
       )
       expect(mcpServerService.listBySourcePluginId('acme-tools').map((s) => s.isActive)).toEqual([false, false])
-      expect(catalog.listTools(first.id, { includeDisabled: true })).toEqual([])
+      expect(catalog.listTools(first.id, { audience: 'all', includeDisabled: true })).toEqual([])
       expect(closeConnectionsSpy).toHaveBeenCalledTimes(2)
       expect(closeConnectionsSpy).toHaveBeenCalledWith(first.id)
       expect(closeConnectionsSpy).toHaveBeenCalledWith(second.id)

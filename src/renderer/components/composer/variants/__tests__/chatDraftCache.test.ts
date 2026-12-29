@@ -1,21 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 
 import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
+  getChatDraftCacheKey,
   hasChatDraftContent,
   readChatDraftCache,
+  readChatDraftPresence,
   writeChatDraftCache
 } from '../chat/chatDraftCache'
-
-vi.mock('@data/CacheService', () => ({
-  cacheService: {
-    get: vi.fn(),
-    set: vi.fn()
-  }
-}))
 
 const fileToken: ComposerSerializedToken = {
   id: 'file:source-1',
@@ -47,12 +44,10 @@ const file = { fileTokenSourceId: 'source-1', name: 'doc.pdf', path: '/tmp/doc.p
 
 describe('chatDraftCache', () => {
   beforeEach(() => {
-    vi.mocked(cacheService.get).mockReset()
-    vi.mocked(cacheService.set).mockReset()
+    MockCacheUtils.resetMocks()
   })
 
   it('reads an empty draft from a missing topic cache entry', () => {
-    vi.mocked(cacheService.get).mockReturnValue(undefined)
     expect(readChatDraftCache('topic-a')).toEqual({
       text: '',
       tokens: [],
@@ -64,14 +59,14 @@ describe('chatDraftCache', () => {
   })
 
   it('degrades malformed fields independently', () => {
-    vi.mocked(cacheService.get).mockReturnValue({
+    cacheService.set('chat.composer_draft.topic-a', {
       text: 42,
       tokens: 'invalid',
       files: [file],
       knowledgeBaseIds: ['base-1', 42],
       mentionedModelIds: ['provider::model-a', 'invalid'],
       modelMultiSelectMode: 'invalid'
-    })
+    } as unknown as ChatComposerDraftCache)
 
     expect(readChatDraftCache('topic-a')).toEqual({
       text: '',
@@ -95,10 +90,20 @@ describe('chatDraftCache', () => {
 
     writeChatDraftCache('topic-a', draft)
 
-    expect(cacheService.set).toHaveBeenCalledWith('chat.composer_draft.topic-a', draft, expect.any(Number))
-    const written = vi.mocked(cacheService.set).mock.calls[0][1]
-    vi.mocked(cacheService.get).mockReturnValue(written)
     expect(readChatDraftCache('topic-a')).toEqual(draft)
+  })
+
+  it('keeps temporary edits out of the topic indicator without masking an ordinary draft', () => {
+    const key = getChatDraftCacheKey('topic-a')
+    const release = composerDraftService.protectEdit(key)
+    try {
+      expect(readChatDraftPresence('topic-a')).toBe(false)
+      writeChatDraftCache('topic-a', { ...readChatDraftCache('topic-a'), text: 'Cached draft' })
+      expect(readChatDraftPresence('topic-a')).toBe(true)
+    } finally {
+      release()
+    }
+    expect(readChatDraftPresence('topic-a')).toBe(true)
   })
 
   it('detects editor tools and explicit model selection as draft content', () => {
@@ -111,11 +116,31 @@ describe('chatDraftCache', () => {
       modelMultiSelectMode: false
     }
     expect(hasChatDraftContent(emptyDraft)).toBe(false)
+    expect(hasChatDraftContent({ ...emptyDraft, text: ' ' })).toBe(false)
+    expect(hasChatDraftContent({ ...emptyDraft, text: '  \n\t ' })).toBe(false)
     expect(hasChatDraftContent({ ...emptyDraft, text: 'draft' })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, tokens: [quoteToken] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, files: [file] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, knowledgeBaseIds: ['base-1'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, mentionedModelIds: ['provider::model-a'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, modelMultiSelectMode: true })).toBe(false)
+  })
+
+  it('normalizes whitespace-only drafts while preserving token/file separators and prose spacing', () => {
+    const emptyDraft = readChatDraftCache('topic-a')
+    writeChatDraftCache('topic-a', { ...emptyDraft, text: '   ' })
+    expect(readChatDraftCache('topic-a').text).toBe('')
+
+    cacheService.set('chat.composer_draft.topic-legacy', { ...emptyDraft, text: ' ' })
+    expect(readChatDraftCache('topic-legacy').text).toBe('')
+
+    writeChatDraftCache('topic-token', { ...emptyDraft, text: ' ', tokens: [fileToken] })
+    expect(readChatDraftCache('topic-token').text).toBe(' ')
+
+    writeChatDraftCache('topic-file', { ...emptyDraft, text: ' ', files: [file] })
+    expect(readChatDraftCache('topic-file').text).toBe(' ')
+
+    writeChatDraftCache('topic-prose', { ...emptyDraft, text: '  code  ' })
+    expect(readChatDraftCache('topic-prose').text).toBe('  code  ')
   })
 })

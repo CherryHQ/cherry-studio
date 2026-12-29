@@ -3,6 +3,30 @@ import { describe, expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 describe('plugin isolation import boundaries', () => {
+  it('allows the Vite adapter only in build configuration and keeps sibling implementations private', () => {
+    const adapter = "import '@cherrystudio/plugin-cli/vite'"
+    const { diagnostics } = lintSources({
+      'plugins/demo/vite.config.ts': adapter,
+      'plugins/demo/src/server/index.ts': adapter,
+      'plugins/demo/src/ui/index.ts': "import '@cherrystudio/plugin-sdk/build'",
+      'plugins/bare/vite.config.ts': "import '@cherrystudio/plugin-demo'",
+      'plugins/other/vite.config.ts': "import '@cherrystudio/plugin-demo/server'",
+      'plugins/third/vite.config.ts': "import '@cherrystudio/plugin-cli/internal'"
+    })
+    expect(
+      diagnostics
+        .filter((d) => d.code === 'eslint(no-restricted-imports)')
+        .map((d) => d.filename)
+        .sort()
+    ).toEqual([
+      'plugins/bare/vite.config.ts',
+      'plugins/demo/src/server/index.ts',
+      'plugins/demo/src/ui/index.ts',
+      'plugins/other/vite.config.ts',
+      'plugins/third/vite.config.ts'
+    ])
+  })
+
   it('restricts the window command writer to the window plugin registry', () => {
     const source = "import { pluginCommandHost as writer } from '@renderer/services/command'\nexport const probe=writer"
     const files = {
@@ -40,7 +64,7 @@ describe('plugin isolation import boundaries', () => {
     }
   })
 
-  it('allows concrete plugins in bootstrap entries without dropping existing main or renderer restrictions', () => {
+  it('limits renderer integration to the public version control contract and retains main restrictions', () => {
     const files: Record<string, string> = {
       'src/main/services/plugins/registerBuiltinPlugins.ts': [
         "import { demoServer } from '@cherrystudio/plugin-demo/server'",
@@ -48,8 +72,11 @@ describe('plugin isolation import boundaries', () => {
         "import { internalServer } from '@cherrystudio/plugin-sdk/src/server'",
         'export const probes = [demoServer, unlinkVerifiedStorage, internalServer]'
       ].join('\n'),
-      'src/renderer/services/plugins/registerBuiltinUiPlugins.ts': [
+      'src/renderer/components/plugins/versionControl/contract.ts': [
+        "export * from '@cherrystudio/plugin-vcs/controls'",
         "import { demoUi } from '@cherrystudio/plugin-demo/ui'",
+        "import '@cherrystudio/plugin-vcs/server'",
+        "import '@cherrystudio/plugin-vcs/controls/internal'",
         "import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'",
         "import { schema } from '@shared/ipc/schemas'",
         "import { serverHelper } from '@cherrystudio/plugin-sdk/server'",
@@ -76,9 +103,10 @@ describe('plugin isolation import boundaries', () => {
     expect(restricted.filter((d) => d.filename === 'src/main/services/plugins/registerBuiltinPlugins.ts')).toHaveLength(
       2
     )
-    expect(
-      restricted.filter((d) => d.filename === 'src/renderer/services/plugins/registerBuiltinUiPlugins.ts')
-    ).toHaveLength(3)
+    const adapterImports = restricted.filter(
+      (d) => d.filename === 'src/renderer/components/plugins/versionControl/contract.ts'
+    )
+    expect(new Set(adapterImports.map((d) => d.labels[0].span.line))).toEqual(new Set([2, 3, 4, 5, 6, 7]))
     expect(restricted.filter((d) => d.filename === 'src/main/data/services/AgentSessionService.ts')).toHaveLength(3)
     expect(restricted.filter((d) => d.filename === 'src/renderer/pages/agents/PluginBoundaryProbe.tsx')).toHaveLength(4)
     expect(status).toBe(1)
@@ -223,7 +251,7 @@ it('enforces domain-agnostic host runtime/transports, forbids IPC-derived domain
       "import { hostApiRuntime } from './host'\nexport const bad = () => hostApiRuntime.invokeWire({})",
     'src/main/ai/agents/agentPluginApi.ts':
       "import { agentRequestSchemas } from '@shared/ipc/schemas/agent'\nexport const schema = agentRequestSchemas",
-    'src/renderer/services/plugins/PluginApiService.ts': [
+    'src/renderer/services/plugins/rendererPluginApi.ts': [
       "import { dataApiService } from '@data/DataApiService'",
       "import { ipcApi } from '@renderer/ipc'",
       "export const bad = () => [dataApiService, ipcApi.request('plugin.host.call', {})]"
@@ -252,8 +280,8 @@ it('enforces domain-agnostic host runtime/transports, forbids IPC-derived domain
       'src/main/services/plugins/host/runtime.ts',
       'src/main/services/plugins/serverPluginApi.ts',
       'src/renderer/pages/agents/BypassProbe.ts',
-      'src/renderer/services/plugins/PluginApiService.ts',
-      'src/renderer/services/plugins/PluginApiService.ts'
+      'src/renderer/services/plugins/rendererPluginApi.ts',
+      'src/renderer/services/plugins/rendererPluginApi.ts'
     ].sort()
   )
   expect(clientOwner).toEqual(['packages/plugin-sdk/src/api/agent/flat.ts'])
@@ -358,4 +386,46 @@ it('blocks raw invokeWire across ordinary Main business files and catches static
       'src/renderer/pages/agents/ConstantBypass.ts'
     ].sort()
   )
+})
+
+it('blocks host entrypoint imports, retired escape hatches, DOM storage/event bypasses, and ui host re-exports', () => {
+  const files = {
+    'plugins/demo/src/ui/HostImportProbe.tsx': [
+      "import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'",
+      "import { useHostActions } from '@cherrystudio/plugin-sdk/ui'",
+      'export function Probe(session: { sendAgentPrompt: (p: string) => void }) {',
+      "  window.dispatchEvent(new CustomEvent('demo'))",
+      "  void window.localStorage.getItem('k')",
+      "  session.sendAgentPrompt('hi')",
+      '  return [PluginScopeProvider, useHostActions]',
+      '}'
+    ].join('\n'),
+    'plugins/demo/src/ui/HostSymbolProbe.tsx': [
+      "import { PluginScopeProvider, useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/ui'",
+      'export const leaked = [PluginScopeProvider, useOptionalPluginUiHostBridge]'
+    ].join('\n'),
+    'packages/plugin-sdk/src/ui/index.ts': [
+      "export { PluginScopeProvider, PluginScopeProvider as Scope, useOptionalPluginUiHostBridge } from './scope'",
+      'export function useHostActions() { return null }'
+    ].join('\n'),
+    'packages/plugin-sdk/src/ui/agent/index.ts': ["export { AgentSurfaceProvider as Surface } from './scope'"].join(
+      '\n'
+    ),
+    'packages/plugin-sdk/src/host/index.ts': [
+      "export { PluginScopeProvider, useOptionalPluginUiHostBridge } from '../ui/scope'"
+    ].join('\n')
+  }
+
+  const { diagnostics } = lintSources(files, { denyWarnings: true })
+  const byCodeAndFile = (code: string, filename: string) =>
+    diagnostics.filter((d) => d.code === code && d.filename === filename)
+
+  expect(byCodeAndFile('eslint(no-restricted-imports)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(1)
+  expect(byCodeAndFile('plugin-contract(contract-owner)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(1)
+  expect(byCodeAndFile('eslint(no-restricted-properties)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(2)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(4)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostSymbolProbe.tsx')).toHaveLength(2)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/index.ts')).toHaveLength(4)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/agent/index.ts')).toHaveLength(1)
+  expect(diagnostics.filter((d) => d.filename === 'packages/plugin-sdk/src/host/index.ts')).toEqual([])
 })

@@ -40,6 +40,23 @@ describe('endsWithProviderQuotaError', () => {
     expect(endsWithProviderQuotaError([reply('a1', 'cherryin::m', quotaError), user('u2')])).toBe(false)
   })
 
+  it('uses the failing provider to distinguish third-party quota from Cherry Cloud quota', () => {
+    const cloud = reply('a1', 'openai::m', { ...quotaError, providerId: 'cherryai-subscription' })
+    const thirdParty = reply('a2', 'cherryai-subscription::m', {
+      ...quotaError,
+      providerId: 'openai',
+      executionFailure: { failure: { context: { providerId: 'openai' } } }
+    })
+    expect(endsWithProviderQuotaError([cloud])).toBe(false)
+    expect(endsWithProviderQuotaError([thirdParty])).toBe(true)
+  })
+
+  it('uses diagnostic attribution only when the message has no usable model', () => {
+    const error = { ...quotaError, executionFailure: { failure: { context: { providerId: 'openai' } } } }
+    expect(endsWithProviderQuotaError([reply('a1', 'cherryai-subscription::m', error)])).toBe(false)
+    expect(endsWithProviderQuotaError([reply('a2', '', error)])).toBe(true)
+  })
+
   it('leaves Cherry Cloud quota to its own notice', () => {
     expect(endsWithProviderQuotaError([reply('a1', 'cherryai-subscription::qwen', quotaError)])).toBe(false)
   })

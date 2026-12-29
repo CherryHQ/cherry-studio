@@ -1,13 +1,15 @@
 import '@testing-library/jest-dom/vitest'
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
+import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
@@ -22,12 +24,11 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
     agent: { id: 'agent-1', mcps: ['srv-1', 'srv-idle'] }
   })
 }))
+const server = vi.hoisted(() => ({ id: 'srv-1', name: 'everything-e2e', type: 'stdio', isActive: true }))
 vi.mock('@renderer/hooks/useMcpServer', () => ({
   useMcpServers: () => ({
-    mcpServers: [
-      { id: 'srv-1', name: 'everything-e2e', type: 'stdio', isActive: true },
-      { id: 'srv-idle', name: 'github-mcp', type: 'streamableHttp', isActive: true }
-    ]
+    isLoading: false,
+    mcpServers: [server, { id: 'srv-idle', name: 'github-mcp', type: 'streamableHttp', isActive: true }]
   })
 }))
 
@@ -75,6 +76,7 @@ function makeWatch(overrides: Partial<McpEventSubscriptionSummary> = {}): McpEve
     consecutiveAutoFires: 0,
     status: 'active',
     lastError: null,
+    lastErrorCode: null,
     lastFiredAt: null,
     createdAt: now,
     updatedAt: now,
@@ -126,10 +128,169 @@ function Harness({
 }
 
 describe('SessionMcpConnectorsSection', () => {
-  afterEach(() => {
+  const initialLanguage = i18n.language
+  afterEach(async () => {
     cleanup()
+    await i18n.changeLanguage(initialLanguage)
+    server.isActive = true
+    mockUseQuery.mockReset()
     MockUseDataApiUtils.resetMocks()
     vi.restoreAllMocks()
+  })
+
+  const reason = 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared'
+
+  function openIdleAutomations() {
+    const button = screen.getByRole('button', { name: /自动化|Automations/ })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(button)
+  }
+  function renderWatches(...watches: McpEventSubscriptionSummary[]) {
+    MockUseDataApiUtils.mockQueryData('/mcp-event-subscriptions', watches)
+    render(
+      <SessionMcpActivityProvider sessionId="sess-1" agentId="agent-1">
+        <Harness />
+      </SessionMcpActivityProvider>
+    )
+  }
+
+  it('localizes built-in watch reasons and updates them when the language changes', async () => {
+    await i18n.changeLanguage('zh-CN')
+    renderWatches(
+      makeWatch({ status: 'paused', lastErrorCode: 'server_changed' }),
+      makeWatch({ id: 'kill', status: 'paused', lastErrorCode: 'kill_switch' }),
+      makeWatch({ id: 'circuit', status: 'circuit_open', lastErrorCode: 'circuit_breaker' })
+    )
+    expect(screen.getAllByText('everything-e2e · 已暂停')).toHaveLength(2)
+    expect(screen.getByText('everything-e2e · 已熔断')).toBeVisible()
+    expect(screen.getByText('MCP 服务器已停用、移除或重新配置，订阅已暂停并已清除游标')).toBeVisible()
+    expect(screen.getByText('已通过全局停止开关暂停')).toBeVisible()
+    expect(screen.getByText('连续 15 次无人值守触发后已熔断')).toBeVisible()
+    expect(
+      screen.queryByText(/MCP server was disabled|Paused via global|Circuit breaker opened/)
+    ).not.toBeInTheDocument()
+    expect(document.querySelectorAll('svg.text-warning')).toHaveLength(3)
+
+    await act(async () => {
+      await i18n.changeLanguage('en-US')
+    })
+    expect(screen.getByText(reason)).toBeVisible()
+    expect(screen.getByText('Paused via global kill switch')).toBeVisible()
+    expect(screen.getByText('Circuit breaker opened after 15 consecutive unattended fires')).toBeVisible()
+    expect(screen.queryByText('已通过全局停止开关暂停')).not.toBeInTheDocument()
+  })
+
+  it('preserves external errors in a Chinese interface', async () => {
+    await i18n.changeLanguage('zh-CN')
+    renderWatches(makeWatch({ status: 'error', lastError: 'Transport unavailable: ECONNRESET' }))
+    expect(screen.getByText('Transport unavailable: ECONNRESET')).toBeVisible()
+  })
+
+  it('shows a provider circuit breaker message as a regular pause in Chinese', async () => {
+    await i18n.changeLanguage('zh-CN')
+    const lastError = 'Circuit breaker opened after 3 consecutive unattended fires'
+    renderWatches(makeWatch({ status: 'paused', lastErrorCode: null, lastError }))
+    openIdleAutomations()
+    expect(screen.getByText('everything-e2e · 已暂停')).toBeVisible()
+    expect(screen.getByText(lastError)).toBeVisible()
+    expect(screen.queryByText(/已熔断|15/)).not.toBeInTheDocument()
+  })
+
+  it('shows pause and failure reasons even when triggers have instructions', () => {
+    renderWatches(
+      makeWatch({ status: 'paused', lastError: reason }),
+      makeWatch({ id: 'circuit', status: 'circuit_open', lastError: 'Too many unattended fires' }),
+      makeWatch({ id: 'error', status: 'error', lastError: 'Invalid filter' })
+    )
+    expect(screen.getByText(reason)).toBeVisible()
+    expect(screen.getByText('Too many unattended fires')).toBeVisible()
+    expect(screen.getByText('Invalid filter')).toBeVisible()
+  })
+
+  it('shows the paused status for a manual pause without a reason', () => {
+    renderWatches(makeWatch({ status: 'paused' }))
+    openIdleAutomations()
+    expect(screen.getByText(/everything-e2e · (Paused|已暂停)/)).toBeVisible()
+    expect(screen.queryByText(/Alert on errors/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['disabled', 'srv-1', /Enable MCP server "everything-e2e"|先启用 MCP 服务器“everything-e2e”/],
+    ['removed', 'missing', /everything-e2e.*(removed or is unavailable|已被移除或不可用)/],
+    ['apparently active', 'srv-1', /everything-e2e.*(enabled and available|已启用且可用)/]
+  ] as const)('explains a refused resume when the server is %s', async (state, serverId, message) => {
+    const user = userEvent.setup()
+    server.isActive = state !== 'disabled'
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(false)
+    renderWatches(makeWatch({ status: 'paused', serverId, lastError: reason }))
+    openIdleAutomations()
+    await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
+    expect(request).toHaveBeenCalledWith('mcp.events.resume_subscription', { subscriptionId: 'sub-1' })
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(message))
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Resume|恢复/ })).toBeEnabled()
+    expect(screen.getByText(reason)).toBeVisible()
+  })
+
+  it.each(['cherry-events', 'srv-1'])('warns about expiry before server availability for %s', async (serverId) => {
+    const user = userEvent.setup()
+    server.isActive = false
+    vi.spyOn(ipcApi, 'request').mockResolvedValue(false)
+    renderWatches(
+      makeWatch({
+        status: 'paused',
+        serverId,
+        eventName: 'terminal.exited',
+        lifecycle: 'ttl',
+        expiresAt: Date.now() - 1000
+      })
+    )
+    openIdleAutomations()
+    await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
+    expect(vi.mocked(toast.warning).mock.calls).toEqual([
+      [expect.stringMatching(/has expired and cannot be resumed|已过期，无法恢复/)]
+    ])
+    expect(vi.mocked(toast.success).mock.calls).toHaveLength(0)
+  })
+
+  it('reports a resume IPC error and allows retry', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(ipcApi, 'request').mockRejectedValue(new Error('IPC unavailable'))
+    renderWatches(makeWatch({ status: 'paused' }))
+    openIdleAutomations()
+    await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Failed to resume event trigger|恢复事件触发器失败/))
+    expect(screen.getByRole('button', { name: /Resume|恢复/ })).toBeEnabled()
+  })
+
+  it('confirms resume and replaces the pause reason with the active trigger after refresh', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
+    const defaultQuery = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) => {
+      const query = defaultQuery(path, options)
+      const [watch, setWatch] = useState(() => makeWatch({ status: 'paused', lastError: reason }))
+      if (path !== '/mcp-event-subscriptions') return query
+      return {
+        ...query,
+        data: [watch],
+        refetch: async () => {
+          const active = makeWatch()
+          setWatch(active)
+          return [active]
+        }
+      }
+    })
+    render(
+      <SessionMcpActivityProvider sessionId="sess-1" agentId="agent-1">
+        <Harness />
+      </SessionMcpActivityProvider>
+    )
+    openIdleAutomations()
+    await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
+    expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/Event trigger resumed|已恢复事件触发器/))
+    expect(screen.getByRole('button', { name: /Pause|暂停/ })).toBeEnabled()
+    expect(screen.queryByText(reason)).not.toBeInTheDocument()
   })
 
   it('groups mounted MCP connectors with live tasks, direct choice-card elicitation, and event watches', async () => {
@@ -235,6 +396,7 @@ describe('SessionMcpConnectorsSection', () => {
         </SessionMcpActivityProvider>
       )
 
+      openIdleAutomations()
       await waitFor(() => {
         expect(seenWatchQueries).toContainEqual({ agentId: 'agent-1' })
         expect(screen.getByText('everything-e2e')).toBeVisible()

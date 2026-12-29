@@ -82,6 +82,46 @@ describe('AgentContextUsageSummary', () => {
     await i18n.changeLanguage('en-US')
   })
 
+  it('separates output, buffer and free space from used tokens', async () => {
+    renderSummary({
+      usage: {
+        ...usage,
+        outputReservation: { tokens: 32000, precision: 'reported' },
+        free: { tokens: 734700, precision: 'estimated' }
+      },
+      percentage: 20
+    })
+    await expandSummary()
+    expect(row('Output reserved')).toHaveTextContent('32K')
+    expect(row('Free space')).toHaveTextContent('734.7K')
+    expect(row('Compaction buffer')).toHaveTextContent('33K')
+    expect.soft(screen.queryByRole('row', { name: /^Used/ })).not.toBeInTheDocument()
+    const meter = within(screen.getByRole('meter'))
+    expect.soft(meter.queryByTitle('Used')).not.toBeInTheDocument()
+    expect(meter.getByTitle('Messages')).toBeInTheDocument()
+    expect(meter.getByTitle('Output reserved')).toBeInTheDocument()
+    expect(meter.getByTitle('Compaction buffer')).toBeInTheDocument()
+  })
+
+  it('shows used tokens alongside reserved output when the last request has no breakdown', async () => {
+    renderSummary({
+      usage: {
+        ...usage,
+        basis: 'last-request',
+        breakdown: undefined,
+        outputReservation: { tokens: 32000, precision: 'reported' },
+        free: { tokens: 734700, precision: 'estimated' }
+      },
+      percentage: 20
+    })
+    await expandSummary()
+    expect(row('^Used')).toHaveTextContent('200.3K')
+    expect(row('Output reserved')).toHaveTextContent('32K')
+    const meter = within(screen.getByRole('meter'))
+    expect(meter.getByTitle('Used')).toBeInTheDocument()
+    expect(meter.getByTitle('Output reserved')).toBeInTheDocument()
+  })
+
   it.each([true, false])('resolves MCP server IDs to display names with source metadata: %s', async (hasSource) => {
     const serverId = 'f010f487-1941-4f15-85ef-0faf31c69abc'
     MockUseDataApiUtils.mockQueryData('/mcp-servers', {
@@ -269,5 +309,68 @@ describe('AgentContextUsageSummary', () => {
       </I18nextProvider>
     )
     expect(screen.getByText('Not reported by this agent')).toBeVisible()
+  })
+
+  it('renders session cache hit rate, TPS, and TTFT inside expanded context details and omits them in composer mode', async () => {
+    const sessionStats = {
+      invocationCount: 4,
+      cacheHitRate: 0.842,
+      cacheReadTokens: 120_000,
+      cacheWriteTokens: 8_000,
+      noCacheTokens: 14_500,
+      tokensPerSecond: 62.4,
+      measuredOutputTokens: 1_248,
+      generationDurationMs: 20_000,
+      avgTimeFirstTokenMs: 420,
+      latestTimeFirstTokenMs: 310,
+      ttftInvocationCount: 4
+    }
+
+    const { unmount } = renderSummary({ usage, percentage: 20, sessionStats })
+    const trigger = screen.getByRole('button', { name: 'Context' })
+    expect(trigger).toHaveTextContent('Cache 84.2%')
+    expect(trigger).toHaveTextContent('20%')
+    await expandSummary()
+
+    const statsBlock = screen.getByTestId('agent-session-stats')
+    expect(within(statsBlock).getByText('Cache hit rate')).toBeVisible()
+    expect(within(statsBlock).getByText('84.2%')).toBeVisible()
+    expect(within(statsBlock).getByText('TPS')).toBeVisible()
+    expect(within(statsBlock).getByText('62.4 Tokens/s')).toBeVisible()
+    expect(within(statsBlock).getByText('TTFT')).toBeVisible()
+    expect(within(statsBlock).getByText('420ms')).toBeVisible()
+
+    unmount()
+    renderSummary({ usage, percentage: 20, sessionStats, showCategories: false })
+    expect(screen.queryByTestId('agent-session-stats')).not.toBeInTheDocument()
+  })
+
+  it('renders partial session stats even when context usage is unavailable', async () => {
+    renderSummary({
+      usage: null,
+      percentage: null,
+      status: 'unsupported',
+      sessionStats: {
+        invocationCount: 2,
+        cacheHitRate: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        noCacheTokens: 2_000,
+        tokensPerSecond: null,
+        measuredOutputTokens: 0,
+        generationDurationMs: 0,
+        avgTimeFirstTokenMs: null,
+        latestTimeFirstTokenMs: null,
+        ttftInvocationCount: 0
+      }
+    })
+    expect(screen.getByRole('button', { name: 'Context' })).toHaveTextContent('Cache 0%')
+    await expandSummary()
+
+    const statsBlock = screen.getByTestId('agent-session-stats')
+    expect(within(statsBlock).getByText('Cache hit rate')).toBeVisible()
+    expect(within(statsBlock).getByText('0%')).toBeVisible()
+    expect(within(statsBlock).queryByText('TPS')).not.toBeInTheDocument()
+    expect(within(statsBlock).queryByText('TTFT')).not.toBeInTheDocument()
   })
 })

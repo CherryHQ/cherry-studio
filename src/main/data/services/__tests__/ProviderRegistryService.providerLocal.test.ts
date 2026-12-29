@@ -46,12 +46,17 @@ describe('ProviderRegistryService provider-owned model metadata', () => {
     providerRegistryService.clearCache()
   })
 
-  it('keeps NVIDIA embeddings out of chat after sync and batch creation', async () => {
+  function insertNvidiaProvider() {
     const providerId = 'nvidia'
     dbh.db
       .insert(userProviderTable)
       .values({ providerId, presetProviderId: providerId, name: 'NVIDIA', orderKey: 'a1' })
       .run()
+    return providerId
+  }
+
+  it('keeps NVIDIA embeddings out of chat after sync and batch creation', async () => {
+    const providerId = insertNvidiaProvider()
     const nemotronIds = ['nvidia/nemotron-3.5-embed-1b', 'nvidia/nemotron-3.5-embed-8b']
     const embeddingIds = [
       'nvidia/embed-qa-4',
@@ -94,6 +99,48 @@ describe('ProviderRegistryService provider-owned model metadata', () => {
       expect(row.outputModalities).toBeNull()
     }
   })
+
+  it.each([
+    { modelId: 'nvidia/nvclip', vision: true },
+    { modelId: 'nvidia/embed-qa-4', vision: false }
+  ])('inherits the Sync classification after manually saving and reloading $modelId', async ({ modelId, vision }) => {
+    const providerId = insertNvidiaProvider()
+    const [synced] = providerRegistryService.resolveModels(providerId, [modelId])
+    const createdResult = await modelHandlers['/models'].POST({
+      body: [{ providerId, modelId, name: modelId, group: 'nvidia' }]
+    })
+    const [created] = Array.isArray(createdResult) ? createdResult : createdResult.data
+    providerRegistryService.clearCache()
+    const [saved] = modelService.list({ providerId })
+
+    for (const model of [created, saved]) {
+      expect(model).toMatchObject({
+        capabilities: synced.capabilities,
+        inputModalities: synced.inputModalities,
+        outputModalities: synced.outputModalities
+      })
+      expect(isEmbeddingModel(model)).toBe(true)
+      expect(isVisionModel(model)).toBe(vision)
+      expect(isNonChatModel(model)).toBe(true)
+      expect(isGatewayRoutableModel(model)).toBe(false)
+    }
+    const [row] = dbh.db.select().from(userModelTable).all()
+    expect(row.presetModelId).toBeTruthy()
+    expect(row).toMatchObject({ capabilities: null, inputModalities: null, outputModalities: null })
+  })
+
+  it.each([{ capabilities: [] }, { capabilities: ['rerank' as const] }])(
+    'keeps a manual NVIDIA capability override of $capabilities after reload',
+    async ({ capabilities }) => {
+      const providerId = insertNvidiaProvider()
+      const modelId = 'nvidia/nvclip'
+      await modelHandlers['/models'].POST({
+        body: [{ providerId, modelId, name: modelId, group: 'nvidia', capabilities }]
+      })
+      providerRegistryService.clearCache()
+      expect(modelService.getByKey(providerId, modelId).capabilities).toEqual(capabilities)
+    }
+  )
 
   it.each(['qwen-image-edit', 'gpt-image-1', 'flux-2-pro', 'deepseek-r1', 'folder/my-workflow'])(
     'keeps workflow %s independent of global model names across resolve, create and read',

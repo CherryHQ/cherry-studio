@@ -118,6 +118,59 @@ describe('ProviderCustomHeaderDrawer', () => {
     }
   )
 
+  it('shows the default host instead of offering to promote a cleared secondary endpoint', async () => {
+    const user = userEvent.setup()
+    const secondary = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const current = {
+      ...provider,
+      endpointConfigs: {
+        ...provider.endpointConfigs,
+        [secondary]: { adapterFamily: 'anthropic', baseUrl: 'https://anthropic.example.com' }
+      }
+    }
+    useProviderMock.mockReturnValue({ provider: current, updateProvider: updateProviderMock })
+    const props = { providerId: current.id, onClose: vi.fn() }
+    const { rerender } = render(<ProviderCustomHeaderDrawer {...props} open />)
+    const setDefault = { name: 'settings.provider.create_custom.endpoint_fields.set_default_chat' }
+    const input = screen.getByDisplayValue('https://anthropic.example.com')
+    await user.clear(input)
+    expect(screen.queryByRole('button', setDefault)).not.toBeInTheDocument()
+    expect(input.getAttribute('placeholder')).toContain('https://openai.example.com')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+
+    const patch = updateProviderMock.mock.calls[0][0]
+    expect(patch.defaultChatEndpoint).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    expect(patch.endpointConfigs[secondary]).toEqual({ adapterFamily: 'anthropic' })
+    rerender(<ProviderCustomHeaderDrawer {...props} open={false} />)
+    useProviderMock.mockReturnValue({ provider: { ...current, ...patch }, updateProvider: updateProviderMock })
+    rerender(<ProviderCustomHeaderDrawer {...props} open />)
+    expect(screen.queryByRole('button', setDefault)).not.toBeInTheDocument()
+    const reopened = screen.getByPlaceholderText(/openai.example.com/)
+    expect(reopened).toHaveValue('')
+    await user.type(reopened, 'https://restored.example.com')
+    await user.click(screen.getByRole('button', setDefault))
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateProviderMock.mock.calls[1][0].defaultChatEndpoint).toBe(secondary)
+  })
+
+  it('allows a configured account-managed endpoint without a user-entered host', () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        ...provider,
+        authType: 'iam-gcp',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {},
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {}
+        }
+      },
+      updateProvider: updateProviderMock
+    })
+    render(<ProviderCustomHeaderDrawer providerId={provider.id} open onClose={vi.fn()} />)
+    expect(
+      screen.getByRole('button', { name: 'settings.provider.create_custom.endpoint_fields.set_default_chat' })
+    ).toBeEnabled()
+  })
+
   it('persists a configured endpoint as the provider default', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()

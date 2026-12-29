@@ -1,25 +1,146 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { type ReactNode, useSyncExternalStore } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentDiffSourcePoint,
   type AgentDiffSourceContribution,
   type AgentSessionScope,
+  type DiffFileSummary,
   type DiffScopeDescriptor
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
+import en from '@renderer/i18n/locales/en-us.json'
+import { DiffFileCache } from '@renderer/services/agentDiff'
 import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { DefaultRendererPersistCache } from '@shared/data/cache/cacheSchemas'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import DiffReviewPanel from '../DiffReviewPanel'
 import type { StyledDiffViewProps } from '../StyledDiffView'
 
+const persistState = vi.hoisted(() => {
+  const store = new Map<string, unknown>()
+  const listeners = new Set<() => void>()
+  return {
+    get<T>(key: string, fallback: T): T {
+      return (store.has(key) ? store.get(key) : fallback) as T
+    },
+    set<T>(key: string, next: T | ((prev: T) => T), fallback: T) {
+      const prev = this.get(key, fallback)
+      const value = typeof next === 'function' ? (next as (p: T) => T)(prev) : next
+      store.set(key, value)
+      for (const listener of listeners) listener()
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    reset() {
+      store.clear()
+      for (const listener of listeners) listener()
+    }
+  }
+})
+
+const prefState = vi.hoisted(() => {
+  const store = new Map<string, unknown>()
+  const listeners = new Set<() => void>()
+  let version = 0
+  return {
+    get(key: string) {
+      return store.get(key)
+    },
+    has(key: string) {
+      return store.has(key)
+    },
+    set(key: string, value: unknown) {
+      store.set(key, value)
+      version += 1
+      for (const listener of listeners) listener()
+    },
+    version() {
+      return version
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    reset() {
+      store.clear()
+      version += 1
+      for (const listener of listeners) listener()
+    }
+  }
+})
+
+vi.mock('@data/hooks/useCache', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return {
+    ...actual,
+    usePersistCache: <K extends keyof typeof DefaultRendererPersistCache>(key: K) => {
+      const fallback = DefaultRendererPersistCache[key]
+      const value = useSyncExternalStore(
+        (cb) => persistState.subscribe(cb),
+        () => persistState.get(key, fallback)
+      )
+      const setter = (next: unknown) => persistState.set(key, next as never, fallback)
+      return [value, setter] as const
+    }
+  }
+})
+
+vi.mock('@data/hooks/usePreference', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return {
+    ...actual,
+    useMultiplePreferences: <T extends Record<string, string>>(keys: T) => {
+      useSyncExternalStore(
+        (cb) => prefState.subscribe(cb),
+        () => prefState.version()
+      )
+      const values = {} as Record<string, unknown>
+      for (const [alias, prefKey] of Object.entries(keys)) {
+        values[alias] = prefState.has(prefKey) ? prefState.get(prefKey) : getDefaultValue(prefKey as never)
+      }
+      const setValues = async (patch: Record<string, unknown>) => {
+        for (const [alias, value] of Object.entries(patch)) {
+          const prefKey = keys[alias]
+          if (prefKey && value !== undefined) prefState.set(prefKey, value)
+        }
+      }
+      return [values, setValues] as const
+    }
+  }
+})
+
 const capturedDiffViews: StyledDiffViewProps[] = []
 
+// FileTree virtualization needs a sized scroll viewport; render its flat list directly in jsdom.
+vi.mock('@renderer/components/VirtualList', async () => {
+  const React = await import('react')
+  return {
+    DynamicVirtualList: ({
+      list,
+      children
+    }: {
+      list: readonly unknown[]
+      children: (item: unknown, index: number) => ReactNode
+    }) =>
+      React.createElement(
+        'div',
+        null,
+        list.map((item, index) => React.createElement(React.Fragment, { key: index }, children(item, index)))
+      )
+  }
+})
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({ t: (key: string) => (key === 'agent.diff.loading' ? en[key] : key) })
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryUi>())
@@ -82,7 +203,12 @@ const baseSessionScope: AgentSessionScope = {
   isStreaming: false
 }
 
-function makeTurnBuiltInSource(): AgentDiffSourceContribution {
+beforeEach(() => {
+  persistState.reset()
+  prefState.reset()
+})
+
+function makeTurnBuiltInSource(firstPath = 'src/a.ts'): AgentDiffSourceContribution {
   return {
     id: 'host.session-turns',
     order: 100,
@@ -92,10 +218,13 @@ function makeTurnBuiltInSource(): AgentDiffSourceContribution {
     ],
     listFiles: async (_ctx, scopeId) => {
       if (scopeId === 'tool-call:tc-9') {
-        return [{ path: 'src/tool.ts', previousPath: null, kind: 'added', additions: 3, deletions: 0, binary: false }]
+        return [
+          { path: 'tool.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false },
+          { path: 'src/tool.ts', previousPath: null, kind: 'added', additions: 3, deletions: 0, binary: false }
+        ]
       }
       return [
-        { path: 'src/a.ts', previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false },
+        { path: firstPath, previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false },
         { path: 'src/deleted.ts', previousPath: null, kind: 'deleted', additions: 0, deletions: 4, binary: false }
       ]
     },
@@ -111,7 +240,10 @@ function makeTurnBuiltInSource(): AgentDiffSourceContribution {
   }
 }
 
-function registerWorkspaceSource(listScopes: AgentDiffSourceContribution['listScopes']) {
+function registerWorkspaceSource(
+  listScopes: AgentDiffSourceContribution['listScopes'],
+  listFiles = makeTurnBuiltInSource().listFiles
+) {
   const registry = new UiPluginRegistry()
   registry.registerPlugin(
     defineUiPlugin({
@@ -121,7 +253,8 @@ function registerWorkspaceSource(listScopes: AgentDiffSourceContribution['listSc
           ...makeTurnBuiltInSource(),
           id: 'workspace.changes',
           order: 10,
-          listScopes
+          listScopes,
+          listFiles
         })
       }
     })
@@ -169,13 +302,34 @@ function makeReviewPanel(workspace: Pick<AgentDiffSourceContribution, 'listScope
   return { registry, panel }
 }
 
+function sectionFor(path: string) {
+  return screen.getAllByTestId('diff-file-section').find((section) => section.getAttribute('data-file') === path)
+}
+
+function diffViewFor(path: string) {
+  return screen.getAllByTestId('styled-diff-view').find((view) => view.getAttribute('data-file') === path)
+}
+
 function expectSelection(scopeId: string, path: string) {
   expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent(
     scopeId === 'session:all' ? 'All session changes' : 'Working tree'
   )
-  expect(within(screen.getByRole('treeitem', { selected: true })).getByTitle(path)).toBeInTheDocument()
-  expect(screen.getByText(path)).toBeInTheDocument()
-  expect(screen.getByTestId('styled-diff-view')).toHaveTextContent(`old:${scopeId}->new:${path}`)
+  expect(screen.getByRole('treeitem', { selected: true })).toHaveAttribute('title', path)
+  const section = sectionFor(path)
+  expect(section).toBeDefined()
+  expect(within(section!).getByText(path)).toBeInTheDocument()
+  expect(within(section!).getByTestId('styled-diff-view')).toHaveTextContent(`old:${scopeId}->new:${path}`)
+}
+
+async function selectSubmenuRadioItem(
+  user: ReturnType<typeof userEvent.setup>,
+  triggerTestId: string,
+  name: string | RegExp
+) {
+  await user.click(screen.getByTestId(triggerTestId))
+  const item = await screen.findByRole('menuitemradio', { name })
+  item.focus()
+  await user.keyboard('{Enter}')
 }
 
 describe('DiffReviewPanel direct file requests', () => {
@@ -186,7 +340,7 @@ describe('DiffReviewPanel direct file requests', () => {
     const { rerender } = render(panel())
     expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:session:all->new:src/a.ts')
     rerender(panel(1))
-    await user.click(screen.getByRole('button', { name: /mcv-saved-b/ }))
+    await user.click(screen.getByRole('treeitem', { name: /mcv-saved-b/ }))
     expectSelection('session:all', 'src/mcv-saved-b.txt')
     await act(async () => slow.resolve(workspaceScopes))
     expectSelection('session:all', 'src/mcv-saved-b.txt')
@@ -238,9 +392,9 @@ describe('DiffReviewPanel direct file requests', () => {
     expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/a.ts')
     rerender(panel(1))
     await waitFor(() => expect(listFiles).toHaveBeenCalledTimes(2))
-    await user.click(screen.getByRole('button', { name: /mcv-saved-b/ }))
+    await user.click(screen.getByRole('treeitem', { name: /mcv-saved-b/ }))
     await act(async () => slow.resolve(workspaceFiles))
-    expect(screen.getByRole('button', { name: /slow-workspace/ })).toBeInTheDocument()
+    expect(screen.getByRole('treeitem', { name: /slow-workspace/ })).toBeInTheDocument()
     expectSelection('vcs:working', 'src/mcv-saved-b.txt')
   })
 
@@ -256,7 +410,7 @@ describe('DiffReviewPanel direct file requests', () => {
     })
     render(panel(1))
     expect(await screen.findByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: /mcv-saved-b/ }))
+    await user.click(await screen.findByRole('treeitem', { name: /mcv-saved-b/ }))
     expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
     failed = false
     await user.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
@@ -267,6 +421,103 @@ describe('DiffReviewPanel direct file requests', () => {
 })
 
 describe('DiffReviewPanel', () => {
+  it.each(['cold', 'already open'])(
+    'shows only the requested file while its source is pending (%s)',
+    async (initial) => {
+      vi.useFakeTimers()
+      try {
+        const source = makeTurnBuiltInSource('mcv-saved-a.txt')
+        const listFiles = vi.spyOn(source, 'listFiles')
+        const loadDiff = vi.spyOn(source, 'loadFileDiff')
+        const filePath = 'slow-workspace.txt'
+        const request = { seq: 1, target: { kind: 'scope', scopeId: 'vcs:working', filePath } } as const
+        const filesReady = Promise.withResolvers<void>()
+        const registry = registerWorkspaceSource(
+          () => new Promise<typeof workspaceScopes>((resolve) => setTimeout(() => resolve(workspaceScopes), 7000)),
+          async () => {
+            await filesReady.promise
+            return [
+              { path: 'other.txt', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false },
+              { path: filePath, previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false }
+            ]
+          }
+        )
+        const panel = (targetRequest?: typeof request) => (
+          <DiffReviewPanel
+            active
+            scope={baseSessionScope}
+            builtInSource={source}
+            registry={registry}
+            targetRequest={targetRequest}
+          />
+        )
+        capturedDiffViews.length = 0
+        const { rerender } = render(panel(initial === 'cold' ? request : undefined))
+        if (initial === 'already open') {
+          await act(() => vi.advanceTimersByTimeAsync(200))
+          expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:session:all->new:mcv-saved-a.txt')
+          listFiles.mockClear()
+          loadDiff.mockClear()
+          capturedDiffViews.length = 0
+          rerender(panel(request))
+        }
+
+        let elapsed = 0
+        for (const time of [0, 200, 4000, 6000, 7000]) {
+          await act(() => vi.advanceTimersByTimeAsync(time - elapsed))
+          elapsed = time
+          const status = screen.queryByRole('status')?.textContent ?? ''
+          expect.soft(status, `${time}ms`).toContain('Loading changes...')
+          expect.soft(status, `${time}ms`).toContain(filePath)
+          expect.soft(screen.queryByTestId('styled-diff-view'), `${time}ms`).toBeNull()
+          expect.soft(capturedDiffViews, `${time}ms`).toHaveLength(0)
+          if (initial === 'already open' && time < 7000) {
+            const selected = screen.getByRole('treeitem', { selected: true })
+            expect(selected).toHaveTextContent('mcv-saved-a.txt')
+          }
+          expect.soft(screen.queryByTestId('diff-scope-unavailable-notice'), `${time}ms`).toBeNull()
+        }
+        expect.soft(listFiles).not.toHaveBeenCalled()
+        expect.soft(loadDiff).not.toHaveBeenCalled()
+        expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree')
+        expect(screen.queryByRole('tree')).not.toBeInTheDocument()
+        await act(async () => filesReady.resolve())
+        expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:slow-workspace.txt')
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('keeps manual choices through recovery and a later same-scope file refresh', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<typeof workspaceFiles>()
+    const listFiles = vi.fn().mockResolvedValueOnce(workspaceFiles).mockReturnValue(slow.promise)
+    const { panel } = makeReviewPanel({
+      listScopes: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(workspaceScopes),
+      listFiles
+    })
+    const { rerender } = render(panel(1))
+    await screen.findByTestId('diff-scope-unavailable-notice')
+    await user.click(await screen.findByRole('treeitem', { name: /mcv-saved-b/ }))
+    await user.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await screen.findByRole('menuitemradio', { name: 'Working tree' })
+    await user.keyboard('{Escape}')
+    expectSelection('session:all', 'src/mcv-saved-b.txt')
+    expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+
+    rerender(panel(2))
+    await waitFor(() => expectSelection('vcs:working', directTarget.filePath))
+    rerender(panel(3))
+    await waitFor(() => expect(listFiles).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('status')).toHaveTextContent(directTarget.filePath)
+    expect(screen.queryByTestId('styled-diff-view')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('treeitem', { name: /mcv-saved-b/ }))
+    await act(async () => slow.resolve(workspaceFiles))
+    expectSelection('vcs:working', 'src/mcv-saved-b.txt')
+  })
+
   it('keeps the reviewed turn and file when a higher priority targeted source arrives after manual selection', async () => {
     const user = userEvent.setup()
     const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
@@ -283,10 +534,11 @@ describe('DiffReviewPanel', () => {
         targetRequest={workspaceTarget}
       />
     )
-    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+    expect(await screen.findByTestId('diff-scope-picker')).not.toHaveTextContent('All session changes')
+    expect(screen.getByRole('status')).toHaveTextContent('src/deleted.ts')
     expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('diff-scope-picker'))
-    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+    await selectSubmenuRadioItem(user, 'diff-scope-turns-trigger', /Turn 1/)
     await waitFor(() => expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/a.ts'))
     listFiles.mockClear()
     loadDiff.mockClear()
@@ -299,7 +551,304 @@ describe('DiffReviewPanel', () => {
     const items = await screen.findAllByRole('menuitemradio')
     expect(items[0]).toHaveTextContent('Working tree')
     expect(items[1]).toHaveTextContent('All session changes')
-    expect(items[2]).toHaveTextContent('Turn 1')
+    expect(items[2]).toHaveTextContent('agent.diff.scope_latest_turn')
+    await user.click(screen.getByTestId('diff-scope-turns-trigger'))
+    expect(await screen.findByRole('menuitemradio', { name: /Turn 1/ })).toBeInTheDocument()
+  })
+
+  it('groups turn and commit scopes into nested submenus and keeps the latest-turn shortcut', async () => {
+    const user = userEvent.setup()
+    const base = makeTurnBuiltInSource()
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.git',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            ...base,
+            id: 'git',
+            order: 10,
+            listScopes: () => [
+              { id: 'vcs:working', kind: 'workspace', group: 'workspace', label: 'Working tree' },
+              { id: 'vcs:turn:m2', kind: 'turn', group: 'history', label: 'Git · Turn 2' },
+              { id: 'vcs:commit:abc1234', kind: 'snapshot', group: 'history', label: 'Git · abc1234 Fix' }
+            ]
+          })
+        }
+      })
+    )
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={base} registry={registry} />)
+
+    expect(await screen.findByTestId('diff-scope-picker')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    expect(screen.queryByRole('menuitemradio', { name: 'Git · Turn 2' })).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: 'Git · abc1234 Fix' })).toBeNull()
+    expect(screen.getByTestId('diff-scope-latest-turn')).toHaveTextContent('agent.diff.scope_latest_turn')
+
+    await selectSubmenuRadioItem(user, 'diff-scope-commits-trigger', 'Git · abc1234 Fix')
+    await waitFor(() =>
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:commit:abc1234->new:src/a.ts')
+    )
+
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(screen.getByTestId('diff-scope-turns-trigger'))
+    expect(await screen.findByRole('menuitemradio', { name: 'Git · Turn 2' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitemradio', { name: 'Turn 1 (1)' })).toBeInTheDocument()
+    const turnItem = screen.getByRole('menuitemradio', { name: 'Git · Turn 2' })
+    turnItem.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:turn:m2->new:src/a.ts')
+    )
+  })
+
+  it('shares pending reads, bounds retained contents and rejects a stale version after replacement', async () => {
+    type Contents = { oldContents: string; newContents: string }
+    const cache = new DiffFileCache<Contents | null>(540)
+    const a = {},
+      b = {},
+      c = {}
+    const first = Promise.withResolvers<Contents>()
+    const read = vi.fn(() => first.promise)
+    const stale = cache.load('a', a, read)
+    expect(cache.load('a', a, read)).toBe(stale)
+    await Promise.resolve()
+    expect(read).toHaveBeenCalledTimes(1)
+    const value = { oldContents: 'ab', newContents: 'cd' }
+    await cache.load('a', b, async () => value)
+    first.resolve({ oldContents: 'ef', newContents: 'gh' })
+    await expect(stale).rejects.toThrow()
+    await cache.load('b', b, async () => value)
+    expect(cache.get('a', b)).toBe(value)
+    await cache.load('c', c, async () => value)
+    expect(cache.get('b', b)).toBeUndefined()
+    expect(cache.get('a', b)).toBe(value)
+    cache.clear()
+    expect(cache.get('a', b)).toBeUndefined()
+    await cache.load('a', a, async () => null)
+    expect(await cache.load('a', a, async () => value)).toBe(value)
+  })
+
+  it('reuses a recorded preview after A → B → A', async () => {
+    const registry = new UiPluginRegistry()
+    const source = makeTurnBuiltInSource()
+    const read = vi.spyOn(source, 'loadFileDiff')
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={registry} />)
+    await screen.findByTestId('styled-diff-view')
+    fireEvent.click(screen.getByRole('treeitem', { name: /deleted\.ts/ }))
+    await waitFor(() => expect(diffViewFor('src/deleted.ts')).toBeDefined())
+    fireEvent.click(screen.getByRole('treeitem', { name: /a\.ts/ }))
+    await waitFor(() => expect(diffViewFor('src/a.ts')).toHaveAttribute('data-file', 'src/a.ts'))
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('selects the last file at the bottom even when its section is shorter than the viewport', async () => {
+    render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        registry={new UiPluginRegistry()}
+      />
+    )
+    await screen.findByTestId('styled-diff-view')
+    const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    expect(viewport).not.toBeNull()
+    Object.defineProperties(viewport!, {
+      clientHeight: { configurable: true, value: 600 },
+      scrollHeight: { configurable: true, value: 1000 },
+      scrollTop: { configurable: true, writable: true, value: 400 }
+    })
+    act(() => {
+      viewport!.dispatchEvent(new Event('scroll'))
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('treeitem', { selected: true })).toHaveAttribute('title', 'src/deleted.ts')
+    )
+  })
+
+  it('keeps cached diffs when a new source projection republishes unchanged files', async () => {
+    const files = [
+      { path: 'src/a.ts', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false },
+      { path: 'src/b.ts', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false }
+    ]
+    const versions: Record<string, object> = { 'src/a.ts': { version: 1 }, 'src/b.ts': { version: 1 } }
+    const loadFileDiff = vi.fn<AgentDiffSourceContribution['loadFileDiff']>(async (_ctx, scopeId, file) => ({
+      format: 'hunks',
+      path: file.path,
+      previousPath: null,
+      kind: file.kind,
+      binary: false,
+      hunks: [{ oldString: `old:${file.path}`, newString: `new:${scopeId}:${file.path}` }],
+      truncated: false
+    }))
+    const makeSource = () => ({
+      ...makeTurnBuiltInSource(),
+      listFiles: async () => files,
+      contextVersion: (path: string) => versions[path],
+      loadFileDiff
+    })
+    const panel = (source: ReturnType<typeof makeSource>) => (
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={new UiPluginRegistry()} />
+    )
+    const { rerender } = render(panel(makeSource()))
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:src/a.ts->new:session:all:src/a.ts')
+    fireEvent.click(screen.getByRole('treeitem', { name: /b\.ts/ }))
+    await waitFor(() => expect(diffViewFor('src/b.ts')).toBeDefined())
+    expect(loadFileDiff).toHaveBeenCalledTimes(2)
+
+    // A new projection with unchanged file versions must not refetch either section.
+    rerender(panel(makeSource()))
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: /b\.ts/ })).toBeInTheDocument())
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(loadFileDiff).toHaveBeenCalledTimes(2)
+
+    // Only the file whose version changed refetches.
+    versions['src/a.ts'] = { version: 2 }
+    rerender(panel(makeSource()))
+    await waitFor(() => expect(loadFileDiff).toHaveBeenCalledTimes(3))
+    expect(loadFileDiff.mock.calls.at(-1)?.[2]).toMatchObject({ path: 'src/a.ts' })
+    expect(within(sectionFor('src/b.ts')!).getByTestId('styled-diff-view')).toHaveTextContent(
+      'old:src/b.ts->new:session:all:src/b.ts'
+    )
+  })
+
+  it('renders every file in one list and fetches a diff lazily once its section nears the viewport', async () => {
+    const observers: Array<{ callback: IntersectionObserverCallback; elements: Set<Element> }> = []
+    class FakeIntersectionObserver implements IntersectionObserver {
+      readonly root = null
+      readonly rootMargin = ''
+      readonly scrollMargin = ''
+      readonly thresholds = []
+      private readonly entry: { callback: IntersectionObserverCallback; elements: Set<Element> }
+      constructor(callback: IntersectionObserverCallback) {
+        this.entry = { callback, elements: new Set() }
+        observers.push(this.entry)
+      }
+      observe(element: Element) {
+        this.entry.elements.add(element)
+      }
+      unobserve(element: Element) {
+        this.entry.elements.delete(element)
+      }
+      disconnect() {
+        this.entry.elements.clear()
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return []
+      }
+    }
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver)
+    try {
+      const source = makeTurnBuiltInSource()
+      const loadDiff = vi.spyOn(source, 'loadFileDiff')
+      render(
+        <DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={new UiPluginRegistry()} />
+      )
+
+      expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:session:all->new:src/a.ts')
+      const deletedSection = sectionFor('src/deleted.ts')
+      expect(deletedSection).toBeDefined()
+      expect(within(deletedSection!).queryByTestId('styled-diff-view')).toBeNull()
+      expect(loadDiff).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        for (const entry of observers) {
+          if (!entry.elements.has(deletedSection!)) continue
+          entry.callback(
+            [{ isIntersecting: true, target: deletedSection } as unknown as IntersectionObserverEntry],
+            {} as IntersectionObserver
+          )
+        }
+      })
+
+      await waitFor(() =>
+        expect(within(sectionFor('src/deleted.ts')!).getByTestId('styled-diff-view')).toHaveTextContent(
+          'old:session:all->new:src/deleted.ts'
+        )
+      )
+      expect(loadDiff).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('scrolls the clicked tree file section into view in the shared list', async () => {
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      render(
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={makeTurnBuiltInSource()}
+          registry={new UiPluginRegistry()}
+        />
+      )
+      await screen.findByTestId('styled-diff-view')
+      fireEvent.click(screen.getByRole('treeitem', { name: /deleted\.ts/ }))
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+      expect(scrollIntoView.mock.instances[0]).toBe(sectionFor('src/deleted.ts'))
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
+
+  it('delays the skeleton and keeps the current preview on refresh without reprobing unrelated sources', async () => {
+    vi.useFakeTimers()
+    try {
+      const listScopes = vi.fn().mockResolvedValue([])
+      const registry = registerWorkspaceSource(listScopes)
+      const original = makeTurnBuiltInSource()
+      const files = await original.listFiles({ scope: baseSessionScope }, 'session:all')
+      const source = { ...original, listFiles: async () => files }
+      const first = Promise.withResolvers<void>()
+      const refresh = Promise.withResolvers<void>()
+      const load = source.loadFileDiff
+      const loadFileDiff = vi
+        .fn<typeof load>()
+        .mockImplementationOnce(async (...args) => {
+          await first.promise
+          return load(...args)
+        })
+        .mockImplementation(async (...args) => {
+          await refresh.promise
+          return load(...args)
+        })
+      const panel = () => (
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={{ ...source, loadFileDiff }}
+          registry={registry}
+        />
+      )
+      const { rerender } = render(panel())
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      await act(() => vi.advanceTimersByTimeAsync(140))
+      expect(screen.queryByTestId('diff-skeleton')).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(20))
+      expect(screen.getByTestId('diff-skeleton')).toBeVisible()
+      expect(screen.getByText('src/a.ts')).toBeVisible()
+      await act(async () => first.resolve())
+      expect(screen.getByTestId('styled-diff-view')).toBeVisible()
+      rerender(panel())
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(listScopes).toHaveBeenCalledTimes(1)
+      expect(loadFileDiff).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(loadFileDiff).toHaveBeenCalledTimes(2)
+      expect(screen.queryByTestId('diff-skeleton')).toBeNull()
+      expect(screen.getByTestId('styled-diff-view')).toBeVisible()
+      await act(async () => refresh.resolve())
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps fast asynchronous source priority and retains its selection during a same-session refresh only', async () => {
@@ -333,7 +882,7 @@ describe('DiffReviewPanel', () => {
     }
   })
 
-  it('ignores a superseded request and opens the late target over the automatic fallback', async () => {
+  it('ignores a superseded request and waits for the current target', async () => {
     const old = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
     const current = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
     const registry = registerWorkspaceSource(({ scope }) => (scope.isStreaming ? old.promise : current.promise))
@@ -349,37 +898,31 @@ describe('DiffReviewPanel', () => {
     )
     const { rerender } = render(panel({ ...baseSessionScope, isStreaming: true }))
     rerender(panel(baseSessionScope))
-    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:session:all')
+    await screen.findByTestId('diff-scope-picker')
+    expect(screen.queryByTestId('styled-diff-view')).not.toBeInTheDocument()
     await act(async () => old.resolve(workspaceScopes))
-    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+    expect(screen.getByRole('status')).toHaveTextContent('src/deleted.ts')
+    expect(screen.queryByTestId('styled-diff-view')).not.toBeInTheDocument()
     await act(async () => current.resolve(workspaceScopes))
     expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/deleted.ts')
   })
 
-  it('ends an empty wait on soft timeout and still opens the requested scope and file when available', async () => {
+  it('ends an untargeted empty wait on soft timeout and opens the late default scope', async () => {
     vi.useFakeTimers()
     try {
       const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
       const registry = registerWorkspaceSource(() => slow.promise)
       const source = { ...makeTurnBuiltInSource(), listScopes: () => [] }
-      render(
-        <DiffReviewPanel
-          active
-          scope={baseSessionScope}
-          builtInSource={source}
-          registry={registry}
-          targetRequest={workspaceTarget}
-        />
-      )
+      render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={registry} />)
       await act(() => vi.advanceTimersByTimeAsync(4000))
-      expect(screen.getByText('agent.diff.loading')).toBeInTheDocument()
+      expect(screen.getByText(en['agent.diff.loading'])).toBeInTheDocument()
       expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
       await act(() => vi.advanceTimersByTimeAsync(1000))
       expect(screen.getByText('agent.diff.empty.title')).toBeInTheDocument()
-      expect(screen.getByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
+      expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
       await act(async () => slow.resolve(workspaceScopes))
       expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
-      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/deleted.ts')
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/a.ts')
     } finally {
       vi.useRealTimers()
     }
@@ -432,9 +975,9 @@ describe('DiffReviewPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'agent.diff.open_file' }))
     expect(onOpenFileInEditor).toHaveBeenCalledWith('src/a.ts')
 
-    fireEvent.change(screen.getByTestId('diff-file-search-input'), { target: { value: 'deleted' } })
-    expect(screen.queryByRole('button', { name: /a\.ts/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /deleted\.ts/ })).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('file-tree-search-input'), { target: { value: 'deleted' } })
+    expect(screen.queryByRole('treeitem', { name: /a\.ts/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('treeitem', { name: /deleted\.ts/ })).toBeInTheDocument()
   })
 
   it('merges plugin diff sources by order, isolates throwing plugins, supports full load and subscribe refresh', async () => {
@@ -563,7 +1106,7 @@ describe('DiffReviewPanel', () => {
         active
         scope={baseSessionScope}
         builtInSource={makeTurnBuiltInSource()}
-        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: 'src/tool.ts' } }}
+        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: '/repo/src/tool.ts' } }}
         registry={registry}
       />
     )
@@ -573,7 +1116,7 @@ describe('DiffReviewPanel', () => {
     })
   })
 
-  it('upgrades hunks to contents via loadFileContents and toggles expandUnchanged when available', async () => {
+  it('shows recorded hunks before loading full context on explicit expansion', async () => {
     const registry = new UiPluginRegistry()
     const baseSource = makeTurnBuiltInSource()
     const hydratedSource: AgentDiffSourceContribution = {
@@ -586,22 +1129,27 @@ describe('DiffReviewPanel', () => {
     render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={hydratedSource} registry={registry} />)
 
     const diffView = await screen.findByTestId('styled-diff-view')
-    expect(diffView).toHaveAttribute('data-kind', 'contents')
-    expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
-    expect(diffView).toHaveTextContent('contents:full old a=>full new a')
-
+    expect(diffView).toHaveAttribute('data-kind', 'hunks')
+    expect(hydratedSource.loadFileContents).not.toHaveBeenCalled()
     const toggleBtn = screen.getByTestId('diff-expand-full-file-toggle')
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(toggleBtn)
+    await waitFor(() =>
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('contents:full old a=>full new a')
+    )
+    expect(hydratedSource.loadFileContents).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-expand-unchanged', 'true')
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'true')
 
-    // Switching to deleted.ts where loadFileContents returns null falls back to hunks and hides toggle.
-    fireEvent.click(screen.getByRole('button', { name: /deleted\.ts/ }))
-    await waitFor(() => {
-      expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-kind', 'hunks')
+    // deleted.ts keeps its hunk preview and gets no expand toggle because loadFileContents returns null.
+    fireEvent.click(screen.getByRole('treeitem', { name: /deleted\.ts/ }))
+    const deletedSection = await waitFor(() => {
+      const section = sectionFor('src/deleted.ts')
+      expect(section).toBeDefined()
+      return section!
     })
-    expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
+    expect(deletedSection.querySelector('[data-testid="styled-diff-view"]')).toHaveAttribute('data-kind', 'hunks')
+    expect(within(deletedSection).queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
   })
 
   it('falls back cleanly to hunks and hides expand toggle when loadFileContents returns null for modified file', async () => {
@@ -616,7 +1164,9 @@ describe('DiffReviewPanel', () => {
 
     const diffView = await screen.findByTestId('styled-diff-view')
     expect(diffView).toHaveAttribute('data-kind', 'hunks')
-    expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('diff-expand-full-file-toggle'))
+    await waitFor(() => expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument())
+    expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-kind', 'hunks')
   })
 
   it('exposes expand-full-file toggle for patch plugin sources with loadFileContents', async () => {
@@ -651,16 +1201,17 @@ describe('DiffReviewPanel', () => {
       <DiffReviewPanel active scope={baseSessionScope} builtInSource={makeTurnBuiltInSource()} registry={registry} />
     )
 
+    const user = userEvent.setup()
     const diffView = await screen.findByTestId('styled-diff-view')
     expect(diffView).toHaveAttribute('data-kind', 'patch')
     expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
-    expect(diffView).toHaveAttribute('data-overflow', 'scroll')
+    expect(diffView).toHaveAttribute('data-overflow', 'wrap')
 
-    const wrapToggle = screen.getByTestId('diff-wrap-toggle')
-    expect(wrapToggle).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.click(wrapToggle)
-    expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-overflow', 'wrap')
-    expect(wrapToggle).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByTestId('diff-settings-menu-trigger'))
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'agent.preview_pane.settings.word_wrap' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-overflow', 'scroll')
+    })
 
     const toggle = screen.getByTestId('diff-expand-full-file-toggle')
     fireEvent.click(toggle)
@@ -705,12 +1256,17 @@ describe('DiffReviewPanel', () => {
       return []
     })
     const bridge: PluginUiHostBridge = {
-      useHostActions: () => {
-        throw new Error('Unexpected host action request')
-      },
       invokeRpc,
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
@@ -913,7 +1469,7 @@ describe('DiffReviewPanel', () => {
     expect(await screen.findByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
 
     await user.click(screen.getByTestId('diff-scope-picker'))
-    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+    await selectSubmenuRadioItem(user, 'diff-scope-turns-trigger', /Turn 1/)
 
     expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
     failSecond = false
@@ -921,5 +1477,689 @@ describe('DiffReviewPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Turn 1 (1)')
     })
+  })
+
+  it('upgrades from provisional session:all to higher-priority VCS scope after grace timeout, loads deferred history on menu open, and renders triggerLabel with scopeAdornment', async () => {
+    const user = userEvent.setup()
+    const slowPrimary = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const listHistoryScopes = vi.fn(async () => [
+      { id: 'vcs:commit:deadbeef', kind: 'snapshot' as const, group: 'history' as const, label: 'Git · deadbee Init' }
+    ])
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.mock',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: () => slowPrimary.promise,
+            listHistoryScopes,
+            scopeAdornment: () => <span data-testid="mock-scope-adornment">main</span>,
+            listFiles: async () => [
+              {
+                path: 'src/vcs.ts',
+                previousPath: null,
+                kind: 'modified',
+                additions: 1,
+                deletions: 0,
+                binary: false,
+                contentDigest: 'vcs-d1'
+              }
+            ],
+            loadFileDiff: async (_ctx, scopeId, file) => ({
+              format: 'patch',
+              path: file.path,
+              previousPath: null,
+              kind: file.kind,
+              binary: false,
+              patch: `patch:${scopeId}:${file.path}`,
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={makeTurnBuiltInSource()} registry={registry} />
+    )
+
+    // Grace timer expires while VCS is pending, showing provisional built-in scope.
+    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+    expect(listHistoryScopes).not.toHaveBeenCalled()
+
+    // Once VCS primary scope resolves without manual interaction, it upgrades deterministically.
+    await act(async () => {
+      slowPrimary.resolve([
+        {
+          id: 'vcs:target:main',
+          kind: 'comparison',
+          group: 'workspace',
+          triggerLabel: 'Compare branch',
+          label: 'vs main'
+        }
+      ])
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch')
+      expect(screen.getByTestId('mock-scope-adornment')).toHaveTextContent('main')
+    })
+
+    // Opening the scope menu triggers deferred history loading once.
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await waitFor(() => expect(listHistoryScopes).toHaveBeenCalledTimes(1))
+    expect(await screen.findByTestId('diff-scope-commits-trigger')).toBeInTheDocument()
+  })
+
+  it('persists selected scope, search query, and content-keyed reviewed sections across remount and invalidates on digest change', async () => {
+    const user = userEvent.setup()
+    let digest = 'digest-v1'
+    const makeSource = (): AgentDiffSourceContribution => ({
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [
+        { id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' },
+        { id: 'turn:m1', kind: 'turn', group: 'session', label: 'Turn 1' }
+      ],
+      listFiles: async () => [
+        {
+          path: 'src/app.ts',
+          previousPath: null,
+          kind: 'modified',
+          additions: 1,
+          deletions: 1,
+          binary: false,
+          contentDigest: digest
+        },
+        {
+          path: 'src/app.test.ts',
+          previousPath: null,
+          kind: 'modified',
+          additions: 2,
+          deletions: 0,
+          binary: false,
+          contentDigest: 'test-v1'
+        }
+      ],
+      loadFileDiff: async (_ctx, _scopeId, file) => ({
+        format: 'hunks',
+        path: file.path,
+        previousPath: null,
+        kind: file.kind,
+        binary: false,
+        hunks: [{ oldString: 'a', newString: 'b' }],
+        truncated: false
+      })
+    })
+
+    const registry = new UiPluginRegistry()
+    const firstRender = render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={makeSource()} registry={registry} />
+    )
+
+    expect(await screen.findByTestId('styled-diff-view')).toBeInTheDocument()
+
+    // Mark src/app.ts reviewed via checkbox -> auto-collapses section & shows progress badge 1/2.
+    const appSection = sectionFor('src/app.ts')!
+    const reviewedCheckbox = within(appSection).getByRole('checkbox', { name: 'agent.diff.reviewed' })
+    expect(reviewedCheckbox).toHaveAttribute('aria-checked', 'false')
+    await user.click(reviewedCheckbox)
+    await waitFor(() => {
+      expect(reviewedCheckbox).toHaveAttribute('aria-checked', 'true')
+      expect(sectionFor('src/app.ts')).toHaveAttribute('data-reviewed', 'true')
+      expect(sectionFor('src/app.ts')).toHaveAttribute('data-collapsed', 'true')
+      expect(screen.getByTestId('diff-reviewed-progress')).toHaveTextContent('1/2')
+    })
+
+    // Type search query -> filters BOTH tree and sections, and persists across remount.
+    fireEvent.change(screen.getByTestId('file-tree-search-input'), { target: { value: 'app.ts' } })
+    expect(sectionFor('src/app.test.ts')).toBeUndefined()
+    expect(sectionFor('src/app.ts')).toBeDefined()
+
+    firstRender.unmount()
+
+    // Remounting restores searchQuery and reviewed state for identical contentDigest.
+    const secondRender = render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={makeSource()} registry={registry} />
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('file-tree-search-input')).toHaveValue('app.ts')
+      expect(sectionFor('src/app.ts')).toHaveAttribute('data-reviewed', 'true')
+      expect(sectionFor('src/app.ts')).toHaveAttribute('data-collapsed', 'true')
+    })
+
+    // Changing contentDigest (same +1/-1 line count!) invalidates reviewed state and re-expands section.
+    digest = 'digest-v2'
+    secondRender.rerender(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={makeSource()} registry={registry} />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+    await waitFor(() => {
+      expect(sectionFor('src/app.ts')).toHaveAttribute('data-reviewed', 'false')
+      expect(sectionFor('src/app.ts')).toHaveAttribute('data-collapsed', 'false')
+    })
+  })
+
+  it('filters gitignored files in session scopes via classifyIgnoredPaths and offers one-click filter reset when all files are hidden', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.ignore',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: () => [],
+            listFiles: async () => [],
+            loadFileDiff: async () => ({
+              format: 'patch',
+              path: '',
+              previousPath: null,
+              kind: 'modified',
+              binary: false,
+              patch: '',
+              truncated: false
+            }),
+            classifyIgnoredPaths: async (_ctx, paths) =>
+              new Set(paths.filter((p) => p.startsWith('.context/cherry-electron-dev/')))
+          })
+        }
+      })
+    )
+
+    const builtIn: AgentDiffSourceContribution = {
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [{ id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' }],
+      listFiles: async () => [
+        {
+          path: '.context/cherry-electron-dev/step2.mjs',
+          previousPath: null,
+          kind: 'added',
+          additions: 26,
+          deletions: 0,
+          binary: false,
+          contentDigest: 'ignored-1'
+        }
+      ],
+      loadFileDiff: async (_ctx, _scopeId, file) => ({
+        format: 'hunks',
+        path: file.path,
+        previousPath: null,
+        kind: file.kind,
+        binary: false,
+        hunks: [{ oldString: '', newString: 'console.log(1)' }],
+        truncated: false
+      })
+    }
+
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={registry} />)
+
+    // hideIgnored defaults to true, so the ignored temp script is hidden and the filtered-empty reset state appears.
+    expect(await screen.findByTestId('diff-filtered-empty-state')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'agent.diff.filters.reset' }))
+    await waitFor(() => {
+      expect(screen.queryByTestId('diff-filtered-empty-state')).not.toBeInTheDocument()
+      expect(sectionFor('.context/cherry-electron-dev/step2.mjs')).toBeDefined()
+    })
+  })
+
+  it('keeps deferred commit history reachable when primary scopes are empty', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    const listHistoryScopes = vi.fn(async () => [
+      { id: 'vcs:commit:abc1234', kind: 'snapshot' as const, group: 'history' as const, label: 'Git · abc1234 Init' }
+    ])
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.history-only',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: () => [],
+            listHistoryScopes,
+            listFiles: async () => [
+              {
+                path: 'src/init.ts',
+                previousPath: null,
+                kind: 'added',
+                additions: 1,
+                deletions: 0,
+                binary: false,
+                contentDigest: 'commit-1'
+              }
+            ],
+            loadFileDiff: async (_ctx, _scopeId, file) => ({
+              format: 'patch',
+              path: file.path,
+              previousPath: null,
+              kind: file.kind,
+              binary: false,
+              patch: '@@ -0,0 +1 @@\n+export const ok = true',
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    const emptyBuiltIn: AgentDiffSourceContribution = {
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [],
+      listFiles: async () => [],
+      loadFileDiff: async () => ({
+        format: 'hunks',
+        path: '',
+        previousPath: null,
+        kind: 'modified',
+        binary: false,
+        hunks: [],
+        truncated: false
+      })
+    }
+
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={emptyBuiltIn} registry={registry} />)
+
+    const picker = await screen.findByTestId('diff-scope-picker')
+    await user.click(picker)
+    await waitFor(() => expect(listHistoryScopes).toHaveBeenCalledTimes(1))
+    expect(await screen.findByTestId('diff-scope-commits-trigger')).toBeInTheDocument()
+  })
+
+  it('does not show hideIgnored badge without an ignore classifier and disables review checkboxes without contentDigest', async () => {
+    const builtIn: AgentDiffSourceContribution = {
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [{ id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' }],
+      listFiles: async () => [
+        {
+          path: 'src/capped-untracked.ts',
+          previousPath: null,
+          kind: 'untracked',
+          additions: 0,
+          deletions: 0,
+          binary: false,
+          fingerprint: 'untracked::0:0:0'
+        }
+      ],
+      loadFileDiff: async (_ctx, _scopeId, file) => ({
+        format: 'hunks',
+        path: file.path,
+        previousPath: null,
+        kind: file.kind,
+        binary: false,
+        hunks: [{ oldString: '', newString: 'x' }],
+        truncated: false
+      })
+    }
+
+    render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={new UiPluginRegistry()} />
+    )
+
+    await waitFor(() => expect(sectionFor('src/capped-untracked.ts')).toBeDefined())
+    expect(screen.queryByTestId('diff-filter-active-count')).not.toBeInTheDocument()
+    expect(
+      within(sectionFor('src/capped-untracked.ts')!).queryByTestId('diff-section-reviewed-toggle')
+    ).not.toBeInTheDocument()
+  })
+
+  it('reveals an explicitly targeted file even when a saved search query would exclude it', async () => {
+    const builtIn: AgentDiffSourceContribution = {
+      id: 'host.session-turns',
+      order: 100,
+      listScopes: () => [
+        { id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' },
+        { id: 'turn:t1', kind: 'turn', group: 'session', label: 'Turn 1' }
+      ],
+      listFiles: async () => [
+        {
+          path: 'src/alpha.ts',
+          previousPath: null,
+          kind: 'modified',
+          additions: 1,
+          deletions: 1,
+          binary: false,
+          contentDigest: 'alpha-1'
+        },
+        {
+          path: 'src/beta.ts',
+          previousPath: null,
+          kind: 'modified',
+          additions: 1,
+          deletions: 1,
+          binary: false,
+          contentDigest: 'beta-1'
+        }
+      ],
+      loadFileDiff: async (_ctx, _scopeId, file) => ({
+        format: 'hunks',
+        path: file.path,
+        previousPath: null,
+        kind: file.kind,
+        binary: false,
+        hunks: [{ oldString: 'a', newString: 'b' }],
+        truncated: false
+      })
+    }
+
+    const { rerender } = render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={new UiPluginRegistry()} />
+    )
+    await waitFor(() => expect(sectionFor('src/alpha.ts')).toBeDefined())
+
+    // Narrow view to alpha.ts via saved search.
+    fireEvent.change(screen.getByTestId('file-tree-search-input'), { target: { value: 'alpha' } })
+    expect(sectionFor('src/beta.ts')).toBeUndefined()
+
+    // Explicit targetRequest for beta.ts must clear conflicting search and render beta.ts.
+    rerender(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={new UiPluginRegistry()}
+        targetRequest={{ seq: 1, target: { kind: 'turn', turnId: 't1', filePath: 'src/beta.ts' } }}
+      />
+    )
+    await waitFor(() => {
+      expect(sectionFor('src/beta.ts')).toBeDefined()
+      expect(screen.getByTestId('file-tree-search-input')).toHaveValue('')
+    })
+
+    // Once the user marks the targeted file reviewed, enables Hide reviewed, or selects another file, the pin clears.
+    const user = userEvent.setup()
+    await user.click(within(sectionFor('src/beta.ts')!).getByRole('checkbox', { name: 'agent.diff.reviewed' }))
+    await user.click(screen.getByTestId('diff-filter-menu-trigger'))
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'agent.diff.filters.hide_reviewed' }))
+    await waitFor(() => {
+      expect(sectionFor('src/beta.ts')).toBeUndefined()
+      expect(sectionFor('src/alpha.ts')).toBeDefined()
+    })
+  })
+
+  it('keeps offscreen dehydrated sections dehydrated across wordWrap layout changes', async () => {
+    const user = userEvent.setup()
+    const observerCallbacks: Array<{ cb: IntersectionObserverCallback; rootMargin?: string; elements: Element[] }> = []
+    class TrackingIO implements IntersectionObserver {
+      readonly root = null
+      readonly rootMargin: string
+      readonly scrollMargin = ''
+      readonly thresholds = [0]
+      private readonly record: { cb: IntersectionObserverCallback; rootMargin?: string; elements: Element[] }
+      constructor(cb: IntersectionObserverCallback, opts?: IntersectionObserverInit) {
+        this.rootMargin = opts?.rootMargin ?? ''
+        this.record = { cb, rootMargin: opts?.rootMargin, elements: [] }
+        observerCallbacks.push(this.record)
+      }
+      observe(el: Element) {
+        this.record.elements.push(el)
+      }
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return []
+      }
+    }
+    const prevIO = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = TrackingIO
+
+    try {
+      const builtIn: AgentDiffSourceContribution = {
+        id: 'host.session-turns',
+        order: 100,
+        listScopes: () => [{ id: 'session:all', kind: 'turn', group: 'session', label: 'All session changes' }],
+        listFiles: async () => [
+          {
+            path: 'src/first.ts',
+            previousPath: null,
+            kind: 'modified',
+            additions: 1,
+            deletions: 1,
+            binary: false,
+            contentDigest: 'first-1'
+          },
+          {
+            path: 'src/second.ts',
+            previousPath: null,
+            kind: 'modified',
+            additions: 1,
+            deletions: 1,
+            binary: false,
+            contentDigest: 'second-1'
+          }
+        ],
+        loadFileDiff: async (_ctx, _scopeId, file) => ({
+          format: 'hunks',
+          path: file.path,
+          previousPath: null,
+          kind: file.kind,
+          binary: false,
+          hunks: [{ oldString: 'old', newString: 'new' }],
+          truncated: false
+        })
+      }
+
+      render(
+        <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={new UiPluginRegistry()} />
+      )
+      await waitFor(() => expect(sectionFor('src/second.ts')).toBeDefined())
+
+      // Activate second section via lazy-load observer, then give its body a non-zero height and move it out of overscan.
+      const secondEl = sectionFor('src/second.ts')!
+      const lazyRec = observerCallbacks.find((r) => r.rootMargin === '240px 0px' && r.elements.includes(secondEl))
+      expect(lazyRec).toBeDefined()
+      act(() => {
+        lazyRec!.cb(
+          [{ isIntersecting: true, target: secondEl } as unknown as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        )
+      })
+      await waitFor(() => expect(within(secondEl).getByTestId('styled-diff-view')).toBeInTheDocument())
+
+      const bodyWrapper = within(secondEl).getByTestId('styled-diff-view').parentElement!
+      vi.spyOn(bodyWrapper, 'getBoundingClientRect').mockReturnValue({
+        height: 260,
+        width: 500,
+        top: 0,
+        left: 0,
+        right: 500,
+        bottom: 260,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      })
+
+      const overscanRec = observerCallbacks.find((r) => r.rootMargin === '1200px 0px' && r.elements.includes(secondEl))
+      expect(overscanRec).toBeDefined()
+      act(() => {
+        overscanRec!.cb(
+          [{ isIntersecting: false, target: secondEl } as unknown as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        )
+      })
+      await waitFor(() => expect(within(secondEl).getByTestId('diff-section-dehydrated')).toBeInTheDocument())
+
+      // Toggle wordWrap (increments layoutVersion); offscreen dehydrated section must remain dehydrated.
+      await user.click(screen.getByTestId('diff-settings-menu-trigger'))
+      await user.click(await screen.findByRole('menuitemcheckbox', { name: 'agent.preview_pane.settings.word_wrap' }))
+
+      expect(within(secondEl).getByTestId('diff-section-dehydrated')).toBeInTheDocument()
+      expect(within(secondEl).queryByTestId('styled-diff-view')).not.toBeInTheDocument()
+    } finally {
+      globalThis.IntersectionObserver = prevIO
+    }
+  })
+
+  it('rebinds scroll-spy observer to the new viewport when toggling file tree visibility', async () => {
+    const user = userEvent.setup()
+    const scrollRoots: Array<Element | Document | null | undefined> = []
+    class RootCapturingIO implements IntersectionObserver {
+      readonly root: Element | Document | null
+      readonly rootMargin: string
+      readonly scrollMargin = ''
+      readonly thresholds = [0]
+      constructor(_cb: IntersectionObserverCallback, opts?: IntersectionObserverInit) {
+        this.root = opts?.root ?? null
+        this.rootMargin = opts?.rootMargin ?? ''
+        if (opts?.rootMargin === '-40px 0px -70% 0px') scrollRoots.push(opts.root)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return []
+      }
+    }
+    const prevIO = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = RootCapturingIO
+
+    try {
+      render(
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={makeTurnBuiltInSource()}
+          registry={new UiPluginRegistry()}
+        />
+      )
+      await waitFor(() => expect(scrollRoots.length).toBeGreaterThan(0))
+      const initialCount = scrollRoots.length
+
+      // Hiding the file tree swaps the viewer wrapper and mounts a fresh viewport; scroll-spy must rebind.
+      await user.click(screen.getByTestId('diff-tree-toggle'))
+      await waitFor(() => expect(scrollRoots.length).toBeGreaterThan(initialCount))
+      expect(scrollRoots[scrollRoots.length - 1]).not.toBe(scrollRoots[initialCount - 1])
+    } finally {
+      globalThis.IntersectionObserver = prevIO
+    }
+  })
+
+  it('hydrates cached scopes, file list, and diff preview synchronously across unmount/remount while revalidating in background', async () => {
+    const registry = new UiPluginRegistry()
+    let pendingRevalidate = false
+    const revalidateScopes = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const loadFileDiff = vi.fn(async (_ctx: unknown, _scopeId: string, file: DiffFileSummary) => ({
+      format: 'patch' as const,
+      path: file.path,
+      previousPath: null,
+      kind: file.kind,
+      binary: false,
+      patch: '@@ -1 +1 @@\n-old\n+cached-instant',
+      truncated: false
+    }))
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.swr',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: () =>
+              pendingRevalidate
+                ? revalidateScopes.promise
+                : Promise.resolve([
+                    {
+                      id: 'vcs:target:main',
+                      kind: 'comparison',
+                      group: 'workspace',
+                      triggerLabel: 'Compare branch',
+                      label: 'Compare main'
+                    }
+                  ]),
+            listFiles: async () => [
+              {
+                path: 'src/fast.ts',
+                previousPath: null,
+                kind: 'modified',
+                additions: 1,
+                deletions: 1,
+                binary: false,
+                contentDigest: 'fast-digest-1'
+              }
+            ],
+            loadFileDiff
+          })
+        }
+      })
+    )
+
+    const builtIn = makeTurnBuiltInSource()
+    const first = render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={registry} />
+    )
+    expect(await screen.findByText(/cached-instant/)).toBeInTheDocument()
+    expect(loadFileDiff).toHaveBeenCalledTimes(1)
+
+    // Simulate navigating to another page and returning while VCS RPCs are still in flight.
+    first.unmount()
+    pendingRevalidate = true
+
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={builtIn} registry={registry} />)
+
+    // Synchronously hydrated on first render with zero skeleton wait and zero extra loadFileDiff RPC.
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch')
+    expect(screen.getByText(/cached-instant/)).toBeInTheDocument()
+    expect(loadFileDiff).toHaveBeenCalledTimes(1)
+
+    // Wait past the 150ms grace window while VCS listScopes is still pending; warm VCS scope and diff must stay intact.
+    await new Promise((resolve) => setTimeout(resolve, 220))
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch')
+    expect(screen.getByText(/cached-instant/)).toBeInTheDocument()
+
+    // Resolve background revalidation cleanly.
+    revalidateScopes.resolve([
+      {
+        id: 'vcs:target:main',
+        kind: 'comparison',
+        group: 'workspace',
+        triggerLabel: 'Compare branch',
+        label: 'Compare main'
+      }
+    ])
+    await waitFor(() => expect(screen.getByText(/cached-instant/)).toBeInTheDocument())
+  })
+
+  it('bounds diffPanelSessionCache scope file summaries by per-scope file cap and byte budget', async () => {
+    const { getCachedSessionFiles, getRegistryDiffCache, MAX_CACHED_FILES_PER_SCOPE, saveCachedSessionFiles } =
+      await import('@renderer/services/agentDiff')
+    const cache = getRegistryDiffCache({})
+
+    // Oversized scope exceeding MAX_CACHED_FILES_PER_SCOPE must be skipped rather than cached.
+    const hugeFiles: DiffFileSummary[] = Array.from({ length: MAX_CACHED_FILES_PER_SCOPE + 1 }, (_, i) => ({
+      path: `src/huge-${i}.ts`,
+      previousPath: null,
+      kind: 'modified',
+      additions: 1,
+      deletions: 1,
+      binary: false
+    }))
+    saveCachedSessionFiles(cache, 'sess:huge', 'vcs:working', hugeFiles, null)
+    expect(getCachedSessionFiles(cache, 'sess:huge', 'vcs:working')).toBeUndefined()
+
+    // Large valid scopes must evict oldest entries once the global 2 MiB budget is exceeded.
+    const longSegment = 'segment-'.repeat(40)
+    const makeLargeScope = (tag: number): DiffFileSummary[] =>
+      Array.from({ length: 400 }, (_, i) => ({
+        path: `src/${tag}/${longSegment}/${i}.ts`,
+        previousPath: null,
+        kind: 'modified',
+        additions: 1,
+        deletions: 1,
+        binary: false,
+        contentDigest: `digest-${tag}-${i}`
+      }))
+    for (let i = 0; i < 12; i++) {
+      saveCachedSessionFiles(cache, `sess:${i}`, 'vcs:working', makeLargeScope(i), null)
+    }
+    expect(getCachedSessionFiles(cache, 'sess:0', 'vcs:working')).toBeUndefined()
+    expect(getCachedSessionFiles(cache, 'sess:11', 'vcs:working')).toBeDefined()
   })
 })
