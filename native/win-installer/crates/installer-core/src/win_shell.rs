@@ -179,6 +179,18 @@ pub fn find_blocking_processes(paths: &[PathBuf]) -> Vec<BlockingProcess> {
     }
 }
 
+/// Force-terminate blocking process IDs after the user explicitly chooses Force Close.
+pub fn terminate_processes(pids: &[u32]) {
+    #[cfg(windows)]
+    {
+        win32_impl::terminate_processes_impl(pids);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pids;
+    }
+}
+
 /// Resolve the default Electron `userData` directory (`%APPDATA%\CherryStudio` on Windows).
 pub fn default_electron_user_data_dir() -> Option<PathBuf> {
     #[cfg(windows)]
@@ -245,7 +257,10 @@ mod win32_impl {
         CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
         RmStartSession,
     };
-    use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_TERMINATE, TerminateProcess,
+        WaitForSingleObject,
+    };
     use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
     use windows::Win32::UI::Shell::{
         IShellLinkW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellLink,
@@ -567,6 +582,21 @@ mod win32_impl {
             }
             let _ = RmEndSession(session);
             result
+        }
+    }
+
+    pub(super) fn terminate_processes_impl(pids: &[u32]) {
+        let self_pid = std::process::id();
+        for &pid in pids {
+            if pid == 0 || pid == self_pid {
+                continue;
+            }
+            unsafe {
+                if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                    let _ = TerminateProcess(handle, 1);
+                    let _ = CloseHandle(handle);
+                }
+            }
         }
     }
 
