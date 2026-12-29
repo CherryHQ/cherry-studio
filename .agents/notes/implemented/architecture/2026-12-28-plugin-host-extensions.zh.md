@@ -18,7 +18,7 @@ Status: implemented
 
 ## 现状与证据
 
-以下记录对应变更前的 `bf2119fcb98f`。[内置注册入口](../../../../plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../src/main/features/plugins/package/official/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../src/main/features/plugins/package/official/manifest.ts)只保留 ID、版本和扩展字段。`v2.2.10` 至 `v2.2.12` 标签都包含静态注册。当时仅[试跑入口](../../../../scripts/official-plugins/trialMain.ts)接入了签名包安装流程。
+以下记录对应变更前的 `bf2119fcb98f`。[内置注册入口](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../src/main/features/plugins/package/official/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../src/main/features/plugins/package/official/manifest.ts)只保留 ID、版本和扩展字段。`v2.2.10` 至 `v2.2.12` 标签都包含静态注册。当时仅[试跑入口](../../../../scripts/official-plugins/trialMain.ts)接入了签名包安装流程。
 
 | 验证方式 | 结果 |
 | --- | --- |
