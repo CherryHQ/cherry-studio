@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-29-main-authoritative-session-read-model.md
+2026-12-29-main-authoritative-session-read-model.md: 1b59a5d5183d4ee84a8ff2f97d54c13a863cb589
+2026-12-29-main-authoritative-session-read-model.zh.md: 98863ae2825e7261709b127d0424c9c69c389035
