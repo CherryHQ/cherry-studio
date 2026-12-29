@@ -122,6 +122,15 @@ describe('preview root', () => {
     expect(view.container.querySelectorAll('[data-file-preview-root]')).toHaveLength(1)
   })
 
+  it('keeps an overflowing header toolbar scrollable from its first control', async () => {
+    render(<Preview source={source('narrow', async () => document())} header={<span>Document</span>} />)
+    await screen.findByText('narrow')
+
+    // Regression: plain end alignment overflows to the left, where a scroll container cannot
+    // reach, so a narrow header hid the toolbar's leading buttons for good.
+    expect(screen.getByTestId('file-preview-toolbar-host')).toHaveClass('overflow-x-auto', 'justify-end-safe')
+  })
+
   it('forwards the outer dialog portal target rather than an inner overlay container', async () => {
     const pagePortal = globalThis.document.createElement('div')
     pagePortal.dataset.portalName = 'page-dialog-portal'

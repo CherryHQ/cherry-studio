@@ -3712,6 +3712,7 @@ describe('remote agent access', () => {
         'codex',
         'opencode',
         'kilo',
+        'mimocode',
         'goose',
         'kimi',
         'mimocode',

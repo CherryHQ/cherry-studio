@@ -1,11 +1,13 @@
 import '@testing-library/jest-dom/vitest'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { DoctorController } from '@renderer/hooks/doctor'
 import { buildDoctorViewModel } from '@renderer/utils/doctor'
+import type { Provider } from '@shared/data/types/provider'
 import type { DoctorCheckResult, DoctorPendingCheck, DoctorState, DoctorSubjectRef } from '@shared/types/doctor'
 
 vi.unmock('@cherrystudio/ui')
@@ -180,6 +182,10 @@ function completedState(
 }
 
 describe('ErrorDiagnosisPanel contextual diagnosis', () => {
+  afterEach(() => {
+    MockUseDataApiUtils.resetMocks()
+  })
+
   it('shows completed connectivity results and confirms a pending conversation check', async () => {
     const user = userEvent.setup()
     const controller = renderPanel(completedState([modelEndpointPass, modelListFail], [conversationPending]), {
@@ -223,6 +229,23 @@ describe('ErrorDiagnosisPanel contextual diagnosis', () => {
       { kind: 'navigate', target: '/settings/provider' },
       'completed-contextual'
     )
+  })
+
+  // BUG-20799: a custom provider id is not a translation key, so the finding must use the configured name.
+  it('names a custom provider on the API-key finding by its configured name', async () => {
+    const user = userEvent.setup()
+    const providerId = '0b6f6f0e-6c3d-4f0a-9d53-2f4f0d7c9a11'
+    MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+      id: providerId,
+      name: 'Acme Gateway'
+    } as unknown as Provider)
+    renderPanel(completedState([missingApiKeyResult]), { kind: 'chat', providerId, modelId: 'acme-chat' })
+    const panel = screen.getByRole('region', { name: 'Diagnostic result' })
+
+    await user.click(within(panel).getByRole('button', { name: /Provider API key/ }))
+
+    expect(within(panel).getByText('Acme Gateway has no enabled API key.')).toBeVisible()
+    expect(panel).not.toHaveTextContent(providerId)
   })
 
   it('marks connectivity steps as skipped while an Agent without a model runs only applicable checks', async () => {

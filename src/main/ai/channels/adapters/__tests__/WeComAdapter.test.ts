@@ -103,6 +103,21 @@ describe('WeCom channel contract', () => {
     }
   )
 
+  it('keeps inbound order when a file is followed by a new session command', async () => {
+    const { instance, client } = await adapter()
+    const order: string[] = []
+    instance.on('message', ({ messageId }) => order.push(messageId!))
+    instance.on('command', ({ command }) => order.push(command))
+    const download = Promise.withResolvers<Awaited<ReturnType<typeof fetchRemoteBytes>>>()
+    vi.mocked(fetchRemoteBytes).mockReturnValueOnce(download.promise)
+
+    client.emit('message', frame('file', { msgtype: 'file', file: { url: 'https://example.com/report' } }))
+    client.emit('message', frame('reset', { text: { content: '/new' } }))
+    download.resolve({ body: Buffer.from('report'), headers: {} })
+    await tick()
+    expect(order).toEqual(['file', 'new'])
+  })
+
   it('decrypts a video into a typed attachment without changing its bytes', async () => {
     const { instance, client } = await adapter()
     const raw = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex')
