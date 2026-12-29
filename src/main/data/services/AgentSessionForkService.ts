@@ -188,7 +188,9 @@ export class AgentSessionForkService {
       input.createdAt,
       taskRun?.taskId ?? null,
       source.session.localModel ?? null,
-      environment?.id ?? null
+      environment?.id ?? null,
+      null,
+      taskRun ? null : (current.session.subagentDelegation ?? null)
     )
     if (environment && target && 'entityWrites' in target && target.entityWrites?.length) {
       pluginStorageService.applyEntityWriteIntentsTx(

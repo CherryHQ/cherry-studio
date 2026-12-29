@@ -23,7 +23,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { normalizeWebviewAddress } from '@renderer/utils/normalizeWebviewAddress'
 import type { WebviewAnnotationTarget } from '@shared/types/webviewAnnotation'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 import { WebviewAnnotationControls, type WebviewAnnotationSavedPayload } from './WebviewAnnotationControls'
 

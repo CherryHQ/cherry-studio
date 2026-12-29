@@ -5,11 +5,13 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { messageService } from '@data/services/MessageService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { topicService } from '@data/services/TopicService'
+import { isHiddenSubagentDelivery } from '@shared/ai/agentSessionDelivery'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import { AgentSessionMessagesListQuerySchema } from '@shared/data/api/schemas/agentSessionMessages'
 import { BranchMessagesQuerySchema } from '@shared/data/api/schemas/messages'
 import type { Message } from '@shared/data/types/message'
+import { hasSubagentDeliveryPart } from '@shared/data/types/uiParts'
 
 export type ConversationSource = 'topic' | 'agent' | 'temporary'
 
@@ -203,7 +205,9 @@ function readConversationPage(candidate: ConversationCandidate, input: ReadConve
       source: 'agent' as const,
       sessionId: candidate.sessionId,
       sessionName: candidate.sessionName ?? '',
-      messages: result.items,
+      messages: result.items.filter(
+        (msg) => !isHiddenSubagentDelivery(msg.delivery) && !hasSubagentDeliveryPart(msg.data.parts)
+      ),
       nextCursor: result.nextCursor
     }
   }

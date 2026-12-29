@@ -2,7 +2,9 @@ import type { FileUIPart, TextUIPart } from 'ai'
 import * as z from 'zod'
 
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
-import type { ScheduledRunReportPart } from '@shared/data/types/uiParts'
+import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
+import type { ScheduledRunReportPart, SubagentDeliveryPart } from '@shared/data/types/uiParts'
+import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 export const AgentSessionDeliveryStatusSchema = z.enum(['accepted', 'delivering', 'consumed', 'failed'])
 export type AgentSessionDeliveryStatus = z.infer<typeof AgentSessionDeliveryStatusSchema>
@@ -41,11 +43,21 @@ export const AgentSessionScheduledRunSchema = z.strictObject({
 })
 export type AgentSessionScheduledRun = z.infer<typeof AgentSessionScheduledRunSchema>
 
+export const AgentSessionDeliveryApprovalReviewSchema = z.strictObject({
+  requestId: z.string().min(1),
+  approvalId: z.string().min(1),
+  subagentName: z.string().optional(),
+  toolName: z.string().min(1)
+})
+export type AgentSessionDeliveryApprovalReview = z.infer<typeof AgentSessionDeliveryApprovalReviewSchema>
+
 /** Main-authored immutable routing plus current single-row lifecycle details. */
 export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   version: z.literal(1),
   delegation: z.literal(true).optional(),
   scheduledRun: AgentSessionScheduledRunSchema.optional(),
+  approvalReview: AgentSessionDeliveryApprovalReviewSchema.optional(),
+  reasoningEffort: ReasoningEffortOptionSchema.optional(),
   sender: AgentSessionDeliveryIdentitySchema,
   receiver: AgentSessionDeliveryIdentitySchema,
   senderSnapshot: AgentSessionDeliverySnapshotSchema.optional(),
@@ -70,15 +82,34 @@ export const AgentSessionDeliverySchema = AgentSessionDeliveryEnvelopeSchema.ext
 })
 export type AgentSessionDelivery = z.infer<typeof AgentSessionDeliverySchema>
 
+export interface AgentDelegationActivity {
+  kind: 'starting' | 'thinking' | 'tool' | 'writing' | 'awaiting_approval' | 'reviewing_approval' | 'completed'
+  detail?: string
+  toolCount?: number
+}
+
 export interface AgentDelegationSnapshot {
   requestId: string
   originSessionId: string
   targetSessionId: string
   agentName: string
+  taskTitle?: string
   workspacePath: string
   delivery: AgentSessionDelivery
   terminal: boolean
+  model?: string | null
+  localModel?: LocalAgentModelSelection | null
+  activeModelName?: string
+  activity?: AgentDelegationActivity
+  startedAt?: string
   approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: Record<string, unknown> }>
+  reviewingApprovals?: Array<{ approvalId: string; toolName: string }>
+}
+
+export interface AgentDelegationListItem extends AgentDelegationSnapshot {
+  agentId: string
+  sessionName: string
+  createdAt: string
 }
 
 export const SESSION_LIST_TOOL_NAME = 'session_list'
@@ -88,13 +119,21 @@ export const SESSION_RENAME_TOOL_NAME = 'session_rename'
 export const SESSION_CREATE_TOOL_NAME = 'session_create'
 export const AGENT_DELEGATE_TOOL_NAME = 'agent_delegate'
 export const DELEGATION_CANCEL_TOOL_NAME = 'delegation_cancel'
+export const DELEGATION_RESPOND_APPROVAL_TOOL_NAME = 'delegation_respond_approval'
 export const SESSION_DELIVERIES_TOOL_NAME = 'session_deliveries'
 export const SESSION_SEND_TOOL_NAME = 'session_send'
 
 export const AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES = ['accepted', 'delivering'] as const
 
+/** True for reverse subagent completion replies and parent approval-review turns hidden from user timelines. */
+export function isHiddenSubagentDelivery(
+  delivery?: { delegation?: boolean; inReplyTo?: string | null; approvalReview?: unknown } | null
+): boolean {
+  return Boolean(delivery?.delegation && (delivery.inReplyTo || delivery.approvalReview))
+}
+
 /** Constrained part types that may enter a durable cross-session delivery. */
-export type DeliveryMessagePart = TextUIPart | FileUIPart | ScheduledRunReportPart
+export type DeliveryMessagePart = TextUIPart | FileUIPart | ScheduledRunReportPart | SubagentDeliveryPart
 
 /** Either plain text or explicit constrained parts; envelope, role, and lifecycle remain main-owned. */
 export type DeliveryPayload =

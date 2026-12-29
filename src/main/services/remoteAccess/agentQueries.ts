@@ -28,6 +28,7 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
+import { isHiddenSubagentDelivery } from '@shared/ai/agentSessionDelivery'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -37,7 +38,12 @@ import type { AgentType } from '@shared/data/types/agent'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
-import { type CherryFileMeta, readCherryCallMeta, readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  type CherryFileMeta,
+  hasSubagentDeliveryPart,
+  readCherryCallMeta,
+  readCherryMeta
+} from '@shared/data/types/uiParts'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { SerializedError } from '@shared/types/error'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
@@ -706,10 +712,16 @@ export function listMessages(
   const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
   const page = queryPage<AgentMessageListItem>((attemptLimit) => {
     const page = notFound(() =>
-      agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: attemptLimit })
+      agentSessionMessageService.listSessionMessages(sessionId, {
+        cursor,
+        limit: attemptLimit
+      })
+    )
+    const visibleItems = page.items.filter(
+      (message) => !isHiddenSubagentDelivery(message.delivery) && !hasSubagentDeliveryPart(message.data.parts)
     )
     return {
-      items: page.items.map((message) =>
+      items: visibleItems.map((message) =>
         partsMode === 'paged' ? { ...toMessageMetadata(message), partsMode } : toMessage(message)
       ),
       nextCursor: page.nextCursor ?? null

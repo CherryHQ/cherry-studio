@@ -483,6 +483,13 @@
       "when": 1798450190143,
       "tag": "0068_official_git_worktrees",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798529275801,
+      "tag": "0069_agent_session_subagent_delegation",
+      "breakpoints": true
     }
   ],
   "version": "7"

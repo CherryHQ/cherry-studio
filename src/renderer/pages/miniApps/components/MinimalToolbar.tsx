@@ -40,7 +40,7 @@ import { normalizeWebviewAddress } from '@renderer/utils/normalizeWebviewAddress
 import { isDev } from '@renderer/utils/platform'
 import { isDataApiError, toDataApiError } from '@shared/data/api/errors'
 import type { MiniApp } from '@shared/data/types/miniApp'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 const logger = loggerService.withContext('MinimalToolbar')
 

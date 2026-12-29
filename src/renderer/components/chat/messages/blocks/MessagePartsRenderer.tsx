@@ -1055,6 +1055,10 @@ function renderPart(
       // Scheduled run reports render at the message-frame level via ScheduledRunReportCard.
       return null
 
+    case 'data-subagent-delivery':
+      // Internal subagent reply and approval-review envelopes are consumed by the parent runtime and hidden from UI.
+      return null
+
     case 'file': {
       const filePart = part as { url?: string; mediaType?: string; filename?: string }
       const subagentMeta = getCherryMeta(part)?.subagentMessage

@@ -3085,4 +3085,361 @@ describe('AgentSessionService local session models', () => {
     expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
     expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
   })
+
+  it('persists session-level subagentDelegation independently per session of the same agent', async () => {
+    await dbh.db.insert(agentTable).values([
+      {
+        id: 'subagent-test-1',
+        type: 'pi-durable',
+        name: 'Primary Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'z1'
+      },
+      { id: 'subagent-test-2', type: 'local', name: 'Target Subagent', instructions: '', model: null, orderKey: 'z2' }
+    ])
+    const sessionA = agentSessionService.create({
+      agentId: 'subagent-test-1',
+      name: 'Session A',
+      workspace: { type: 'system' }
+    })
+    const sessionB = agentSessionService.create({
+      agentId: 'subagent-test-1',
+      name: 'Session B',
+      workspace: { type: 'system' }
+    })
+
+    const updatedA = agentSessionService.update(sessionA.id, {
+      subagentDelegation: {
+        members: [
+          {
+            agentId: 'subagent-test-2',
+            localModel: { kind: 'native', modelId: 'gemini-4-neon' },
+            reasoningEffort: 'high'
+          },
+          { agentId: 'subagent-test-1' }
+        ],
+        defaultAgentId: 'subagent-test-2'
+      }
+    })
+
+    expect(updatedA.subagentDelegation).toEqual({
+      members: [
+        {
+          agentId: 'subagent-test-2',
+          localModel: { kind: 'native', modelId: 'gemini-4-neon' },
+          reasoningEffort: 'high'
+        }
+      ],
+      defaultAgentId: 'subagent-test-2'
+    })
+    expect(agentSessionService.getSubagentDelegation(sessionA.id)).toEqual(updatedA.subagentDelegation)
+    expect(agentSessionService.getById(sessionB.id).subagentDelegation).toBeUndefined()
+    expect(agentSessionService.getSubagentDelegation(sessionB.id)).toBeUndefined()
+    expect(agentService.getAgent('subagent-test-1')?.configuration).not.toHaveProperty('subagent_delegation')
+
+    const clearedA = agentSessionService.update(sessionA.id, { subagentDelegation: null })
+    expect(clearedA.subagentDelegation).toBeUndefined()
+    expect(agentSessionService.getSubagentDelegation(sessionA.id)).toBeUndefined()
+  })
+
+  it('skips subagent-configured placeholders, copies subagentDelegation onto conversation forks, and archives/purges orphaned child system workspaces', async () => {
+    const { AgentSessionForkService } = await import('@data/services/AgentSessionForkService')
+    const forkService = new AgentSessionForkService()
+
+    await dbh.db.insert(agentTable).values([
+      {
+        id: 'subagent-fork-primary',
+        type: 'pi-durable',
+        name: 'Primary Fork Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'z3'
+      },
+      {
+        id: 'subagent-fork-child',
+        type: 'local',
+        name: 'Child System Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'z4'
+      }
+    ])
+
+    // 1. reuseOrCreatePlaceholderWithImpact must NOT clobber or reuse an empty session that has subagentDelegation configured.
+    const configuredEmpty = agentSessionService.create({
+      agentId: 'subagent-fork-primary',
+      name: '',
+      workspace: { type: 'system' }
+    })
+    agentSessionService.update(configuredEmpty.id, {
+      subagentDelegation: {
+        members: [{ agentId: 'subagent-fork-child', reasoningEffort: 'high' }],
+        defaultAgentId: 'subagent-fork-child'
+      }
+    })
+    const placeholder = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'subagent-fork-primary',
+      workspace: { type: 'system' }
+    })
+    expect(placeholder.created).toBe(true)
+    expect(placeholder.session.id).not.toBe(configuredEmpty.id)
+    expect(agentSessionService.getSubagentDelegation(configuredEmpty.id)).toEqual({
+      members: [{ agentId: 'subagent-fork-child', reasoningEffort: 'high' }],
+      defaultAgentId: 'subagent-fork-child'
+    })
+
+    // 2. Non-task conversation fork copies subagentDelegation.
+    const seedMsg = agentSessionMessageService.saveMessage({
+      sessionId: configuredEmpty.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Fork me' }] } }
+    })
+    const forkSource = forkService.read(configuredEmpty.id, seedMsg.id)
+    const idMap = new Map(forkSource.messages.map((m) => [m.id, crypto.randomUUID()]))
+    const forkedMessages = forkSource.messages.map((m) => ({
+      ...m,
+      id: idMap.get(m.id)!,
+      parentId: m.parentId ? (idMap.get(m.parentId) ?? null) : null,
+      sessionId: 'forked-conversation-session',
+      replyId: null,
+      partIds: m.partIds?.map(() => crypto.randomUUID()) ?? []
+    }))
+    dbh.db.transaction((tx) => {
+      forkService.commitTx(tx, {
+        targetSessionId: 'forked-conversation-session',
+        createdAt: Date.now(),
+        source: forkSource,
+        excludedIds: [],
+        messageId: seedMsg.id,
+        messages: forkedMessages,
+        contexts: []
+      })
+    })
+    expect(agentSessionService.getSubagentDelegation('forked-conversation-session')).toEqual({
+      members: [{ agentId: 'subagent-fork-child', reasoningEffort: 'high' }],
+      defaultAgentId: 'subagent-fork-child'
+    })
+
+    // 3. Trashing and purging origin session archives and purges orphaned delegated child system workspaces.
+    agentProviderService.setBindingTx(dbh.db, 'subagent-fork-child', { presetId: 'codex', enabled: true })
+    const delegatedChild = agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: 'subagent-fork-primary',
+      senderSessionId: configuredEmpty.id,
+      targetAgentId: 'subagent-fork-child',
+      sessionName: 'System Child',
+      workspace: { type: 'system' },
+      content: 'Run in system workspace',
+      delegation: true
+    })
+    const archivedSessionIds: string[] = []
+    agentSessionService.deleteByIdsWithImpact([configuredEmpty.id], {
+      onArchivedSystemWorkspacesTx: (_tx, sessionIds) => {
+        archivedSessionIds.push(...sessionIds)
+      }
+    })
+    expect(archivedSessionIds).toContain(delegatedChild.session.id)
+    // Child remains readable directly by ID while origin is in trash
+    expect(agentSessionService.getById(delegatedChild.session.id).id).toBe(delegatedChild.session.id)
+
+    const cutoffFuture = Date.now() + 60_000
+    const expiredIds = agentSessionService.listExpiredTrashIds(cutoffFuture, 100)
+    expect(expiredIds).toContain(configuredEmpty.id)
+    expect(expiredIds).toContain(delegatedChild.session.id)
+    const purgedSystemWorkspacePaths: string[] = []
+    const purgedIds = dbh.db.transaction((tx) =>
+      agentSessionService.purgeExpiredByIdsTx(tx, expiredIds, cutoffFuture, { purgedSystemWorkspacePaths })
+    )
+    expect(purgedIds).toContain(delegatedChild.session.id)
+    expect(purgedSystemWorkspacePaths).toContain(delegatedChild.session.workspace.path)
+    expect(() => agentSessionService.getById(delegatedChild.session.id)).toThrow()
+  })
+
+  it('keeps data-subagent-delivery hidden across FTS/turn-counts/conversation-reads/forks, scrubs deleted members, and releases orphaned child worktrees', async () => {
+    const { AgentSessionForkService } = await import('@data/services/AgentSessionForkService')
+    const { agentWorkspaceEnvironmentService } = await import('@data/services/AgentWorkspaceEnvironmentService')
+    const { readConversation } = await import('@main/ai/messages/readConversation')
+    const { extractAgentMessageText } = await import('@main/ai/runtime/agentUserContent')
+    const { createSubagentDeliveryPart } = await import('@shared/data/types/uiParts')
+    const forkService = new AgentSessionForkService()
+
+    await dbh.db.insert(agentTable).values([
+      {
+        id: 'iso-parent-agent',
+        type: 'pi-durable',
+        name: 'Isolation Parent',
+        instructions: '',
+        model: null,
+        orderKey: 'z5'
+      },
+      {
+        id: 'iso-subagent',
+        type: 'local',
+        name: 'Isolation Subagent',
+        instructions: '',
+        model: null,
+        orderKey: 'z6'
+      }
+    ])
+    agentProviderService.setBindingTx(dbh.db, 'iso-subagent', { presetId: 'codex', enabled: true })
+
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/iso-worktree-root')
+    const env = agentWorkspaceEnvironmentService.createTx(dbh.db, {
+      workspaceId: workspace.id,
+      name: 'wt-feature',
+      path: '/tmp/iso-worktree-root-wt',
+      pluginId: 'git-worktree',
+      provisionerId: 'worktree'
+    })
+
+    const parentSession = agentSessionService.create({
+      agentId: 'iso-parent-agent',
+      name: 'Parent With Worktree',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    dbh.db
+      .update(agentSessionTable)
+      .set({ environmentId: env.id })
+      .where(eq(agentSessionTable.id, parentSession.id))
+      .run()
+    agentSessionService.update(parentSession.id, {
+      subagentDelegation: {
+        members: [{ agentId: 'iso-subagent' }],
+        defaultAgentId: 'iso-subagent'
+      }
+    })
+
+    const humanTurn = agentSessionMessageService.saveMessage({
+      sessionId: parentSession.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Audit auth module' }] } }
+    })
+
+    const delegated = agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: 'iso-parent-agent',
+      senderSessionId: parentSession.id,
+      targetAgentId: 'iso-subagent',
+      sessionName: 'Auth Audit',
+      workspace: { type: 'user', workspaceId: workspace.id },
+      environmentId: env.id,
+      content: 'Check JWT verification',
+      delegation: true
+    })
+
+    // AgentService.getStats excludes delegated subagent child sessions from user-facing session counts.
+    const subagentStats = agentService.getStats('iso-subagent')
+    expect(subagentStats?.sessionCount).toBe(0)
+
+    const childAssistant = agentSessionMessageService.saveMessage({
+      sessionId: delegated.session.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'UNIQUE_HIDDEN_SUBAGENT_TOKEN_9921 verified' }] }
+      }
+    })
+    agentSessionMessageService.transitionSessionDelivery(delegated.session.id, delegated.message.id, 'delivering', {
+      expected: ['accepted'],
+      turnRef: childAssistant.id
+    })
+    const resultMessage = agentSessionMessageService.finalizeSessionDelivery({
+      requestSessionId: delegated.session.id,
+      requestMessageId: delegated.message.id,
+      assistantMessageId: childAssistant.id,
+      outcome: 'success'
+    })
+    expect(resultMessage?.data.parts?.[0]?.type).toBe('data-subagent-delivery')
+
+    // Also queue and fail an approvalReview envelope.
+    const reviewMsg = agentSessionMessageService.acceptSessionDelivery({
+      delegation: true,
+      senderAgentId: 'iso-subagent',
+      senderSessionId: delegated.session.id,
+      receiverSessionId: parentSession.id,
+      replyPolicy: 'none',
+      approvalReview: { requestId: delegated.message.id, approvalId: 'app-iso-1', toolName: 'Bash' },
+      parts: [createSubagentDeliveryPart({ kind: 'approval-review', content: 'UNIQUE_APPROVAL_PROMPT_TOKEN_8812' })]
+    })
+    agentSessionMessageService.failSessionDelivery(reviewMsg, { code: 'APPROVAL_SETTLED', message: 'Settled' })
+
+    // 1. User turn count only counts the real human turn, not hidden subagent deliveries.
+    expect(agentSessionMessageService.countSessionUserTurns(parentSession.id)).toBe(1)
+
+    // 2. FTS does not index hidden data-subagent-delivery envelopes on the parent session.
+    const ftsReplyHits = agentSessionMessageService.searchRanked({
+      q: 'UNIQUE_HIDDEN_SUBAGENT_TOKEN_9921',
+      limit: 10
+    })
+    expect(ftsReplyHits.some((hit) => hit.sessionId === parentSession.id)).toBe(false)
+    const ftsApprovalHits = agentSessionMessageService.searchRanked({
+      q: 'UNIQUE_APPROVAL_PROMPT_TOKEN_8812',
+      limit: 10
+    })
+    expect(ftsApprovalHits).toHaveLength(0)
+
+    // 3. Model user-content extractor still reads data-subagent-delivery text for the parent turn.
+    expect(extractAgentMessageText(resultMessage!.data.parts ?? [])).toContain('UNIQUE_HIDDEN_SUBAGENT_TOKEN_9921')
+
+    // 4. Forking the parent session strips delivery metadata, yet readConversation still hides the forked data-subagent-delivery row.
+    const parentReply = agentSessionMessageService.saveMessage({
+      sessionId: parentSession.id,
+      parentId: resultMessage!.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Synthesized summary for user' }] }
+      }
+    })
+    const forkSource = forkService.read(parentSession.id, parentReply.id)
+    const idMap = new Map(forkSource.messages.map((m) => [m.id, crypto.randomUUID()]))
+    const forkedMessages = forkSource.messages.map((m) => ({
+      ...m,
+      id: idMap.get(m.id)!,
+      parentId: m.parentId ? (idMap.get(m.parentId) ?? null) : null,
+      sessionId: 'forked-iso-session',
+      replyId: null,
+      partIds: m.partIds?.map(() => crypto.randomUUID()) ?? []
+    }))
+    dbh.db.transaction((tx) => {
+      forkService.commitTx(tx, {
+        targetSessionId: 'forked-iso-session',
+        createdAt: Date.now(),
+        source: forkSource,
+        excludedIds: [],
+        messageId: parentReply.id,
+        messages: forkedMessages,
+        contexts: []
+      })
+    })
+    const forkedRead = readConversation({ sessionId: 'forked-iso-session' })
+    if (!('messages' in forkedRead)) throw new Error('Expected paginated conversation result')
+    expect(new Set(forkedRead.messages.map((m) => m.id))).toEqual(
+      new Set([idMap.get(humanTurn.id), idMap.get(parentReply.id)])
+    )
+    expect(forkedRead.messages.map((m) => m.id)).not.toContain(idMap.get(resultMessage!.id))
+
+    // 5. Permanently deleting the parent session releases the orphaned child's worktree environmentId.
+    expect(agentWorkspaceEnvironmentService.listUnreferenced([env.id])).toEqual([])
+    agentSessionService.deleteByIdsWithImpact([parentSession.id, 'forked-iso-session'], {
+      permanent: true,
+      targetState: 'active'
+    })
+    expect(agentSessionService.getById(delegated.session.id).environmentId).toBeUndefined()
+    expect(agentWorkspaceEnvironmentService.listUnreferenced([env.id]).map((e) => e.id)).toEqual([env.id])
+
+    // 6. Permanently deleting a subagent scrubs its ID from remaining sessions' subagentDelegation config.
+    const keeperSession = agentSessionService.create({
+      agentId: 'iso-parent-agent',
+      name: 'Keeper',
+      workspace: { type: 'system' }
+    })
+    agentSessionService.update(keeperSession.id, {
+      subagentDelegation: {
+        members: [{ agentId: 'iso-subagent' }],
+        defaultAgentId: 'iso-subagent'
+      }
+    })
+    agentSessionService.deleteByIdsWithImpact([delegated.session.id], { permanent: true, targetState: 'active' })
+    agentService.deleteAgent('iso-subagent')
+    agentService.deleteAgent('iso-subagent', { permanent: true })
+    expect(agentSessionService.getSubagentDelegation(keeperSession.id)).toBeUndefined()
+  })
 })
