@@ -17,6 +17,8 @@ const VERIFICATION_ENTRY = /^- (AC\d+|Regression) — \S.*$/u
 const ACCEPTANCE_HEADING = '## Acceptance criteria'
 const VERIFICATION_HEADING = '## Verification'
 const ARCHITECTURE_SPEC_CUTOFF_DATE = '2026-12-26'
+const DOMAIN_FIRST_SPEC_CUTOFF_DATE = '2026-12-29'
+const DOMAIN_FIRST_CLASSES = new Set(['architecture', 'feature'])
 
 const ARCHITECTURE_SPEC_SIGNATURES = new Set([
   '## Current behavior and evidence',
@@ -199,9 +201,12 @@ export const parseAgentNote = (content: string): ParsedAgentNote => {
 }
 
 const isMandatoryArchitectureSpec = (lifecycle: string, noteClass: string, filename: string): boolean => {
-  if (lifecycle !== 'proposed' || noteClass !== 'architecture') return false
   const date = /^(\d{4}-\d{2}-\d{2})-/u.exec(filename)?.[1]
-  return Boolean(date && date >= ARCHITECTURE_SPEC_CUTOFF_DATE)
+  if (!date) return false
+  if (lifecycle === 'proposed' && noteClass === 'architecture') {
+    return date >= ARCHITECTURE_SPEC_CUTOFF_DATE
+  }
+  return DOMAIN_FIRST_CLASSES.has(noteClass) && date >= DOMAIN_FIRST_SPEC_CUTOFF_DATE
 }
 
 const checkArchitectureSpecSections = (lifecycle: string, parsed: ParsedAgentNote): string[] => {
