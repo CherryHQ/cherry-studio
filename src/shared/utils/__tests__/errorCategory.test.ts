@@ -874,6 +874,14 @@ describe('credit-balance rejection classification', () => {
     expect(isQuotaErrorMessage(text)).toBe(true)
   })
 
+  it('distinguishes OpenRouter daily exhaustion from short-term throttling (#30458)', () => {
+    const daily = 'Failed after 4 attempts. Last error: Rate limit exceeded: free-models-per-day. Add 10 credits'
+    expect(classifyErrorCategory({ text: daily, status: 429 })).toBe('quota')
+    expect(classifyErrorCategory({ text: 'Rate limit exceeded: free-models-per-minute', status: 429 })).toBe(
+      'rate_limit'
+    )
+  })
+
   it('keeps an ordinary rate limit mentioning an account balance as rate limiting', () => {
     const text = 'Too many requests to the credit balance endpoint; retry later'
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
