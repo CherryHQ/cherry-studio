@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUiModule from '@cherrystudio/ui'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { localStorageErrorCodes } from '@shared/ipc/errors/localStorage'
 import { WorkspaceEnvironmentErrorCode } from '@shared/ipc/errors/workspaceEnvironment'
 
 import type * as LegacyV1BrowserDataModule from '../legacyV1BrowserData'
@@ -262,7 +263,7 @@ const mockSnapshot = {
       providerId: 'git-storage',
       name: 'orphan-dir',
       path: '/Users/dev/.cherrystudio/worktrees/orphan-dir',
-      sizeBytes: 256,
+      sizeBytes: 0,
       sizeCompleteness: 'complete' as const
     }
   ]
@@ -905,5 +906,43 @@ describe('LocalStorageSettings', () => {
     const row = await screen.findByTestId('local-storage-env-env-safe')
     expect(within(row).getByRole('button', { name: /action.release/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: /action.clean_safe/ })).toBeDisabled()
+  })
+
+  it('auto-closes modal and refreshes list when orphan removal returns TARGET_NOT_FOUND', async () => {
+    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'app.local_storage.remove_orphan_directory') {
+        return Promise.reject(
+          Object.assign(new Error('deleted externally'), { code: localStorageErrorCodes.TARGET_NOT_FOUND })
+        )
+      }
+      return previousImpl(route, input)
+    })
+
+    try {
+      render(<SettingsRoute view="worktrees" />)
+      const orphanRow = await waitFor(() => screen.getByTestId('local-storage-orphan-orphan-dir'))
+      fireEvent.click(within(orphanRow).getByRole('button', { name: 'settings.data.local_storage.action.review' }))
+
+      await waitFor(() =>
+        expect(screen.getByText('settings.data.local_storage.modal.orphan_title')).toBeInTheDocument()
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_orphan' }))
+
+      await waitFor(() =>
+        expect(requestMock).toHaveBeenCalledWith('app.local_storage.remove_orphan_directory', {
+          path: '/Users/dev/.cherrystudio/worktrees/orphan-dir',
+          pluginId: 'cherry.vcs',
+          providerId: 'git-storage'
+        })
+      )
+      await waitFor(() => expect(warningSpy).toHaveBeenCalledWith('settings.data.local_storage.toast.target_not_found'))
+      await waitFor(() =>
+        expect(screen.queryByText('settings.data.local_storage.modal.orphan_title')).not.toBeInTheDocument()
+      )
+    } finally {
+      warningSpy.mockRestore()
+    }
   })
 })

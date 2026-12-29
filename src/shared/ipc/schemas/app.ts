@@ -206,6 +206,10 @@ export const appRequestSchemas = {
       freedBytes: z.number().int().nonnegative()
     })
   }),
+  'app.local_storage.remove_orphan_directory': defineRoute({
+    input: z.strictObject({ path: z.string().min(1), pluginId: z.string().min(1), providerId: z.string().min(1) }),
+    output: z.void()
+  }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
   // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.
   'app.path.resolve': defineRoute({ input: z.string(), output: z.string() }),

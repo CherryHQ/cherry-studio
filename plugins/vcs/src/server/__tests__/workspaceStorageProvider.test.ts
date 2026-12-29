@@ -62,8 +62,22 @@ describe('createWorkspaceStorageProvider', () => {
     ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
     expect(await fs.readFile(newFile, 'utf8')).toBe('keep')
     await fs.unlink(newFile)
+    await expect(
+      provider.removeOrphanDirectory(
+        {
+          path: defaultOrphan,
+          protectedPaths: [],
+          assertCurrent: () => {
+            throw new Error('terminal entered')
+          }
+        },
+        ctx
+      )
+    ).rejects.toThrow('terminal entered')
+    await expect(fs.access(defaultOrphan)).resolves.toBeUndefined()
     await provider.removeOrphanDirectory({ path: defaultOrphan, protectedPaths: [] }, ctx)
     await expect(fs.access(defaultOrphan)).rejects.toThrow()
+    await expect(fs.access(path.dirname(defaultOrphan))).resolves.toBeUndefined()
     await expect(fs.access(path.join(customRoot, 'user-folder'))).resolves.toBeUndefined()
   })
 })
